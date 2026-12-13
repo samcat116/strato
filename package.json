@@ -17,5 +17,10 @@
   },
   "keywords": ["strato", "cloud", "virtualization", "qemu", "swift"],
   "author": "",
-  "license": "FSL-1.1-MIT"
+  "license": "FSL-1.1-MIT",
+  "overrides": {
+    "vitepress": {
+      "vite": "^6.4.6"
+    }
+  }
 }
