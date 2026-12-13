@@ -1,5 +1,5 @@
 {
-  "originHash" : "8f50f4d98fc9de5e589027b3237f9d92bc4c69f893217e81d02cc2ba29966dad",
+  "originHash" : "3070c64c773584d7ae3262b057efe4711b172f4ab202a0c263c098d1c3db0a0b",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -105,8 +105,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/vapor/jwt-kit.git",
       "state" : {
-        "revision" : "2033b3e661238dda3d30e36a2d40987499d987de",
-        "version" : "5.2.0"
+        "revision" : "9b909ef1c3fc80259f5e41a8eea8e740ada64218",
+        "version" : "5.9.1"
       }
     },
     {
@@ -267,8 +267,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-crypto.git",
       "state" : {
-        "revision" : "95ba0316a9b733e92bb6b071255ff46263bbe7dc",
-        "version" : "3.15.1"
+        "revision" : "da9d28d69ebe3894b18376c8f2395c2f37b8448f",
+        "version" : "4.5.2"
       }
     },
     {
@@ -278,6 +278,15 @@
       "state" : {
         "revision" : "dc4030184203ffafbb2ec614352487235d747fe0",
         "version" : "1.4.1"
+      }
+    },
+    {
+      "identity" : "swift-extras-base64",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/swift-extras/swift-extras-base64",
+      "state" : {
+        "revision" : "c803790ffc55c4b4f297f52ee6fbd5b0b3d046ef",
+        "version" : "1.2.0"
       }
     },
     {
@@ -447,7 +456,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/samcat116/swift-ssf.git",
       "state" : {
-        "revision" : "5fe0c0247c02922876a8a76f93f42102625ba635"
+        "revision" : "1ab3d1e612a2e2a29eea752eb6f10daec805e5d4"
       }
     },
     {
