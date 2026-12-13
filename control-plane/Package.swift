@@ -23,7 +23,7 @@ let package = Package(
         .package(url: "https://github.com/vapor/jwt.git", from: "5.1.0"),
         .package(
             url: "https://github.com/samcat116/swift-ssf.git",
-            revision: "5fe0c0247c02922876a8a76f93f42102625ba635"),
+            revision: "67a1ecc8213bdf0af987404dcca9164e238588b7"),
         .package(url: "https://github.com/swift-server/async-http-client.git", from: "1.24.0"),
         .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0"..<"5.0.0"),
         .package(url: "https://github.com/apple/swift-configuration.git", from: "1.2.0"),
