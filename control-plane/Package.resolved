@@ -1,5 +1,5 @@
 {
-  "originHash" : "a4cdf66c08bbadf8207b7b8ff4ae95c45b004fea40152f87ac1bf7f2c9b6cf92",
+  "originHash" : "3070c64c773584d7ae3262b057efe4711b172f4ab202a0c263c098d1c3db0a0b",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -456,7 +456,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/samcat116/swift-ssf.git",
       "state" : {
-        "revision" : "67a1ecc8213bdf0af987404dcca9164e238588b7"
+        "revision" : "1ab3d1e612a2e2a29eea752eb6f10daec805e5d4"
       }
     },
     {
