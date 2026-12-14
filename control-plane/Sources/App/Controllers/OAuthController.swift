@@ -281,48 +281,96 @@ struct OAuthController: RouteCollection {
         )
     }
 
+    /// What one refresh attempt decided, carried out of its transaction so a
+    /// replay's revocation commits before the request reports the failure.
+    private enum RefreshOutcome: Sendable {
+        case rotated(TokenResponse)
+        case rejected(String)
+        case replayed(sessionID: UUID?)
+    }
+
     private func refreshSession(_ refreshToken: String, req: Request) async throws -> TokenResponse {
         let hash = CLISession.hashToken(refreshToken)
 
-        if let session = try await CLISession.query(on: req.db)
-            .filter(\.$refreshTokenHash == hash)
-            .first()
-        {
-            guard !session.isRevoked, !session.isRefreshTokenExpired else {
-                throw OAuthError.invalidGrant("Session revoked or expired")
+        // Rotation is a read-check-write on one row, so it runs under that
+        // row's lock: every decision below is made against the session as it
+        // stands once no other refresh, replay or revocation can move it.
+        // Without the lock two requests presenting the same refresh token could
+        // both pass the checks and both report success, the later save
+        // silently replacing the pair the earlier one had just handed out.
+        let outcome = try await req.db.transaction { db -> RefreshOutcome in
+            guard let sql = db as? any SQLDatabase else {
+                throw Abort(.internalServerError, reason: "Unsupported database")
+            }
+            // Lock the session this token names as either its current or its
+            // rotated-out refresh token. A concurrent refresh of the same token
+            // queues here; when the winner commits, PostgreSQL re-checks this
+            // predicate against the rotated row, which still matches through
+            // `previous_refresh_token_hash`, so the loser re-reads it below and
+            // takes the replay branch instead of rotating a stale copy.
+            try await sql.raw(
+                """
+                SELECT id FROM \(ident: CLISession.schema)
+                WHERE refresh_token_hash = \(bind: hash) OR previous_refresh_token_hash = \(bind: hash)
+                FOR UPDATE
+                """
+            ).run()
+
+            if let session = try await CLISession.query(on: db)
+                .filter(\.$refreshTokenHash == hash)
+                .first()
+            {
+                guard !session.isRevoked, !session.isRefreshTokenExpired else {
+                    return .rejected("Session revoked or expired")
+                }
+
+                let (newAccessToken, newRefreshToken) = session.rotate()
+                try await session.save(on: db)
+
+                return .rotated(
+                    TokenResponse(
+                        accessToken: newAccessToken,
+                        tokenType: "Bearer",
+                        expiresIn: Int(CLISession.accessTokenLifetime),
+                        refreshToken: newRefreshToken
+                    ))
             }
 
-            let (newAccessToken, newRefreshToken) = session.rotate()
-            try await session.save(on: req.db)
+            // Replay of an already-rotated refresh token means the credential
+            // leaked (or the client lost the rotation response); either way the
+            // session can no longer be trusted. A concurrent duplicate of a
+            // refresh that just won lands here too: only one request may
+            // consume a refresh token, and a second presentation is reuse
+            // whether or not the first had finished. The CLI serializes its
+            // own refreshes, so a legitimate client never sends one.
+            if let replayed = try await CLISession.query(on: db)
+                .filter(\.$previousRefreshTokenHash == hash)
+                .first(), !replayed.isRevoked
+            {
+                replayed.revokedAt = Date()
+                try await replayed.save(on: db)
+                return .replayed(sessionID: replayed.id)
+            }
 
-            return TokenResponse(
-                accessToken: newAccessToken,
-                tokenType: "Bearer",
-                expiresIn: Int(CLISession.accessTokenLifetime),
-                refreshToken: newRefreshToken
-            )
+            return .rejected("Invalid refresh token")
         }
 
-        // Replay of an already-rotated refresh token means the credential
-        // leaked (or the client lost the rotation response); either way the
-        // session can no longer be trusted.
-        if let replayed = try await CLISession.query(on: req.db)
-            .filter(\.$previousRefreshTokenHash == hash)
-            .first(), !replayed.isRevoked
-        {
+        switch outcome {
+        case .rotated(let response):
+            return response
+        case .rejected(let reason):
+            throw OAuthError.invalidGrant(reason)
+        case .replayed(let sessionID):
             var metadata: Logger.Metadata = ["strato.session.kind": .string("oauth")]
-            if let sessionID = replayed.id {
+            if let sessionID {
                 metadata["strato.session.id"] = .string(sessionID.uuidString)
             }
             req.logger.warning(
                 "Refresh token replay detected; revoking CLI session",
                 metadata: metadata
             )
-            replayed.revokedAt = Date()
-            try await replayed.save(on: req.db)
+            throw OAuthError.invalidGrant("Invalid refresh token")
         }
-
-        throw OAuthError.invalidGrant("Invalid refresh token")
     }
 
     struct RevokeRequest: Content {
@@ -336,18 +384,23 @@ struct OAuthController: RouteCollection {
             return .ok
         }
 
+        // One conditional UPDATE rather than find-then-save, so a refresh
+        // racing this request can't slip between the lookup and the write. If
+        // that refresh commits first, PostgreSQL re-checks this predicate on
+        // the rotated row, where the refresh token the client presented is now
+        // the previous one, so the revocation still lands. Presenting a
+        // rotated-out refresh token is reuse, which the token endpoint answers
+        // by revoking the session too.
         let hash = CLISession.hashToken(request.token)
-        let session = try await CLISession.query(on: req.db)
+        try await CLISession.query(on: req.db)
+            .filter(\.$revokedAt == nil)
             .group(.or) { group in
                 group.filter(\.$accessTokenHash == hash)
                 group.filter(\.$refreshTokenHash == hash)
+                group.filter(\.$previousRefreshTokenHash == hash)
             }
-            .first()
-
-        if let session, !session.isRevoked {
-            session.revokedAt = Date()
-            try await session.save(on: req.db)
-        }
+            .set(\.$revokedAt, to: Date())
+            .update()
 
         return .ok
     }
@@ -396,30 +449,79 @@ struct OAuthController: RouteCollection {
 
     func approveDevice(req: Request) async throws -> HTTPStatus {
         let user = try req.auth.require(User.self)
+        let userID = try user.requireID()
         let authorization = try await pendingAuthorization(req: req)
 
         let approval = (try? req.content.decode(ApproveDeviceRequest.self)) ?? ApproveDeviceRequest(restriction: nil)
+        // Narrowing only: the approver may hand out less than the client
+        // asked for, never more. An approval that tried to widen a requested
+        // restriction would let a hostile client's phrasing — "just read
+        // access, honestly" — end up meaning something else. Resolved before
+        // the transition takes its row lock: the requested restriction only
+        // changes in the winning approval, and any request that loses to it
+        // is refused at the write boundary below.
+        let narrowed: CredentialRestriction?
         if let payload = approval.restriction {
-            // Narrowing only: the approver may hand out less than the client
-            // asked for, never more. An approval that tried to widen a
-            // requested restriction would let a hostile client's phrasing —
-            // "just read access, honestly" — end up meaning something else.
-            authorization.store(
-                restriction: try await CredentialRestriction.resolve(
-                    payload, issuedUnder: authorization.restriction, on: req.db))
+            narrowed = try await CredentialRestriction.resolve(
+                payload, issuedUnder: authorization.restriction, on: req.db)
+        } else {
+            narrowed = nil
         }
 
-        authorization.status = DeviceAuthorization.Status.approved.rawValue
-        authorization.$user.id = try user.requireID()
-        try await authorization.save(on: req.db)
+        try await Self.transitionPending(authorization, on: req.db) { pending in
+            if let narrowed {
+                pending.store(restriction: narrowed)
+            }
+            pending.status = DeviceAuthorization.Status.approved.rawValue
+            pending.$user.id = userID
+        }
         return .ok
     }
 
     func denyDevice(req: Request) async throws -> HTTPStatus {
         let authorization = try await pendingAuthorization(req: req)
-        authorization.status = DeviceAuthorization.Status.denied.rawValue
-        try await authorization.save(on: req.db)
+        try await Self.transitionPending(authorization, on: req.db) { pending in
+            pending.status = DeviceAuthorization.Status.denied.rawValue
+        }
         return .ok
+    }
+
+    /// Moves a device authorization out of `pending` exactly once.
+    ///
+    /// `pendingAuthorization` reads without a lock, and the browser request
+    /// that read it may be held up for any length of time before it writes.
+    /// By then the authorization may have been approved, denied, redeemed or
+    /// left to expire, and saving the stale copy would overwrite that: an
+    /// approval landing after redemption would make the device code
+    /// redeemable a second time. So the transition re-reads the row under its
+    /// lock and applies `transition` only if it is still pending and
+    /// unexpired; a request that lost gets the same 404 as a code that was
+    /// never pending.
+    private static func transitionPending(
+        _ authorization: DeviceAuthorization,
+        on db: any Database,
+        _ transition: @escaping @Sendable (DeviceAuthorization) -> Void
+    ) async throws {
+        let authorizationID = try authorization.requireID()
+        try await db.transaction { db in
+            guard let sql = db as? any SQLDatabase else {
+                throw Abort(.internalServerError, reason: "Unsupported database")
+            }
+            try await sql.raw(
+                "SELECT id FROM \(ident: DeviceAuthorization.schema) WHERE id = \(bind: authorizationID) FOR UPDATE"
+            ).run()
+
+            guard
+                let current = try await DeviceAuthorization.find(authorizationID, on: db),
+                current.status == DeviceAuthorization.Status.pending.rawValue,
+                !current.isExpired
+            else {
+                throw Abort(.notFound, reason: "Unknown or expired code")
+            }
+
+            transition(current)
+            try await current.save(on: db)
+        }
     }
 
     // MARK: - Session management (Settings)
