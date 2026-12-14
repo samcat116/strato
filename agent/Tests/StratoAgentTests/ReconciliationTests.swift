@@ -171,6 +171,9 @@ struct ReconciliationTests {
         private(set) var recordedEdges: [(id: String, nonces: AppliedEdgeNonces)] = []
         /// When set, every action throws this error.
         var failWith: (any Error)?
+        /// When set, only this step throws `failWith`, so an item can apply
+        /// its earlier steps and then fail part-way (STR-376).
+        var failOnStep: ReconcileStep?
         var beforeGuestConvergence: (@Sendable () async -> Void)?
         func setGuestConvergenceGate(_ gate: @escaping @Sendable () async -> Void) { beforeGuestConvergence = gate }
 
@@ -178,8 +181,9 @@ struct ReconciliationTests {
             self.presence = presence
         }
 
-        func setFailure(_ error: (any Error)?) {
+        func setFailure(_ error: (any Error)?, onStep step: ReconcileStep? = nil) {
             failWith = error
+            failOnStep = step
         }
 
         func setAdoptedStatus(_ status: VMStatus) {
@@ -221,7 +225,7 @@ struct ReconciliationTests {
         }
 
         func adoptVM(_ item: ReconcileWorkItem) throws -> VMStatus {
-            if let failWith { throw failWith }
+            if let failWith, failOnStep == nil || failOnStep == .adopt { throw failWith }
             performed.append((.adopt, item.id))
             presence[item.id] = .managed(adoptedStatus)
             return adoptedStatus
@@ -233,7 +237,7 @@ struct ReconciliationTests {
 
         func perform(_ step: ReconcileStep, item: ReconcileWorkItem) async throws {
             if step == .convergeGuestConfig { await beforeGuestConvergence?() }
-            if let failWith { throw failWith }
+            if let failWith, failOnStep == nil || failOnStep == step { throw failWith }
             performed.append((step, item.id))
             switch step {
             case .create: presence[item.id] = .managed(.created)
@@ -957,6 +961,113 @@ struct ReconciliationTests {
         #expect(after.map(\.step) == [.shutdown])
         let generation = await reconciler.observedGeneration(for: vmId.uuidString)
         #expect(generation == 5)
+    }
+
+    @Test("A stale generation cannot undo a newer generation that partially applied and failed transiently")
+    func staleGenerationAfterPartialTransientFailure() async {
+        struct Boom: Error {}
+        let vmId = UUID()
+        let id = vmId.uuidString
+        let actuator = MockActuator()
+        let clock = TestClock()
+        let reconciler = makeReconciler(actuator, now: clock.now)
+
+        // Generation 4 is the last success: nothing here, nothing wanted.
+        await reconciler.apply(Self.sync([Self.desired(vmId, status: .absent, generation: 4)]))
+        _ = await actuator.waitForReports(1)
+        #expect(await reconciler.observedGeneration(for: id) == 4)
+
+        // Generation 6 is accepted, creates the VM, then fails to boot.
+        await actuator.setFailure(Boom(), onStep: .boot)
+        await reconciler.apply(Self.sync([Self.desired(vmId, status: .running, generation: 6)]))
+        _ = await actuator.waitForReports(2)
+        #expect(await actuator.performed.map(\.step) == [.create])
+        #expect(await actuator.presence[id] == .managed(.created))
+        #expect(await reconciler.failedGeneration(for: id) == 6)
+
+        // A delayed generation 5 is above the last success and unequal to the
+        // failed generation. It must neither delete what 6 built nor, by
+        // succeeding, erase 6's failure.
+        await actuator.setFailure(nil)
+        await reconciler.apply(Self.sync([Self.desired(vmId, status: .absent, generation: 5)]))
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        #expect(await actuator.performed.map(\.step) == [.create])
+        #expect(await actuator.presence[id] == .managed(.created))
+        #expect(await actuator.reportCount == 2)
+        #expect(await reconciler.observedGeneration(for: id) == 4)
+        #expect(await reconciler.failedGeneration(for: id) == 6)
+        #expect(await reconciler.failureClassification(for: id) == .transient)
+        #expect(await reconciler.lastError(for: id) != nil)
+
+        // The accepted generation itself still retries after its backoff and
+        // finishes from where it stopped.
+        clock.advance(by: 60)
+        await reconciler.apply(Self.sync([Self.desired(vmId, status: .running, generation: 6)]))
+        _ = await actuator.waitForReports(3)
+        #expect(await actuator.performed.map(\.step) == [.create, .boot])
+        #expect(await reconciler.observedGeneration(for: id) == 6)
+        #expect(await reconciler.lastError(for: id) == nil)
+    }
+
+    @Test("A stale generation cannot run or clear a newer permanent failure; a newer generation still can")
+    func staleGenerationAfterPartialPermanentFailure() async {
+        let vmId = UUID()
+        let id = vmId.uuidString
+        let actuator = MockActuator()
+        let reconciler = makeReconciler(actuator)
+
+        await actuator.setFailure(StorageBackendError.hostMisconfiguration("qemu-img missing"), onStep: .boot)
+        await reconciler.apply(Self.sync([Self.desired(vmId, status: .running, generation: 6)]))
+        _ = await actuator.waitForReports(1)
+        #expect(await actuator.performed.map(\.step) == [.create])
+        #expect(await reconciler.failureClassification(for: id) == .permanent)
+
+        await actuator.setFailure(nil)
+        await reconciler.apply(Self.sync([Self.desired(vmId, status: .absent, generation: 5)]))
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        #expect(await actuator.performed.map(\.step) == [.create])
+        #expect(await actuator.presence[id] == .managed(.created))
+        #expect(await reconciler.failedGeneration(for: id) == 6)
+        #expect(await reconciler.failureClassification(for: id) == .permanent)
+        // Rejected as stale, not counted as a suppressed retry of generation 6.
+        #expect(await reconciler.retryCapSuppressions == 0)
+
+        // Generation 6 itself stays suppressed, exactly as before.
+        await reconciler.apply(Self.sync([Self.desired(vmId, status: .running, generation: 6)]))
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        #expect(await actuator.performed.map(\.step) == [.create])
+        #expect(await reconciler.retryCapSuppressions == 1)
+
+        // A newer generation re-arms convergence.
+        await reconciler.apply(Self.sync([Self.desired(vmId, status: .running, generation: 7)]))
+        _ = await actuator.waitForReports(2)
+        #expect(await actuator.performed.map(\.step) == [.create, .boot])
+        #expect(await reconciler.observedGeneration(for: id) == 7)
+        #expect(await reconciler.lastError(for: id) == nil)
+    }
+
+    @Test("A tombstone minted from the last success still tears down below a failed accepted generation")
+    func tombstoneBelowAcceptedFailedGenerationStillDeletes() async {
+        struct Boom: Error {}
+        let vmId = UUID()
+        let id = vmId.uuidString
+        let actuator = MockActuator()
+        let reconciler = makeReconciler(actuator)
+
+        await actuator.setFailure(Boom(), onStep: .boot)
+        await reconciler.apply(Self.sync([Self.desired(vmId, status: .running, generation: 6)]))
+        _ = await actuator.waitForReports(1)
+        #expect(await actuator.presence[id] == .managed(.created))
+        #expect(await reconciler.observedGeneration(for: id) == 0)
+
+        // The row is gone. The control plane mints the tombstone one past the
+        // reported observed generation, which is below accepted generation 6.
+        await actuator.setFailure(nil)
+        let tombstone = DesiredWorkloadTombstone(kind: .vm, workloadId: vmId, generation: 1)
+        await reconciler.apply(Self.sync([], tombstones: [tombstone]))
+        _ = await actuator.waitForReports(2)
+        #expect(await actuator.performed.map(\.step) == [.create, .delete])
+        #expect(await actuator.presence[id] == nil)
     }
 
     @Test("Orphan is re-adopted and then converged toward the desired status")

@@ -381,8 +381,12 @@ extension Reconciler {
             let id = entry.workloadId.uuidString
             desiredIds.insert(id)
 
+            // Stale: an older sync must never undo a newer one. This only sees
+            // the last *success*; the reconciler's admission also rejects
+            // anything below a newer generation that was accepted and failed
+            // (STR-376).
             if let applied = lastApplied[id], entry.generation < applied {
-                continue  // stale: an older sync must never undo a newer one
+                continue
             }
 
             let presence = present[id]

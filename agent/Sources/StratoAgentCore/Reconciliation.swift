@@ -108,6 +108,28 @@ public actor Reconciler {
     /// Last generation fully applied per workload. Rejects older syncs (the
     /// generation guard) and feeds `observed_generation` in reports.
     private var lastApplied: [WorkloadRef: Int64] = [:]
+    /// Highest generation admitted for execution per workload (STR-376):
+    /// replay protection, kept apart from `lastApplied`, which is observed
+    /// success.
+    ///
+    /// It advances when an item is admitted, before any fallible side
+    /// effect, and never moves back on failure. Without it, a generation that
+    /// partially applied and then failed left only `lastApplied` (the older
+    /// success) and an equal-generation failure check behind, so a delayed
+    /// generation between the two was admitted, could undo the partial
+    /// change, and on success cleared the newer failure. Retries of the
+    /// accepted generation and anything newer stay admissible.
+    ///
+    /// Tombstones raise the floor but are not checked against it: the control
+    /// plane mints their generation from the reported `observed_generation`
+    /// (last success + 1), which can sit below a generation that was accepted
+    /// and failed. Refusing them would keep a row-less workload alive forever.
+    ///
+    /// In-process, like `lastApplied`: a restarted agent starts with no floor
+    /// and its first sync, a full snapshot of current intent, sets it again.
+    /// Durable edge nonces (STR-151) are what keep reboots and restores from
+    /// replaying across that restart; this map does not need to.
+    private var accepted: [WorkloadRef: Int64] = [:]
     /// Generation currently being converged per workload, so the periodic
     /// sync doesn't stack duplicate work behind a long-running item (e.g. a
     /// multi-GB image download).
@@ -467,6 +489,9 @@ public actor Reconciler {
         for item in items {
             guard shouldExecute(item) else { continue }
             let ref = WorkloadRef(item)
+            // Accept before anything below can fail, so a generation that
+            // partially applies still makes every older one stale (STR-376).
+            accepted[ref] = max(accepted[ref] ?? item.generation, item.generation)
 
             // Converged-but-newer-generation items (no steps) just advance the
             // applied generation; no need to occupy the workload lane. Their
@@ -660,6 +685,21 @@ public actor Reconciler {
 
     private func shouldExecute(_ item: ReconcileWorkItem) -> Bool {
         let ref = WorkloadRef(item)
+        // Below the accepted generation is stale even when that generation
+        // never succeeded: the planner only knows `lastApplied`, and an older
+        // input admitted here could undo a partial apply and clear its
+        // failure (STR-376). Tombstones are exempt; see `accepted`.
+        if !item.isTombstone, let floor = accepted[ref], item.generation < floor {
+            logger.debug(
+                "Ignoring desired state older than the accepted generation",
+                metadata: [
+                    "kind": .string(item.kind.protocolValue),
+                    "workloadId": .string(item.id),
+                    "generation": .stringConvertible(item.generation),
+                    "acceptedGeneration": .stringConvertible(floor),
+                ])
+            return false
+        }
         if let running = inFlight[ref], running >= item.generation {
             // The same (or a newer) generation is already converging; the
             // level-triggered timer will pick up any residual drift afterward.
