@@ -82,7 +82,11 @@ site — `iam:setPolicy` for bindings, `quota:manage` for quotas,
 - **`manage_ou` / `view_ou` are dead.** Folder-scoped authorization resolves to
   the *root organization's* `manage_members` / `view_organization` throughout
   (`ResourceQuotaController`, `OrganizationalUnitController`), so an org admin
-  implicitly administers every folder. The folder-level binding API
+  implicitly administers every folder. (STR-370 moved the folder routes onto
+  `folder:create` / `folder:update` / `folder:delete`, decided at the
+  organization and at the folder; the scope is still the organization, so a
+  folder-level grant alone does not restructure the tree.) `DELETE
+  /api/organizations/:id` likewise asks `org:delete` rather than `org:update`. The folder-level binding API
   ([#862](https://github.com/samcat116/strato/issues/862)) is where per-folder
   gates would start using these.
 - **`manage_agents` gates site and floating-IP-pool creation** — cross-service
@@ -145,6 +149,7 @@ summary are all assembled from it, so there is one answer rather than three.
 | `GET /api/organizations/:id/search` / `GET /api/hierarchy/search` | matching folders/projects/VMs org-wide | `HierarchySearchService.readable`, one batch per result kind |
 | `GET /api/organizations/:id/ous`, `.../ous/:ouID/ous` | the org's whole folder structure | `folder:read` per folder |
 | `GET /api/organizations/:id/path/:type/:id` | folder/project/VM names for an arbitrary entity | `HierarchyPathResolver.visibleComponents`, one batch per component type |
+| `GET /api/organizations/:id/ous/:ouID`, `.../ous/:ouID/tree` | any folder in the org and its whole subtree, by id | `folder:read` on the folder; the tree decides each descendant in one batch, leaves out unreadable ones and lists a readable folder beneath one under its nearest readable ancestor (STR-371) |
 
 One row survives without a decision of its own, documented at the call site:
 folders on the path down to a readable project — dropping those disconnects the
@@ -194,7 +199,6 @@ never joined. Nothing covered the route.
 | -- | -- | -- |
 | `GET /api/organizations/:id/groups` | every group in the org, and `getMembers` discloses emails | `group:read` exists, so this is fixable the same way; identity-plane inventory rather than the project one |
 | `GET /api/organizations/:id/webhooks` | every subscription in the org, **including delivery URLs** | no `webhook:*` actions in the registry, so there is nothing to decide on yet — registering them comes first |
-| `GET /api/organizations/:id/ous/:ouID` and the folder mutation routes | any folder in the org, by id | an *item*-route gap, not a list one: the controller gates on `requireMember` where `folder:read` / `folder:update` exist |
 | `GET /api/projects` candidate set | nothing — an under-grant | bounded by membership rows, so a binding reaching a project in an org the caller holds no membership row in is hidden from the list while the item route allows it. A bound must come from grants, not membership, or it decides silently |
 
 Weaker container gates worth revisiting (SUSPECT, not confirmed leaks):

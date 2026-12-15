@@ -3,6 +3,9 @@ name: PR Validation
 # Broad Swift suites remain opt-in. The Agent Protocol Contract job runs the
 # focused wire compatibility tests because schema evolution must be checked
 # before merge, including when multiple branches add features concurrently.
+# The Swift compile jobs build production targets only: a green check means the
+# code compiles, not that its tests were built or run. ADR 0011
+# (docs/adr/0011-keep-swift-tests-manual-in-pr-ci.md) records that policy.
 on:
   pull_request:
     branches:
@@ -450,7 +453,7 @@ jobs:
   # /home//.local/.../env.sh) — a toolchain bump means rebuilding the runner
   # image together with the Dockerfiles.
   build-swift-packages:
-    name: Build Swift Packages
+    name: Compile Swift Packages (tests not built)
     needs: changes
     if: needs.changes.outputs.agent == 'true' || needs.changes.outputs.shared == 'true' || needs.changes.outputs.cli == 'true' || needs.changes.outputs.api_client == 'true' || needs.changes.outputs.cp_backend == 'true' || needs.changes.outputs.firecracker == 'true' || needs.changes.outputs.workflow == 'true' || needs.changes.outputs.ci_scripts == 'true'
     runs-on: swift-runners-strato
@@ -577,7 +580,7 @@ jobs:
   # Control-plane compile check. No Postgres, no cvc5, no test run: the suite
   # that needed them does not run on PRs anymore.
   build-control-plane:
-    name: Build Control Plane
+    name: Compile Control Plane (tests not built)
     needs: changes
     if: needs.changes.outputs.cp_backend == 'true' || needs.changes.outputs.shared == 'true' || needs.changes.outputs.workflow == 'true' || needs.changes.outputs.ci_scripts == 'true'
     runs-on: swift-runners-strato

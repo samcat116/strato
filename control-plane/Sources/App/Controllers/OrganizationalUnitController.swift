@@ -66,7 +66,11 @@ struct OrganizationalUnitController: RouteCollection {
             throw Abort(.badRequest, reason: "Folder does not belong to the specified organization")
         }
 
-        // Get counts
+        // Membership reaches the organization, not the folders in it (STR-371):
+        // knowing a folder's id is not a grant to read it.
+        try await Self.requireReadable(ou, on: req)
+
+        // Counts over all children, as the list endpoints report them.
         let childOuCount = try await OrganizationalUnit.query(on: req.db)
             .filter(\.$parentOU.$id, .equal, ouID)
             .count()
@@ -89,8 +93,10 @@ struct OrganizationalUnitController: RouteCollection {
 
         let createRequest = try req.content.decodeValidated(CreateOrganizationalUnitRequest.self)
 
-        // Verify user has admin access to organization
-        try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+        // Gate on the organization first, so a caller without the action learns
+        // nothing about the parent id they named.
+        try await OrganizationAccessService.requireOrganizationAction(
+            "folder:create", organizationID: organizationID, on: req)
 
         // Validate parent OU if specified
         var parentOU: OrganizationalUnit?
@@ -104,6 +110,9 @@ struct OrganizationalUnitController: RouteCollection {
                 throw Abort(.badRequest, reason: "Parent folder must belong to the same organization")
             }
 
+            try await OrganizationAccessService.requireFolderAction(
+                "folder:create", organizationID: organizationID,
+                target: IAMNode(type: .organizationalUnit, id: parentOUID), on: req)
             parentOU = parent
         }
 
@@ -153,8 +162,8 @@ struct OrganizationalUnitController: RouteCollection {
 
         let updateRequest = try req.content.decodeValidated(UpdateOrganizationalUnitRequest.self)
 
-        // Verify user has admin access
-        try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+        try await OrganizationAccessService.requireOrganizationAction(
+            "folder:update", organizationID: organizationID, on: req)
 
         guard let ou = try await OrganizationalUnit.find(ouID, on: req.db) else {
             throw Abort(.notFound, reason: "Folder not found")
@@ -164,6 +173,10 @@ struct OrganizationalUnitController: RouteCollection {
         if ou.$organization.id != organizationID {
             throw Abort(.badRequest, reason: "Folder does not belong to the specified organization")
         }
+
+        try await OrganizationAccessService.requireFolderAction(
+            "folder:update", organizationID: organizationID,
+            target: IAMNode(type: .organizationalUnit, id: ouID), on: req)
 
         // Update fields
         if let name = updateRequest.name {
@@ -215,8 +228,8 @@ struct OrganizationalUnitController: RouteCollection {
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization or folder ID")
         let ouID = try req.requireUUIDParameter("ouID", reason: "Invalid organization or folder ID")
 
-        // Verify user has admin access
-        try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+        try await OrganizationAccessService.requireOrganizationAction(
+            "folder:delete", organizationID: organizationID, on: req)
 
         guard let ou = try await OrganizationalUnit.find(ouID, on: req.db) else {
             throw Abort(.notFound, reason: "Folder not found")
@@ -226,6 +239,10 @@ struct OrganizationalUnitController: RouteCollection {
         if ou.$organization.id != organizationID {
             throw Abort(.badRequest, reason: "Folder does not belong to the specified organization")
         }
+
+        try await OrganizationAccessService.requireFolderAction(
+            "folder:delete", organizationID: organizationID,
+            target: IAMNode(type: .organizationalUnit, id: ouID), on: req)
 
         // Check for dependent resources
         let childOUCount = try await OrganizationalUnit.query(on: req.db)
@@ -280,7 +297,12 @@ struct OrganizationalUnitController: RouteCollection {
             throw Abort(.badRequest, reason: "Folder does not belong to the specified organization")
         }
 
-        return try await buildOUTree(ou: rootOU, on: req.db)
+        // The root is decided like `show`, and every descendant on its own node
+        // (STR-371): a grant on the root usually reaches the whole subtree, but
+        // a guardrail or authored policy can take part of it back.
+        try await Self.requireReadable(rootOU, on: req)
+
+        return try await buildOUTree(ou: rootOU, on: req)
     }
 
     func move(req: Request) async throws -> OrganizationalUnitResponse {
@@ -291,8 +313,8 @@ struct OrganizationalUnitController: RouteCollection {
 
         let moveRequest = try req.content.decode(MoveOrganizationalUnitRequest.self)
 
-        // Verify user has admin access
-        try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+        try await OrganizationAccessService.requireOrganizationAction(
+            "folder:update", organizationID: organizationID, on: req)
 
         guard let ou = try await OrganizationalUnit.find(ouID, on: req.db) else {
             throw Abort(.notFound, reason: "Folder not found")
@@ -302,6 +324,10 @@ struct OrganizationalUnitController: RouteCollection {
         if ou.$organization.id != organizationID {
             throw Abort(.badRequest, reason: "Folder does not belong to the specified organization")
         }
+
+        try await OrganizationAccessService.requireFolderAction(
+            "folder:update", organizationID: organizationID,
+            target: IAMNode(type: .organizationalUnit, id: ouID), on: req)
 
         // Validate new parent
         var newParent: OrganizationalUnit?
@@ -323,6 +349,14 @@ struct OrganizationalUnitController: RouteCollection {
 
             newParent = parent
         }
+
+        // Moving a folder under a parent places it there, so the destination is
+        // asked the same question a create under it would be.
+        try await OrganizationAccessService.requireFolderAction(
+            "folder:create", organizationID: organizationID,
+            target: moveRequest.newParentOuId.map { IAMNode(type: .organizationalUnit, id: $0) }
+                ?? IAMNode(type: .organization, id: organizationID),
+            on: req)
 
         // Update the OU and everything materializing a path beneath it in one
         // transaction: a half-rewritten subtree is drift no reader can detect.
@@ -390,8 +424,8 @@ struct OrganizationalUnitController: RouteCollection {
 
         let createRequest = try req.content.decodeValidated(CreateOrganizationalUnitRequest.self)
 
-        // Verify user has admin access to organization
-        try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+        try await OrganizationAccessService.requireOrganizationAction(
+            "folder:create", organizationID: organizationID, on: req)
 
         // Validate parent OU exists and belongs to organization
         guard let parentOU = try await OrganizationalUnit.find(parentOUID, on: req.db) else {
@@ -402,6 +436,10 @@ struct OrganizationalUnitController: RouteCollection {
         if parentOU.$organization.id != organizationID {
             throw Abort(.badRequest, reason: "Parent folder must belong to the same organization")
         }
+
+        try await OrganizationAccessService.requireFolderAction(
+            "folder:create", organizationID: organizationID,
+            target: IAMNode(type: .organizationalUnit, id: parentOUID), on: req)
 
         // Check for name uniqueness within parent scope
         let existingOU = try await OrganizationalUnit.query(on: req.db)
@@ -466,6 +504,17 @@ struct OrganizationalUnitController: RouteCollection {
         return folders.filter { folder in folder.id.map(allowed.contains) ?? false }
     }
 
+    /// Throws `.forbidden` unless the caller may read `folder`.
+    ///
+    /// The refusal carries nothing about the folder: not its name, its
+    /// description, or how much is in it.
+    private static func requireReadable(_ folder: OrganizationalUnit, on req: Request) async throws {
+        let folderID = try folder.requireID()
+        guard try await req.can("folder:read", on: IAMNode(type: .organizationalUnit, id: folderID)) else {
+            throw Abort(.forbidden, reason: "Folder access required")
+        }
+    }
+
     private static func responses(
         for ous: [OrganizationalUnit],
         on db: Database
@@ -483,24 +532,65 @@ struct OrganizationalUnitController: RouteCollection {
         }
     }
 
-    /// The subtree rooted at `ou`, from one load of its descendants and one
-    /// grouped project count over them.
+    /// The subtree rooted at `ou`, narrowed to the folders the caller may read.
     ///
-    /// The recursion this replaced cost two queries per folder, so a deep tree
-    /// paid for its own shape on every request. Descendants come from the
-    /// materialized `path` the folder already carries.
-    private func buildOUTree(ou: OrganizationalUnit, on db: Database) async throws
+    /// One load of the descendants, one batched `folder:read` decision over
+    /// them, and one grouped project count over what survives. The recursion
+    /// this replaced cost two queries per folder, so a deep tree paid for its
+    /// own shape on every request. Descendants come from the materialized
+    /// `path` the folder already carries.
+    ///
+    /// The root has already been decided by the caller. A descendant the caller
+    /// may not read is elided, the way a breadcrumb elides an unreadable
+    /// ancestor (`HierarchyPathResolver.visibleComponents`): its name,
+    /// description and project count never appear, and nothing marks the gap.
+    /// A readable folder beneath it is hoisted to its nearest readable
+    /// ancestor, so a grant further down the tree is not lost to a hidden
+    /// folder above it. Its own `path` and `depth` still describe where it
+    /// really sits; that is the materialized path any reader of the folder
+    /// already gets from `show`.
+    ///
+    /// Each surviving node's `projectCount` counts the projects directly in it,
+    /// as `show` and the list endpoints do: how much is in a folder the caller
+    /// may read, not what.
+    private func buildOUTree(ou: OrganizationalUnit, on req: Request) async throws
         -> OrganizationalUnitTreeResponse
     {
-        let descendants = try await ou.descendants(on: db)
-        let subtree = [ou] + descendants
+        let rootID = try ou.requireID()
+        let descendants = try await ou.descendants(on: req.db)
+        let readableIDs = Set(
+            try await req.canFilter(
+                "folder:read",
+                on: descendants.compactMap { folder in folder.id.map { IAMNode(type: .organizationalUnit, id: $0) } }
+            ).map(\.id))
+        let visible = descendants.filter { folder in folder.id.map(readableIDs.contains) ?? false }
+
         let projectCounts = try await Project.counts(
-            groupedBy: \.$organizationalUnit, in: subtree.compactMap { $0.id }, on: db)
+            groupedBy: \.$organizationalUnit, in: [rootID] + visible.compactMap { $0.id }, on: req.db)
+
+        // Every descendant's parent, readable or not, so a visible folder can
+        // walk up past hidden ones to the nearest node that is shown.
+        let parentByID = Dictionary(
+            descendants.compactMap { folder in folder.id.map { ($0, folder.$parentOU.id) } },
+            uniquingKeysWith: { first, _ in first })
+        let shownIDs = readableIDs.union([rootID])
+        func nearestShownAncestor(of folder: OrganizationalUnit) -> UUID? {
+            var current = folder.$parentOU.id
+            while let id = current {
+                if shownIDs.contains(id) { return id }
+                // An id outside the loaded subtree means the walk has left it;
+                // `descendants` is everything under the root, so that is a
+                // drifted path, and the folder is left out rather than guessed at.
+                guard let parent = parentByID[id] else { return nil }
+                current = parent
+            }
+            return nil
+        }
 
         var childrenByParent: [UUID: [OrganizationalUnit]] = [:]
-        for descendant in descendants {
-            guard let parentID = descendant.$parentOU.id else { continue }
-            childrenByParent[parentID, default: []].append(descendant)
+        for folder in visible {
+            guard let parentID = nearestShownAncestor(of: folder) else { continue }
+            childrenByParent[parentID, default: []].append(folder)
         }
 
         func tree(_ node: OrganizationalUnit) -> OrganizationalUnitTreeResponse {

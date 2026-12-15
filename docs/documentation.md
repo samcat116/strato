@@ -84,6 +84,7 @@ and prerequisite notes before treating it as enabled behavior. Code present in
 | [0008](./adr/0008-resolver-in-host-namespace.md) | Resolver in the host namespace |
 | [0009](./adr/0009-current-schema-baseline.md) | Current schema baseline |
 | [0010](./adr/0010-layer-network-acls-with-ovn-tiers.md) | Layer network ACLs with OVN tiers |
+| [0011](./adr/0011-keep-swift-tests-manual-in-pr-ci.md) | Keep Swift test runs manual in PR CI |
 
 Repository automation instructions under `docs/agents/` are intentionally
 excluded from the published site. Contributors should read the root `AGENTS.md`

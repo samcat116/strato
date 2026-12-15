@@ -774,6 +774,14 @@ public actor Reconciler {
         await actuator.retireGuestConfigObservation(item)
         await actuator.resourceEnforcementWillConverge(item)
         var executingStep: ReconcileStep?
+        // The durable edge record as this item starts (STR-366). Read here, on
+        // the workload's lane, rather than at plan time: an earlier item on the
+        // same lane may have performed and checkpointed an edge since this one
+        // was planned, and performing it again is exactly the replay the record
+        // exists to prevent. Nil for an item that records no edges (adoption,
+        // delete, bytes) and for a workload with no record, which plans none.
+        var edgeRecord: AppliedEdgeNonces? =
+            item.appliedEdges == nil ? nil : await actuator.observedEdgeNonces()[item.id]
         do {
             var steps = item.steps
             var index = 0
@@ -782,7 +790,59 @@ public actor Reconciler {
                 executingStep = step
                 let phase = phaseDescription(step, kind: item.kind)
                 currentPhase[ref] = phase
-                if step == .adopt {
+                let edgeAdvance: AppliedEdgeNonces? =
+                    if let final = item.appliedEdges, let current = edgeRecord {
+                        Self.edgeRecord(after: step, from: current, toward: final)
+                    } else {
+                        nil
+                    }
+                let performsEdge = step == .reboot || step == .restore
+                if edgeAdvance == nil, performsEdge, edgeRecord != nil {
+                    // Already answered since planning: skip the side effect,
+                    // keep converging the rest of the item.
+                    logger.info(
+                        "Skipping an edge this host has already applied",
+                        metadata: [
+                            "kind": .string(item.kind.protocolValue),
+                            "workloadId": .string(item.id),
+                            "generation": .stringConvertible(item.generation),
+                            "step": .string(phase),
+                        ])
+                    index += 1
+                    continue
+                }
+                if let edgeAdvance {
+                    // Write-ahead (STR-366): once a reboot or restore starts, a
+                    // crash can no longer tell whether it happened. The intent
+                    // is what a restart reads in that window, and it reads it
+                    // as performed: an edge runs at most once. Without a
+                    // durable intent the edge does not run at all. A `.boot`
+                    // that supersedes a reboot needs no intent — replaying it
+                    // is a status step, not an edge — only the checkpoint.
+                    if performsEdge {
+                        guard await actuator.recordEdgeIntent(item, edgeAdvance) else {
+                            throw EdgeIntentNotDurable(step: phase)
+                        }
+                    }
+                    do {
+                        try await watched(phase, item) {
+                            try await self.actuator.perform(step, item: item)
+                        }
+                    } catch {
+                        // Not performed, as far as this process knows, so the
+                        // next sync must plan it again: withdraw the intent.
+                        if performsEdge, let current = edgeRecord {
+                            await actuator.recordAppliedEdges(item, current)
+                        }
+                        throw error
+                    }
+                    // Acknowledge the edge now, not when the whole item
+                    // succeeds: a later step failing (guest configuration,
+                    // say) must not leave a completed reboot or restore
+                    // looking unperformed to the next generation.
+                    await actuator.recordAppliedEdges(item, edgeAdvance)
+                    edgeRecord = edgeAdvance
+                } else if step == .adopt {
                     steps =
                         Array(steps[...index])
                         + (try await watched(phase, item) {
@@ -823,9 +883,11 @@ public actor Reconciler {
             lastApplied[ref] = item.generation
             failures.removeValue(forKey: ref)
             // Every edge this entry asked for has now been applied — performed
-            // if it was planned as a step, superseded if it was not. Recorded
-            // only after the whole item succeeded, so a failed reboot retries
-            // on the next sync instead of being silently swallowed.
+            // if it was planned as a step, superseded if it was not. Performed
+            // edges were already checkpointed as their steps completed; what
+            // this adds is supersession, which is recorded only once the whole
+            // item succeeded, so a failed reboot retries on the next sync
+            // instead of being silently swallowed.
             if let edges = item.appliedEdges { await actuator.recordAppliedEdges(item, edges) }
             await actuator.resourceEnforcementDidConverge(item)
             logger.info(

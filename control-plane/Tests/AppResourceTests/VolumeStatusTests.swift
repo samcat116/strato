@@ -75,8 +75,8 @@ struct VolumeStatusTests {
 
     /// Cloning and snapshotting both require settled bytes, but only cloning can
     /// safely admit a stopped attachment: its copy holds the source VM lane.
-    /// A filesystem snapshot keeps reading through its mutable backing volume
-    /// after the VM restarts, so snapshotting remains detach-only.
+    /// A snapshot capture holds no lane, so the VM could start mid-copy and
+    /// tear it; snapshotting remains detach-only.
     @Test("Reading verbs require settled bytes and snapshots require detachment")
     func readingVerbsRequireBytesAtRest() {
         #expect(volume().canClone)

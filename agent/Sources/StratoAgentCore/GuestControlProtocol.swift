@@ -323,11 +323,6 @@ public enum GuestControlProtocol {
         /// byte-exact v1 lines in `GuestControlProtocolTests`.
         private struct RawRequest: Encodable {
             let type: String
-            var sessionId: UUID?
-            var argv: [String]?
-            var env: [String: String]?
-            var cwd: String?
-            var tty: Bool?
             var rows: Int?
             var cols: Int?
             var data: String?
@@ -336,11 +331,6 @@ public enum GuestControlProtocol {
 
             enum CodingKeys: String, CodingKey {
                 case type
-                case sessionId = "session_id"
-                case argv
-                case env
-                case cwd
-                case tty
                 case rows
                 case cols
                 case data
@@ -432,14 +422,11 @@ public enum GuestControlProtocol {
             case .getStatus:
                 raw = RawRequest(type: "get_status")
             case .exec(let request):
-                raw = RawRequest(type: "exec")
-                raw.sessionId = request.sessionId
-                raw.argv = request.argv
-                raw.env = request.env
-                raw.cwd = request.cwd
-                raw.tty = request.tty
-                raw.rows = request.rows
-                raw.cols = request.cols
+                // Shared with control-plane admission, which must size this
+                // exact line before it mints a session (STR-381).
+                return GuestExecFrame.execLine(
+                    argv: request.argv, env: request.env, cwd: request.cwd, tty: request.tty,
+                    rows: request.rows, cols: request.cols, sessionId: request.sessionId)
             case .stdin(let data):
                 raw = RawRequest(type: "stdin")
                 raw.data = data.base64EncodedString()

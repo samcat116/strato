@@ -113,7 +113,7 @@ export interface paths {
         };
         /**
          * List virtual machines
-         * @description Returns a page of the VMs the caller can read, newest first, optionally scoped to one organization.
+         * @description Returns a page of the VMs the caller can read, newest first, optionally scoped to one organization. Two paging modes. With `offset` (the default), every candidate is authorized so `total` is exact. With `cursor` (empty for the first page), each request authorizes a bounded number of candidates and returns `nextCursor` until the walk is done; a page may then hold fewer than `limit` VMs, even none, while `nextCursor` is still set, and there is no `total`. Prefer `cursor` for walking a whole list.
          */
         get: operations["listVMs"];
         put?: never;
@@ -2794,7 +2794,7 @@ export interface paths {
         post?: never;
         /**
          * Delete an organization
-         * @description Organization admins only. Cascades to the organization's folders and projects and revokes their role bindings. The seeded "Default Organization" cannot be deleted (400).
+         * @description Requires `org:delete` on the organization, which organization admins hold. Cascades to the organization's folders and projects and revokes their role bindings. The seeded "Default Organization" cannot be deleted (400).
          *
          *     Refuses with 409 when any of those projects still contains a VM or sandbox. This changed with STR-98: the cascade previously hard-deleted those VM rows, leaving guests running on agents with no record of them — and, before the same change, an agent tore such a workload down on the next sync for being unlisted. Delete or move the workloads first.
          */
@@ -2901,7 +2901,7 @@ export interface paths {
         put?: never;
         /**
          * Create a folder
-         * @description Organization admins only. Pass `parentOuId` to nest the folder; otherwise it is created at the top level. Names must be unique within the parent scope.
+         * @description Requires `folder:create` on the organization, and on the parent folder when one is given. Pass `parentOuId` to nest the folder; otherwise it is created at the top level. Names must be unique within the parent scope.
          */
         post: operations["createFolder"];
         delete?: never;
@@ -2922,17 +2922,20 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Get a folder */
+        /**
+         * Get a folder
+         * @description Requires `folder:read` on the folder; organization membership alone is refused with 403. Counts cover every direct child of the folder.
+         */
         get: operations["getFolder"];
         /**
          * Update a folder
-         * @description Organization admins only. Only `name` and `description` are mutable.
+         * @description Requires `folder:update` on the organization and on the folder. Only `name` and `description` are mutable.
          */
         put: operations["updateFolder"];
         post?: never;
         /**
          * Delete a folder
-         * @description Organization admins only. The folder must be empty: child folders or projects beneath it are rejected with 409.
+         * @description Requires `folder:delete` on the organization and on the folder. The folder must be empty: child folders or projects beneath it are rejected with 409.
          */
         delete: operations["deleteFolder"];
         options?: never;
@@ -2954,7 +2957,7 @@ export interface paths {
         };
         /**
          * Get a folder subtree
-         * @description Returns the folder and every descendant folder, recursively, with per-folder project counts.
+         * @description Returns the folder and every descendant folder the caller may read, recursively, with per-folder project counts. Requires `folder:read` on the root folder. A descendant without `folder:read` is left out, and any readable folder beneath it is listed under its nearest readable ancestor.
          */
         get: operations["getFolderTree"];
         put?: never;
@@ -2981,7 +2984,7 @@ export interface paths {
         put?: never;
         /**
          * Move a folder
-         * @description Organization admins only. Reparents the folder (a null `newParentOuId` moves it to the top level) and rewrites the materialized paths and depths of every descendant. Moving a folder into its own descendant is rejected with 400.
+         * @description Requires `folder:update` on the organization and on the folder, and `folder:create` on the destination. Reparents the folder (a null `newParentOuId` moves it to the top level) and rewrites the materialized paths and depths of every descendant. Moving a folder into its own descendant is rejected with 400.
          */
         post: operations["moveFolder"];
         delete?: never;
@@ -3007,7 +3010,7 @@ export interface paths {
         put?: never;
         /**
          * Create a child folder
-         * @description Organization admins only. The parent is taken from the path; any `parentOuId` in the body is ignored. Names must be unique within the parent.
+         * @description Requires `folder:create` on the organization and on the parent folder. The parent is taken from the path; any `parentOuId` in the body is ignored. Names must be unique within the parent.
          */
         post: operations["createChildFolder"];
         delete?: never;
@@ -6504,6 +6507,7 @@ export interface components {
             lastActivityAt: string;
             terminationRequested: boolean;
         };
+        /** @description The guest reads the whole request as one line of at most 1 MiB after JSON escaping (every `/` counts twice). A request that would exceed it is rejected with 400 before a session is created. */
         GuestExecRequest: {
             command: string[];
             env?: {
@@ -6511,7 +6515,9 @@ export interface components {
             };
             workingDir?: string;
             tty?: boolean;
+            /** @description Initial terminal rows. Omit for the guest default of 24. */
             rows?: number;
+            /** @description Initial terminal columns. Omit for the guest default of 80. */
             cols?: number;
             outputMode?: components["schemas"]["GuestExecOutputMode"];
         };
@@ -10176,10 +10182,13 @@ export interface components {
         };
         VMListPage: {
             items: components["schemas"]["VMDetail"][];
-            /** @description Total visible items, ignoring `limit`/`offset`. */
-            total: number;
+            /** @description Offset mode only: total visible items, ignoring `limit`/`offset`. */
+            total?: number;
             limit: number;
-            offset: number;
+            /** @description Offset mode only. */
+            offset?: number;
+            /** @description Cursor mode only: pass as `cursor` to continue. Absent once the walk is done. */
+            nextCursor?: string;
         };
         SandboxListPage: {
             items: components["schemas"]["SandboxDetail"][];
@@ -11345,6 +11354,8 @@ export interface operations {
                 limit?: components["parameters"]["ListLimitQuery"];
                 /** @description Number of items to skip before the page starts. */
                 offset?: components["parameters"]["ListOffsetQuery"];
+                /** @description Continue a cursor-mode walk from a previous page's `nextCursor`, or pass it empty to start one. Opaque. When present, `offset` is ignored. */
+                cursor?: string;
             };
             header?: never;
             path?: never;

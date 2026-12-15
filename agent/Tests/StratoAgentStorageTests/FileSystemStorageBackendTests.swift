@@ -834,7 +834,9 @@ struct FileSystemStorageBackendTests {
         #expect(creates.count == 1)
     }
 
-    @Test func snapshotUsesDetectedBackingFormat() async throws {
+    /// STR-375: a snapshot is a flattened copy, not an overlay that reads
+    /// through to the live volume.
+    @Test func snapshotCopiesTheVolumeUsingItsDetectedFormat() async throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let recorder = SubprocessRecorder()
@@ -847,16 +849,21 @@ struct FileSystemStorageBackendTests {
             attachment: .file(path: volumePath, format: DiskFormat(volumePath: volumePath)))
 
         #expect(snapshotPath == "\(root)/vol-1/snapshots/snap-1.qcow2")
-        let create = await recorder.invocations.first { $0.arguments.first == "create" }
-        // Overlay is qcow2, but the backing format is detected, not assumed.
+        let invocations = await recorder.invocations
+        // No overlay: nothing may name the volume as a backing file.
+        #expect(invocations.allSatisfy { !$0.arguments.contains("-b") })
+        let convert = await recorder.invocations.first { $0.arguments.first == "convert" }
+        // The copy is qcow2, but the source format is detected, not assumed.
         #expect(
-            create?.arguments
-                == ["create", "-f", "qcow2", "-b", volumePath, "-F", "raw", create?.arguments.last ?? ""])
-        #expect(FileManager.default.contents(atPath: snapshotPath) == Data("created-bytes".utf8))
+            convert?.arguments
+                == ["convert", "-f", "raw", "-O", "qcow2", volumePath, convert?.arguments.last ?? ""])
+        #expect(FileManager.default.contents(atPath: snapshotPath) == Data("convertd-bytes".utf8))
         #expect(!FileManager.default.fileExists(atPath: snapshotPath + ".partial"))
     }
 
-    @Test func snapshotDoesNotRequireParentFootprintToBeFree() async throws {
+    /// A copy occupies the volume's allocated footprint, so it is refused
+    /// before the first write when that cannot fit, like a clone.
+    @Test func snapshotRefusesBeforeWritingWhenVolumeFootprintExceedsFreeSpace() async throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let recorder = SubprocessRecorder()
@@ -872,16 +879,42 @@ struct FileSystemStorageBackendTests {
             recorder: recorder,
             freeDiskSpace: { _ in 30 * gibibyte })
 
+        await #expect(throws: StorageBackendError.self) {
+            try await backend.createSnapshot(
+                volumeId: "vol-1",
+                snapshotId: "snap-1",
+                attachment: .file(path: "\(root)/vol-1/volume.qcow2", format: .qcow2))
+        }
+
+        let invocations = await recorder.invocations
+        #expect(invocations.filter { $0.arguments.first == "convert" }.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: "\(root)/vol-1/snapshots/snap-1.qcow2"))
+    }
+
+    @Test func snapshotFitsWhenOnlyTheAllocatedFootprintIsFree() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let recorder = SubprocessRecorder()
+        let gibibyte: Int64 = 1_073_741_824
+        await recorder.stub(
+            subcommand: "info",
+            result: imageInfoJSON(
+                format: "qcow2",
+                virtualSize: 100 * gibibyte,
+                actualSize: 20 * gibibyte))
+        let backend = makeBackend(
+            root: root,
+            recorder: recorder,
+            freeDiskSpace: { _ in 30 * gibibyte })
+
         let snapshotPath = try await backend.createSnapshot(
             volumeId: "vol-1",
             snapshotId: "snap-1",
             attachment: .file(path: "\(root)/vol-1/volume.qcow2", format: .qcow2))
 
-        #expect(snapshotPath == "\(root)/vol-1/snapshots/snap-1.qcow2")
-        let create = try #require(await recorder.invocations.first { $0.arguments.first == "create" })
-        #expect(create.arguments.last?.hasPrefix(snapshotPath + ".partial.") == true)
+        let convert = try #require(await recorder.invocations.first { $0.arguments.first == "convert" })
+        #expect(convert.arguments.last?.hasPrefix(snapshotPath + ".partial.") == true)
         #expect(FileManager.default.fileExists(atPath: snapshotPath))
-        #expect(!FileManager.default.fileExists(atPath: snapshotPath + ".partial"))
     }
 
     @Test func createSnapshotIsIdempotent() async throws {
@@ -906,7 +939,123 @@ struct FileSystemStorageBackendTests {
         #expect(FileManager.default.contents(atPath: snapshotPath) == originalPointInTime)
         let invocations = await recorder.invocations
         #expect(invocations.filter { $0.arguments.first == "info" }.count == 1)
-        #expect(invocations.filter { $0.arguments.first == "create" }.count == 1)
+        #expect(invocations.filter { $0.arguments.first == "convert" }.count == 1)
+    }
+
+    /// Earlier builds wrote overlays backed by the volume. Inventory flattens
+    /// them once, and a host with only independent snapshots runs no
+    /// subprocess for the scan (STR-375).
+    @Test func inventoryFlattensLegacyOverlaySnapshotsOnce() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let recorder = SubprocessRecorder()
+        await recorder.stub(subcommand: "info", result: imageInfoJSON(format: "qcow2"))
+        let backend = makeBackend(root: root, recorder: recorder)
+        let volumeId = UUID().uuidString
+        _ = try await backend.createVolume(volumeId: volumeId, sizeBytes: 42, format: .qcow2)
+        let overlay = try writeLegacyOverlayHeader(root: root, volumeId: volumeId, snapshotId: "legacy")
+        #expect(FileSystemStorageBackend.qcow2HasBackingFile(atPath: overlay))
+
+        _ = try await backend.listVolumes()
+        _ = try await backend.listVolumes()
+
+        let converts = await recorder.invocations.filter { $0.arguments.first == "convert" }
+        #expect(converts.count == 1)
+        #expect(converts.first?.arguments.dropLast() == ["convert", "-f", "qcow2", "-O", "qcow2", overlay])
+        #expect(converts.first?.arguments.last?.hasPrefix(overlay + ".partial.") == true)
+        #expect(FileManager.default.contents(atPath: overlay) == Data("convertd-bytes".utf8))
+    }
+
+    /// A running guest's write lock makes the flatten fail. That must not
+    /// fail inventory, and it must not cost a subprocess on every sync.
+    @Test func failedLegacyOverlayFlattenKeepsInventoryAndIsThrottled() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let recorder = SubprocessRecorder()
+        await recorder.stub(subcommand: "info", result: imageInfoJSON(format: "qcow2"))
+        await recorder.stub(
+            subcommand: "convert",
+            result: ProcessResult(
+                terminationStatus: 1, standardOutput: Data(),
+                standardError: Data("Failed to get shared \"write\" lock".utf8)))
+        let backend = makeBackend(root: root, recorder: recorder)
+        let volumeId = UUID().uuidString
+        _ = try await backend.createVolume(volumeId: volumeId, sizeBytes: 42, format: .qcow2)
+        let overlay = try writeLegacyOverlayHeader(root: root, volumeId: volumeId, snapshotId: "legacy")
+        let original = FileManager.default.contents(atPath: overlay)
+
+        let first = try await backend.listVolumes()
+        let second = try await backend.listVolumes()
+
+        #expect(first.keys.contains(volumeId))
+        #expect(second.keys.contains(volumeId))
+        let converts = await recorder.invocations.filter { $0.arguments.first == "convert" }
+        #expect(converts.count == 1)
+        #expect(FileManager.default.contents(atPath: overlay) == original)
+    }
+
+    /// Inventory can run from the heartbeat while reconciliation deletes the
+    /// same snapshot. The flatten suspends on qemu-img, and publishing after
+    /// that deletion would bring back a confirmed-deleted, volume-sized file.
+    @Test func snapshotDeletedDuringLegacyFlattenStaysDeleted() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let recorder = SubprocessRecorder()
+        await recorder.stub(subcommand: "info", result: imageInfoJSON(format: "qcow2"))
+        let volumeId = UUID().uuidString
+        let deleter = Mutex<FileSystemStorageBackend?>(nil)
+        let backend = FileSystemStorageBackend(
+            logger: Logger(label: "test"),
+            volumeStoragePath: root,
+            qemuImgPath: "/fake/qemu-img",
+            freeDiskSpace: { _ in Int64.max },
+            runSubprocess: { executable, arguments, _ in
+                if arguments.first == "convert", let backend = deleter.withLock({ $0 }) {
+                    try await backend.deleteSnapshot(volumeId: volumeId, snapshotId: "legacy")
+                }
+                return await recorder.record(executable: executable, arguments: arguments)
+            })
+        _ = try await backend.createVolume(volumeId: volumeId, sizeBytes: 42, format: .qcow2)
+        let overlay = try writeLegacyOverlayHeader(root: root, volumeId: volumeId, snapshotId: "legacy")
+        deleter.withLock { $0 = backend }
+
+        _ = try await backend.listVolumes()
+        _ = try await backend.listVolumes()
+
+        let snapshots = try FileManager.default.contentsOfDirectory(atPath: "\(root)/\(volumeId)/snapshots")
+        #expect(!FileManager.default.fileExists(atPath: overlay))
+        #expect(snapshots.isEmpty)
+        // The deletion settled the scan; it is not a failure to retry.
+        let converts = await recorder.invocations.filter { $0.arguments.first == "convert" }
+        #expect(converts.count == 1)
+    }
+
+    @Test func qcow2HeaderWithoutBackingFileIsIndependent() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        var header = Data([0x51, 0x46, 0x49, 0xFB, 0, 0, 0, 3])
+        header.append(Data(repeating: 0, count: 64))
+        let path = "\(root)/independent.qcow2"
+        try header.write(to: URL(fileURLWithPath: path))
+        #expect(!FileSystemStorageBackend.qcow2HasBackingFile(atPath: path))
+        // Not qcow2 at all (a raw file), and a file too short for a header.
+        try Data(repeating: 0xAA, count: 4096).write(to: URL(fileURLWithPath: "\(root)/raw.qcow2"))
+        #expect(!FileSystemStorageBackend.qcow2HasBackingFile(atPath: "\(root)/raw.qcow2"))
+        try Data([0x51, 0x46]).write(to: URL(fileURLWithPath: "\(root)/short.qcow2"))
+        #expect(!FileSystemStorageBackend.qcow2HasBackingFile(atPath: "\(root)/short.qcow2"))
+    }
+
+    /// A minimal qcow2 v3 header whose backing-file offset is non-zero, which
+    /// is all the inventory scan reads.
+    private func writeLegacyOverlayHeader(root: String, volumeId: String, snapshotId: String) throws -> String {
+        let directory = "\(root)/\(volumeId)/snapshots"
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        var header = Data([0x51, 0x46, 0x49, 0xFB, 0, 0, 0, 3])
+        header.append(contentsOf: [0, 0, 0, 0, 0, 0, 0x01, 0x30])
+        header.append(Data(repeating: 0, count: 64))
+        let path = "\(directory)/\(snapshotId).qcow2"
+        try header.write(to: URL(fileURLWithPath: path))
+        return path
     }
 
     @Test func deleteSnapshotIsIdempotent() async throws {
@@ -1016,10 +1165,10 @@ struct FileSystemStorageBackendTests {
     }
 
     /// `detectFormat` runs the same query, so the lock reached every caller of
-    /// the shared inspection helper, not just volume info. The overlay's own
-    /// `create -b` needs no `-U` — it opens the backing file read-only
-    /// (STR-193).
-    @Test func snapshotDetectsBackingFormatOfAnImageAnotherProcessHoldsOpen() async throws {
+    /// the shared inspection helper, not just volume info (STR-193). The copy
+    /// itself must not force-share: reading an image a running guest is
+    /// writing would produce a torn snapshot, and the lock is what refuses it.
+    @Test func snapshotDetectsSourceFormatOfAnImageAnotherProcessHoldsOpen() async throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let recorder = SubprocessRecorder()
@@ -1033,11 +1182,11 @@ struct FileSystemStorageBackendTests {
             attachment: .file(path: volumePath, format: DiskFormat(volumePath: volumePath)))
 
         #expect(snapshotPath == "\(root)/vol-1/snapshots/snap-1.qcow2")
-        let create = try #require(await recorder.invocations.first { $0.arguments.first == "create" })
+        let convert = try #require(await recorder.invocations.first { $0.arguments.first == "convert" })
         #expect(
-            create.arguments
-                == ["create", "-f", "qcow2", "-b", volumePath, "-F", "raw", create.arguments.last ?? ""])
-        #expect(create.arguments.last?.hasPrefix(snapshotPath + ".partial.") == true)
+            convert.arguments
+                == ["convert", "-f", "raw", "-O", "qcow2", volumePath, convert.arguments.last ?? ""])
+        #expect(convert.arguments.last?.hasPrefix(snapshotPath + ".partial.") == true)
     }
 
     /// Force-share belongs on inspection alone. On a mutating invocation the

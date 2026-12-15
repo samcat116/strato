@@ -70,6 +70,9 @@ struct VMRunCommandRequest: Content, ValidatedRequestBody {
 
     mutating func validate() throws {
         try Validate.guestCommand(command: command, env: env, workingDir: workingDir)
+        // Recorded commands start without a terminal, over the same exec frame.
+        try Validate.guestExecFrame(
+            command: command, env: env, workingDir: workingDir, tty: false, rows: nil, cols: nil)
     }
 }
 
@@ -365,46 +368,214 @@ struct VMController: RouteCollection {
 
     /// GET /api/vms
     /// Query params: organization_id (optional) — narrows to one org's hierarchy;
-    /// limit/offset (optional) — select the page.
-    func index(req: Request) async throws -> PagedResponse<VMDetailResponse> {
-        let paging = try ListPaging.decode(from: req)
+    /// limit (optional) — the page size; and either offset (optional) for the
+    /// legacy offset page, or cursor for the bounded continuation (STR-346).
+    ///
+    /// Both modes narrow the candidates before authorization: an ordinary user
+    /// only ever has the VMs under their own grants decided
+    /// (`ProjectVisibility.leafCandidates`), so a list without
+    /// `organization_id` is not a whole-deployment scan for them.
+    ///
+    /// **Offset mode** (no `cursor`): authorizes every candidate so `total`
+    /// can count exactly what the caller may read, then slices. Kept for
+    /// clients that page by offset; its work grows with the caller's reach.
+    ///
+    /// **Cursor mode** (`cursor`, empty for the first page): walks candidates
+    /// newest first and authorizes at most `ListPaging.cursorScanBudget`
+    /// of them per request, stopping once `limit` readable VMs are found. The
+    /// page carries `nextCursor`, the position after the last candidate it
+    /// examined, until the walk is done. A page can hold fewer than `limit`
+    /// VMs, even none, while `nextCursor` is still set: the caller's readable
+    /// VMs were sparse in that stretch. There is no `total`: counting would
+    /// mean authorizing everything, which is the work this mode bounds.
+    func index(req: Request) async throws -> VMListPage {
+        let limit = try ListPaging.decodeLimit(from: req)
         // Any authenticated principal — a user, or a service account /
         // workload authenticated by JWT-SVID (issue #495). Which VMs it may
         // actually see is `canFilter`'s answer below, not this guard's.
         _ = try req.requireActingPrincipal()
 
-        // A VM reaches its organization through its project, so narrowing by org means
-        // narrowing to that org's projects. An org with no projects matches no VMs —
-        // return early rather than let an empty `~~ []` stand in for "unfiltered".
+        let scope = try await Self.candidateScope(on: req)
+        if let rawCursor = req.query[String.self, at: "cursor"] {
+            let cursor = try rawCursor.isEmpty ? nil : ListCursor(decoding: rawCursor)
+            return try await Self.cursorPage(after: cursor, limit: limit, scope: scope, on: req)
+        }
+        let paging = try ListPaging.decode(from: req)
+        return try await Self.offsetPage(paging, scope: scope, on: req)
+    }
+
+    /// The VMs a list may consider before authorization: the organization
+    /// filter intersected with the caller's candidate set.
+    enum CandidateScope: Equatable {
+        /// Nothing can match; skip the query.
+        case none
+        /// VMs in these projects, or with these ids.
+        case bounded(projectIDs: [UUID], vmIDs: [UUID])
+        case unbounded
+    }
+
+    static func candidateScope(on req: Request) async throws -> CandidateScope {
+        // A VM reaches its organization through its project, so narrowing by org
+        // means narrowing to that org's projects. An org with no projects
+        // matches no VMs.
+        var orgProjects: Set<UUID>?
+        if let orgFilter = try await OrganizationAccessService.organizationListFilter(on: req) {
+            let projectIDs = try await orgFilter.projectIDs(on: req.db)
+            if projectIDs.isEmpty { return .none }
+            orgProjects = Set(projectIDs)
+        }
+        guard
+            let candidates = try await ProjectVisibility.leafCandidates(
+                action: "vm:read", leafType: .virtualMachine, on: req)
+        else {
+            return orgProjects.map { .bounded(projectIDs: Array($0), vmIDs: []) } ?? .unbounded
+        }
+        if candidates.isEmpty { return .none }
+
+        guard let orgProjects else {
+            return .bounded(projectIDs: candidates.projectIDs, vmIDs: candidates.leafIDs)
+        }
+        // Inside one organization: the caller's projects there, plus VMs bound
+        // to them directly, kept to that organization's projects.
+        let projects = orgProjects.intersection(candidates.projectIDs)
+        var directVMs: [UUID] = []
+        if !candidates.leafIDs.isEmpty {
+            directVMs = try await VM.query(on: req.db)
+                .filter(\.$id ~~ candidates.leafIDs)
+                .filter(\.$project.$id ~~ Array(orgProjects))
+                .all(\.$id)
+                .compactMap { $0 }
+        }
+        if projects.isEmpty && directVMs.isEmpty { return .none }
+        return .bounded(projectIDs: Array(projects), vmIDs: directVMs)
+    }
+
+    /// Offset mode: the whole candidate set is authorized so `total` is exact.
+    private static func offsetPage(
+        _ paging: ListPaging, scope: CandidateScope, on req: Request
+    ) async throws -> VMListPage {
         var query = VM.query(on: req.db)
             .sort(\.$createdAt, .descending)
             .sort(\.$id, .descending)
-        if let orgFilter = try await OrganizationAccessService.organizationListFilter(on: req) {
-            let projectIDs = try await orgFilter.projectIDs(on: req.db)
-            if projectIDs.isEmpty {
-                return PagedResponse(items: [], total: 0, limit: paging.limit, offset: paging.offset)
+        switch scope {
+        case .none:
+            return VMListPage(items: [], total: 0, limit: paging.limit, offset: paging.offset)
+        case .unbounded:
+            break
+        case .bounded(let projectIDs, let vmIDs):
+            query = query.group(.or) { anyCandidate in
+                if !projectIDs.isEmpty { anyCandidate.filter(\.$project.$id ~~ projectIDs) }
+                if !vmIDs.isEmpty { anyCandidate.filter(\.$id ~~ vmIDs) }
             }
-            query = query.filter(\.$project.$id ~~ projectIDs)
         }
 
         // Authorization still precedes slicing, so totals and full pages retain
-        // Cedar's object-level decisions. Only IDs cross this fleet-wide read;
-        // NICs, addresses, enforcement and identities are loaded for one page.
+        // Cedar's object-level decisions. Only IDs cross this read; NICs,
+        // addresses, enforcement and identities are loaded for one page.
         let ids = try await query.all(\.$id).compactMap { $0 }
         let readable = try await req.canFilter("vm:read", on: ids.map { IAMNode(type: .virtualMachine, id: $0) })
         let visibleIDs = ids.filter { readable.contains(IAMNode(type: .virtualMachine, id: $0)) }
-        let selected = paging.slice(visibleIDs)
-        guard !selected.isEmpty else {
-            return PagedResponse(items: [], total: visibleIDs.count, limit: paging.limit, offset: paging.offset)
+        let items = try await details(for: paging.slice(visibleIDs), on: req)
+        return VMListPage(items: items, total: visibleIDs.count, limit: paging.limit, offset: paging.offset)
+    }
+
+    /// Cursor mode: at most `cursorScanBudget` candidates authorized, in
+    /// keyset order, and only the returned VMs enriched.
+    private static func cursorPage(
+        after start: ListCursor?, limit: Int, scope: CandidateScope, on req: Request
+    ) async throws -> VMListPage {
+        let projectIDs: [UUID]?
+        let vmIDs: [UUID]?
+        switch scope {
+        case .none:
+            return VMListPage(items: [], limit: limit, nextCursor: nil)
+        case .unbounded:
+            (projectIDs, vmIDs) = (nil, nil)
+        case .bounded(let projects, let vms):
+            (projectIDs, vmIDs) = (projects, vms)
         }
-        let visible = try await VM.query(on: req.db)
-            .filter(\.$id ~~ selected)
+        guard let sql = req.db as? any SQLDatabase else {
+            throw Abort(.internalServerError, reason: "VM listing requires an SQL database")
+        }
+
+        let budget = ListPaging.cursorScanBudget(limit: limit)
+        var cursor = start
+        var examined = 0
+        var selected: [UUID] = []
+        var exhausted = false
+        scan: while selected.count < limit && examined < budget {
+            let batchSize = min(max(limit, 100), budget - examined)
+            let batch = try await candidateBatch(
+                after: cursor, projectIDs: projectIDs, vmIDs: vmIDs, size: batchSize, on: sql)
+            let readable = try await req.canFilter(
+                "vm:read", on: batch.map { IAMNode(type: .virtualMachine, id: $0.id) })
+            // A short batch is the end of the candidates. Known before the
+            // rows are walked, so a page that fills up on the very last
+            // candidate still says the walk is done.
+            let lastBatch = batch.count < batchSize
+            for (index, row) in batch.enumerated() {
+                examined += 1
+                cursor = ListCursor(createdMicros: row.created_us, id: row.id)
+                if readable.contains(IAMNode(type: .virtualMachine, id: row.id)) {
+                    selected.append(row.id)
+                    if selected.count == limit {
+                        exhausted = lastBatch && index == batch.count - 1
+                        break scan
+                    }
+                }
+            }
+            if lastBatch {
+                exhausted = true
+                break
+            }
+        }
+
+        let items = try await details(for: selected, on: req)
+        return VMListPage(items: items, limit: limit, nextCursor: exhausted ? nil : cursor?.encoded)
+    }
+
+    private struct CandidateRow: Decodable {
+        let id: UUID
+        let created_us: Int64
+    }
+
+    /// The next `size` candidates after `cursor`, newest first. A VM's
+    /// position is its creation time in whole microseconds (exact: PostgreSQL
+    /// 14+ `extract` is numeric) and then its id, so the order is total and a
+    /// cursor survives the row it names being deleted.
+    private static func candidateBatch(
+        after cursor: ListCursor?, projectIDs: [UUID]?, vmIDs: [UUID]?, size: Int, on sql: any SQLDatabase
+    ) async throws -> [CandidateRow] {
+        let position: SQLQueryString =
+            "(extract(epoch from COALESCE(created_at, 'epoch'::timestamptz)) * 1000000)::bigint"
+        var query: SQLQueryString = "SELECT id, \(position) AS created_us FROM vms WHERE TRUE"
+        if projectIDs != nil || vmIDs != nil {
+            let scope: SQLQueryString =
+                " AND (project_id = ANY(\(bind: projectIDs ?? [])) OR id = ANY(\(bind: vmIDs ?? [])))"
+            query = query + scope
+        }
+        if let cursor {
+            let after: SQLQueryString =
+                " AND (\(position), id) < (\(bind: cursor.createdMicros), \(bind: cursor.id))"
+            query = query + after
+        }
+        let order: SQLQueryString = " ORDER BY \(position) DESC, id DESC LIMIT \(bind: size)"
+        return try await sql.raw(query + order).all(decoding: CandidateRow.self)
+    }
+
+    /// List responses for `ids`, in the order given, with NICs, addresses,
+    /// enforcement and identities loaded for these VMs only.
+    private static func details(for ids: [UUID], on req: Request) async throws -> [VMDetailResponse] {
+        guard !ids.isEmpty else { return [] }
+        let loaded = try await VM.query(on: req.db)
+            .filter(\.$id ~~ ids)
             .with(\.$networkInterfaces) {
                 $0.with(\.$addresses).with(\.$observedAddresses)
                     .with(\.$logicalNetwork).with(\.$securityGroupMemberships)
             }
-            .sort(\.$createdAt, .descending).sort(\.$id, .descending)
             .all()
+        let byID = Dictionary(loaded.compactMap { vm in vm.id.map { ($0, vm) } }, uniquingKeysWith: { a, _ in a })
+        let visible = ids.compactMap { byID[$0] }
 
         let enforcement = try await SecurityGroupService.enforcementByVM(
             visible,
@@ -414,7 +585,7 @@ struct VMController: RouteCollection {
         let identities = try await GuestIdentity.registrations(
             forVMs: visible.compactMap(\.id), on: req.db)
 
-        let items = visible.compactMap { vm -> VMDetailResponse? in
+        return visible.compactMap { vm -> VMDetailResponse? in
             guard let id = vm.id else { return nil }
             return VMDetailResponse(
                 from: vm,
@@ -423,7 +594,6 @@ struct VMController: RouteCollection {
                 instanceIdentityPrincipalId: identities[id]?.principalID,
                 instanceIdentityStatus: identities[id] == nil ? .revoked : .enabled)
         }
-        return PagedResponse(items: items, total: visibleIDs.count, limit: paging.limit, offset: paging.offset)
     }
 
     /// Fetch a VM by its :vmID route parameter and enforce a permission on it.
