@@ -222,7 +222,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/samcat116/swift-ovn.git",
       "state" : {
-        "revision" : "6b3efbe9931aff5fc5bf4087b7eebc30a5bc06fa"
+        "revision" : "51ea89d05245122d6b65449bfc0dbc885f4522a7"
       }
     },
     {
