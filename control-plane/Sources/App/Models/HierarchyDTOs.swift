@@ -15,7 +15,7 @@ struct HierarchyIssue: Content {
     /// `HierarchyRepairRequest.specificIssues` usable against a report from an
     /// earlier `GET /api/hierarchy/validate`.
     let id: UUID
-    let type: String  // "circular_reference", "broken_path", "orphaned_resource", "quota_violation"
+    let type: String  // "circular_reference", "broken_path", "orphaned_resource", "over_depth", "quota_violation"
     let severity: String  // "critical", "warning", "info"
     let entityType: String  // "ou", "project", "vm", "quota"
     let entityId: UUID

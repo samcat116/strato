@@ -99,7 +99,6 @@ struct OrganizationalUnitController: RouteCollection {
             "folder:create", organizationID: organizationID, on: req)
 
         // Validate parent OU if specified
-        var parentOU: OrganizationalUnit?
         if let parentOUID = createRequest.parentOuId {
             guard let parent = try await OrganizationalUnit.find(parentOUID, on: req.db) else {
                 throw Abort(.badRequest, reason: "Parent folder not found")
@@ -113,44 +112,11 @@ struct OrganizationalUnitController: RouteCollection {
             try await OrganizationAccessService.requireFolderAction(
                 "folder:create", organizationID: organizationID,
                 target: IAMNode(type: .organizationalUnit, id: parentOUID), on: req)
-            parentOU = parent
         }
 
-        // Check for name uniqueness within parent scope
-        let query = OrganizationalUnit.query(on: req.db)
-            .filter(\.$organization.$id, .equal, organizationID)
-            .filter(\.$name, .equal, createRequest.name)
-
-        if let parentOUID = createRequest.parentOuId {
-            query.filter(\.$parentOU.$id, .equal, parentOUID)
-        } else {
-            query.filter(\.$parentOU.$id == nil)
-        }
-
-        let existingOU = try await query.first()
-        if existingOU != nil {
-            throw Abort(.conflict, reason: "Folder name already exists in this scope")
-        }
-
-        // Calculate depth and path
-        let depth = try await Self.calculateDepth(parentOU: parentOU, on: req.db)
-
-        // Create OU
-        let ou = OrganizationalUnit(
-            name: createRequest.name,
-            description: createRequest.description,
-            organizationID: organizationID,
-            parentOUID: createRequest.parentOuId,
-            path: "",  // Will be updated after save
-            depth: depth
-        )
-
-        try await ou.save(on: req.db)
-
-        // Update path with actual ID
-        ou.path = try await ou.buildPath(on: req.db)
-        try await ou.save(on: req.db)
-
+        let ou = try await FolderTreeService.create(
+            name: createRequest.name, description: createRequest.description,
+            organizationID: organizationID, parentID: createRequest.parentOuId, on: req.db)
         return OrganizationalUnitResponse(from: ou, childOuCount: 0, projectCount: 0)
     }
 
@@ -330,7 +296,6 @@ struct OrganizationalUnitController: RouteCollection {
             target: IAMNode(type: .organizationalUnit, id: ouID), on: req)
 
         // Validate new parent
-        var newParent: OrganizationalUnit?
         if let newParentID = moveRequest.newParentOuId {
             guard let parent = try await OrganizationalUnit.find(newParentID, on: req.db) else {
                 throw Abort(.badRequest, reason: "New parent folder not found")
@@ -340,14 +305,6 @@ struct OrganizationalUnitController: RouteCollection {
             if parent.$organization.id != organizationID {
                 throw Abort(.badRequest, reason: "New parent folder must belong to the same organization")
             }
-
-            // Prevent moving to a descendant (circular reference)
-            let descendants = try await ou.descendants(on: req.db)
-            if descendants.contains(where: { $0.id == newParentID }) {
-                throw Abort(.badRequest, reason: "Cannot move folder to its own descendant")
-            }
-
-            newParent = parent
         }
 
         // Moving a folder under a parent places it there, so the destination is
@@ -358,20 +315,8 @@ struct OrganizationalUnitController: RouteCollection {
                 ?? IAMNode(type: .organization, id: organizationID),
             on: req)
 
-        // Update the OU and everything materializing a path beneath it in one
-        // transaction: a half-rewritten subtree is drift no reader can detect.
-        let previousPath = ou.path
-        let previousDepth = ou.depth
-        let newDepth = try await Self.calculateDepth(parentOU: newParent, on: req.db)
-        try await req.db.transaction { db in
-            ou.$parentOU.id = moveRequest.newParentOuId
-            ou.depth = newDepth
-            ou.path = try await ou.buildPath(on: db)
-            try await ou.save(on: db)
-
-            try await Self.updateSubtreePaths(
-                of: ou, previousPath: previousPath, previousDepth: previousDepth, on: db)
-        }
+        let moved = try await FolderTreeService.move(
+            folderID: ouID, organizationID: organizationID, under: moveRequest.newParentOuId, on: req.db)
 
         // Get counts for response
         let childOuCount = try await OrganizationalUnit.query(on: req.db)
@@ -383,7 +328,7 @@ struct OrganizationalUnitController: RouteCollection {
             .count()
 
         return OrganizationalUnitResponse(
-            from: ou,
+            from: moved,
             childOuCount: Int(childOuCount),
             projectCount: Int(projectCount)
         )
@@ -441,47 +386,13 @@ struct OrganizationalUnitController: RouteCollection {
             "folder:create", organizationID: organizationID,
             target: IAMNode(type: .organizationalUnit, id: parentOUID), on: req)
 
-        // Check for name uniqueness within parent scope
-        let existingOU = try await OrganizationalUnit.query(on: req.db)
-            .filter(\.$organization.$id, .equal, organizationID)
-            .filter(\.$name, .equal, createRequest.name)
-            .filter(\.$parentOU.$id, .equal, parentOUID)
-            .first()
-
-        if existingOU != nil {
-            throw Abort(.conflict, reason: "Folder name already exists in this scope")
-        }
-
-        // Calculate depth
-        let depth = parentOU.depth + 1
-
-        // Create OU
-        let ou = OrganizationalUnit(
-            name: createRequest.name,
-            description: createRequest.description,
-            organizationID: organizationID,
-            parentOUID: parentOUID,
-            path: "",  // Will be updated after save
-            depth: depth
-        )
-
-        try await ou.save(on: req.db)
-
-        // Update path with actual ID
-        ou.path = try await ou.buildPath(on: req.db)
-        try await ou.save(on: req.db)
-
+        let ou = try await FolderTreeService.create(
+            name: createRequest.name, description: createRequest.description,
+            organizationID: organizationID, parentID: parentOUID, on: req.db)
         return OrganizationalUnitResponse(from: ou, childOuCount: 0, projectCount: 0)
     }
 
     // MARK: - Helper Methods
-
-    private static func calculateDepth(parentOU: OrganizationalUnit?, on db: Database) async throws -> Int {
-        if let parent = parentOU {
-            return parent.depth + 1
-        }
-        return 0
-    }
 
     /// The folders the caller may read, decided in one batch.
     ///
@@ -608,65 +519,6 @@ struct OrganizationalUnitController: RouteCollection {
         return tree(ou)
     }
 
-    /// Rewrites the materialized `path` (and `depth`) of everything beneath a
-    /// folder that has just moved — descendant folders *and* the projects hanging
-    /// off any of them.
-    ///
-    /// Descendant folders are matched on the path the folder carried *before* the
-    /// move: the moved row is already saved with its new path, but its
-    /// descendants still extend the old one — that is exactly what this rewrites.
-    /// Which is also the whole rewrite: a descendant's path is `previousPath`
-    /// followed by its own suffix, so swapping the prefix and shifting the depth
-    /// by the same delta the moved folder took is a pure in-memory derivation.
-    /// Re-deriving each row from its parent chain instead would cost two walks
-    /// per descendant — one `find` per level each for the path and the depth —
-    /// with the whole subtree's rows locked for the duration.
-    ///
-    /// Matching on the *stored* path means this rewrites only the part of the
-    /// subtree that is already self-consistent: a descendant folder whose own
-    /// path had drifted would be skipped, and its projects with it. The move path
-    /// assumes folder paths are consistent; `GET /api/hierarchy/validate` is what
-    /// catches a violation, and the boot-time hierarchy repair clears any backlog.
-    ///
-    /// Projects are matched by parent folder id instead, and the set includes the
-    /// moved folder itself: a project directly under it extends the path that
-    /// just changed, so leaving it out would strand it (issue #871). Their paths
-    /// come from the folder paths already in memory rather than a re-read per
-    /// project.
-    private static func updateSubtreePaths(
-        of ou: OrganizationalUnit, previousPath: String, previousDepth: Int, on db: Database
-    ) async throws {
-        let descendants = try await OrganizationalUnit.descendants(ofPath: previousPath, on: db)
-
-        let depthDelta = ou.depth - previousDepth
-        for descendant in descendants {
-            // The query selected on this prefix, so the drop is always the old
-            // path and nothing else.
-            descendant.path = ou.path + descendant.path.dropFirst(previousPath.count)
-            descendant.depth += depthDelta
-            try await descendant.save(on: db)
-        }
-
-        let folderPaths = Dictionary(
-            ([ou] + descendants).compactMap { folder in folder.id.map { ($0, folder.path) } },
-            uniquingKeysWith: { first, _ in first })
-        guard !folderPaths.isEmpty else { return }
-
-        let projects = try await Project.query(on: db)
-            .filter(\.$organizationalUnit.$id ~~ Array(folderPaths.keys))
-            .all()
-        for project in projects {
-            guard let projectID = project.id,
-                let folderID = project.$organizationalUnit.id,
-                let folderPath = folderPaths[folderID]
-            else { continue }
-
-            let newPath = Project.path(under: folderPath, projectID: projectID)
-            guard newPath != project.path else { continue }
-            project.path = newPath
-            try await project.save(on: db)
-        }
-    }
 }
 
 // MARK: - Additional DTOs

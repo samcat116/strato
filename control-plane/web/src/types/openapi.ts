@@ -2901,7 +2901,7 @@ export interface paths {
         put?: never;
         /**
          * Create a folder
-         * @description Requires `folder:create` on the organization, and on the parent folder when one is given. Pass `parentOuId` to nest the folder; otherwise it is created at the top level. Names must be unique within the parent scope.
+         * @description Requires `folder:create` on the organization, and on the parent folder when one is given. Pass `parentOuId` to nest the folder; otherwise it is created at the top level. Names must be unique within the parent scope. Folders nest at most 32 levels deep; a create past that is rejected with 400. A parent whose stored chain loops is rejected with 409.
          */
         post: operations["createFolder"];
         delete?: never;
@@ -2984,7 +2984,7 @@ export interface paths {
         put?: never;
         /**
          * Move a folder
-         * @description Requires `folder:update` on the organization and on the folder, and `folder:create` on the destination. Reparents the folder (a null `newParentOuId` moves it to the top level) and rewrites the materialized paths and depths of every descendant. Moving a folder into its own descendant is rejected with 400.
+         * @description Requires `folder:update` on the organization and on the folder, and `folder:create` on the destination. Reparents the folder (a null `newParentOuId` moves it to the top level) and rewrites the materialized paths and depths of every descendant. Moving a folder under itself or into its own descendant is rejected with 400, as is a move that would leave any folder in the subtree more than 32 levels deep. Moves within an organization are serialized and their ancestry is revalidated as they commit, so two concurrent moves cannot create a cycle. A destination whose stored chain already loops is rejected with 409. A folder whose own stored chain loops fails authorization for everyone; operators repair it with the `App reparent-folder` command.
          */
         post: operations["moveFolder"];
         delete?: never;
@@ -3010,7 +3010,7 @@ export interface paths {
         put?: never;
         /**
          * Create a child folder
-         * @description Requires `folder:create` on the organization and on the parent folder. The parent is taken from the path; any `parentOuId` in the body is ignored. Names must be unique within the parent.
+         * @description Requires `folder:create` on the organization and on the parent folder. The parent is taken from the path; any `parentOuId` in the body is ignored. Names must be unique within the parent. Folders nest at most 32 levels deep; a create past that is rejected with 400. A parent whose stored chain loops is rejected with 409.
          */
         post: operations["createChildFolder"];
         delete?: never;
@@ -16347,6 +16347,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     listChildFolders: {
