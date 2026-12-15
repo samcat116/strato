@@ -123,6 +123,9 @@ public protocol StorageBackend: Actor {
     func resizeVolume(attachment: DiskAttachment, newSizeBytes: Int64) async throws
 
     /// Creates a point-in-time snapshot of a volume; returns the snapshot's path.
+    ///
+    /// The snapshot must keep its capture-time bytes for its whole lifetime,
+    /// whatever is later written to the volume (STR-375).
     func createSnapshot(
         volumeId: String, snapshotId: String, attachment: DiskAttachment
     ) async throws -> String

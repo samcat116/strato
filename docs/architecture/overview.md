@@ -173,7 +173,7 @@ Agents implement a `StorageBackend` protocol (currently filesystem +
 qemu-img); the agent owns all paths, and the control plane stores whatever
 the agent reports. A single `materializeDisk` path converts any image to
 the format the hypervisor asked for, publishing via atomic rename. Volume
-snapshots are external qcow2 overlays; volumes are host-local and pinned
+snapshots are independent qcow2 copies; volumes are host-local and pinned
 to their VM's agent. Snapshots and checkpoints are **desired artifacts** —
 durable nouns the owning agent enumerates and converges on, with retention
 answered by an absolute expiry and a sweep. Details:

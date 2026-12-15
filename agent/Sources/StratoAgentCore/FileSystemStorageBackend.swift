@@ -20,6 +20,9 @@ import Darwin
 /// requested format differs, so every hypervisor driver gets a correctly
 /// formatted disk (a qcow2 cloud image becomes a raw rootfs for Firecracker,
 /// not a byte-for-byte copy with the wrong name).
+///
+/// A snapshot is an independent, flattened qcow2 copy of its volume, never an
+/// overlay backed by it (STR-375).
 public actor FileSystemStorageBackend: StorageBackend {
     private let logger: Logger
     private let volumeStoragePath: String
@@ -32,6 +35,13 @@ public actor FileSystemStorageBackend: StorageBackend {
     private let removeItem: @Sendable (String) throws -> Void
     private let publishItem: @Sendable (String, String) throws -> Void
     private let freeDiskSpace: @Sendable (String) -> Int64?
+
+    /// Legacy overlay flattening (STR-375): done once every snapshot on the
+    /// host is independent; otherwise retried no sooner than this instant.
+    private var legacyOverlaysFlattened = false
+    private var legacyOverlayScanInFlight = false
+    private var nextLegacyOverlayScan: ContinuousClock.Instant?
+    static let legacyOverlayRetryInterval: Duration = .seconds(600)
 
     /// Default storage path for volumes (platform-specific)
     public static var defaultStoragePath: String {
@@ -473,9 +483,26 @@ public actor FileSystemStorageBackend: StorageBackend {
 
     // MARK: - Snapshots
 
-    /// Creates an external snapshot as a qcow2 overlay whose backing file is
-    /// the volume. The backing format is detected rather than assumed, so raw
-    /// volumes snapshot correctly too.
+    /// Captures a snapshot as an independent, flattened qcow2 copy of the
+    /// volume (STR-375).
+    ///
+    /// A snapshot must keep returning its capture-time bytes after the volume
+    /// is attached and written again. The original design, an empty qcow2
+    /// overlay backed by the volume, could not: every block the overlay had not
+    /// overridden was read through to the live volume, so a guest write after
+    /// capture silently changed the snapshot. A full copy shares no backing
+    /// chain with the volume (or with any image the volume was built from), so
+    /// its lifetime is its own: deleting the volume's other snapshots, or
+    /// writing the volume, cannot change it.
+    ///
+    /// The cost is a read of the volume's allocated data and a write of the
+    /// same amount, the same trade `cloneVolume` makes. Admission already
+    /// reserves the volume's full virtual size for a local snapshot, which
+    /// bounds the copy.
+    ///
+    /// The source format is detected rather than assumed, so raw volumes
+    /// snapshot correctly too. The copy itself is always qcow2: that keeps
+    /// sparse regions compact and the derived path stable.
     public func createSnapshot(
         volumeId: String, snapshotId: String, attachment: DiskAttachment
     ) async throws -> String {
@@ -487,9 +514,10 @@ public actor FileSystemStorageBackend: StorageBackend {
 
         // Snapshot capture is level-triggered. The artifact may have been
         // durably published before a crash but its inventory record may not
-        // have been saved yet; replacing it would silently move the requested
-        // point in time. A canonical path is installed only after durable
-        // publication, so retain it unchanged on retry.
+        // have been saved yet. Re-copying would silently move the requested
+        // point in time to "now", so a published canonical path is retained
+        // unchanged on retry. It is independent of the volume, so the volume
+        // having been written since publication does not change it either.
         if FileManager.default.fileExists(atPath: snapshotPath) {
             logger.debug(
                 "Snapshot already exists",
@@ -510,34 +538,40 @@ public actor FileSystemStorageBackend: StorageBackend {
             ])
 
         let sourceInfo = try await queryImageInfo(path: protocolFile.path)
-        let backingFormat = sourceInfo.format
+        let sourceFormat = sourceInfo.format
 
+        // A copy occupies real space, so refuse before the first write when
+        // the volume's allocated footprint cannot fit, exactly like a clone.
+        try requireCopyCapacity(
+            requiredBytes: sourceInfo.actualSize,
+            destinationPath: snapshotPath,
+            destinationDirectory: volumeStoragePath,
+            operation: "snapshot volume")
         let snapshotDirectory = (snapshotPath as NSString).deletingLastPathComponent
-        // An external snapshot starts as a small qcow2 overlay; it does not
-        // copy the backing image's allocated blocks. Capacity admission
-        // reserves its possible future growth separately. Let qemu-img report
-        // an actual ENOSPC while creating the overlay rather than refusing
-        // based on the unrelated footprint of the parent.
         try DurableFileWriter().createDirectory(at: snapshotDirectory)
 
+        // `convert` without `-U`: unlike inspection, a copy must not read an
+        // image a running guest holds open for writing, because the result
+        // would be torn. The image lock makes that refusal QEMU's, not ours.
         try await publishAtomically(to: snapshotPath) { stagingPath in
-            let result = try await self.runQemuImg([
-                "create",
-                "-f", "qcow2",
-                "-b", protocolFile.path,
-                "-F", backingFormat,
-                stagingPath,
-            ])
+            let result = try await self.runQemuImg(
+                [
+                    "convert",
+                    "-f", sourceFormat,
+                    "-O", "qcow2",
+                    protocolFile.path,
+                    stagingPath,
+                ], budget: .imageWork(bytes: sourceInfo.virtualSize))
             if result.terminationStatus != 0 {
                 let output = result.combinedOutput
                 self.logger.error(
-                    "qemu-img snapshot create failed",
+                    "qemu-img snapshot copy failed",
                     metadata: [
                         "volumeId": .string(volumeId),
                         "output": .string(output),
                     ])
                 throw self.qemuImgFailure(
-                    output: output, context: "qemu-img create snapshot",
+                    output: output, context: "qemu-img convert snapshot",
                     fallback: StorageBackendError.snapshotFailed)
             }
         }
@@ -750,6 +784,7 @@ public actor FileSystemStorageBackend: StorageBackend {
         }
 
         var volumes: [String: DiskAttachment] = [:]
+        var volumeDirectories: [String] = []
         for entry in entries {
             guard let volumeId = UUID(uuidString: entry)?.uuidString else { continue }
             if FileManager.default.fileExists(atPath: rejectedVolumeMarker(volumeId: entry)) {
@@ -766,11 +801,101 @@ public actor FileSystemStorageBackend: StorageBackend {
                 let path = volumePath(volumeId: entry, format: format)
                 if FileManager.default.fileExists(atPath: path) {
                     volumes[volumeId] = .file(path: path, format: format)
+                    volumeDirectories.append(entry)
                     break
                 }
             }
         }
+        // The first inventory precedes any boot the reconciler plans, so this
+        // is the earliest point at which a legacy overlay can be cut loose
+        // from a volume that is about to be written again.
+        await flattenLegacyOverlaySnapshotsIfDue(volumeDirectories: volumeDirectories)
         return volumes
+    }
+
+    // MARK: - Legacy overlay snapshots (STR-375)
+
+    /// Converts snapshots captured by earlier builds, which were empty qcow2
+    /// overlays backed by the live volume, into independent copies.
+    ///
+    /// Such an overlay is still correct only while its volume has not been
+    /// written since capture. Flattening it before the next write keeps that
+    /// state; flattening later still stops it drifting any further. The
+    /// replacement is staged and published atomically over the same path, so
+    /// a crash leaves either the old overlay or the complete copy, never a
+    /// partial file under the canonical name.
+    ///
+    /// Best effort and never a reason to fail inventory. The usual failure is
+    /// a running guest holding the volume's write lock, which `convert`
+    /// correctly refuses to read through. Those are retried at most every
+    /// `legacyOverlayRetryInterval`, so a long-running VM does not cost a
+    /// failed subprocess per sync.
+    private func flattenLegacyOverlaySnapshotsIfDue(volumeDirectories: [String]) async {
+        guard !legacyOverlaysFlattened, !legacyOverlayScanInFlight else { return }
+        if let next = nextLegacyOverlayScan, ContinuousClock.now < next { return }
+        legacyOverlayScanInFlight = true
+        defer { legacyOverlayScanInFlight = false }
+
+        var failures = 0
+        for volumeDirectory in volumeDirectories {
+            let snapshotsDirectory = "\(volumeStoragePath)/\(volumeDirectory)/snapshots"
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: snapshotsDirectory) else {
+                continue
+            }
+            // Only published names: staging files end in `.partial.<uuid>`.
+            for name in names.sorted() where name.hasSuffix(".qcow2") {
+                let path = "\(snapshotsDirectory)/\(name)"
+                guard Self.qcow2HasBackingFile(atPath: path) else { continue }
+                do {
+                    try await flattenSnapshot(at: path)
+                    logger.info(
+                        "Flattened a legacy overlay snapshot into an independent copy",
+                        metadata: ["path": .string(path)])
+                } catch {
+                    failures += 1
+                    logger.error(
+                        "Legacy overlay snapshot still depends on its volume; later writes to the volume will change it",
+                        metadata: [
+                            "path": .string(path),
+                            "error": .string(error.localizedDescription),
+                        ])
+                }
+            }
+        }
+        if failures == 0 {
+            legacyOverlaysFlattened = true
+        } else {
+            nextLegacyOverlayScan = ContinuousClock.now.advanced(by: Self.legacyOverlayRetryInterval)
+        }
+    }
+
+    private func flattenSnapshot(at path: String) async throws {
+        let info = try await queryImageInfo(path: path)
+        try await publishAtomically(to: path) { stagingPath in
+            let result = try await self.runQemuImg(
+                ["convert", "-f", "qcow2", "-O", "qcow2", path, stagingPath],
+                budget: .imageWork(bytes: info.virtualSize))
+            if result.terminationStatus != 0 {
+                throw self.qemuImgFailure(
+                    output: result.combinedOutput, context: "qemu-img flatten snapshot",
+                    fallback: StorageBackendError.snapshotFailed)
+            }
+        }
+    }
+
+    /// Whether `path` is a qcow2 image that names a backing file.
+    ///
+    /// Read straight from the header (magic `QFI\xfb`, then a big-endian
+    /// backing-file offset at byte 8) so the scan costs no subprocess for
+    /// the common case of a host whose snapshots are already independent.
+    static func qcow2HasBackingFile(atPath path: String) -> Bool {
+        guard let handle = FileHandle(forReadingAtPath: path) else { return false }
+        defer { try? handle.close() }
+        guard let header = try? handle.read(upToCount: 16), header.count == 16 else { return false }
+        let bytes = [UInt8](header)
+        guard bytes[0..<4].elementsEqual([0x51, 0x46, 0x49, 0xFB]) else { return false }
+        let backingFileOffset = bytes[8..<16].reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
+        return backingFileOffset != 0
     }
 
     private func unreadableVolumeStore(_ error: Error) -> StorageBackendError {

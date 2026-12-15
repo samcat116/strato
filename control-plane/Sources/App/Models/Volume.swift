@@ -369,15 +369,11 @@ extension Volume {
     }
 
     /// Snapshots require stable, detached bytes. The filesystem backend's
-    /// snapshot is a qcow2 overlay whose backing file is the volume,
-    /// and nothing redirects a running QEMU's active layer onto that overlay —
-    /// the guest keeps writing to the same base the overlay points at, so the
-    /// "snapshot" never diverges from the live volume and captures no
-    /// point-in-time state. Stopping the VM only makes capture momentarily safe;
-    /// a later start mutates the backing file and silently changes the snapshot.
-    /// An attached volume is therefore refused until capture either redirects
-    /// the VM to a new active layer or makes the snapshot independent of the
-    /// mutable base.
+    /// snapshot is a full, independent copy of the volume (STR-375), so writes
+    /// after capture no longer reach it, but a copy read while a guest writes
+    /// the volume is torn. Unlike a clone, capture does not hold the VM's
+    /// lane, so nothing would stop the VM starting mid-copy: an attached
+    /// volume stays refused.
     var canSnapshot: Bool {
         return $vm.id == nil && desiredStatus == .present && bytesAtRest
     }

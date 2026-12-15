@@ -1,0 +1,206 @@
+import Foundation
+import Logging
+import Testing
+import StratoAgentTestSupport
+import StratoShared
+
+@testable import StratoAgentCore
+
+/// Byte-level regressions for STR-375 against real `qemu-img` and `qemu-io`.
+///
+/// A filesystem volume snapshot used to be an empty qcow2 overlay backed by
+/// the live volume, so a write to the volume after capture showed through
+/// every block the overlay had not overridden. These tests write known
+/// patterns, capture, write the volume again (standing in for a guest on a
+/// later writable attachment), and read the snapshot back block by block.
+///
+/// They need QEMU's tools, so they are skipped on hosts without them
+/// (`apt install qemu-utils`, `brew install qemu`).
+@Suite(
+    "Filesystem snapshots stay independent of their volume",
+    .enabled(if: QemuTools.available, "qemu-img and qemu-io are not installed"))
+struct FileSystemSnapshotIndependenceTests {
+    private static let volumeBytes: Int64 = 4 << 20
+
+    private func makeBackend(root: String) -> FileSystemStorageBackend {
+        FileSystemStorageBackend(
+            logger: Logger(label: "snapshot-independence-tests"),
+            volumeStoragePath: root,
+            qemuImgPath: QemuTools.qemuImg)
+    }
+
+    /// One volume with two marked regions: offset 0 is overwritten after
+    /// capture, and 1 MiB is never touched again. 2 MiB starts out unallocated
+    /// and is written only after capture.
+    private func makeMarkedVolume(
+        _ backend: FileSystemStorageBackend, format: DiskFormat
+    ) async throws -> (id: String, attachment: DiskAttachment, path: String) {
+        let volumeId = UUID().uuidString
+        let attachment = try await backend.createVolume(
+            volumeId: volumeId, sizeBytes: Self.volumeBytes, format: format)
+        guard case .file(let file) = attachment.value else {
+            throw QemuTools.Failure(description: "filesystem backend returned \(attachment)")
+        }
+        try QemuTools.io(file.path, format: format.protocolValue, "write -P 0xaa 0 64k")
+        try QemuTools.io(file.path, format: format.protocolValue, "write -P 0xcc 1M 64k")
+        return (volumeId, attachment, file.path)
+    }
+
+    @Test(
+        "A snapshot keeps its capture-time blocks after the volume is written",
+        arguments: [DiskFormat.raw, DiskFormat.qcow2])
+    func snapshotKeepsCaptureTimeBlocks(format: DiskFormat) async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let backend = makeBackend(root: root)
+        let volume = try await makeMarkedVolume(backend, format: format)
+
+        let snapshot = try await backend.createSnapshot(
+            volumeId: volume.id, snapshotId: "snap-1", attachment: volume.attachment)
+
+        // The later writable attachment: overwrite a captured block and fill
+        // one that was a hole at capture.
+        try QemuTools.io(volume.path, format: format.protocolValue, "write -P 0xbb 0 64k")
+        try QemuTools.io(volume.path, format: format.protocolValue, "write -P 0xdd 2M 64k")
+
+        #expect(!FileSystemStorageBackend.qcow2HasBackingFile(atPath: snapshot))
+        #expect(QemuTools.reads(snapshot, pattern: 0xAA, at: "0"))
+        #expect(QemuTools.reads(snapshot, pattern: 0xCC, at: "1M"))
+        #expect(QemuTools.reads(snapshot, pattern: 0x00, at: "2M"))
+        // And the volume really did change, so the reads above prove something.
+        #expect(QemuTools.reads(volume.path, format: format.protocolValue, pattern: 0xBB, at: "0"))
+
+        // Restoring is copying the snapshot back out; it must produce the
+        // capture-time volume, not today's.
+        let restored = "\(root)/restored.\(format.fileExtension)"
+        try QemuTools.run(
+            QemuTools.qemuImg, ["convert", "-f", "qcow2", "-O", format.protocolValue, snapshot, restored])
+        #expect(QemuTools.reads(restored, format: format.protocolValue, pattern: 0xAA, at: "0"))
+        #expect(QemuTools.reads(restored, format: format.protocolValue, pattern: 0xCC, at: "1M"))
+        #expect(QemuTools.reads(restored, format: format.protocolValue, pattern: 0x00, at: "2M"))
+    }
+
+    @Test("Each snapshot keeps its own point in time, and deleting one spares the rest")
+    func multipleSnapshotsAndDeletion() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let backend = makeBackend(root: root)
+        let volume = try await makeMarkedVolume(backend, format: .qcow2)
+
+        let first = try await backend.createSnapshot(
+            volumeId: volume.id, snapshotId: "snap-1", attachment: volume.attachment)
+        try QemuTools.io(volume.path, format: "qcow2", "write -P 0xbb 0 64k")
+        let second = try await backend.createSnapshot(
+            volumeId: volume.id, snapshotId: "snap-2", attachment: volume.attachment)
+        try QemuTools.io(volume.path, format: "qcow2", "write -P 0xee 0 64k")
+
+        #expect(QemuTools.reads(first, pattern: 0xAA, at: "0"))
+        #expect(QemuTools.reads(second, pattern: 0xBB, at: "0"))
+
+        try await backend.deleteSnapshot(volumeId: volume.id, snapshotId: "snap-1")
+
+        #expect(!FileManager.default.fileExists(atPath: first))
+        #expect(QemuTools.reads(second, pattern: 0xBB, at: "0"))
+        #expect(QemuTools.reads(second, pattern: 0xCC, at: "1M"))
+        #expect(QemuTools.reads(volume.path, format: "qcow2", pattern: 0xEE, at: "0"))
+    }
+
+    /// A capture whose inventory record was lost is re-driven. It must hand
+    /// back the published artifact unchanged, even though the volume has
+    /// been written in between.
+    @Test("Retrying a published capture keeps the original point in time")
+    func retryAfterPublication() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let backend = makeBackend(root: root)
+        let volume = try await makeMarkedVolume(backend, format: .raw)
+
+        let published = try await backend.createSnapshot(
+            volumeId: volume.id, snapshotId: "snap-1", attachment: volume.attachment)
+        try QemuTools.io(volume.path, format: "raw", "write -P 0xbb 0 64k")
+        let retried = try await backend.createSnapshot(
+            volumeId: volume.id, snapshotId: "snap-1", attachment: volume.attachment)
+
+        #expect(retried == published)
+        #expect(QemuTools.reads(retried, pattern: 0xAA, at: "0"))
+    }
+
+    /// Hosts upgraded from an overlay-writing build hold dependent snapshots.
+    /// Inventory flattens them before the reconciler can boot anything that
+    /// writes their volume.
+    @Test(
+        "Inventory flattens a legacy overlay before its volume is written again",
+        arguments: [DiskFormat.raw, DiskFormat.qcow2])
+    func legacyOverlayIsFlattened(format: DiskFormat) async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let backend = makeBackend(root: root)
+        let volume = try await makeMarkedVolume(backend, format: format)
+        let snapshots = "\(root)/\(volume.id)/snapshots"
+        try FileManager.default.createDirectory(atPath: snapshots, withIntermediateDirectories: true)
+        let overlay = "\(snapshots)/legacy.qcow2"
+        // Exactly what the previous build ran.
+        try QemuTools.run(
+            QemuTools.qemuImg,
+            ["create", "-f", "qcow2", "-b", volume.path, "-F", format.protocolValue, overlay])
+        #expect(FileSystemStorageBackend.qcow2HasBackingFile(atPath: overlay))
+
+        let inventory = try await backend.listVolumes()
+        #expect(inventory[volume.id] != nil)
+        #expect(!FileSystemStorageBackend.qcow2HasBackingFile(atPath: overlay))
+
+        try QemuTools.io(volume.path, format: format.protocolValue, "write -P 0xbb 0 64k")
+        #expect(QemuTools.reads(overlay, pattern: 0xAA, at: "0"))
+        #expect(QemuTools.reads(overlay, pattern: 0xCC, at: "1M"))
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: snapshots)
+        #expect(leftovers == ["legacy.qcow2"])
+    }
+}
+
+/// Thin synchronous wrappers over the QEMU tools. Test-only: production code
+/// goes through the backend's budgeted subprocess runner.
+enum QemuTools {
+    static let qemuImg = "/usr/bin/qemu-img"
+    static let qemuIO = "/usr/bin/qemu-io"
+
+    static var available: Bool {
+        #if os(Linux)
+        [qemuImg, qemuIO].allSatisfy { FileManager.default.isExecutableFile(atPath: $0) }
+        #else
+        false
+        #endif
+    }
+
+    struct Failure: Error, CustomStringConvertible {
+        let description: String
+    }
+
+    @discardableResult
+    static func run(_ executable: String, _ arguments: [String]) throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        let text = String(decoding: data, as: UTF8.self)
+        guard process.terminationStatus == 0 else {
+            throw Failure(description: "\(executable) \(arguments.joined(separator: " ")): \(text)")
+        }
+        return text
+    }
+
+    static func io(_ path: String, format: String, _ command: String) throws {
+        try run(qemuIO, ["-f", format, "-c", command, path])
+    }
+
+    /// Whether 64 KiB at `offset` all read back as `pattern`. qemu-io exits
+    /// non-zero when pattern verification fails.
+    static func reads(_ path: String, format: String = "qcow2", pattern: UInt8, at offset: String) -> Bool {
+        let hex = "0x" + String(pattern, radix: 16)
+        return (try? io(path, format: format, "read -P \(hex) \(offset) 64k")) != nil
+    }
+}
