@@ -482,9 +482,9 @@ final class ImageControllerTests {
                 app: app, project: project, imageID: imageID,
                 authToken: authToken, kind: "disk-image", filename: "same.qcow2", fileContent: original)
             #expect(ready.status == .ready)
-            let key = ImageObjectKey.artifact(
-                projectId: project.id!, imageId: imageID,
-                kind: "disk-image", filename: "same.qcow2")
+            let key = try #require(
+                try await ImageArtifact.query(on: app.db).filter(\.$image.$id == imageID).first()
+            ).storagePath
             let path = URL(fileURLWithPath: storagePath).appendingPathComponent(key)
             let oldBytes = try Data(contentsOf: path)
             var unsafe = original; unsafe.setInteger(UInt64(1 << 2), at: 72, endianness: .big)
@@ -1126,7 +1126,7 @@ final class ImageControllerTests {
             // Create actual file in storage
             let relativePath = ImageObjectKey.artifact(
                 projectId: project.id!, imageId: imageId,
-                kind: ArtifactKind.diskImage.protocolValue, filename: "test.qcow2")
+                kind: ArtifactKind.diskImage.protocolValue, objectId: UUID(), filename: "test.qcow2")
             let filePath = "\(tempStoragePath)/\(relativePath)"
             try FileManager.default.createDirectory(
                 atPath: (filePath as NSString).deletingLastPathComponent,
@@ -1148,6 +1148,10 @@ final class ImageControllerTests {
             // Verify image is deleted from database
             let deletedImage = try await Image.find(imageId, on: app.db)
             #expect(deletedImage == nil)
+
+            // The bytes went with it, and the cleanup intent was settled.
+            #expect(!FileManager.default.fileExists(atPath: filePath))
+            #expect(try await ImageObjectDeletion.query(on: app.db).count() == 0)
 
             let bindings = try await RoleBinding.query(on: app.db)
                 .filter(\.$nodeType == IAMNodeType.image.rawValue)
@@ -1968,34 +1972,44 @@ final class ImageControllerTests {
                 #expect(res.status == .ok)
             }
 
+            let kernel = try #require(
+                try await ImageArtifact.query(on: app.db)
+                    .filter(\.$image.$id == imageId).filter(\.$kind == .kernel).first())
+            #expect(kernel.storagePath.hasPrefix("\(project.id!)/\(imageId)/kernel/"))
+            #expect(kernel.storagePath.hasSuffix("/vmlinuz"))
             let stored = try String(
-                contentsOfFile: "\(tempStoragePath)/\(project.id!)/\(imageId)/kernel/vmlinuz",
-                encoding: .utf8)
+                contentsOfFile: "\(tempStoragePath)/\(kernel.storagePath)", encoding: .utf8)
             #expect(stored == "kernel bytes")
         }
     }
 
-    @Test("Re-uploading an artifact to the same key keeps the new bytes")
+    @Test("Re-uploading an artifact with the same filename keeps the new bytes and removes the old")
     func testArtifactReuploadSameKeyKeepsNewBytes() async throws {
-        // Replacing an artifact deletes the old object first. When the new
-        // upload lands on the identical key, that delete would remove what was
-        // just written — so it has to be skipped.
+        // Replacing an artifact used to reuse the same key, so the old
+        // object's delete had to be skipped or it would remove the new bytes.
+        // Every upload now has its own key (STR-368): the new bytes are never
+        // at risk, and the old object is collected.
         try await withImageTestApp { app, _, _, project, authToken, tempStoragePath in
             let imageId = try await Self.createEmptyImage(
                 app: app, project: project, authToken: authToken)
 
+            var keys: [String] = []
             for content in ["first kernel", "second kernel"] {
                 var buffer = ByteBufferAllocator().buffer(capacity: content.utf8.count)
                 buffer.writeString(content)
                 _ = try await Self.uploadArtifact(
                     app: app, project: project, imageID: imageId, authToken: authToken,
                     kind: "kernel", filename: "vmlinuz", fileContent: buffer)
+                let kernel = try #require(
+                    try await ImageArtifact.query(on: app.db)
+                        .filter(\.$image.$id == imageId).filter(\.$kind == .kernel).first())
+                keys.append(kernel.storagePath)
             }
 
-            let stored = try String(
-                contentsOfFile: "\(tempStoragePath)/\(project.id!)/\(imageId)/kernel/vmlinuz",
-                encoding: .utf8)
+            #expect(keys[0] != keys[1])
+            let stored = try String(contentsOfFile: "\(tempStoragePath)/\(keys[1])", encoding: .utf8)
             #expect(stored == "second kernel")
+            #expect(!FileManager.default.fileExists(atPath: "\(tempStoragePath)/\(keys[0])"))
         }
     }
 

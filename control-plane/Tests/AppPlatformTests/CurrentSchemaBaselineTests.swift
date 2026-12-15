@@ -78,7 +78,10 @@ struct CurrentSchemaBaselineTests {
             let upgradedCounts = try await catalogCounts(on: app.db)
 
             #expect(baselineMD5 == Self.expectedCatalogMD5)
-            // Keep reviewed historical catalogs independent of later protocol metadata.
+            // Keep reviewed historical catalogs independent of later protocol
+            // metadata and image storage durability.
+            let imageDurability = AddImageImportLeasesAndObjectDeletions()
+            try await imageDurability.revert(on: app.db)
             let protocolSupport = AddAgentProtocolSupport()
             try await protocolSupport.revert(on: app.db)
             let poolCleanup = RemoveReservedStoragePoolConfiguration()
@@ -86,11 +89,14 @@ struct CurrentSchemaBaselineTests {
             #expect(try await catalogMD5(on: app.db) == Self.expectedPrePoolCleanupCatalogMD5)
             try await poolCleanup.prepare(on: app.db)
             try await protocolSupport.prepare(on: app.db)
+            try await imageDurability.prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
-            #expect(upgradedCounts.tables == 85)
-            #expect(upgradedCounts.columns == 1101)
-            #expect(upgradedCounts.constraints == 391)
-            #expect(upgradedCounts.indexes == 256)
+            // STR-367/369 add one table (nine columns, primary key, key check,
+            // due index) and three image_artifacts columns with a partial index.
+            #expect(upgradedCounts.tables == 86)
+            #expect(upgradedCounts.columns == 1113)
+            #expect(upgradedCounts.constraints == 393)
+            #expect(upgradedCounts.indexes == 259)
             #expect(upgradedCounts.enums == baselineCounts.enums)
             #expect(upgradedCounts.triggers == baselineCounts.triggers + 3)
             #expect(upgradedCounts.functions == baselineCounts.functions + 2)
@@ -108,6 +114,7 @@ struct CurrentSchemaBaselineTests {
     @Test("The Apple backend constraint is the only change from the reviewed pre-Apple catalog")
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
+            try await AddImageImportLeasesAndObjectDeletions().revert(on: app.db)
             try await AddAgentProtocolSupport().revert(on: app.db)
             try await RemoveReservedStoragePoolConfiguration().revert(on: app.db)
             let migration = AddAppleVirtualizationBackend()
@@ -122,7 +129,9 @@ struct CurrentSchemaBaselineTests {
     @Test("Update verification migration round trips without rewriting existing assignments")
     func updateHealthMigrationRoundTrip() async throws {
         try await withTestApp { app in
-            // This historical fixture predates protocol metadata, pool cleanup, and the Apple backend constraint.
+            // This historical fixture predates image storage durability, protocol
+            // metadata, pool cleanup, and the Apple backend constraint.
+            try await AddImageImportLeasesAndObjectDeletions().revert(on: app.db)
             try await AddAgentProtocolSupport().revert(on: app.db)
             try await RemoveReservedStoragePoolConfiguration().revert(on: app.db)
             try await AddAppleVirtualizationBackend().revert(on: app.db)

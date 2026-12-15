@@ -256,5 +256,10 @@ extension Application {
         migrations.add(AddAppleVirtualizationBackend())
         migrations.add(RemoveReservedStoragePoolConfiguration())
         migrations.add(AddAgentProtocolSupport())
+
+        // STR-367/368/369: URL imports carry a renewable lease so abandoned
+        // work is reclaimed, and object-store cleanup outlives the rows it
+        // follows.
+        migrations.add(AddImageImportLeasesAndObjectDeletions())
     }
 }

@@ -1595,6 +1595,11 @@ paths:
     delete:
       operationId: deleteImage
       summary: Delete an image
+      description: >-
+        Removes the image, its artifacts and its role bindings. A 204 means the
+        database rows are gone and removal of the stored bytes is durably
+        scheduled; it is attempted before responding and retried until the
+        object store confirms it.
       tags: [Images]
       responses:
         "204": { $ref: "#/components/responses/NoContent" }
@@ -1719,6 +1724,11 @@ paths:
     delete:
       operationId: deleteImageArtifact
       summary: Delete an image artifact
+      description: >-
+        Removes one artifact and stops any import still fetching it. Removal of
+        the stored bytes is durably scheduled with the row deletion; it is
+        attempted before responding and retried until the object store
+        confirms it.
       tags: [Images]
       responses:
         "200":

@@ -298,6 +298,30 @@ enum Telemetry {
             factory: factory)
     }
 
+    // MARK: - Image storage durability (STR-367, STR-369)
+
+    /// Outstanding image byte cleanups, and how many of them have failed at
+    /// least once. A `failing` count that stays above zero means the object
+    /// store is refusing deletes and bytes are accumulating.
+    static func recordImageObjectDeletionBacklog(
+        pending: Int, failing: Int, factory: (any MetricsFactory)? = nil
+    ) {
+        recordGauge(label: "strato_image_object_deletions_pending", value: Double(pending), factory: factory)
+        recordGauge(label: "strato_image_object_deletions_failing", value: Double(failing), factory: factory)
+    }
+
+    /// URL imports picked up again after their worker went away (`resumed`),
+    /// or failed because they were interrupted too many times (`abandoned`).
+    static func imageImportsRecovered(
+        outcome: String, count: Int, factory: (any MetricsFactory)? = nil
+    ) {
+        incrementCounter(
+            label: "strato_image_import_recoveries_total",
+            dimensions: [("outcome", outcome)],
+            count: count,
+            factory: factory)
+    }
+
     // MARK: - Agent lifecycle
 
     /// An agent successfully (re)registered with the control plane.

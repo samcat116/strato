@@ -19,11 +19,13 @@ startup by `IMAGE_STORAGE_BACKEND`:
 | Filesystem (default) | `filesystem` | A local directory, `IMAGE_STORAGE_PATH` |
 | S3-compatible | `s3` | Any S3 API implementation — AWS, MinIO, Garage, Ceph RGW, R2 |
 
-Object keys are exactly the relative paths already stored in
-`Image.storagePath` / `ImageArtifact.storagePath` —
-`{projectId}/{imageId}/{filename}`, or
-`{projectId}/{imageId}/{kind}/{filename}` for typed artifacts. Switching
-backends therefore needs no database migration, only a copy of the bytes.
+Object keys are exactly the relative paths stored in
+`ImageArtifact.storagePath`. New writes use
+`{projectId}/{imageId}/{kind}/{objectId}/{filename}`, where `objectId` is fresh
+for every upload and every fetch attempt; rows written before STR-368 keep
+their recorded `{projectId}/{imageId}/{kind}/{filename}` key. Nothing derives a
+key from a row, so both layouts coexist. Switching backends therefore needs no
+database migration, only a copy of the bytes.
 
 ### Why agents still fetch through the control plane
 
@@ -74,6 +76,57 @@ the multipart upload — so an agent can never fetch a truncated image. If the
 control plane dies mid-upload the filesystem staging file is left behind;
 opening a writer in that directory sweeps `.partial.*` siblings older than a
 day, so abandoned bytes are reclaimed rather than accumulating unreferenced.
+
+### URL imports, replacement and deletion
+
+URL imports (`POST .../images` with a `sourceURL`, and
+`POST .../images/{id}/artifacts/fetch`) are owned by a lease on the artifact
+row, not by a task in one process (STR-367). A fetch worker *claims* the row by
+writing its own token and `fetch_lease_expires_at`, renews the lease while
+bytes flow, and makes every later write — progress, the `ready` publication,
+an error — conditional on still holding its token. All lease arithmetic uses
+PostgreSQL's `now()`.
+
+- **Recovery.** Every replica's maintenance tick runs
+  `ImageImportLease.recoverAbandoned`: an unfinished import with a lapsed lease,
+  or one never claimed a minute after it was created, is dispatched again. The
+  claim is a row-locked conditional update, so replicas racing on one import
+  download it once. An import is claimed at most five times; after that the
+  sweep fails it with an error that says so. Fetch errors (HTTP failures,
+  checksum mismatch, validation) remain terminal at once; only interruptions
+  are retried.
+- **Fencing (STR-368).** Every upload and every fetch attempt writes to its own
+  key, so a replaced or reclaimed worker can only ever produce bytes at a key
+  the current row does not name. Before publishing, a worker renews its lease
+  and refuses to publish within 30 seconds of its own (monotonic-clock)
+  estimate of the lease end, which is always earlier than the database's. Its
+  `ready` save matches only if it still holds the lease and the row still names
+  its key; a worker that loses either deletes its own key and stands down.
+- **Object published, row not ready.** A worker that dies between publishing
+  and saving `ready` leaves a lapsed lease. The retry takes a fresh key,
+  re-downloads and re-validates the bytes, and schedules the stray key for
+  collection.
+
+Deleting bytes is durable (STR-369). Deleting an artifact or an image, and
+replacing an artifact, records an `image_object_deletions` intent in the same
+transaction as the row change. The request makes one best-effort delete; the
+intent is removed only when the store confirms it. Otherwise
+`ImageObjectCleanup.sweep` (every replica, `FOR UPDATE SKIP LOCKED` claims)
+retries with backoff from 30 seconds to an hour, indefinitely, logging an error
+after five failures and exporting `strato_image_object_deletions_pending` and
+`strato_image_object_deletions_failing`. When the bytes belong to an import
+with a live lease, the intent is not due until that lease plus a minute has
+passed, so a worker still finishing its write cannot recreate bytes after the
+last attempt.
+
+The API contract that follows: a successful `DELETE` means the database rows
+are gone and byte removal is durably scheduled. The bytes are normally gone
+before the response is sent; a failing object store delays their removal but
+never loses it.
+
+An S3 multipart upload abandoned by a process that died mid-transfer is not
+tracked by either mechanism; configure the bucket's
+`AbortIncompleteMultipartUpload` lifecycle rule to reclaim those parts.
 
 ### Configuration
 

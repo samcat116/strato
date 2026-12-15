@@ -10,82 +10,114 @@ import Crypto
 /// Protocol for image fetch services (enables testing with mocks)
 protocol ImageFetchServiceProtocol: Sendable {
     /// Fetches a single typed artifact from its `sourceURL` in the background.
+    /// The fetch only proceeds if it can claim the artifact's import lease
+    /// (see `ImageImportLease`), so calling this for an artifact another
+    /// worker owns, or one already finished, is a harmless no-op.
     func startArtifactFetch(artifactId: UUID) async throws
+
+    /// Stops this process's fetch of an artifact that was just deleted or
+    /// replaced. Only a latency optimisation: a fetch elsewhere notices at its
+    /// next lease renewal, and no fetch can publish once its row is gone.
+    func cancelArtifactFetch(artifactId: UUID) async
 }
+
+extension ImageFetchServiceProtocol {
+    func cancelArtifactFetch(artifactId: UUID) async {}
+}
+
+/// The import's lease was lost: the artifact was deleted, replaced, or
+/// reclaimed by another worker after this one's lease lapsed. The worker
+/// stands down without touching the row.
+struct ImageImportLeaseLost: Error {}
+
+/// The worker could not keep its lease for reasons unrelated to the import (a
+/// database outage). The import is handed back, unfinished, for a retry.
+struct ImageImportInterrupted: Error {}
 
 /// Actor service for managing background image fetches from URLs
 actor ImageFetchService: ImageFetchServiceProtocol {
     private let app: Application
+    private let timing: ImageImportLease.Timing
     private var activeArtifactFetches: [UUID: Task<Void, Error>] = [:]
 
     /// Progress update interval in bytes (update every 1MB)
     private let progressUpdateInterval: Int64 = 1024 * 1024
 
-    init(app: Application) {
+    init(app: Application, timing: ImageImportLease.Timing = .standard) {
         self.app = app
+        self.timing = timing
     }
 
-    /// Starts fetching a single artifact from its source URL.
+    /// Starts fetching a single artifact from its source URL, unless this
+    /// process is already fetching it. Exclusivity across processes comes
+    /// from the lease claim, not from this dictionary.
     func startArtifactFetch(artifactId: UUID) async throws {
-        // Do not register a replacement until the task it supersedes has
-        // finished its cancellation path. Besides preventing concurrent
-        // writers for the same object, the loop handles concurrent callers:
-        // after awaiting, another caller may have installed a newer task that
-        // this invocation must also cancel before it can become authoritative.
-        while let existing = activeArtifactFetches[artifactId] {
-            existing.cancel()
-            _ = await existing.result
-        }
+        guard activeArtifactFetches[artifactId] == nil else { return }
         activeArtifactFetches[artifactId] = Task {
             try await performArtifactFetch(artifactId: artifactId)
         }
     }
 
-    /// Downloads one artifact's bytes, filling in size/checksum/format and
-    /// flipping it to `.ready`, then recomputes the parent image's status.
+    func cancelArtifactFetch(artifactId: UUID) async {
+        activeArtifactFetches[artifactId]?.cancel()
+    }
+
+    /// Claims the artifact's import, downloads its bytes to the claim's own
+    /// key, and publishes size/checksum/format with a fenced `.ready` update.
+    /// Every database write after the claim is conditional on still holding
+    /// it, so a worker that lost the artifact can't overwrite its successor.
     private func performArtifactFetch(artifactId: UUID) async throws {
         defer { activeArtifactFetches.removeValue(forKey: artifactId) }
         try Task.checkCancellation()
         let db = app.db
         let logger = app.logger
+        let store = app.imageObjectStore
+        let timing = self.timing
 
-        guard let artifact = try await ImageArtifact.find(artifactId, on: db) else {
-            return  // artifact deleted before the fetch started
+        let claimStarted = ContinuousClock.now
+        guard
+            let claim = try await ImageImportLease.claim(
+                artifactID: artifactId, token: UUID(), timing: timing, on: db)
+        else {
+            // Deleted, finished, owned by a live worker elsewhere, or out of
+            // attempts — none of which is this worker's to act on.
+            logger.debug(
+                "Artifact fetch not claimed", metadata: ["artifact_id": .string(artifactId.uuidString)])
+            return
         }
-        let imageId = artifact.$image.id
-
-        guard let sourceURL = artifact.sourceURL, let url = URL(string: sourceURL) else {
-            try await updateArtifactError(artifactId: artifactId, error: "Invalid source URL", db: db)
-            try await recomputeImageStatus(imageId: imageId, db: db)
-            throw ImageError.downloadFailed("Invalid artifact source URL")
-        }
+        let keeper = ImageImportLeaseKeeper(
+            claim: claim, timing: timing, db: db, logger: logger, claimedAt: claimStarted)
 
         logger.info(
             "Starting artifact fetch",
             metadata: [
                 "artifact_id": .string(artifactId.uuidString),
-                "kind": .string(artifact.kind.protocolValue),
-                "source_url": .string(sourceURL),
+                "kind": .string(claim.kind.protocolValue),
+                "source_url": .string(claim.sourceURL),
+                "attempt": .stringConvertible(claim.attempt),
             ])
-
-        artifact.status = .downloading
-        artifact.downloadProgress = 0
-        try await artifact.save(on: db)
-        try await recomputeImageStatus(imageId: imageId, db: db)
-
-        let store = app.imageObjectStore
+        try await recomputeImageStatus(imageId: claim.imageID, db: db)
 
         do {
-            let (size, checksum, format, headerBytes) = try await downloadFile(
-                from: url, to: artifact.storagePath, in: store,
-                validateDisk: artifact.kind == .diskImage || artifact.kind == .rootfs
-            ) {
-                [weak self] progress in
-                try await self?.updateArtifactProgress(artifactId: artifactId, progress: progress, db: db)
+            guard let url = URL(string: claim.sourceURL) else {
+                throw ImageError.downloadFailed("Invalid source URL")
+            }
+            let validateDisk = claim.kind == .diskImage || claim.kind == .rootfs
+            let (size, checksum, format, headerBytes) = try await keeper.whileRenewing {
+                try await self.downloadFile(
+                    from: url, to: claim.storagePath, in: store,
+                    validateDisk: validateDisk,
+                    beforePublish: { try await keeper.confirmBeforePublish() }
+                ) { progress in
+                    // Progress is cosmetic; only a lost claim matters here.
+                    if (try? await ImageImportLease.recordProgress(claim, progress: progress, on: db)) == false {
+                        throw ImageImportLeaseLost()
+                    }
+                }
             }
 
-            if let expected = artifact.expectedChecksum, expected != checksum {
-                try? await store.delete(key: artifact.storagePath)
+            if let expected = claim.expectedChecksum, expected != checksum {
+                try? await store.delete(key: claim.storagePath)
                 logger.warning(
                     "Artifact checksum mismatch",
                     metadata: [
@@ -97,20 +129,19 @@ actor ImageFetchService: ImageFetchServiceProtocol {
                     "Checksum verification failed: expected \(expected), got \(checksum)")
             }
 
-            artifact.size = size
-            artifact.checksum = checksum
             // Kernel/initramfs are opaque; only disk-like artifacts carry a format.
-            if artifact.kind == .diskImage || artifact.kind == .rootfs {
-                artifact.format = format
-                artifact.virtualSize = ImageValidationService.virtualSize(
-                    format: format, storedSize: size, headerBytes: headerBytes)
-            }
-            artifact.status = .ready
-            artifact.downloadProgress = 100
-            artifact.errorMessage = nil
-            try await artifact.save(on: db)
+            let published = try await ImageImportLease.publishReady(
+                claim,
+                size: size,
+                checksum: checksum,
+                format: validateDisk ? format : nil,
+                virtualSize: validateDisk
+                    ? ImageValidationService.virtualSize(
+                        format: format, storedSize: size, headerBytes: headerBytes) : nil,
+                on: db)
+            guard published else { throw ImageImportLeaseLost() }
 
-            try await recomputeImageStatus(imageId: imageId, db: db)
+            try await recomputeImageStatus(imageId: claim.imageID, db: db)
 
             logger.info(
                 "Artifact fetch completed",
@@ -118,17 +149,35 @@ actor ImageFetchService: ImageFetchServiceProtocol {
                     "artifact_id": .string(artifactId.uuidString),
                     "size": .stringConvertible(size),
                 ])
-        } catch is CancellationError {
-            try await updateArtifactError(artifactId: artifactId, error: "Download cancelled", db: db)
-            try await recomputeImageStatus(imageId: imageId, db: db)
-            throw CancellationError()
+        } catch is ImageImportLeaseLost {
+            // Superseded. The key is this claim's alone, so whatever it holds
+            // is unreachable; remove it now rather than waiting for the
+            // collection the replacing request scheduled.
+            try? await store.delete(key: claim.storagePath)
+            logger.info(
+                "Artifact fetch stood down: its import was deleted, replaced, or reclaimed",
+                metadata: ["artifact_id": .string(artifactId.uuidString)])
+            try? await recomputeImageStatus(imageId: claim.imageID, db: db)
+        } catch let error
+            where error is CancellationError || error is ImageImportInterrupted || app.didShutdown
+        {
+            // Nothing about the import failed (this includes the HTTP client
+            // going away under a shutting-down control plane); give it back
+            // for a retry. If the claim is already gone (a delete or
+            // replacement cancelled us), nothing will ever name this claim's
+            // key, so remove whatever the writer may have published there.
+            let released = (try? await ImageImportLease.release(claim, on: db)) ?? false
+            if !released {
+                try? await store.delete(key: claim.storagePath)
+            }
+            try? await recomputeImageStatus(imageId: claim.imageID, db: db)
+            throw error
         } catch {
             logger.error(
                 "Artifact fetch failed: \(error)",
                 metadata: ["artifact_id": .string(artifactId.uuidString)])
-            try await updateArtifactError(
-                artifactId: artifactId, error: error.localizedDescription, db: db)
-            try await recomputeImageStatus(imageId: imageId, db: db)
+            _ = try await ImageImportLease.fail(claim, message: error.localizedDescription, on: db)
+            try await recomputeImageStatus(imageId: claim.imageID, db: db)
             throw error
         }
     }
@@ -138,19 +187,6 @@ actor ImageFetchService: ImageFetchServiceProtocol {
     private func recomputeImageStatus(imageId: UUID, db: Database) async throws {
         guard let image = try await Image.find(imageId, on: db) else { return }
         try await image.recomputeStatus(on: db)
-    }
-
-    private func updateArtifactProgress(artifactId: UUID, progress: Int, db: Database) async throws {
-        guard let artifact = try await ImageArtifact.find(artifactId, on: db) else { return }
-        artifact.downloadProgress = progress
-        try await artifact.save(on: db)
-    }
-
-    private func updateArtifactError(artifactId: UUID, error: String, db: Database) async throws {
-        guard let artifact = try await ImageArtifact.find(artifactId, on: db) else { return }
-        artifact.status = .error
-        artifact.errorMessage = error
-        try await artifact.save(on: db)
     }
 
     /// How many redirects a fetch may follow. Matches AsyncHTTPClient's default
@@ -183,7 +219,8 @@ actor ImageFetchService: ImageFetchServiceProtocol {
         to key: String,
         in store: any ImageObjectStore,
         validateDisk: Bool,
-        onProgress: @escaping (Int) async throws -> Void
+        beforePublish: @escaping @Sendable () async throws -> Void,
+        onProgress: @escaping @Sendable (Int) async throws -> Void
     ) async throws -> DownloadResult {
         let guarded = app.guardedHTTPClient
 
@@ -230,7 +267,8 @@ actor ImageFetchService: ImageFetchServiceProtocol {
                 }
                 return .completed(
                     try await self.streamBody(
-                        of: response, to: key, in: store, validateDisk: validateDisk, onProgress: onProgress))
+                        of: response, to: key, in: store, validateDisk: validateDisk,
+                        beforePublish: beforePublish, onProgress: onProgress))
             }
 
             switch outcome {
@@ -251,7 +289,8 @@ actor ImageFetchService: ImageFetchServiceProtocol {
         to key: String,
         in store: any ImageObjectStore,
         validateDisk: Bool,
-        onProgress: @escaping (Int) async throws -> Void
+        beforePublish: @escaping @Sendable () async throws -> Void,
+        onProgress: @escaping @Sendable (Int) async throws -> Void
     ) async throws -> DownloadResult {
         // Get expected content length if available
         let expectedLength = response.headers.first(name: "content-length").flatMap(Int64.init)
@@ -317,6 +356,9 @@ actor ImageFetchService: ImageFetchServiceProtocol {
             }
 
             if validateDisk { try ImageValidationService.validateImport(headerBytes: headerBytes) }
+            // The last point at which a superseded worker can still back out
+            // without making any bytes visible.
+            try await beforePublish()
             try await writer.finish()
         } catch {
             // A partial object must never become visible at the real key: an
