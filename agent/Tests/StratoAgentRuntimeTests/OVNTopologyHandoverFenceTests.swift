@@ -181,6 +181,52 @@ final class OVNTopologyHandoverFenceTests {
         }
     }
 
+    /// The NB epoch is not authenticated, so an agent with NB write access can
+    /// forge one no controller will ever be issued, and the real controller
+    /// stays blocked after the forger is gone. The documented recovery
+    /// ("Recovering a stuck epoch" in docs/architecture/networking.md) sets the
+    /// key back to the site's current epoch with `ovn-nbctl`: that readmits the
+    /// controller, which repairs the damage, and still fences out every earlier
+    /// controller.
+    @Test(
+        "A forged epoch blocks the controller until it is reset to the site's epoch",
+        .enabled(if: RealNorthbound.hasNbctl, "ovn-nbctl is not installed"))
+    func forgedEpochRecoversAfterReset() async throws {
+        try await withNorthbound { northbound in
+            let (a, b) = (try await northbound.agent(), try await northbound.agent())
+            let n1 = network(UUID(), key: "n1", octet: 1)
+            let m = network(UUID(), key: "m", octet: 2)
+            _ = await a.reconcile([n1], epoch: 2)
+            _ = await b.reconcile([n1, m], epoch: 3)
+            let mTopology = NetworkReconciler.plan(networks: [m]).expectedTopology
+            let mRouter = try #require(mTopology.routerNames.first)
+
+            // The forger claims the largest possible epoch and deletes M's router.
+            try northbound.nbctl(["set", "NB_Global", ".", "\(Self.epochColumn)=\(UInt64.max)"])
+            try northbound.nbctl(["lr-del", mRouter])
+
+            let blocked = await b.reconcile([n1, m], epoch: 3)
+            let failure = try #require(blocked.networks?.first)
+            #expect(failure.failureClassification == .blocked)
+            #expect(failure.lastError.contains("epoch \(UInt64.max) > 3"))
+            #expect(failure.lastError.contains("Recovering a stuck epoch"))
+            #expect(!(try await northbound.topology().contains(mTopology)))
+
+            try northbound.nbctl(["set", "NB_Global", ".", "\(Self.epochColumn)=3"])
+            let stale = await a.reconcile([n1], epoch: 2)
+            #expect(stale.networks?.first?.failureClassification == .blocked)
+
+            let repaired = await b.reconcile([n1, m], epoch: 3)
+            #expect(repaired.networks?.map(\.status) == [.active, .active])
+            #expect(try await northbound.topology().contains(mTopology))
+            #expect(try await northbound.storedEpoch() == 3)
+        }
+    }
+
+    /// The runbook's `ovn-nbctl` spelling of the epoch key: quoted, because
+    /// the key itself contains a colon.
+    private static let epochColumn = "external_ids:\"\(NetworkServiceLinux.topologyEpochKey)\""
+
     @Test("A control plane that sends no epoch gets the unfenced behavior")
     func noEpochWritesUnfenced() async throws {
         try await withNorthbound { northbound in
@@ -302,9 +348,13 @@ final class RealNorthbound: @unchecked Sendable {
     static let schema =
         ProcessInfo.processInfo.environment["STRATO_OVN_NB_SCHEMA"] ?? "/usr/share/ovn/ovn-nb.ovsschema"
 
+    static let nbctlPath = ProcessInfo.processInfo.environment["STRATO_OVN_NBCTL"] ?? "/usr/bin/ovn-nbctl"
+
     static var isAvailable: Bool {
         [server, tool, schema].allSatisfy { FileManager.default.fileExists(atPath: $0) }
     }
+
+    static var hasNbctl: Bool { FileManager.default.isExecutableFile(atPath: nbctlPath) }
 
     private let group: MultiThreadedEventLoopGroup
     private let directory: URL
@@ -398,6 +448,12 @@ final class RealNorthbound: @unchecked Sendable {
         let observer = NetworkServiceLinux(logger: Logger(label: "observer"))
         await observer.attachNorthbound(try await manager())
         return try await observer.observeTopology()
+    }
+
+    /// Runs `ovn-nbctl` against this database, as an operator (or a rogue
+    /// writer) would.
+    func nbctl(_ arguments: [String]) throws {
+        try Self.run(Self.nbctlPath, ["--db=unix:\(socketPath)", "--no-leader-only"] + arguments)
     }
 
     func storedEpoch() async throws -> UInt64? {

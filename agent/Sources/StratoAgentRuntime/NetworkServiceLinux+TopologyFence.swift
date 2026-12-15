@@ -90,7 +90,9 @@ extension NetworkServiceLinux {
                     ReconcileStepFailure(
                         message:
                             "OVN topology is held by a newer network controller (epoch \(newer) > \(epoch)); "
-                            + "this agent's topology writes are fenced until the control plane hands it a newer epoch",
+                            + "this agent's topology writes are fenced until the control plane hands it a newer epoch. "
+                            + "If no controller holds that epoch, see \"Recovering a stuck epoch\" in "
+                            + "docs/architecture/networking.md",
                         classification: .blocked))
             }
         } catch {
