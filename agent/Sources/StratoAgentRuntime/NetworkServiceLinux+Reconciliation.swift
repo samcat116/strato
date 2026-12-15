@@ -268,7 +268,23 @@ extension NetworkServiceLinux {
         let observedMemberships = await SecurityGroupReconciler.reconcileMembership(
             memberships: portMemberships, actuator: self, logger: logger)
 
-        let observedNetworks = current.map { network in
+        let observedNetworks = observeNetworks(current, failures: networkFailures)
+        return NetworkReconcileOutcome(
+            networks: observedNetworks,
+            securityGroups: observedSecurityGroups,
+            portMemberships: observedMemberships)
+    }
+
+    /// Report each reconciled network: failed when any step attributed to it
+    /// (or to every network) failed this pass, otherwise active at the
+    /// generation just applied. Only the active branch advances the ledger's
+    /// observed cursor, so a failed pass — a teardown whose target is still
+    /// present included (STR-377) — keeps reporting the last known-good
+    /// generation.
+    func observeNetworks(
+        _ current: [DesiredNetworkState], failures networkFailures: [ReconcileStepFailure]
+    ) -> [ObservedNetworkState] {
+        current.map { network in
             let failure = networkFailures.first { failure in
                 failure.affectedNetworkIds?.contains(validatedProtocolUUID(network.networkID)) ?? true
             }
@@ -285,10 +301,6 @@ extension NetworkServiceLinux {
                     status: .active)
             }
         }
-        return NetworkReconcileOutcome(
-            networks: observedNetworks,
-            securityGroups: observedSecurityGroups,
-            portMemberships: observedMemberships)
     }
 
     func observedLoadBalancers() async -> [ObservedLoadBalancerState]? {
