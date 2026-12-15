@@ -138,6 +138,7 @@ extension Agent {
                     observedNetworkFabric =
                         await networkService?.reconcileNetworks(
                             message.networks.values, authoritative: message.networksAuthoritative,
+                            networkControllerEpoch: message.optionalNetworkControllerEpoch,
                             securityGroups: message.optionalSecurityGroups?.values,
                             portMemberships: derivations.portMemberships,
                             metadataNetworks: derivations.metadataNetworkIDs,

@@ -19,8 +19,13 @@ extension NetworkServiceLinux {
     /// controller) authors the shared NB this agent writes its ports to
     /// (issue #343): topology is left entirely alone — reconciling here, even
     /// with an empty list, would tear down the controller's objects.
+    ///
+    /// `networkControllerEpoch` is this controller tenure's fencing token
+    /// (STR-378); topology is written only after claiming it in the NB, and
+    /// only inside a fence that rejects the writes once a successor claims a
+    /// newer one. Nil writes unfenced.
     func reconcileNetworks(
-        _ networks: [DesiredNetworkState], authoritative: Bool,
+        _ networks: [DesiredNetworkState], authoritative: Bool, networkControllerEpoch: UInt64?,
         securityGroups: [DesiredSecurityGroup]?, portMemberships: [DesiredPortMembership],
         metadataNetworks: [UUID]?, resolverNetworks: [ResolverNetworkConfig]?,
         dnsZones: [DesiredDNSZone]?
@@ -34,6 +39,7 @@ extension NetworkServiceLinux {
             return .noOpinion
         }
         topologyAuthority = authoritative
+        topologyEpoch = authoritative ? networkControllerEpoch : nil
 
         // Advance replay protection before any fallible await. A partially
         // applied generation N+1 must still make a delayed generation N stale,
@@ -107,164 +113,35 @@ extension NetworkServiceLinux {
                 networks: nil, securityGroups: nil, portMemberships: memberships)
         }
 
-        // Generation guard: apply only entries at least as new as what we last
-        // applied for each network, so a reordered stale sync can't re-address
-        // ports or re-add/remove SNAT with an outdated spec. A network skipped as
-        // stale is still present, so its live objects are protected from teardown
-        // (left exactly as-is); current networks are governed by the plan, so
-        // their dropped objects — e.g. SNAT after externalAccess is turned off —
-        // are still torn down. Only networks absent from the sync are torn down.
-        var protected = NetworkReconciler.protectedTopology(forStale: stale)
-        // Resolver service capability is still optional; protect an existing
-        // resolver port when the control plane expresses no opinion about it.
-        protected.formUnion(NetworkReconciler.serviceLocalPortProtection(for: current))
-
-        var networkFailures: [ReconcileStepFailure] = []
-        do {
-            networkFailures += try await NetworkReconciler.reconcile(
-                networks: current, actuator: self, logger: logger, protected: protected)
-        } catch {
-            // observeTopology failed (can't compute teardown safely); the
-            // periodic level-triggered sync retries. Ensures already applied.
-            logger.error(
-                "Network reconciliation could not complete",
-                metadata: ["error": .string(error.localizedDescription)])
-            networkFailures.append(
-                ReconcileStepFailure(
-                    message: error.localizedDescription,
-                    classification: (error as? any ClassifiableError)?.failureClassification ?? .transient))
-        }
-
-        #if os(Linux)
-        let loadBalancerOutcome = await LoadBalancerReconciler.reconcileWithOutcome(
-            networks: current,
-            actuator: self,
-            logger: logger,
-            protectedNetworkIDs: Set(stale.map { validatedProtocolUUID($0.networkID) }))
-        lastObservedLoadBalancers = loadBalancerOutcome.observations
-        networkFailures.append(contentsOf: loadBalancerOutcome.networkFailures)
-        #else
-        lastObservedLoadBalancers = nil
-        #endif
-
-        // Converge each network's DHCP_Options rows here, level-triggered,
-        // not only when a NIC is realized: converged VMs never re-run
-        // createVMNetwork, so this is the path that reaches a live network
-        // whose DHCP config changed — including deleting its rows when DHCP is
-        // turned off (their weak refs clear every port's binding).
-        for network in current {
-            if let failure = await attemptDHCPConvergence(
-                for: network, dhcpEnabled: network.dhcpEnabled)
-            {
-                networkFailures.append(
-                    ReconcileStepFailure(
-                        message: failure.message,
-                        classification: failure.classification,
-                        affectedNetworkIds: [validatedProtocolUUID(network.networkID)]))
+        // Topology authorship is fenced to this controller's tenure (STR-378):
+        // claim the epoch first, then make every topology write carry it, so a
+        // successor that claims a newer epoch mid-pass makes the rest of this
+        // pass's writes fail instead of tearing down the successor's objects.
+        let pass: AuthoritativeTopologyPass
+        switch await admitTopologyWriter(epoch: topologyEpoch) {
+        case .unfenced:
+            pass = await reconcileAuthoritativeTopology(
+                current: current, stale: stale, securityGroups: securityGroups, dnsZones: dnsZones)
+        case .fenced(let epoch):
+            pass = await withTopologyFence(epoch) {
+                await reconcileAuthoritativeTopology(
+                    current: current, stale: stale, securityGroups: securityGroups, dnsZones: dnsZones)
             }
+        case .refused(let failure):
+            // Not this agent's database to write this pass: no topology, DHCP,
+            // DNS, security-group or ACL writes. Every network and group is
+            // reported failed at its desired generation, which keeps their
+            // last converged generation in place.
+            lastObservedLoadBalancers = nil
+            pass = AuthoritativeTopologyPass(
+                networkFailures: [failure],
+                observedSecurityGroups: securityGroups?.map {
+                    failedSecurityGroupObservation($0, failure: failure)
+                })
         }
+        let networkFailures = pass.networkFailures
+        let observedSecurityGroups = pass.observedSecurityGroups
 
-        // DNS zones (STR-39), converged here for the DHCP rows' reason and on
-        // the same terms: records change when a VM anywhere in the site is
-        // created, renamed, or deleted, none of which bumps this network's
-        // generation, so the level-triggered network reconcile is the only path
-        // that reaches them. After the topology pass, because a zone attaches
-        // to switches that pass is what creates. Nil means the control plane
-        // has no DNS opinion — leave every managed row alone, exactly like a
-        // nil `dhcpEnabled`.
-        if let dnsZones {
-            do {
-                let failures = try await DNSZoneReconciler.reconcile(
-                    zones: dnsZones,
-                    networkIDsBySwitchName: Dictionary(
-                        uniqueKeysWithValues: current.map {
-                            (
-                                OVNNaming.switchName(networkId: validatedProtocolUUID($0.networkID)),
-                                validatedProtocolUUID($0.networkID)
-                            )
-                        }),
-                    actuator: self,
-                    logger: logger)
-                networkFailures.append(contentsOf: failures)
-            } catch {
-                // The row snapshot couldn't be read, so teardown can't be
-                // computed safely; the next full desired-state payload retries.
-                logger.error(
-                    "DNS zone reconciliation could not complete",
-                    metadata: ["error": .string(error.localizedDescription)])
-                networkFailures.append(
-                    ReconcileStepFailure(
-                        message: "DNS zone reconciliation: \(error.localizedDescription)",
-                        classification: (error as? any ClassifiableError)?.failureClassification
-                            ?? .transient))
-            }
-        }
-
-        // Security groups (authority side): converge port groups + ACLs, then
-        // this host's own ports' membership. Nil means the control plane has
-        // no security-group opinion (predates the feature, or omits the field
-        // for this pre-v20-registered agent — impossible here, but the
-        // contract stands): touch nothing, exactly like the `networks` list's
-        // absence semantics.
-        var securityGroupTiersReady = false
-        var observedSecurityGroups: [ObservedSecurityGroupState]?
-        if let securityGroups {
-            do {
-                let result = try await SecurityGroupReconciler.reconcile(
-                    securityGroups: securityGroups, actuator: self, logger: logger)
-                securityGroupTiersReady = result.networkACLTierReady
-                observedSecurityGroups = result.observations.map { observation in
-                    if observation.status == .active {
-                        securityGroupGenerations[validatedProtocolUUID(observation.id)] = observation.observedGeneration
-                    }
-                    return observation
-                }
-            } catch {
-                logger.error(
-                    "Security-group reconciliation could not complete",
-                    metadata: ["error": .string(error.localizedDescription)])
-                observedSecurityGroups = securityGroups.map {
-                    failedSecurityGroupObservation($0, error: error)
-                }
-            }
-        }
-
-        // Network ACLs (authority side) run only after every managed security-
-        // group port group has migrated to tier 2. An old tier-0
-        // `allow-related` ACL is terminal and would bypass the tier-1 NACL.
-        // Per-network nil remains no opinion; an explicit [] tears the policy
-        // down. Stale networks are protected from the global observed-minus-
-        // desired reap just like their topology is above.
-        if current.contains(where: { $0.hasNetworkAcLs }) {
-            if securityGroupTiersReady {
-                do {
-                    let failures = try await NetworkACLReconciler.reconcile(
-                        networks: current,
-                        protectedSwitchNames: Set(
-                            stale.map { OVNNaming.switchName(networkId: validatedProtocolUUID($0.networkID)) }),
-                        actuator: self,
-                        logger: logger)
-                    networkFailures.append(contentsOf: failures)
-                } catch {
-                    logger.error(
-                        "Network ACL reconciliation could not complete",
-                        metadata: ["error": .string(error.localizedDescription)])
-                    networkFailures.append(
-                        ReconcileStepFailure(
-                            message: "Network ACL reconciliation: \(error.localizedDescription)",
-                            classification: (error as? any ClassifiableError)?.failureClassification
-                                ?? .transient))
-                }
-            } else {
-                logger.warning(
-                    "Network ACL reconciliation deferred until every managed security group uses the tiered ACL schema")
-                networkFailures.append(
-                    ReconcileStepFailure(
-                        message:
-                            "Network ACL reconciliation is blocked until every security group uses the tiered ACL schema",
-                        classification: .blocked))
-            }
-        }
         let observedMemberships = await SecurityGroupReconciler.reconcileMembership(
             memberships: portMemberships, actuator: self, logger: logger)
 
@@ -795,4 +672,195 @@ extension NetworkServiceLinux {
         #endif
         return nil
     }
+}
+
+extension NetworkServiceLinux {
+    /// The authoritative half of a network pass: topology, load balancers,
+    /// DHCP options, DNS zones, security groups and network ACLs. Everything
+    /// here writes the site's shared topology, which is why the caller runs it
+    /// inside the controller's write fence; per-host work stays outside.
+    private func reconcileAuthoritativeTopology(
+        current: [DesiredNetworkState], stale: [DesiredNetworkState],
+        securityGroups: [DesiredSecurityGroup]?, dnsZones: [DesiredDNSZone]?
+    ) async -> AuthoritativeTopologyPass {
+        // Generation guard: apply only entries at least as new as what we last
+        // applied for each network, so a reordered stale sync can't re-address
+        // ports or re-add/remove SNAT with an outdated spec. A network skipped as
+        // stale is still present, so its live objects are protected from teardown
+        // (left exactly as-is); current networks are governed by the plan, so
+        // their dropped objects — e.g. SNAT after externalAccess is turned off —
+        // are still torn down. Only networks absent from the sync are torn down.
+        var protected = NetworkReconciler.protectedTopology(forStale: stale)
+        // Resolver service capability is still optional; protect an existing
+        // resolver port when the control plane expresses no opinion about it.
+        protected.formUnion(NetworkReconciler.serviceLocalPortProtection(for: current))
+
+        var networkFailures: [ReconcileStepFailure] = []
+        do {
+            networkFailures += try await NetworkReconciler.reconcile(
+                networks: current, actuator: self, logger: logger, protected: protected)
+        } catch {
+            // observeTopology failed (can't compute teardown safely); the
+            // periodic level-triggered sync retries. Ensures already applied.
+            logger.error(
+                "Network reconciliation could not complete",
+                metadata: ["error": .string(error.localizedDescription)])
+            networkFailures.append(
+                ReconcileStepFailure(
+                    message: error.localizedDescription,
+                    classification: (error as? any ClassifiableError)?.failureClassification ?? .transient))
+        }
+
+        #if os(Linux)
+        let loadBalancerOutcome = await LoadBalancerReconciler.reconcileWithOutcome(
+            networks: current,
+            actuator: self,
+            logger: logger,
+            protectedNetworkIDs: Set(stale.map { validatedProtocolUUID($0.networkID) }))
+        lastObservedLoadBalancers = loadBalancerOutcome.observations
+        networkFailures.append(contentsOf: loadBalancerOutcome.networkFailures)
+        #else
+        lastObservedLoadBalancers = nil
+        #endif
+
+        // Converge each network's DHCP_Options rows here, level-triggered,
+        // not only when a NIC is realized: converged VMs never re-run
+        // createVMNetwork, so this is the path that reaches a live network
+        // whose DHCP config changed — including deleting its rows when DHCP is
+        // turned off (their weak refs clear every port's binding).
+        for network in current {
+            if let failure = await attemptDHCPConvergence(
+                for: network, dhcpEnabled: network.dhcpEnabled)
+            {
+                networkFailures.append(
+                    ReconcileStepFailure(
+                        message: failure.message,
+                        classification: failure.classification,
+                        affectedNetworkIds: [validatedProtocolUUID(network.networkID)]))
+            }
+        }
+
+        // DNS zones (STR-39), converged here for the DHCP rows' reason and on
+        // the same terms: records change when a VM anywhere in the site is
+        // created, renamed, or deleted, none of which bumps this network's
+        // generation, so the level-triggered network reconcile is the only path
+        // that reaches them. After the topology pass, because a zone attaches
+        // to switches that pass is what creates. Nil means the control plane
+        // has no DNS opinion — leave every managed row alone, exactly like a
+        // nil `dhcpEnabled`.
+        if let dnsZones {
+            do {
+                let failures = try await DNSZoneReconciler.reconcile(
+                    zones: dnsZones,
+                    networkIDsBySwitchName: Dictionary(
+                        uniqueKeysWithValues: current.map {
+                            (
+                                OVNNaming.switchName(networkId: validatedProtocolUUID($0.networkID)),
+                                validatedProtocolUUID($0.networkID)
+                            )
+                        }),
+                    actuator: self,
+                    logger: logger)
+                networkFailures.append(contentsOf: failures)
+            } catch {
+                // The row snapshot couldn't be read, so teardown can't be
+                // computed safely; the next full desired-state payload retries.
+                logger.error(
+                    "DNS zone reconciliation could not complete",
+                    metadata: ["error": .string(error.localizedDescription)])
+                networkFailures.append(
+                    ReconcileStepFailure(
+                        message: "DNS zone reconciliation: \(error.localizedDescription)",
+                        classification: (error as? any ClassifiableError)?.failureClassification
+                            ?? .transient))
+            }
+        }
+
+        // Security groups (authority side): converge port groups + ACLs, then
+        // this host's own ports' membership. Nil means the control plane has
+        // no security-group opinion (predates the feature, or omits the field
+        // for this pre-v20-registered agent — impossible here, but the
+        // contract stands): touch nothing, exactly like the `networks` list's
+        // absence semantics.
+        var securityGroupTiersReady = false
+        var observedSecurityGroups: [ObservedSecurityGroupState]?
+        if let securityGroups {
+            do {
+                let result = try await SecurityGroupReconciler.reconcile(
+                    securityGroups: securityGroups, actuator: self, logger: logger)
+                securityGroupTiersReady = result.networkACLTierReady
+                observedSecurityGroups = result.observations.map { observation in
+                    if observation.status == .active {
+                        securityGroupGenerations[validatedProtocolUUID(observation.id)] = observation.observedGeneration
+                    }
+                    return observation
+                }
+            } catch {
+                logger.error(
+                    "Security-group reconciliation could not complete",
+                    metadata: ["error": .string(error.localizedDescription)])
+                observedSecurityGroups = securityGroups.map {
+                    failedSecurityGroupObservation($0, error: error)
+                }
+            }
+        }
+
+        // Network ACLs (authority side) run only after every managed security-
+        // group port group has migrated to tier 2. An old tier-0
+        // `allow-related` ACL is terminal and would bypass the tier-1 NACL.
+        // Per-network nil remains no opinion; an explicit [] tears the policy
+        // down. Stale networks are protected from the global observed-minus-
+        // desired reap just like their topology is above.
+        if current.contains(where: { $0.hasNetworkAcLs }) {
+            if securityGroupTiersReady {
+                do {
+                    let failures = try await NetworkACLReconciler.reconcile(
+                        networks: current,
+                        protectedSwitchNames: Set(
+                            stale.map { OVNNaming.switchName(networkId: validatedProtocolUUID($0.networkID)) }),
+                        actuator: self,
+                        logger: logger)
+                    networkFailures.append(contentsOf: failures)
+                } catch {
+                    logger.error(
+                        "Network ACL reconciliation could not complete",
+                        metadata: ["error": .string(error.localizedDescription)])
+                    networkFailures.append(
+                        ReconcileStepFailure(
+                            message: "Network ACL reconciliation: \(error.localizedDescription)",
+                            classification: (error as? any ClassifiableError)?.failureClassification
+                                ?? .transient))
+                }
+            } else {
+                logger.warning(
+                    "Network ACL reconciliation deferred until every managed security group uses the tiered ACL schema")
+                networkFailures.append(
+                    ReconcileStepFailure(
+                        message:
+                            "Network ACL reconciliation is blocked until every security group uses the tiered ACL schema",
+                        classification: .blocked))
+            }
+        }
+        return AuthoritativeTopologyPass(
+            networkFailures: networkFailures, observedSecurityGroups: observedSecurityGroups)
+    }
+
+    private func failedSecurityGroupObservation(
+        _ group: DesiredSecurityGroup,
+        failure: ReconcileStepFailure
+    ) -> ObservedSecurityGroupState {
+        ObservedSecurityGroupState(
+            id: validatedProtocolUUID(group.id),
+            observedGeneration: securityGroupGenerations[validatedProtocolUUID(group.id)] ?? 0,
+            status: .error,
+            lastError: failure.message,
+            failedGeneration: group.generation,
+            failureClassification: observedClassification(failure.classification))
+    }
+}
+
+/// What the authoritative half of a network pass produced.
+struct AuthoritativeTopologyPass {
+    var networkFailures: [ReconcileStepFailure]
+    var observedSecurityGroups: [ObservedSecurityGroupState]?
 }

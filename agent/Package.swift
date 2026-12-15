@@ -56,7 +56,7 @@ let package = Package(
         // unavailable and breaks the build.
         .package(
             url: "https://github.com/samcat116/swift-ovn.git",
-            revision: "e53651361eb3bd7e9a0de1f08e3ad9fd13f3341a"),
+            revision: "6b3efbe9931aff5fc5bf4087b7eebc30a5bc06fa"),
         // swift-libvirt: the RPC client `LibvirtService` drives VMs through
         // (issue #902). Unlike SwiftOVN and SwiftFirecracker this needs no
         // `.when(platforms:)` condition anywhere — it speaks libvirt's wire

@@ -145,6 +145,24 @@ struct ReconciliationProtocolTests {
         #expect(decodedSolo._jsonNetworksAuthoritative)
     }
 
+    @Test("DesiredStateMessage carries the network controller epoch only when set")
+    func desiredStateControllerEpochRoundTrip() throws {
+        let controller = DesiredStateMessage(
+            syncId: "sync-controller", vms: [], networksAuthoritative: true, networkControllerEpoch: 42)
+        let decoded = try MessageEnvelope(message: controller).decode(as: DesiredStateMessage.self)
+        #expect(decoded.optionalNetworkControllerEpoch == 42)
+        let binary = try DesiredStateMessage(serializedBytes: controller.serializedBytes() as [UInt8])
+        #expect(binary.optionalNetworkControllerEpoch == 42)
+
+        // Absent, not zero: an agent reads absence as "write unfenced".
+        let legacy = DesiredStateMessage(syncId: "sync-legacy", vms: [])
+        let encoded = try WireProtocol.makeEncoder().encode(legacy)
+        let object = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        #expect(object["networkControllerEpoch"] == nil)
+        let decodedLegacy = try MessageEnvelope(message: legacy).decode(as: DesiredStateMessage.self)
+        #expect(decodedLegacy.optionalNetworkControllerEpoch == nil)
+    }
+
     @Test("The current desired schema requires every authoritative collection")
     func desiredStateRequiresCurrentCollections() throws {
         let encoded = try WireProtocol.makeEncoder().encode(DesiredStateMessage(syncId: "s", vms: []))

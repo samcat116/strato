@@ -44,8 +44,12 @@ extension NetworkServiceLinux {
         // network controller, and creating a second same-named switch here
         // would split the network. Failing is safe: the VM's reconcile lane
         // retries after the controller's level-triggered sync realizes it.
+        // Creating the switch is a topology write, so the controller makes it
+        // inside its tenure's fence (STR-378), like the network pass does.
         if topologyAuthority {
-            _ = try await findOrCreateLogicalSwitch(name: switchName, subnet: config.subnet ?? "10.0.0.0/24")
+            _ = try await withTopologyFence(topologyEpoch) {
+                try await findOrCreateLogicalSwitch(name: switchName, subnet: config.subnet ?? "10.0.0.0/24")
+            }
         } else if try await ovnManager?.getLogicalSwitch(named: switchName) == nil {
             // Waiting, not failing: the reconciler must not report this as an
             // error (that would fail the pending create operation before the

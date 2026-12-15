@@ -513,10 +513,18 @@ struct DesiredStateAssembler {
             ? nil
             : try await desiredDNSZones(networkIDs: zoneNetworkIDs, on: db)
 
+        // The controller's fencing token (STR-378). Taken from the same `site`
+        // row `networkAssemblyScope` read the designation from, so it is this
+        // agent's own tenure even if the site is reassigned mid-assembly; the
+        // successor's epoch is larger and fences this one out of the NB.
+        let networkControllerEpoch: UInt64? =
+            scope.authoritative ? site.networkControllerEpoch.flatMap { UInt64(exactly: $0) } : nil
+
         await app.coordination.grantImageDownloads(agentId: agentId, imageIds: imageGrants)
         return DesiredStateMessage(
             vms: entries, sandboxes: sandboxEntries, networks: networkStates,
             networksAuthoritative: scope.authoritative,
+            networkControllerEpoch: networkControllerEpoch,
             desiredAgentUpdate: await desiredAgentUpdateForSync(agent: agent),
             securityGroups: securityGroups,
             tombstones: try await tombstones(agentId: agentId, on: db),

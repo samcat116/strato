@@ -283,10 +283,14 @@ struct SiteController: RouteCollection {
             try await site.save(on: db)
         }
 
-        // Topology authority may have moved: the old controller must stop
-        // reconciling (and gets networksAuthoritative=false on its next sync)
-        // before/as the new one starts. Level-triggered syncs make the
-        // handover safe in either order.
+        // Topology authority may have moved. The save above advanced the
+        // site's network-controller epoch if it did (a database trigger,
+        // STR-378), so the new controller's sync carries a larger epoch than
+        // anything the old one holds. The new controller claims it in the
+        // shared NB before writing, and from then on every write the old one
+        // still has in flight is rejected by ovsdb-server, so the handover is
+        // safe however the two agents' passes interleave. The nudge only makes
+        // both learn about it sooner.
         await req.application.agentService.syncDesiredStateToFleet()
 
         let controller = try await Self.controller(of: site, on: req.db)

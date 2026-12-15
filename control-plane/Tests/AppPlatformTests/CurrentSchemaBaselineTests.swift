@@ -78,7 +78,10 @@ struct CurrentSchemaBaselineTests {
             let upgradedCounts = try await catalogCounts(on: app.db)
 
             #expect(baselineMD5 == Self.expectedCatalogMD5)
-            // Keep reviewed historical catalogs independent of later protocol metadata.
+            // Keep reviewed historical catalogs independent of later protocol
+            // metadata and the STR-378 controller epoch.
+            let controllerEpoch = AddSiteNetworkControllerEpoch()
+            try await controllerEpoch.revert(on: app.db)
             let protocolSupport = AddAgentProtocolSupport()
             try await protocolSupport.revert(on: app.db)
             let poolCleanup = RemoveReservedStoragePoolConfiguration()
@@ -86,14 +89,16 @@ struct CurrentSchemaBaselineTests {
             #expect(try await catalogMD5(on: app.db) == Self.expectedPrePoolCleanupCatalogMD5)
             try await poolCleanup.prepare(on: app.db)
             try await protocolSupport.prepare(on: app.db)
+            try await controllerEpoch.prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
+            // STR-378 adds one sites column with its check, trigger and function.
             #expect(upgradedCounts.tables == 85)
-            #expect(upgradedCounts.columns == 1101)
-            #expect(upgradedCounts.constraints == 391)
+            #expect(upgradedCounts.columns == 1102)
+            #expect(upgradedCounts.constraints == 392)
             #expect(upgradedCounts.indexes == 256)
             #expect(upgradedCounts.enums == baselineCounts.enums)
-            #expect(upgradedCounts.triggers == baselineCounts.triggers + 3)
-            #expect(upgradedCounts.functions == baselineCounts.functions + 2)
+            #expect(upgradedCounts.triggers == baselineCounts.triggers + 4)
+            #expect(upgradedCounts.functions == baselineCounts.functions + 3)
             let logs = try await MigrationLog.query(on: app.db).sort(\.$batch).all()
             #expect(logs.first?.name == CurrentSchemaBaseline().name)
             #expect(logs.count > 1, "the equivalence check must exercise the forward chain")
@@ -108,6 +113,7 @@ struct CurrentSchemaBaselineTests {
     @Test("The Apple backend constraint is the only change from the reviewed pre-Apple catalog")
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
+            try await AddSiteNetworkControllerEpoch().revert(on: app.db)
             try await AddAgentProtocolSupport().revert(on: app.db)
             try await RemoveReservedStoragePoolConfiguration().revert(on: app.db)
             let migration = AddAppleVirtualizationBackend()
@@ -134,6 +140,9 @@ struct CurrentSchemaBaselineTests {
                 organizationScope: .organization(try org.requireID()))
             agent.assignUpdate(version: "next-version", source: .manual, at: .testing(Date()))
             try await agent.save(on: app.db)
+            // It also predates the STR-378 controller epoch, reverted only once
+            // the fixture rows exist: the Site model reads that column.
+            try await AddSiteNetworkControllerEpoch().revert(on: app.db)
             let full = try await self.catalogMD5(on: app.db)
             try await migration.revert(on: app.db)
             let beforeHealth = try await self.catalogMD5(on: app.db)

@@ -256,5 +256,9 @@ extension Application {
         migrations.add(AddAppleVirtualizationBackend())
         migrations.add(RemoveReservedStoragePoolConfiguration())
         migrations.add(AddAgentProtocolSupport())
+
+        // STR-378: a fencing token per network-controller tenure, advanced by
+        // the database whenever the designation changes.
+        migrations.add(AddSiteNetworkControllerEpoch())
     }
 }
