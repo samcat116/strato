@@ -424,6 +424,94 @@ final class GuestExecTests {
         }
     }
 
+    // MARK: - STR-381: guest frame admission
+
+    /// Edges of the guest's `u16` decoder. Zero decodes but is refused too:
+    /// a zero-sized PTY is unusable, and omitting a dimension already asks for
+    /// the guest default.
+    private static let geometryCases: [(rows: Int?, cols: Int?, admitted: Bool)] = [
+        (-1, 80, false), (0, 80, false), (65536, 80, false),
+        (24, -1, false), (24, 0, false), (24, 65536, false),
+        (1, 1, true), (65535, 65535, true), (nil, nil, true),
+    ]
+
+    @Test("VM and sandbox exec refuse terminal sizes the guest cannot decode before admission")
+    func execGeometryIsCheckedBeforeAdmission() async throws {
+        try await withSandboxTestApp { app, user, project, sandbox, token in
+            user.isSystemAdmin = true
+            try await user.save(on: app.db)
+            let vm = try await TestDataBuilder(db: app.db).createVM(name: "geometry-vm", project: project)
+            vm.guestAgentEnabled = true
+            // Registered but with no socket in this replica: a request that
+            // passes validation stops at the 503 socket check, before any
+            // session capacity is reserved.
+            _ = try await self.registerAgent(app: app, sandbox: sandbox, vm: vm, supportsVMGuestExec: true)
+            vm.setStatus(.running)
+            try await vm.save(on: app.db)
+            sandbox.setStatus(.running)
+            try await sandbox.save(on: app.db)
+
+            for path in ["/api/vms/\(vm.id!)/exec", "/api/sandboxes/\(sandbox.id!)/exec"] {
+                for geometry in Self.geometryCases {
+                    try await app.test(.POST, path) { req in
+                        req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                        try req.content.encode(
+                            ExecBody(command: ["/bin/sh"], tty: true, rows: geometry.rows, cols: geometry.cols))
+                    } afterResponse: { res in
+                        let label =
+                            "\(path) rows=\(String(describing: geometry.rows)) cols=\(String(describing: geometry.cols))"
+                        if geometry.admitted {
+                            #expect(res.status == .serviceUnavailable, "\(label)")
+                        } else {
+                            #expect(res.status == .badRequest, "\(label)")
+                            #expect(res.body.string.contains("between 1 and 65535"), "\(label)")
+                        }
+                    }
+                }
+            }
+            #expect(try await VMExecSessionLimits.list(vmID: vm.requireID(), on: app.db).isEmpty)
+            #expect(try await self.auditEvents(ofType: "vm.exec.requested", on: app).isEmpty)
+        }
+    }
+
+    @Test(
+        "A compact exec body that escapes past the guest frame is refused before admission",
+        arguments: AuditedVMGuestExecutionRoute.allCases)
+    func escapedExecFrameIsRefused(route: AuditedVMGuestExecutionRoute) async throws {
+        try await withSandboxTestApp { app, user, project, _, token in
+            user.isSystemAdmin = true
+            try await user.save(on: app.db)
+            let vm = try await TestDataBuilder(db: app.db).createVM(name: "frame-vm", project: project)
+            vm.guestAgentEnabled = true
+            _ = try await self.registerAgent(app: app, vm: vm, supportsVMGuestExec: true)
+            vm.setStatus(.running)
+            try await vm.save(on: app.db)
+
+            // The issue's counterexample: about 657 KiB of compact JSON, which
+            // the agent's escaping encoder turns into a 1.28 MiB guest line.
+            let slashes = String(repeating: "/", count: 4096)
+            let command = ["/bin/true"] + Array(repeating: slashes, count: 100)
+            let env = Dictionary(uniqueKeysWithValues: (0..<64).map { ("K\($0)", slashes) })
+
+            try await app.test(.POST, "/api/vms/\(vm.id!)/\(route.suffix)") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                // Compact, as a client would send it: Vapor's own encoder
+                // escapes slashes, which would double the body.
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = .withoutEscapingSlashes
+                let body = try encoder.encode(ExecBody(command: command, env: env))
+                #expect(body.count < 1 << 20)
+                req.headers.contentType = .json
+                req.body = ByteBuffer(data: body)
+            } afterResponse: { res in
+                #expect(res.status == .badRequest)
+                #expect(res.body.string.contains("encode to"))
+            }
+            #expect(try await VMExecSessionLimits.list(vmID: vm.requireID(), on: app.db).isEmpty)
+            #expect(try await self.auditEvents(ofType: route.domainRequestEvent, on: app).isEmpty)
+        }
+    }
+
     @Test("Fleet confirmation skips unauthorized VMs, binds targets, and is repeatable")
     func fleetConfirmationContract() async throws {
         try await withSandboxTestApp { app, user, project, _, token in
@@ -1882,4 +1970,63 @@ final class GuestExecTests {
         }
     }
 
+}
+
+/// The admission checks themselves, at their exact boundaries (STR-381).
+@Suite("Guest exec frame admission")
+struct GuestExecFrameAdmissionTests {
+    private static func frame(_ command: [String], tty: Bool = false) throws {
+        try Validate.guestExecFrame(command: command, env: nil, workingDir: nil, tty: tty, rows: nil, cols: nil)
+    }
+
+    @Test("a guest line of exactly the ceiling is admitted and one byte more is refused")
+    func exactCeiling() throws {
+        func bytes(_ padding: Int) -> Int {
+            GuestExecFrame.admissionLineBytes(
+                argv: ["/bin/true", String(repeating: "x", count: padding)], env: nil, cwd: nil, tty: false,
+                rows: nil, cols: nil)
+        }
+        let padding = GuestExecFrame.maxLineBytes - bytes(0)
+        #expect(bytes(padding) == GuestExecFrame.maxLineBytes)
+        try Self.frame(["/bin/true", String(repeating: "x", count: padding)])
+        #expect(throws: Abort.self) {
+            try Self.frame(["/bin/true", String(repeating: "x", count: padding + 1)])
+        }
+    }
+
+    @Test("escaping counts against the ceiling: a slash costs two bytes")
+    func escapingCounts() throws {
+        let base = GuestExecFrame.admissionLineBytes(
+            argv: ["/bin/true", ""], env: nil, cwd: nil, tty: false, rows: nil, cols: nil)
+        let slashes = (GuestExecFrame.maxLineBytes - base) / 2
+        try Self.frame(["/bin/true", String(repeating: "/", count: slashes)])
+        #expect(throws: Abort.self) {
+            try Self.frame(["/bin/true", String(repeating: "/", count: slashes + 1)])
+        }
+    }
+
+    @Test("terminal sizes outside the guest's representable range are refused", arguments: [-1, 0, 65536])
+    func refusedDimension(value: Int) {
+        #expect(throws: Abort.self) { try Validate.guestTerminalSize(rows: value, cols: 80) }
+        #expect(throws: Abort.self) { try Validate.guestTerminalSize(rows: 24, cols: value) }
+    }
+
+    @Test("representable and omitted terminal sizes are admitted", arguments: [1, 24, 65535])
+    func admittedDimension(value: Int) throws {
+        try Validate.guestTerminalSize(rows: value, cols: value)
+        try Validate.guestTerminalSize(rows: nil, cols: nil)
+    }
+
+    @Test("browser resize frames the guest cannot decode are dropped, not forwarded")
+    func resizeFrames() {
+        func decode(rows: Int, cols: Int) -> GuestExecWebSocketController.ClientControl? {
+            GuestExecWebSocketController.decodeClientControlFrame(#"{"type":"resize","rows":\#(rows),"cols":\#(cols)}"#)
+        }
+        for (rows, cols) in [(-1, 80), (0, 80), (65536, 80), (24, -1), (24, 0), (24, 65536)] {
+            #expect(decode(rows: rows, cols: cols) == nil, "rows=\(rows) cols=\(cols)")
+        }
+        for (rows, cols) in [(1, 1), (24, 80), (65535, 65535)] {
+            #expect(decode(rows: rows, cols: cols) == .resize(rows: rows, cols: cols))
+        }
+    }
 }

@@ -1,0 +1,89 @@
+{
+  "cases" : [
+    {
+      "admitted" : false,
+      "guestDecodes" : false,
+      "line" : "{\"cwd\":\"\\/\",\"rows\":-1,\"cols\":80,\"session_id\":\"6F1B7E52-3C0A-4D7E-9B5F-2A4C8D1E0F93\",\"type\":\"exec\",\"argv\":[\"\\/bin\\/sh\"],\"tty\":true}",
+      "name" : "exec rows=-1 cols=80"
+    },
+    {
+      "admitted" : false,
+      "guestDecodes" : false,
+      "line" : "{\"type\":\"resize\",\"rows\":-1,\"cols\":80}",
+      "name" : "resize rows=-1 cols=80"
+    },
+    {
+      "admitted" : false,
+      "guestDecodes" : true,
+      "line" : "{\"argv\":[\"\\/bin\\/sh\"],\"cols\":80,\"rows\":0,\"session_id\":\"6F1B7E52-3C0A-4D7E-9B5F-2A4C8D1E0F93\",\"tty\":true,\"cwd\":\"\\/\",\"type\":\"exec\"}",
+      "name" : "exec rows=0 cols=80"
+    },
+    {
+      "admitted" : false,
+      "guestDecodes" : true,
+      "line" : "{\"cols\":80,\"rows\":0,\"type\":\"resize\"}",
+      "name" : "resize rows=0 cols=80"
+    },
+    {
+      "admitted" : true,
+      "guestDecodes" : true,
+      "line" : "{\"cwd\":\"\\/\",\"rows\":24,\"cols\":80,\"session_id\":\"6F1B7E52-3C0A-4D7E-9B5F-2A4C8D1E0F93\",\"type\":\"exec\",\"argv\":[\"\\/bin\\/sh\"],\"tty\":true}",
+      "name" : "exec rows=24 cols=80"
+    },
+    {
+      "admitted" : true,
+      "guestDecodes" : true,
+      "line" : "{\"type\":\"resize\",\"rows\":24,\"cols\":80}",
+      "name" : "resize rows=24 cols=80"
+    },
+    {
+      "admitted" : true,
+      "guestDecodes" : true,
+      "line" : "{\"argv\":[\"\\/bin\\/sh\"],\"cols\":65535,\"rows\":65535,\"session_id\":\"6F1B7E52-3C0A-4D7E-9B5F-2A4C8D1E0F93\",\"tty\":true,\"cwd\":\"\\/\",\"type\":\"exec\"}",
+      "name" : "exec rows=65535 cols=65535"
+    },
+    {
+      "admitted" : true,
+      "guestDecodes" : true,
+      "line" : "{\"cols\":65535,\"rows\":65535,\"type\":\"resize\"}",
+      "name" : "resize rows=65535 cols=65535"
+    },
+    {
+      "admitted" : false,
+      "guestDecodes" : false,
+      "line" : "{\"cwd\":\"\\/\",\"rows\":65536,\"cols\":80,\"session_id\":\"6F1B7E52-3C0A-4D7E-9B5F-2A4C8D1E0F93\",\"type\":\"exec\",\"argv\":[\"\\/bin\\/sh\"],\"tty\":true}",
+      "name" : "exec rows=65536 cols=80"
+    },
+    {
+      "admitted" : false,
+      "guestDecodes" : false,
+      "line" : "{\"type\":\"resize\",\"rows\":65536,\"cols\":80}",
+      "name" : "resize rows=65536 cols=80"
+    },
+    {
+      "admitted" : false,
+      "guestDecodes" : false,
+      "line" : "{\"argv\":[\"\\/bin\\/sh\"],\"cols\":-1,\"rows\":24,\"session_id\":\"6F1B7E52-3C0A-4D7E-9B5F-2A4C8D1E0F93\",\"tty\":true,\"cwd\":\"\\/\",\"type\":\"exec\"}",
+      "name" : "exec rows=24 cols=-1"
+    },
+    {
+      "admitted" : false,
+      "guestDecodes" : false,
+      "line" : "{\"cols\":-1,\"rows\":24,\"type\":\"resize\"}",
+      "name" : "resize rows=24 cols=-1"
+    },
+    {
+      "admitted" : false,
+      "guestDecodes" : false,
+      "line" : "{\"cwd\":\"\\/\",\"rows\":24,\"cols\":65536,\"session_id\":\"6F1B7E52-3C0A-4D7E-9B5F-2A4C8D1E0F93\",\"type\":\"exec\",\"argv\":[\"\\/bin\\/sh\"],\"tty\":true}",
+      "name" : "exec rows=24 cols=65536"
+    },
+    {
+      "admitted" : false,
+      "guestDecodes" : false,
+      "line" : "{\"type\":\"resize\",\"rows\":24,\"cols\":65536}",
+      "name" : "resize rows=24 cols=65536"
+    }
+  ],
+  "max_request_line_bytes" : 1048576
+}

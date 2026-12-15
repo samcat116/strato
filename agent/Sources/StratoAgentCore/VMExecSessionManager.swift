@@ -363,6 +363,11 @@ public actor VMExecSessionManager {
         guard let session = sessions[sessionId] else {
             throw VMExecBridgeError.sessionNotFound(sessionId)
         }
+        // The guest cannot decode a size outside `u16`, and would refuse the
+        // line instead of resizing (STR-381). The control plane drops these
+        // before forwarding; an older one may not, so drop them here too.
+        guard GuestExecFrame.terminalDimensions.contains(rows), GuestExecFrame.terminalDimensions.contains(cols)
+        else { return }
         try await session.connection.write(
             GuestControlProtocol.Request.resize(rows: rows, cols: cols).encodedLine())
     }

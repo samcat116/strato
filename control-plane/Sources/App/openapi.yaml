@@ -341,12 +341,27 @@ paths:
       summary: List virtual machines
       description: >-
         Returns a page of the VMs the caller can read, newest first, optionally
-        scoped to one organization.
+        scoped to one organization. Two paging modes. With `offset` (the
+        default), every candidate is authorized so `total` is exact. With
+        `cursor` (empty for the first page), each request authorizes a bounded
+        number of candidates and returns `nextCursor` until the walk is done;
+        a page may then hold fewer than `limit` VMs, even none, while
+        `nextCursor` is still set, and there is no `total`. Prefer `cursor`
+        for walking a whole list.
       tags: [Virtual Machines]
       parameters:
         - $ref: "#/components/parameters/OrganizationIdQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
+        - name: cursor
+          in: query
+          required: false
+          description: >-
+            Continue a cursor-mode walk from a previous page's `nextCursor`, or
+            pass it empty to start one. Opaque. When present, `offset` is
+            ignored.
+          schema:
+            type: string
       responses:
         "200":
           description: A page of the visible virtual machines.
@@ -4049,7 +4064,8 @@ paths:
       operationId: deleteOrganization
       summary: Delete an organization
       description: >-
-        Organization admins only. Cascades to the organization's folders and
+        Requires `org:delete` on the organization, which organization admins
+        hold. Cascades to the organization's folders and
         projects and revokes their role bindings. The seeded "Default
         Organization" cannot be deleted (400).
 
@@ -4202,8 +4218,9 @@ paths:
       operationId: createFolder
       summary: Create a folder
       description: >-
-        Organization admins only. Pass `parentOuId` to nest the folder;
-        otherwise it is created at the top level. Names must be unique within
+        Requires `folder:create` on the organization, and on the parent folder
+        when one is given. Pass `parentOuId` to nest the folder; otherwise it
+        is created at the top level. Names must be unique within
         the parent scope.
       tags: [Folders]
       requestBody:
@@ -4230,6 +4247,9 @@ paths:
     get:
       operationId: getFolder
       summary: Get a folder
+      description: >-
+        Requires `folder:read` on the folder; organization membership alone is
+        refused with 403. Counts cover every direct child of the folder.
       tags: [Folders]
       responses:
         "200":
@@ -4245,7 +4265,9 @@ paths:
     put:
       operationId: updateFolder
       summary: Update a folder
-      description: Organization admins only. Only `name` and `description` are mutable.
+      description: >-
+        Requires `folder:update` on the organization and on the folder. Only
+        `name` and `description` are mutable.
       tags: [Folders]
       requestBody:
         required: true
@@ -4269,8 +4291,9 @@ paths:
       operationId: deleteFolder
       summary: Delete a folder
       description: >-
-        Organization admins only. The folder must be empty: child folders or
-        projects beneath it are rejected with 409.
+        Requires `folder:delete` on the organization and on the folder. The
+        folder must be empty: child folders or projects beneath it are
+        rejected with 409.
       tags: [Folders]
       responses:
         "204": { $ref: "#/components/responses/NoContent" }
@@ -4286,7 +4309,12 @@ paths:
     get:
       operationId: getFolderTree
       summary: Get a folder subtree
-      description: Returns the folder and every descendant folder, recursively, with per-folder project counts.
+      description: >-
+        Returns the folder and every descendant folder the caller may read,
+        recursively, with per-folder project counts. Requires `folder:read` on
+        the root folder. A descendant without `folder:read` is left out, and
+        any readable folder beneath it is listed under its nearest readable
+        ancestor.
       tags: [Folders]
       responses:
         "200":
@@ -4307,7 +4335,9 @@ paths:
       operationId: moveFolder
       summary: Move a folder
       description: >-
-        Organization admins only. Reparents the folder (a null `newParentOuId`
+        Requires `folder:update` on the organization and on the folder, and
+        `folder:create` on the destination. Reparents the folder (a null
+        `newParentOuId`
         moves it to the top level) and rewrites the materialized paths and
         depths of every descendant. Moving a folder into its own descendant is
         rejected with 400.
@@ -4354,7 +4384,8 @@ paths:
       operationId: createChildFolder
       summary: Create a child folder
       description: >-
-        Organization admins only. The parent is taken from the path; any
+        Requires `folder:create` on the organization and on the parent folder.
+        The parent is taken from the path; any
         `parentOuId` in the body is ignored. Names must be unique within the
         parent.
       tags: [Folders]
@@ -11274,10 +11305,20 @@ components:
           type: boolean
         rows:
           type: integer
+          minimum: 1
+          maximum: 65535
+          description: Initial terminal rows. Omit for the guest default of 24.
         cols:
           type: integer
+          minimum: 1
+          maximum: 65535
+          description: Initial terminal columns. Omit for the guest default of 80.
         outputMode:
           $ref: "#/components/schemas/GuestExecOutputMode"
+      description: >-
+        The guest reads the whole request as one line of at most 1 MiB after
+        JSON escaping (every `/` counts twice). A request that would exceed it
+        is rejected with 400 before a session is created.
     GuestExecSession:
       type: object
       required: [sessionId, websocketPath, expiresAt]
@@ -18573,7 +18614,7 @@ components:
     # rows the caller may see, ignoring `limit`/`offset`.
     VMListPage:
       type: object
-      required: [items, total, limit, offset]
+      required: [items, limit]
       properties:
         items:
           type: array
@@ -18581,11 +18622,18 @@ components:
             $ref: "#/components/schemas/VMDetail"
         total:
           type: integer
-          description: Total visible items, ignoring `limit`/`offset`.
+          description: >-
+            Offset mode only: total visible items, ignoring `limit`/`offset`.
         limit:
           type: integer
         offset:
           type: integer
+          description: Offset mode only.
+        nextCursor:
+          type: string
+          description: >-
+            Cursor mode only: pass as `cursor` to continue. Absent once the
+            walk is done.
     SandboxListPage:
       type: object
       required: [items, total, limit, offset]

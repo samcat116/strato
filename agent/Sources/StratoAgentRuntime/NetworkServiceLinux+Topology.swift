@@ -114,7 +114,13 @@ extension NetworkServiceLinux: NetworkActuator {
 
     func removeServiceLocalPort(name: String) async throws {
         #if os(Linux)
-        try? await ovnManager?.deleteLogicalSwitchPort(named: name)
+        guard let ovnManager else {
+            throw NetworkError.notConnected("OVN manager not connected")
+        }
+        try await deleteConfirmingAbsence(
+            "logical switch port \(name)",
+            delete: { try await ovnManager.deleteLogicalSwitchPort(named: name) },
+            exists: { try await ovnManager.getLogicalSwitchPort(named: name) != nil })
         #endif
     }
 
@@ -476,7 +482,9 @@ extension NetworkServiceLinux: NetworkActuator {
 
     func removeSNAT(router routerName: String, logicalIP: String) async throws {
         #if os(Linux)
-        guard let ovnManager else { return }
+        guard let ovnManager else {
+            throw NetworkError.notConnected("OVN manager not connected")
+        }
         for rule in try await snatRules(onRouter: routerName)
         where rule.natType == "snat" && rule.logical_ip == logicalIP {
             if let uuid = rule.uuid { try await ovnManager.deleteNATRule(uuid: uuid) }
@@ -491,7 +499,9 @@ extension NetworkServiceLinux: NetworkActuator {
     /// and would otherwise delete an operator's own rule for the same subnet.
     func removeManagedSNAT(router routerName: String, logicalIP: String) async throws {
         #if os(Linux)
-        guard let ovnManager else { return }
+        guard let ovnManager else {
+            throw NetworkError.notConnected("OVN manager not connected")
+        }
         for rule in try await snatRules(onRouter: routerName)
         where rule.natType == "snat" && rule.logical_ip == logicalIP && Self.isManaged(rule.external_ids) {
             if let uuid = rule.uuid { try await ovnManager.deleteNATRule(uuid: uuid) }
@@ -535,7 +545,9 @@ extension NetworkServiceLinux: NetworkActuator {
 
     func removeDNAT(router routerName: String, externalIP: String) async throws {
         #if os(Linux)
-        guard let ovnManager else { return }
+        guard let ovnManager else {
+            throw NetworkError.notConnected("OVN manager not connected")
+        }
         for rule in try await snatRules(onRouter: routerName)
         where rule.natType == "dnat_and_snat" && rule.external_ip == externalIP {
             if let uuid = rule.uuid { try await ovnManager.deleteNATRule(uuid: uuid) }
@@ -614,33 +626,100 @@ extension NetworkServiceLinux: NetworkActuator {
 
     func removeSwitchRouterPort(name: String) async throws {
         #if os(Linux)
-        try? await ovnManager?.deleteLogicalSwitchPort(named: name)
+        guard let ovnManager else {
+            throw NetworkError.notConnected("OVN manager not connected")
+        }
+        try await deleteConfirmingAbsence(
+            "logical switch port \(name)",
+            delete: { try await ovnManager.deleteLogicalSwitchPort(named: name) },
+            exists: { try await ovnManager.getLogicalSwitchPort(named: name) != nil })
         #endif
     }
 
     func removeRouterPort(name: String) async throws {
         #if os(Linux)
-        try? await ovnManager?.deleteLogicalRouterPort(named: name)
+        guard let ovnManager else {
+            throw NetworkError.notConnected("OVN manager not connected")
+        }
+        try await deleteConfirmingAbsence(
+            "logical router port \(name)",
+            delete: { try await ovnManager.deleteLogicalRouterPort(named: name) },
+            exists: { try await ovnManager.getLogicalRouterPort(named: name) != nil })
         #endif
     }
 
     func removeExternalSwitch(name: String) async throws {
         #if os(Linux)
-        guard let ovnManager else { return }
+        guard let ovnManager else {
+            throw NetworkError.notConnected("OVN manager not connected")
+        }
         // Delete the switch's localnet port first (deleting the switch alone can
-        // orphan it); its name is derived from the switch's router key.
+        // orphan it); its name is derived from the switch's router key. A
+        // localnet port that is still present stops the pass here, so the switch
+        // is only removed once nothing would be orphaned by it.
         if name.hasPrefix("ls-ext-") {
             let key = String(name.dropFirst("ls-ext-".count))
-            try? await ovnManager.deleteLogicalSwitchPort(named: OVNNaming.localnetPortName(routerKey: key))
+            let localnet = OVNNaming.localnetPortName(routerKey: key)
+            try await deleteConfirmingAbsence(
+                "logical switch port \(localnet)",
+                delete: { try await ovnManager.deleteLogicalSwitchPort(named: localnet) },
+                exists: { try await ovnManager.getLogicalSwitchPort(named: localnet) != nil })
         }
-        try? await ovnManager.deleteLogicalSwitch(named: name)
+        try await deleteConfirmingAbsence(
+            "logical switch \(name)",
+            delete: { try await ovnManager.deleteLogicalSwitch(named: name) },
+            exists: { try await ovnManager.getLogicalSwitch(named: name) != nil })
         #endif
     }
 
     func removeRouter(name: String) async throws {
         #if os(Linux)
-        try? await ovnManager?.deleteLogicalRouter(named: name)
+        guard let ovnManager else {
+            throw NetworkError.notConnected("OVN manager not connected")
+        }
+        try await deleteConfirmingAbsence(
+            "logical router \(name)",
+            delete: { try await ovnManager.deleteLogicalRouter(named: name) },
+            exists: { try await ovnManager.getLogicalRouter(named: name) != nil })
         #endif
+    }
+
+    /// Delete one named northbound row, succeeding only once the row is
+    /// confirmed absent (STR-377).
+    ///
+    /// SwiftOVN reports a row that is already gone and a failed transaction or
+    /// transport with the same `OVNManagerError.operationFailed` shape, so the
+    /// error alone cannot tell idempotent success from a removal that did not
+    /// happen. A failed delete is therefore followed by a fresh read: a row that
+    /// is no longer there (already absent, or removed by a concurrent writer)
+    /// satisfies teardown, while a row that is still there, or a read that also
+    /// fails, rethrows the delete's error. The reconciler then attributes the
+    /// failure to the networks that own the object, their observed generation
+    /// stays put, and the next level-triggered pass retries the removal.
+    func deleteConfirmingAbsence(
+        _ object: String,
+        delete: () async throws -> Void,
+        exists: () async throws -> Bool
+    ) async throws {
+        do {
+            try await delete()
+        } catch {
+            let stillPresent: Bool
+            do {
+                stillPresent = try await exists()
+            } catch let readError {
+                logger.warning(
+                    "Could not confirm OVN teardown after a failed delete",
+                    metadata: [
+                        "object": .string(object),
+                        "error": .string(error.localizedDescription),
+                        "readError": .string(readError.localizedDescription),
+                    ])
+                throw error
+            }
+            if stillPresent { throw error }
+            logger.debug("OVN object already absent; teardown satisfied", metadata: ["object": .string(object)])
+        }
     }
 }
 

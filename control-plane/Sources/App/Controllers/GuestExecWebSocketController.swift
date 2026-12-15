@@ -15,6 +15,9 @@ struct GuestExecRequest: Content {
 
     func validate() throws {
         try Validate.guestCommand(command: command, env: env, workingDir: workingDir)
+        try Validate.guestTerminalSize(rows: rows, cols: cols)
+        try Validate.guestExecFrame(
+            command: command, env: env, workingDir: workingDir, tty: tty ?? false, rows: rows, cols: cols)
     }
 }
 
@@ -391,12 +394,12 @@ struct GuestExecWebSocketController: RouteCollection {
         let rows: Int?
     }
 
-    private enum ClientControl: Sendable {
+    enum ClientControl: Equatable, Sendable {
         case resize(rows: Int, cols: Int)
         case stdinEOF
     }
 
-    private static func decodeClientControlFrame(_ text: String) -> ClientControl? {
+    static func decodeClientControlFrame(_ text: String) -> ClientControl? {
         guard let data = text.data(using: .utf8),
             let frame = try? JSONDecoder().decode(ClientControlFrame.self, from: data)
         else {
@@ -404,7 +407,12 @@ struct GuestExecWebSocketController: RouteCollection {
         }
         switch frame.type {
         case "resize":
-            guard let rows = frame.rows, let cols = frame.cols else { return nil }
+            // A size the guest cannot decode is dropped like any malformed
+            // frame instead of being forwarded for the guest to refuse
+            // (STR-381).
+            guard let rows = frame.rows, let cols = frame.cols,
+                GuestExecFrame.terminalDimensions.contains(rows), GuestExecFrame.terminalDimensions.contains(cols)
+            else { return nil }
             return .resize(rows: rows, cols: cols)
         case "stdin_eof":
             return .stdinEOF

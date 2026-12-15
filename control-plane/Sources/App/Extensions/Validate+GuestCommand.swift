@@ -1,3 +1,4 @@
+import StratoShared
 import Vapor
 
 extension Validate {
@@ -30,6 +31,44 @@ extension Validate {
         }
         guard workingDir?.contains("\0") != true else {
             throw Abort(.badRequest, reason: "'workingDir' must not contain NUL characters")
+        }
+    }
+
+    /// Initial terminal size for an exec session, checked before any session
+    /// capacity is reserved (STR-381). The guest decodes both as `u16`, so a
+    /// value it cannot represent would mint a session whose first frame the
+    /// guest refuses. Omitted dimensions take the guest default of 24x80.
+    static func guestTerminalSize(rows: Int?, cols: Int?) throws {
+        for (name, value) in [("rows", rows), ("cols", cols)] {
+            guard let value else { continue }
+            guard GuestExecFrame.terminalDimensions.contains(value) else {
+                throw Abort(
+                    .badRequest,
+                    reason:
+                        "'\(name)' must be between \(GuestExecFrame.terminalDimensions.lowerBound) and \(GuestExecFrame.terminalDimensions.upperBound), or omitted for the guest default"
+                )
+            }
+        }
+    }
+
+    /// The whole exec request as the guest will read it (STR-381).
+    ///
+    /// Per-field limits do not bound this: the agent re-encodes the request
+    /// with escaping (every `/` becomes `\/`) and adds an envelope, so a
+    /// compact body under the API's 1 MiB cap can still exceed the guest's
+    /// 1 MiB frame. Size the exact line the agent will send instead of adding
+    /// up input lengths.
+    static func guestExecFrame(
+        command: [String], env: [String: String]?, workingDir: String?, tty: Bool, rows: Int?, cols: Int?
+    ) throws {
+        let bytes = GuestExecFrame.admissionLineBytes(
+            argv: command, env: env, cwd: workingDir, tty: tty, rows: rows, cols: cols)
+        guard bytes <= GuestExecFrame.maxLineBytes else {
+            throw Abort(
+                .badRequest,
+                reason:
+                    "The command, environment and working directory encode to \(bytes) bytes for the guest, over its limit of \(GuestExecFrame.maxLineBytes); JSON escaping counts, including each '/'"
+            )
         }
     }
 }

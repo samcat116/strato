@@ -48,7 +48,37 @@ struct OrganizationAccessService {
 
     /// Throws `.forbidden` unless the current user can manage the organization's members.
     static func requireAdmin(organizationID: UUID, on req: Request) async throws {
-        guard try await req.can("org:update", on: IAMNode(type: .organization, id: organizationID)) else {
+        try await requireOrganizationAction("org:update", organizationID: organizationID, on: req)
+    }
+
+    /// Enforces a canonical IAM action against an organization node.
+    ///
+    /// `requireAdmin` is `org:update`, which is not a stand-in for every
+    /// administrative act on an organization: a credential restricted to
+    /// `org:update`, or a guardrail forbidding `org:delete`, has to be asked
+    /// about the act it actually restricts (STR-370).
+    static func requireOrganizationAction(_ action: String, organizationID: UUID, on req: Request) async throws {
+        guard try await req.can(action, on: IAMNode(type: .organization, id: organizationID)) else {
+            throw Abort(.forbidden, reason: "Admin access required")
+        }
+    }
+
+    /// Enforces a `folder:*` action for a folder mutation.
+    ///
+    /// The action is decided twice. At the organization, because that is the
+    /// scope these routes have always been administered from: a folder-level
+    /// grant does not, by itself, let its holder restructure the folder tree.
+    /// And at `target`, the folder being changed (or the folder a new one goes
+    /// under), so a guardrail or credential confined to part of the tree is
+    /// asked about the node it covers. An organization admin holds the action
+    /// at both by inheritance, so only restrictions narrow it. When `target`
+    /// is the organization itself, the one decision covers both.
+    static func requireFolderAction(
+        _ action: String, organizationID: UUID, target: IAMNode, on req: Request
+    ) async throws {
+        try await requireOrganizationAction(action, organizationID: organizationID, on: req)
+        guard target != IAMNode(type: .organization, id: organizationID) else { return }
+        guard try await req.can(action, on: target) else {
             throw Abort(.forbidden, reason: "Admin access required")
         }
     }
