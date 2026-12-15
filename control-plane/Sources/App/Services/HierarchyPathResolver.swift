@@ -33,18 +33,11 @@ struct HierarchyPathResolver {
             // leak its name (and ancestor names) to a member of this org.
             if let ou = try await OrganizationalUnit.find(entityID, on: db), ou.$organization.id == organizationID {
                 // Walk from the target OU up to the root, collecting each ancestor
-                // (including the target) so the chain reads root-first.
-                var ouChain: [OrganizationalUnit] = []
-                var currentOU: OrganizationalUnit? = ou
-
-                while let node = currentOU {
-                    ouChain.insert(node, at: 0)
-                    if let parentID = node.$parentOU.id {
-                        currentOU = try await OrganizationalUnit.find(parentID, on: db)
-                    } else {
-                        currentOU = nil
-                    }
-                }
+                // (including the target) so the chain reads root-first. The
+                // guarded walk refuses a looping chain instead of spinning
+                // (STR-372).
+                let ouChain = Array(
+                    try await OrganizationalUnit.chain(startingAt: try ou.requireID(), on: db).reversed())
 
                 for ou in ouChain {
                     components.append(PathComponent(id: ou.id!, name: ou.name, type: "organizational_unit"))

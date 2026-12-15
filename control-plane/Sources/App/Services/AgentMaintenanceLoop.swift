@@ -118,6 +118,13 @@ actor AgentMaintenanceLoop {
         try checkTickPreconditions()
         await SnapshotRetentionSweep.run(app: app, at: instant)
         try checkTickPreconditions()
+        // Image storage durability (STR-367, STR-369). Both judge time only
+        // by PostgreSQL's `now()` and claim rows atomically, so every replica
+        // runs them without a sweep lock.
+        await ImageObjectCleanup.sweep(app: app)
+        try checkTickPreconditions()
+        await ImageImportLease.recoverAbandoned(app: app)
+        try checkTickPreconditions()
 
         // Prune expired idempotency keys every 120 ticks. Its predicate uses
         // PostgreSQL `now()` directly, so it needs no bound tick instant.

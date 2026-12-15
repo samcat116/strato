@@ -57,6 +57,7 @@ struct FilesystemImageObjectStore: ImageObjectStore {
             try FileManager.default.createDirectory(
                 atPath: directory, withIntermediateDirectories: true, attributes: nil)
             Self.sweepStaleStagingFiles(in: directory)
+            Self.sweepAbandonedObjectDirectories(besides: directory)
             guard FileManager.default.createFile(atPath: staging, contents: nil) else {
                 throw ImageError.storageFailed("Failed to create staging file for \(key)")
             }
@@ -108,11 +109,51 @@ struct FilesystemImageObjectStore: ImageObjectStore {
         }
     }
 
+    /// Every write since STR-368 has its own `{objectId}` directory, which no
+    /// later writer opens. So the sweep that used to happen when the next
+    /// upload opened the same directory also looks one level up, at the
+    /// sibling object directories of this artifact kind, and removes their
+    /// stale staging files. Directories themselves are only removed by
+    /// `delete(key:)`, never here: a sibling writer may have just created one.
+    private static func sweepAbandonedObjectDirectories(besides directory: String) {
+        guard isObjectDirectory(directory) else { return }
+        let kindDirectory = (directory as NSString).deletingLastPathComponent
+        guard
+            let entries = try? FileManager.default.contentsOfDirectory(atPath: kindDirectory)
+        else { return }
+        for entry in entries where UUID(uuidString: entry) != nil {
+            let sibling = "\(kindDirectory)/\(entry)"
+            guard sibling != directory else { continue }
+            sweepStaleStagingFiles(in: sibling)
+        }
+    }
+
+    /// True for the per-write `{objectId}` directory of the current key
+    /// layout, which belongs to exactly one writer.
+    private static func isObjectDirectory(_ directory: String) -> Bool {
+        UUID(uuidString: (directory as NSString).lastPathComponent) != nil
+    }
+
     func delete(key: String) async throws {
         let fullPath = path(for: key)
         try await threadPool.runIfActive {
             if FileManager.default.fileExists(atPath: fullPath) {
                 try FileManager.default.removeItem(atPath: fullPath)
+            }
+            // A writer that died left its staging file beside the key. In
+            // the per-write layout the directory is the key's alone, so it
+            // goes too once empty; that is what makes a recovery's cleanup of
+            // an interrupted import reclaim the partial bytes.
+            let directory = (fullPath as NSString).deletingLastPathComponent
+            guard Self.isObjectDirectory(directory) else { return }
+            let stagingPrefix = (fullPath as NSString).lastPathComponent + ".partial."
+            if let entries = try? FileManager.default.contentsOfDirectory(atPath: directory) {
+                for entry in entries where entry.hasPrefix(stagingPrefix) {
+                    try FileManager.default.removeItem(atPath: "\(directory)/\(entry)")
+                }
+            }
+            if (try? FileManager.default.contentsOfDirectory(atPath: directory))?.isEmpty == true {
+                try? FileManager.default.removeItem(atPath: directory)
             }
         }
     }

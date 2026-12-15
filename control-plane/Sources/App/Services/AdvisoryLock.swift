@@ -35,6 +35,9 @@ enum AdvisoryLockNamespace: Int32, CaseIterable, Sendable {
     // Serializes reservation ownership across placement attempts/replicas.
     // Placement acquires no lower-namespace advisory locks while holding it.
     case vmPlacement = 14
+    // Serializes folder creates and moves within one organization, so the
+    // ancestry and depth each one validated are still true when it commits.
+    case folderTree = 15
 
     /// Stable, bounded label used in logs, metrics, and operator tooling.
     var name: String {
@@ -54,6 +57,7 @@ enum AdvisoryLockNamespace: Int32, CaseIterable, Sendable {
         case .agentEnrollment: "agent_enrollment"
         case .floatingIPSiteAdmission: "floating_ip_site_admission"
         case .vmPlacement: "vm_placement"
+        case .folderTree: "folder_tree"
         }
     }
 }

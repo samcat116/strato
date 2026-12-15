@@ -190,7 +190,9 @@ struct ImageController: RouteCollection {
             try await image.save(on: db)
 
             let imageID = try image.requireID()
+            let artifactID = UUID()
             let artifact = ImageArtifact(
+                id: artifactID,
                 imageID: imageID,
                 kind: .diskImage,
                 format: nil,
@@ -200,7 +202,7 @@ struct ImageController: RouteCollection {
                 checksum: "",
                 storagePath: ImageObjectKey.artifact(
                     projectId: projectID, imageId: imageID,
-                    kind: ArtifactKind.diskImage.protocolValue, filename: filename),
+                    kind: ArtifactKind.diskImage.protocolValue, objectId: artifactID, filename: filename),
                 status: .pending,
                 sourceURL: sourceURL,
                 expectedChecksum: expectedChecksum
@@ -223,12 +225,16 @@ struct ImageController: RouteCollection {
                 "source_url": .string(sourceURL),
             ])
 
-        // Queue the fetch asynchronously
+        // Queue the fetch asynchronously. If this process dies before the
+        // fetch claims the artifact, the recovery sweep dispatches it instead.
+        let fetchService = req.imageFetchService
+        let artifactID = try artifact.requireID()
+        let logger = req.logger
         Task {
             do {
-                try await req.imageFetchService.startArtifactFetch(artifactId: artifact.id!)
+                try await fetchService.startArtifactFetch(artifactId: artifactID)
             } catch {
-                req.logger.error(
+                logger.error(
                     "Failed to start image fetch: \(error)",
                     metadata: [
                         "image_id": .string(imageId)
@@ -345,7 +351,7 @@ struct ImageController: RouteCollection {
                 let validated = try ImageValidationService.validateFilename(uploadedFilename)
                 return ImageObjectKey.artifact(
                     projectId: projectID, imageId: imageID,
-                    kind: ArtifactKind.diskImage.protocolValue, filename: validated)
+                    kind: ArtifactKind.diskImage.protocolValue, objectId: UUID(), filename: validated)
             }
         } catch {
             try await tempImage.delete(on: req.db)
@@ -540,7 +546,8 @@ struct ImageController: RouteCollection {
             }
             let validated = try ImageValidationService.validateArtifactFilename(uploadedFilename)
             return ImageObjectKey.artifact(
-                projectId: projectID, imageId: imageID, kind: kindString, filename: validated)
+                projectId: projectID, imageId: imageID, kind: kindString, objectId: UUID(),
+                filename: validated)
         }
 
         func failUpload(_ error: any Error) async -> any Error {
@@ -561,7 +568,12 @@ struct ImageController: RouteCollection {
         guard let relativePath = upload.key, let uploadedFilename = upload.filename else {
             throw Abort(.badRequest, reason: "No file uploaded")
         }
-        let filename = try ImageValidationService.validateArtifactFilename(uploadedFilename)
+        let filename: String
+        do {
+            filename = try ImageValidationService.validateArtifactFilename(uploadedFilename)
+        } catch {
+            throw await failUpload(error)
+        }
         let checksum = upload.checksum
         let size = upload.size
 
@@ -573,21 +585,11 @@ struct ImageController: RouteCollection {
         case .kernel, .initramfs:
             format = nil
         case .unspecified, .UNRECOGNIZED:
-            throw Abort(.badRequest, reason: "Unknown artifact kind")
+            throw await failUpload(Abort(.badRequest, reason: "Unknown artifact kind"))
         }
         let virtualSize = format.flatMap {
             ImageValidationService.virtualSize(
                 format: $0, storedSize: size, headerBytes: upload.headerBytes)
-        }
-
-        // Replace any existing artifact of this kind (unique on image_id, kind),
-        // removing its stored object first — unless the upload just overwrote it
-        // at the same key, in which case deleting would remove the new bytes.
-        if let existing = try await image.$artifacts.query(on: req.db).filter(\.$kind == kind).first() {
-            if existing.storagePath != relativePath {
-                try? await store.delete(key: existing.storagePath)
-            }
-            try await existing.delete(on: req.db)
         }
 
         let artifact = ImageArtifact(
@@ -601,7 +603,16 @@ struct ImageController: RouteCollection {
             checksum: checksum,
             storagePath: relativePath
         )
-        try await artifact.save(on: req.db)
+        // The upload wrote to a key of its own, so the artifact it replaces
+        // keeps its bytes until this commits, and then they are collected.
+        let replacement: ArtifactReplacement
+        do {
+            replacement = try await Self.replaceArtifact(
+                imageID: imageID, kind: kind, with: artifact, on: req.db)
+        } catch {
+            throw await failUpload(error)
+        }
+        await Self.finishReplacement(replacement, app: req.application)
 
         try await image.recomputeStatus(on: req.db)
 
@@ -664,21 +675,17 @@ struct ImageController: RouteCollection {
             url.lastPathComponent.isEmpty ? kind.protocolValue : url.lastPathComponent)
         let expectedChecksum = try fetchRequest.checksum.map(normalizedExpectedChecksum(_:))
 
-        // The storage layout mirrors uploaded artifacts: {project}/{image}/{kind}/{filename}.
+        // The storage layout mirrors uploaded artifacts, with this artifact's
+        // own object id so the fetch never shares a key with another writer.
+        let artifactId = UUID()
         let relativePath = ImageObjectKey.artifact(
-            projectId: projectID, imageId: imageID, kind: kind.protocolValue, filename: filename)
-
-        // Replace any existing artifact of this kind (unique on image_id, kind).
-        if let existing = try await image.$artifacts.query(on: req.db).filter(\.$kind == kind).first() {
-            if existing.storagePath != relativePath {
-                try? await req.application.imageObjectStore.delete(key: existing.storagePath)
-            }
-            try await existing.delete(on: req.db)
-        }
+            projectId: projectID, imageId: imageID, kind: kind.protocolValue,
+            objectId: artifactId, filename: filename)
 
         // Create the artifact in a pending state; the background fetch fills in
         // size/checksum/format and flips it to ready.
         let artifact = ImageArtifact(
+            id: artifactId,
             imageID: imageID,
             kind: kind,
             format: nil,
@@ -691,17 +698,21 @@ struct ImageController: RouteCollection {
             sourceURL: fetchRequest.sourceURL,
             expectedChecksum: expectedChecksum
         )
-        try await artifact.save(on: req.db)
+        // Replace any existing artifact of this kind (unique on image_id, kind).
+        let replacement = try await Self.replaceArtifact(
+            imageID: imageID, kind: kind, with: artifact, on: req.db)
+        await Self.finishReplacement(replacement, app: req.application)
 
         // Removing a prior ready artifact may drop the image below bootable.
         try await image.recomputeStatus(on: req.db)
 
-        let artifactId = artifact.id!
+        let fetchService = req.imageFetchService
+        let logger = req.logger
         Task {
             do {
-                try await req.imageFetchService.startArtifactFetch(artifactId: artifactId)
+                try await fetchService.startArtifactFetch(artifactId: artifactId)
             } catch {
-                req.logger.error(
+                logger.error(
                     "Failed to start artifact fetch: \(error)",
                     metadata: ["artifact_id": .string(artifactId.uuidString)])
             }
@@ -753,8 +764,16 @@ struct ImageController: RouteCollection {
             throw Abort(.notFound, reason: "Image has no \(kind.protocolValue) artifact")
         }
 
-        try? await req.application.imageObjectStore.delete(key: artifact.storagePath)
-        try await artifact.delete(on: req.db)
+        // The row goes, and the intent to remove its bytes is recorded, in one
+        // transaction: a store failure now only delays the removal (STR-369).
+        let artifactID = try artifact.requireID()
+        let intent = try await req.db.transaction { db -> ImageObjectCleanup.Intent? in
+            let intent = try await ImageObjectCleanup.recordArtifactDeletion(artifactID: artifactID, on: db)
+            try await artifact.delete(on: db)
+            return intent
+        }
+        await req.imageFetchService.cancelArtifactFetch(artifactId: artifactID)
+        await ImageObjectCleanup.attempt(intent.map { [$0] } ?? [], app: req.application)
 
         try await image.recomputeStatus(on: req.db)
 
@@ -764,6 +783,50 @@ struct ImageController: RouteCollection {
 
         try await image.$artifacts.load(on: req.db)
         return ImageResponse(from: image)
+    }
+
+    // MARK: - Artifact replacement
+
+    struct ArtifactReplacement: Sendable {
+        let replacedArtifactID: UUID?
+        let cleanup: ImageObjectCleanup.Intent?
+    }
+
+    /// Swaps in `artifact` as the image's artifact of `kind` in one
+    /// transaction, recording the intent to collect the replaced artifact's
+    /// bytes. The new row names a key no earlier writer used, and a fetch still
+    /// running for the old row loses its lease with the row, so neither can
+    /// overwrite or delete the other's bytes (STR-368).
+    static func replaceArtifact(
+        imageID: UUID, kind: ArtifactKind, with artifact: ImageArtifact, on db: any Database
+    ) async throws -> ArtifactReplacement {
+        try await db.transaction { db in
+            var replacedID: UUID?
+            var cleanup: ImageObjectCleanup.Intent?
+            if let existing = try await ImageArtifact.query(on: db)
+                .filter(\.$image.$id == imageID)
+                .filter(\.$kind == kind)
+                .first()
+            {
+                let existingID = try existing.requireID()
+                replacedID = existingID
+                cleanup = try await ImageObjectCleanup.recordArtifactDeletion(artifactID: existingID, on: db)
+                try await existing.delete(on: db)
+            }
+            try await artifact.save(on: db)
+            return ArtifactReplacement(replacedArtifactID: replacedID, cleanup: cleanup)
+        }
+    }
+
+    /// After the replacement commits: stop any local fetch of the old row and
+    /// make the first attempt at removing its bytes.
+    static func finishReplacement(_ replacement: ArtifactReplacement, app: Application) async {
+        if let replaced = replacement.replacedArtifactID {
+            await app.imageFetchService.cancelArtifactFetch(artifactId: replaced)
+        }
+        if let cleanup = replacement.cleanup {
+            await ImageObjectCleanup.attempt([cleanup], app: app)
+        }
     }
 
     // MARK: - Update Image
@@ -850,28 +913,31 @@ struct ImageController: RouteCollection {
             throw Abort(.forbidden, reason: "Access denied to delete image")
         }
 
-        // Delete every object belonging to this image (its disk and all typed
-        // artifacts) from storage.
-        do {
-            try await req.application.imageObjectStore.deletePrefix(
-                ImageObjectKey.imagePrefix(projectId: projectID, imageId: imageID))
-        } catch {
-            req.logger.warning(
-                "Failed to delete image file: \(error)",
-                metadata: [
-                    "image_id": .string(imageID.uuidString)
-                ])
-            // Continue with database deletion even if file deletion fails
-        }
+        let artifactIDs = try await ImageArtifact.query(on: req.db)
+            .filter(\.$image.$id == imageID)
+            .all(\.$id)
 
         // Delete from database, dropping the image node's bindings — the
         // creator grant above and anything granted on it since — in the same
         // transaction. Bindings have no FK to the row they protect, so a delete
         // that skips this leaks them permanently (STR-112).
-        try await req.db.transaction { db in
+        //
+        // The intent to delete every object under the image's prefix commits
+        // with it (STR-369). A 204 therefore means the rows are gone and byte
+        // removal is durably scheduled: attempted once below, and retried by
+        // the maintenance sweep until the store confirms it.
+        let prefix = ImageObjectKey.imagePrefix(projectId: projectID, imageId: imageID)
+        let intent = try await req.db.transaction { db in
+            let intent = try await ImageObjectCleanup.recordImageDeletion(
+                imageID: imageID, prefix: prefix, on: db)
             try await RoleBindingService.revokeAll(nodeType: .image, nodeID: imageID, on: db)
             try await image.delete(on: db)
+            return intent
         }
+        for artifactID in artifactIDs {
+            await req.imageFetchService.cancelArtifactFetch(artifactId: artifactID)
+        }
+        await ImageObjectCleanup.attempt([intent], app: req.application)
 
         req.logger.info("Image deleted", metadata: ["image_id": .string(imageID.uuidString)])
 

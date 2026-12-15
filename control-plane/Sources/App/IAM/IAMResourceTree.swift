@@ -46,10 +46,13 @@ struct IAMLeafFacts: Sendable, Equatable {
 /// this a walk rather than a graph search: every node has at most one parent,
 /// so the chain is a list.
 enum IAMResourceTree {
-    /// Guards against a parent cycle introduced by corrupt data. The real tree
-    /// is org → folder* → project → resource; anything beyond this is a bug,
-    /// and truncating beats looping forever inside a request.
-    private static let maxDepth = 64
+    /// The longest chain the walk assembles. Past it the chain is left short of
+    /// its organization, which authorization refuses. It guards against a
+    /// parent cycle in corrupt data, and it is the budget the folder-depth
+    /// bound is derived from (`OrganizationalUnit.maxDepth`, STR-373): the real
+    /// tree is org → folder* → project → resource, and the API refuses a folder
+    /// deep enough to push any resource's chain past it.
+    static let maxDepth = 64
 
     /// A resolved chain plus the leaf attributes harvested on the way up.
     struct Resolution: Sendable, Equatable {
@@ -210,12 +213,17 @@ enum IAMResourceTree {
                 // rest of the walk. Within a batch the lockstep walk already
                 // shares a container between siblings, so what this buys is
                 // reuse across calls: the middleware's single check leaves the
-                // project→org chain cached for the handler's batch. A splice can
-                // leave the chain slightly past maxDepth, but only in a corrupt
-                // tree already deeper than the cap the real schema cannot
-                // produce — the cap is a runaway guard, not a correctness bound.
+                // project→org chain cached for the handler's batch.
+                //
+                // The splice stops at the same cap the walk does (STR-373), so a
+                // cached and an uncached resolution of one node agree: both end
+                // short of the organization, and so fail closed, exactly when
+                // the chain is longer than maxDepth. The folder-depth bound
+                // (`OrganizationalUnit.maxDepth`) keeps every tree the API
+                // writes well inside it.
                 if let cachedParent = cache?.chain(of: next) {
-                    for ancestor in cachedParent.chain where path.seen.insert(ancestor).inserted {
+                    for ancestor in cachedParent.chain where path.chain.count < maxDepth {
+                        guard path.seen.insert(ancestor).inserted else { continue }
                         path.chain.append(ancestor)
                     }
                     continue
