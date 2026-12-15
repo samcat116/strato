@@ -125,6 +125,10 @@ extension OrganizationalUnit {
 
     /// Builds the path string for this OU based on its hierarchy.
     ///
+    /// Test fixtures use this to give a folder inserted directly its path.
+    /// Production create and move derive paths in `FolderTreeService`, which
+    /// also enforces the depth bound and the organization lock.
+    ///
     /// Throws ``FolderChainCorruption`` when the parent links loop.
     func buildPath(on db: Database) async throws -> String {
         var pathComponents: [String] = [self.$organization.id.uuidString]
@@ -145,21 +149,6 @@ extension OrganizationalUnit {
         }
 
         return "/" + pathComponents.joined(separator: "/")
-    }
-
-    /// Calculates the depth of this OU in the hierarchy.
-    ///
-    /// Throws ``FolderChainCorruption`` when the parent links loop.
-    func calculateDepth(on db: Database) async throws -> Int {
-        guard let parentID = self.$parentOU.id else { return 0 }
-        if let selfID = self.id, parentID == selfID {
-            throw FolderChainCorruption(folderID: selfID, kind: .cycle)
-        }
-        let ancestors = try await Self.chain(startingAt: parentID, on: db)
-        if let selfID = self.id, ancestors.contains(where: { $0.id == selfID }) {
-            throw FolderChainCorruption(folderID: selfID, kind: .cycle)
-        }
-        return ancestors.count
     }
 
     /// Gets all descendant OUs (children, grandchildren, etc.).
@@ -219,6 +208,8 @@ struct FolderChainCorruption: AbortError, Equatable {
     enum Kind: Equatable {
         case cycle
         case runaway
+        /// The chain links to this folder id, which has no row.
+        case missingAncestor(UUID)
     }
 
     let folderID: UUID
@@ -235,6 +226,10 @@ struct FolderChainCorruption: AbortError, Equatable {
         case .runaway:
             return "Folder \(folderID) has a parent chain longer than \(IAMResourceTree.maxDepth) folders. "
                 + "Run GET /api/hierarchy/validate, then move the subtree higher with `App reparent-folder`."
+        case .missingAncestor(let missingID):
+            return "Folder \(folderID) has a parent chain that links to folder \(missingID), which does not exist. "
+                + "Run GET /api/hierarchy/validate, then move the folder below the break under an existing parent "
+                + "with `App reparent-folder`."
         }
     }
 }

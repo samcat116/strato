@@ -48,10 +48,11 @@ enum FolderTreeService {
         if let folderID, chain.contains(where: { $0.id == folderID }) {
             throw Abort(.badRequest, reason: "Cannot move folder to its own descendant")
         }
-        // The top of the chain must sit at the organization root; anything
-        // else is a link to a folder with no row, which the foreign key forbids.
-        guard chain.last?.$parentOU.id == nil else {
-            throw FolderChainCorruption(folderID: parentID, kind: .runaway)
+        // The top of the chain must sit at the organization root. A walk that
+        // stopped early hit a link to a folder with no row, which the foreign
+        // key forbids; the walk itself throws for loops and runaway chains.
+        if let missingID = chain.last?.$parentOU.id {
+            throw FolderChainCorruption(folderID: parentID, kind: .missingAncestor(missingID))
         }
 
         let depth = chain.count
@@ -136,11 +137,6 @@ enum FolderTreeService {
     static func move(
         folderID: UUID, organizationID: UUID, under newParentID: UUID?, on db: Database
     ) async throws -> OrganizationalUnit {
-        // A folder cannot be its own parent. The ancestry walk below never
-        // catches this on its own: a folder is not among its own descendants.
-        if newParentID == folderID {
-            throw Abort(.badRequest, reason: "Cannot move a folder under itself")
-        }
         return try await db.transaction { db in
             try await lockFolderTree(organizationID: organizationID, on: db)
 
@@ -158,8 +154,9 @@ enum FolderTreeService {
             let previousDepth = ou.depth
             let depthDelta = placement.depth - previousDepth
             let previousLevels = pathLevels(previousPath)
+            let descendants = try await OrganizationalUnit.descendants(ofPath: previousPath, on: db)
             var deepest = placement.depth
-            for descendant in try await OrganizationalUnit.descendants(ofPath: previousPath, on: db) {
+            for descendant in descendants {
                 // Both the depth this move will store and the depth the path
                 // says the folder really has, in case the stored one drifted.
                 deepest = max(
@@ -174,7 +171,7 @@ enum FolderTreeService {
             try await ou.save(on: db)
 
             try await updateSubtreePaths(
-                of: ou, previousPath: previousPath, previousDepth: previousDepth, on: db)
+                of: ou, descendants: descendants, previousPath: previousPath, previousDepth: previousDepth, on: db)
             return ou
         }
     }
@@ -204,11 +201,13 @@ enum FolderTreeService {
     /// just changed, so leaving it out would strand it (issue #871). Their paths
     /// come from the folder paths already in memory rather than a re-read per
     /// project.
+    ///
+    /// `descendants` is ``OrganizationalUnit/descendants(ofPath:on:)`` for
+    /// `previousPath`, read by the caller in the same transaction.
     private static func updateSubtreePaths(
-        of ou: OrganizationalUnit, previousPath: String, previousDepth: Int, on db: Database
+        of ou: OrganizationalUnit, descendants: [OrganizationalUnit], previousPath: String, previousDepth: Int,
+        on db: Database
     ) async throws {
-        let descendants = try await OrganizationalUnit.descendants(ofPath: previousPath, on: db)
-
         let depthDelta = ou.depth - previousDepth
         for descendant in descendants {
             // The query selected on this prefix, so the drop is always the old

@@ -246,7 +246,6 @@ final class FolderHierarchyIntegrityTests {
 
             let corrupted = try #require(try await OrganizationalUnit.find(a.id, on: app.db))
             await #expect(throws: FolderChainCorruption.self) { try await corrupted.buildPath(on: app.db) }
-            await #expect(throws: FolderChainCorruption.self) { try await corrupted.calculateDepth(on: app.db) }
             await #expect(throws: FolderChainCorruption.self) {
                 try await OrganizationalUnit.chain(startingAt: b.id!, on: app.db)
             }
@@ -303,6 +302,39 @@ final class FolderHierarchyIntegrityTests {
     }
 
     // MARK: - Depth (STR-373)
+
+    @Test("A chain that links to a missing folder is named as such, not as an overlong chain")
+    func missingAncestorIsNamed() async throws {
+        try await withApp { app in
+            let fixture = try await makeFixture(app, prefix: "cyc-missing")
+            let a = try await fixture.builder.createOU(name: "A", description: "d", organization: fixture.organization)
+            let b = try await fixture.builder.createOU(
+                name: "B", description: "d", organization: fixture.organization, parentOU: a)
+            let c = try await fixture.builder.createOU(name: "C", description: "d", organization: fixture.organization)
+
+            // The foreign key forbids a dangling parent link, so write one with
+            // the table's triggers (which enforce it) switched off.
+            let missingID = UUID()
+            let sql = try #require(app.db as? any SQLDatabase)
+            try await sql.raw("ALTER TABLE organizational_units DISABLE TRIGGER ALL").run()
+            try await sql.raw(
+                "UPDATE organizational_units SET parent_ou_id = \(bind: missingID) WHERE id = \(bind: a.id!)"
+            ).run()
+            try await sql.raw("ALTER TABLE organizational_units ENABLE TRIGGER ALL").run()
+
+            do {
+                _ = try await FolderTreeService.move(
+                    folderID: c.id!, organizationID: fixture.organization.id!, under: b.id, on: app.db)
+                Issue.record("A move under a chain with a missing folder must be refused")
+            } catch let error as FolderChainCorruption {
+                #expect(error.kind == .missingAncestor(missingID))
+                #expect(error.reason.contains(missingID.uuidString))
+                #expect(!error.reason.contains("longer than"))
+            }
+            let unchanged = try #require(try await OrganizationalUnit.find(c.id, on: app.db))
+            #expect(unchanged.$parentOU.id == nil)
+        }
+    }
 
     @Test("The supported folder depth leaves room for every resource's ancestors")
     func depthContractFitsTheAuthorizationWalk() {
