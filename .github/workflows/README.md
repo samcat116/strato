@@ -4,15 +4,22 @@ This directory contains GitHub Actions workflows for the Strato project. Workflo
 
 ## No Swift tests run automatically (read this first)
 
-**CI does not run `swift test` anywhere on a push or a pull request.** PR
-validation is a *compile check*: it builds each package without
-`--build-tests`, so the test targets are not even type-checked. This was a
+**CI runs no broad `swift test` on a push or a pull request.** PR validation
+is a *compile check*: the **Compile Swift Packages (tests not built)** and
+**Compile Control Plane (tests not built)** jobs build each package without
+`--build-tests`, so the test targets are not even type-checked. A green check
+there means "compiles", never "tested". The one exception is the **Agent
+Protocol Contract** job, which runs the protocol peer tests and the shared
+`AgentProtocolCompatibilityTests`/`AgentProtobuf` suites on every PR. This was a
 deliberate trade — the project has no customers or deployments yet, and the
-control-plane suite alone was 342s of an 8-minute PR run.
+control-plane suite alone was 342s of an 8-minute PR run. [ADR
+0011](../../docs/adr/0011-keep-swift-tests-manual-in-pr-ci.md) records the
+decision (STR-380), what each automatic check covers, and when to revisit it.
 
 Consequences worth internalizing:
 - Running the suite before you merge is a human responsibility. See `CLAUDE.md`
-  and `docs/development/local-development.md`.
+  and `docs/development/local-development.md`. Say in the PR which suites ran,
+  or that it relies on the compile checks alone.
 - A test file that stops compiling will merge green. Building with
   `--build-tests` but not running the suite would close exactly that gap for a
   fraction of the test run's cost, and is the obvious dial to turn if this ever
@@ -64,8 +71,10 @@ GitHub Actions.
 Runs on pull requests. Broad Swift suites remain opt-in:
 - Agent Protocol Contract: pinned generation, schema compatibility, independent peer fixtures, and focused wire tests (always reported; configure this job as a required branch check).
 - Swift format lint, OpenAPI spec lint, frontend lint & build (GitHub-hosted)
-- Swift compile check — agent, CLI, generated API client, control plane
-  (`swift-runners-strato` ARC scale set). `shared/` and `SwiftFirecracker/`
+- Swift compile check, production targets only — agent, CLI, generated API
+  client (**Compile Swift Packages (tests not built)**) and control plane
+  (**Compile Control Plane (tests not built)**), on the `swift-runners-strato`
+  ARC scale set. `shared/` and `SwiftFirecracker/`
   have no standalone step: both are path dependencies the agent and control
   plane already compile.
 - `Package.resolved` macOS drift check (`macos-14`, ~90s, compiles nothing) —

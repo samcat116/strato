@@ -230,7 +230,7 @@ reused.
 ### Inspection reads through the image lock
 
 Every read of an image's metadata — `volumeInfo`, and the format detection
-behind materialization, cloning and snapshot overlays — goes through one
+behind materialization, cloning and snapshot copies — goes through one
 `qemu-img info` helper, and that helper passes `-U` (force-share).
 
 A running QEMU holds a write lock on every image it has open, so without `-U`
@@ -247,9 +247,9 @@ because inspection is read-only; the worst case is reading a field a
 concurrent writer is mid-update on. On a mutating invocation (`create`,
 `convert`, `resize`) the lock is doing real work, and forcing it there is
 exactly the "rewrite qcow2 metadata underneath a live guest" failure the grow
-guard exists to prevent. Note that `qemu-img create -b` does *not* need it: it
-opens the backing file read-only, so a snapshot overlay over a live volume
-takes no lock of its own.
+guard exists to prevent. The snapshot and clone copies are `convert`s for the
+same reason: reading a volume a live guest is writing would produce a torn
+copy, and the lock is what refuses it.
 
 ### Deleting a VM removes its directory whole
 
@@ -489,9 +489,29 @@ attached live is written to the definition in the same call.
 
 ### Snapshots
 
-Snapshots are external qcow2 overlays created with the volume as backing
-file. The backing format is detected per volume rather than assumed, so raw
-volumes snapshot correctly.
+On the filesystem backend a snapshot is an **independent, flattened qcow2
+copy** of the volume (`qemu-img convert -O qcow2`), published atomically at
+`<volumeId>/snapshots/<snapshotId>.qcow2` (STR-375). The source format is
+detected per volume rather than assumed, so raw volumes snapshot correctly.
+
+A snapshot has to keep its capture-time bytes for its whole lifetime. Earlier
+builds wrote an empty qcow2 overlay backed by the volume instead, and that
+could not: once the volume was attached and written again, every block the
+overlay had not overridden read through to the new data. A copy shares no
+backing chain with the volume or with the image the volume came from, so
+writing the volume, deleting a sibling snapshot, or retrying a published
+capture cannot change it. The cost is a read and write of the volume's
+allocated data at capture, refused up front when that footprint does not fit
+on the filesystem, the same trade a clone makes. Reflink copies on XFS or
+btrfs would make that near-free and remain future work.
+
+Hosts upgraded from an overlay-writing build flatten their old overlays the
+first time the agent inventories the store, which happens before the
+reconciler can boot anything that writes the volume. Detection reads the
+qcow2 header's backing-file offset, so a host with no legacy overlays spends
+no subprocess on it. A flatten that fails (typically because a running guest
+holds the volume's write lock) is logged and retried at most every ten
+minutes; it never fails inventory.
 
 They are **desired artifacts** since ADR 0001 stage 8 (wire v33): a snapshot is
 its own converging, finalizable resource with a generation, an agent, and a
@@ -505,11 +525,9 @@ represent something happening *to* the volume that had nowhere else to live;
 with the snapshot as its own resource, there is nothing to borrow and nothing
 to restore on a failure path.
 
-**Only detached volumes can be snapshotted** (issue #747). The overlay reads
-through to the volume, and nothing switches a running QEMU's active layer onto
-it — the guest would keep writing the same base the overlay points at, so the
-"snapshot" would track the live volume instead of freezing a moment in time.
-The control plane rejects a snapshot of an attached volume with `409`
+**Only detached volumes can be snapshotted** (issue #747). A copy read while a
+guest writes the volume is torn, and unlike a clone, capture holds no VM lane
+that would stop the guest starting mid-copy. The control plane rejects a snapshot of an attached volume with `409`
 (`Volume.canSnapshot`), and the agent refuses any capture whose entry still
 names an attached VM in `DesiredSnapshotCapture.attachedVMId` — which matters
 more now than it did as an RPC guard, because a level-triggered entry outlives
@@ -742,7 +760,7 @@ Wire v60 separates the two local-disk quantities that sparse images made easy
 to conflate. `availableDisk` is provisioned availability (`total - committed`)
 and is the placement/admission input. `physicalFreeDisk` is the live filesystem
 free-byte observation used for operational utilization. Local volume virtual
-sizes and the worst-case growth of local snapshot overlays are committed;
+sizes and the worst-case size of local snapshot copies are committed;
 Ceph-backed volumes are not charged to the agent's local filesystem.
 The current allocation ratio is explicitly 1:1. A site-scoped ratio can widen
 that bound at this placement seam when controlled overcommit is introduced;
@@ -800,14 +818,13 @@ is blocked rather than withdrawn — it lands the moment the guest stops, with n
 API call in between to admit it. Charging that smaller observed size would make
 a pending grow free.
 
-For a snapshot, `size` is the parent volume's size at capture. An overlay cannot
-outgrow the volume behind it, so that is the bound, and both admitting and
-continuing to reserve against it mean the pool can absorb the snapshot fully
-grown. Replacing that reservation with a small first footprint would let a
-caller admit several snapshots sequentially before any of their overlays had
-diverged, even though all could then grow without another API call to refuse.
-`observed_size_bytes` still exposes the overlay's actual allocated footprint for
-observability and billing; it does not release quota capacity.
+For a snapshot, `size` is the parent volume's size at capture. A copy cannot
+be larger than the volume it was taken from, so that is the bound, and both
+admitting and continuing to reserve against it mean the pool can absorb the
+snapshot whatever its footprint. (The bound dates from overlay snapshots, which
+could grow after capture; see STR-375.) `observed_size_bytes` exposes the
+snapshot's actual allocated footprint for observability and billing; it does
+not release quota capacity.
 
 Two things this deliberately does not do:
 

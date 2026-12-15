@@ -4,6 +4,14 @@ name: Build Sandbox Guest Image
 # package (STR-80) for x86_64 and aarch64. Tag builds publish both tarball sets,
 # their checksums, and machine-readable manifests alongside the main release;
 # workflow_dispatch retains them as CI artifacts instead.
+#
+# Publication is gated on validation (STR-379): `build` never touches the
+# release. It hands its tarballs to `publish-release-assets` as CI artifacts,
+# and that job, and both manifest jobs after it, need `test-init` as well as
+# every `build` leg. A failed, cancelled or skipped validation, or a missing
+# architecture, therefore publishes nothing. Keep every release write behind
+# that gate; .github/scripts/check-sandbox-guest-publication-gate.py enforces
+# it on every PR that touches this file.
 on:
   push:
     tags:
@@ -12,6 +20,7 @@ on:
     paths:
       - "sandbox-guest/**"
       - ".github/workflows/sandbox-guest.yaml"
+      - ".github/scripts/check-sandbox-guest-publication-gate.py"
   workflow_dispatch:
 
 concurrency:
@@ -38,6 +47,11 @@ jobs:
         with:
           components: rustfmt, clippy
           targets: x86_64-unknown-linux-musl
+      - name: Release publication gate
+        working-directory: .
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || pip install --quiet pyyaml
+          python3 .github/scripts/check-sandbox-guest-publication-gate.py --self-test
       - name: Format check
         run: cargo fmt --check
       - name: Unit tests
@@ -59,8 +73,7 @@ jobs:
           grep -Fx 'ExecStart=/usr/local/bin/strato-guest-agent' "$OUT/strato-guest-agent.service"
 
   build:
-    permissions:
-      contents: write
+    # Read-only on purpose: the release is written only by the gated jobs below.
     # Kernel builds are heavy; skip them on PRs (test-init gates those).
     if: github.event_name != 'pull_request'
     # Build each arch natively so no kernel cross-compilation is needed:
@@ -133,22 +146,56 @@ jobs:
             echo "version=$(grep -m1 '\"version\"' out/guest.json | cut -d'"' -f4)"
           } >> "$GITHUB_OUTPUT"
 
-      # workflow_dispatch: keep the artifacts for inspection, no release.
+      # workflow_dispatch keeps these for inspection; on a tag they are the
+      # hand-off to publish-release-assets, which uploads them only after
+      # validation and every architecture succeeded.
       - name: Upload CI artifacts
-        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: sandbox-guest-${{ matrix.arch }}
+          if-no-files-found: error
           path: |
             ${{ steps.package.outputs.sandbox_asset }}
             ${{ steps.package.outputs.sandbox_asset }}.sha256
             ${{ steps.package.outputs.guest_agent_asset }}
             ${{ steps.package.outputs.guest_agent_asset }}.sha256
 
-      # Tag push: attach to the release release.yaml cut for this tag. Wait for
-      # it to exist (the two workflows race on the same tag), then upload.
+  # The only job that uploads tarballs to the release. It needs test-init and
+  # every build leg, so a failed, cancelled or skipped validation or a failed
+  # architecture leaves the release untouched. Do not add always() or another
+  # status function to its `if`: that would let it run past a failed need.
+  publish-release-assets:
+    permissions:
+      contents: write
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    needs: [test-init, build]
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: sandbox-guest-*
+          path: dist
+          merge-multiple: true
+
+      # Publish complete sets only: both architectures, both packages, and
+      # checksums that match the bytes about to be uploaded.
+      - name: Verify the artifact set
+        working-directory: dist
+        run: |
+          for arch in x86_64 aarch64; do
+            for asset in "sandbox-guest-${arch}.tar.gz" "strato-guest-agent-${arch}.tar.gz"; do
+              test -s "$asset" || { echo "missing $asset" >&2; exit 1; }
+              test -s "$asset.sha256" || { echo "missing $asset.sha256" >&2; exit 1; }
+              sha256sum -c "$asset.sha256"
+            done
+          done
+          ls -l
+
+      # Attach to the release release.yaml cut for this tag. Wait for it to
+      # exist (the two workflows race on the same tag), then upload.
       - name: Upload release assets
-        if: startsWith(github.ref, 'refs/tags/')
+        working-directory: dist
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -158,11 +205,11 @@ jobs:
             if gh release view "$TAG" >/dev/null 2>&1; then break; fi
             echo "waiting for release $TAG to exist ($i/30)"; sleep 10
           done
-          SANDBOX_ASSET="${{ steps.package.outputs.sandbox_asset }}"
-          GUEST_AGENT_ASSET="${{ steps.package.outputs.guest_agent_asset }}"
           gh release upload "$TAG" \
-            "$SANDBOX_ASSET" "$SANDBOX_ASSET.sha256" \
-            "$GUEST_AGENT_ASSET" "$GUEST_AGENT_ASSET.sha256" \
+            sandbox-guest-x86_64.tar.gz sandbox-guest-x86_64.tar.gz.sha256 \
+            sandbox-guest-aarch64.tar.gz sandbox-guest-aarch64.tar.gz.sha256 \
+            strato-guest-agent-x86_64.tar.gz strato-guest-agent-x86_64.tar.gz.sha256 \
+            strato-guest-agent-aarch64.tar.gz strato-guest-agent-aarch64.tar.gz.sha256 \
             --clobber
 
   # Machine-readable pointer to this release's guest images: version, git SHA,
@@ -174,7 +221,7 @@ jobs:
       contents: write
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
-    needs: build
+    needs: [test-init, publish-release-assets]
     steps:
       - name: Build and upload sandbox-guest-manifest.json
         env:
@@ -218,7 +265,7 @@ jobs:
       contents: write
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
-    needs: build
+    needs: [test-init, publish-release-assets]
     env:
       GUEST_AGENT_ASSET_PATTERN: '^strato-guest-agent-(x86_64|aarch64)\.tar\.gz$'
     steps:

@@ -456,6 +456,21 @@ extension Agent {
                 entries[id] = entry.recordingJailUID(uid)
                 adoptedLegacyJailUIDs[id] = uid
             }
+            // STR-366: an edge intent still on disk means a reboot or restore
+            // was in flight, or its acknowledgement never became durable. This
+            // agent cannot tell which, so it is read as applied rather than
+            // risk rewinding or restarting the guest a second time.
+            var recoveredIntents: [String] = []
+            for id in entries.keys.sorted() where managedVMs[id] == nil && managedSandboxes[id] == nil {
+                guard let recovered = entries[id]?.recoveringEdgeIntent() else { continue }
+                entries[id] = recovered
+                recoveredIntents.append(id)
+            }
+            if !recoveredIntents.isEmpty {
+                logger.warning(
+                    "Treating \(recoveredIntents.count) unacknowledged reboot or restore(s) as applied; they may not have completed before the agent stopped",
+                    metadata: ["workloadIds": .string(recoveredIntents.joined(separator: ","))])
+            }
             reserveVsockCIDs(entries: entries, quarantined: quarantined)
             await reserveSandboxJailUIDs(entries: entries, quarantined: quarantined)
             // Anything already managed by *this* incarnation stays managed: a

@@ -41,9 +41,9 @@ struct ProjectVisibility: Sendable {
         // tier-2 guardrail able to narrow an admin's list.
         guard !facts.isSystemAdmin else { return ProjectVisibility(candidateProjectIDs: nil) }
 
-        var containers = try await bindingContainers(
-            userID: userID, groupIDs: facts.groupIDs, on: req.db)
-        guard let authored = try await authoredPermitContainers(on: req) else {
+        var containers = try await boundNodes(
+            userID: userID, groupIDs: facts.groupIDs, types: containerTypes, on: req.db)
+        guard let authored = try await authoredPermitScopes(action: "project:read", leafType: nil, on: req) else {
             // An authored permit whose reach cannot be bounded. Widening to
             // "no narrowing" is the only safe answer; the evaluator still
             // decides every project the rows land in.
@@ -52,6 +52,50 @@ struct ProjectVisibility: Sendable {
         containers.formUnion(authored)
 
         return ProjectVisibility(candidateProjectIDs: try await projects(under: containers, on: req.db))
+    }
+
+    /// The containers a project can sit under, and the ones a binding on which
+    /// reaches every project beneath it.
+    private static let containerTypes: [IAMNodeType] = [.organization, .organizationalUnit, .project]
+
+    /// A conservative superset of the leaves of one type (VMs, say) the caller
+    /// could `action` on: every leaf in a project under a container they hold
+    /// a binding on, plus every leaf bound to them directly (STR-346).
+    struct LeafCandidates: Sendable, Equatable {
+        let projectIDs: [UUID]
+        let leafIDs: [UUID]
+
+        var isEmpty: Bool { projectIDs.isEmpty && leafIDs.isEmpty }
+    }
+
+    /// Resolve the caller's candidate leaves of `leafType` for `action`, or nil
+    /// when no bound can be derived and the query must not be narrowed.
+    ///
+    /// The same derivation as `resolve(on:)`, with the bindings and authored
+    /// permit scopes that sit on individual leaves added back: a role on one
+    /// VM grants on that VM, so it is a candidate even when nothing above it
+    /// is. Nil for a system admin (tier-1 reach, not a binding) and for a
+    /// principal that is not a user (workloads and service accounts are not
+    /// in this derivation); the evaluator still decides every candidate.
+    static func leafCandidates(
+        action: String, leafType: IAMNodeType, on req: Request
+    ) async throws -> LeafCandidates? {
+        guard let user = req.auth.get(User.self), let userID = user.id else { return nil }
+        let facts = try await IAMUserFacts.load(userID: userID, cache: req.iamCache, on: req.db)
+        guard !facts.isSystemAdmin else { return nil }
+
+        var nodes = try await boundNodes(
+            userID: userID, groupIDs: facts.groupIDs, types: containerTypes + [leafType], on: req.db)
+        guard let authored = try await authoredPermitScopes(action: action, leafType: leafType, on: req) else {
+            return nil
+        }
+        nodes.formUnion(authored)
+
+        let containers = nodes.filter { containerTypes.contains($0.type) }
+        let leaves = nodes.filter { $0.type == leafType }.map(\.id)
+        return LeafCandidates(
+            projectIDs: try await projects(under: containers, on: req.db),
+            leafIDs: leaves.sorted { $0.uuidString < $1.uuidString })
     }
 
     /// The org, folder, and project nodes the caller's active role bindings
@@ -67,14 +111,14 @@ struct ProjectVisibility: Sendable {
     ///
     /// Bindings on individual resources (a VM, a volume) are not containers:
     /// they grant on that resource, and nothing above it, so they make no
-    /// project visible.
-    private static func bindingContainers(
-        userID: UUID, groupIDs: [UUID], on db: any Database
+    /// project visible. `leafCandidates` asks for them by type, since they do
+    /// make that one resource a candidate.
+    private static func boundNodes(
+        userID: UUID, groupIDs: [UUID], types: [IAMNodeType], on db: any Database
     ) async throws -> Set<IAMNode> {
         var principals: [(IAMPrincipalType, UUID)] = [(.user, userID)]
         principals += groupIDs.map { (IAMPrincipalType.group, $0) }
 
-        let containerTypes: [IAMNodeType] = [.organization, .organizationalUnit, .project]
         let bindings = try await RoleBinding.query(on: db)
             .group(.or) { anyPrincipal in
                 for (type, id) in principals {
@@ -84,7 +128,7 @@ struct ProjectVisibility: Sendable {
                     }
                 }
             }
-            .filter(\.$nodeType ~~ containerTypes.map(\.rawValue))
+            .filter(\.$nodeType ~~ types.map(\.rawValue))
             .active()
             .all()
 
@@ -94,8 +138,9 @@ struct ProjectVisibility: Sendable {
             })
     }
 
-    /// The containers authored permit policies (issue #606) could grant
-    /// `project:read` inside, or nil when one of them cannot be bounded.
+    /// The nodes authored permit policies (issue #606) could grant `action`
+    /// on or inside — containers, plus individual leaves of `leafType` — or
+    /// nil when one of them cannot be bounded.
     ///
     /// A reverse lookup cannot enumerate an authored policy's principals (the
     /// caveat `WhoCanService` reports for the same reason), so every enabled
@@ -108,7 +153,9 @@ struct ProjectVisibility: Sendable {
     /// what makes the gate exact rather than an optimisation: a policy this
     /// replica has not compiled yet cannot allow anything either, so skipping
     /// the query when the set has none can never drop a grant Cedar would make.
-    private static func authoredPermitContainers(on req: Request) async throws -> Set<IAMNode>? {
+    private static func authoredPermitScopes(
+        action: String, leafType: IAMNodeType?, on req: Request
+    ) async throws -> Set<IAMNode>? {
         let built = try await IAMDecisionEngine.compiledSet(req.application)
         guard built.authoredPolicyCount > 0 else { return [] }
 
@@ -127,11 +174,11 @@ struct ProjectVisibility: Sendable {
                 // grants nothing and needs no candidate.
                 continue
             }
-            guard shape.actionScope.couldMatch("project:read") else { continue }
+            guard shape.actionScope.couldMatch(action) else { continue }
             guard let scope = shape.resourceScope, let nodeType = scope.type.nodeType else { return nil }
-            guard [.organization, .organizationalUnit, .project].contains(nodeType) else {
-                // A scope pinned to a resource below a project cannot permit
-                // reading the project itself.
+            guard containerTypes.contains(nodeType) || nodeType == leafType else {
+                // A scope pinned to some other resource below a project cannot
+                // permit acting on the project itself, or on this leaf type.
                 continue
             }
             containers.insert(IAMNode(type: nodeType, id: scope.id))

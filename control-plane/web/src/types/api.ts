@@ -16,6 +16,13 @@ export interface Page<T> {
   offset: number;
 }
 
+/** Cursor-paged envelope (STR-346): no total, and `nextCursor` until done. */
+export interface CursorPage<T> {
+  items: T[];
+  limit: number;
+  nextCursor?: string;
+}
+
 /** The server-side page-size cap used while draining complete lists. */
 export const LIST_PAGE_LIMIT = "500";
 export type UserSource = OpenAPISchemas["UserSource"];

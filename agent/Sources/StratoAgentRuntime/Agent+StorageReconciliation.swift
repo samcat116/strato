@@ -83,10 +83,9 @@ extension Agent {
         switch desired.kind {
         case .unspecified, .UNRECOGNIZED: throw ConvergenceError.unsupported("Unknown snapshot kind")
         case .volumeSnapshot:
-            // The backend's snapshot is a qcow2 overlay backed by the volume,
-            // and nothing switches a running QEMU's active layer onto it — so a
-            // snapshot taken while a guest is writing the base is not
-            // point-in-time however well the guest was quiesced (issue #747).
+            // The filesystem backend's snapshot is a full copy of the volume
+            // (STR-375), and a copy read while a guest is writing the volume
+            // is torn however well the guest was quiesced (issue #747).
             // The control plane refuses this at admission; the agent refuses it
             // again because a level-triggered entry outlives the request that
             // made it, and the volume may have been attached since.
@@ -277,9 +276,10 @@ extension Agent {
         }
         try requireWritableSnapshotInventory()
         guard desired.kind == .sandboxSnapshot else {
-            // A VM checkpoint lives inside disks it does not own, and a volume
-            // snapshot's overlay is meaningless without its backing chain;
-            // neither has an off-node representation to upload. Permanent, so
+            // A VM checkpoint lives inside disks it does not own, and volume
+            // snapshots have no off-node upload path yet (a filesystem one is
+            // a standalone qcow2 since STR-375, an RBD one lives in the pool).
+            // Permanent, so
             // the control plane degrades the artifact with the reason instead
             // of retrying an impossibility.
             throw ConvergenceError.unsupported(
@@ -354,7 +354,7 @@ extension Agent {
     /// accounting.
     ///
     /// Apparent, not allocated: for the archives this measures — a sandbox
-    /// snapshot's files, an overlay at the instant it was created — the two are
+    /// snapshot's files, a volume snapshot's copy — the two are
     /// the same. `SnapshotFootprint.allocatedBytes` is what to reach for when the
     /// question is how much of the filesystem an artifact is occupying *now*.
     static func fileSizeBytes(at path: String) -> Int64? {
