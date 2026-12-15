@@ -4,10 +4,10 @@ import Vapor
 
 /// Where the control plane keeps image bytes.
 ///
-/// Object keys are the same relative paths the database has always stored in
-/// `ImageArtifact.storagePath` (`{projectId}/{imageId}/{kind}/{filename}`), so
-/// switching backends needs no database representation change — only movement
-/// of the bytes themselves.
+/// Object keys are the relative paths the database stores in
+/// `ImageArtifact.storagePath` (see `ImageObjectKey`), so switching backends
+/// needs no database representation change — only movement of the bytes
+/// themselves.
 ///
 /// Agents never talk to a store directly. They fetch through the control
 /// plane's `/download` route, which is what lets that route's authentication
@@ -59,11 +59,22 @@ protocol ImageObjectWriter: Sendable {
 // MARK: - Key construction
 
 enum ImageObjectKey {
-    /// `{projectId}/{imageId}/{kind}/{filename}` — a typed artifact. The kind
-    /// segment keeps artifacts of different kinds from colliding on filename
-    /// (a `rootfs` and a `disk-image` may both be called `disk.img`).
-    static func artifact(projectId: UUID, imageId: UUID, kind: String, filename: String) -> String {
-        "\(projectId)/\(imageId)/\(kind)/\(filename)"
+    /// `{projectId}/{imageId}/{kind}/{objectId}/{filename}` — one write of a
+    /// typed artifact. The kind segment keeps artifacts of different kinds
+    /// from colliding on filename (a `rootfs` and a `disk-image` may both be
+    /// called `disk.img`).
+    ///
+    /// `objectId` is fresh for every upload and every fetch attempt, so no two
+    /// writers ever share a key (STR-368). Replacing an artifact, or a stale
+    /// fetch worker finishing late, can therefore only ever produce bytes at a
+    /// key the current row does not name — never overwrite the bytes it does.
+    /// Rows written before this layout keep their recorded
+    /// `{projectId}/{imageId}/{kind}/{filename}` key; nothing derives a key
+    /// from a row, so both layouts coexist.
+    static func artifact(
+        projectId: UUID, imageId: UUID, kind: String, objectId: UUID, filename: String
+    ) -> String {
+        "\(projectId)/\(imageId)/\(kind)/\(objectId)/\(filename)"
     }
 
     /// Every object belonging to one image.

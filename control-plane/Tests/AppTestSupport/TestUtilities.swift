@@ -1119,7 +1119,7 @@ package struct TestDataBuilder {
                         projectId: projectID,
                         imageId: imageID,
                         kind: "disk-image",
-                        filename: filename),
+                        objectId: UUID(), filename: filename),
                 status: status == .ready ? .ready : .pending,
                 sourceURL: sourceURL,
                 expectedChecksum: status == .ready ? nil : checksum

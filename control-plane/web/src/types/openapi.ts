@@ -1058,7 +1058,10 @@ export interface paths {
         /** Update an image's metadata */
         put: operations["updateImage"];
         post?: never;
-        /** Delete an image */
+        /**
+         * Delete an image
+         * @description Removes the image, its artifacts and its role bindings. A 204 means the database rows are gone and removal of the stored bytes is durably scheduled; it is attempted before responding and retried until the object store confirms it.
+         */
         delete: operations["deleteImage"];
         options?: never;
         head?: never;
@@ -1183,7 +1186,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Delete an image artifact */
+        /**
+         * Delete an image artifact
+         * @description Removes one artifact and stops any import still fetching it. Removal of the stored bytes is durably scheduled with the row deletion; it is attempted before responding and retried until the object store confirms it.
+         */
         delete: operations["deleteImageArtifact"];
         options?: never;
         head?: never;

@@ -84,14 +84,27 @@ final class ImageObjectStoreTests {
         let projectId = UUID()
         let imageId = UUID()
 
+        let objectId = UUID()
         let rootfs = ImageObjectKey.artifact(
-            projectId: projectId, imageId: imageId, kind: "rootfs", filename: "disk.img")
+            projectId: projectId, imageId: imageId, kind: "rootfs", objectId: objectId, filename: "disk.img")
         let disk = ImageObjectKey.artifact(
-            projectId: projectId, imageId: imageId, kind: "disk-image", filename: "disk.img")
+            projectId: projectId, imageId: imageId, kind: "disk-image", objectId: objectId, filename: "disk.img")
 
         #expect(rootfs != disk)
-        #expect(rootfs == "\(projectId)/\(imageId)/rootfs/disk.img")
-        #expect(disk == "\(projectId)/\(imageId)/disk-image/disk.img")
+        #expect(rootfs == "\(projectId)/\(imageId)/rootfs/\(objectId)/disk.img")
+        #expect(disk == "\(projectId)/\(imageId)/disk-image/\(objectId)/disk.img")
+    }
+
+    @Test("Every write of the same artifact gets its own key (STR-368)")
+    func testArtifactKeysAreUniquePerWrite() {
+        let projectId = UUID()
+        let imageId = UUID()
+        let first = ImageObjectKey.artifact(
+            projectId: projectId, imageId: imageId, kind: "disk-image", objectId: UUID(), filename: "d.qcow2")
+        let second = ImageObjectKey.artifact(
+            projectId: projectId, imageId: imageId, kind: "disk-image", objectId: UUID(), filename: "d.qcow2")
+        #expect(first != second)
+        #expect(first.hasPrefix(ImageObjectKey.imagePrefix(projectId: projectId, imageId: imageId) + "/"))
     }
 
     @Test("Image prefix covers every object for one image")
@@ -103,9 +116,9 @@ final class ImageObjectStoreTests {
 
         let disk = ImageObjectKey.artifact(
             projectId: projectId, imageId: imageId,
-            kind: "disk-image", filename: "d.qcow2")
+            kind: "disk-image", objectId: UUID(), filename: "d.qcow2")
         let kernel = ImageObjectKey.artifact(
-            projectId: projectId, imageId: imageId, kind: "kernel", filename: "vmlinuz")
+            projectId: projectId, imageId: imageId, kind: "kernel", objectId: UUID(), filename: "vmlinuz")
         #expect(disk.hasPrefix(prefix))
         #expect(kernel.hasPrefix(prefix))
     }
@@ -321,6 +334,57 @@ final class ImageObjectStoreTests {
         #expect(onDisk == "new upload")
     }
 
+    @Test("Opening a writer sweeps stale staging files in sibling per-write directories (STR-368)")
+    func staleStagingFilesInSiblingObjectDirectoriesAreSwept() async throws {
+        let root = try Self.createTempStorageDirectory()
+        defer { Self.cleanupTempStorageDirectory(root) }
+        let store = FilesystemImageObjectStore(rootPath: root)
+
+        // An upload killed mid-write in its own object directory, which no
+        // later writer will ever open.
+        let crashedDirectory = "\(root)/p/i/kernel/\(UUID())"
+        try FileManager.default.createDirectory(atPath: crashedDirectory, withIntermediateDirectories: true)
+        let abandoned = "\(crashedDirectory)/vmlinux.partial.\(UUID().uuidString)"
+        FileManager.default.createFile(atPath: abandoned, contents: Data("orphan".utf8))
+        let longAgo = Date().addingTimeInterval(-FilesystemImageObjectStore.stagingFileTTL - 60)
+        try FileManager.default.setAttributes([.modificationDate: longAgo], ofItemAtPath: abandoned)
+
+        // A sibling upload still in flight must survive.
+        let liveDirectory = "\(root)/p/i/kernel/\(UUID())"
+        try FileManager.default.createDirectory(atPath: liveDirectory, withIntermediateDirectories: true)
+        let inFlight = "\(liveDirectory)/vmlinux.partial.\(UUID().uuidString)"
+        FileManager.default.createFile(atPath: inFlight, contents: Data("live".utf8))
+
+        try await Self.write("new upload", to: "p/i/kernel/\(UUID())/vmlinux", in: store)
+
+        #expect(FileManager.default.fileExists(atPath: abandoned) == false)
+        #expect(FileManager.default.fileExists(atPath: inFlight) == true)
+    }
+
+    @Test("Deleting a per-write key also removes its staging leftovers and directory (STR-368)")
+    func deletingPerWriteKeyRemovesItsDirectory() async throws {
+        let root = try Self.createTempStorageDirectory()
+        defer { Self.cleanupTempStorageDirectory(root) }
+        let store = FilesystemImageObjectStore(rootPath: root)
+        let objectDirectory = "p/i/disk-image/\(UUID())"
+        let key = "\(objectDirectory)/disk.qcow2"
+
+        // An interrupted import: the writer died before publishing, leaving
+        // only its staging file. Recovery's cleanup deletes the key.
+        let writer = try await store.openWriter(key: key)
+        try await writer.write(Self.buffer("partial bytes"))
+        try await store.delete(key: key)
+
+        #expect(FileManager.default.fileExists(atPath: "\(root)/\(objectDirectory)") == false)
+
+        // A legacy key's shared kind directory is left in place.
+        try await Self.write("legacy", to: "p/i/kernel/vmlinux", in: store)
+        try await Self.write("other", to: "p/i/kernel/initrd", in: store)
+        try await store.delete(key: "p/i/kernel/vmlinux")
+        #expect(FileManager.default.fileExists(atPath: "\(root)/p/i/kernel/initrd"))
+        await writer.abort()
+    }
+
     @Test("A failed rewrite does not destroy the object already at that key")
     func failedRewritePreservesExisting() async throws {
         let root = try Self.createTempStorageDirectory()
@@ -387,9 +451,9 @@ final class ImageObjectStoreTests {
 
         let disk = ImageObjectKey.artifact(
             projectId: projectId, imageId: imageId,
-            kind: "disk-image", filename: "d.qcow2")
+            kind: "disk-image", objectId: UUID(), filename: "d.qcow2")
         let kernel = ImageObjectKey.artifact(
-            projectId: projectId, imageId: imageId, kind: "kernel", filename: "vmlinuz")
+            projectId: projectId, imageId: imageId, kind: "kernel", objectId: UUID(), filename: "vmlinuz")
         try await Self.write("disk", to: disk, in: store)
         try await Self.write("kernel", to: kernel, in: store)
 
@@ -410,10 +474,10 @@ final class ImageObjectStoreTests {
 
         let doomedKey = ImageObjectKey.artifact(
             projectId: projectId, imageId: doomed,
-            kind: "disk-image", filename: "d.qcow2")
+            kind: "disk-image", objectId: UUID(), filename: "d.qcow2")
         let survivorKey = ImageObjectKey.artifact(
             projectId: projectId, imageId: survivor,
-            kind: "disk-image", filename: "s.qcow2")
+            kind: "disk-image", objectId: UUID(), filename: "s.qcow2")
         try await Self.write("doomed", to: doomedKey, in: store)
         try await Self.write("survivor", to: survivorKey, in: store)
 

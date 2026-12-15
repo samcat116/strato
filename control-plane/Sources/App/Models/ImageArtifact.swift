@@ -81,6 +81,24 @@ final class ImageArtifact: Model, @unchecked Sendable {
     @OptionalField(key: "error_message")
     var errorMessage: String?
 
+    /// How many times a fetch worker has claimed this URL import. Bounded by
+    /// `ImageImportLease.maxAttempts`; an import abandoned that many times is
+    /// failed rather than retried forever.
+    @Field(key: "fetch_attempts")
+    var fetchAttempts: Int
+
+    /// The claiming worker's token. Every write a fetch worker makes after its
+    /// claim is conditional on this still being its token, so a worker that
+    /// lost the artifact (deleted, replaced, or reclaimed after its lease
+    /// lapsed) cannot overwrite what the current owner wrote.
+    @OptionalField(key: "fetch_lease_token")
+    var fetchLeaseToken: UUID?
+
+    /// When the claiming worker's ownership lapses unless renewed. Compared
+    /// only against PostgreSQL's `now()`, never a replica's wall clock.
+    @OptionalField(key: "fetch_lease_expires_at")
+    var fetchLeaseExpiresAt: Date?
+
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
 
@@ -117,6 +135,7 @@ final class ImageArtifact: Model, @unchecked Sendable {
         self.status = status
         self.sourceURL = sourceURL
         self.expectedChecksum = expectedChecksum
+        self.fetchAttempts = 0
     }
 }
 
