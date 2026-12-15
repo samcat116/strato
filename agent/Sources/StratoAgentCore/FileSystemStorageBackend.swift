@@ -41,6 +41,12 @@ public actor FileSystemStorageBackend: StorageBackend {
     private var legacyOverlaysFlattened = false
     private var legacyOverlayScanInFlight = false
     private var nextLegacyOverlayScan: ContinuousClock.Instant?
+    /// Snapshot paths a flatten is converting right now, and those of them
+    /// `deleteSnapshot` removed meanwhile. A flatten suspends on `qemu-img`,
+    /// so a deletion can run in between; publishing afterwards would bring
+    /// back a file whose deletion was already confirmed.
+    private var flatteningSnapshotPaths: Set<String> = []
+    private var snapshotPathsDeletedWhileFlattening: Set<String> = []
     static let legacyOverlayRetryInterval: Duration = .seconds(600)
 
     /// Default storage path for volumes (platform-specific)
@@ -603,6 +609,9 @@ public actor FileSystemStorageBackend: StorageBackend {
                 "path": .string(snapshotPath),
             ])
 
+        if flatteningSnapshotPaths.contains(snapshotPath) {
+            snapshotPathsDeletedWhileFlattening.insert(snapshotPath)
+        }
         if FileManager.default.fileExists(atPath: snapshotPath) {
             try FileManager.default.removeItem(atPath: snapshotPath)
             logger.info("Snapshot deleted", metadata: ["path": .string(snapshotPath)])
@@ -847,11 +856,13 @@ public actor FileSystemStorageBackend: StorageBackend {
                 let path = "\(snapshotsDirectory)/\(name)"
                 guard Self.qcow2HasBackingFile(atPath: path) else { continue }
                 do {
-                    try await flattenSnapshot(at: path)
+                    guard try await flattenSnapshot(at: path) else { continue }
                     logger.info(
                         "Flattened a legacy overlay snapshot into an independent copy",
                         metadata: ["path": .string(path)])
                 } catch {
+                    // Deleted while the flatten ran: nothing left to protect.
+                    if !FileManager.default.fileExists(atPath: path) { continue }
                     failures += 1
                     logger.error(
                         "Legacy overlay snapshot still depends on its volume; later writes to the volume will change it",
@@ -869,19 +880,42 @@ public actor FileSystemStorageBackend: StorageBackend {
         }
     }
 
-    private func flattenSnapshot(at path: String) async throws {
-        let info = try await queryImageInfo(path: path)
-        try await publishAtomically(to: path) { stagingPath in
-            let result = try await self.runQemuImg(
-                ["convert", "-f", "qcow2", "-O", "qcow2", path, stagingPath],
-                budget: .imageWork(bytes: info.virtualSize))
-            if result.terminationStatus != 0 {
-                throw self.qemuImgFailure(
-                    output: result.combinedOutput, context: "qemu-img flatten snapshot",
-                    fallback: StorageBackendError.snapshotFailed)
-            }
+    /// Returns false, publishing nothing, when `deleteSnapshot` removed the
+    /// snapshot while the conversion ran.
+    private func flattenSnapshot(at path: String) async throws -> Bool {
+        flatteningSnapshotPaths.insert(path)
+        defer {
+            flatteningSnapshotPaths.remove(path)
+            snapshotPathsDeletedWhileFlattening.remove(path)
         }
+        let info = try await queryImageInfo(path: path)
+        do {
+            try await publishAtomically(to: path) { stagingPath in
+                let result = try await self.runQemuImg(
+                    ["convert", "-f", "qcow2", "-O", "qcow2", path, stagingPath],
+                    budget: .imageWork(bytes: info.virtualSize))
+                if result.terminationStatus != 0 {
+                    throw self.qemuImgFailure(
+                        output: result.combinedOutput, context: "qemu-img flatten snapshot",
+                        fallback: StorageBackendError.snapshotFailed)
+                }
+                // Checked after the last suspension and before the rename,
+                // which runs without yielding the actor: a deletion cannot
+                // slip in between this check and publication.
+                if self.snapshotPathsDeletedWhileFlattening.contains(path) {
+                    throw SnapshotDeletedDuringFlatten()
+                }
+            }
+        } catch is SnapshotDeletedDuringFlatten {
+            logger.info(
+                "Discarded a legacy overlay flatten; the snapshot was deleted while it ran",
+                metadata: ["path": .string(path)])
+            return false
+        }
+        return true
     }
+
+    private struct SnapshotDeletedDuringFlatten: Error {}
 
     /// Whether `path` is a qcow2 image that names a backing file.
     ///

@@ -994,6 +994,42 @@ struct FileSystemStorageBackendTests {
         #expect(FileManager.default.contents(atPath: overlay) == original)
     }
 
+    /// Inventory can run from the heartbeat while reconciliation deletes the
+    /// same snapshot. The flatten suspends on qemu-img, and publishing after
+    /// that deletion would bring back a confirmed-deleted, volume-sized file.
+    @Test func snapshotDeletedDuringLegacyFlattenStaysDeleted() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let recorder = SubprocessRecorder()
+        await recorder.stub(subcommand: "info", result: imageInfoJSON(format: "qcow2"))
+        let volumeId = UUID().uuidString
+        let deleter = Mutex<FileSystemStorageBackend?>(nil)
+        let backend = FileSystemStorageBackend(
+            logger: Logger(label: "test"),
+            volumeStoragePath: root,
+            qemuImgPath: "/fake/qemu-img",
+            freeDiskSpace: { _ in Int64.max },
+            runSubprocess: { executable, arguments, _ in
+                if arguments.first == "convert", let backend = deleter.withLock({ $0 }) {
+                    try await backend.deleteSnapshot(volumeId: volumeId, snapshotId: "legacy")
+                }
+                return await recorder.record(executable: executable, arguments: arguments)
+            })
+        _ = try await backend.createVolume(volumeId: volumeId, sizeBytes: 42, format: .qcow2)
+        let overlay = try writeLegacyOverlayHeader(root: root, volumeId: volumeId, snapshotId: "legacy")
+        deleter.withLock { $0 = backend }
+
+        _ = try await backend.listVolumes()
+        _ = try await backend.listVolumes()
+
+        let snapshots = try FileManager.default.contentsOfDirectory(atPath: "\(root)/\(volumeId)/snapshots")
+        #expect(!FileManager.default.fileExists(atPath: overlay))
+        #expect(snapshots.isEmpty)
+        // The deletion settled the scan; it is not a failure to retry.
+        let converts = await recorder.invocations.filter { $0.arguments.first == "convert" }
+        #expect(converts.count == 1)
+    }
+
     @Test func qcow2HeaderWithoutBackingFileIsIndependent() throws {
         let root = try makeTempDir()
         defer { try? FileManager.default.removeItem(atPath: root) }
