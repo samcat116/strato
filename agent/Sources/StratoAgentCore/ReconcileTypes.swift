@@ -692,7 +692,23 @@ public protocol ReconcileActuator: Sendable {
     ///
     /// Must be cheap when nothing changed: it runs for every converged workload
     /// of every sync.
+    ///
+    /// Also called partway through an item, as soon as a step that answers an
+    /// edge completes (STR-366), and with the record as it stood when an edge
+    /// step fails. Either call settles any intent `recordEdgeIntent` left: the
+    /// record passed is now the whole truth.
     func recordAppliedEdges(_ item: ReconcileWorkItem, _ nonces: AppliedEdgeNonces) async
+    /// Durably note that `item` is about to perform a reboot or restore that
+    /// will leave its record at `intent` (STR-366), and return whether the note
+    /// is durable. The reconciler does not perform the edge when it is not.
+    ///
+    /// This is the recovery rule for the window between an external side
+    /// effect and its acknowledgement: a host that restarts holding an
+    /// unsettled intent cannot tell whether the edge happened, and must read
+    /// the intent as applied. Replaying a restore over guest writes made since
+    /// is unrecoverable; a missed one is visible and can be asked for again. So
+    /// an edge runs at most once, never "exactly once".
+    func recordEdgeIntent(_ item: ReconcileWorkItem, _ intent: AppliedEdgeNonces) async -> Bool
     /// Execute one non-adopt step; `item.kind` selects the runtime.
     func perform(_ step: ReconcileStep, item: ReconcileWorkItem) async throws
     /// Retire guest facts when generation-guarded intent withdraws management.
@@ -705,6 +721,9 @@ public protocol ReconcileActuator: Sendable {
 }
 
 extension ReconcileActuator {
+    /// Actuators with no durable record to protect (test doubles of other
+    /// subsystems) have nothing to write ahead.
+    public func recordEdgeIntent(_: ReconcileWorkItem, _: AppliedEdgeNonces) async -> Bool { true }
     public func retireGuestConfigObservation(_: ReconcileWorkItem) async {}
     public func resourceEnforcementWillConverge(_: ReconcileWorkItem) async {}
     public func resourceEnforcementDidConverge(_: ReconcileWorkItem) async {}
@@ -713,6 +732,23 @@ extension ReconcileActuator {
     ) async {}
 
     public func observedFirecrackerMMDSInterfaces() async -> [String: [String]] { [:] }
+}
+
+/// A reboot or restore was not attempted because the host could not durably
+/// record that it was about to happen (STR-366). Transient: the edge is still
+/// outstanding and the next sync retries it once the manifest is writable.
+public struct EdgeIntentNotDurable: ClassifiableError, LocalizedError, Sendable {
+    public let step: String
+
+    public init(step: String) {
+        self.step = step
+    }
+
+    public var failureClassification: FailureClassification { .transient }
+
+    public var errorDescription: String? {
+        "Deferred \(step): the workload manifest is not writable, so a restart could replay the edge"
+    }
 }
 
 /// Why a desired resource could not converge. Every case carries a

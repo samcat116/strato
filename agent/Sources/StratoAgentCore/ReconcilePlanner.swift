@@ -612,6 +612,40 @@ extension Reconciler {
             restore: steps.contains(.restore) ? edges.restore?.generation : applied.restore)
     }
 
+    /// The record a host holds once `step` has completed, partway through an
+    /// item that ends at `final`, or nil when the step answers no edge
+    /// (STR-366).
+    ///
+    /// `edgesAfter` decides what an item consumes as a whole; this decides
+    /// *when* each part of that becomes true, so a completed edge is
+    /// acknowledged before a later step in the same item can fail:
+    ///
+    /// * `.reboot` performs the reboot, and `.boot` supersedes it — the guest
+    ///   is at least as restarted as a reboot would leave it. Either one
+    ///   consumes the reboot nonce `final` records. The restore half is left
+    ///   where it was.
+    /// * `.restore` consumes the restore nonce and nothing else.
+    ///
+    /// Nil also when the step would leave the record unchanged, which for
+    /// `.reboot` and `.restore` means an earlier item on the same lane already
+    /// applied the edge after this one was planned.
+    static func edgeRecord(
+        after step: ReconcileStep, from current: AppliedEdgeNonces, toward final: AppliedEdgeNonces
+    ) -> AppliedEdgeNonces? {
+        let next: AppliedEdgeNonces
+        switch step {
+        case .reboot, .boot:
+            guard let reboot = final.reboot, reboot > (current.reboot ?? 0) else { return nil }
+            next = AppliedEdgeNonces(reboot: reboot, restore: current.restore)
+        case .restore:
+            guard let restore = final.restore, restore > (current.restore ?? 0) else { return nil }
+            next = AppliedEdgeNonces(reboot: current.reboot, restore: restore)
+        default:
+            return nil
+        }
+        return next
+    }
+
     /// The steps that take a VM from `observed` to `desired`. Empty when the
     /// observed status already satisfies the goal.
     public static func statusSteps(desired: DesiredVMStatus, observed: VMStatus) -> [ReconcileStep] {

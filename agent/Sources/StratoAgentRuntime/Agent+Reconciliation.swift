@@ -108,27 +108,90 @@ extension Agent: ReconcileActuator {
     /// unconditional `persistManifest()` here would rewrite it once per workload
     /// per sync forever. The equality check is also what bounds the one-time
     /// adoption sweep after an upgrade to a single write per workload.
+    ///
+    /// The same write settles any edge intent (STR-366). If it fails, the
+    /// in-memory record is still right for this process and the heartbeat
+    /// retries the write; the intent already on disk is what keeps a restart
+    /// before that retry from replaying the edge.
     func recordAppliedEdges(_ item: ReconcileWorkItem, _ applied: AppliedEdgeNonces) async {
-        var changed = false
+        guard
+            updateEdgeRecord(
+                item,
+                { entry in
+                    guard entry.appliedEdges != applied || entry.pendingEdges != nil else { return false }
+                    entry.appliedEdges = applied
+                    entry.pendingEdges = nil
+                    return true
+                })
+        else { return }
+        if !persistManifest() {
+            logger.warning(
+                "Edge record not yet durable; the manifest write will be retried, and a restart before then reads any in-flight edge as applied",
+                metadata: [
+                    "kind": .string(item.kind.protocolValue),
+                    "workloadId": .string(item.id),
+                    "generation": .stringConvertible(item.generation),
+                ])
+        }
+    }
+
+    /// Write the edge intent ahead of a reboot or restore (STR-366). On a
+    /// failed write the intent is dropped from memory too, so the heartbeat's
+    /// retry cannot later persist an intent for an edge that never ran.
+    func recordEdgeIntent(_ item: ReconcileWorkItem, _ intent: AppliedEdgeNonces) async -> Bool {
+        let previous = edgeEntry(item)?.pendingEdges
+        guard
+            updateEdgeRecord(
+                item,
+                { entry in
+                    entry.pendingEdges = intent
+                    return true
+                })
+        else {
+            // No manifest entry means no record to protect; the step itself
+            // will fail against a workload this host does not manage.
+            return true
+        }
+        if persistManifest() { return true }
+        _ = updateEdgeRecord(item) { entry in
+            entry.pendingEdges = previous
+            return true
+        }
+        logger.error(
+            "Not performing an edge: its intent could not be written to the workload manifest",
+            metadata: [
+                "kind": .string(item.kind.protocolValue),
+                "workloadId": .string(item.id),
+                "generation": .stringConvertible(item.generation),
+            ])
+        return false
+    }
+
+    private func edgeEntry(_ item: ReconcileWorkItem) -> VMManifestEntry? {
+        switch item.kind {
+        case .vm: return managedVMs[item.id]
+        case .sandbox: return managedSandboxes[item.id]
+        case .volume, .volumeSnapshot, .vmCheckpoint, .sandboxSnapshot, .unspecified, .UNRECOGNIZED: return nil
+        }
+    }
+
+    /// Mutate the managed manifest entry carrying `item`'s edge record; true
+    /// when `body` changed it. Bytes have no edges, and the reconciler never
+    /// records any for them.
+    private func updateEdgeRecord(
+        _ item: ReconcileWorkItem, _ body: (inout VMManifestEntry) -> Bool
+    ) -> Bool {
         switch item.kind {
         case .vm:
-            if var entry = managedVMs[item.id], entry.appliedEdges != applied {
-                entry.appliedEdges = applied
-                managedVMs[item.id] = entry
-                changed = true
-            }
+            guard var entry = managedVMs[item.id], body(&entry) else { return false }
+            managedVMs[item.id] = entry
         case .sandbox:
-            if var entry = managedSandboxes[item.id], entry.appliedEdges != applied {
-                entry.appliedEdges = applied
-                managedSandboxes[item.id] = entry
-                changed = true
-            }
+            guard var entry = managedSandboxes[item.id], body(&entry) else { return false }
+            managedSandboxes[item.id] = entry
         case .volume, .volumeSnapshot, .vmCheckpoint, .sandboxSnapshot, .unspecified, .UNRECOGNIZED:
-            // Bytes have no edges; the reconciler never calls this for them.
-            return
+            return false
         }
-        guard changed else { return }
-        persistManifest()
+        return true
     }
 
     func adoptVM(_ item: ReconcileWorkItem) async throws -> VMStatus {
