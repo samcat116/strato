@@ -6501,6 +6501,7 @@ export interface components {
             lastActivityAt: string;
             terminationRequested: boolean;
         };
+        /** @description The guest reads the whole request as one line of at most 1 MiB after JSON escaping (every `/` counts twice). A request that would exceed it is rejected with 400 before a session is created. */
         GuestExecRequest: {
             command: string[];
             env?: {
@@ -6508,7 +6509,9 @@ export interface components {
             };
             workingDir?: string;
             tty?: boolean;
+            /** @description Initial terminal rows. Omit for the guest default of 24. */
             rows?: number;
+            /** @description Initial terminal columns. Omit for the guest default of 80. */
             cols?: number;
             outputMode?: components["schemas"]["GuestExecOutputMode"];
         };
