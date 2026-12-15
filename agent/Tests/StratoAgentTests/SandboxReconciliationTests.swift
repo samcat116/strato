@@ -77,14 +77,18 @@ struct SandboxReconciliationTests {
         var adoptedSandboxStatus: SandboxStatus = .stopped
         /// When set, every action throws this error.
         var failWith: (any Error)?
+        /// When set, only this step throws `failWith`, so an item can apply
+        /// its earlier steps and then fail part-way (STR-376).
+        var failOnStep: ReconcileStep?
 
         init(vmPresence: [String: VMPresence] = [:], sandboxPresence: [String: SandboxPresence] = [:]) {
             self.vmPresence = vmPresence
             self.sandboxPresence = sandboxPresence
         }
 
-        func setFailure(_ error: (any Error)?) {
+        func setFailure(_ error: (any Error)?, onStep step: ReconcileStep? = nil) {
             failWith = error
+            failOnStep = step
         }
 
         func setAdoptedSandboxStatus(_ status: SandboxStatus) {
@@ -109,21 +113,21 @@ struct SandboxReconciliationTests {
         func recordAppliedEdges(_ item: ReconcileWorkItem, _ nonces: AppliedEdgeNonces) {}
 
         func adoptVM(_ item: ReconcileWorkItem) throws -> VMStatus {
-            if let failWith { throw failWith }
+            if let failWith, failOnStep == nil || failOnStep == .adopt { throw failWith }
             performed.append((.vm, .adopt, item.id))
             vmPresence[item.id] = .managed(.running)
             return .running
         }
 
         func adoptSandbox(_ item: ReconcileWorkItem) throws -> SandboxStatus {
-            if let failWith { throw failWith }
+            if let failWith, failOnStep == nil || failOnStep == .adopt { throw failWith }
             performed.append((.sandbox, .adopt, item.id))
             sandboxPresence[item.id] = .managed(adoptedSandboxStatus)
             return adoptedSandboxStatus
         }
 
         func perform(_ step: ReconcileStep, item: ReconcileWorkItem) throws {
-            if let failWith { throw failWith }
+            if let failWith, failOnStep == nil || failOnStep == step { throw failWith }
             performed.append((item.kind, step, item.id))
             switch item.kind {
             case .unspecified, .UNRECOGNIZED: throw ConvergenceError.unsupported("Invalid workload kind")
@@ -463,6 +467,46 @@ struct SandboxReconciliationTests {
         let generation = await reconciler.observedGeneration(for: sandboxId.uuidString, kind: .sandbox)
         #expect(generation == 1)
     }
+    @Test("A stale sandbox generation cannot undo or clear a newer generation that partially failed")
+    func staleSandboxGenerationAfterPartialFailure() async {
+        struct Boom: Error {}
+        let sandboxId = UUID()
+        let id = sandboxId.uuidString
+        let actuator = MockActuator()
+        let clock = TestClock()
+        let reconciler = makeReconciler(actuator, now: clock.now)
+
+        // Generation 6 is accepted, creates the sandbox, then fails to boot.
+        await actuator.setFailure(Boom(), onStep: .boot)
+        await reconciler.apply(Self.sync(sandboxes: [Self.desiredSandbox(sandboxId, status: .running, generation: 6)]))
+        _ = await actuator.waitForReports(1)
+        #expect(await actuator.performed.map(\.step) == [.create])
+        #expect(await actuator.sandboxPresence[id] == .managed(.stopped))
+        #expect(await reconciler.failedGeneration(for: id, kind: .sandbox) == 6)
+
+        // A delayed generation 5 is above the last success (none) and is not
+        // the failed generation. Wanting the sandbox stopped plans no steps,
+        // so before STR-376 it recorded generation 5 as applied and erased
+        // generation 6's failure; wanting it absent deleted the new sandbox.
+        await actuator.setFailure(nil)
+        await reconciler.apply(Self.sync(sandboxes: [Self.desiredSandbox(sandboxId, status: .stopped, generation: 5)]))
+        await reconciler.apply(Self.sync(sandboxes: [Self.desiredSandbox(sandboxId, status: .absent, generation: 5)]))
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        #expect(await actuator.performed.map(\.step) == [.create])
+        #expect(await actuator.sandboxPresence[id] == .managed(.stopped))
+        #expect(await actuator.reportCount == 1)
+        #expect(await reconciler.observedGeneration(for: id, kind: .sandbox) == 0)
+        #expect(await reconciler.failedGeneration(for: id, kind: .sandbox) == 6)
+        #expect(await reconciler.lastError(for: id, kind: .sandbox) != nil)
+
+        // Newer intent is still admitted and converges from where 6 left off.
+        await reconciler.apply(Self.sync(sandboxes: [Self.desiredSandbox(sandboxId, status: .running, generation: 7)]))
+        _ = await actuator.waitForReports(2)
+        #expect(await actuator.performed.map(\.step) == [.create, .boot])
+        #expect(await reconciler.observedGeneration(for: id, kind: .sandbox) == 7)
+        #expect(await reconciler.lastError(for: id, kind: .sandbox) == nil)
+    }
+
     @Test("A restore permit wait recovers at the same generation without terminal failure or backoff")
     func restorePermitWaitPreservesGeneration() async {
         let id = UUID()
