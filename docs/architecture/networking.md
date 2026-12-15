@@ -1312,30 +1312,6 @@ The per-agent-local-NB (Unix socket) model cannot express this.
   every network `blocked` on the controller until the sequence is advanced
   past it and the controller re-designated.
 
-  **Recovering a stuck epoch.** The NB epoch is not authenticated: any agent
-  with NB write access can store an arbitrary value. (That agent could
-  already delete the topology outright, and OVN has no per-client RBAC on
-  the northbound database.) A stray or forged value larger than anything
-  the control plane issued would leave the real controller `blocked`, with
-  topology, DHCP, DNS and ACL repair stopped, until someone intervenes. The
-  controller's failure names both epochs. To recover:
-  1. Compare the NB value
-     (`ovn-nbctl get NB_Global . 'external_ids:"strato:network-controller-epoch"'`)
-     with the site's `network_controller_epoch` and the sequence's
-     `last_value` (`SELECT last_value FROM site_network_controller_epoch_seq`).
-     An NB value above `last_value` was never issued by this control plane.
-  2. Contain the writer first: deregister the agent that wrote it, or revoke
-     its SPIFFE identity, so the value isn't written again.
-  3. Set the NB key to the site's **current** epoch, not remove it:
-     `ovn-nbctl set NB_Global . 'external_ids:"strato:network-controller-epoch"=<site epoch>'`.
-     Setting it to the current value keeps every earlier controller fenced;
-     removing the key would let a stale controller claim again. The
-     controller's next pass is admitted as `alreadyHeld` and repairs the
-     topology.
-  For a database restore, advance the sequence past the NB value
-  (`SELECT setval('site_network_controller_epoch_seq', <NB value>)`) and
-  re-designate the controller instead, so the site row outranks it.
-
 Remaining in this phase: automatic controller failover. Fencing makes a
 re-designation away from a *live* controller safe, but deciding *when* to
 re-designate is still manual (`PUT /api/sites/:id`). Also geneve
