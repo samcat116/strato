@@ -4049,7 +4049,8 @@ paths:
       operationId: deleteOrganization
       summary: Delete an organization
       description: >-
-        Organization admins only. Cascades to the organization's folders and
+        Requires `org:delete` on the organization, which organization admins
+        hold. Cascades to the organization's folders and
         projects and revokes their role bindings. The seeded "Default
         Organization" cannot be deleted (400).
 
@@ -4202,8 +4203,9 @@ paths:
       operationId: createFolder
       summary: Create a folder
       description: >-
-        Organization admins only. Pass `parentOuId` to nest the folder;
-        otherwise it is created at the top level. Names must be unique within
+        Requires `folder:create` on the organization, and on the parent folder
+        when one is given. Pass `parentOuId` to nest the folder; otherwise it
+        is created at the top level. Names must be unique within
         the parent scope.
       tags: [Folders]
       requestBody:
@@ -4230,6 +4232,9 @@ paths:
     get:
       operationId: getFolder
       summary: Get a folder
+      description: >-
+        Requires `folder:read` on the folder; organization membership alone is
+        refused with 403. Counts cover every direct child of the folder.
       tags: [Folders]
       responses:
         "200":
@@ -4245,7 +4250,9 @@ paths:
     put:
       operationId: updateFolder
       summary: Update a folder
-      description: Organization admins only. Only `name` and `description` are mutable.
+      description: >-
+        Requires `folder:update` on the organization and on the folder. Only
+        `name` and `description` are mutable.
       tags: [Folders]
       requestBody:
         required: true
@@ -4269,8 +4276,9 @@ paths:
       operationId: deleteFolder
       summary: Delete a folder
       description: >-
-        Organization admins only. The folder must be empty: child folders or
-        projects beneath it are rejected with 409.
+        Requires `folder:delete` on the organization and on the folder. The
+        folder must be empty: child folders or projects beneath it are
+        rejected with 409.
       tags: [Folders]
       responses:
         "204": { $ref: "#/components/responses/NoContent" }
@@ -4286,7 +4294,12 @@ paths:
     get:
       operationId: getFolderTree
       summary: Get a folder subtree
-      description: Returns the folder and every descendant folder, recursively, with per-folder project counts.
+      description: >-
+        Returns the folder and every descendant folder the caller may read,
+        recursively, with per-folder project counts. Requires `folder:read` on
+        the root folder. A descendant without `folder:read` is left out, and
+        any readable folder beneath it is listed under its nearest readable
+        ancestor.
       tags: [Folders]
       responses:
         "200":
@@ -4307,7 +4320,9 @@ paths:
       operationId: moveFolder
       summary: Move a folder
       description: >-
-        Organization admins only. Reparents the folder (a null `newParentOuId`
+        Requires `folder:update` on the organization and on the folder, and
+        `folder:create` on the destination. Reparents the folder (a null
+        `newParentOuId`
         moves it to the top level) and rewrites the materialized paths and
         depths of every descendant. Moving a folder into its own descendant is
         rejected with 400.
@@ -4354,7 +4369,8 @@ paths:
       operationId: createChildFolder
       summary: Create a child folder
       description: >-
-        Organization admins only. The parent is taken from the path; any
+        Requires `folder:create` on the organization and on the parent folder.
+        The parent is taken from the path; any
         `parentOuId` in the body is ignored. Names must be unique within the
         parent.
       tags: [Folders]
