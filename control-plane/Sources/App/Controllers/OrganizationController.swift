@@ -290,8 +290,11 @@ struct OrganizationController: RouteCollection {
             throw Abort(.notFound)
         }
 
-        // Org-admin check through the Cedar evaluator (`org:delete`).
-        try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+        // Ask the evaluator about the delete itself, not `org:update`: a
+        // credential or guardrail that withholds `org:delete` alone has to be
+        // consulted before any side effect below (STR-370).
+        try await OrganizationAccessService.requireOrganizationAction(
+            "org:delete", organizationID: organizationID, on: req)
 
         // Check if this is the default organization
         if organization.name == "Default Organization" {
