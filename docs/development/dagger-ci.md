@@ -122,4 +122,17 @@ Dependencies install before application source is copied so source changes can
 reuse package installation. Swift scratch caches use locked mounts to prevent
 concurrent builds from writing the same tree.
 
+Workspace files reach the container with one fixed modification time, while
+the `.build` cache volume keeps whatever the previous run built, often from
+another branch. SwiftPM picks what to recompile by modification time, so on
+its own it would skip a file whose content changed and link objects built from
+the old source. That fails with undefined symbols when the edit adds a symbol,
+and passes against stale code when it doesn't. Every Swift command that uses a
+cached `.build` therefore runs through `scripts/dagger-refresh-changed-inputs.sh`.
+The script hashes the inputs, gives a fresh time to each file whose content
+differs from the last successful run, and records the hashes in the cache volume
+once the command succeeds. Builds and the opt-in `swift-test` call use separate
+volumes (`swift-6.4-<package>` and `swift-6.4-test-<package>`), so each record
+describes the objects stored beside it.
+
 See the official [checking guide](https://docs.dagger.io/using/checking/).
