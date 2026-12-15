@@ -25,7 +25,8 @@ struct EdgeNonceReconciliationTests {
         status: DesiredVMStatus = .running,
         generation: Int64 = 1,
         rebootGeneration: Int64? = nil,
-        restoreGeneration: Int64? = nil
+        restoreGeneration: Int64? = nil,
+        guestConfig: GuestConfig? = nil
     ) -> DesiredVMState {
         DesiredVMState(
             vmId: vmId,
@@ -36,7 +37,28 @@ struct EdgeNonceReconciliationTests {
             rebootGeneration: rebootGeneration,
             restore: restoreGeneration.map {
                 DesiredRestore(generation: $0, snapshotId: snapshotID)
-            })
+            },
+            guestConfig: guestConfig)
+    }
+
+    private static let curl = GuestConfig(packages: [GuestPackage(name: "curl", state: .present)])
+
+    private static func reconciler(_ actuator: MockEdgeActuator) -> Reconciler {
+        Reconciler(
+            actuator: actuator, queue: SerialTaskQueue(), logger: Logger(label: "test"),
+            metadataStore: MetadataStore())
+    }
+
+    private static func waitForError(
+        _ reconciler: Reconciler, _ id: String, timeoutMillis: Int = 5000
+    ) async -> String? {
+        var waited = 0
+        while waited < timeoutMillis {
+            if let error = await reconciler.lastError(for: id) { return error }
+            try? await Task.sleep(nanoseconds: 5_000_000)
+            waited += 5
+        }
+        return nil
     }
 
     private static func plan(
@@ -360,6 +382,165 @@ struct EdgeNonceReconciliationTests {
         #expect(await reconciler.lastError(for: vmId.uuidString) != nil)
     }
 
+    // MARK: - Durable acknowledgement (STR-366)
+
+    @Test("a completed reboot is acknowledged before a later guest-config step fails")
+    func rebootAcknowledgedBeforeLaterFailure() async {
+        let vmId = UUID()
+        let id = vmId.uuidString
+        let actuator = MockEdgeActuator(presence: [id: .managed(.running)])
+        await actuator.setNonces([id: AppliedEdgeNonces(reboot: 1)])
+        await actuator.setFailure(on: .convergeGuestConfig)
+        let reconciler = Self.reconciler(actuator)
+
+        await reconciler.apply(
+            DesiredStateMessage(vms: [Self.vm(vmId, generation: 2, rebootGeneration: 2, guestConfig: Self.curl)]))
+        #expect(await Self.waitForError(reconciler, id) != nil)
+        #expect(await actuator.performed.map(\.step) == [.reboot, .convergeGuestConfig])
+        // The reboot happened; the record says so even though the item failed.
+        #expect(await actuator.nonces[id] == AppliedEdgeNonces(reboot: 2))
+        #expect(await actuator.durable[id] == AppliedEdgeNonces(reboot: 2))
+
+        // A newer generation still carrying the same reboot nonce converges the
+        // guest again without restarting it a second time.
+        await actuator.setFailure(on: nil)
+        await reconciler.apply(
+            DesiredStateMessage(vms: [Self.vm(vmId, generation: 3, rebootGeneration: 2, guestConfig: Self.curl)]))
+        _ = await actuator.waitForPerformed(3)
+        #expect(await actuator.performed.map(\.step) == [.reboot, .convergeGuestConfig, .convergeGuestConfig])
+    }
+
+    @Test(
+        "a completed edge followed by a failed step is not replayed after an agent restart",
+        arguments: [false, true])
+    func completedEdgeSurvivesRestart(restore: Bool) async {
+        let vmId = UUID()
+        let id = vmId.uuidString
+        let actuator = MockEdgeActuator(presence: [id: .managed(.running)])
+        await actuator.setNonces([id: AppliedEdgeNonces(reboot: 1, restore: 1)])
+        await actuator.setFailure(on: .convergeGuestConfig)
+        let entry = Self.vm(
+            vmId, generation: 2, rebootGeneration: restore ? 1 : 2, restoreGeneration: restore ? 2 : 1,
+            guestConfig: Self.curl)
+        let edge: ReconcileStep = restore ? .restore : .reboot
+
+        let beforeRestart = Self.reconciler(actuator)
+        await beforeRestart.apply(DesiredStateMessage(vms: [entry]))
+        _ = await actuator.waitForPerformed(2)
+        #expect(await actuator.performed.map(\.step) == [edge, .convergeGuestConfig])
+
+        // A new process: only what reached the durable record survives, and no
+        // failure memory suppresses the same generation.
+        await actuator.restart()
+        await actuator.setFailure(on: nil)
+        let afterRestart = Self.reconciler(actuator)
+        await afterRestart.apply(DesiredStateMessage(vms: [entry]))
+        _ = await actuator.waitForPerformed(3)
+        #expect(await actuator.performed.map(\.step) == [edge, .convergeGuestConfig, .convergeGuestConfig])
+    }
+
+    @Test("an edge's intent is durable before the edge runs, and its acknowledgement settles it")
+    func intentPrecedesEdge() async {
+        let vmId = UUID()
+        let id = vmId.uuidString
+        let actuator = MockEdgeActuator(presence: [id: .managed(.running)])
+        await actuator.setNonces([id: AppliedEdgeNonces(reboot: 1)])
+        let reconciler = Self.reconciler(actuator)
+
+        await reconciler.apply(DesiredStateMessage(vms: [Self.vm(vmId, generation: 2, rebootGeneration: 2)]))
+        _ = await actuator.waitForRecord(id, expecting: AppliedEdgeNonces(reboot: 2))
+        #expect(await actuator.durablePendingAtPerform == [AppliedEdgeNonces(reboot: 2)])
+        #expect(await actuator.durablePending[id] == nil)
+    }
+
+    @Test("an edge whose intent cannot be made durable is not performed, and runs once it can")
+    func undurableIntentDefersEdge() async {
+        let vmId = UUID()
+        let id = vmId.uuidString
+        let actuator = MockEdgeActuator(presence: [id: .managed(.running)])
+        await actuator.setNonces([id: AppliedEdgeNonces(reboot: 1)])
+        await actuator.setIntentDurable(false)
+        let reconciler = Self.reconciler(actuator)
+
+        await reconciler.apply(DesiredStateMessage(vms: [Self.vm(vmId, generation: 2, rebootGeneration: 2)]))
+        #expect(await Self.waitForError(reconciler, id) != nil)
+        #expect(await actuator.performed.isEmpty)
+        #expect(await actuator.nonces[id] == AppliedEdgeNonces(reboot: 1))
+
+        await actuator.setIntentDurable(true)
+        await reconciler.apply(DesiredStateMessage(vms: [Self.vm(vmId, generation: 3, rebootGeneration: 2)]))
+        _ = await actuator.waitForPerformed(1)
+        #expect(await actuator.performed.map(\.step) == [.reboot])
+        _ = await actuator.waitForRecord(id, expecting: AppliedEdgeNonces(reboot: 2))
+    }
+
+    @Test("an edge whose acknowledgement never became durable is read as applied after a restart")
+    func unacknowledgedEdgeIsNotReplayed() async {
+        let vmId = UUID()
+        let id = vmId.uuidString
+        let actuator = MockEdgeActuator(presence: [id: .managed(.running)])
+        await actuator.setNonces([id: AppliedEdgeNonces(restore: 1)])
+        await actuator.setAcknowledgementDurable(false)
+        let entry = Self.vm(vmId, generation: 2, restoreGeneration: 2)
+
+        let beforeRestart = Self.reconciler(actuator)
+        await beforeRestart.apply(DesiredStateMessage(vms: [entry]))
+        _ = await actuator.waitForRecord(id, expecting: AppliedEdgeNonces(restore: 2))
+        #expect(await actuator.performed.map(\.step) == [.restore])
+        // Memory is right; disk still holds the old record plus the intent.
+        #expect(await actuator.durable[id] == AppliedEdgeNonces(restore: 1))
+        #expect(await actuator.durablePending[id] == AppliedEdgeNonces(restore: 2))
+
+        await actuator.restart()
+        #expect(await actuator.nonces[id] == AppliedEdgeNonces(restore: 2))
+        let afterRestart = Self.reconciler(actuator)
+        await afterRestart.apply(DesiredStateMessage(vms: [entry]))
+        #expect(await actuator.performed.map(\.step) == [.restore])
+    }
+
+    @Test("a failed edge withdraws its intent, so a restart still retries it")
+    func failedEdgeWithdrawsIntent() async {
+        let vmId = UUID()
+        let id = vmId.uuidString
+        let actuator = MockEdgeActuator(presence: [id: .managed(.running)])
+        await actuator.setNonces([id: AppliedEdgeNonces(reboot: 1)])
+        await actuator.setFailure(on: .reboot)
+        let entry = Self.vm(vmId, generation: 2, rebootGeneration: 2)
+
+        let first = Self.reconciler(actuator)
+        await first.apply(DesiredStateMessage(vms: [entry]))
+        #expect(await Self.waitForError(first, id) != nil)
+        #expect(await actuator.durablePending[id] == nil)
+
+        await actuator.restart()
+        await actuator.setFailure(on: nil)
+        #expect(await actuator.nonces[id] == AppliedEdgeNonces(reboot: 1))
+        let afterRestart = Self.reconciler(actuator)
+        await afterRestart.apply(DesiredStateMessage(vms: [entry]))
+        _ = await actuator.waitForPerformed(2)
+        #expect(await actuator.performed.map(\.step) == [.reboot, .reboot])
+    }
+
+    @Test("each step acknowledges only the edge it answers")
+    func checkpointPerStep() {
+        let final = AppliedEdgeNonces(reboot: 4, restore: 3)
+        let current = AppliedEdgeNonces(reboot: 2, restore: 1)
+        #expect(
+            Reconciler.edgeRecord(after: .reboot, from: current, toward: final)
+                == AppliedEdgeNonces(reboot: 4, restore: 1))
+        // A boot answers an outstanding reboot by superseding it.
+        #expect(
+            Reconciler.edgeRecord(after: .boot, from: current, toward: final)
+                == AppliedEdgeNonces(reboot: 4, restore: 1))
+        #expect(
+            Reconciler.edgeRecord(after: .restore, from: current, toward: final)
+                == AppliedEdgeNonces(reboot: 2, restore: 3))
+        #expect(Reconciler.edgeRecord(after: .convergeGuestConfig, from: current, toward: final) == nil)
+        // Already answered: nothing to acknowledge, and nothing to perform.
+        #expect(Reconciler.edgeRecord(after: .reboot, from: final, toward: final) == nil)
+        #expect(Reconciler.edgeRecord(after: .restore, from: final, toward: final) == nil)
+    }
+
     // MARK: - Sandboxes
 
     @Test("a sandbox restore nonce plans a restore against its own record")
@@ -396,13 +577,39 @@ private actor MockEdgeActuator: ReconcileActuator {
     private(set) var recorded: [String] = []
     private(set) var performed: [(step: ReconcileStep, id: String)] = []
     private var failWith: (any Error)?
+    private var failOn: ReconcileStep?
+    /// What a restart would read back: the manifest as last durably written.
+    private(set) var durable: [String: AppliedEdgeNonces] = [:]
+    private(set) var durablePending: [String: AppliedEdgeNonces] = [:]
+    private(set) var durablePendingAtPerform: [AppliedEdgeNonces?] = []
+    private var intentDurable = true
+    private var acknowledgementDurable = true
 
     init(presence: [String: VMPresence]) {
         self.presence = presence
     }
 
-    func setNonces(_ nonces: [String: AppliedEdgeNonces]) { self.nonces = nonces }
+    func setNonces(_ nonces: [String: AppliedEdgeNonces]) {
+        self.nonces = nonces
+        durable = nonces
+    }
     func setFailure(_ error: (any Error)?) { failWith = error }
+    func setFailure(on step: ReconcileStep?) { failOn = step }
+    func setIntentDurable(_ durable: Bool) { intentDurable = durable }
+    func setAcknowledgementDurable(_ durable: Bool) { acknowledgementDurable = durable }
+
+    /// A new agent process, reading the durable record the way the runtime's
+    /// manifest load does: an unsettled intent counts as applied.
+    func restart() {
+        nonces = durable
+        for (id, pending) in durablePending {
+            guard let applied = nonces[id] else { continue }
+            nonces[id] = AppliedEdgeNonces(
+                reboot: [applied.reboot, pending.reboot].compactMap { $0 }.max(),
+                restore: [applied.restore, pending.restore].compactMap { $0 }.max())
+        }
+        durablePending = [:]
+    }
 
     func presenceIsComplete() -> Bool { true }
     func observedPresence() -> [String: VMPresence] { presence }
@@ -416,6 +623,16 @@ private actor MockEdgeActuator: ReconcileActuator {
     func recordAppliedEdges(_ item: ReconcileWorkItem, _ applied: AppliedEdgeNonces) {
         nonces[item.id] = applied
         recorded.append(item.id)
+        if acknowledgementDurable {
+            durable[item.id] = applied
+            durablePending.removeValue(forKey: item.id)
+        }
+    }
+
+    func recordEdgeIntent(_ item: ReconcileWorkItem, _ intent: AppliedEdgeNonces) -> Bool {
+        guard intentDurable else { return false }
+        durablePending[item.id] = intent
+        return true
     }
 
     func adoptVM(_ item: ReconcileWorkItem) throws -> VMStatus {
@@ -433,7 +650,9 @@ private actor MockEdgeActuator: ReconcileActuator {
     /// about.
     func perform(_ step: ReconcileStep, item: ReconcileWorkItem) throws {
         if let failWith { throw failWith }
+        if step == .reboot || step == .restore { durablePendingAtPerform.append(durablePending[item.id]) }
         performed.append((step, item.id))
+        if step == failOn { throw TestFailure() }
         switch step {
         case .create: presence[item.id] = .managed(.created)
         case .boot, .resume, .reboot, .restore: presence[item.id] = .managed(.running)

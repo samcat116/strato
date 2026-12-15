@@ -77,6 +77,16 @@ public struct VMManifestEntry: Codable, Sendable {
     /// so a manifest-less re-registration cannot replay a VM's whole reboot
     /// history. See `AppliedEdgeNonces`.
     public var appliedEdges: AppliedEdgeNonces?
+    /// A reboot or restore this host was about to perform and had not yet
+    /// acknowledged in `appliedEdges` when this entry was written (STR-366).
+    ///
+    /// Written *before* the side effect and cleared by the write that records
+    /// its outcome, so it is only ever non-nil on disk for the ambiguous window
+    /// — or when the acknowledging write itself failed. A restart cannot tell
+    /// whether the edge happened in that window, so loading reads it as
+    /// applied (`recoveringEdgeIntent()`): an edge is at most once. Nil in
+    /// manifests from builds that predate it, which wrote no intent at all.
+    public var pendingEdges: AppliedEdgeNonces?
     /// STR-312's durable guest-memory and internal-checkpoint reservation fact.
     /// Nil is legacy/full reservation. Only confirmed suspension releases RAM.
     public var sandboxSuspension: SandboxSuspensionRecord? = nil
@@ -163,6 +173,33 @@ public struct VMManifestEntry: Codable, Sendable {
         var copy = self
         copy.spec = newSpec
         return copy
+    }
+
+    /// The entry as a restarted agent must read it: an unsettled edge intent
+    /// folded into the applied record (STR-366), or nil when there was none.
+    ///
+    /// Folding takes the larger nonce per edge, so an intent older than a
+    /// record written since can never move the record backwards. An entry
+    /// with no applied record keeps none: it is adopted without replay
+    /// anyway, which consumes every edge, the pending one included.
+    public func recoveringEdgeIntent() -> VMManifestEntry? {
+        guard let pending = pendingEdges else { return nil }
+        var copy = self
+        copy.pendingEdges = nil
+        if let applied = appliedEdges {
+            copy.appliedEdges = AppliedEdgeNonces(
+                reboot: Self.later(applied.reboot, pending.reboot),
+                restore: Self.later(applied.restore, pending.restore))
+        }
+        return copy
+    }
+
+    private static func later(_ a: Int64?, _ b: Int64?) -> Int64? {
+        switch (a, b) {
+        case (let a?, let b?): return max(a, b)
+        case (let a?, nil): return a
+        case (nil, let b): return b
+        }
     }
 
     /// Records the non-root uid/gid assigned to this sandbox's jail.
