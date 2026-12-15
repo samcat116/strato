@@ -1302,7 +1302,9 @@ The per-agent-local-NB (Unix socket) model cannot express this.
 
   Per-host work keeps its own ownership and is not fenced: this host's VM
   ports and their port-group membership, chassis service ports and
-  resolvers. A control plane that sends no epoch gets the old unfenced
+  resolvers. The network-wide rows a controller writes while attaching a
+  VM (creating the logical switch, and its `DHCP_Options`) are fenced like
+  the pass. A control plane that sends no epoch gets the old unfenced
   behavior. Epochs come from a sequence rather than a per-site counter so a
   site recreated against the same NB still outranks its predecessor; the
   flip side is that restoring the control-plane database from a backup can

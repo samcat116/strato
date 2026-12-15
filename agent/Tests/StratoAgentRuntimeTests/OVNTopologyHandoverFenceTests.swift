@@ -237,6 +237,37 @@ final class OVNTopologyHandoverFenceTests {
         }
     }
 
+    /// DHCP_Options rows are network-wide, so a workload attach that was in
+    /// flight on the old controller across a handover must not rewrite them
+    /// from its older config: here the old config has DHCP off, which would
+    /// delete the successor's rows and unbind every port on the network.
+    @Test("A superseded controller's workload attach cannot remove the successor's DHCP")
+    func supersededWorkloadAttachCannotRemoveDHCP() async throws {
+        try await withNorthbound { northbound in
+            let (a, b) = (try await northbound.agent(), try await northbound.agent())
+            let n1 = network(UUID(), key: "n1", octet: 1)
+            _ = await a.reconcile([n1], epoch: 2)
+            _ = await b.reconcile([n1], epoch: 3)
+
+            func config(dhcp: Bool) throws -> VMNetworkConfig {
+                VMNetworkConfig(
+                    networkName: n1.name, networkId: n1.networkUUID,
+                    macAddress: try #require(MACAddress("02:00:00:00:01:10")), ipAddress: "10.1.0.10",
+                    subnet: n1.subnet, gateway: n1.gateway, dhcpEnabled: dhcp)
+            }
+            let dhcp = try await b.withTopologyFence(3) { try await b.resolveDHCPOptions(for: config(dhcp: true)) }
+            #expect(dhcp.v4 != nil)
+
+            // A still holds its epoch-2 tenure and an attach with DHCP off.
+            await #expect(throws: OVNManagerError.self) {
+                try await a.createVMNetwork(
+                    vmId: "vm-1", nicIndex: 0, config: try config(dhcp: false), placement: .hostNamespace)
+            }
+            let rows = try await northbound.manager().getDHCPOptions()
+            #expect(rows.map(\.uuid) == [dhcp.v4])
+        }
+    }
+
     // MARK: - Per-host ownership
 
     /// Port-group membership is this host's own state, owned per VM port

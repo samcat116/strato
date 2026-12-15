@@ -65,7 +65,14 @@ extension NetworkServiceLinux {
         // DHCP instead of via cloud-init static config. Nil when DHCP is off or
         // that family's subnet/gateway aren't known — the static path is used
         // then. Dual-stack networks get both a DHCPv4 and a DHCPv6 row.
-        let (dhcpOptionsUUID, dhcpV6OptionsUUID) = try await resolveDHCPOptions(for: config)
+        // The rows are network-wide (deleting one unbinds every port of the
+        // network), so the controller writes them inside its tenure's fence
+        // too (STR-378): a call that was in flight across a handover must not
+        // undo the successor's DHCP from an older config.
+        let (dhcpOptionsUUID, dhcpV6OptionsUUID) =
+            topologyAuthority
+            ? try await withTopologyFence(topologyEpoch) { try await resolveDHCPOptions(for: config) }
+            : try await resolveDHCPOptions(for: config)
 
         // Create the logical switch port (idempotent: reuse on re-attach). A
         // port only exists to OVN when its UUID is referenced by its switch's
