@@ -341,12 +341,27 @@ paths:
       summary: List virtual machines
       description: >-
         Returns a page of the VMs the caller can read, newest first, optionally
-        scoped to one organization.
+        scoped to one organization. Two paging modes. With `offset` (the
+        default), every candidate is authorized so `total` is exact. With
+        `cursor` (empty for the first page), each request authorizes a bounded
+        number of candidates and returns `nextCursor` until the walk is done;
+        a page may then hold fewer than `limit` VMs, even none, while
+        `nextCursor` is still set, and there is no `total`. Prefer `cursor`
+        for walking a whole list.
       tags: [Virtual Machines]
       parameters:
         - $ref: "#/components/parameters/OrganizationIdQuery"
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
+        - name: cursor
+          in: query
+          required: false
+          description: >-
+            Continue a cursor-mode walk from a previous page's `nextCursor`, or
+            pass it empty to start one. Opaque. When present, `offset` is
+            ignored.
+          schema:
+            type: string
       responses:
         "200":
           description: A page of the visible virtual machines.
@@ -18573,7 +18588,7 @@ components:
     # rows the caller may see, ignoring `limit`/`offset`.
     VMListPage:
       type: object
-      required: [items, total, limit, offset]
+      required: [items, limit]
       properties:
         items:
           type: array
@@ -18581,11 +18596,18 @@ components:
             $ref: "#/components/schemas/VMDetail"
         total:
           type: integer
-          description: Total visible items, ignoring `limit`/`offset`.
+          description: >-
+            Offset mode only: total visible items, ignoring `limit`/`offset`.
         limit:
           type: integer
         offset:
           type: integer
+          description: Offset mode only.
+        nextCursor:
+          type: string
+          description: >-
+            Cursor mode only: pass as `cursor` to continue. Absent once the
+            walk is done.
     SandboxListPage:
       type: object
       required: [items, total, limit, offset]

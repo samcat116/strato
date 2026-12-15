@@ -1,7 +1,7 @@
 // VM API endpoints
 
 import { api } from "./client";
-import { listAllPages } from "./pagination";
+import { listAllCursorPages, listAllPages } from "./pagination";
 import { buildLogQueryString } from "./logs";
 import type {
   VM,
@@ -39,7 +39,9 @@ export const vmsApi = {
   },
 
   list(organizationId?: string, signal?: AbortSignal): Promise<VM[]> {
-    return listAllPages<VM>(
+    // Cursor-paged (STR-346): the 5-second table poll walks the caller's VMs
+    // once per refresh instead of re-authorizing every earlier page.
+    return listAllCursorPages<VM>(
       "/api/vms",
       organizationId ? { organization_id: organizationId } : {}, signal
     );
