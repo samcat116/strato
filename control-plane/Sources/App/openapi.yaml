@@ -11274,10 +11274,20 @@ components:
           type: boolean
         rows:
           type: integer
+          minimum: 1
+          maximum: 65535
+          description: Initial terminal rows. Omit for the guest default of 24.
         cols:
           type: integer
+          minimum: 1
+          maximum: 65535
+          description: Initial terminal columns. Omit for the guest default of 80.
         outputMode:
           $ref: "#/components/schemas/GuestExecOutputMode"
+      description: >-
+        The guest reads the whole request as one line of at most 1 MiB after
+        JSON escaping (every `/` counts twice). A request that would exceed it
+        is rejected with 400 before a session is created.
     GuestExecSession:
       type: object
       required: [sessionId, websocketPath, expiresAt]

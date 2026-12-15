@@ -70,6 +70,9 @@ struct VMRunCommandRequest: Content, ValidatedRequestBody {
 
     mutating func validate() throws {
         try Validate.guestCommand(command: command, env: env, workingDir: workingDir)
+        // Recorded commands start without a terminal, over the same exec frame.
+        try Validate.guestExecFrame(
+            command: command, env: env, workingDir: workingDir, tty: false, rows: nil, cols: nil)
     }
 }
 

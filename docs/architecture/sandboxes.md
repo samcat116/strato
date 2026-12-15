@@ -413,7 +413,11 @@ determines a connection's role:
   (base64), then a terminal `exec_exit {exit_code}` (killed-by-signal-N
   reported as 128+N, matching the workload convention). Host→guest:
   `stdin`/`stdin_eof`/`resize`. The host closing the connection early kills
-  the exec process group.
+  the exec process group. The guest decodes `rows`/`cols` as `u16` and reads
+  each request line up to 1 MiB, so the control plane refuses sizes outside
+  1–65535 and any request whose encoded `exec` line (as the agent writes it,
+  escaping included) would exceed 1 MiB, before a session is created. Resize
+  frames outside that range are dropped instead of forwarded (STR-381).
 - **Log follow** (`stream_logs {since_seq}`): the workload's stdout/stderr are
   no longer inherited from the serial console — the init captures them via
   pipes, mirrors every chunk to the console (serial debuggability is
