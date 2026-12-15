@@ -123,6 +123,15 @@ final class AgentAutoUpdateTests {
         return try #require(row)
     }
 
+    /// Pin a bystander's heartbeat to a test's truncated `now`. `makeAgent` stamps
+    /// `Date()`, which lands after `floor(now) + 1` whenever creating the agents
+    /// crosses a second boundary; `isOnline` rejects that future heartbeat, so a
+    /// sweep at `now + 1` would treat the agent as offline and skip it.
+    private func pinHeartbeat(_ agent: Agent, at date: Date, on app: Application) async throws {
+        agent.lastHeartbeat = date
+        try await agent.save(on: app.db)
+    }
+
     /// Model the target registration plus a later clean inventory/health report.
     private func targetHealth(_ agent: Agent, at date: Date, register: Bool = false) {
         if register { agent.updateTargetRegisteredAt = date }
@@ -716,6 +725,7 @@ final class AgentAutoUpdateTests {
             let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
             let first = try await self.makeAgent(app: app, org: org, name: "aa-agent")
             let second = try await self.makeAgent(app: app, org: org, name: "bb-agent")
+            try await self.pinHeartbeat(second, at: now, on: app)
             first.tpmCapable = true
             first.assignUpdate(version: Self.target, source: manual ? .manual : .rollout, at: .testing(now))
             try await first.save(on: app.db)
@@ -746,6 +756,7 @@ final class AgentAutoUpdateTests {
             let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
             let first = try await self.makeAgent(app: app, org: org, name: "aa-agent")
             let second = try await self.makeAgent(app: app, org: org, name: "bb-agent")
+            try await self.pinHeartbeat(second, at: now, on: app)
             func sample(_ state: NodeDependencyFunctionalState) -> NodeDependencyObservation {
                 NodeDependencyObservation(
                     id: .libvirt, role: .compute, desiredState: .required,
@@ -883,6 +894,7 @@ final class AgentAutoUpdateTests {
             let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
             let first = try await self.makeAgent(app: app, org: org, name: "aa-agent")
             let second = try await self.makeAgent(app: app, org: org, name: "bb-agent")
+            try await self.pinHeartbeat(second, at: now, on: app)
             first.assignUpdate(version: Self.target, source: .rollout, at: .testing(now))
             first.version = Self.target
             self.targetHealth(first, at: now.addingTimeInterval(1), register: true)
@@ -971,8 +983,7 @@ final class AgentAutoUpdateTests {
             let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
             let first = try await self.makeAgent(app: app, org: org, name: "aa-agent")
             let second = try await self.makeAgent(app: app, org: org, name: "bb-agent")
-            second.lastHeartbeat = now
-            try await second.save(on: app.db)
+            try await self.pinHeartbeat(second, at: now, on: app)
             first.assignUpdate(version: Self.target, source: .rollout, at: .testing(now.addingTimeInterval(-120)))
             first.version = Self.target
             first.updateTargetRegisteredAt = now.addingTimeInterval(-119)

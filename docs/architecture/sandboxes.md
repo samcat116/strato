@@ -282,8 +282,9 @@ not hard-coded at the call site. `SandboxRuntimeProbe` requires a readable,
 schema-v2 manifest with its `capabilities` list before it advertises the base
 `sandbox_runtime` capability; the same list drives the stronger networking
 capability. The build/publish pipeline (`.github/workflows/sandbox-guest.yaml`)
-builds both arches on a release tag and uploads the tarballs + `.sha256`
-sidecars + a `sandbox-guest-manifest.json`, mirroring the agent release flow;
+builds both arches on a release tag and, only after the guest validation job
+and both architecture builds pass, uploads the tarballs + `.sha256` sidecars +
+a `sandbox-guest-manifest.json`, mirroring the agent release flow;
 `task install-sandbox-guest` / `deploy/agent/install.sh --sandbox-guest` install
 onto a host.
 
