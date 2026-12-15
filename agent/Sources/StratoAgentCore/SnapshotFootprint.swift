@@ -6,12 +6,12 @@ import StratoShared
 ///
 /// `SnapshotRecordStore` holds what the agent measured *at* capture, and for a
 /// VM checkpoint or a sandbox snapshot that is the final answer — the artifact is
-/// finished when it is written. A volume snapshot is not: it is an external
-/// qcow2 overlay, stat'd the instant `qemu-img create` returns, so the recorded
-/// `sizeBytes` is an empty file's header and stays there however far the volume
-/// diverges. The control plane exposes the live allocation for observability and
-/// billing, so it has to be re-read on every report even though quota admission
-/// keeps the parent-sized bound reserved.
+/// finished when it is written. A volume snapshot is re-read because snapshots
+/// captured by builds before STR-375 were qcow2 overlays whose recorded
+/// `sizeBytes` was an empty file's header; the agent flattens those into full
+/// copies after capture, so only a fresh measurement reports what they occupy.
+/// New snapshots are full copies whose figure does not move, which costs one
+/// `stat` per report. Quota admission keeps the parent-sized bound reserved.
 ///
 /// This is deliberately not folded back into the record: that file is the
 /// durable memory of the capture, and rewriting it per heartbeat would put a

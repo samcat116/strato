@@ -16,8 +16,10 @@ public enum SnapshotStatus: String, Codable, CaseIterable, Sendable {
     case error = "error"  // An error occurred
 }
 
-/// A point-in-time copy of one volume's data: an external qcow2 overlay whose
-/// backing file is the volume, written by the agent's storage backend.
+/// A point-in-time copy of one volume's data, written by the agent's storage
+/// backend. On the filesystem backend it is an independent, flattened qcow2
+/// copy (STR-375); earlier builds wrote overlays backed by the live volume,
+/// which agents now flatten on inventory.
 ///
 /// A durable artifact on a specific agent since STR-150 — desired state the
 /// owning agent converges on and confirms, not the result of an RPC.
@@ -189,8 +191,7 @@ extension VolumeSnapshot: SnapshotArtifactResource {
     var parentID: UUID { $volume.id }
     var isPresentOnAgent: Bool { status == .available }
 
-    /// An overlay is meaningless without the backing chain it points at, so
-    /// there is nothing coherent to upload off-node.
+    /// No backend has an off-node upload path for volume snapshots yet.
     var wantsExport: Bool { false }
 
     /// Nil deliberately, even though a volume snapshot *does* draw on the

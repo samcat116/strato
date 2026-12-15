@@ -18,8 +18,8 @@ across agents"). Three things are blocked by that:
   not reachable from anywhere else. The `supportsLiveMigration` capability
   flag exists (`shared/Sources/StratoShared/HypervisorTypes.swift`) with no
   implementation behind it.
-- **Durable snapshots.** Snapshots are local qcow2 overlays chained on the
-  live volume; losing the agent loses the volume and every snapshot with it.
+- **Durable snapshots.** Snapshots are local qcow2 copies stored beside the
+  volume; losing the agent loses the volume and every snapshot with it.
 - **Stateful workloads on managed Kubernetes** (#626), where an agent-pinned
   PVC pins the pod to the agent for the life of the volume.
 

@@ -307,12 +307,13 @@ accounting.
 answers depends on whether the artifact is finished when it is captured.
 `sizeBytes` is measured once, at capture — the final answer for a VM checkpoint's
 machine state and a sandbox snapshot's archive. `currentSizeBytes` is re-measured
-on every report, for the one family whose bytes keep growing afterwards: a volume
-snapshot is an overlay that starts as an empty qcow2 and fills toward its
-parent's size as the volume is written, so its capture-time figure is a header
-and nothing else. The control plane exposes the live figure for observability
+on every report, for volume snapshots: they were overlays that started as an
+empty qcow2, so their capture-time figure was a header and nothing else. Since
+STR-375 they are full copies (old overlays are flattened by the agent), so the
+figure settles, but re-measuring is what picks up a flattened overlay's real
+footprint. The control plane exposes the live figure for observability
 and billing, while the storage quota keeps the parent-sized admission bound
-reserved because the overlay can grow without another admission point.
+reserved as the snapshot's upper bound.
 Splitting the fields rather than redefining `sizeBytes` also makes a pre-v39
 agent safe: it sends only the frozen header size under a name whose meaning did
 not change, and the nil in the new field means "does not re-measure".
