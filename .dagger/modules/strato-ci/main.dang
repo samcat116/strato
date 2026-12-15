@@ -87,47 +87,57 @@ type StratoCi {
       .withWorkdir("/work")
   }
 
-  let swiftEnv(ws: Workspace!, package: String!): Container! {
+  let swiftEnv(ws: Workspace!, package: String!, cache: String!): Container! {
     swiftBase
+      .withFile("/usr/local/bin/dagger-refresh-changed-inputs", ws.file("/scripts/dagger-refresh-changed-inputs.sh"))
       .withDirectory(".", ws.directory("/", include: [package + "/**", "shared/**", "SwiftFirecracker/**", "clients/swift/**", "control-plane/Sources/App/openapi.yaml"], exclude: ["**/.build", "**/.swiftpm", "**/node_modules", "control-plane/web", "**/.env", "**/.env.*"]))
       .withWorkdir("/work/" + package)
-      .withMountedCache(".build", cacheVolume("swift-6.4-" + package), sharing: CacheSharingMode.LOCKED)
+      .withMountedCache(".build", cacheVolume(cache + package), sharing: CacheSharingMode.LOCKED)
   }
 
   """Pinned agent schemas, generated output, and independent binary compatibility peers."""
   pub agentProtocol(ws: Workspace!): Void @check {
     swiftBase
+      .withFile("/usr/local/bin/dagger-refresh-changed-inputs", ws.file("/scripts/dagger-refresh-changed-inputs.sh"))
       .withExec(["sh", "-ec", "apt-get update && apt-get install -y --no-install-recommends python3 curl git ca-certificates"])
       .withDirectory(".", ws.directory("/", include: [".swift-format", "buf.yaml", "buf.gen.yaml", "scripts/*agent-protocol*.sh", "scripts/generate-agent-protocol-*.py", "scripts/agent_protocol_model.py", "scripts/tests/test_agent_protocol_accessors.py", "tests/agent-protocol-peers/**", "shared/**", "agent/Package.resolved", "control-plane/Package.resolved"], exclude: ["**/.build", "**/.swiftpm"]))
       .withMountedCache(".build/agent-protocol-tools", cacheVolume("agent-protocol-tools-1.73.0-1.38.1"), sharing: CacheSharingMode.LOCKED)
       .withMountedCache("shared/.build", cacheVolume("agent-protocol-shared-tests"), sharing: CacheSharingMode.LOCKED)
       .withExec(["bash", "scripts/install-agent-protocol-tools.sh"])
-      .withExec(["bash", "-ec", "source .build/agent-protocol-tools/env.sh; bash scripts/check-agent-protocol.sh"])
+      .withExec(["sh", "/usr/local/bin/dagger-refresh-changed-inputs", "shared/.build/.dagger-inputs.sha256", "bash", "-ec", "source .build/agent-protocol-tools/env.sh; bash scripts/check-agent-protocol.sh"])
       .sync
     null
   }
 
   """Compile the Linux agent and its path dependencies."""
   pub agentBuild(ws: Workspace!): Void @check {
-    swiftEnv(ws, "agent").withExec(["swift", "build", "-j", "4", "--force-resolved-versions"]).sync
+    swiftEnv(ws, "agent", "swift-6.4-")
+      .withExec(["sh", "/usr/local/bin/dagger-refresh-changed-inputs", ".build/.dagger-inputs.sha256", "swift", "build", "-j", "4", "--force-resolved-versions"])
+      .sync
     null
   }
 
   """Compile the Linux CLI."""
   pub cliBuild(ws: Workspace!): Void @check {
-    swiftEnv(ws, "cli").withExec(["swift", "build", "-j", "4", "--force-resolved-versions"]).sync
+    swiftEnv(ws, "cli", "swift-6.4-")
+      .withExec(["sh", "/usr/local/bin/dagger-refresh-changed-inputs", ".build/.dagger-inputs.sha256", "swift", "build", "-j", "4", "--force-resolved-versions"])
+      .sync
     null
   }
 
   """Compile the generated Swift API client."""
   pub clientBuild(ws: Workspace!): Void @check {
-    swiftEnv(ws, "clients/swift").withExec(["swift", "build", "-j", "4", "--force-resolved-versions"]).sync
+    swiftEnv(ws, "clients/swift", "swift-6.4-")
+      .withExec(["sh", "/usr/local/bin/dagger-refresh-changed-inputs", ".build/.dagger-inputs.sha256", "swift", "build", "-j", "4", "--force-resolved-versions"])
+      .sync
     null
   }
 
   """Compile the Linux control plane; this does not run its database tests."""
   pub controlPlaneBuild(ws: Workspace!): Void @check {
-    swiftEnv(ws, "control-plane").withExec(["swift", "build", "-j", "4", "--force-resolved-versions"]).sync
+    swiftEnv(ws, "control-plane", "swift-6.4-")
+      .withExec(["sh", "/usr/local/bin/dagger-refresh-changed-inputs", ".build/.dagger-inputs.sha256", "swift", "build", "-j", "4", "--force-resolved-versions"])
+      .sync
     null
   }
 
@@ -145,10 +155,10 @@ type StratoCi {
     if (package == "control-plane") {
       raise "Use the manual Full Test Suite workflow for control-plane tests with PostgreSQL and cvc5."
     }
-    swiftEnv(ws, package)
+    swiftEnv(ws, package, "swift-6.4-test-")
       .withExec(["sh", "-ec", "apt-get update && apt-get install -y --no-install-recommends python3"])
       .withFile("/work/scripts/test-guest-agent-bootstrap.py", ws.file("/scripts/test-guest-agent-bootstrap.py"))
       .withFile("/work/config.toml.example", ws.file("/config.toml.example"))
-      .withExec(["swift", "test", "-j", "4", "--force-resolved-versions"])
+      .withExec(["sh", "/usr/local/bin/dagger-refresh-changed-inputs", ".build/.dagger-inputs.sha256", "swift", "test", "-j", "4", "--force-resolved-versions"])
   }
 }
