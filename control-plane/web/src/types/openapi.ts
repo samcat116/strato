@@ -113,7 +113,7 @@ export interface paths {
         };
         /**
          * List virtual machines
-         * @description Returns a page of the VMs the caller can read, newest first, optionally scoped to one organization.
+         * @description Returns a page of the VMs the caller can read, newest first, optionally scoped to one organization. Two paging modes. With `offset` (the default), every candidate is authorized so `total` is exact. With `cursor` (empty for the first page), each request authorizes a bounded number of candidates and returns `nextCursor` until the walk is done; a page may then hold fewer than `limit` VMs, even none, while `nextCursor` is still set, and there is no `total`. Prefer `cursor` for walking a whole list.
          */
         get: operations["listVMs"];
         put?: never;
@@ -10176,10 +10176,13 @@ export interface components {
         };
         VMListPage: {
             items: components["schemas"]["VMDetail"][];
-            /** @description Total visible items, ignoring `limit`/`offset`. */
-            total: number;
+            /** @description Offset mode only: total visible items, ignoring `limit`/`offset`. */
+            total?: number;
             limit: number;
-            offset: number;
+            /** @description Offset mode only. */
+            offset?: number;
+            /** @description Cursor mode only: pass as `cursor` to continue. Absent once the walk is done. */
+            nextCursor?: string;
         };
         SandboxListPage: {
             items: components["schemas"]["SandboxDetail"][];
@@ -11345,6 +11348,8 @@ export interface operations {
                 limit?: components["parameters"]["ListLimitQuery"];
                 /** @description Number of items to skip before the page starts. */
                 offset?: components["parameters"]["ListOffsetQuery"];
+                /** @description Continue a cursor-mode walk from a previous page's `nextCursor`, or pass it empty to start one. Opaque. When present, `offset` is ignored. */
+                cursor?: string;
             };
             header?: never;
             path?: never;
