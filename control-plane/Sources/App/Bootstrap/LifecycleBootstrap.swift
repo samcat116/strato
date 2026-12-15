@@ -59,5 +59,14 @@ extension Application {
         // admin cannot be an authorization decision, so it lives here rather than
         // behind an API — named and documented instead of a hand-written UPDATE.
         asyncCommands.use(GrantPlatformAdminCommand(), as: "grant-platform-admin")
+
+        // `App find-ownerless-organizations`: lists organizations with no
+        // administrator binding, which a pre-STR-374 failed create could
+        // leave. Read-only: who owns an organization is the operator's call.
+        asyncCommands.use(FindOwnerlessOrganizationsCommand(), as: "find-ownerless-organizations")
+
+        // `App reparent-folder`: moves a folder whose stored chain loops,
+        // which the authorized move route refuses for everyone (STR-372).
+        asyncCommands.use(ReparentFolderCommand(), as: "reparent-folder")
     }
 }

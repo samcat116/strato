@@ -40,6 +40,20 @@ Org
   This keeps "who can reach X" a tree walk and keeps reverse queries cheap.
 - **INVARIANT: Folders nest; Projects do not.** A Project is the unit of
   resource containment, quota, and (eventually) billing.
+- **INVARIANT: the folder tree is acyclic and at most 32 levels deep.**
+  Authorization assembles a resource's whole chain before deciding and refuses
+  a chain longer than 64 nodes (`IAMResourceTree.maxDepth`), with or without
+  the request cache. The deepest chain is a DNS record: record, zone, project,
+  every folder, organization, so 32 folder levels leave room to spare
+  (`OrganizationalUnit.maxDepth`, STR-373). Folder create and move check the
+  bound and the ancestry inside one transaction under a per-organization
+  `folder_tree` advisory lock, so concurrent moves cannot commit a cycle
+  (STR-372). Rows written before that are reported by
+  `GET /api/hierarchy/validate` (`circular_reference`, `over_depth`) and fixed
+  by an explicit move. A folder whose own chain loops fails authorization for
+  everyone, so its repair is the operator command `App reparent-folder
+  --folder <id> (--parent <id> | --root)`, which runs the same validated move
+  without an authorization decision. Nothing picks a new parent automatically.
 - **Org, Folder, and Project are themselves resources.** Permissions to
   manipulate them (`project:create`, `iam:setPolicy`, `project:transfer`) flow
   through the same evaluator as `vm:start`. There is no separate

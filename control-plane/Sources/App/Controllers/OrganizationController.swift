@@ -106,86 +106,102 @@ struct OrganizationController: RouteCollection {
             throw Abort(.conflict, reason: "Organization name already exists")
         }
 
-        let organization = Organization(
-            name: createRequest.name,
-            description: createRequest.description ?? ""
-        )
+        // The whole bootstrap is one transaction (STR-374): an organization
+        // row commits only with its creator's membership, the authoritative
+        // admin binding, the trust-domain claim when that feature is on, and
+        // the default project, security group and site. Saving the
+        // organization first and the rest afterwards left an organization
+        // nobody administered whenever a later step failed, holding its name
+        // against a retry. External provisioning (the SPIRE instance behind a
+        // trust domain) stays with its reconciler, which reads the committed
+        // claim.
+        let userID = try user.requireID()
+        let organization = try await req.db.transaction { db -> Organization in
+            let organization = Organization(
+                name: createRequest.name,
+                description: createRequest.description ?? ""
+            )
+            try await organization.save(on: db)
+            let organizationID = try organization.requireID()
 
-        try await organization.save(on: req.db)
-
-        // Add creator as admin: the authoritative role binding lands in the
-        // same transaction as the retained membership relation.
-        let userOrganization = UserOrganization(
-            userID: user.id!,
-            organizationID: organization.id!,
-            roleID: IAMRole.admin.seededID
-        )
-        try await req.db.transaction { db in
-            try await userOrganization.save(on: db)
+            // Add creator as admin: the retained membership relation and the
+            // authoritative role binding.
+            try await UserOrganization(
+                userID: userID,
+                organizationID: organizationID,
+                roleID: IAMRole.admin.seededID
+            ).save(on: db)
             try await RoleBindingService.grant(
                 principalType: .user,
-                principalID: user.id!,
+                principalID: userID,
                 role: .admin,
                 nodeType: .organization,
-                nodeID: organization.id!,
-                createdBy: user.id,
+                nodeID: organizationID,
+                createdBy: userID,
                 on: db
             )
-            // Claim the organization's trust domain in the same transaction as
-            // its Cedar bindings, so an org can never exist without the row the
-            // reconciler (issue #614) provisions its SPIRE instance from. Off
-            // by default: with the feature flag down no row is written and only
-            // the platform trust domain exists.
+            // Claim the organization's trust domain with its Cedar bindings,
+            // so an org can never exist without the row the reconciler (issue
+            // #614) provisions its SPIRE instance from. Off by default: with
+            // the feature flag down no row is written and only the platform
+            // trust domain exists.
             try await OrgTrustDomainProvisioning.claim(
-                organizationID: organization.id!,
+                organizationID: organizationID,
                 configuration: req.controlPlaneConfiguration,
                 on: db)
-        }
 
-        // Set as current organization if user doesn't have one
+            // Set as current organization if user doesn't have one. Written
+            // as a conditional update rather than through the request's user
+            // model, so a rolled-back bootstrap leaves nothing behind in
+            // memory either.
+            try await User.query(on: db)
+                .filter(\.$id == userID)
+                .filter(\.$currentOrganizationId == nil)
+                .set(\.$currentOrganizationId, to: organizationID)
+                .update()
+
+            // A first project, so a new organization can create something
+            // without hand-making one. The name is a label and nothing more:
+            // no resolution reads it (issue #1059 deleted the query that did),
+            // so renaming this project is safe and a create that names no
+            // project is refused rather than routed here.
+            let defaultProject = Project(
+                id: UUID(),
+                name: "Default Project",
+                description: "Default project for \(organization.name)",
+                organizationID: organizationID,
+                path: ""
+            )
+            let projectID = try defaultProject.requireID()
+            defaultProject.path = Project.path(
+                under: OrganizationalUnit.organizationPath(organizationID), projectID: projectID)
+            try await defaultProject.create(on: db)
+
+            // Creator binding on that first project (project creation writes
+            // an explicit, revocable binding for its creator).
+            try await RoleBindingService.grant(
+                principalType: .user,
+                principalID: userID,
+                role: .admin,
+                nodeType: .project,
+                nodeID: projectID,
+                createdBy: userID,
+                on: db
+            )
+
+            // The mandatory default security group, like any project creation.
+            _ = try await SecurityGroupService.ensureDefaultGroup(projectID: projectID, on: db)
+
+            // Give the org a default site (availability zone) so its first
+            // compute agent can be enrolled without the operator hand-creating
+            // one first — enrollment requires a site.
+            try await Site.createDefault(forOrganization: organizationID, named: organization.name, on: db)
+
+            return organization
+        }
         if user.currentOrganizationId == nil {
             user.currentOrganizationId = organization.id
-            try await user.save(on: req.db)
         }
-
-        // A first project, so a new organization can create something without
-        // hand-making one. The name is a label and nothing more: no resolution
-        // reads it (issue #1059 deleted the query that did), so renaming this
-        // project is safe and a create that names no project is refused rather
-        // than routed here.
-        let defaultProject = Project(
-            name: "Default Project",
-            description: "Default project for \(organization.name)",
-            organizationID: organization.id,
-            path: "/\(organization.id!.uuidString)"
-        )
-        try await defaultProject.save(on: req.db)
-
-        // Update project path with its own ID
-        defaultProject.path = "/\(organization.id!.uuidString)/\(defaultProject.id!.uuidString)"
-        try await defaultProject.save(on: req.db)
-
-        // Creator binding on that first project (project creation writes an
-        // explicit, revocable binding for its creator).
-        try await RoleBindingService.grant(
-            principalType: .user,
-            principalID: user.id!,
-            role: .admin,
-            nodeType: .project,
-            nodeID: defaultProject.id!,
-            createdBy: user.id,
-            on: req.db
-        )
-
-        // The mandatory default security group, like any project creation.
-        _ = try await SecurityGroupService.ensureDefaultGroup(
-            projectID: defaultProject.id!, on: req.db)
-
-        // Give the org a default site (availability zone) so its first compute
-        // agent can be enrolled without the operator hand-creating one first —
-        // enrollment requires a site.
-        try await Site.createDefault(
-            forOrganization: organization.id!, named: organization.name, on: req.db)
 
         return OrganizationResponse(from: organization, userRole: IAMRole.admin.seededID)
     }

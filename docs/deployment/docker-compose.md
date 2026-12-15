@@ -95,6 +95,25 @@ docker compose run --rm bootstrap grant-platform-admin \
   --email bootstrap@localhost.invalid --claim --env production
 ```
 
+To list organizations that have no administrator binding (a failed
+organization create could leave one before STR-374), run the read-only
+`find-ownerless-organizations` command the same way. It grants nothing:
+assign an administrator explicitly, or delete the organization.
+
+```bash
+docker compose run --rm bootstrap find-ownerless-organizations --env production
+```
+
+If `GET /api/hierarchy/validate` reports a `circular_reference`, the folders in
+the loop fail authorization for everyone, including administrators, so the API
+cannot move them. Name a new parent for one of them (or `--root`), then rebuild
+the stored paths with `POST /api/hierarchy/repair`:
+
+```bash
+docker compose run --rm bootstrap reparent-folder \
+  --folder <folder-id> --root --env production
+```
+
 The `bootstrap` service is just a one-shot control-plane container with the
 same environment, so it is the right place to run any `App` subcommand. Prefer
 it over `docker compose exec control-plane`, which would boot a second full

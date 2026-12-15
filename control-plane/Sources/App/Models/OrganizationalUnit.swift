@@ -80,26 +80,66 @@ extension OrganizationalUnit {
         "\(parentPath)/\(folderID.uuidString)"
     }
 
-    /// Builds the path string for this OU based on its hierarchy
+    /// The deepest `depth` a folder may have: a top-level folder is depth 0,
+    /// so this allows 32 levels of folders.
+    ///
+    /// The bound exists for authorization, not for the UI (STR-373). IAM
+    /// assembles a resource's whole ancestor chain before it decides anything
+    /// and refuses a chain it could not finish (`IAMResourceTree.maxDepth`).
+    /// The longest chain the schema can produce is a DNS record: record → zone
+    /// → project → every folder → organization, so the folder levels plus
+    /// ``maxNonFolderAncestry`` must fit inside that cap. They do with room to
+    /// spare, so a new nested resource type does not need this lowered.
+    static let maxDepth = 31
+
+    /// The most chain nodes a resource can add around its folders: the
+    /// organization, the project, and the deepest leaf below a project (a DNS
+    /// record under its zone).
+    static let maxNonFolderAncestry = 4
+
+    /// The folder `folderID` and its ancestors, nearest first, read through the
+    /// parent links (the source of truth; `path` is not consulted).
+    ///
+    /// Stops with ``FolderChainCorruption`` instead of looping when the links
+    /// revisit a folder or run past `IAMResourceTree.maxDepth` folders: a row
+    /// written before the move endpoint refused cycles (STR-372) must fail a
+    /// request clearly, not hang it. A link to a folder with no row ends the
+    /// chain, which is what the foreign key makes impossible.
+    static func chain(startingAt folderID: UUID, on db: Database) async throws -> [OrganizationalUnit] {
+        var chain: [OrganizationalUnit] = []
+        var seen: Set<UUID> = []
+        var next: UUID? = folderID
+        while let id = next {
+            guard seen.insert(id).inserted else {
+                throw FolderChainCorruption(folderID: folderID, kind: .cycle)
+            }
+            guard chain.count < IAMResourceTree.maxDepth else {
+                throw FolderChainCorruption(folderID: folderID, kind: .runaway)
+            }
+            guard let folder = try await OrganizationalUnit.find(id, on: db) else { break }
+            chain.append(folder)
+            next = folder.$parentOU.id
+        }
+        return chain
+    }
+
+    /// Builds the path string for this OU based on its hierarchy.
+    ///
+    /// Throws ``FolderChainCorruption`` when the parent links loop.
     func buildPath(on db: Database) async throws -> String {
-        var pathComponents: [String] = []
+        var pathComponents: [String] = [self.$organization.id.uuidString]
 
-        // Add organization ID as root
-        pathComponents.append(self.$organization.id.uuidString)
-
-        // Walk up the parent chain
-        var currentOU: OrganizationalUnit? = self
-        var ouChain: [UUID] = []
-
-        while let ou = currentOU, let parentId = ou.$parentOU.id {
-            ouChain.insert(parentId, at: 0)
-            currentOU = try await OrganizationalUnit.find(parentId, on: db)
+        if let parentID = self.$parentOU.id {
+            if let selfID = self.id, parentID == selfID {
+                throw FolderChainCorruption(folderID: selfID, kind: .cycle)
+            }
+            let ancestors = try await Self.chain(startingAt: parentID, on: db)
+            if let selfID = self.id, ancestors.contains(where: { $0.id == selfID }) {
+                throw FolderChainCorruption(folderID: selfID, kind: .cycle)
+            }
+            pathComponents.append(contentsOf: ancestors.reversed().compactMap { $0.id?.uuidString })
         }
 
-        // Add all parent OUs to path
-        pathComponents.append(contentsOf: ouChain.map { $0.uuidString })
-
-        // Add self if we have an ID
         if let selfId = self.id {
             pathComponents.append(selfId.uuidString)
         }
@@ -107,17 +147,19 @@ extension OrganizationalUnit {
         return "/" + pathComponents.joined(separator: "/")
     }
 
-    /// Calculates the depth of this OU in the hierarchy
+    /// Calculates the depth of this OU in the hierarchy.
+    ///
+    /// Throws ``FolderChainCorruption`` when the parent links loop.
     func calculateDepth(on db: Database) async throws -> Int {
-        var depth = 0
-        var currentOU: OrganizationalUnit? = self
-
-        while let ou = currentOU, let parentId = ou.$parentOU.id {
-            depth += 1
-            currentOU = try await OrganizationalUnit.find(parentId, on: db)
+        guard let parentID = self.$parentOU.id else { return 0 }
+        if let selfID = self.id, parentID == selfID {
+            throw FolderChainCorruption(folderID: selfID, kind: .cycle)
         }
-
-        return depth
+        let ancestors = try await Self.chain(startingAt: parentID, on: db)
+        if let selfID = self.id, ancestors.contains(where: { $0.id == selfID }) {
+            throw FolderChainCorruption(folderID: selfID, kind: .cycle)
+        }
+        return ancestors.count
     }
 
     /// Gets all descendant OUs (children, grandchildren, etc.).
@@ -162,6 +204,38 @@ extension OrganizationalUnit {
             return [selfId]
         }
         return ids
+    }
+}
+
+/// A folder's parent links never reach the organization: they loop, or run
+/// longer than any authorization walk would follow.
+///
+/// The API refuses to write either shape (STR-372, STR-373); this is what a row
+/// written before that, or by hand, produces instead of an endless walk. It is
+/// a `409`, not a `500`: the request was well formed, the stored tree is what
+/// stands in the way, and `GET /api/hierarchy/validate` names the folders to
+/// move.
+struct FolderChainCorruption: AbortError, Equatable {
+    enum Kind: Equatable {
+        case cycle
+        case runaway
+    }
+
+    let folderID: UUID
+    let kind: Kind
+
+    var status: HTTPResponseStatus { .conflict }
+
+    var reason: String {
+        switch kind {
+        case .cycle:
+            return "Folder \(folderID) has a parent chain that loops back on itself. "
+                + "Run GET /api/hierarchy/validate, then move one folder in the cycle under an explicit parent "
+                + "with the operator command `App reparent-folder`."
+        case .runaway:
+            return "Folder \(folderID) has a parent chain longer than \(IAMResourceTree.maxDepth) folders. "
+                + "Run GET /api/hierarchy/validate, then move the subtree higher with `App reparent-folder`."
+        }
     }
 }
 

@@ -103,6 +103,7 @@ struct HierarchyMaintenanceService {
         static let brokenPath = "broken_path"
         static let circularReference = "circular_reference"
         static let orphanedResource = "orphaned_resource"
+        static let overDepth = "over_depth"
     }
 
     private enum Severity {
@@ -177,7 +178,20 @@ struct HierarchyMaintenanceService {
             guard let folderID = folder.id else { continue }
             switch expectation(for: folderID, seen: []) {
             case .path(let expected, let expectedDepth):
-                guard folder.path != expected || folder.depth != expectedDepth else { continue }
+                guard folder.path != expected || folder.depth != expectedDepth else {
+                    // Deeper than the API will now write (STR-373). Only the
+                    // first folder past the bound is named: moving it moves
+                    // everything under it, and listing the rest buries the one
+                    // move an operator has to make. Reported only once the
+                    // path is consistent, since an entity carries one issue
+                    // and a drifted path is the repairable one. Not
+                    // auto-repaired: where the subtree belongs is the
+                    // operator's call, not the scan's.
+                    if expectedDepth == OrganizationalUnit.maxDepth + 1 {
+                        scan.issues.append(overDepthIssue(folder, folderID: folderID, depth: expectedDepth))
+                    }
+                    continue
+                }
                 scan.folderFixes[folderID] = (folder, expected, expectedDepth)
                 scan.issues.append(
                     HierarchyIssue(
@@ -203,7 +217,10 @@ struct HierarchyMaintenanceService {
                         entityName: folder.name,
                         description: "Folder '\(folder.name)' has a parent chain that enters a cycle, so it "
                             + "never reaches an organization.",
-                        suggestedFix: "Reparent one folder in the cycle so the chain terminates at the organization.",
+                        suggestedFix: "Move one folder in the cycle under an explicit parent outside it, or to the "
+                            + "organization root, with the operator command `App reparent-folder --folder <id> "
+                            + "(--parent <id> | --root)` (authorization refuses a looping chain, so the API "
+                            + "move cannot); then run POST /api/hierarchy/repair with `repairOptions.rebuildPaths`.",
                         autoRepairable: false
                     ))
             case .severed:
@@ -310,6 +327,26 @@ struct HierarchyMaintenanceService {
             return lhs.entityId.uuidString < rhs.entityId.uuidString
         }
         return scan
+    }
+
+    private static func overDepthIssue(_ folder: OrganizationalUnit, folderID: UUID, depth: Int) -> HierarchyIssue {
+        // Critical: the bound is what keeps every resource's chain inside the
+        // authorization walk, and deeper in this subtree a resource may
+        // already be impossible to authorize at all.
+        return HierarchyIssue(
+            id: folderID,
+            type: IssueType.overDepth,
+            severity: Severity.critical,
+            entityType: "ou",
+            entityId: folderID,
+            entityName: folder.name,
+            description: "Folder '\(folder.name)' is \(depth + 1) levels deep; folders can nest at most "
+                + "\(OrganizationalUnit.maxDepth + 1) levels.",
+            suggestedFix: "Move this folder, or one of its ancestors, higher with "
+                + "POST /api/organizations/{organizationID}/ous/{ouID}/move, or with the operator command "
+                + "`App reparent-folder` where authorization already refuses the folder.",
+            autoRepairable: false
+        )
     }
 
     private static let rebuildPathFix =

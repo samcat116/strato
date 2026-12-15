@@ -527,20 +527,13 @@ struct ProjectsAPIService: APIProtocol {
             }
         } else if let ouID = project.$organizationalUnit.id {
             // Walk up to the root organization, then emit the folders top-down.
-            var ouPath: [OrganizationalUnit] = []
-            var currentOU = try await OrganizationalUnit.find(ouID, on: req.db)
-
-            while let ou = currentOU {
-                ouPath.insert(ou, at: 0)
-                if let parentID = ou.$parentOU.id {
-                    currentOU = try await OrganizationalUnit.find(parentID, on: req.db)
-                } else {
-                    if let org = try await Organization.find(ou.$organization.id, on: req.db) {
-                        components.append(
-                            .init(id: ou.$organization.id.uuidString, name: org.name, _type: .organization))
-                    }
-                    break
-                }
+            // The guarded walk refuses a looping chain instead of spinning
+            // (STR-372).
+            let ouPath = Array(try await OrganizationalUnit.chain(startingAt: ouID, on: req.db).reversed())
+            if let root = ouPath.first, root.$parentOU.id == nil,
+                let org = try await Organization.find(root.$organization.id, on: req.db)
+            {
+                components.append(.init(id: root.$organization.id.uuidString, name: org.name, _type: .organization))
             }
 
             for ou in ouPath {
