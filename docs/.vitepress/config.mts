@@ -95,6 +95,10 @@ export default defineConfig({
             text: 'ADR 0010: Layer Network ACLs with OVN Tiers',
             link: '/adr/0010-layer-network-acls-with-ovn-tiers',
           },
+          {
+            text: 'ADR 0011: Keep Swift Tests Manual in PR CI',
+            link: '/adr/0011-keep-swift-tests-manual-in-pr-ci',
+          },
           { text: 'Authorization Edge Audit (July 2026)', link: '/architecture/authorization-edge-audit' }
         ]
       },
