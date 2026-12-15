@@ -322,7 +322,9 @@ struct ImageStorageDurabilityTests {
             let ready = try await f.waitForArtifact(artifactID) { $0?.status == .ready }
             #expect(ready?.checksum == Self.sha256(Self.qcow2Bytes()))
             #expect(ready?.fetchLeaseToken == nil)
-            #expect(try await Image.find(imageID, on: f.app.db)?.status == .ready)
+            // The image's status is recomputed just after the artifact's.
+            let db = f.app.db
+            try await f.waitUntil { try await Image.find(imageID, on: db)?.status == .ready }
         }
     }
 
