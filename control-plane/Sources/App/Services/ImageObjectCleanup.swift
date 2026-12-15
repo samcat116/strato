@@ -53,7 +53,8 @@ enum ImageObjectCleanup {
     // MARK: - Recording intent
 
     /// Records the intent to delete one artifact's bytes. Run in the same
-    /// transaction that deletes the artifact row, before the delete.
+    /// transaction that deletes the artifact row, before the delete; it
+    /// locks the row until that transaction ends.
     ///
     /// When the artifact has a fetch lease the intent waits until that lease
     /// plus `orphanGraceSeconds` has passed, so a worker that was still
@@ -61,6 +62,13 @@ enum ImageObjectCleanup {
     /// when the row has no stored key.
     static func recordArtifactDeletion(artifactID: UUID, on db: any Database) async throws -> Intent? {
         let sql = try requireSQL(db)
+        // Lock the row first and keep the lock through the caller's delete.
+        // A recovery claim rewrites `storage_path` under the same lock, so
+        // without it the intent could name the key from before a reclaim
+        // while the delete removes the row naming the new one.
+        try await sql.raw(
+            "SELECT id FROM image_artifacts WHERE id = \(bind: artifactID) FOR UPDATE"
+        ).run()
         return try await sql.raw(
             """
             INSERT INTO image_object_deletions (id, object_key, is_prefix, next_attempt_at)
@@ -85,6 +93,11 @@ enum ImageObjectCleanup {
         imageID: UUID, prefix: String, on db: any Database
     ) async throws -> Intent {
         let sql = try requireSQL(db)
+        // As for one artifact: no claim may start a lease the deadline below
+        // would miss while the image's rows are being removed.
+        try await sql.raw(
+            "SELECT id FROM image_artifacts WHERE image_id = \(bind: imageID) FOR UPDATE"
+        ).run()
         guard
             let intent = try await sql.raw(
                 """

@@ -591,11 +591,15 @@ struct ImageStorageDurabilityTests {
                 #expect(intent.objectKey == fetchA.storagePath)
                 #expect(intent.nextAttemptAt > Date())
 
-                // A publishes anyway; its fenced save matches nothing, so it
-                // removes what it wrote.
+                // A tries to publish anyway. Either the delete's cleanup already
+                // took its staging file (the publish fails and A aborts) or A
+                // publishes and its fenced save, matching nothing, removes
+                // what it wrote. Both leave nothing behind.
                 f.store.release(.finish)
                 try await f.waitUntil {
-                    f.store.finishedKeys.contains(fetchA.storagePath) && f.bytes(at: fetchA.storagePath) == nil
+                    (f.store.finishedKeys.contains(fetchA.storagePath)
+                        || f.store.abortedKeys.contains(fetchA.storagePath))
+                        && f.bytes(at: fetchA.storagePath) == nil
                 }
 
                 // And the held-open intent still finishes the job once due.
