@@ -1655,6 +1655,13 @@ extension Strato_Agent_V1_DesiredStateMessage {
             if let newValue { dnsZones = newValue } else { clearDnsZones() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalNetworkControllerEpoch: UInt64? {
+        get { hasNetworkControllerEpoch ? networkControllerEpoch : nil }
+        set {
+            if let newValue { networkControllerEpoch = newValue } else { clearNetworkControllerEpoch() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredVMState {

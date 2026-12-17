@@ -6446,6 +6446,30 @@ public nonisolated struct Strato_Agent_V1_DesiredStateMessage: @unchecked Sendab
   /// Clears the value of `dnsZones`. Subsequent reads from it will return its default value.
   public mutating func clearDnsZones() {_uniqueStorage()._dnsZones = nil}
 
+  /// The fencing token of the receiving agent's tenure as its site's network
+  /// controller (STR-378). Sent only with `networks_authoritative` true, and
+  /// read from the same site row as the designation, so it always names this
+  /// agent's own tenure. Every change of controller gives the site a larger
+  /// epoch.
+  ///
+  /// The agent claims it in the shared NB (`NB_Global.external_ids`) before
+  /// writing topology and attaches it to every topology write as an atomic
+  /// guard. A previous controller still running a pass therefore cannot
+  /// commit anything once its successor has claimed a larger epoch, and an
+  /// agent that finds a larger epoch already claimed writes no topology.
+  ///
+  /// Absence means the sender predates fencing: the agent writes unfenced, as
+  /// before.
+  /// Optional:
+  public var networkControllerEpoch: UInt64 {
+    get {_storage._networkControllerEpoch ?? 0}
+    set {_uniqueStorage()._networkControllerEpoch = newValue}
+  }
+  /// Returns true if `networkControllerEpoch` has been explicitly set.
+  public var hasNetworkControllerEpoch: Bool {_storage._networkControllerEpoch != nil}
+  /// Clears the value of `networkControllerEpoch`. Subsequent reads from it will return its default value.
+  public mutating func clearNetworkControllerEpoch() {_uniqueStorage()._networkControllerEpoch = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -19791,7 +19815,7 @@ nonisolated extension Strato_Agent_V1_DesiredSnapshotState: SwiftProtobuf.Messag
 
 nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DesiredStateMessage"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}timestamp\0\u{3}sync_id\0\u{1}vms\0\u{1}sandboxes\0\u{1}networks\0\u{3}networks_authoritative\0\u{3}desired_agent_update\0\u{3}security_groups\0\u{1}tombstones\0\u{1}volumes\0\u{1}snapshots\0\u{3}ceph_credential_revocations\0\u{3}dns_zones\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}timestamp\0\u{3}sync_id\0\u{1}vms\0\u{1}sandboxes\0\u{1}networks\0\u{3}networks_authoritative\0\u{3}desired_agent_update\0\u{3}security_groups\0\u{1}tombstones\0\u{1}volumes\0\u{1}snapshots\0\u{3}ceph_credential_revocations\0\u{3}dns_zones\0\u{3}network_controller_epoch\0")
 
   fileprivate class _StorageClass {
     var _requestID: String? = nil
@@ -19808,6 +19832,7 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
     var _snapshots: Strato_Agent_V1_DesiredStateMessageSnapshotsSection? = nil
     var _cephCredentialRevocations: Strato_Agent_V1_DesiredStateMessageCephCredentialRevocationsSection? = nil
     var _dnsZones: Strato_Agent_V1_DesiredStateMessageDnsZonesSection? = nil
+    var _networkControllerEpoch: UInt64? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -19832,6 +19857,7 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
       _snapshots = source._snapshots
       _cephCredentialRevocations = source._cephCredentialRevocations
       _dnsZones = source._dnsZones
+      _networkControllerEpoch = source._networkControllerEpoch
     }
   }
 
@@ -19864,6 +19890,7 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
         case 12: try { try decoder.decodeSingularMessageField(value: &_storage._snapshots) }()
         case 13: try { try decoder.decodeSingularMessageField(value: &_storage._cephCredentialRevocations) }()
         case 14: try { try decoder.decodeSingularMessageField(value: &_storage._dnsZones) }()
+        case 15: try { try decoder.decodeSingularUInt64Field(value: &_storage._networkControllerEpoch) }()
         default: break
         }
       }
@@ -19918,6 +19945,9 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
       try { if let v = _storage._dnsZones {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 14)
       } }()
+      try { if let v = _storage._networkControllerEpoch {
+        try visitor.visitSingularUInt64Field(value: v, fieldNumber: 15)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -19941,6 +19971,7 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
         if _storage._snapshots != rhs_storage._snapshots {return false}
         if _storage._cephCredentialRevocations != rhs_storage._cephCredentialRevocations {return false}
         if _storage._dnsZones != rhs_storage._dnsZones {return false}
+        if _storage._networkControllerEpoch != rhs_storage._networkControllerEpoch {return false}
         return true
       }
       if !storagesAreEqual {return false}

@@ -112,6 +112,15 @@ final class Site: Model, Content, @unchecked Sendable {
     @OptionalParent(key: "network_controller_agent_id")
     var networkControllerAgent: Agent?
 
+    /// The fencing token of the current controller's tenure (STR-378), sent
+    /// to the controller with its authoritative topology. Maintained by the
+    /// database: every change to `network_controller_agent_id` draws a larger
+    /// value in the same statement (see `AddSiteNetworkControllerEpoch`), so a
+    /// row read here carries the epoch of the designation read with it. Never
+    /// assign it from Swift. Nil only on a model that was not read back.
+    @OptionalField(key: "network_controller_epoch")
+    var networkControllerEpoch: Int64?
+
     /// Owning organization (exactly one of organization / organizational
     /// unit). All agents in a site must share the site's root organization —
     /// a site is one OVN deployment, and dedicated capacity must not mix

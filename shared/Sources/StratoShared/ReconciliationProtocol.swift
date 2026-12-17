@@ -798,6 +798,7 @@ extension Strato_Agent_V1_DesiredStateMessage: WebSocketMessage {
         sandboxes: [DesiredSandboxState] = [],
         networks: [DesiredNetworkState] = [],
         networksAuthoritative: Bool = true,
+        networkControllerEpoch: UInt64? = nil,
         desiredAgentUpdate: DesiredAgentUpdate? = nil,
         securityGroups: [DesiredSecurityGroup]? = nil,
         tombstones: [DesiredWorkloadTombstone] = [],
@@ -814,6 +815,7 @@ extension Strato_Agent_V1_DesiredStateMessage: WebSocketMessage {
         self._jsonSandboxes = sandboxes
         self._jsonNetworks = networks
         self._jsonNetworksAuthoritative = networksAuthoritative
+        self._jsonNetworkControllerEpoch = networkControllerEpoch
         self._jsonDesiredAgentUpdate = desiredAgentUpdate
         self._jsonSecurityGroups = securityGroups
         self._jsonTombstones = tombstones
@@ -826,7 +828,7 @@ extension Strato_Agent_V1_DesiredStateMessage: WebSocketMessage {
     private enum CodingKeys: String, CodingKey {
         case requestId; case timestamp; case syncId; case vms; case sandboxes; case networks;
         case networksAuthoritative; case desiredAgentUpdate; case securityGroups; case tombstones; case volumes;
-        case snapshots; case cephCredentialRevocations; case dnsZones
+        case snapshots; case cephCredentialRevocations; case dnsZones; case networkControllerEpoch
     }
 
     public init(from decoder: any Swift.Decoder) throws {
@@ -848,6 +850,8 @@ extension Strato_Agent_V1_DesiredStateMessage: WebSocketMessage {
         self._jsonCephCredentialRevocations = try container.decode(
             [DesiredCephCredentialRevocation].self, forKey: .cephCredentialRevocations)
         self._jsonDnsZones = try container.decodeIfPresent([DesiredDNSZone].self, forKey: .dnsZones)
+        self._jsonNetworkControllerEpoch = try container.decodeIfPresent(
+            UInt64.self, forKey: .networkControllerEpoch)
     }
 
     public func encode(to encoder: any Swift.Encoder) throws {
@@ -867,6 +871,7 @@ extension Strato_Agent_V1_DesiredStateMessage: WebSocketMessage {
         try container.encode(_jsonSnapshots, forKey: .snapshots)
         try container.encode(_jsonCephCredentialRevocations, forKey: .cephCredentialRevocations)
         try container.encodeIfPresent(_jsonDnsZones, forKey: .dnsZones)
+        try container.encodeIfPresent(_jsonNetworkControllerEpoch, forKey: .networkControllerEpoch)
     }
 
 }

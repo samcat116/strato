@@ -57,6 +57,12 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     /// agents only bind their own VMs' ports. Defaults true: an agent that has
     /// never received a sync owns its local NB (the legacy model).
     var topologyAuthority = true
+    /// The fencing token of this agent's current tenure as its site's network
+    /// controller (STR-378), from the control plane's last authoritative sync.
+    /// Nil when the control plane sends none (it predates fencing) or this
+    /// agent is not the controller. While set, every topology write runs inside
+    /// a write fence for it: see `NetworkServiceLinux+TopologyFence.swift`.
+    var topologyEpoch: UInt64?
 
     /// Replay protection advances as soon as a desired generation is accepted;
     /// observed convergence advances only after every attributed write succeeds.

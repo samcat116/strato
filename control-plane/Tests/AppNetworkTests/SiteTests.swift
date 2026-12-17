@@ -1,4 +1,5 @@
 import Fluent
+import SQLKit
 import StratoShared
 import Testing
 import Vapor
@@ -769,6 +770,111 @@ final class SiteTests {
             #expect(!peerSync.networksAuthoritative)
             #expect(peerSync.networks.values.isEmpty)
             #expect(peerSync.vms.values.count == 1)
+        }
+    }
+
+    // MARK: - Network controller epoch (STR-378)
+
+    private func controllerEpoch(of site: Site, on db: any Database) async throws -> Int64 {
+        try #require(try await Site.find(site.requireID(), on: db)?.networkControllerEpoch)
+    }
+
+    private func designate(
+        _ agentId: String?, on site: Site, app: Application, token: String, description: String? = nil
+    ) async throws {
+        try await app.test(.PUT, "/api/sites/\(try site.requireID().uuidString)") { req in
+            req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            try req.content.encode(
+                UpdateSiteRequest(
+                    description: description, networkControllerAgentId: agentId.flatMap(UUID.init(uuidString:))))
+        } afterResponse: { res in
+            #expect(res.status == .ok)
+        }
+    }
+
+    @Test("Every change of network controller advances the site's epoch, and nothing else does")
+    func controllerChangesAdvanceEpoch() async throws {
+        try await withSiteTestApp { app, _, _, token in
+            let site = try await self.makeSite(app: app, name: "dc-epoch")
+            let created = try await self.controllerEpoch(of: site, on: app.db)
+            #expect(created > 0)
+
+            // Auto-designation at registration is a change of controller too.
+            let a = try await self.registerAgent(app: app, named: "epoch-a", siteID: site.id)
+            let b = try await self.registerAgent(app: app, named: "epoch-b", siteID: site.id)
+            let underA = try await self.controllerEpoch(of: site, on: app.db)
+            #expect(underA > created)
+
+            // Re-saving the same controller is not a new tenure.
+            try await self.designate(a, on: site, app: app, token: token, description: "renamed")
+            #expect(try await self.controllerEpoch(of: site, on: app.db) == underA)
+
+            try await self.designate(b, on: site, app: app, token: token)
+            let underB = try await self.controllerEpoch(of: site, on: app.db)
+            #expect(underB > underA)
+
+            try await self.designate(nil, on: site, app: app, token: token)
+            let unassigned = try await self.controllerEpoch(of: site, on: app.db)
+            #expect(unassigned > underB)
+
+            // Handing it back to A is a new tenure with a larger epoch, so
+            // A's old epoch cannot be mistaken for the current one.
+            try await self.designate(a, on: site, app: app, token: token)
+            #expect(try await self.controllerEpoch(of: site, on: app.db) > unassigned)
+        }
+    }
+
+    @Test("The site's epoch cannot be lowered")
+    func epochIsMonotonic() async throws {
+        try await withSiteTestApp { app, _, _, _ in
+            let site = try await self.makeSite(app: app, name: "dc-epoch-floor")
+            let epoch = try await self.controllerEpoch(of: site, on: app.db)
+            let sql = try #require(app.db as? any SQLDatabase)
+            try await sql.raw(
+                "UPDATE sites SET network_controller_epoch = 1, description = 'x' WHERE id = \(bind: try site.requireID())"
+            ).run()
+            #expect(try await self.controllerEpoch(of: site, on: app.db) == epoch)
+        }
+    }
+
+    /// Epochs come from one sequence, not a per-site counter: a site deleted
+    /// and recreated against the same northbound database must still outrank
+    /// the last epoch its predecessor left there.
+    @Test("A new site starts above every epoch an earlier site reached")
+    func newSiteOutranksEarlierSites() async throws {
+        try await withSiteTestApp { app, _, _, _ in
+            let earlier = try await self.makeSite(app: app, name: "dc-earlier")
+            _ = try await self.registerAgent(app: app, named: "earlier-a", siteID: earlier.id)
+            let earlierEpoch = try await self.controllerEpoch(of: earlier, on: app.db)
+
+            let later = try await self.makeSite(app: app, name: "dc-later")
+            #expect(try await self.controllerEpoch(of: later, on: app.db) > earlierEpoch)
+        }
+    }
+
+    @Test("Only the controller's sync carries the epoch, and it is its own tenure's")
+    func syncCarriesControllerEpoch() async throws {
+        try await withSiteTestApp { app, _, _, token in
+            let site = try await self.makeSite(app: app, name: "dc-epoch-sync")
+            let a = try await self.registerAgent(app: app, named: "sync-a", siteID: site.id)
+            let b = try await self.registerAgent(app: app, named: "sync-b", siteID: site.id)
+
+            let underA = try await self.controllerEpoch(of: site, on: app.db)
+            let aSync = try await app.desiredStateAssembler.assemble(agentId: a)
+            #expect(aSync.networksAuthoritative)
+            #expect(aSync.optionalNetworkControllerEpoch == UInt64(underA))
+            #expect(try await app.desiredStateAssembler.assemble(agentId: b).optionalNetworkControllerEpoch == nil)
+
+            try await self.designate(b, on: site, app: app, token: token)
+            let underB = try await self.controllerEpoch(of: site, on: app.db)
+            let bSync = try await app.desiredStateAssembler.assemble(agentId: b)
+            #expect(bSync.networksAuthoritative)
+            #expect(bSync.optionalNetworkControllerEpoch == UInt64(underB))
+            #expect(try #require(bSync.optionalNetworkControllerEpoch) > UInt64(underA))
+
+            let aAfter = try await app.desiredStateAssembler.assemble(agentId: a)
+            #expect(!aAfter.networksAuthoritative)
+            #expect(aAfter.optionalNetworkControllerEpoch == nil)
         }
     }
 

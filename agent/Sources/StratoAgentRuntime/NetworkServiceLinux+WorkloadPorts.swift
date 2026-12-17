@@ -44,8 +44,12 @@ extension NetworkServiceLinux {
         // network controller, and creating a second same-named switch here
         // would split the network. Failing is safe: the VM's reconcile lane
         // retries after the controller's level-triggered sync realizes it.
+        // Creating the switch is a topology write, so the controller makes it
+        // inside its tenure's fence (STR-378), like the network pass does.
         if topologyAuthority {
-            _ = try await findOrCreateLogicalSwitch(name: switchName, subnet: config.subnet ?? "10.0.0.0/24")
+            _ = try await withTopologyFence(topologyEpoch) {
+                try await findOrCreateLogicalSwitch(name: switchName, subnet: config.subnet ?? "10.0.0.0/24")
+            }
         } else if try await ovnManager?.getLogicalSwitch(named: switchName) == nil {
             // Waiting, not failing: the reconciler must not report this as an
             // error (that would fail the pending create operation before the
@@ -61,7 +65,14 @@ extension NetworkServiceLinux {
         // DHCP instead of via cloud-init static config. Nil when DHCP is off or
         // that family's subnet/gateway aren't known — the static path is used
         // then. Dual-stack networks get both a DHCPv4 and a DHCPv6 row.
-        let (dhcpOptionsUUID, dhcpV6OptionsUUID) = try await resolveDHCPOptions(for: config)
+        // The rows are network-wide (deleting one unbinds every port of the
+        // network), so the controller writes them inside its tenure's fence
+        // too (STR-378): a call that was in flight across a handover must not
+        // undo the successor's DHCP from an older config.
+        let (dhcpOptionsUUID, dhcpV6OptionsUUID) =
+            topologyAuthority
+            ? try await withTopologyFence(topologyEpoch) { try await resolveDHCPOptions(for: config) }
+            : try await resolveDHCPOptions(for: config)
 
         // Create the logical switch port (idempotent: reuse on re-attach). A
         // port only exists to OVN when its UUID is referenced by its switch's

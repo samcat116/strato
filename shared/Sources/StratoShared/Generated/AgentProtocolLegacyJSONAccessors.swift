@@ -1756,6 +1756,16 @@ extension Strato_Agent_V1_DesiredStateMessage {
             }
         }
     }
+    var _jsonNetworkControllerEpoch: UInt64? {
+        get { hasNetworkControllerEpoch ? (networkControllerEpoch) : nil }
+        set {
+            if let value = newValue {
+                self.networkControllerEpoch = value
+            } else {
+                clearNetworkControllerEpoch()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredVMState {

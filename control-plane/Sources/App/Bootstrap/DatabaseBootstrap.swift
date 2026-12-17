@@ -261,5 +261,9 @@ extension Application {
         // work is reclaimed, and object-store cleanup outlives the rows it
         // follows.
         migrations.add(AddImageImportLeasesAndObjectDeletions())
+
+        // STR-378: a fencing token per network-controller tenure, advanced by
+        // the database whenever the designation changes.
+        migrations.add(AddSiteNetworkControllerEpoch())
     }
 }

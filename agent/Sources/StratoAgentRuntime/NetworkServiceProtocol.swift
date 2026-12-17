@@ -44,6 +44,8 @@ protocol NetworkServiceProtocol: Sendable {
     /// a network omitted from `networks` has its owned L3 objects torn down.
     /// `authoritative: false` (issue #343) means another agent authors the
     /// shared site NB — topology must be left entirely alone, teardown included.
+    /// `networkControllerEpoch` fences an authoritative agent's topology
+    /// writes to its controller tenure (STR-378); nil writes unfenced.
     ///
     /// `securityGroups` is the authority's port-group + ACL desired state (nil
     /// from control planes without an opinion — never "tear down all port
@@ -80,7 +82,7 @@ protocol NetworkServiceProtocol: Sendable {
     /// adapter has no opinion; callers retain the latest result for the next
     /// `ObservedStateReport`.
     func reconcileNetworks(
-        _ networks: [DesiredNetworkState], authoritative: Bool,
+        _ networks: [DesiredNetworkState], authoritative: Bool, networkControllerEpoch: UInt64?,
         securityGroups: [DesiredSecurityGroup]?, portMemberships: [DesiredPortMembership],
         metadataNetworks: [UUID]?, resolverNetworks: [ResolverNetworkConfig]?,
         dnsZones: [DesiredDNSZone]?

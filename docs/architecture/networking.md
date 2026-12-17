@@ -1275,10 +1275,46 @@ The per-agent-local-NB (Unix socket) model cannot express this.
   peer can claim it on its next registration) only when the site has another
   eligible member.
 
-Remaining in this phase: automatic controller failover — re-designation away
-from a *live* controller needs a fencing story (two agents authoring one shared
-NB is worse than the stall), so today a replacement is a manual
-`PUT /api/sites/:id`; syncs handle the handover level-triggered. Also geneve
+- **Handover fencing (STR-378):** a change of controller must not leave two
+  effective topology writers, including a previous controller with a pass
+  already in flight (paused, partitioned from the control plane, or just
+  slow) that would otherwise tear down the successor's new objects from its
+  older desired list. Each controller tenure has an **epoch**:
+  `sites.network_controller_epoch`, advanced by a database trigger from one
+  cluster-wide sequence whenever `network_controller_agent_id` changes, by
+  whatever code path changes it, and never lowered. The controller's sync
+  carries it (`DesiredStateMessage.network_controller_epoch`), read from the
+  same row as the designation. The agent then:
+  1. **claims** the epoch in the shared NB, in
+     `NB_Global.external_ids["strato:network-controller-epoch"]`, with a
+     compare-and-swap that never lowers a stored value. Finding a larger one
+     means a successor has taken over: the pass writes no topology and reports
+     its networks `blocked`. Failing to claim (NB unreachable) writes nothing
+     and reports them failed, so a stuck handover is visible rather than an
+     overlap.
+  2. **fences** every topology write in the pass: each OVSDB transaction gets
+     a `wait` asserting the NB still holds exactly this epoch, evaluated
+     atomically with the writes (SwiftOVN's `OVSDBWriteFence`). Once the
+     successor claims, everything the old controller still sends is rejected
+     by ovsdb-server, deletions included, whatever it computed them from.
+     Restart and reconnect need no special handling: the check is the
+     server's, at commit time.
+
+  Per-host work keeps its own ownership and is not fenced: this host's VM
+  ports and their port-group membership, chassis service ports and
+  resolvers. The network-wide rows a controller writes while attaching a
+  VM (creating the logical switch, and its `DHCP_Options`) are fenced like
+  the pass. A control plane that sends no epoch gets the old unfenced
+  behavior. Epochs come from a sequence rather than a per-site counter so a
+  site recreated against the same NB still outranks its predecessor; the
+  flip side is that restoring the control-plane database from a backup can
+  leave the NB holding a larger epoch than any site row, which shows up as
+  every network `blocked` on the controller until the sequence is advanced
+  past it and the controller re-designated.
+
+Remaining in this phase: automatic controller failover. Fencing makes a
+re-designation away from a *live* controller safe, but deciding *when* to
+re-designate is still manual (`PUT /api/sites/:id`). Also geneve
 verification on real multi-node hardware (recipe in
 `deploy/ovn-central/README.md`).
 

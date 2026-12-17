@@ -367,8 +367,9 @@ ETag anywhere can then cost only latency, never convergence.
 ### Level-triggered, full-list sync
 
 `DesiredStateMessage` carries the **complete** desired lists (`vms`,
-`sandboxes`, `networks`) for the agent, plus `networksAuthoritative` and
-`syncId` for tracing. Semantics:
+`sandboxes`, `networks`) for the agent, plus `networksAuthoritative`, the
+site controller's `networkControllerEpoch` fencing token (STR-378, see
+[networking](networking.md)), and `syncId` for tracing. Semantics:
 
 - Anything omitted from the list should not exist on the agent — but omission
   is not the *instruction* to remove it. See "Omission is not teardown" below.

@@ -1351,6 +1351,22 @@ message DesiredStateMessage {
   // is what makes detaching the last zone from a network take effect.
   // Optional:
   DesiredStateMessageDnsZonesSection dns_zones = 14;
+  // The fencing token of the receiving agent's tenure as its site's network
+  // controller (STR-378). Sent only with `networks_authoritative` true, and
+  // read from the same site row as the designation, so it always names this
+  // agent's own tenure. Every change of controller gives the site a larger
+  // epoch.
+  //
+  // The agent claims it in the shared NB (`NB_Global.external_ids`) before
+  // writing topology and attaches it to every topology write as an atomic
+  // guard. A previous controller still running a pass therefore cannot
+  // commit anything once its successor has claimed a larger epoch, and an
+  // agent that finds a larger epoch already claimed writes no topology.
+  //
+  // Absence means the sender predates fencing: the agent writes unfenced, as
+  // before.
+  // Optional:
+  optional uint64 network_controller_epoch = 15;
 }
 
 // One VM's authoritative desired state, as assembled by the control plane.
