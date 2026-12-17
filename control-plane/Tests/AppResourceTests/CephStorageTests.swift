@@ -1287,4 +1287,53 @@ final class CephStorageTests {
             #expect(stillAbsent.reconcilerAgentId == nil)
         }
     }
+
+    /// Ceph volumes are raw RBD images with no qcow2 layer, so a checkpoint's
+    /// machine state has nowhere to live on them (STR-161). The refusal is at
+    /// admission, says so plainly, and lifts when the volume is read-only —
+    /// libvirt leaves read-only disks out of a snapshot.
+    @Test("Checkpointing a QEMU VM with a writable Ceph RBD volume is refused with a clear reason")
+    func checkpointRefusedWithCephVolume() async throws {
+        try await withFixture { fixture in
+            _ = try await registerCluster(fixture)
+            let access = try await configureAccess(fixture)
+            let poolID = try #require(access.storagePool.id)
+            let agentID = try await registerCephAgent(fixture, name: "ceph-ckpt-agent")
+
+            let vm = try await fixture.builder.createVM(name: "ckpt-ceph", project: fixture.project)
+            vm.hypervisorId = agentID
+            vm.setStatus(.running)
+            vm.desiredStatus = .running
+            try await vm.save(on: fixture.app.db)
+            _ = try await attachBootVolume(to: vm, on: agentID, using: fixture.app.db)
+
+            let volume = Volume(
+                name: "ceph-data", description: "", projectID: try fixture.project.requireID(),
+                environment: vm.environment, size: 1 << 30, format: .raw, volumeType: .data,
+                status: .attached, createdByID: try fixture.user.requireID(), poolID: poolID,
+                reconcilerAgentId: agentID)
+            volume.$vm.id = try vm.requireID()
+            volume.attachedAgentId = agentID
+            volume.deviceName = VolumeDeviceName.disk(1).rawValue
+            try await volume.save(on: fixture.app.db)
+
+            let path = "/api/vms/\(try vm.requireID().uuidString)/snapshots"
+            try await fixture.app.test(.POST, path) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+            } afterResponse: { response in
+                #expect(response.status == .conflict)
+                #expect(response.body.string.contains("'ceph-data' (Ceph RBD) cannot hold one"))
+                #expect(response.body.string.contains("not supported yet for VMs with Ceph RBD volumes"))
+            }
+            #expect(try await VMSnapshot.query(on: fixture.app.db).count() == 0)
+
+            volume.readonly = true
+            try await volume.save(on: fixture.app.db)
+            try await fixture.app.test(.POST, path) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+            } afterResponse: { response in
+                #expect(response.status == .accepted)
+            }
+        }
+    }
 }

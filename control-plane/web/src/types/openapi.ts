@@ -628,7 +628,7 @@ export interface paths {
         put?: never;
         /**
          * Checkpoint a virtual machine
-         * @description Captures guest memory, device state, and disks at one instant. The VM must be running or paused, and keeps running. The request body is optional. Asynchronous — refetch the checkpoint until its `conditions` converge.
+         * @description Captures guest memory, device state, and disks at one instant. The VM must be running or paused, and keeps running. The request body is optional. Asynchronous — refetch the checkpoint until its `conditions` converge. The checkpoint is stored inside the VM's qcow2 disks, so a VM with a writable volume in any other format — every Ceph RBD volume is raw — is refused with `409`, naming the volume. Read-only volumes do not block a checkpoint.
          */
         post: operations["createVMSnapshot"];
         delete?: never;
