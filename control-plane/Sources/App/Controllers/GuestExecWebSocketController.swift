@@ -203,6 +203,14 @@ struct GuestExecWebSocketController: RouteCollection {
                     force: true,
                     failOpen: true,
                     redactErrorDetails: true)
+                if case GuestExecSessionError.capacityExceeded = error {
+                    let frame = TerminationControlFrame(type: "error", message: error.localizedDescription)
+                    if let data = try? JSONEncoder().encode(frame), let text = String(data: data, encoding: .utf8) {
+                        try? await ws.send(text)
+                    }
+                    try? await ws.close(code: .unknown(1013))
+                    return
+                }
                 try? await ws.send(#"{"type":"error","message":"Invalid, expired, or already attached exec session"}"#)
                 try? await ws.close(code: .policyViolation)
                 return
@@ -433,6 +441,8 @@ struct GuestExecWebSocketController: RouteCollection {
             return .conflict
         case .agentNotConnected:
             return .internalServerError
+        case .capacityExceeded:
+            return .serviceUnavailable
         case nil:
             return (error as? any AbortError)?.status ?? .internalServerError
         }

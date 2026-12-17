@@ -16,7 +16,7 @@ final class ConsoleSessionManagerTests: BaseTestCase {
             let sessionId = UUID().uuidString
             let vmId = UUID().uuidString
 
-            manager.createSession(
+            try manager.createSession(
                 sessionId: sessionId,
                 vmId: vmId,
                 agentKey: agentKey("console-agent"),
@@ -49,14 +49,14 @@ final class ConsoleSessionManagerTests: BaseTestCase {
             let vmId = UUID().uuidString
             let firstSession = UUID().uuidString
             let secondSession = UUID().uuidString
-            manager.createSession(
+            try manager.createSession(
                 sessionId: firstSession,
                 vmId: vmId,
                 agentKey: agentKey("console-agent"),
                 userId: nil,
                 websocket: nil
             )
-            manager.createSession(
+            try manager.createSession(
                 sessionId: secondSession,
                 vmId: vmId,
                 agentKey: agentKey("console-agent"),
@@ -68,7 +68,7 @@ final class ConsoleSessionManagerTests: BaseTestCase {
             // teardown.
             let otherVmId = UUID().uuidString
             let otherSession = UUID().uuidString
-            manager.createSession(
+            try manager.createSession(
                 sessionId: otherSession,
                 vmId: otherVmId,
                 agentKey: agentKey("other-agent"),

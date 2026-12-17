@@ -223,12 +223,21 @@ actor ConsoleSocketManager {
     /// graphics consoles are independent surfaces, and a user opening the
     /// Display tab must not knock out the serial console they already have open
     /// on the same VM (issue #566).
-    func disconnectAllForVM(vmId: String, stream: ConsoleStream) async {
-        guard let sessionIds = vmSessions[vmId] else { return }
+    ///
+    /// Returns the sessions it disconnected, so a caller superseding them can
+    /// tell each one's browser why (STR-330). `disconnect` removes the entry
+    /// before closing the channel, so `onConsoleClosed` does not fire for these
+    /// and the caller's notice is the only one.
+    @discardableResult
+    func disconnectAllForVM(vmId: String, stream: ConsoleStream) async -> [String] {
+        guard let sessionIds = vmSessions[vmId] else { return [] }
 
-        for sessionId in sessionIds where connections[sessionId]?.stream == stream {
+        var disconnected: [String] = []
+        for sessionId in sessionIds.sorted() where connections[sessionId]?.stream == stream {
             await disconnect(sessionId: sessionId)
+            disconnected.append(sessionId)
         }
+        return disconnected
     }
 
     /// The active sessions for a VM on one of its consoles.

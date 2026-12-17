@@ -40,6 +40,10 @@ final class GuestExecSessionManager: @unchecked Sendable {
 
     /// Maps sessionId -> browser WebSocket.
     private var frontendConnections: [String: WebSocket] = [:]
+    /// Maps sessionId -> bounded, ordered output toward the browser (STR-330).
+    private var outputs: [String: BoundedBrowserOutput] = [:]
+    /// Maps sessionId -> this session's slot under the replica-wide ceiling.
+    private var leases: [String: InteractiveSessionLease] = [:]
     private var terminationHandlers: [String: @Sendable (String) -> Void] = [:]
     private var terminationReasons: [String: String] = [:]
 
@@ -176,9 +180,54 @@ final class GuestExecSessionManager: @unchecked Sendable {
         resourceId: String,
         userId: String,
         websocket: WebSocket?,
+        outputSink: (any BrowserFrameSink)? = nil,
         now: Date = Date()
     ) throws -> PendingExecSession {
-        let session = try lock.withLock { () -> PendingExecSession in
+        // Checked before consuming the pending session, so a refused attach
+        // can be retried within the pending TTL.
+        guard let lease = app.interactiveSessionAdmission.admit(.exec) else {
+            throw GuestExecSessionError.capacityExceeded
+        }
+        let output = (outputSink ?? websocket.map { WebSocketFrameSink(websocket: $0) }).map { sink in
+            BoundedBrowserOutput(sink: sink, admission: app.interactiveSessionAdmission) {
+                [weak self] failure in
+                self?.abortOutput(sessionId: sessionId, failure: failure)
+            }
+        }
+        let session: PendingExecSession
+        do {
+            session = try attachSessionLocked(
+                sessionId: sessionId, resourceKind: resourceKind, resourceId: resourceId, userId: userId,
+                websocket: websocket, output: output, lease: lease, now: now)
+        } catch {
+            lease.release()
+            throw error
+        }
+
+        app.logger.info(
+            "Guest exec session attached",
+            metadata: [
+                "strato.session.kind": .string("guest_exec"), "strato.session.id": .string(sessionId),
+                "resourceKind": .string(session.resourceKind.protocolValue),
+                LogMetadata.guestResourceIDKey(for: session.resourceKind): .string(
+                    session.resourceId),
+                "strato.agent.identity": .string(session.agentKey),
+            ])
+
+        return session
+    }
+
+    private func attachSessionLocked(
+        sessionId: String,
+        resourceKind: GuestResourceKind,
+        resourceId: String,
+        userId: String,
+        websocket: WebSocket?,
+        output: BoundedBrowserOutput?,
+        lease: InteractiveSessionLease,
+        now: Date
+    ) throws -> PendingExecSession {
+        try lock.withLock { () -> PendingExecSession in
             if sessions[sessionId] != nil {
                 throw GuestExecSessionError.alreadyAttached(sessionId)
             }
@@ -217,20 +266,31 @@ final class GuestExecSessionManager: @unchecked Sendable {
             if let websocket {
                 frontendConnections[sessionId] = websocket
             }
+            if let output {
+                outputs[sessionId] = output
+            }
+            leases[sessionId] = lease
             return pending
         }
+    }
 
-        app.logger.info(
-            "Guest exec session attached",
+    /// A session's browser output overflowed or a write failed (STR-330).
+    ///
+    /// Termination rides the controller's serial pump, like every other
+    /// control-plane-owned end: it tells the agent to close the exec, records
+    /// the end, and closes the socket. The socket is also armed to drop a peer
+    /// that never answers the close, because the pump's own final frame would
+    /// otherwise wait forever behind the stalled output.
+    func abortOutput(sessionId: String, failure: BoundedBrowserOutput.Failure) {
+        let websocket = lock.withLock { frontendConnections[sessionId] }
+        Telemetry.interactiveOutputAborted(kind: InteractiveSessionKind.exec.rawValue, reason: failure.telemetryReason)
+        app.logger.warning(
+            "Closing guest exec session: browser output \(failure.telemetryReason)",
             metadata: [
                 "strato.session.kind": .string("guest_exec"), "strato.session.id": .string(sessionId),
-                "resourceKind": .string(session.resourceKind.protocolValue),
-                LogMetadata.guestResourceIDKey(for: session.resourceKind): .string(
-                    session.resourceId),
-                "strato.agent.identity": .string(session.agentKey),
             ])
-
-        return session
+        requestTermination(sessionId: sessionId, reason: failure.userMessage)
+        websocket?.pingInterval = WebSocket.stalledCloseGrace
     }
 
     // MARK: - Session lifecycle
@@ -518,7 +578,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
         }
         switch connection.outputMode {
         case .raw:
-            connection.websocket.send([UInt8](data))
+            connection.output.send(.binary([UInt8](data)))
         case .multiplexed:
             let tag: UInt8
             switch stream {
@@ -537,7 +597,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
             frame.reserveCapacity(data.count + 1)
             frame.append(tag)
             frame.append(contentsOf: data)
-            connection.websocket.send(frame)
+            connection.output.send(.binary(frame))
         }
     }
 
@@ -621,7 +681,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
     /// otherwise a compromised agent could inject frames into another
     /// tenant's exec session by guessing session ids.
     private struct FrontendConnection {
-        let websocket: WebSocket
+        let output: BoundedBrowserOutput
         let outputMode: GuestExecOutputMode
     }
 
@@ -705,6 +765,8 @@ final class GuestExecSessionManager: @unchecked Sendable {
             endedAt = observedAt
         }
         let websocket = frontendConnections.removeValue(forKey: sessionId)
+        outputs.removeValue(forKey: sessionId)?.close()
+        leases.removeValue(forKey: sessionId)?.release()
         app.logger.info(
             "Guest exec session removed",
             metadata: [
@@ -771,8 +833,8 @@ final class GuestExecSessionManager: @unchecked Sendable {
     private func frontendConnection(
         sessionId: String, fromAgentKey agentKey: String, event: String
     ) -> FrontendConnection? {
-        let (session, websocket) = lock.withLock {
-            (sessions[sessionId], frontendConnections[sessionId])
+        let (session, output) = lock.withLock {
+            (sessions[sessionId], outputs[sessionId])
         }
         guard let session else {
             app.logger.debug(
@@ -793,8 +855,8 @@ final class GuestExecSessionManager: @unchecked Sendable {
                 ])
             return nil
         }
-        guard let websocket else { return nil }
-        return FrontendConnection(websocket: websocket, outputMode: session.outputMode)
+        guard let output else { return nil }
+        return FrontendConnection(output: output, outputMode: session.outputMode)
     }
 
     /// Best-effort `GuestExecCloseMessage` to an agent that reported output
@@ -886,9 +948,12 @@ enum GuestExecSessionError: Error, LocalizedError, Equatable {
     case sessionMismatch(String)
     case alreadyAttached(String)
     case agentNotConnected(String)
+    case capacityExceeded
 
     var errorDescription: String? {
         switch self {
+        case .capacityExceeded:
+            return "This control-plane replica has reached its interactive session limit; try again shortly"
         case .sessionNotFound(let sessionId):
             return "Exec session not found: \(sessionId)"
         case .sessionExpired(let sessionId):

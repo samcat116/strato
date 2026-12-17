@@ -158,7 +158,16 @@ The important ones to know when navigating `Services/`:
   (503), and each deserves a status code rather than an unexplained disconnect
   after the upgrade. Both directions of both consoles run through a serial
   pump, since a task-per-frame relay can transpose frames — merely ugly on a
-  terminal, unrecoverable for RFB.
+  terminal, unrecoverable for RFB. Output toward the browser is bounded
+  (STR-330): each session may have 4 MiB or 1,024 frames handed to its
+  WebSocket and not yet written, and all interactive sessions on a replica
+  share 256 MiB and a ceiling of 1,024 sessions. A browser that stops reading
+  or whose socket fails ends its session — the agent stream is closed and the
+  session unregistered — rather than moving the agent's backlog into the
+  replica; bytes are never dropped from a live stream. The serial console has
+  one owner per VM: a new serial session supersedes the previous one, whose
+  browser gets a final `error:` line saying the console moved. Graphics
+  viewers are not superseded, because QEMU multiplexes RFB clients.
 - Identity/compliance: `WebAuthnService`, `OIDCIdentityService`,
   `AuditService`, `SSFService`, the `SCIM/` handlers, and the `SPIFFE/`
   services (SPIRE identity validation and registration).

@@ -190,6 +190,11 @@ struct VNCWebSocketController: RouteCollection {
                         "strato.vm.id": .string(vmId.uuidString),
                         "strato.session.kind": .string("console"), "strato.session.id": .string(sessionId),
                     ])
+                if case ConsoleSessionError.capacityExceeded = error {
+                    try? await ws.send(ConsoleSessionManager.errorControlFrame(error.localizedDescription))
+                    try? await ws.close(code: .unknown(1013))
+                    return
+                }
                 try? await ws.send(
                     ConsoleSessionManager.errorControlFrame(
                         "Invalid, expired, or already attached console session"))
