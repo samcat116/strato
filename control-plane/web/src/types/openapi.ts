@@ -9424,7 +9424,7 @@ export interface components {
             /** @description RBD namespace dedicated to this project. It is fixed after the first volume exists. */
             namespace: string;
         };
-        /** @description Public external-cluster metadata. Secret material and internal secret references are deliberately absent. This phase stores observer credentials but does not yet run health/capacity probes, so observation fields remain unknown/absent. */
+        /** @description Public external-cluster metadata. Secret material and internal secret references are deliberately absent. This phase stores observer credentials but does not yet run health/capacity probes, so observation fields remain unknown/absent until an observer records them. */
         CephClusterResponse: {
             /** Format: uuid */
             id?: string;
@@ -9446,10 +9446,42 @@ export interface components {
             usedBytes?: number;
             /** Format: date-time */
             observedAt?: string;
+            capacity: components["schemas"]["CephCapacityAssessment"];
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
             updatedAt?: string;
+        };
+        /**
+         * @description Whether the cluster's last observed usage leaves room for new storage. `unobserved` and `stale` (older than 15 minutes) admit new storage without a capacity check; `near_full` refuses it.
+         * @enum {string}
+         */
+        CephCapacityState: "unobserved" | "stale" | "available" | "near_full";
+        /** @description Observed raw usage of the Ceph cluster, judged against the admission ceiling. This is actual cluster consumption and is separate from every quota, which charges provisioned bytes. Once usage reaches the ceiling, new volumes, boot volumes, clones, resizes and snapshots in the cluster's pools are refused with 409 whatever the project's quota says. */
+        CephCapacityAssessment: {
+            state: components["schemas"]["CephCapacityState"];
+            /** Format: int64 */
+            capacityBytes?: number;
+            /** Format: int64 */
+            usedBytes?: number;
+            /**
+             * Format: double
+             * @description usedBytes / capacityBytes from the last observation.
+             */
+            usedRatio?: number;
+            /** Format: date-time */
+            observedAt?: string;
+            /**
+             * Format: double
+             * @description Used ratio at which new storage is refused. Ceph's default nearfull ratio (0.85), below its default full ratio (0.95).
+             */
+            admissionCeilingRatio: number;
+            acceptsNewStorage: boolean;
+        };
+        /** @description Whether a Ceph pool's shared cluster is admitting new storage. Byte counts are omitted because the cluster is shared with other projects. */
+        StoragePoolCapacityStatus: {
+            state: components["schemas"]["CephCapacityState"];
+            acceptsNewStorage: boolean;
         };
         /**
          * @description Last observed health of the external Ceph cluster. Always `unknown` in STR-155 because observer probing is intentionally deferred.
@@ -9489,6 +9521,8 @@ export interface components {
             cephProjectAccessId?: string;
             cephPoolName?: string;
             cephNamespace?: string;
+            /** @description Present for Ceph pools in the project storage-pool list. Absent for local pools. */
+            clusterCapacity?: components["schemas"]["StoragePoolCapacityStatus"];
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */

@@ -187,7 +187,8 @@ Specifically:
   project can be at quota while using almost nothing; conversely Ceph's
   near-full is a cluster-wide property cutting across every project in the
   site, so a site can be unable to accept writes while every project is
-  under quota.
+  under quota. (STR-163 keeps provisioned bytes as the quota basis and adds
+  observed cluster usage as a separate admission check; see `storage.md`.)
 
 ### What we give up from the DRBD design
 

@@ -280,7 +280,8 @@ struct CephStorageController: RouteCollection {
 
     func getCluster(req: Request) async throws -> CephClusterResponse {
         let site = try await req.authorizedSite(action: "site:read")
-        return CephClusterResponse(from: try await requireCluster(in: site, on: req.db))
+        let cluster = try await requireCluster(in: site, on: req.db)
+        return CephClusterResponse(from: cluster, at: try await ClusterClock.read(on: req.db).date)
     }
 
     func createCluster(req: Request) async throws -> Response {
@@ -318,7 +319,8 @@ struct CephStorageController: RouteCollection {
         }
 
         let response = Response(status: .created)
-        try response.content.encode(CephClusterResponse(from: created))
+        try response.content.encode(
+            CephClusterResponse(from: created, at: try await ClusterClock.read(on: req.db).date))
         return response
     }
 
@@ -369,7 +371,7 @@ struct CephStorageController: RouteCollection {
             cluster.monEndpoints = input.monEndpoints
             cluster.clientName = input.clientName
             try await cluster.save(on: db)
-            return CephClusterResponse(from: cluster)
+            return CephClusterResponse(from: cluster, at: try await ClusterClock.read(on: db).date)
         }
     }
 
@@ -606,8 +608,17 @@ struct CephStorageController: RouteCollection {
             ? []
             : try await StoragePool.query(on: req.db)
                 .filter(\.$cephProjectAccess.$id ~~ accessIDs).sort(\.$name).all()
-        return [StoragePoolResponse(from: try await StoragePool.defaultPool(on: req.db))]
-            + cephPools.map(StoragePoolResponse.init(from:))
+        // A member sees whether each Ceph pool's cluster is admitting new
+        // storage, so the UI can explain a refusal before the create. Byte
+        // counts stay on the site-scoped cluster read: the cluster is shared
+        // with every other project in the site.
+        var responses = [StoragePoolResponse(from: try await StoragePool.defaultPool(on: req.db))]
+        for pool in cephPools {
+            let capacity = try await CephCapacityAdmission.assess(pool: pool, on: req.db)
+            responses.append(
+                StoragePoolResponse(from: pool, clusterCapacity: capacity.map(StoragePoolCapacityStatus.init)))
+        }
+        return responses
     }
 
     // MARK: Helpers

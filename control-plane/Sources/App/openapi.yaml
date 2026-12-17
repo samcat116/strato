@@ -17031,7 +17031,7 @@ components:
         Public external-cluster metadata. Secret material and internal secret
         references are deliberately absent. This phase stores observer
         credentials but does not yet run health/capacity probes, so observation
-        fields remain unknown/absent.
+        fields remain unknown/absent until an observer records them.
       required:
         - siteId
         - fsid
@@ -17040,6 +17040,7 @@ components:
         - clientName
         - hasCredential
         - health
+        - capacity
       properties:
         id:
           type: string
@@ -17076,12 +17077,70 @@ components:
         observedAt:
           type: string
           format: date-time
+        capacity:
+          $ref: "#/components/schemas/CephCapacityAssessment"
         createdAt:
           type: string
           format: date-time
         updatedAt:
           type: string
           format: date-time
+
+    CephCapacityState:
+      type: string
+      description: >-
+        Whether the cluster's last observed usage leaves room for new storage.
+        `unobserved` and `stale` (older than 15 minutes) admit new storage
+        without a capacity check; `near_full` refuses it.
+      enum: [unobserved, stale, available, near_full]
+
+    CephCapacityAssessment:
+      type: object
+      description: >-
+        Observed raw usage of the Ceph cluster, judged against the admission
+        ceiling. This is actual cluster consumption and is separate from every
+        quota, which charges provisioned bytes. Once usage reaches the ceiling,
+        new volumes, boot volumes, clones, resizes and snapshots in the
+        cluster's pools are refused with 409 whatever the project's quota says.
+      required: [state, admissionCeilingRatio, acceptsNewStorage]
+      properties:
+        state:
+          $ref: "#/components/schemas/CephCapacityState"
+        capacityBytes:
+          type: integer
+          format: int64
+          minimum: 0
+        usedBytes:
+          type: integer
+          format: int64
+          minimum: 0
+        usedRatio:
+          type: number
+          format: double
+          description: usedBytes / capacityBytes from the last observation.
+        observedAt:
+          type: string
+          format: date-time
+        admissionCeilingRatio:
+          type: number
+          format: double
+          description: >-
+            Used ratio at which new storage is refused. Ceph's default
+            nearfull ratio (0.85), below its default full ratio (0.95).
+        acceptsNewStorage:
+          type: boolean
+
+    StoragePoolCapacityStatus:
+      type: object
+      description: >-
+        Whether a Ceph pool's shared cluster is admitting new storage. Byte
+        counts are omitted because the cluster is shared with other projects.
+      required: [state, acceptsNewStorage]
+      properties:
+        state:
+          $ref: "#/components/schemas/CephCapacityState"
+        acceptsNewStorage:
+          type: boolean
 
     CephClusterHealth:
       type: string
@@ -17157,6 +17216,12 @@ components:
           type: string
         cephNamespace:
           type: string
+        clusterCapacity:
+          allOf:
+            - $ref: "#/components/schemas/StoragePoolCapacityStatus"
+          description: >-
+            Present for Ceph pools in the project storage-pool list. Absent for
+            local pools.
         createdAt:
           type: string
           format: date-time

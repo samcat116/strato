@@ -186,10 +186,13 @@ struct StoragePoolResponse: Content {
     let cephProjectAccessId: UUID?
     let cephPoolName: String?
     let cephNamespace: String?
+    /// Whether a Ceph pool's cluster is admitting new storage. Nil for local
+    /// pools and wherever the caller did not assess the cluster.
+    let clusterCapacity: StoragePoolCapacityStatus?
     let createdAt: Date?
     let updatedAt: Date?
 
-    init(from pool: StoragePool) {
+    init(from pool: StoragePool, clusterCapacity: StoragePoolCapacityStatus? = nil) {
         id = pool.id
         name = pool.name
         mode = pool.mode
@@ -198,6 +201,7 @@ struct StoragePoolResponse: Content {
         cephProjectAccessId = pool.$cephProjectAccess.id
         cephPoolName = pool.cephPoolName
         cephNamespace = pool.cephNamespace
+        self.clusterCapacity = clusterCapacity
         createdAt = pool.createdAt
         updatedAt = pool.updatedAt
     }

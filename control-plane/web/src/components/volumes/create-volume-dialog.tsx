@@ -301,6 +301,13 @@ export function CreateVolumeDialog({
                     ? "RBD volumes use raw format and can attach from any configured agent in the site."
                     : "Local volumes remain pinned to the agent that creates them."}
               </p>
+              {selectedPool?.clusterCapacity?.acceptsNewStorage === false && (
+                <p role="alert" className="text-xs text-destructive">
+                  This pool&apos;s Ceph cluster is nearly full and is not
+                  accepting new volumes, whatever your quota allows. Ask an
+                  operator to add capacity.
+                </p>
+              )}
             </div>
             <div className="space-y-2">
               <Label htmlFor="volumeBlockMode" className="text-foreground">

@@ -224,6 +224,10 @@ struct VolumeController: RouteCollection {
             guard format == .raw else {
                 throw Abort(.badRequest, reason: "Ceph RBD volumes require format 'raw'")
             }
+            // Quota charges provisioned bytes; it says nothing about whether
+            // the shared cluster has room (STR-163).
+            try await CephCapacityAdmission.requireHeadroom(
+                in: pool, for: "a new volume", on: req.db, logger: req.logger)
         } else {
             format = try VolumeNaming.parseFormat(request.format)
         }
@@ -959,6 +963,9 @@ struct VolumeController: RouteCollection {
         guard try await reachableAgentHolding(volume, req: req) != nil else {
             throw Abort(.conflict, reason: "Volume is not provisioned on any hypervisor")
         }
+        try await CephCapacityAdmission.requireHeadroom(
+            in: try await VolumeService.pool(of: volume, on: req.db), for: "a volume resize",
+            on: req.db, logger: req.logger)
 
         let previousSize = volume.size
         let userID = try user.requireID()
@@ -1192,6 +1199,10 @@ struct VolumeController: RouteCollection {
             try await SnapshotArtifactMutation.requireCaptureCapableAgent(
                 agentId, kind: .volumeSnapshot, app: req.application)
         }
+        // An RBD snapshot is near-free when taken but pins every block the
+        // volume later overwrites, so it is a new commitment like a create.
+        try await CephCapacityAdmission.requireHeadroom(
+            in: pool, for: "a new snapshot", on: req.db, logger: req.logger)
 
         let userID = try user.requireID()
         let snapshot = VolumeSnapshot(
@@ -1287,6 +1298,8 @@ struct VolumeController: RouteCollection {
         let sourceAgentIds = [sourceAgentId]
         let sourcePool = try await VolumeService.pool(of: sourceVolume, on: req.db)
         let sourceIsCeph = sourcePool?.mode == .ceph
+        try await CephCapacityAdmission.requireHeadroom(
+            in: sourcePool, for: "a new clone", on: req.db, logger: req.logger)
 
         // The clone is materialized on the source's agent — a clone reads the
         // source's file, so the two must be co-located — and therefore lives in

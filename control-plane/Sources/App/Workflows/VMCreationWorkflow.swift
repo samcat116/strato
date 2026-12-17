@@ -158,6 +158,10 @@ enum VMCreationWorkflow {
         let bootPool = try await StoragePool.resolveForCreate(
             requestedPoolID: createRequest.poolId, projectID: projectId, on: req.db)
         let bootPoolID = try bootPool.requireID()
+        // The boot volume is a new commitment in the pool's cluster, checked
+        // independently of quota (STR-163).
+        try await CephCapacityAdmission.requireHeadroom(
+            in: bootPool, for: "a new boot volume", on: req.db, logger: req.logger)
 
         // NIC logical networks are resolved inside the create transaction
         // (`LogicalNetworkService.resolveForWorkloadCreate`), scoped to this
