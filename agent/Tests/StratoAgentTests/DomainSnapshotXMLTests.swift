@@ -123,4 +123,104 @@ struct DomainSnapshotXMLTests {
         // Zero is libvirt saying it has no version to report.
         #expect(DomainSnapshotXML.hypervisorVersion(packed: 0) == nil)
     }
+
+    // MARK: - Disks that cannot hold a checkpoint (STR-161)
+
+    static let bootVolumeId = "0a1b2c3d-4e5f-4a6b-8c7d-8e9f0a1b2c3d"
+    static let rbdVolumeId = "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
+    static let rawVolumeId = "2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f"
+
+    /// A domain document whose disks are rendered by the real builder, so the
+    /// predicate is tested against the shape libvirt is actually handed.
+    static func domain(_ fragments: [String]) -> String {
+        "<domain type='kvm'><name>vm</name><devices>\n" + fragments.joined() + "</devices></domain>"
+    }
+
+    static func disk(_ attachment: DiskAttachment, target: String, readonly: Bool = false, volumeId: String)
+        throws -> String
+    {
+        try DomainDeviceXML.hotplugDisk(
+            attachment: attachment, target: target, readonly: readonly, volumeId: volumeId)
+    }
+
+    static var rbdAttachment: DiskAttachment {
+        .rbd(
+            pool: "volumes", image: "volume-1", namespace: "project-1", user: "project-1",
+            monEndpoints: ["v2:mon-1:3300"],
+            clusterId: UUID(uuidString: "11111111-2222-4333-8444-555555555555")!,
+            credentialId: UUID(uuidString: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")!,
+            configPath: "/var/lib/strato/ceph/client/ceph.conf")
+    }
+
+    /// The config drive is a read-only raw disk on every VM with metadata;
+    /// libvirt leaves it out of the snapshot, so it must not block one.
+    @Test("qcow2 disks and a read-only raw config drive can hold a checkpoint")
+    func qcow2DomainHasNoBlockers() throws {
+        let xml = Self.domain([
+            try Self.disk(.file(path: "/v/boot.qcow2", format: .qcow2), target: "vda", volumeId: Self.bootVolumeId),
+            try Self.disk(
+                .file(path: "/v/config.iso", format: .raw), target: "vdb", readonly: true,
+                volumeId: Self.rawVolumeId),
+        ])
+        let disks = try DomainDiskInventory.disks(inDomainXML: xml)
+        #expect(disks.map(\.readonly) == [false, true])
+        #expect(DomainSnapshotXML.internalSnapshotBlockers(in: disks).isEmpty)
+    }
+
+    @Test("a writable Ceph RBD volume blocks the checkpoint, and the reason names it")
+    func rbdVolumeBlocks() throws {
+        let xml = Self.domain([
+            try Self.disk(.file(path: "/v/boot.qcow2", format: .qcow2), target: "vda", volumeId: Self.bootVolumeId),
+            try Self.disk(Self.rbdAttachment, target: "vdb", volumeId: Self.rbdVolumeId),
+        ])
+        let blockers = DomainSnapshotXML.internalSnapshotBlockers(
+            in: try DomainDiskInventory.disks(inDomainXML: xml))
+
+        #expect(blockers.map(\.target) == ["vdb"])
+        #expect(blockers.first?.sourceProtocol == "rbd")
+        #expect(blockers.first?.volumeId == Self.rbdVolumeId)
+        let reason = DomainSnapshotXML.refusalReason(vmId: "vm-1", blockers: blockers)
+        #expect(reason.contains("vdb (volume \(Self.rbdVolumeId)) on a Ceph RBD pool"))
+        #expect(reason.contains("writable disk "))
+    }
+
+    /// A read-only RBD disk is excluded by libvirt like any other read-only
+    /// disk, so it is not a blocker either.
+    @Test("a read-only Ceph RBD volume does not block the checkpoint")
+    func readonlyRBDDoesNotBlock() throws {
+        let xml = Self.domain([
+            try Self.disk(.file(path: "/v/boot.qcow2", format: .qcow2), target: "vda", volumeId: Self.bootVolumeId),
+            try Self.disk(Self.rbdAttachment, target: "vdb", readonly: true, volumeId: Self.rbdVolumeId),
+        ])
+        #expect(
+            DomainSnapshotXML.internalSnapshotBlockers(in: try DomainDiskInventory.disks(inDomainXML: xml)).isEmpty)
+    }
+
+    @Test("writable raw files and block devices block the checkpoint too")
+    func rawFileAndBlockDeviceBlock() throws {
+        let xml = Self.domain([
+            try Self.disk(.file(path: "/v/boot.raw", format: .raw), target: "vda", volumeId: Self.bootVolumeId),
+            try Self.disk(.blockDevice(path: "/dev/rbd0"), target: "vdb", volumeId: Self.rawVolumeId),
+        ])
+        let blockers = DomainSnapshotXML.internalSnapshotBlockers(
+            in: try DomainDiskInventory.disks(inDomainXML: xml))
+
+        #expect(blockers.map(\.target) == ["vda", "vdb"])
+        let reason = DomainSnapshotXML.refusalReason(vmId: "vm-1", blockers: blockers)
+        #expect(reason.contains("writable disks "))
+        #expect(reason.contains("vda (volume \(Self.bootVolumeId)) in raw format"))
+    }
+
+    /// libvirt skips a drive with no medium; refusing over one would block
+    /// every VM that ever had a cdrom ejected.
+    @Test("an empty drive does not block the checkpoint")
+    func emptyDriveDoesNotBlock() throws {
+        let xml = """
+            <domain type='kvm'><name>vm</name><devices>
+              <disk type='file' device='cdrom'><driver name='qemu' type='raw'/><target dev='sda' bus='sata'/></disk>
+            </devices></domain>
+            """
+        #expect(
+            DomainSnapshotXML.internalSnapshotBlockers(in: try DomainDiskInventory.disks(inDomainXML: xml)).isEmpty)
+    }
 }

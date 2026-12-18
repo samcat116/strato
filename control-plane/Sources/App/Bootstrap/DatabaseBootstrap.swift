@@ -265,5 +265,13 @@ extension Application {
         // STR-378: a fencing token per network-controller tenure, advanced by
         // the database whenever the designation changes.
         migrations.add(AddSiteNetworkControllerEpoch())
+
+        // STR-166: every sandbox is an IAM principal, as every VM is. The
+        // backfill chooses trust domains by the runtime rule, so it reads the
+        // same settings `GuestIdentity.trustDomain` does.
+        migrations.add(
+            AddSandboxWorkloadRegistrations(
+                platformTrustDomain: loadedControlPlaneConfiguration?.requiredString(.spireTrustDomain),
+                orgTrustDomainsEnabled: loadedControlPlaneConfiguration?.bool(.spireOrgTrustDomainsEnabled)))
     }
 }

@@ -56,6 +56,38 @@ enum Telemetry {
         timer.recordSeconds(elapsed.asSeconds)
     }
 
+    /// Replica-local interactive (console and exec) pressure: attached
+    /// sessions and browser output queued or in flight. Dimensions are bounded
+    /// enums only; no session, VM, or user IDs.
+    static func recordInteractiveSessionPressure(
+        sessions: Int, queuedBytes: Int, factory: (any MetricsFactory)? = nil
+    ) {
+        recordGauge(label: "strato_interactive_sessions", value: Double(sessions), factory: factory)
+        recordGauge(label: "strato_interactive_output_queued_bytes", value: Double(queuedBytes), factory: factory)
+    }
+
+    /// Browser-bound console and exec bytes queued or in flight on this
+    /// replica. Published on every reservation and release, so a stalled
+    /// browser's backlog is visible while it builds and clears once it drains.
+    static func recordInteractiveQueuedBytes(_ queuedBytes: Int, factory: (any MetricsFactory)? = nil) {
+        recordGauge(label: "strato_interactive_output_queued_bytes", value: Double(queuedBytes), factory: factory)
+    }
+
+    /// A new console or exec session refused by the replica-wide ceiling.
+    static func interactiveSessionRefused(kind: String, reason: String, factory: (any MetricsFactory)? = nil) {
+        incrementCounter(
+            label: "strato_interactive_session_refusals_total", dimensions: [("kind", kind), ("reason", reason)],
+            count: 1, factory: factory)
+    }
+
+    /// An attached session closed because its browser could not keep up with
+    /// output, or a browser write failed.
+    static func interactiveOutputAborted(kind: String, reason: String, factory: (any MetricsFactory)? = nil) {
+        incrementCounter(
+            label: "strato_interactive_output_aborts_total", dimensions: [("kind", kind), ("reason", reason)],
+            count: 1, factory: factory)
+    }
+
     enum SecurityRecordStream: String, CaseIterable, Sendable {
         case audit
         case iamDecision = "iam_decision"

@@ -626,7 +626,14 @@ Consequences of "internal to the disks":
 - **Every writable disk must be qcow2.** A writable raw volume cannot hold
   internal snapshot state, so the capture fails rather than freezing part of
   the machine — restoring memory alongside disks that ran on would produce a
-  machine whose halves disagree.
+  machine whose halves disagree. This includes **every Ceph RBD volume**,
+  which is a raw image. The API refuses such a checkpoint with `409` and
+  names each blocking volume (`VMCheckpointEligibility`); read-only volumes
+  do not count, because libvirt leaves them out of the snapshot. The agent
+  checks the live domain again before the capture, since a volume can be
+  attached in between, and degrades the checkpoint at once with the same
+  reason instead of retrying libvirt's refusal until the budget runs out
+  ([ADR 0012](../adr/0012-refuse-checkpoints-on-non-qcow2-disks.md), STR-161).
 - **The UEFI variable store is included**, and that is a host precondition,
   not an accident: libvirt refuses internal snapshots of a pflash-firmware VM
   unless the varstore can hold one, so `DomainXMLBuilder` emits a **qcow2**

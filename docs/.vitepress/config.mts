@@ -99,6 +99,10 @@ export default defineConfig({
             text: 'ADR 0011: Keep Swift Tests Manual in PR CI',
             link: '/adr/0011-keep-swift-tests-manual-in-pr-ci',
           },
+          {
+            text: 'ADR 0012: Refuse Checkpoints on Non-qcow2 Disks',
+            link: '/adr/0012-refuse-checkpoints-on-non-qcow2-disks',
+          },
           { text: 'Authorization Edge Audit (July 2026)', link: '/architecture/authorization-edge-audit' }
         ]
       },

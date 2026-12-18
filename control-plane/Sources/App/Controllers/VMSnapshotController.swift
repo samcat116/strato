@@ -70,6 +70,13 @@ extension VMController {
         // accepted into a desired state nothing would ever realize.
         try await SnapshotArtifactMutation.requireCaptureCapableAgent(
             agentId, kind: .vmCheckpoint, app: req.application)
+        // The machine state needs somewhere to live: inside the VM's qcow2
+        // disks, which a raw or Ceph RBD volume cannot offer (STR-161).
+        if vm.hypervisorType == .qemu,
+            let refusal = try await VMCheckpointEligibility.refusal(forVM: vmID, on: req.db)
+        {
+            throw Abort(.conflict, reason: refusal)
+        }
 
         let project = try await vm.project(on: req.db)
 

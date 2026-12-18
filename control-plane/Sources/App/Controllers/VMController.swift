@@ -638,6 +638,7 @@ struct VMController: RouteCollection {
                 registrationId: identity.principalID,
                 spiffeId: identity.spiffeID,
                 vmId: vmID,
+                sandboxId: nil,
                 displayName: vm.name,
                 role: binding.roleID,
                 roleDisplayName: displayNames.displayName(forRoleID: binding.roleID),

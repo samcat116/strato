@@ -148,4 +148,33 @@ struct ConsoleSocketManagerTests {
         }
         try await server.close().get()
     }
+
+    @Test("superseding a VM's serial sessions returns them and leaves graphics sessions alone", .timeLimit(.minutes(1)))
+    func supersedeReturnsEvictedSerialSessions() async throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let group = MultiThreadedEventLoopGroup.singleton
+        let server = try await ServerBootstrap(group: group)
+            .childChannelInitializer { _ in group.next().makeSucceededVoidFuture() }
+            .bind(unixDomainSocketPath: path).get()
+        let manager = ConsoleSocketManager(logger: Logger(label: "console-test"), eventLoopGroup: group.next())
+        let closedBySocket = Mutex<[String]>([])
+        await manager.setOnConsoleClosed { _, sessionId, _ in closedBySocket.withLock { $0.append(sessionId) } }
+
+        try await manager.connect(vmId: "vm", sessionId: "serial-a", stream: .serial, socketPath: path)
+        try await manager.connect(vmId: "vm", sessionId: "serial-b", stream: .serial, socketPath: path)
+        try await manager.connect(vmId: "vm", sessionId: "display", stream: .vnc, socketPath: path)
+
+        let superseded = await manager.disconnectAllForVM(vmId: "vm", stream: .serial)
+        #expect(superseded == ["serial-a", "serial-b"])
+        #expect(await manager.getSessionsForVM(vmId: "vm", stream: .serial).isEmpty)
+        #expect(await manager.getSessionsForVM(vmId: "vm", stream: .vnc) == ["display"])
+        // The caller reports superseded sessions itself; the socket-closed
+        // path must not report them a second time.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(closedBySocket.withLock { $0.isEmpty })
+
+        await manager.disconnectAll()
+        try await server.close().get()
+    }
 }

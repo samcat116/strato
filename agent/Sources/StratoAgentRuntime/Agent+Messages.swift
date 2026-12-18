@@ -868,6 +868,12 @@ extension Agent {
         await sendConsoleDisconnected(vmId: message.vmID, sessionId: message.sessionID, reason: reason)
     }
 
+    /// Reported for a serial session evicted by a newer one on the same VM. It
+    /// is the same text the control plane shows when it supersedes the session
+    /// itself, so whichever notice the browser sees reads the same.
+    static let consoleSupersededReason =
+        "This console was opened in another session; it is now connected there"
+
     /// Tell the control plane a console session is over, and why, so it can
     /// close the browser's socket instead of leaving it attached to nothing.
     func sendConsoleDisconnected(vmId: String, sessionId: String, reason: String) async {
@@ -962,17 +968,28 @@ extension Agent {
         // Not done for VNC at all: QEMU multiplexes RFB clients on one socket,
         // so two viewers of the same framebuffer is a supported case rather
         // than a stale one.
+        //
+        // The serial console has one owner (STR-330): the newest session
+        // supersedes the rest, and each superseded session is reported as
+        // disconnected with the reason, so its browser learns that ownership
+        // moved instead of watching a terminal that silently stopped. The
+        // control plane removes superseded sessions on its side too; this
+        // report reaches it either way, and is harmless when it already has.
         if stream != .vnc {
             let existingSessions = await consoleManager.getSessionsForVM(vmId: message.vmID, stream: stream)
             if !existingSessions.isEmpty {
                 logger.info(
-                    "Cleaning up existing console sessions for VM",
+                    "Superseding existing console sessions for VM",
                     metadata: [
                         "strato.vm.id": .string(message.vmID),
                         "stream": .string(stream.protocolValue),
                         "sessionCount": .stringConvertible(existingSessions.count),
                     ])
-                await consoleManager.disconnectAllForVM(vmId: message.vmID, stream: stream)
+                let superseded = await consoleManager.disconnectAllForVM(vmId: message.vmID, stream: stream)
+                for sessionId in superseded where sessionId != message.sessionID {
+                    await sendConsoleDisconnected(
+                        vmId: message.vmID, sessionId: sessionId, reason: Self.consoleSupersededReason)
+                }
             }
         }
 

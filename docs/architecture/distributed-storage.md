@@ -408,8 +408,14 @@ What follows:
 Full-VM **checkpoints** (`storage.md`, "Full-VM checkpoints") are a separate
 mechanism and stay QEMU-internal for now. They are pinned to the agent that
 took them because the machine state lives inside the VM's own qcow2 disks;
-on RBD there is no qcow2 layer to hold an internal snapshot, so checkpoints
-on Ceph pools need a different home for vmstate. That is a real gap to close
+on RBD there is no qcow2 layer to hold an internal snapshot, and libvirt
+refuses a full-system internal snapshot if any writable disk is not qcow2.
+A checkpoint of a VM with a writable Ceph RBD volume is therefore **refused**
+with a `409` that names the volume ([ADR 0012](../adr/0012-refuse-checkpoints-on-non-qcow2-disks.md),
+STR-161). The intended fix is a separate vmstate object: an external
+memory-only libvirt snapshot plus `rbd snap create` of each volume while the
+guest is paused, with the memory image stored on RBD so the checkpoint is no
+longer pinned to one agent. Until that lands, this is a real gap to close
 before Ceph pools can be the default, not a detail.
 
 ## Live migration

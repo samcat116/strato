@@ -628,7 +628,7 @@ export interface paths {
         put?: never;
         /**
          * Checkpoint a virtual machine
-         * @description Captures guest memory, device state, and disks at one instant. The VM must be running or paused, and keeps running. The request body is optional. Asynchronous — refetch the checkpoint until its `conditions` converge.
+         * @description Captures guest memory, device state, and disks at one instant. The VM must be running or paused, and keeps running. The request body is optional. Asynchronous — refetch the checkpoint until its `conditions` converge. The checkpoint is stored inside the VM's qcow2 disks, so a VM with a writable volume in any other format — every Ceph RBD volume is raw — is refused with `409`, naming the volume. Read-only volumes do not block a checkpoint.
          */
         post: operations["createVMSnapshot"];
         delete?: never;
@@ -6579,6 +6579,8 @@ export interface components {
             hypervisorId?: string;
             /** Format: uuid */
             restoredFromSnapshotId?: string;
+            /** @description The SPIFFE ID of the sandbox's instance identity, `spiffe://<trust-domain>/sandbox/<sandbox-id>`. A name, not a credential. A fork's identity is its own, never its source's. Absent after an administrator revokes the registration. */
+            spiffeId?: string;
             status: components["schemas"]["SandboxStatus"];
             exitCode?: number;
             resourceTelemetry?: components["schemas"]["WorkloadResourceTelemetry"];
@@ -8588,6 +8590,11 @@ export interface components {
              * @description Present when this principal is a VM's instance identity.
              */
             vmId?: string;
+            /**
+             * Format: uuid
+             * @description Present when this principal is a sandbox's instance identity.
+             */
+            sandboxId?: string;
             displayName: string;
             /**
              * Format: uuid
@@ -8696,7 +8703,12 @@ export interface components {
              * @description For a VM's instance-identity registration, the VM it names. The row is created with the VM and cascade-deleted with it. Absent on every agent and service-account registration.
              */
             vmId?: string;
-            /** @description Operator-facing label. For a VM's instance identity this is the VM's **current** name, read from the VM rather than stored, so it cannot show a name a rename has already invalidated. */
+            /**
+             * Format: uuid
+             * @description For a sandbox's instance-identity registration, the sandbox it names. Created with the sandbox (a fork gets its own) and cascade-deleted with it.
+             */
+            sandboxId?: string;
+            /** @description Operator-facing label. For a VM's or sandbox's instance identity this is the guest's **current** name, read from the VM rather than stored, so it cannot show a name a rename has already invalidated. */
             displayName?: string;
             /** Format: date-time */
             createdAt?: string;
@@ -19253,6 +19265,8 @@ export interface operations {
                 spiffeId?: string;
                 /** @description `true` returns only VM instance identities (rows with a `vmId`), `false` only registrations with no VM behind them. */
                 vmOwned?: boolean;
+                /** @description `true` returns only sandbox instance identities (rows with a `sandboxId`), `false` only registrations with no sandbox behind them. */
+                sandboxOwned?: boolean;
                 /** @description Maximum number of items to return per page (1–500). */
                 limit?: components["parameters"]["ListLimitQuery"];
                 /** @description Number of items to skip before the page starts. */

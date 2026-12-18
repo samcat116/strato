@@ -403,9 +403,28 @@ struct GuestExecAttachIntegrationTests {
             }
             #expect(app.guestExecSessionManager.hasPendingSession(sessionId: session.sessionId))
 
-            // The browser attaches over a real WebSocket upgrade.
             var browserHeaders = HTTPHeaders()
             browserHeaders.bearerAuthorization = .init(token: apiKey)
+
+            // A replica at its interactive ceiling refuses the attach with
+            // "try again later" before consuming anything: the pending
+            // session and, for a sandbox, its one-shot activity lease both
+            // survive, so the retry below succeeds (STR-330).
+            let standardAdmission = app.interactiveSessionAdmission
+            app.interactiveSessionAdmission = InteractiveSessionAdmission(
+                limits: InteractiveOutputLimits(
+                    sessionBytes: 1024, sessionFrames: 8, replicaBytes: 4096, replicaSessions: 0),
+                logger: app.logger)
+            let refused = try await ExecWSClient.connect(
+                url: "ws://127.0.0.1:\(port)\(session.websocketPath)",
+                headers: browserHeaders,
+                on: app.eventLoopGroup)
+            #expect(try await refused.nextControlFrame().type == "error")
+            try await refused.waitForClose()
+            #expect(app.guestExecSessionManager.hasPendingSession(sessionId: session.sessionId))
+            app.interactiveSessionAdmission = standardAdmission
+
+            // The browser attaches over a real WebSocket upgrade.
             let browser = try await ExecWSClient.connect(
                 url: "ws://127.0.0.1:\(port)\(session.websocketPath)",
                 headers: browserHeaders,

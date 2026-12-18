@@ -2,7 +2,8 @@ import Fluent
 import Foundation
 import Vapor
 
-/// The SPIFFE identity a guest VM is registered under (STR-55).
+/// The SPIFFE identity a guest VM (STR-55) or sandbox (STR-166) is registered
+/// under.
 ///
 /// Composition and lookup only: this type says what a VM's identity *is*, never
 /// what it may do. The URI is a lookup key into `workload_registrations`
@@ -226,5 +227,122 @@ enum GuestIdentity {
     /// has no registration.
     static func spiffeID(forVM vmID: UUID, on db: any Database) async throws -> String? {
         try await registration(forVM: vmID, on: db)?.spiffeID
+    }
+
+    // MARK: - Sandboxes (STR-166)
+
+    /// The guest-sandbox SPIFFE namespace, `/vm/`'s twin
+    /// (`docs/architecture/guest-identity.md`, "Naming"). Reserved in
+    /// `WorkloadRegistry.validateRegistrable` (STR-165) for the same reason.
+    static let sandboxPathPrefix = "/sandbox/"
+
+    /// `/sandbox/<sandbox-id>`, the id lowercased for every reason
+    /// ``path(forVM:)`` gives.
+    static func path(forSandbox sandboxID: UUID) -> String {
+        "\(sandboxPathPrefix)\(sandboxID.uuidString.lowercased())"
+    }
+
+    static func spiffeID(forSandbox sandboxID: UUID, trustDomain: String) -> String {
+        SPIFFEIdentity(trustDomain: trustDomain, path: path(forSandbox: sandboxID)).uri
+    }
+
+    /// Create the registry row that makes a sandbox a principal.
+    ///
+    /// The VM rule, unchanged: called inside the sandbox's create transaction,
+    /// unconditionally, with no stored label. Unconditional because a
+    /// registration carries no grants — `docs/architecture/iam.md`, "Identity
+    /// is not opt-in per VM" — and that argument does not depend on the kind of
+    /// guest.
+    ///
+    /// **A fork is a create** (STR-173). `POST /api/sandboxes` with
+    /// `restoreFrom` runs this with the *fork's* freshly drawn id, so a fork is
+    /// a new principal from its first committed instant: it gets its own row,
+    /// its own SPIFFE ID, and none of the bindings its source's principal
+    /// holds. Nothing here takes a source sandbox, and nothing should — an
+    /// identity is the one thing a fork must never inherit.
+    @discardableResult
+    static func register(
+        sandboxID: UUID,
+        organizationID: UUID?,
+        createdBy: UUID?,
+        configuration: ControlPlaneConfiguration,
+        on db: any Database
+    ) async throws -> WorkloadRegistration {
+        let trustDomain = try await trustDomain(
+            forOrganization: organizationID, configuration: configuration, on: db)
+        let registration = WorkloadRegistration(
+            spiffeID: spiffeID(forSandbox: sandboxID, trustDomain: trustDomain),
+            kind: .workload,
+            organizationID: organizationID,
+            createdBy: createdBy,
+            sandboxID: sandboxID
+        )
+        try await registration.save(on: db)
+        return registration
+    }
+
+    /// The instance-identity registrations of a set of sandboxes, batched and
+    /// chunked like ``registrations(forVMs:on:)``. A sandbox missing from the
+    /// result has no registration: an administrator revoked it.
+    static func registrations(
+        forSandboxes sandboxIDs: [UUID], on db: any Database
+    ) async throws -> [UUID: RegistrationReference] {
+        guard !sandboxIDs.isEmpty else { return [:] }
+
+        var result: [UUID: RegistrationReference] = [:]
+        for start in stride(from: 0, to: sandboxIDs.count, by: lookupChunkSize) {
+            let chunk = Array(sandboxIDs[start..<min(start + lookupChunkSize, sandboxIDs.count)])
+            let rows = try await WorkloadRegistration.query(on: db)
+                .filter(\.$sandbox.$id ~~ chunk)
+                .all()
+            for row in rows {
+                guard let sandboxID = row.$sandbox.id, let principalID = row.id else { continue }
+                result[sandboxID] = RegistrationReference(
+                    principalID: principalID, spiffeID: row.spiffeID)
+            }
+        }
+        return result
+    }
+
+    static func registration(
+        forSandbox sandboxID: UUID, on db: any Database
+    ) async throws -> RegistrationReference? {
+        try await registrations(forSandboxes: [sandboxID], on: db)[sandboxID]
+    }
+
+    /// The current names of a set of sandboxes, for hydrating registry labels
+    /// exactly as ``names(forVMs:on:)`` does for VMs.
+    static func names(forSandboxes sandboxIDs: [UUID], on db: any Database) async throws -> [UUID: String] {
+        guard !sandboxIDs.isEmpty else { return [:] }
+
+        var result: [UUID: String] = [:]
+        for start in stride(from: 0, to: sandboxIDs.count, by: lookupChunkSize) {
+            let chunk = Array(sandboxIDs[start..<min(start + lookupChunkSize, sandboxIDs.count)])
+            let rows = try await Sandbox.query(on: db).filter(\.$id ~~ chunk).all()
+            for row in rows {
+                guard let sandboxID = row.id else { continue }
+                result[sandboxID] = row.name
+            }
+        }
+        return result
+    }
+
+    /// Registry labels for a mixed set of guest-owned rows: the VM's or the
+    /// sandbox's *current* name, keyed by registration id. Rows that name no
+    /// guest are absent and fall back to their stored label at the call site.
+    static func guestNames(
+        for registrations: [WorkloadRegistration], on db: any Database
+    ) async throws -> [UUID: String] {
+        let vmNames = try await names(forVMs: registrations.compactMap { $0.$vm.id }, on: db)
+        let sandboxNames = try await names(
+            forSandboxes: registrations.compactMap { $0.$sandbox.id }, on: db)
+        var result: [UUID: String] = [:]
+        for row in registrations {
+            guard let id = row.id else { continue }
+            if let name = row.$vm.id.flatMap({ vmNames[$0] }) ?? row.$sandbox.id.flatMap({ sandboxNames[$0] }) {
+                result[id] = name
+            }
+        }
+        return result
     }
 }
