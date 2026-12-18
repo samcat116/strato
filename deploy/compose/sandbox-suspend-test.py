@@ -252,6 +252,25 @@ class Run:
             raise Failure(f"exec in {sandbox_id} exited {result.returncode}: {result.stderr.strip()}")
         return result.stdout
 
+    def preflight_cli(self) -> None:
+        """Fail before creating anything if the CLI can't reach the control plane.
+
+        The CLI (HTTP and the exec WebSocket) trusts only the system store, so
+        a CA passed by --ca-file alone would otherwise surface as a failed
+        workload probe after the sandbox already exists.
+        """
+        command = [self.args.strato, "sandbox", "list", "--server", self.args.origin, "-o", "json"]
+        env = dict(os.environ, XDG_CONFIG_HOME=self.config_dir)
+        try:
+            result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=60,
+                                    stdin=subprocess.DEVNULL)
+        except FileNotFoundError:
+            raise Failure(f"strato CLI not found at {self.args.strato!r}; pass --strato") from None
+        if result.returncode != 0:
+            hint = " Install the control plane's CA in the system trust store." if self.args.ca_file else ""
+            raise Failure(f"the strato CLI cannot reach {self.args.origin}: {result.stderr.strip()}{hint}")
+        ok("strato CLI reaches the control plane")
+
     def probe(self, sandbox_id: str) -> dict[str, str]:
         values = {}
         for line in self.exec(sandbox_id, PROBE).splitlines():
@@ -286,6 +305,7 @@ class Run:
     def single(self) -> None:
         args = self.args
         print("STR-312 suspend/resume on real Firecracker")
+        self.preflight_cli()
         quota_before = self.quota_reserved()
         sandbox_id = self.create(f"str312-{os.getpid()}", args.memory_mib, args.ballast_mib)
         ok(f"created and started {sandbox_id}")
@@ -490,7 +510,9 @@ def parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--network", help="Logical network UUID; omit for a NIC-less sandbox.")
     parser.add_argument("--quota", help="Quota UUID whose reserved usage covers --project.")
     parser.add_argument("--strato", default="strato", help="Path to the strato CLI.")
-    parser.add_argument("--ca-file", help="CA bundle for the control plane's TLS certificate.")
+    parser.add_argument("--ca-file",
+                        help="CA bundle for this script's own API calls. The strato CLI used for guest exec "
+                             "reads only the system trust store, so a private CA must also be installed there.")
     parser.add_argument("--memory-mib", type=int, default=512)
     parser.add_argument("--ballast-mib", type=int, default=192)
     parser.add_argument("--floor-mib", type=int, default=0,

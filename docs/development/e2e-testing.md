@@ -234,7 +234,10 @@ sudo deploy/compose/sandbox-suspend-test.py \
 ```
 
 Run it as root on the agent host. It uses the CLI only for guest exec, and it
-deletes its sandboxes on exit unless you pass `--keep`. The default image is
+deletes its sandboxes on exit unless you pass `--keep`. The CLI trusts only the
+system certificate store, so a control plane behind a private CA needs that CA
+installed there; `--ca-file` covers only the script's own API calls. The script
+checks that the CLI can reach the control plane before it creates anything. The default image is
 `docker.io/library/busybox:latest`. Pass `--network` to test a sandbox with a
 NIC, which also covers the isolated shadow TAP used during checkpoint
 validation.
