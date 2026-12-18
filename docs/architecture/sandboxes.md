@@ -835,6 +835,15 @@ fork either commits lineage before deletion checks descendants or observes the
 snapshot/source transition and is refused.
 The target retains the opaque lineage UUID for audit/display.
 
+**Identity (STR-173).** A fork is a new IAM principal: the create transaction
+registers it under its own `spiffe://<td>/sandbox/<fork-id>` (STR-166) and it
+inherits none of the grants its source's principal holds. The archive carries no
+identity material, and `SandboxForkIdentitySafetyTests` pins that for the config
+drive, `launch`, `reidentify` and the archive's file set. Guest memory is the
+one place a delivered credential could survive into a fork, so once SVID
+delivery ships, forks of a checkpoint that held one are fenced until it expires
+— see [guest-identity](./guest-identity.md#rotation-revocation-migration-and-forks).
+
 ### Snapshot mobility
 
 Export makes a checkpoint durable and portable (#428):

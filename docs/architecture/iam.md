@@ -958,10 +958,19 @@ per-VM, per-audience half-life cache. The invariant is unchanged: the token name
 the VM and grants nothing; ordinary bindings still decide authorization. Guest minting
 has its own explicit relying-party allowlist, `GUEST_IDENTITY_AUDIENCES`, so it
 does not accidentally inherit the API's `SPIFFE_JWT_AUDIENCE` and turn every
-guest into a bearer-token client of Strato. **Sandboxes are not covered yet**
-(STR-166).
+guest into a bearer-token client of Strato.
 
-**Identity is not opt-in per VM.** The issue that specified this work asked for
+**A sandbox is the same principal (STR-166)**, under
+`spiffe://<trust-domain>/sandbox/<sandbox-id>`, registered in its create
+transaction by the same trust-domain rule, cascade-deleted with it on
+`workload_registrations.sandbox_id`, and unconditional for the reason below. A
+database check keeps a row from naming both a VM and a sandbox. **A fork is a
+create** (STR-173): it gets a registration of its own under its own id and none
+of its source's grants. No credential is issued to sandboxes yet; their
+registration is a name awaiting the delivery path in
+[guest-identity](./guest-identity.md).
+
+**Identity is not opt-in per VM, or per sandbox.** The issue that specified this work asked for
 an opt-in switch, default off, on the reasoning that a VM with an identity lets
 anything inside it act as that principal. That switch was deliberately not built,
 because the invariant this section opens with already provides what it would: a

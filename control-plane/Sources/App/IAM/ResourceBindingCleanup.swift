@@ -68,9 +68,12 @@ enum ResourceBindingCleanup {
         // deleting a VM strands every grant its identity holds unless the sweep
         // below runs first.
         .virtualMachine: [.workload],
+        // The sandbox twin (STR-166), cascading on
+        // `workload_registrations.sandbox_id`.
+        .sandbox: [.workload],
         .project: [.serviceAccount],
-        // `workload_registrations` cascades on `service_account_id` and
-        // `vm_id` as well as on `organization_id`, so a project reaches the
+        // `workload_registrations` cascades on `service_account_id`,
+        // `vm_id` and `sandbox_id` as well as on `organization_id`, so a project reaches the
         // table through its accounts. Only `kind == .workload` rows are
         // principals in their own right, and those never carry a service
         // account — but the sweep is written to the foreign key rather than to
@@ -109,6 +112,15 @@ enum ResourceBindingCleanup {
             .filter(\.$sandbox.$id == sandboxID)
             .all(\.$id)
         try await RoleBindingService.revokeAll(nodeType: .sandboxSnapshot, nodeIDs: snapshotIDs, on: db)
+
+        // The sandbox's instance-identity registration (STR-166) cascades with
+        // the row; sweep the grants its principal holds first, as for a VM.
+        let registrationIDs = try await WorkloadRegistration.query(on: db)
+            .filter(\.$sandbox.$id == sandboxID)
+            .all(\.$id)
+        try await RoleBindingService.revokeAll(
+            principalType: .workload, principalIDs: registrationIDs, on: db)
+
         try await RoleBindingService.revokeAll(nodeType: .sandbox, nodeID: sandboxID, on: db)
     }
 

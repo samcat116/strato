@@ -294,7 +294,10 @@ use in code, tests, docs, and review. Architecture-level maps live in
   VM as an IAM principal; it grants nothing — a registration with no role
   bindings authenticates and authorizes nothing, which is why every VM has one
   rather than it being opt-in. Revocable only by deleting the row, and that is
-  one-way: nothing re-creates it.
+  one-way: nothing re-creates it. A **sandbox** has the same, under
+  `spiffe://<trust-domain>/sandbox/<sandbox-id>` and linked by `sandbox_id`
+  (STR-166), and a **fork** is a new principal with its own (STR-173). Sandboxes
+  have no metadata service, so theirs is published only on the API.
 
 - **Trust domain** — the authority half of a SPIFFE ID. The **platform** trust
   domain (`SPIRE_TRUST_DOMAIN`, default `strato.local`) owns the control plane

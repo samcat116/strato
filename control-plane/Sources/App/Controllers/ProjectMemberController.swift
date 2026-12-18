@@ -51,6 +51,8 @@ struct ProjectMemberController: RouteCollection {
         let registrationId: UUID
         let spiffeId: String
         let vmId: UUID?
+        /// The sandbox this principal is the instance identity of (STR-166).
+        let sandboxId: UUID?
         let displayName: String
         let role: UUID
         let roleDisplayName: String
@@ -119,8 +121,8 @@ struct ProjectMemberController: RouteCollection {
                 workloads[try workload.requireID()] = workload
             }
         }
-        let workloadVMNames = try await GuestIdentity.names(
-            forVMs: workloads.values.compactMap { $0.$vm.id }, on: req.db)
+        let workloadGuestNames = try await GuestIdentity.guestNames(
+            for: Array(workloads.values), on: req.db)
 
         let rootOrgID = try await project.getRootOrganizationId(on: req.db)
         var internalUserIDs: Set<UUID> = []
@@ -163,7 +165,8 @@ struct ProjectMemberController: RouteCollection {
                     registrationId: binding.principalID,
                     spiffeId: workload.spiffeID,
                     vmId: workload.$vm.id,
-                    displayName: workload.$vm.id.flatMap { workloadVMNames[$0] }
+                    sandboxId: workload.$sandbox.id,
+                    displayName: workload.id.flatMap { workloadGuestNames[$0] }
                         ?? workload.displayName ?? workload.spiffeID,
                     role: binding.roleID,
                     roleDisplayName: displayNames.displayName(forRoleID: binding.roleID),

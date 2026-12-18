@@ -6860,6 +6860,14 @@ paths:
             `false` only registrations with no VM behind them.
           schema:
             type: boolean
+        - name: sandboxOwned
+          in: query
+          required: false
+          description: >-
+            `true` returns only sandbox instance identities (rows with a
+            `sandboxId`), `false` only registrations with no sandbox behind them.
+          schema:
+            type: boolean
         - $ref: "#/components/parameters/ListLimitQuery"
         - $ref: "#/components/parameters/ListOffsetQuery"
       responses:
@@ -11444,6 +11452,13 @@ components:
         restoredFromSnapshotId:
           type: string
           format: uuid
+        spiffeId:
+          type: string
+          description: >-
+            The SPIFFE ID of the sandbox's instance identity,
+            `spiffe://<trust-domain>/sandbox/<sandbox-id>`. A name, not a
+            credential. A fork's identity is its own, never its source's.
+            Absent after an administrator revokes the registration.
         status:
           $ref: "#/components/schemas/SandboxStatus"
         exitCode:
@@ -15294,6 +15309,10 @@ components:
           type: string
           format: uuid
           description: Present when this principal is a VM's instance identity.
+        sandboxId:
+          type: string
+          format: uuid
+          description: Present when this principal is a sandbox's instance identity.
         displayName:
           type: string
         role:
@@ -15489,11 +15508,18 @@ components:
             For a VM's instance-identity registration, the VM it names. The row
             is created with the VM and cascade-deleted with it. Absent on every
             agent and service-account registration.
+        sandboxId:
+          type: string
+          format: uuid
+          description: >-
+            For a sandbox's instance-identity registration, the sandbox it
+            names. Created with the sandbox (a fork gets its own) and
+            cascade-deleted with it.
         displayName:
           type: string
           description: >-
-            Operator-facing label. For a VM's instance identity this is the VM's
-            **current** name, read from the VM rather than stored, so it cannot
+            Operator-facing label. For a VM's or sandbox's instance identity
+            this is the guest's **current** name, read from the VM rather than stored, so it cannot
             show a name a rename has already invalidated.
         createdAt:
           type: string
