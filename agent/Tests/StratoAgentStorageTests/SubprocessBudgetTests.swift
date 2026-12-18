@@ -12,6 +12,22 @@ import Darwin
 
 @Suite("Storage subprocess budgets")
 struct SubprocessBudgetTests {
+    /// The wall-clock bounds below only prove that the runner did not wait out
+    /// a fixture's hang. They do not measure the runner's speed. Shared CI
+    /// runners have stalled every process for about 30 seconds (main-tests,
+    /// 2026-12-15), so each bound allows this much on top of the expected
+    /// time, and every hang fixture outlasts its bound.
+    private static let stallAllowance: Duration = .seconds(60)
+
+    /// Logs how long a bounded step took, so a passing run still shows its margin.
+    private func elapsed(
+        since started: ContinuousClock.Instant, bound: Duration, test: String = #function
+    ) -> Duration {
+        let elapsed = ContinuousClock.now - started
+        print("SubprocessBudgetTests.\(test) took \(elapsed) (bound \(bound))")
+        return elapsed
+    }
+
     private func directory() throws -> String {
         let path = NSTemporaryDirectory() + "strato-budget-" + UUID().uuidString
         try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
@@ -105,7 +121,8 @@ struct SubprocessBudgetTests {
         }
         await outcome.wait()
         await queue.closeAndDrain()
-        #expect(ContinuousClock.now - started < .seconds(12))
+        let bound = Self.stallAllowance
+        #expect(elapsed(since: started, bound: bound) < bound)
         #expect(await outcome.classification == .transient)
         #expect(await outcome.failure == nil)
         #expect(await outcome.path == root + "/one/volume.qcow2")
@@ -120,14 +137,17 @@ struct SubprocessBudgetTests {
     }
 
     @Test func outputAbortDoesNotWaitForTheImageDeadlineOrInheritedPipes() async throws {
+        // The smallest image budget, which is longer than the bound.
+        let imageDeadline = SubprocessBudget.imageWork(bytes: 0).timeout
         let started = ContinuousClock.now
         await #expect(throws: ProcessRunnerError.self) {
             try await SubprocessBudget.run(
                 URL(fileURLWithPath: "/bin/sh"),
                 argumentsForOutputFixture(),
-                SubprocessBudget(timeout: .seconds(60), maxOutputBytes: 8))
+                SubprocessBudget(timeout: imageDeadline, maxOutputBytes: 8))
         }
-        #expect(ContinuousClock.now - started < .seconds(8))
+        let bound = Self.stallAllowance
+        #expect(elapsed(since: started, bound: bound) < bound)
         let result = try await SubprocessBudget.run(
             URL(fileURLWithPath: "/bin/sh"), ["-c", "printf 1234; printf 5678 >&2"],
             SubprocessBudget(timeout: .seconds(2), maxOutputBytes: 8))
@@ -155,10 +175,11 @@ struct SubprocessBudgetTests {
         await #expect(throws: ProcessTimedOutError.self) {
             try await SubprocessBudget.run(
                 URL(fileURLWithPath: "/bin/sh"),
-                ["-c", "exec 1>&- 2>&-; sleep 20 & echo $! > '\(pidFile)'; trap '' TERM; exec sleep 120"],
+                ["-c", "exec 1>&- 2>&-; sleep 120 & echo $! > '\(pidFile)'; trap '' TERM; exec sleep 120"],
                 SubprocessBudget(timeout: .milliseconds(200)))
         }
-        #expect(ContinuousClock.now - started < .seconds(10))
+        let bound = Self.stallAllowance
+        #expect(elapsed(since: started, bound: bound) < bound)
     }
 
     @Test func anExitedChildWithOpenDescendantPipesCannotReportSuccess() async throws {
@@ -176,10 +197,11 @@ struct SubprocessBudgetTests {
         await #expect(throws: ProcessTimedOutError.self) {
             try await SubprocessBudget.run(
                 URL(fileURLWithPath: "/bin/sh"),
-                ["-c", "sleep 20 & echo $! > '\(pidFile)'; exit 0"],
+                ["-c", "sleep 120 & echo $! > '\(pidFile)'; exit 0"],
                 SubprocessBudget(timeout: .milliseconds(200)))
         }
-        #expect(ContinuousClock.now - started < .seconds(10))
+        let bound = Self.stallAllowance
+        #expect(elapsed(since: started, bound: bound) < bound)
     }
 
     @Test func varstoreThirtySecondWatchdogIsEffectiveWithProductionRunner() async throws {
@@ -193,7 +215,7 @@ struct SubprocessBudgetTests {
             printf incomplete > "$output"
             trap '' TERM
             echo $$ > '\(pidFile)'
-            exec sleep 120
+            exec sleep 300
             """, at: executable)
         let varstore = UEFIVarstore(logger: Logger(label: "varstore-budget"), qemuImgPath: executable)
         let started = ContinuousClock.now
@@ -204,8 +226,10 @@ struct SubprocessBudgetTests {
             #expect(error.timeout == .seconds(30))
             #expect(error.failureClassification == .transient)
         }
-        let elapsed = ContinuousClock.now - started
-        #expect(elapsed >= .seconds(30) && elapsed < .seconds(40))
+        let watchdog = SubprocessBudget.varstore.timeout
+        let bound = watchdog + Self.stallAllowance
+        let took = elapsed(since: started, bound: bound)
+        #expect(took >= watchdog && took < bound)
         let pid = try #require(
             Int32(String(contentsOfFile: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
         #expect(!ProcessRunner.isAlive(pid: pid))
