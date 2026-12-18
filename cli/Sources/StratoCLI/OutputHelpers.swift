@@ -22,6 +22,13 @@ func formatDate(_ date: Date?) -> String {
     return formatter.string(from: date)
 }
 
+/// A byte count in binary units, e.g. "1.5 GiB", for table output.
+func formatByteCount(_ bytes: Int64) -> String {
+    let formatter = ByteCountFormatter()
+    formatter.countStyle = .memory
+    return formatter.string(fromByteCount: bytes)
+}
+
 /// Handles a 202 mutation response: waits for the mutation to finish (default)
 /// or prints its id and returns (`--no-wait`). A failed mutation throws
 /// `CLIError.operationFailed`, which exits nonzero.

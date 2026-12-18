@@ -204,6 +204,41 @@ sudo deploy/compose/memory-growth-test.sh \
 Run it as an account that can read `qemu:///system`; the script deletes its VM
 on exit.
 
+### Sandbox suspension (STR-312)
+
+`deploy/compose/sandbox-suspend-test.py` exercises suspended sandboxes on a
+Firecracker agent host. It starts a sandbox whose main process fills an
+in-memory ballast and ticks a counter, then suspends it with
+`POST stop {"suspend": true}`. It requires verified, VMM-destroyed evidence from
+the API, and then checks the host itself: no Firecracker process may remain for
+the sandbox, and its cgroup must be gone or hold no memory. With `--quota`, it
+also checks that the reserved memory dropped by the sandbox's grant while the
+sandbox count stayed the same. `POST start` must then restore the same kernel
+boot, the same workload PID, a counter that continued from where it stopped,
+and an unchanged ballast hash. The quota reservation must also return.
+
+`--restart-agent-command` restarts the agent while the sandbox is suspended.
+`--burst N` suspends N more sandboxes and starts them all at once. It reports
+p50/p95/p99 restore latency both as the client saw it, which includes queueing
+for a restore permit, and as the agent reported it. It also samples the agent's
+suspension journal to find the most restores in flight, which must not exceed
+`--restore-cap`:
+
+```bash
+sudo deploy/compose/sandbox-suspend-test.py \
+  --origin "$ORIGIN" --api-key "$(cat "$KEY_FILE")" \
+  --project "$PROJECT_ID" --quota "$QUOTA_ID" \
+  --strato "$PWD/cli/.build/debug/strato" \
+  --restart-agent-command "systemctl restart strato-agent" \
+  --burst 10 --report /tmp/str312.json
+```
+
+Run it as root on the agent host. It uses the CLI only for guest exec, and it
+deletes its sandboxes on exit unless you pass `--keep`. The default image is
+`docker.io/library/busybox:latest`. Pass `--network` to test a sandbox with a
+NIC, which also covers the isolated shadow TAP used during checkpoint
+validation.
+
 ### QEMU block policy, TRIM, and multiqueue
 
 STR-269 needs a guest with the Strato guest agent plus `fio` and `fstrim`, and

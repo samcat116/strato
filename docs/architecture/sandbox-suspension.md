@@ -124,15 +124,17 @@ generation fence, cancellation and quota ownership rather than a separate resume
 route. Backend failures before resume may fall back to verified File restore;
 after resume, the guest may have advanced and must not be rewound silently.
 
-## Validation blocker in this selected environment
+## Real KVM acceptance
 
-The workspace has Swift 6.4.0 and can run agent tests, but `/dev/kvm` is absent and
-Firecracker is not installed on PATH. No real capture/load, VMM RSS/cgroup floor,
-process/network continuity, failover lifecycle, restore herd load test, or latency
-percentiles have been demonstrated here. No live infrastructure, credentials,
-security settings, merge, or deployment are changed. The lifecycle must
-be verified on an authorized disposable KVM fixture before this
-issue can be completed or either dependent feature enabled.
+The fixture suites prove ordering and recovery contracts, not real capture/load,
+the VMM RSS/cgroup floor, process continuity, agent-restart behavior, or restore
+latency under a herd. `deploy/compose/sandbox-suspend-test.py` measures those on
+a Firecracker agent host; see
+[sandbox suspension in the E2E runbook](../development/e2e-testing.md#sandbox-suspension-str-312).
+The documented floor for a suspended sandbox is no Firecracker process and no
+cgroup memory on the host; only the checkpoint's bytes on disk remain. Until a
+run of that script on real KVM is recorded, this issue stays open and neither
+dependent feature (automatic idle suspension, UFFD restore) may be enabled.
 
 Journal-backed wake and explicit restore bind the requested running generation before the first load await and recheck it immediately before the durable resuming commit and resume RPC. A newer stop or delete leaves the replacement paused; activity recovery after committed destruction is permitted only for the original suspension generation.
 

@@ -60,6 +60,15 @@ struct SandboxCommand: AsyncParsableCommand {
                     table.addRow(["environment", sandbox.environment])
                     table.addRow(["cpus", String(sandbox.cpus)])
                     table.addRow(["exit code", sandbox.exitCode.map(String.init) ?? ""])
+                    if let suspension = sandbox.suspension {
+                        table.addRow(["checkpoint", suspension.checkpointId])
+                        table.addRow(["checkpoint size", formatByteCount(suspension.storageBytes)])
+                        table.addRow(["checkpoint verified", suspension.verified ? "yes" : "no"])
+                        table.addRow(["vmm destroyed", suspension.vmmDestroyed ? "yes" : "no"])
+                        if let restore = suspension.restoreDurationMilliseconds {
+                            table.addRow(["last restore", "\(restore) ms"])
+                        }
+                    }
                     table.addRow(["expires", formatDate(sandbox.expiresAt)])
                     table.addRow(["created", formatDate(sandbox.createdAt)])
                     return table
@@ -161,17 +170,32 @@ struct SandboxCommand: AsyncParsableCommand {
         @Flag(name: .long, help: "Return immediately instead of waiting.") var noWait = false
     }
 
-    struct Stop: ResourceActionCommand {
-        static let configuration = CommandConfiguration(abstract: "Stop a sandbox.")
-        static let resourceLabel = "Sandbox"
-        static let action: ResourceAction = {
-            AcceptedMutation(
-                id: try await $0.stopSandbox(path: .init(sandboxID: $1)).accepted.body.json.mutationId)
-        }
-        static let pastTense = "stopped"
+    struct Stop: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "Stop a sandbox.",
+            discussion: """
+                By default the sandbox is paused: its microVM stays resident on the host and keeps \
+                its memory reservation. With --suspend, the agent checkpoints the guest, verifies \
+                the checkpoint, then destroys the microVM, freeing its host memory. 'sandbox start' \
+                (or an exec) restores it where it left off.
+                """)
+
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Sandbox id.") var id: String
+        @Flag(name: .long, help: "Checkpoint the sandbox and free its host memory instead of pausing it.")
+        var suspend = false
         @Flag(name: .long, help: "Return immediately instead of waiting.") var noWait = false
+
+        func run() async throws {
+            try await runHandlingCLIErrors {
+                let env = try CLIEnvironment.resolve(global)
+                let client = env.makeClient()
+                let accepted = try await requestSandboxStop(client, sandboxID: id, suspend: suspend)
+                try await handleMutation(
+                    accepted, client: client, noWait: noWait,
+                    format: global.output, successMessage: "Sandbox \(id) \(suspend ? "suspended" : "stopped").")
+            }
+        }
     }
 
     struct Restart: ResourceActionCommand {
