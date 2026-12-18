@@ -9,6 +9,7 @@ import {
 import { Database, Loader2, ShieldCheck, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { errorMessage } from "@/lib/errors";
+import { describeCephCapacity } from "@/lib/ceph-capacity";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -462,6 +463,17 @@ function CephStorageDialogEditor({
                       ? `Registered · health ${cluster.health}`
                       : "No Ceph cluster is registered for this site."}
                   </div>
+                  {cluster?.capacity && (
+                    <div
+                      className={
+                        cluster.capacity.acceptsNewStorage
+                          ? "mt-0.5 text-xs text-muted-foreground"
+                          : "mt-0.5 text-xs text-destructive"
+                      }
+                    >
+                      {describeCephCapacity(cluster.capacity)}
+                    </div>
+                  )}
                 </div>
                 {cluster && (
                   <span className="rounded-full bg-muted px-2 py-1 font-mono text-[10px] uppercase text-muted-foreground">

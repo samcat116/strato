@@ -269,8 +269,9 @@ of an operable system:
 - **Node decommission** — `ceph orch host drain <host>` before a site
   removes an agent, and `Site.status = draining` should stop OSD growth.
 - **Near-full** — Ceph stops accepting writes at `full_ratio`. The control
-  plane should surface it and refuse new volume placement well before then,
-  rather than letting a create fail at the agent.
+  plane surfaces observed usage and refuses new volume placement at the
+  nearfull ratio (`CephCapacityAdmission`, STR-163), rather than letting a
+  create fail at the agent. Recording that observation is still to be built.
 - **Upgrades** — `ceph orch upgrade start --image <version>` is staged and
   resumable; cluster version belongs alongside the existing agent
   auto-update story (`agent-updates.md`).
@@ -312,7 +313,8 @@ using nearly nothing; and near-full is a cluster-wide property spanning
 every project in the site, so a site can refuse writes while every project
 is under quota. Keep charging provisioned bytes — it is the predictable
 number for tenants — but treat cluster capacity as a separate admission
-check rather than assuming quota implies headroom.
+check rather than assuming quota implies headroom. STR-163 built that check;
+see [Ceph pools: quota is not capacity](./storage.md#ceph-pools-quota-is-not-capacity).
 
 ## What the existing orchestration seams do now
 

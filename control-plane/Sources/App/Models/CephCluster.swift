@@ -97,10 +97,15 @@ struct CephClusterResponse: Content {
     let capacityBytes: Int64?
     let usedBytes: Int64?
     let observedAt: Date?
+    /// Observed cluster usage judged against the admission ceiling. Distinct
+    /// from every quota's provisioned bytes (STR-163).
+    let capacity: CephCapacityAssessment
     let createdAt: Date?
     let updatedAt: Date?
 
-    init(from cluster: CephCluster) {
+    /// `now` must come from ``ClusterClock`` so staleness is judged on the
+    /// database's clock, not a replica's.
+    init(from cluster: CephCluster, at now: Date) {
         id = cluster.id
         siteId = cluster.$site.id
         fsid = cluster.fsid
@@ -112,6 +117,7 @@ struct CephClusterResponse: Content {
         capacityBytes = cluster.capacityBytes
         usedBytes = cluster.usedBytes
         observedAt = cluster.observedAt
+        capacity = CephCapacityAdmission.assess(cluster, at: now)
         createdAt = cluster.createdAt
         updatedAt = cluster.updatedAt
     }

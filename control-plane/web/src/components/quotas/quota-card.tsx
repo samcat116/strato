@@ -88,8 +88,10 @@ export function QuotaCard({
           decimals={1}
           percent={utilization.memoryPercent}
         />
+        {/* Provisioned bytes, not what thin Ceph images actually consume:
+            a site's real cluster usage is shown with its Ceph cluster. */}
         <UsageBar
-          label="Storage"
+          label="Storage (provisioned)"
           used={usage.reservedStorageGB}
           limit={limits.maxStorageGB}
           unit="GiB"

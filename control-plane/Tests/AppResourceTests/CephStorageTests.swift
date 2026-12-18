@@ -1288,6 +1288,140 @@ final class CephStorageTests {
         }
     }
 
+    @Test("Ceph pools refuse new storage past the cluster's capacity ceiling, independent of quota")
+    func clusterCapacityAdmission() async throws {
+        try await withFixture { fixture in
+            let cluster = try await registerCluster(fixture)
+            #expect(cluster.capacity.state == .unobserved)
+            #expect(cluster.capacity.acceptsNewStorage)
+            let clusterID = try #require(cluster.id)
+            let access = try await configureAccess(fixture)
+            let poolID = try #require(access.storagePool.id)
+            _ = try await registerCephAgent(fixture, name: "rbd-capacity")
+            let projectID = try fixture.project.requireID()
+            let gib: Int64 = 1 << 30
+
+            func createVolume(_ name: String, poolId: UUID?) async throws -> (HTTPStatus, String, UUID?) {
+                var result: (HTTPStatus, String, UUID?) = (.internalServerError, "", nil)
+                try await fixture.app.test(.POST, "/api/volumes") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+                    try req.content.encode(
+                        CreateVolumeRequest(
+                            name: name, description: nil, projectId: projectID, environment: nil,
+                            sizeGB: 1, format: poolId == nil ? nil : "raw", volumeType: "data",
+                            sourceImageId: nil, iopsTotal: nil, bpsTotal: nil, poolId: poolId))
+                } afterResponse: { response in
+                    let id =
+                        response.status == .accepted
+                        ? try response.content.decode(AcceptedMutation<VolumeResponse>.self).resource.id
+                        : nil
+                    result = (response.status, response.body.string, id)
+                }
+                return result
+            }
+            func observe(used: Int64, capacity: Int64 = 100 << 30, at observedAt: Date = Date()) async throws {
+                let row = try #require(await CephCluster.find(clusterID, on: fixture.app.db))
+                row.capacityBytes = capacity
+                row.usedBytes = used
+                row.observedAt = observedAt
+                try await row.save(on: fixture.app.db)
+            }
+            func poolCapacity() async throws -> StoragePoolCapacityStatus? {
+                var status: StoragePoolCapacityStatus?
+                try await fixture.app.test(.GET, "/api/projects/\(projectID)/storage-pools") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+                } afterResponse: { response in
+                    #expect(response.status == .ok)
+                    #expect(!response.body.string.contains("usedBytes"))
+                    let pools = try response.content.decode([StoragePoolResponse].self)
+                    #expect(pools.first { $0.mode == .local }?.clusterCapacity == nil)
+                    status = pools.first { $0.id == poolID }?.clusterCapacity
+                }
+                return status
+            }
+
+            // No observer has written `ceph df` yet: fail open.
+            let (unobservedStatus, _, unobservedID) = try await createVolume("unobserved", poolId: poolID)
+            #expect(unobservedStatus == .accepted)
+            #expect(try await poolCapacity()?.state == .unobserved)
+            let volumeID = try #require(unobservedID)
+            var placed: Volume?
+            for _ in 0..<100 {
+                placed = try await Volume.find(volumeID, on: fixture.app.db)
+                if placed?.reconcilerAgentId != nil { break }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            let volume = try #require(placed)
+            #expect(volume.reconcilerAgentId != nil)
+            volume.observedGeneration = volume.generation
+            volume.status = .available
+            volume.convergencePhase = nil
+            try await volume.save(on: fixture.app.db)
+
+            // Comfortably below the ceiling.
+            try await observe(used: 50 * gib)
+            #expect(try await poolCapacity()?.state == .available)
+            #expect(try await createVolume("headroom", poolId: poolID).0 == .accepted)
+
+            // At 90% every new commitment in the pool is refused with a
+            // reason that is not about quota, though no quota is near its limit.
+            try await observe(used: 90 * gib)
+            let poolStatus = try #require(try await poolCapacity())
+            #expect(poolStatus.state == .nearFull)
+            #expect(!poolStatus.acceptsNewStorage)
+            var clusterRead: CephClusterResponse?
+            try await fixture.app.test(.GET, try clusterPath(fixture)) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+            } afterResponse: { response in
+                clusterRead = try response.content.decode(CephClusterResponse.self)
+            }
+            let observed = try #require(clusterRead).capacity
+            #expect(observed.state == .nearFull)
+            #expect(observed.usedBytes == 90 * gib)
+            #expect(observed.capacityBytes == 100 * gib)
+            #expect(observed.usedRatio == 0.9)
+
+            let (refusedStatus, refusedBody, _) = try await createVolume("refused", poolId: poolID)
+            #expect(refusedStatus == .conflict)
+            #expect(refusedBody.contains("90% full"))
+            #expect(refusedBody.contains("separate from your quota"))
+            for (path, body) in [
+                ("resize", try JSONEncoder().encode(ResizeVolumeRequest(sizeGB: 2))),
+                (
+                    "snapshot",
+                    try JSONEncoder().encode(
+                        CreateSnapshotRequest(name: "near-full", description: nil, ttlSeconds: nil))
+                ),
+                (
+                    "clone",
+                    try JSONEncoder().encode(
+                        CloneVolumeRequest(name: "near-full-clone", description: nil))
+                ),
+            ] {
+                try await fixture.app.test(.POST, "/api/volumes/\(volumeID)/\(path)") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+                    req.headers.contentType = .json
+                    req.body = ByteBuffer(data: body)
+                } afterResponse: { response in
+                    #expect(response.status == .conflict, "\(path)")
+                    #expect(response.body.string.contains("admission limit"), "\(path)")
+                }
+            }
+            #expect(try await Volume.find(volumeID, on: fixture.app.db)?.size == volume.size)
+            #expect(try await VolumeSnapshot.query(on: fixture.app.db).count() == 0)
+            #expect(try await Volume.query(on: fixture.app.db).count() == 2)
+
+            // The cluster is not the local pool's concern.
+            #expect(try await createVolume("local-while-ceph-full", poolId: nil).0 == .accepted)
+
+            // A stale near-full observation fails open rather than blocking
+            // every Ceph create behind a dead observer.
+            try await observe(used: 90 * gib, at: Date().addingTimeInterval(-3_600))
+            #expect(try await poolCapacity()?.state == .stale)
+            #expect(try await createVolume("stale", poolId: poolID).0 == .accepted)
+        }
+    }
+
     /// Ceph volumes are raw RBD images with no qcow2 layer, so a checkpoint's
     /// machine state has nowhere to live on them (STR-161). The refusal is at
     /// admission, says so plainly, and lifts when the volume is read-only —

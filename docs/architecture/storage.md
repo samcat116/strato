@@ -908,6 +908,39 @@ The enabling migration recomputes both `volume_count` and the complete
 responses would keep showing the pre-upgrade storage reservation until an
 unrelated create, resize, delete or quota update happened to trigger a resync.
 
+### Ceph pools: quota is not capacity
+
+On a Ceph pool the table above still holds, and that is deliberate (STR-163).
+RBD images are thin and clones consume only their own writes, so provisioned
+bytes overstate what a project really uses. They stay the quota basis anyway:
+they are the predictable number for a tenant, and charging actual COW
+consumption would make one tenant's bill depend on how other tenants' data
+diverges. A Ceph volume snapshot also keeps its parent-sized charge (Sam,
+2026-12-17), even though `rbd snap create` costs almost nothing at capture and
+the snapshot only grows toward that size as the volume diverges.
+
+Quota passing no longer implies the cluster has room. `CephCapacityAdmission`
+is a second, independent check on every new storage commitment in a Ceph pool:
+data volume create, VM boot volume, clone, grow, and snapshot. It reads the
+cluster's last observed raw usage (`CephCluster.capacityBytes`/`usedBytes`, from
+`ceph df`) and refuses with `409` once usage reaches 85%, Ceph's default
+`nearfull_ratio`, leaving the band up to the default `full_ratio` (95%) for
+existing thin volumes to keep growing into. The check compares a ratio rather
+than adding the request's provisioned size, because a new thin image costs the
+cluster nothing when it is created.
+
+A cluster with no observation, or one older than 15 minutes, is admitted
+without the check. Ceph itself still stops writes at `full_ratio`, so a stalled
+observer degrades to the behavior from before this check rather than blocking
+every Ceph create. No probe writes the observation for external clusters yet;
+until one does, the check is inert.
+
+The two numbers are surfaced separately. Quota cards label storage as
+provisioned. The site's Ceph cluster read (`GET /api/sites/{id}/ceph-cluster`)
+carries a `capacity` assessment with the observed bytes, and a project's
+storage-pool list carries only whether each Ceph pool is admitting new storage,
+since the byte counts describe a cluster shared with other projects.
+
 `ResourceQuota` also gained an optional `max_volumes` count limit. Optional where
 `max_vms` and `max_sandboxes` are required, because the only plausible backfill
 was `max_vms` and it is the wrong one: a deployment that gives each VM a data
