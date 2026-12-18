@@ -17,6 +17,10 @@ extension Strato_Agent_V1_NodeDependencyID: Codable {
         case .cephClient: return "ceph_client"
         case .cephCluster: return "ceph_cluster"
         case .hostMemoryProfile: return "host_memory_profile"
+        case .hostStorage: return "host_storage"
+        case .qemuImg: return "qemu_img"
+        case .firecracker: return "firecracker"
+        case .sandboxGuestImage: return "sandbox_guest_image"
         case .unspecified, .UNRECOGNIZED: return ""
         }
     }
@@ -30,12 +34,27 @@ extension Strato_Agent_V1_NodeDependencyID: Codable {
         case "ceph_client": self = .cephClient
         case "ceph_cluster": self = .cephCluster
         case "host_memory_profile": self = .hostMemoryProfile
+        case "host_storage": self = .hostStorage
+        case "qemu_img": self = .qemuImg
+        case "firecracker": self = .firecracker
+        case "sandbox_guest_image": self = .sandboxGuestImage
         default: return nil
         }
     }
 
     public static var knownCases: [Self] {
-        [.spire, .libvirt, .ovnOvs, .frr, .cephClient, .cephCluster, .hostMemoryProfile]
+        [
+            .spire, .libvirt, .ovnOvs, .frr, .cephClient, .cephCluster, .hostMemoryProfile, .hostStorage, .qemuImg,
+            .firecracker, .sandboxGuestImage,
+        ]
+    }
+
+    /// Dependencies a peer may report only once the session negotiated
+    /// `AgentProtocolCompatibility.hostRuntimeDependencies`: their IDs and the
+    /// capabilities they affect are closed-enum values an older control plane
+    /// would reject.
+    public static var hostRuntimeCases: Set<Self> {
+        [.hostStorage, .qemuImg, .firecracker, .sandboxGuestImage]
     }
 
     public init(from decoder: any Swift.Decoder) throws {
@@ -318,6 +337,8 @@ extension Strato_Agent_V1_NodeCapability: Codable {
         case .networkResolver: return "network_resolver"
         case .dynamicRouting: return "dynamic_routing"
         case .cephVolumes: return "ceph_volumes"
+        case .firecrackerPlacement: return "firecracker_placement"
+        case .sandboxPlacement: return "sandbox_placement"
         case .unspecified, .UNRECOGNIZED: return ""
         }
     }
@@ -331,6 +352,8 @@ extension Strato_Agent_V1_NodeCapability: Codable {
         case "network_resolver": self = .networkResolver
         case "dynamic_routing": self = .dynamicRouting
         case "ceph_volumes": self = .cephVolumes
+        case "firecracker_placement": self = .firecrackerPlacement
+        case "sandbox_placement": self = .sandboxPlacement
         default: return nil
         }
     }
@@ -338,8 +361,16 @@ extension Strato_Agent_V1_NodeCapability: Codable {
     public static var knownCases: [Self] {
         [
             .workloadIdentity, .qemuPlacement, .overlayNetworking, .sandboxNetworking, .networkResolver,
-            .dynamicRouting, .cephVolumes,
+            .dynamicRouting, .cephVolumes, .firecrackerPlacement, .sandboxPlacement,
         ]
+    }
+
+    /// Capabilities that only host-runtime dependencies affect. Agents that did
+    /// not negotiate `AgentProtocolCompatibility.hostRuntimeDependencies`
+    /// never report them, so their absence means "no opinion", not
+    /// "withdrawn" (the control plane's `Agent.hostRuntimeAllows`).
+    public static var hostRuntimeCases: Set<Self> {
+        [.firecrackerPlacement, .sandboxPlacement]
     }
 
     public init(from decoder: any Swift.Decoder) throws {
@@ -563,4 +594,27 @@ extension Strato_Agent_V1_NodeDependencyObservation: Codable {
         try container.encode(_jsonAffectedCapabilities, forKey: .affectedCapabilities)
     }
 
+}
+
+extension Strato_Agent_V1_NodeDependencyObservation {
+    /// Whether this observation names a dependency or capability that only a
+    /// peer agreeing to `AgentProtocolCompatibility.hostRuntimeDependencies`
+    /// can decode (STR-343).
+    public var requiresHostRuntimeDependencyCapability: Bool {
+        NodeDependencyID.hostRuntimeCases.contains(_jsonId)
+            || _jsonAffectedCapabilities.contains { NodeCapability.hostRuntimeCases.contains($0) }
+    }
+
+    /// The observations a peer can decode, given the capabilities negotiated
+    /// with it. `agreedCapabilities` is nil before negotiation (registration
+    /// is sent before the control plane answers with an agreement), which
+    /// reports only what every major-1 peer understands.
+    public static func reportable(
+        _ observations: [Self], agreedCapabilities: [String]?
+    ) -> [Self] {
+        if agreedCapabilities?.contains(AgentProtocolCompatibility.hostRuntimeDependencies) == true {
+            return observations
+        }
+        return observations.filter { !$0.requiresHostRuntimeDependencyCapability }
+    }
 }

@@ -15902,7 +15902,7 @@ components:
       properties:
         id:
           type: string
-          enum: [spire, libvirt, ovn_ovs, frr, ceph_client, ceph_cluster, host_memory_profile]
+          enum: [spire, libvirt, ovn_ovs, frr, ceph_client, ceph_cluster, host_memory_profile, host_storage, qemu_img, firecracker, sandbox_guest_image]
         role:
           type: string
           enum: [identity, compute, networking, routing, storage]
@@ -15957,6 +15957,8 @@ components:
               - network_resolver
               - dynamic_routing
               - ceph_volumes
+              - firecracker_placement
+              - sandbox_placement
     StorageDevice:
       type: object
       description: >-

@@ -8893,7 +8893,7 @@ export interface components {
         };
         NodeDependencyObservation: {
             /** @enum {string} */
-            id: "spire" | "libvirt" | "ovn_ovs" | "frr" | "ceph_client" | "ceph_cluster" | "host_memory_profile";
+            id: "spire" | "libvirt" | "ovn_ovs" | "frr" | "ceph_client" | "ceph_cluster" | "host_memory_profile" | "host_storage" | "qemu_img" | "firecracker" | "sandbox_guest_image";
             /** @enum {string} */
             role: "identity" | "compute" | "networking" | "routing" | "storage";
             /** @enum {string} */
@@ -8916,7 +8916,7 @@ export interface components {
             consecutiveFailures: number;
             remediationCount: number;
             restartCount: number;
-            affectedCapabilities: ("workload_identity" | "qemu_placement" | "overlay_networking" | "sandbox_networking" | "network_resolver" | "dynamic_routing" | "ceph_volumes")[];
+            affectedCapabilities: ("workload_identity" | "qemu_placement" | "overlay_networking" | "sandbox_networking" | "network_resolver" | "dynamic_routing" | "ceph_volumes" | "firecracker_placement" | "sandbox_placement")[];
         };
         /** @description One durable physical whole-disk observation. `devicePath` may change across reboots; a non-null identity pair is the stable identity. */
         StorageDevice: {

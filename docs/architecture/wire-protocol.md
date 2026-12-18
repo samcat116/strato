@@ -52,7 +52,11 @@ the whole message, so a sender may use a new value only after a negotiated
 capability says the peer understands it. Observation-only enums with an explicit
 `UNKNOWN` case are marked `// Open:` in the schema; an unrecognized value from a
 newer peer decodes as that fallback instead of rejecting the report, so adding an
-observed status needs no capability. UUID strings are validated and
+observed status needs no capability. The first such capability is
+`node-dependency/host-runtime-v1` (STR-343): it lets an agent report the
+`host_storage`, `qemu_img`, `firecracker`, and `sandbox_guest_image` dependency
+IDs and the `firecracker_placement` and `sandbox_placement` capabilities on
+heartbeats. Registration precedes the agreement, so it never carries them. UUID strings are validated and
 canonicalized throughout nested messages at binary encode/decode boundaries,
 preserving the case-insensitive identity semantics of the former UUID models
 without dropping unknown Protobuf fields. Stored-manifest quarantine and salvage

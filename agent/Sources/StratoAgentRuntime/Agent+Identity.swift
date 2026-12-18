@@ -363,9 +363,16 @@ extension Agent {
         // Refresh after every registration-time recovery attempt and host
         // probe. The capability report and dependency snapshot must describe
         // the same host state in this registration message.
+        //
+        // Registration goes out before the control plane answers with a
+        // protocol agreement, so it carries only observations every major-1
+        // control plane decodes. The host-runtime checks (STR-343) are covered
+        // here by the preflight gate above, and reach the control plane on the
+        // first heartbeat once the agreement says it understands them.
         let dependencyObservations: [NodeDependencyObservation]
         if let dependencyManager {
-            dependencyObservations = await dependencyManager.refresh()
+            dependencyObservations = NodeDependencyObservation.reportable(
+                await dependencyManager.refresh(), agreedCapabilities: nil)
         } else {
             dependencyObservations = []
         }
@@ -415,6 +422,13 @@ extension Agent {
         _ = await storageDeviceInventory.refreshForRegistration()
         await sendObservedStateReport()
 
+        // Registration could not carry the host-runtime observations (STR-343).
+        // Deliver them now rather than on the next 20-second heartbeat, so the
+        // control plane's view of storage and runtime health has no gap after
+        // a reconnect.
+        if protocolAgreement?.capabilities.contains(AgentProtocolCompatibility.hostRuntimeDependencies) == true {
+            await sendHeartbeat()
+        }
     }
 
     /// Arm the wait before sending: a response may arrive while the transport

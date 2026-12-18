@@ -2882,6 +2882,12 @@ enum NodeCapability {
   NODE_CAPABILITY_NETWORK_RESOLVER = 5;
   NODE_CAPABILITY_DYNAMIC_ROUTING = 6;
   NODE_CAPABILITY_CEPH_VOLUMES = 7;
+  // New Firecracker VM placement. Sent only under the
+  // `node-dependency/host-runtime-v1` protocol capability.
+  NODE_CAPABILITY_FIRECRACKER_PLACEMENT = 8;
+  // New sandbox placement. Sent only under the
+  // `node-dependency/host-runtime-v1` protocol capability.
+  NODE_CAPABILITY_SANDBOX_PLACEMENT = 9;
 }
 
 // Open: an unrecognized value from a newer peer decodes as NODE_DEPENDENCY_COMPATIBILITY_UNKNOWN.
@@ -2945,6 +2951,17 @@ enum NodeDependencyID {
   NODE_DEPENDENCY_ID_CEPH_CLIENT = 5;
   NODE_DEPENDENCY_ID_CEPH_CLUSTER = 6;
   NODE_DEPENDENCY_ID_HOST_MEMORY_PROFILE = 7;
+  // The configured VM storage, volume storage, and image cache directories:
+  // present, on the filesystem they were on at startup, writable, not
+  // read-only. Sent only under the `node-dependency/host-runtime-v1` protocol
+  // capability, as are the three IDs below.
+  NODE_DEPENDENCY_ID_HOST_STORAGE = 8;
+  // The qemu-img binary used to create and convert VM disks.
+  NODE_DEPENDENCY_ID_QEMU_IMG = 9;
+  // The Firecracker binary, /dev/kvm access, and the API socket directory.
+  NODE_DEPENDENCY_ID_FIRECRACKER = 10;
+  // The sandbox guest base image on disk.
+  NODE_DEPENDENCY_ID_SANDBOX_GUEST_IMAGE = 11;
 }
 
 // The latest level-triggered observation of one node dependency.

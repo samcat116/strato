@@ -62,7 +62,8 @@ struct AgentProtocolSessionTests {
                 try await AgentProtocolSession.load(agentID: id, sessionID: first, on: app.db)
             }
             let current = try await AgentProtocolSession.load(agentID: id, sessionID: second, on: app.db)
-            #expect(current.offer.capabilities.isEmpty)
+            #expect(current.offer.capabilities == AgentProtocolCompatibility.localOffer.capabilities)
+            #expect(current.agreement.capabilities == [AgentProtocolCompatibility.hostRuntimeDependencies])
             try await sql.raw("UPDATE agents SET administratively_offline = TRUE WHERE id = \(bind: id)").run()
             await #expect(throws: Abort.self) {
                 try await AgentProtocolSession.load(agentID: id, sessionID: second, on: app.db)

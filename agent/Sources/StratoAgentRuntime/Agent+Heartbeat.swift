@@ -185,7 +185,11 @@ extension Agent {
         }
 
         let resources = await getAgentResources()
-        let dependencyObservations = await dependencyManager?.observations() ?? []
+        // Host-runtime observations (STR-343) use closed-enum values an older
+        // control plane would reject, so they go only where this session's
+        // agreement says the control plane understands them.
+        let dependencyObservations = NodeDependencyObservation.reportable(
+            await dependencyManager?.observations() ?? [], agreedCapabilities: agreement.capabilities)
 
         let message = AgentHeartbeatMessage(
             agentId: effectiveAgentID,

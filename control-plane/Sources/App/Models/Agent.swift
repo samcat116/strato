@@ -587,6 +587,30 @@ extension Agent {
         }
     }
 
+    /// Gate for the capabilities only host-runtime dependencies affect
+    /// (`firecracker_placement`, `sandbox_placement`; STR-343).
+    ///
+    /// Unlike `dependencyAllows`, absence is not refusal: an agent that did
+    /// not negotiate `node-dependency/host-runtime-v1` never reports these,
+    /// and its registration-time probe (`hypervisors`, `sandboxCapable`) stays
+    /// the authority, as it always was. Once any observation affecting the
+    /// capability is on record, it must be fresh and healthy — a stale report
+    /// fails closed exactly like the libvirt one does.
+    func hostRuntimeAllows(_ capability: NodeCapability, at instant: ClusterInstant) -> Bool {
+        guard dependencyObservations.contains(where: { $0.affectedCapabilities.values.contains(capability) }) else {
+            return true
+        }
+        return dependencyAllows(capability, at: instant)
+    }
+
+    /// Whether new sandboxes may be placed here: the registration-time probe,
+    /// the host memory fence, and fresh host-runtime health (STR-343). The
+    /// raw `sandboxCapable` is only the first of these.
+    func effectiveSandboxCapable(at instant: ClusterInstant) -> Bool {
+        sandboxCapable && hostMemoryProfileAllowsPlacement(at: instant)
+            && hostRuntimeAllows(.sandboxPlacement, at: instant)
+    }
+
     /// Memory profile failures (especially KSM unmerging) fence every backend,
     /// including Firecracker VMs and sandboxes without networking.
     func hostMemoryProfileAllowsPlacement(at instant: ClusterInstant) -> Bool {
@@ -608,7 +632,11 @@ extension Agent {
         guard hostMemoryProfileAllowsPlacement(at: instant) else { return [] }
         return hypervisors.filter { support in
             guard support.available else { return false }
-            return support.type != .qemu || dependencyAllows(.qemuPlacement, at: instant)
+            switch support.type {
+            case .qemu: return dependencyAllows(.qemuPlacement, at: instant)
+            case .firecracker: return hostRuntimeAllows(.firecrackerPlacement, at: instant)
+            default: return true
+            }
         }.map(\.type)
     }
 
@@ -670,7 +698,7 @@ extension Agent {
         case .volumeSnapshot, .vmCheckpoint:
             backend = .qemu
         case .sandboxSnapshot:
-            guard sandboxCapable else { return false }
+            guard effectiveSandboxCapable(at: instant) else { return false }
             backend = .firecracker
         case .unspecified, .UNRECOGNIZED:
             return false
@@ -679,6 +707,7 @@ extension Agent {
         return hypervisors.contains {
             $0.type == backend && $0.available && $0.supportsSnapshots
                 && (backend != .qemu || dependencyAllows(.qemuPlacement, at: instant))
+                && (backend != .firecracker || hostRuntimeAllows(.firecrackerPlacement, at: instant))
         }
     }
 
@@ -892,7 +921,7 @@ struct AgentResponse: Content {
         self.operatingSystem = agent.hostOperatingSystem
         self.hypervisors = agent.hypervisors
         self.networkCapability = agent.networkCapability.flatMap(NetworkCapability.init(rawValue:))
-        self.sandboxCapable = agent.sandboxCapable
+        self.sandboxCapable = agent.effectiveSandboxCapable(at: instant)
         self.sandboxNetworkingCapable = agent.effectiveSandboxNetworkingCapable(at: instant)
         self.tpmCapable = agent.tpmCapable
         self.resolverCapable = agent.effectiveResolverCapable(at: instant)
@@ -950,7 +979,7 @@ extension Agent {
             if backend.supportsGuestExec == true { result.insert(prefix + ":guest_exec") }
             if backend.supportsVolumeIoLimits == true { result.insert(prefix + ":volume_io_limits") }
         }
-        if sandboxCapable && hostMemoryProfileAllowsPlacement(at: instant) { result.insert("sandbox") }
+        if effectiveSandboxCapable(at: instant) { result.insert("sandbox") }
         if effectiveSandboxNetworkingCapable(at: instant) { result.insert("sandbox_networking") }
         if supportsInterVMNetworking(at: instant) {
             result.insert("overlay_networking")

@@ -1046,6 +1046,14 @@ public nonisolated enum Strato_Agent_V1_NodeCapability: SwiftProtobuf.Enum, Swif
   case networkResolver // = 5
   case dynamicRouting // = 6
   case cephVolumes // = 7
+
+  /// New Firecracker VM placement. Sent only under the
+  /// `node-dependency/host-runtime-v1` protocol capability.
+  case firecrackerPlacement // = 8
+
+  /// New sandbox placement. Sent only under the
+  /// `node-dependency/host-runtime-v1` protocol capability.
+  case sandboxPlacement // = 9
   case UNRECOGNIZED(Int)
 
   public init() {
@@ -1062,6 +1070,8 @@ public nonisolated enum Strato_Agent_V1_NodeCapability: SwiftProtobuf.Enum, Swif
     case 5: self = .networkResolver
     case 6: self = .dynamicRouting
     case 7: self = .cephVolumes
+    case 8: self = .firecrackerPlacement
+    case 9: self = .sandboxPlacement
     default: self = .UNRECOGNIZED(rawValue)
     }
   }
@@ -1076,6 +1086,8 @@ public nonisolated enum Strato_Agent_V1_NodeCapability: SwiftProtobuf.Enum, Swif
     case .networkResolver: return 5
     case .dynamicRouting: return 6
     case .cephVolumes: return 7
+    case .firecrackerPlacement: return 8
+    case .sandboxPlacement: return 9
     case .UNRECOGNIZED(let i): return i
     }
   }
@@ -1090,6 +1102,8 @@ public nonisolated enum Strato_Agent_V1_NodeCapability: SwiftProtobuf.Enum, Swif
     .networkResolver,
     .dynamicRouting,
     .cephVolumes,
+    .firecrackerPlacement,
+    .sandboxPlacement,
   ]
 
 }
@@ -1322,6 +1336,21 @@ public nonisolated enum Strato_Agent_V1_NodeDependencyID: SwiftProtobuf.Enum, Sw
   case cephClient // = 5
   case cephCluster // = 6
   case hostMemoryProfile // = 7
+
+  /// The configured VM storage, volume storage, and image cache directories:
+  /// present, on the filesystem they were on at startup, writable, not
+  /// read-only. Sent only under the `node-dependency/host-runtime-v1` protocol
+  /// capability, as are the three IDs below.
+  case hostStorage // = 8
+
+  /// The qemu-img binary used to create and convert VM disks.
+  case qemuImg // = 9
+
+  /// The Firecracker binary, /dev/kvm access, and the API socket directory.
+  case firecracker // = 10
+
+  /// The sandbox guest base image on disk.
+  case sandboxGuestImage // = 11
   case UNRECOGNIZED(Int)
 
   public init() {
@@ -1338,6 +1367,10 @@ public nonisolated enum Strato_Agent_V1_NodeDependencyID: SwiftProtobuf.Enum, Sw
     case 5: self = .cephClient
     case 6: self = .cephCluster
     case 7: self = .hostMemoryProfile
+    case 8: self = .hostStorage
+    case 9: self = .qemuImg
+    case 10: self = .firecracker
+    case 11: self = .sandboxGuestImage
     default: self = .UNRECOGNIZED(rawValue)
     }
   }
@@ -1352,6 +1385,10 @@ public nonisolated enum Strato_Agent_V1_NodeDependencyID: SwiftProtobuf.Enum, Sw
     case .cephClient: return 5
     case .cephCluster: return 6
     case .hostMemoryProfile: return 7
+    case .hostStorage: return 8
+    case .qemuImg: return 9
+    case .firecracker: return 10
+    case .sandboxGuestImage: return 11
     case .UNRECOGNIZED(let i): return i
     }
   }
@@ -1366,6 +1403,10 @@ public nonisolated enum Strato_Agent_V1_NodeDependencyID: SwiftProtobuf.Enum, Sw
     .cephClient,
     .cephCluster,
     .hostMemoryProfile,
+    .hostStorage,
+    .qemuImg,
+    .firecracker,
+    .sandboxGuestImage,
   ]
 
 }
@@ -16812,7 +16853,7 @@ nonisolated extension Strato_Agent_V1_NetworkCapability: SwiftProtobuf._ProtoNam
 }
 
 nonisolated extension Strato_Agent_V1_NodeCapability: SwiftProtobuf._ProtoNameProviding {
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0NODE_CAPABILITY_UNSPECIFIED\0\u{1}NODE_CAPABILITY_WORKLOAD_IDENTITY\0\u{1}NODE_CAPABILITY_QEMU_PLACEMENT\0\u{1}NODE_CAPABILITY_OVERLAY_NETWORKING\0\u{1}NODE_CAPABILITY_SANDBOX_NETWORKING\0\u{1}NODE_CAPABILITY_NETWORK_RESOLVER\0\u{1}NODE_CAPABILITY_DYNAMIC_ROUTING\0\u{1}NODE_CAPABILITY_CEPH_VOLUMES\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0NODE_CAPABILITY_UNSPECIFIED\0\u{1}NODE_CAPABILITY_WORKLOAD_IDENTITY\0\u{1}NODE_CAPABILITY_QEMU_PLACEMENT\0\u{1}NODE_CAPABILITY_OVERLAY_NETWORKING\0\u{1}NODE_CAPABILITY_SANDBOX_NETWORKING\0\u{1}NODE_CAPABILITY_NETWORK_RESOLVER\0\u{1}NODE_CAPABILITY_DYNAMIC_ROUTING\0\u{1}NODE_CAPABILITY_CEPH_VOLUMES\0\u{1}NODE_CAPABILITY_FIRECRACKER_PLACEMENT\0\u{1}NODE_CAPABILITY_SANDBOX_PLACEMENT\0")
 }
 
 nonisolated extension Strato_Agent_V1_NodeDependencyCompatibility: SwiftProtobuf._ProtoNameProviding {
@@ -16832,7 +16873,7 @@ nonisolated extension Strato_Agent_V1_NodeDependencyFunctionalState: SwiftProtob
 }
 
 nonisolated extension Strato_Agent_V1_NodeDependencyID: SwiftProtobuf._ProtoNameProviding {
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0NODE_DEPENDENCY_ID_UNSPECIFIED\0\u{1}NODE_DEPENDENCY_ID_SPIRE\0\u{1}NODE_DEPENDENCY_ID_LIBVIRT\0\u{1}NODE_DEPENDENCY_ID_OVN_OVS\0\u{1}NODE_DEPENDENCY_ID_FRR\0\u{1}NODE_DEPENDENCY_ID_CEPH_CLIENT\0\u{1}NODE_DEPENDENCY_ID_CEPH_CLUSTER\0\u{1}NODE_DEPENDENCY_ID_HOST_MEMORY_PROFILE\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0NODE_DEPENDENCY_ID_UNSPECIFIED\0\u{1}NODE_DEPENDENCY_ID_SPIRE\0\u{1}NODE_DEPENDENCY_ID_LIBVIRT\0\u{1}NODE_DEPENDENCY_ID_OVN_OVS\0\u{1}NODE_DEPENDENCY_ID_FRR\0\u{1}NODE_DEPENDENCY_ID_CEPH_CLIENT\0\u{1}NODE_DEPENDENCY_ID_CEPH_CLUSTER\0\u{1}NODE_DEPENDENCY_ID_HOST_MEMORY_PROFILE\0\u{1}NODE_DEPENDENCY_ID_HOST_STORAGE\0\u{1}NODE_DEPENDENCY_ID_QEMU_IMG\0\u{1}NODE_DEPENDENCY_ID_FIRECRACKER\0\u{1}NODE_DEPENDENCY_ID_SANDBOX_GUEST_IMAGE\0")
 }
 
 nonisolated extension Strato_Agent_V1_NodeDependencyOwnership: SwiftProtobuf._ProtoNameProviding {

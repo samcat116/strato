@@ -560,7 +560,7 @@ actor WorkloadPlacementService {
                     supportsInterVMNetworking: agent.supportsInterVMNetworking(at: instant),
                     supportsMetadataService: agent.metadataServiceCapable,
                     siteID: agent.$site.id,
-                    supportsSandboxWorkloads: agent.sandboxCapable,
+                    supportsSandboxWorkloads: agent.effectiveSandboxCapable(at: instant),
                     supportsSandboxNetworking: agent.effectiveSandboxNetworkingCapable(at: instant),
                     supportsVTPM: agent.tpmCapable,
                     supportsVsock: agent.supportsVsock,
