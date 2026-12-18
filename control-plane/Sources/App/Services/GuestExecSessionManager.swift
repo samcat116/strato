@@ -181,13 +181,14 @@ final class GuestExecSessionManager: @unchecked Sendable {
         userId: String,
         websocket: WebSocket?,
         outputSink: (any BrowserFrameSink)? = nil,
+        reservedLease: InteractiveSessionLease? = nil,
         now: Date = Date()
     ) throws -> PendingExecSession {
         // Checked before consuming the pending session, so a refused attach
-        // can be retried within the pending TTL.
-        guard let lease = app.interactiveSessionAdmission.admit(.exec) else {
-            throw GuestExecSessionError.capacityExceeded
-        }
+        // can be retried within the pending TTL. A caller with its own
+        // one-shot admission to consume first reserves the slot up front; see
+        // `reserveExecCapacity`.
+        let lease = try reservedLease ?? reserveExecCapacity()
         let output = (outputSink ?? websocket.map { WebSocketFrameSink(websocket: $0) }).map { sink in
             BoundedBrowserOutput(sink: sink, admission: app.interactiveSessionAdmission) {
                 [weak self] failure in
@@ -215,6 +216,21 @@ final class GuestExecSessionManager: @unchecked Sendable {
             ])
 
         return session
+    }
+
+    /// Reserve a replica session slot for an exec attach that has its own
+    /// one-shot admission to consume before `attachSession`.
+    ///
+    /// A sandbox attach consumes its durable activity lease before attaching,
+    /// and a consumed lease cannot be activated again. Refusing on capacity
+    /// after that would make the advertised retry impossible, so the slot is
+    /// reserved first and handed to `attachSession(reservedLease:)`. Release
+    /// it if the attach is abandoned; releasing is idempotent.
+    func reserveExecCapacity() throws -> InteractiveSessionLease {
+        guard let lease = app.interactiveSessionAdmission.admit(.exec) else {
+            throw GuestExecSessionError.capacityExceeded
+        }
+        return lease
     }
 
     private func attachSessionLocked(

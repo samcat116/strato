@@ -157,10 +157,18 @@ struct GuestExecWebSocketController: RouteCollection {
             // this resource, and have been minted for this user.
             let session: GuestExecSessionManager.PendingExecSession
             var activatedAdmission: UUID?
+            var reservedLease: InteractiveSessionLease?
             do {
                 if resource.kind == .sandbox {
                     try manager.validatePendingSandboxSession(
                         sessionId: sessionId, resourceId: resourceId, userId: userId)
+                }
+                // Reserve the replica slot before consuming the sandbox's
+                // one-shot activity lease, so a capacity refusal leaves both
+                // the pending session and the lease for a retry (STR-330).
+                let reserved = try manager.reserveExecCapacity()
+                reservedLease = reserved
+                if resource.kind == .sandbox {
                     guard let leaseID = UUID(uuidString: sessionId)
                     else {
                         throw Abort(.conflict, reason: "Command admission is unavailable")
@@ -173,8 +181,11 @@ struct GuestExecWebSocketController: RouteCollection {
                     resourceKind: resource.kind,
                     resourceId: resourceId.uuidString,
                     userId: userId,
-                    websocket: ws
+                    websocket: ws,
+                    reservedLease: reserved
                 )
+                // The session owns the slot now; it releases it on teardown.
+                reservedLease = nil
                 if resource.kind == .virtualMachine, let id = UUID(uuidString: sessionId) {
                     do { try await VMExecSessionLimits.attach(id: id, on: req.db) } catch {
                         await manager.endSession(
@@ -183,6 +194,7 @@ struct GuestExecWebSocketController: RouteCollection {
                     }
                 }
             } catch {
+                reservedLease?.release()
                 // No start could be dispatched before attach succeeded. This
                 // process can release its own rejected claim; crash/reconnect
                 // without such proof retains unknown activity instead.

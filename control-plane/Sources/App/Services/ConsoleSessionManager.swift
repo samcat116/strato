@@ -661,32 +661,43 @@ final class ConsoleSessionManager: @unchecked Sendable {
     }
 
     /// Send console connect message to agent
+    /// Ask the agent to open the console bridge for a registered session.
+    ///
+    /// The registry check and the send happen under the registry lock, the
+    /// same lock a serial takeover holds while it supersedes the previous
+    /// session (STR-330). Without that, a superseded controller that had not
+    /// yet dispatched its connect could send it after the newer session's,
+    /// and the agent — which evicts the previous serial bridge on every
+    /// connect — would evict the new owner and leave neither browser
+    /// connected. Returns false, sending nothing, when the session is no
+    /// longer registered.
+    @discardableResult
     func sendConsoleConnect(
         sessionId: String, vmId: String, agentKey: String, stream: ConsoleStream = .serial
-    ) async throws {
-        app.logger.info(
-            "Sending console connect to agent",
-            metadata: [
-                "strato.session.kind": .string("console"), "strato.session.id": .string(sessionId),
-                "strato.vm.id": .string(vmId),
-                "strato.agent.identity": .string(agentKey),
-                "stream": .string(stream.protocolValue),
-            ])
-
+    ) async throws -> Bool {
         let message = ConsoleConnectMessage(
             vmId: vmId,
             sessionId: sessionId,
             stream: stream
         )
 
-        try await sendMessageToAgent(message, agentKey: agentKey)
+        let dispatched = try lock.withLock { () throws -> Bool in
+            guard sessions[sessionId] != nil else { return false }
+            try sendMessageToAgentNow(message, agentKey: agentKey)
+            return true
+        }
 
         app.logger.info(
-            "Console connect message sent successfully",
+            dispatched
+                ? "Console connect message sent to agent"
+                : "Console connect skipped: the session was superseded or closed before it was dispatched",
             metadata: [
                 "strato.session.kind": .string("console"), "strato.session.id": .string(sessionId),
                 "strato.vm.id": .string(vmId),
+                "strato.agent.identity": .string(agentKey),
+                "stream": .string(stream.protocolValue),
             ])
+        return dispatched
     }
 
     /// Send console disconnect message to agent
@@ -711,6 +722,12 @@ final class ConsoleSessionManager: @unchecked Sendable {
     // MARK: - Private Helpers
 
     private func sendMessageToAgent<T: WebSocketMessage>(_ message: T, agentKey: String) async throws {
+        try sendMessageToAgentNow(message, agentKey: agentKey)
+    }
+
+    /// Enqueue on the agent socket without suspending, so a caller holding
+    /// `lock` fixes the order of its message relative to other sends.
+    private func sendMessageToAgentNow<T: WebSocketMessage>(_ message: T, agentKey: String) throws {
         app.logger.debug("Looking up WebSocket for agent", metadata: ["strato.agent.identity": .string(agentKey)])
 
         guard let websocket = app.websocketManager.getConnection(agentKey: agentKey) else {

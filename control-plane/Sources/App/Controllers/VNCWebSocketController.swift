@@ -227,13 +227,12 @@ struct VNCWebSocketController: RouteCollection {
                     switch event {
                     case .connect:
                         do {
-                            try await manager.sendConsoleConnect(
+                            connected = try await manager.sendConsoleConnect(
                                 sessionId: sessionId,
                                 vmId: vmId.uuidString,
                                 agentKey: session.agentKey,
                                 stream: .vnc
                             )
-                            connected = true
                         } catch {
                             req.logger.error("Failed to connect to agent graphics console: \(error)")
                             manager.removeSession(sessionId: sessionId)

@@ -298,6 +298,54 @@ final class InteractiveSessionPressureTests: BaseTestCase {
         }
     }
 
+    @Test("A superseded serial session never dispatches its connect after the newer one")
+    func supersededSerialConnectIsNotDispatched() async throws {
+        try await withTestApp { app in
+            let manager = app.consoleSessionManager
+            let vmId = UUID().uuidString
+            let owner = agentKey("console-agent")
+            let first = UUID().uuidString
+            let second = UUID().uuidString
+            try manager.createSession(sessionId: first, vmId: vmId, agentKey: owner, userId: nil, websocket: nil)
+            try manager.createSession(sessionId: second, vmId: vmId, agentKey: owner, userId: nil, websocket: nil)
+
+            // The newer session dispatches (there is no agent socket here, so
+            // the attempt surfaces as agentNotConnected).
+            await #expect(throws: ConsoleSessionError.self) {
+                try await manager.sendConsoleConnect(sessionId: second, vmId: vmId, agentKey: owner)
+            }
+            // The superseded controller's late connect is dropped before it
+            // reaches the agent, so it cannot evict the new owner.
+            #expect(try await !manager.sendConsoleConnect(sessionId: first, vmId: vmId, agentKey: owner))
+            #expect(manager.hasSession(sessionId: second))
+        }
+    }
+
+    @Test("A reserved exec slot is carried into the attach rather than admitted twice")
+    func reservedExecSlot() async throws {
+        try await withTestApp { app in
+            install(Self.small, on: app)
+            let exec = app.guestExecSessionManager
+            let userId = UUID().uuidString
+            let pending = exec.createPendingSession(
+                resourceKind: .sandbox, resourceId: UUID().uuidString, agentKey: agentKey("exec-agent"),
+                userId: userId, command: ["/bin/sh"], env: nil, workingDir: nil, tty: false, rows: nil, cols: nil)
+            let reserved = try exec.reserveExecCapacity()
+            #expect(app.interactiveSessionAdmission.snapshot.sessions == 1)
+            _ = try exec.attachSession(
+                sessionId: pending.sessionId, resourceKind: .sandbox, resourceId: pending.resourceId,
+                userId: userId, websocket: nil, reservedLease: reserved)
+            #expect(app.interactiveSessionAdmission.snapshot.sessions == 1)
+            // The session's teardown frees the slot once; a later release of
+            // the same reservation by an error path is a no-op.
+            await exec.endSession(sessionId: pending.sessionId, outcome: .refused, reason: "test")
+            #expect(app.interactiveSessionAdmission.snapshot.sessions == 0)
+            reserved.release()
+            #expect(app.interactiveSessionAdmission.snapshot.sessions == 0)
+            #expect(app.interactiveSessionAdmission.snapshot.refusedSessions == 0)
+        }
+    }
+
     @Test("Console and exec share the replica session ceiling")
     func sharedCeiling() async throws {
         try await withTestApp { app in
