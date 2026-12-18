@@ -38,14 +38,24 @@ struct ConsoleWebSocketController: RouteCollection {
                     "strato.agent.identity": .string(agentKey),
                 ])
 
-            // Create session in ConsoleSessionManager
-            req.consoleSessionManager.createSession(
-                sessionId: sessionId,
-                vmId: vmIdString,
-                agentKey: agentKey,
-                userId: userId,
-                websocket: ws
-            )
+            // Create session in ConsoleSessionManager. This also supersedes
+            // any earlier serial viewer of the VM, telling that browser why.
+            do {
+                try req.consoleSessionManager.createSession(
+                    sessionId: sessionId,
+                    vmId: vmIdString,
+                    agentKey: agentKey,
+                    userId: userId,
+                    websocket: ws
+                )
+            } catch {
+                // The replica-wide interactive ceiling refused the session;
+                // the refusal is already counted and logged. 1013 is "try
+                // again later".
+                try? await ws.send("error: \(error.localizedDescription)")
+                try? await ws.close(code: .unknown(1013))
+                return
+            }
 
             // WebSocketKit's frame-callback setters are loop-bound
             // (`NIOLoopBoundBox`): calling them from this task — which runs on

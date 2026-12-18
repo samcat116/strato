@@ -2,6 +2,7 @@ import Foundation
 import Vapor
 import StratoShared
 import NIOConcurrencyHelpers
+import NIOWebSocket
 
 /// Manages console sessions between frontend WebSockets and agents
 /// This is NOT an actor to avoid event loop conflicts with NIO WebSockets
@@ -15,6 +16,13 @@ final class ConsoleSessionManager: @unchecked Sendable {
 
     /// Maps sessionId -> frontend WebSocket
     private var frontendConnections: [String: WebSocket] = [:]
+
+    /// Maps sessionId -> bounded, ordered output toward the browser (STR-330).
+    /// Absent only for sessions created without a socket (unit tests).
+    private var outputs: [String: BoundedBrowserOutput] = [:]
+
+    /// Maps sessionId -> this session's slot under the replica-wide ceiling.
+    private var leases: [String: InteractiveSessionLease] = [:]
 
     /// Maps sessionId -> ConsoleSessionInfo
     private var sessions: [String: ConsoleSessionInfo] = [:]
@@ -67,16 +75,47 @@ final class ConsoleSessionManager: @unchecked Sendable {
 
     // MARK: - Session Management
 
-    /// Register a new console session
+    /// Register a new console session.
+    ///
+    /// The serial console has exactly one owner per VM (STR-330). The agent
+    /// already evicts the previous serial bridge when a new connect arrives,
+    /// but until now the previous browser was never told: its tab sat on a
+    /// silent terminal. Registering a new serial session therefore supersedes
+    /// any earlier one *visibly* — the old browser gets a final `error:` line
+    /// naming the takeover and a close — and removes it here, so the control
+    /// plane and the agent agree on who owns the console. The graphics console
+    /// is exempt: QEMU multiplexes RFB clients, so a second viewer is
+    /// supported rather than stale.
+    ///
+    /// Throws `ConsoleSessionError.capacityExceeded` when the replica-wide
+    /// interactive ceiling refuses the session; nothing is registered or
+    /// superseded then.
     func createSession(
         sessionId: String,
         vmId: String,
         agentKey: String,
         userId: String?,
         stream: ConsoleStream = .serial,
-        websocket: WebSocket?
-    ) {
-        lock.withLock {
+        websocket: WebSocket?,
+        outputSink: (any BrowserFrameSink)? = nil
+    ) throws {
+        let kind: InteractiveSessionKind = stream == .vnc ? .graphicsConsole : .serialConsole
+        guard let lease = app.interactiveSessionAdmission.admit(kind) else {
+            throw ConsoleSessionError.capacityExceeded
+        }
+        let output = makeOutput(sessionId: sessionId, websocket: websocket, sink: outputSink)
+
+        let superseded = lock.withLock { () -> [RemovedConsoleSession] in
+            var superseded: [RemovedConsoleSession] = []
+            if stream == .serial {
+                let previous = (vmSessions[vmId] ?? []).filter { sessions[$0]?.stream == .serial }
+                for previousId in previous {
+                    if let removed = removeSessionLocked(sessionId: previousId) {
+                        superseded.append(removed)
+                    }
+                }
+            }
+
             let sessionInfo = ConsoleSessionInfo(
                 sessionId: sessionId,
                 vmId: vmId,
@@ -90,11 +129,24 @@ final class ConsoleSessionManager: @unchecked Sendable {
             if let websocket {
                 frontendConnections[sessionId] = websocket
             }
-
-            if vmSessions[vmId] == nil {
-                vmSessions[vmId] = []
+            if let output {
+                outputs[sessionId] = output
             }
-            vmSessions[vmId]?.insert(sessionId)
+            leases[sessionId] = lease
+            vmSessions[vmId, default: []].insert(sessionId)
+            return superseded
+        }
+
+        for removed in superseded {
+            app.logger.info(
+                "Serial console superseded by a newer session",
+                metadata: [
+                    "strato.session.kind": .string("console"),
+                    "strato.session.id": .string(removed.session.sessionId),
+                    "strato.vm.id": .string(vmId),
+                    "supersededBy": .string(sessionId),
+                ])
+            removed.close(reason: Self.supersededReason, code: .normalClosure)
         }
 
         app.logger.info(
@@ -104,6 +156,22 @@ final class ConsoleSessionManager: @unchecked Sendable {
                 "strato.vm.id": .string(vmId),
                 "strato.agent.identity": .string(agentKey),
             ])
+    }
+
+    /// What a serial viewer is told when a newer session takes the console.
+    /// Also the reason the agent reports for the bridge it evicts.
+    static let supersededReason = "This console was opened in another session; it is now connected there"
+
+    /// Bounded output for a session whose browser socket (or test sink) is
+    /// known. A failure ends the session: see `abortSession`.
+    private func makeOutput(
+        sessionId: String, websocket: WebSocket?, sink: (any BrowserFrameSink)?
+    ) -> BoundedBrowserOutput? {
+        guard let sink = sink ?? websocket.map({ WebSocketFrameSink(websocket: $0) }) else { return nil }
+        return BoundedBrowserOutput(sink: sink, admission: app.interactiveSessionAdmission) {
+            [weak self] failure in
+            self?.abortSession(sessionId: sessionId, failure: failure)
+        }
     }
 
     // MARK: - Pending graphics sessions (issue #566)
@@ -161,42 +229,27 @@ final class ConsoleSessionManager: @unchecked Sendable {
         vmId: String,
         userId: String,
         websocket: WebSocket?,
+        outputSink: (any BrowserFrameSink)? = nil,
         now: Date = Date()
     ) throws -> PendingConsoleSession {
-        let session = try lock.withLock { () -> PendingConsoleSession in
-            if sessions[sessionId] != nil {
-                throw ConsoleSessionError.alreadyAttached(sessionId)
+        guard let lease = app.interactiveSessionAdmission.admit(.graphicsConsole) else {
+            throw ConsoleSessionError.capacityExceeded
+        }
+        let output = makeOutput(sessionId: sessionId, websocket: websocket, sink: outputSink)
+        let attached: Result<PendingConsoleSession, any Error> = lock.withLock {
+            Result {
+                try attachVNCSessionLocked(
+                    sessionId: sessionId, vmId: vmId, userId: userId, websocket: websocket, output: output,
+                    lease: lease, now: now)
             }
-            guard let pending = pendingSessions[sessionId] else {
-                sweepExpiredPendingLocked(now: now)
-                throw ConsoleSessionError.sessionNotFound(sessionId)
-            }
-            guard pending.expiresAt > now else {
-                pendingSessions.removeValue(forKey: sessionId)
-                throw ConsoleSessionError.sessionExpired(sessionId)
-            }
-            // Compare as UUIDs so casing differences between the minted id and
-            // the path parameter cannot cause a false mismatch.
-            let vmMatches = UUID(uuidString: pending.vmId) == UUID(uuidString: vmId)
-            let userMatches = UUID(uuidString: pending.userId) == UUID(uuidString: userId)
-            guard vmMatches, userMatches else {
-                throw ConsoleSessionError.sessionMismatch(sessionId)
-            }
-
-            pendingSessions.removeValue(forKey: sessionId)
-            sessions[sessionId] = ConsoleSessionInfo(
-                sessionId: sessionId,
-                vmId: pending.vmId,
-                agentKey: pending.agentKey,
-                userId: pending.userId,
-                stream: .vnc,
-                createdAt: now
-            )
-            if let websocket {
-                frontendConnections[sessionId] = websocket
-            }
-            vmSessions[pending.vmId, default: []].insert(sessionId)
-            return pending
+        }
+        let session: PendingConsoleSession
+        switch attached {
+        case .success(let value):
+            session = value
+        case .failure(let error):
+            lease.release()
+            throw error
         }
 
         app.logger.info(
@@ -209,6 +262,55 @@ final class ConsoleSessionManager: @unchecked Sendable {
         return session
     }
 
+    /// Caller holds `lock`.
+    private func attachVNCSessionLocked(
+        sessionId: String,
+        vmId: String,
+        userId: String,
+        websocket: WebSocket?,
+        output: BoundedBrowserOutput?,
+        lease: InteractiveSessionLease,
+        now: Date
+    ) throws -> PendingConsoleSession {
+        if sessions[sessionId] != nil {
+            throw ConsoleSessionError.alreadyAttached(sessionId)
+        }
+        guard let pending = pendingSessions[sessionId] else {
+            sweepExpiredPendingLocked(now: now)
+            throw ConsoleSessionError.sessionNotFound(sessionId)
+        }
+        guard pending.expiresAt > now else {
+            pendingSessions.removeValue(forKey: sessionId)
+            throw ConsoleSessionError.sessionExpired(sessionId)
+        }
+        // Compare as UUIDs so casing differences between the minted id and
+        // the path parameter cannot cause a false mismatch.
+        let vmMatches = UUID(uuidString: pending.vmId) == UUID(uuidString: vmId)
+        let userMatches = UUID(uuidString: pending.userId) == UUID(uuidString: userId)
+        guard vmMatches, userMatches else {
+            throw ConsoleSessionError.sessionMismatch(sessionId)
+        }
+
+        pendingSessions.removeValue(forKey: sessionId)
+        sessions[sessionId] = ConsoleSessionInfo(
+            sessionId: sessionId,
+            vmId: pending.vmId,
+            agentKey: pending.agentKey,
+            userId: pending.userId,
+            stream: .vnc,
+            createdAt: now
+        )
+        if let websocket {
+            frontendConnections[sessionId] = websocket
+        }
+        if let output {
+            outputs[sessionId] = output
+        }
+        leases[sessionId] = lease
+        vmSessions[pending.vmId, default: []].insert(sessionId)
+        return pending
+    }
+
     /// Drop pending sessions past their TTL. Lazy rather than timer-driven:
     /// mints are rare, so sweeping on each one is cheaper than a background
     /// task and has no lifecycle of its own. Caller holds the lock.
@@ -216,22 +318,97 @@ final class ConsoleSessionManager: @unchecked Sendable {
         pendingSessions = pendingSessions.filter { $0.value.expiresAt > now }
     }
 
+    /// Everything a removed session held, captured under the lock so the
+    /// browser can be told and closed after it is released.
+    struct RemovedConsoleSession {
+        let session: ConsoleSessionInfo
+        let websocket: WebSocket?
+
+        /// Tell the browser why, where its stream still allows it, then close.
+        ///
+        /// The serial frontend renders `error: ` lines at any point, so a serial
+        /// session always gets its reason. A graphics session gets one only
+        /// before `ready`: after it the socket is noVNC's, and a text frame
+        /// would be read as part of the RFB stream.
+        ///
+        /// The close always arms the stalled-peer deadline. The session is
+        /// already unregistered, so no later output can reach the overflow
+        /// teardown: a browser that stopped reading would otherwise keep its
+        /// socket, its queued writes, and their share of the replica budget
+        /// for as long as it stays silent.
+        func close(reason: String?, code: WebSocketErrorCode) {
+            guard let websocket else { return }
+            if let reason {
+                switch session.stream {
+                case .vnc:
+                    if !session.readyNotified { websocket.send(ConsoleSessionManager.errorControlFrame(reason)) }
+                default:
+                    websocket.send("error: \(reason)")
+                }
+            }
+            websocket.closeAbandoningStalledPeer(code: code)
+        }
+    }
+
+    /// Caller holds `lock`. Removes every trace of the session and returns
+    /// what the caller needs to finish tearing it down outside the lock.
+    private func removeSessionLocked(sessionId: String) -> RemovedConsoleSession? {
+        guard let sessionInfo = sessions.removeValue(forKey: sessionId) else { return nil }
+        let websocket = frontendConnections.removeValue(forKey: sessionId)
+        outputs.removeValue(forKey: sessionId)?.close()
+        leases.removeValue(forKey: sessionId)?.release()
+        vmSessions[sessionInfo.vmId]?.remove(sessionId)
+        if vmSessions[sessionInfo.vmId]?.isEmpty == true {
+            vmSessions.removeValue(forKey: sessionInfo.vmId)
+        }
+        app.logger.info(
+            "Console session removed",
+            metadata: [
+                "strato.session.kind": .string("console"), "strato.session.id": .string(sessionId),
+                "strato.vm.id": .string(sessionInfo.vmId),
+            ])
+        return RemovedConsoleSession(session: sessionInfo, websocket: websocket)
+    }
+
     /// Remove a console session
     func removeSession(sessionId: String) {
-        lock.withLock {
-            if let sessionInfo = sessions.removeValue(forKey: sessionId) {
-                frontendConnections.removeValue(forKey: sessionId)
-                vmSessions[sessionInfo.vmId]?.remove(sessionId)
+        _ = lock.withLock { removeSessionLocked(sessionId: sessionId) }
+    }
 
-                if vmSessions[sessionInfo.vmId]?.isEmpty == true {
-                    vmSessions.removeValue(forKey: sessionInfo.vmId)
-                }
+    /// End a session whose browser output overflowed or failed (STR-330).
+    ///
+    /// The session leaves the registry first, so no further agent output is
+    /// routed to it and nothing stays registered for a dead socket. The agent
+    /// is told to tear down its bridge — the browser socket's own close
+    /// handler cannot do that any more, because it finds the session gone —
+    /// and the browser socket is closed without waiting on a peer that may
+    /// never read again.
+    func abortSession(sessionId: String, failure: BoundedBrowserOutput.Failure) {
+        guard let removed = lock.withLock({ removeSessionLocked(sessionId: sessionId) }) else { return }
+        let kind: InteractiveSessionKind = removed.session.stream == .vnc ? .graphicsConsole : .serialConsole
+        Telemetry.interactiveOutputAborted(kind: kind.rawValue, reason: failure.telemetryReason)
+        app.logger.warning(
+            "Closing console session: browser output \(failure.telemetryReason)",
+            metadata: [
+                "strato.session.kind": .string("console"), "strato.session.id": .string(sessionId),
+                "strato.vm.id": .string(removed.session.vmId),
+                "strato.agent.identity": .string(removed.session.agentKey),
+            ])
+        removed.close(
+            reason: failure.userMessage,
+            code: failure == .sessionBudgetExceeded || failure == .replicaBudgetExceeded
+                ? .messageTooLarge : .unexpectedServerError)
 
-                app.logger.info(
-                    "Console session removed",
+        let message = ConsoleDisconnectMessage(vmId: removed.session.vmId, sessionId: sessionId)
+        let agentKey = removed.session.agentKey
+        Task { [weak self] in
+            do {
+                try await self?.sendMessageToAgent(message, agentKey: agentKey)
+            } catch {
+                self?.app.logger.warning(
+                    "Could not tell the agent to close an aborted console session: \(error)",
                     metadata: [
                         "strato.session.kind": .string("console"), "strato.session.id": .string(sessionId),
-                        "strato.vm.id": .string(sessionInfo.vmId),
                     ])
             }
         }
@@ -259,26 +436,21 @@ final class ConsoleSessionManager: @unchecked Sendable {
     /// staying quiet — and a post-ready teardown is an ordinary disconnect the
     /// UI already reports.
     func closeSession(sessionId: String, fromAgentKey agentKey: String, reason: String?) {
-        let target = lock.withLock { () -> (websocket: WebSocket, session: ConsoleSessionInfo)? in
-            guard let session = sessions[sessionId], session.agentKey == agentKey,
-                let websocket = frontendConnections[sessionId]
-            else { return nil }
-            return (websocket, session)
-        }
-
         // A browser-initiated teardown gets here too, with the socket already
         // closing; closing it again is a no-op.
-        if let target {
-            if !target.session.readyNotified, let reason {
-                // Same shapes the two frontends already parse: JSON control
-                // frames for the graphics console, an `error: ` prefix for the
-                // serial one.
-                target.websocket.send(
-                    target.session.stream == .vnc ? Self.errorControlFrame(reason) : "error: \(reason)")
-            }
-            _ = target.websocket.close(code: .normalClosure)
+        let removed = lock.withLock { () -> RemovedConsoleSession? in
+            guard let session = sessions[sessionId] else { return nil }
+            guard session.agentKey == agentKey else { return nil }
+            return removeSessionLocked(sessionId: sessionId)
         }
-        removeSession(sessionId: sessionId, fromAgentKey: agentKey)
+        guard let removed else {
+            // Unknown is ordinary — the browser left first, or a newer serial
+            // session already superseded this one — so only a known session
+            // owned by a different agent is worth a warning.
+            removeSession(sessionId: sessionId, fromAgentKey: agentKey)
+            return
+        }
+        removed.close(reason: reason, code: .normalClosure)
         if let reason {
             app.logger.debug(
                 "Console session closed by agent",
@@ -295,11 +467,17 @@ final class ConsoleSessionManager: @unchecked Sendable {
     /// guessing its (random) id. The frontend-initiated `removeSession` needs
     /// no such check — a browser can only ever close its own session.
     func removeSession(sessionId: String, fromAgentKey agentKey: String) {
-        let owns = lock.withLock { () -> Bool in
-            guard let session = sessions[sessionId] else { return false }
-            return session.agentKey == agentKey
+        let owner = lock.withLock { sessions[sessionId]?.agentKey }
+        guard let owner else {
+            app.logger.debug(
+                "Console disconnect for a session that is already gone",
+                metadata: [
+                    "strato.session.kind": .string("console"), "strato.session.id": .string(sessionId),
+                    "strato.agent.identity": .string(agentKey),
+                ])
+            return
         }
-        guard owns else {
+        guard owner == agentKey else {
             app.logger.warning(
                 "Dropping console disconnect from an agent that does not own the session",
                 metadata: [
@@ -338,35 +516,29 @@ final class ConsoleSessionManager: @unchecked Sendable {
     /// attached browser gets a terminal error frame and a close — instead of
     /// a silently frozen terminal whose keystrokes go nowhere.
     func closeAllSessions(forAgent agentKey: String, reason: String) {
-        let closed: [(sessionId: String, websocket: WebSocket?)] = lock.withLock {
-            var closed: [(String, WebSocket?)] = []
+        let closed: [RemovedConsoleSession] = lock.withLock {
             // Minted-but-unattached graphics sessions go too: the socket they
             // were minted against is gone, so attaching one later could only
             // fail — and it would fail after the upgrade, where saying why is
             // hardest.
             pendingSessions = pendingSessions.filter { $0.value.agentKey != agentKey }
-            for (sessionId, session) in sessions where session.agentKey == agentKey {
-                sessions.removeValue(forKey: sessionId)
-                let websocket = frontendConnections.removeValue(forKey: sessionId)
-                vmSessions[session.vmId]?.remove(sessionId)
-                if vmSessions[session.vmId]?.isEmpty == true {
-                    vmSessions.removeValue(forKey: session.vmId)
-                }
-                closed.append((sessionId, websocket))
-            }
-            return closed
+            let doomed = sessions.values.filter { $0.agentKey == agentKey }.map(\.sessionId)
+            return doomed.compactMap { removeSessionLocked(sessionId: $0) }
         }
 
-        for (sessionId, websocket) in closed {
+        for removed in closed {
             app.logger.info(
                 "Closed console session: agent disconnected",
                 metadata: [
-                    "strato.session.kind": .string("console"), "strato.session.id": .string(sessionId),
+                    "strato.session.kind": .string("console"),
+                    "strato.session.id": .string(removed.session.sessionId),
                     "strato.agent.identity": .string(agentKey),
                 ])
-            guard let websocket else { continue }
+            // Historical behavior, kept: every stream gets the reason here,
+            // including a live graphics session.
+            guard let websocket = removed.websocket else { continue }
             websocket.send("error: \(reason)")
-            _ = websocket.close(code: .normalClosure)
+            websocket.closeAbandoningStalledPeer(code: .normalClosure)
         }
     }
 
@@ -379,9 +551,9 @@ final class ConsoleSessionManager: @unchecked Sendable {
     /// ownership gate `GuestExecSessionManager.frontendConnection` enforces.
     private func frontendConnection(
         sessionId: String, fromAgentKey agentKey: String, event: String
-    ) -> WebSocket? {
-        let (session, websocket) = lock.withLock {
-            (sessions[sessionId], frontendConnections[sessionId])
+    ) -> BoundedBrowserOutput? {
+        let (session, output) = lock.withLock {
+            (sessions[sessionId], outputs[sessionId])
         }
         guard let session else {
             app.logger.debug(
@@ -402,23 +574,24 @@ final class ConsoleSessionManager: @unchecked Sendable {
                 ])
             return nil
         }
-        return websocket
+        return output
     }
 
     /// Route console data from agent to frontend(s)
     func routeToFrontend(vmId: String, sessionId: String, data: Data, fromAgentKey agentKey: String) {
-        guard let ws = frontendConnection(sessionId: sessionId, fromAgentKey: agentKey, event: "data")
+        guard let output = frontendConnection(sessionId: sessionId, fromAgentKey: agentKey, event: "data")
         else {
             return
         }
 
-        // Send binary data to frontend
-        ws.send([UInt8](data))
+        // Bounded and ordered: a browser that cannot keep up ends its session
+        // rather than growing this replica's memory (STR-330).
+        output.send(.binary([UInt8](data)))
     }
 
     /// Notify the frontend that the console is ready for input
     func notifyFrontendReady(sessionId: String, fromAgentKey agentKey: String) {
-        guard let ws = frontendConnection(sessionId: sessionId, fromAgentKey: agentKey, event: "ready")
+        guard let output = frontendConnection(sessionId: sessionId, fromAgentKey: agentKey, event: "ready")
         else {
             return
         }
@@ -437,7 +610,7 @@ final class ConsoleSessionManager: @unchecked Sendable {
             sessions[sessionId]?.readyNotified = true
             return sessions[sessionId]?.stream ?? .serial
         }
-        ws.send(stream == .vnc ? Self.readyControlFrame : "ready")
+        output.send(.text(stream == .vnc ? Self.readyControlFrame : "ready"))
     }
 
     /// The last control frame the graphics console sends. Everything after it
@@ -488,32 +661,43 @@ final class ConsoleSessionManager: @unchecked Sendable {
     }
 
     /// Send console connect message to agent
+    /// Ask the agent to open the console bridge for a registered session.
+    ///
+    /// The registry check and the send happen under the registry lock, the
+    /// same lock a serial takeover holds while it supersedes the previous
+    /// session (STR-330). Without that, a superseded controller that had not
+    /// yet dispatched its connect could send it after the newer session's,
+    /// and the agent — which evicts the previous serial bridge on every
+    /// connect — would evict the new owner and leave neither browser
+    /// connected. Returns false, sending nothing, when the session is no
+    /// longer registered.
+    @discardableResult
     func sendConsoleConnect(
         sessionId: String, vmId: String, agentKey: String, stream: ConsoleStream = .serial
-    ) async throws {
-        app.logger.info(
-            "Sending console connect to agent",
-            metadata: [
-                "strato.session.kind": .string("console"), "strato.session.id": .string(sessionId),
-                "strato.vm.id": .string(vmId),
-                "strato.agent.identity": .string(agentKey),
-                "stream": .string(stream.protocolValue),
-            ])
-
+    ) async throws -> Bool {
         let message = ConsoleConnectMessage(
             vmId: vmId,
             sessionId: sessionId,
             stream: stream
         )
 
-        try await sendMessageToAgent(message, agentKey: agentKey)
+        let dispatched = try lock.withLock { () throws -> Bool in
+            guard sessions[sessionId] != nil else { return false }
+            try sendMessageToAgentNow(message, agentKey: agentKey)
+            return true
+        }
 
         app.logger.info(
-            "Console connect message sent successfully",
+            dispatched
+                ? "Console connect message sent to agent"
+                : "Console connect skipped: the session was superseded or closed before it was dispatched",
             metadata: [
                 "strato.session.kind": .string("console"), "strato.session.id": .string(sessionId),
                 "strato.vm.id": .string(vmId),
+                "strato.agent.identity": .string(agentKey),
+                "stream": .string(stream.protocolValue),
             ])
+        return dispatched
     }
 
     /// Send console disconnect message to agent
@@ -538,6 +722,12 @@ final class ConsoleSessionManager: @unchecked Sendable {
     // MARK: - Private Helpers
 
     private func sendMessageToAgent<T: WebSocketMessage>(_ message: T, agentKey: String) async throws {
+        try sendMessageToAgentNow(message, agentKey: agentKey)
+    }
+
+    /// Enqueue on the agent socket without suspending, so a caller holding
+    /// `lock` fixes the order of its message relative to other sends.
+    private func sendMessageToAgentNow<T: WebSocketMessage>(_ message: T, agentKey: String) throws {
         app.logger.debug("Looking up WebSocket for agent", metadata: ["strato.agent.identity": .string(agentKey)])
 
         guard let websocket = app.websocketManager.getConnection(agentKey: agentKey) else {
@@ -567,9 +757,12 @@ enum ConsoleSessionError: Error, LocalizedError {
     case sessionExpired(String)
     case sessionMismatch(String)
     case alreadyAttached(String)
+    case capacityExceeded
 
     var errorDescription: String? {
         switch self {
+        case .capacityExceeded:
+            return "This control-plane replica has reached its interactive session limit; try again shortly"
         case .sessionNotFound(let sessionId):
             return "Console session not found: \(sessionId)"
         case .agentNotConnected(let agentKey):

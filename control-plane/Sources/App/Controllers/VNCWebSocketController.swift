@@ -190,6 +190,11 @@ struct VNCWebSocketController: RouteCollection {
                         "strato.vm.id": .string(vmId.uuidString),
                         "strato.session.kind": .string("console"), "strato.session.id": .string(sessionId),
                     ])
+                if case ConsoleSessionError.capacityExceeded = error {
+                    try? await ws.send(ConsoleSessionManager.errorControlFrame(error.localizedDescription))
+                    try? await ws.close(code: .unknown(1013))
+                    return
+                }
                 try? await ws.send(
                     ConsoleSessionManager.errorControlFrame(
                         "Invalid, expired, or already attached console session"))
@@ -222,13 +227,12 @@ struct VNCWebSocketController: RouteCollection {
                     switch event {
                     case .connect:
                         do {
-                            try await manager.sendConsoleConnect(
+                            connected = try await manager.sendConsoleConnect(
                                 sessionId: sessionId,
                                 vmId: vmId.uuidString,
                                 agentKey: session.agentKey,
                                 stream: .vnc
                             )
-                            connected = true
                         } catch {
                             req.logger.error("Failed to connect to agent graphics console: \(error)")
                             manager.removeSession(sessionId: sessionId)
