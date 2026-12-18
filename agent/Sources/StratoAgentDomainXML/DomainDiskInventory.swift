@@ -26,10 +26,18 @@ public struct DomainDisk: Sendable, Equatable {
     public let serial: String?
     /// `<driver type='…'>` — the image format.
     public let driverType: String?
+    /// `<readonly/>` — libvirt leaves a read-only disk out of a snapshot by
+    /// default, which is what lets a raw config drive ride along with a
+    /// checkpoint of otherwise-qcow2 disks.
+    public let readonly: Bool
+    /// `<source protocol='…'>` of a `type='network'` disk — `rbd` for a Ceph
+    /// volume — and nil for every local disk.
+    public let sourceProtocol: String?
 
     public init(
         target: String, bus: String? = nil, type: String? = nil, device: String? = nil,
-        sourceFile: String? = nil, serial: String? = nil, driverType: String? = nil
+        sourceFile: String? = nil, serial: String? = nil, driverType: String? = nil,
+        readonly: Bool = false, sourceProtocol: String? = nil
     ) {
         self.target = target
         self.bus = bus
@@ -38,6 +46,16 @@ public struct DomainDisk: Sendable, Equatable {
         self.sourceFile = sourceFile
         self.serial = serial
         self.driverType = driverType
+        self.readonly = readonly
+        self.sourceProtocol = sourceProtocol
+    }
+
+    /// The volume this disk realizes, read back from its serial, or nil for a
+    /// disk Strato did not tag (the config drive).
+    public var volumeId: String? {
+        let prefix = QEMUDiskIdentity.deviceID(volumeId: "")
+        guard let serial, serial.hasPrefix(prefix), serial.count > prefix.count else { return nil }
+        return String(serial.dropFirst(prefix.count))
     }
 }
 
@@ -178,6 +196,8 @@ private final class DiskCollector: NSObject, XMLParserDelegate {
     private var sourceFile: String?
     private var serial: String?
     private var driverType: String?
+    private var readonly = false
+    private var sourceProtocol: String?
     private var inDisk = false
     /// Character data of the `<serial>` currently open, if any. Accumulated
     /// rather than assigned: `XMLParser` may split text across callbacks.
@@ -199,6 +219,8 @@ private final class DiskCollector: NSObject, XMLParserDelegate {
             sourceFile = nil
             serial = nil
             driverType = nil
+            readonly = false
+            sourceProtocol = nil
             return
         }
         guard inDisk, path.last == "disk" else { return }
@@ -206,8 +228,11 @@ private final class DiskCollector: NSObject, XMLParserDelegate {
         case "target":
             target = attributes["dev"]
             bus = attributes["bus"]
-        case "source": sourceFile = attributes["file"]
+        case "source":
+            sourceFile = attributes["file"]
+            sourceProtocol = attributes["protocol"]
         case "driver": driverType = attributes["type"]
+        case "readonly": readonly = true
         case "serial": serialText = ""
         default: break
         }
@@ -238,7 +263,8 @@ private final class DiskCollector: NSObject, XMLParserDelegate {
             disks.append(
                 DomainDisk(
                     target: target, bus: bus, type: type, device: device, sourceFile: sourceFile,
-                    serial: serial, driverType: driverType))
+                    serial: serial, driverType: driverType, readonly: readonly,
+                    sourceProtocol: sourceProtocol))
         }
     }
 }

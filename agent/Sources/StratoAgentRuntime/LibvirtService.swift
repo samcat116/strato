@@ -2286,7 +2286,24 @@ actor LibvirtService: HypervisorService {
     /// — a qcow2 NVRAM varstore (`DomainXMLBuilder`) and libvirt ≥ 11.5
     /// (`LibvirtProbe.minimumVersion`, gating). See `DomainSnapshotXML`.
     func checkpointVM(vmId: String, snapshotId: String) async throws -> VMCheckpointReport {
-        try await perform("checkpoint", vmId: vmId) {
+        // A disk that cannot hold an internal snapshot refuses the whole
+        // checkpoint, and no retry changes that, so it is reported as a
+        // permanent `ConvergenceError` — thrown outside `perform`, which would
+        // otherwise rewrap it as a retryable hypervisor error (STR-161).
+        let blockers = try await perform("checkpoint", vmId: vmId) { () -> [DomainDisk] in
+            let dom = try await domain(vmId)
+            let blockers = DomainSnapshotXML.internalSnapshotBlockers(in: try await domainDisks(dom, vmId: vmId))
+            // A checkpoint already captured — a create whose reply was lost,
+            // then a disk attached — is still the user's checkpoint.
+            guard !blockers.isEmpty,
+                await !snapshotExists(dom, vmId: vmId, name: VMSnapshotTag.tag(for: snapshotId))
+            else { return [] }
+            return blockers
+        }
+        guard blockers.isEmpty else {
+            throw ConvergenceError.unsupported(DomainSnapshotXML.refusalReason(vmId: vmId, blockers: blockers))
+        }
+        return try await perform("checkpoint", vmId: vmId) {
             let dom = try await domain(vmId)
             let name = VMSnapshotTag.tag(for: snapshotId)
             let running = LibvirtDomain.isRunningOrPaused(rawState: try await state(of: dom, vmId: vmId))

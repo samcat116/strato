@@ -309,7 +309,8 @@ public protocol HypervisorService: Actor, Sendable {
     /// contents captured at one consistent point under `snapshotId`, with the
     /// VM left running.
     /// - Throws: `HypervisorServiceError.notSupported` if this backend has no
-    ///   full-VM checkpoint mechanism, or if the VM's storage cannot hold one
+    ///   full-VM checkpoint mechanism; `ConvergenceError.unsupported` if a
+    ///   writable disk cannot hold one (a raw or Ceph RBD volume, STR-161)
     func checkpointVM(vmId: String, snapshotId: String) async throws -> VMCheckpointReport
 
     /// Restores a VM in place from one of its checkpoints and resumes it. Same
