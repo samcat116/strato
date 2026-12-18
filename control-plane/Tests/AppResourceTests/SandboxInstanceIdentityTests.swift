@@ -244,7 +244,8 @@ final class SandboxInstanceIdentityTests {
             try await migration.prepare(on: app.db)
             let row = try #require(try await self.registration(forSandbox: legacyID, on: app.db))
             #expect(row.$organization.id == org.id)
-            #expect(row.spiffeID == GuestIdentity.spiffeID(forSandbox: legacyID, trustDomain: PlatformTrustDomain.current))
+            #expect(
+                row.spiffeID == GuestIdentity.spiffeID(forSandbox: legacyID, trustDomain: PlatformTrustDomain.current))
             let count = try await WorkloadRegistration.query(on: app.db)
                 .filter(\.$sandbox.$id == legacyID).count()
             #expect(count == 1)

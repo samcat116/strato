@@ -84,7 +84,8 @@ struct WorkloadRegistrationController: RouteCollection {
             query = vmOwned ? query.filter(\.$vm.$id != nil) : query.filter(\.$vm.$id == nil)
         }
         if let sandboxOwned = try req.boolQuery("sandboxOwned") {
-            query = sandboxOwned
+            query =
+                sandboxOwned
                 ? query.filter(\.$sandbox.$id != nil) : query.filter(\.$sandbox.$id == nil)
         }
 

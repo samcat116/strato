@@ -95,7 +95,9 @@ struct SandboxForkIdentitySafetyTests {
             "network.ipv6", "network.ipv6.address", "network.ipv6.prefix_length", "network.ipv6.gateway",
         ]
         let actual = try keyPaths(drive.encoded())
-        #expect(actual == reviewed, Comment(rawValue: "\(Self.reason)\nUnreviewed: \(actual.subtracting(reviewed).sorted())"))
+        #expect(
+            actual == reviewed,
+            Comment(rawValue: "\(Self.reason)\nUnreviewed: \(actual.subtracting(reviewed).sorted())"))
     }
 
     @Test("Re-identification hands a fork only its own identity")
@@ -119,7 +121,9 @@ struct SandboxForkIdentitySafetyTests {
             "network.ipv6", "network.ipv6.address", "network.ipv6.prefix_length", "network.ipv6.gateway",
         ]
         let actual = try keyPaths(line)
-        #expect(actual == reviewed, Comment(rawValue: "\(Self.reason)\nUnreviewed: \(actual.subtracting(reviewed).sorted())"))
+        #expect(
+            actual == reviewed,
+            Comment(rawValue: "\(Self.reason)\nUnreviewed: \(actual.subtracting(reviewed).sorted())"))
     }
 
     @Test("A warm launch seeds identity by name and nonce only")
@@ -143,6 +147,8 @@ struct SandboxForkIdentitySafetyTests {
             "network.ipv6", "network.ipv6.address", "network.ipv6.prefix_length", "network.ipv6.gateway",
         ]
         let actual = try keyPaths(line)
-        #expect(actual == reviewed, Comment(rawValue: "\(Self.reason)\nUnreviewed: \(actual.subtracting(reviewed).sorted())"))
+        #expect(
+            actual == reviewed,
+            Comment(rawValue: "\(Self.reason)\nUnreviewed: \(actual.subtracting(reviewed).sorted())"))
     }
 }
