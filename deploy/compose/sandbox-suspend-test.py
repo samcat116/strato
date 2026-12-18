@@ -132,7 +132,10 @@ class Host:
                 continue
             if not argv or not argv[0]:
                 continue
-            if os.path.basename(argv[0].decode(errors="replace")) != "firecracker":
+            # Same match as SwiftFirecracker's process discovery: the agent may
+            # point firecracker_binary_path at a version-named executable.
+            name = os.path.basename(argv[0].decode(errors="replace"))
+            if name != "firecracker" and not name.startswith("firecracker-"):
                 continue
             if any(sandbox_id.encode() in arg for arg in argv[1:]):
                 pids.append(int(entry.name))
@@ -555,9 +558,11 @@ def main(argv: list[str]) -> int:
         print(f"FAIL: {failure}", file=sys.stderr)
         return 1
     finally:
-        if args.report:
-            pathlib.Path(args.report).write_text(json.dumps(run.report, indent=2) + "\n")
-        run.cleanup()
+        try:
+            if args.report:
+                pathlib.Path(args.report).write_text(json.dumps(run.report, indent=2) + "\n")
+        finally:
+            run.cleanup()
     print(json.dumps(run.report, indent=2))
     print("PASS: STR-312")
     return 0
