@@ -690,6 +690,71 @@ final class SandboxTests {
         }
     }
 
+    @Test("A fork is a new principal: its own registration, none of its source's grants")
+    func forkGetsItsOwnInstanceIdentity() async throws {
+        try await withSandboxTestApp { app, user, project, source, token in
+            // The fixture source was inserted directly, so give it the
+            // registration the create path would have written, and a grant
+            // held by that principal — the thing a fork must not inherit.
+            let sourceID = try source.requireID()
+            let sourceRegistration = try await GuestIdentity.register(
+                sandboxID: sourceID, organizationID: project.$organization.id, createdBy: user.id,
+                configuration: app.controlPlaneConfiguration, on: app.db)
+            let sourcePrincipalID = try sourceRegistration.requireID()
+            try await RoleBindingService.grant(
+                principalType: .workload, principalID: sourcePrincipalID, role: .viewer,
+                nodeType: .project, nodeID: try project.requireID(), createdBy: user.id, on: app.db)
+
+            let agentId = try await registerAgent(
+                app: app, sandbox: source, named: "identity-fork-agent", sandboxCapable: true)
+            let snapshot = try await self.readySnapshot(
+                named: "identity-fork-point", source: source, project: project,
+                user: user, agentId: agentId, on: app.db)
+
+            var accepted: AcceptedSandbox?
+            try await app.test(.POST, "/api/sandboxes") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                try req.content.encode([
+                    "name": "identity-fork",
+                    "restoreFrom": snapshot.id!.uuidString,
+                    "projectId": project.id!.uuidString,
+                ])
+            } afterResponse: { res in
+                #expect(res.status == .accepted)
+                accepted = try res.content.decode(AcceptedSandbox.self)
+            }
+            let forkID = try #require(accepted?.resource.id)
+
+            let forkRegistration = try #require(
+                await WorkloadRegistration.query(on: app.db).filter(\.$sandbox.$id == forkID).first())
+            let forkPrincipalID = try forkRegistration.requireID()
+            #expect(forkPrincipalID != sourcePrincipalID)
+            #expect(forkRegistration.kind == .workload)
+            #expect(
+                forkRegistration.spiffeID
+                    == GuestIdentity.spiffeID(forSandbox: forkID, trustDomain: PlatformTrustDomain.current))
+            #expect(accepted?.resource.spiffeId == forkRegistration.spiffeID)
+
+            // The source's identity is untouched: same row, same URI, still
+            // pointing at the source.
+            let sourceAfter = try #require(await WorkloadRegistration.find(sourcePrincipalID, on: app.db))
+            #expect(sourceAfter.$sandbox.id == sourceID)
+            #expect(sourceAfter.spiffeID == sourceRegistration.spiffeID)
+
+            // And no grant followed the checkpoint into the fork.
+            let forkGrants = try await RoleBinding.query(on: app.db)
+                .filter(\.$principalType == IAMPrincipalType.workload.rawValue)
+                .filter(\.$principalID == forkPrincipalID)
+                .count()
+            #expect(forkGrants == 0)
+            let sourceGrants = try await RoleBinding.query(on: app.db)
+                .filter(\.$principalType == IAMPrincipalType.workload.rawValue)
+                .filter(\.$principalID == sourcePrincipalID)
+                .count()
+            #expect(sourceGrants == 1)
+        }
+    }
+
     @Test("Fork refuses a checkpoint captured without the jailed layout")
     func createFromSnapshotRejectsUnjailedLayout() async throws {
         try await withSandboxTestApp { app, user, project, source, token in

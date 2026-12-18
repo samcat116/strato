@@ -53,7 +53,7 @@ struct WorkloadRegistrationController: RouteCollection {
     /// backfill's stranded-VM warning — send an operator here to look for a
     /// squatted SPIFFE ID, so an unbounded listing of one row per VM would make
     /// the diagnostics unusable exactly when they are needed. `spiffeId` turns
-    /// that lookup into an exact match; `kind` and `vmOwned` narrow the
+    /// that lookup into an exact match; `kind`, `vmOwned` and `sandboxOwned` narrow the
     /// inventory view.
     func list(req: Request) async throws -> PagedResponse<
         ServiceAccountController.WorkloadRegistrationResponse
@@ -83,18 +83,22 @@ struct WorkloadRegistrationController: RouteCollection {
         if let vmOwned = try req.boolQuery("vmOwned") {
             query = vmOwned ? query.filter(\.$vm.$id != nil) : query.filter(\.$vm.$id == nil)
         }
+        if let sandboxOwned = try req.boolQuery("sandboxOwned") {
+            query =
+                sandboxOwned
+                ? query.filter(\.$sandbox.$id != nil) : query.filter(\.$sandbox.$id == nil)
+        }
 
         let rows = try await query.sort(\.$spiffeID).all()
         // Only the requested page's labels are hydrated, so the extra query is
         // bounded by `limit` rather than by the fleet.
         let page = paging.page(rows)
-        let names = try await GuestIdentity.names(
-            forVMs: page.items.compactMap { $0.$vm.id }, on: req.db)
+        let names = try await GuestIdentity.guestNames(for: page.items, on: req.db)
 
         return PagedResponse(
             items: try page.items.map {
                 try ServiceAccountController.WorkloadRegistrationResponse(
-                    $0, displayName: $0.$vm.id.flatMap { id in names[id] })
+                    $0, displayName: $0.id.flatMap { id in names[id] })
             },
             total: page.total,
             limit: page.limit,
@@ -157,6 +161,16 @@ struct WorkloadRegistrationController: RouteCollection {
                 "Revoking a VM's instance identity; it cannot be reissued for this VM",
                 metadata: [
                     "strato.vm.id": .string(vmID.uuidString),
+                    "spiffe_id": .string(registration.spiffeID),
+                ])
+        }
+        if let sandboxID = registration.$sandbox.id {
+            // Same one-way door as a VM's (STR-166): a sandbox's identity is
+            // granted only at create, so it cannot be reissued for this sandbox.
+            req.logger.warning(
+                "Revoking a sandbox's instance identity; it cannot be reissued for this sandbox",
+                metadata: [
+                    "strato.sandbox.id": .string(sandboxID.uuidString),
                     "spiffe_id": .string(registration.spiffeID),
                 ])
         }

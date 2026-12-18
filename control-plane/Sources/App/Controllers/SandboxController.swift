@@ -101,10 +101,14 @@ struct SandboxController: RouteCollection {
             visible,
             offlineGrace: req.controlPlaneConfiguration.double(.siteControllerOfflineGraceSeconds),
             on: req.db)
+        // One batched lookup for the page, never one per sandbox.
+        let identities = try await GuestIdentity.registrations(
+            forSandboxes: visible.compactMap(\.id), on: req.db)
         let items = visible.map { sandbox in
             SandboxDetailResponse(
                 from: sandbox,
-                securityGroupsEnforced: sandbox.id.flatMap { enforcedBySandbox[$0] })
+                securityGroupsEnforced: sandbox.id.flatMap { enforcedBySandbox[$0] },
+                spiffeId: sandbox.id.flatMap { identities[$0]?.spiffeID })
         }
         return PagedResponse(items: items, total: visibleIDs.count, limit: paging.limit, offset: paging.offset)
     }
@@ -142,12 +146,14 @@ struct SandboxController: RouteCollection {
     {
         let database = database ?? req.db
         try await loadNICDetail(sandbox, on: database)
+        let identity = try await GuestIdentity.registration(forSandbox: sandbox.requireID(), on: database)
         return SandboxDetailResponse(
             from: sandbox,
             securityGroupsEnforced: try await SecurityGroupService.sandboxEnforcement(
                 for: sandbox,
                 offlineGrace: req.controlPlaneConfiguration.double(.siteControllerOfflineGraceSeconds),
-                on: database))
+                on: database),
+            spiffeId: identity?.spiffeID)
     }
 
     func show(req: Request) async throws -> SandboxDetailResponse {

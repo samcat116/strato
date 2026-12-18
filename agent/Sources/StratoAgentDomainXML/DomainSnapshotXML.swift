@@ -1,5 +1,6 @@
 import Foundation
 import Libvirt
+import StratoShared
 
 #if canImport(FoundationXML)
 import FoundationXML
@@ -41,6 +42,45 @@ public enum DomainSnapshotXML {
         // which is the selection a QMP-driven capture spent its
         // rules arriving at.
         return snapshot.render()
+    }
+
+    /// The disks that cannot hold an internal snapshot, in document order.
+    ///
+    /// Mirrors the rule libvirt applies when a system checkpoint names no
+    /// disks: every disk with a source defaults to an internal snapshot except
+    /// a read-only one, which post-parse marks `snapshot='no'`, and an internal
+    /// snapshot of any format other than qcow2 is refused — the whole
+    /// checkpoint with it, since a full-system snapshot may not leave a
+    /// writable disk out. A raw file, a raw block device, and a Ceph RBD image
+    /// (`type='network'`, `driver type='raw'`) all land here (STR-161).
+    ///
+    /// Checked before the capture rather than learned from libvirt's refusal,
+    /// because that refusal is an ordinary libvirt error the reconciler would
+    /// retry until the checkpoint's completion budget ran out; this answer
+    /// cannot change by retrying, so it is reported as permanent.
+    public static func internalSnapshotBlockers(in disks: [DomainDisk]) -> [DomainDisk] {
+        disks.filter { disk in
+            guard !disk.readonly else { return false }
+            // An empty drive (a cdrom with no medium) is skipped by libvirt.
+            guard disk.sourceFile != nil || disk.sourceProtocol != nil || disk.type == "block" else {
+                return false
+            }
+            return disk.driverType != DiskFormat.qcow2.protocolValue
+        }
+    }
+
+    /// Why a checkpoint of a VM with these blocking disks is refused, worded
+    /// for the artifact's `degraded` condition — the place an operator reads it.
+    public static func refusalReason(vmId: String, blockers: [DomainDisk]) -> String {
+        let named = blockers.map { disk -> String in
+            var label = disk.target
+            if let volumeId = disk.volumeId { label += " (volume \(volumeId))" }
+            if disk.sourceProtocol == "rbd" { return "\(label) on a Ceph RBD pool" }
+            return "\(label) in \(disk.driverType ?? "an unknown") format"
+        }
+        let subject = blockers.count == 1 ? "writable disk" : "writable disks"
+        return "VM \(vmId) cannot be checkpointed: a checkpoint is stored as an internal snapshot inside the VM's "
+            + "qcow2 disks, and \(subject) \(named.joined(separator: ", ")) cannot hold one."
     }
 
     /// The disks a captured checkpoint spans, from `virDomainSnapshotGetXMLDesc`.

@@ -23,7 +23,8 @@ enum WorkloadRegistrationKind: String, Codable, CaseIterable, Sendable {
 /// first connect, an operator registers a service account's or a customer
 /// workload's identity through the registration APIs, and — since STR-55 —
 /// every VM is given one in its own create transaction, naming
-/// `spiffe://<trust-domain>/vm/<vm-id>`.
+/// `spiffe://<trust-domain>/vm/<vm-id>`; since STR-166 every sandbox likewise
+/// gets `spiffe://<trust-domain>/sandbox/<sandbox-id>`.
 ///
 /// The SPIFFE ID is a **lookup key** and nothing more — no roles or claims
 /// are ever parsed out of an SVID (docs/architecture/iam.md: "identity names
@@ -74,6 +75,17 @@ final class WorkloadRegistration: Model, Content, @unchecked Sendable {
     @OptionalParent(key: "vm_id")
     var vm: VM?
 
+    /// For `kind == .workload`: the sandbox whose instance identity this is
+    /// (STR-166), the twin of ``vm``. Set on every sandbox at create time —
+    /// forks included, each under its *own* id (STR-173) — and nil on every
+    /// other registration. A database check keeps it and `vm_id` mutually
+    /// exclusive, so one row never names two guests.
+    ///
+    /// Cascade-deleted with the sandbox, which is why
+    /// `ResourceBindingCleanup.cascadingPrincipals` names `.sandbox`.
+    @OptionalParent(key: "sandbox_id")
+    var sandbox: Sandbox?
+
     /// Operator-facing label for `kind == .workload` registrations.
     @OptionalField(key: "display_name")
     var displayName: String?
@@ -95,7 +107,8 @@ final class WorkloadRegistration: Model, Content, @unchecked Sendable {
         organizationID: UUID? = nil,
         displayName: String? = nil,
         createdBy: UUID? = nil,
-        vmID: UUID? = nil
+        vmID: UUID? = nil,
+        sandboxID: UUID? = nil
     ) {
         self.id = id
         self.spiffeID = spiffeID
@@ -106,5 +119,6 @@ final class WorkloadRegistration: Model, Content, @unchecked Sendable {
         self.displayName = displayName
         self.createdBy = createdBy
         self.$vm.id = vmID
+        self.$sandbox.id = sandboxID
     }
 }

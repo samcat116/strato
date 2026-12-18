@@ -444,11 +444,12 @@ enum SandboxCreationWorkflow {
                     // transaction owns this insert, not
                     // `ResourceMutation.accept`. Scope passed, not resolved,
                     // for the same reason it is there.
+                    let rootOrganizationID = try await project.getRootOrganizationId(on: db)
                     let event = try await ResourceEvent.record(
                         .create, resourceKind: .sandbox, resourceID: sandboxID,
                         actor: .user(userID),
                         scope: ResourceEvent.Scope(
-                            organizationID: try await project.getRootOrganizationId(on: db),
+                            organizationID: rootOrganizationID,
                             projectID: projectId,
                             resourceName: sandbox.name,
                             generation: sandbox.generation),
@@ -463,6 +464,25 @@ enum SandboxCreationWorkflow {
                         nodeType: .sandbox,
                         nodeID: sandboxID,
                         createdBy: userID,
+                        on: db
+                    )
+
+                    // The sandbox's instance identity (STR-166): one registry
+                    // row naming `spiffe://<trust-domain>/sandbox/<id>`, in
+                    // this transaction and cascade-deleted with the row —
+                    // unconditional for the reason VMs are (see
+                    // `GuestIdentity.register(sandboxID:…)`).
+                    //
+                    // A fork lands here too, under the id just drawn for it,
+                    // so it is a new principal with a registration of its own
+                    // and none of its source's grants (STR-173). Nothing
+                    // copies or re-points the source's row: inheriting an
+                    // identity is precisely what a fork must not do.
+                    try await GuestIdentity.register(
+                        sandboxID: sandboxID,
+                        organizationID: rootOrganizationID,
+                        createdBy: userID,
+                        configuration: req.controlPlaneConfiguration,
                         on: db
                     )
 
@@ -482,6 +502,24 @@ enum SandboxCreationWorkflow {
             // The default network's subnet is full; the whole transaction rolled
             // back, so no sandbox was created.
             throw Abort(.conflict, reason: error.errorDescription ?? "No free IP addresses in the network")
+        } catch let error as any DatabaseError where error.isConstraintFailure {
+            // Every attempt lost the same constraint — since STR-166 that
+            // includes a squatted `spiffe://<td>/sandbox/<uuid>` beside the
+            // address races. The transaction rolled back whole, so this is a
+            // conflict rather than a server fault, worded as broadly as the VM
+            // create path's for the same reason: the log names the constraint.
+            req.logger.warning(
+                "Sandbox create exhausted its retries on a constraint failure",
+                metadata: [
+                    "strato.project.id": .string(projectId.uuidString),
+                    "error": .string(String(describing: error)),
+                ])
+            throw Abort(
+                .conflict,
+                reason: """
+                    Could not create the sandbox: a uniqueness constraint could not be satisfied \
+                    after retrying. Retry; if it persists, the server log names the constraint.
+                    """)
         }
 
         let sandboxID = try sandbox.requireID()

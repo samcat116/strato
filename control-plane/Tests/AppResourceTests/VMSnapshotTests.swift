@@ -148,6 +148,85 @@ final class VMSnapshotTests {
         }
     }
 
+    /// Attaches a volume to the VM directly, in the shape placement leaves
+    /// behind, for the disk-format admission tests.
+    private func attachVolume(
+        to vm: VM, user: User, name: String, format: VolumeFormat, volumeType: VolumeType = .data,
+        readonly: Bool = false, on app: Application
+    ) async throws -> Volume {
+        let volume = Volume(
+            name: name, description: "", projectID: vm.$project.id, environment: vm.environment,
+            size: 1 << 30, format: format, volumeType: volumeType, status: .attached,
+            createdByID: try user.requireID(),
+            poolID: try await StoragePool.defaultPool(on: app.db).requireID())
+        volume.$vm.id = try vm.requireID()
+        volume.attachedAgentId = vm.hypervisorId
+        volume.deviceName = VolumeDeviceName.disk(1).rawValue
+        volume.readonly = readonly
+        try await volume.save(on: app.db)
+        return volume
+    }
+
+    /// A checkpoint lives inside the VM's qcow2 disks, and libvirt refuses the
+    /// whole capture when a writable disk is in any other format (STR-161).
+    /// Refused here, with the volume named, instead of accepted into a desired
+    /// state the agent could only report back as degraded.
+    @Test("Checkpointing a VM with a writable raw data volume is refused and names the volume")
+    func createRefusesWritableRawVolume() async throws {
+        try await withCheckpointTestApp { app, user, _, vm, token in
+            try await placeOnCapableAgent(app: app, vm: vm)
+            _ = try await attachVolume(to: vm, user: user, name: "scratch-raw", format: .raw, on: app)
+
+            try await app.test(.POST, "/api/vms/\(vm.id!.uuidString)/snapshots") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                #expect(res.status == .conflict)
+                #expect(res.body.string.contains("'scratch-raw' (raw) cannot hold one"))
+                #expect(res.body.string.contains("Detach the volume"))
+                #expect(!res.body.string.contains("Ceph"))
+            }
+            #expect(try await VMSnapshot.query(on: app.db).count() == 0)
+        }
+    }
+
+    /// A raw boot volume is the VM itself, so the refusal does not tell the
+    /// caller to detach it.
+    @Test("A raw boot volume refuses the checkpoint without suggesting a detach")
+    func createRefusesRawBootVolume() async throws {
+        try await withCheckpointTestApp { app, _, _, vm, token in
+            try await placeOnCapableAgent(app: app, vm: vm)
+            let boot = try #require(
+                await Volume.query(on: app.db).filter(\.$vm.$id == vm.id!).filter(\.$volumeType == .boot).first())
+            boot.format = .raw
+            try await boot.save(on: app.db)
+
+            try await app.test(.POST, "/api/vms/\(vm.id!.uuidString)/snapshots") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                #expect(res.status == .conflict)
+                #expect(res.body.string.contains("cannot hold one"))
+                #expect(!res.body.string.contains("Detach"))
+            }
+        }
+    }
+
+    /// libvirt leaves a read-only disk out of a snapshot by default, so a
+    /// read-only raw volume does not stand in a checkpoint's way.
+    @Test("A read-only raw volume does not block a checkpoint")
+    func createAllowsReadonlyRawVolume() async throws {
+        try await withCheckpointTestApp { app, user, _, vm, token in
+            try await placeOnCapableAgent(app: app, vm: vm)
+            _ = try await attachVolume(
+                to: vm, user: user, name: "reference-raw", format: .raw, readonly: true, on: app)
+
+            try await app.test(.POST, "/api/vms/\(vm.id!.uuidString)/snapshots") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                #expect(res.status == .accepted)
+            }
+        }
+    }
+
     @Test("A malformed checkpoint request body is rejected instead of defaulted")
     func createRejectsMalformedBody() async throws {
         try await withCheckpointTestApp { app, _, _, vm, token in
