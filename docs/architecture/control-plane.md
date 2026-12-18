@@ -164,9 +164,12 @@ The important ones to know when navigating `Services/`:
   share 256 MiB and a ceiling of 1,024 sessions. A browser that stops reading
   or whose socket fails ends its session — the agent stream is closed and the
   session unregistered — rather than moving the agent's backlog into the
-  replica; bytes are never dropped from a live stream. The serial console has
-  one owner per VM: a new serial session supersedes the previous one, whose
-  browser gets a final `error:` line saying the console moved. Graphics
+  replica; bytes are never dropped from a live stream. Every close the
+  server starts (overflow, takeover, agent disconnect, exec exit) gives the
+  browser 10 seconds to finish the close handshake before the channel is torn
+  down, so a stalled tab cannot keep its queued writes and their budget. The
+  serial console has one owner per VM: a new serial session supersedes the
+  previous one, whose browser gets a final `error:` line saying the console moved. Graphics
   viewers are not superseded, because QEMU multiplexes RFB clients.
 - Identity/compliance: `WebAuthnService`, `OIDCIdentityService`,
   `AuditService`, `SSFService`, the `SCIM/` handlers, and the `SPIFFE/`

@@ -1,4 +1,5 @@
 import Foundation
+import Metrics
 import NIOConcurrencyHelpers
 import NIOCore
 import NIOWebSocket
@@ -66,11 +67,18 @@ final class InteractiveSessionAdmission: @unchecked Sendable {
 
     let limits: InteractiveOutputLimits
     private let logger: Logger
+    private let metricsFactory: (any MetricsFactory)?
     private let state = NIOLockedValueBox(State())
 
-    init(limits: InteractiveOutputLimits = .standard, logger: Logger) {
+    /// `metricsFactory` is for tests; production records to the global
+    /// metrics system.
+    init(
+        limits: InteractiveOutputLimits = .standard, logger: Logger,
+        metricsFactory: (any MetricsFactory)? = nil
+    ) {
         self.limits = limits
         self.logger = logger
+        self.metricsFactory = metricsFactory
     }
 
     var snapshot: Snapshot {
@@ -91,9 +99,10 @@ final class InteractiveSessionAdmission: @unchecked Sendable {
             state.sessions += 1
             return (true, state.sessions, state.queuedBytes)
         }
-        Telemetry.recordInteractiveSessionPressure(sessions: admitted.1, queuedBytes: admitted.2)
+        Telemetry.recordInteractiveSessionPressure(
+            sessions: admitted.1, queuedBytes: admitted.2, factory: metricsFactory)
         guard admitted.0 else {
-            Telemetry.interactiveSessionRefused(kind: kind.rawValue, reason: "session_limit")
+            Telemetry.interactiveSessionRefused(kind: kind.rawValue, reason: "session_limit", factory: metricsFactory)
             logger.warning(
                 "Refusing interactive session: replica session ceiling reached",
                 metadata: [
@@ -110,20 +119,28 @@ final class InteractiveSessionAdmission: @unchecked Sendable {
             state.sessions = max(0, state.sessions - 1)
             return (state.sessions, state.queuedBytes)
         }
-        Telemetry.recordInteractiveSessionPressure(sessions: sessions, queuedBytes: bytes)
+        Telemetry.recordInteractiveSessionPressure(sessions: sessions, queuedBytes: bytes, factory: metricsFactory)
     }
 
     /// Reserve replica-wide output bytes; false when the shared budget is spent.
+    ///
+    /// The queued-bytes gauge is published under the lock on every change, so
+    /// concurrent reservations cannot leave an older value as the last one
+    /// recorded.
     fileprivate func reserveBytes(_ count: Int) -> Bool {
         state.withLockedValue { state in
             guard count <= limits.replicaBytes - state.queuedBytes else { return false }
             state.queuedBytes += count
+            Telemetry.recordInteractiveQueuedBytes(state.queuedBytes, factory: metricsFactory)
             return true
         }
     }
 
     fileprivate func releaseBytes(_ count: Int) {
-        state.withLockedValue { $0.queuedBytes = max(0, $0.queuedBytes - count) }
+        state.withLockedValue { state in
+            state.queuedBytes = max(0, state.queuedBytes - count)
+            Telemetry.recordInteractiveQueuedBytes(state.queuedBytes, factory: metricsFactory)
+        }
     }
 }
 

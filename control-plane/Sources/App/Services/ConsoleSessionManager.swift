@@ -330,7 +330,13 @@ final class ConsoleSessionManager: @unchecked Sendable {
         /// session always gets its reason. A graphics session gets one only
         /// before `ready`: after it the socket is noVNC's, and a text frame
         /// would be read as part of the RFB stream.
-        func close(reason: String?, code: WebSocketErrorCode, abandonStalledPeer: Bool = false) {
+        ///
+        /// The close always arms the stalled-peer deadline. The session is
+        /// already unregistered, so no later output can reach the overflow
+        /// teardown: a browser that stopped reading would otherwise keep its
+        /// socket, its queued writes, and their share of the replica budget
+        /// for as long as it stays silent.
+        func close(reason: String?, code: WebSocketErrorCode) {
             guard let websocket else { return }
             if let reason {
                 switch session.stream {
@@ -340,11 +346,7 @@ final class ConsoleSessionManager: @unchecked Sendable {
                     websocket.send("error: \(reason)")
                 }
             }
-            if abandonStalledPeer {
-                websocket.closeAbandoningStalledPeer(code: code)
-            } else {
-                _ = websocket.close(code: code)
-            }
+            websocket.closeAbandoningStalledPeer(code: code)
         }
     }
 
@@ -395,8 +397,7 @@ final class ConsoleSessionManager: @unchecked Sendable {
         removed.close(
             reason: failure.userMessage,
             code: failure == .sessionBudgetExceeded || failure == .replicaBudgetExceeded
-                ? .messageTooLarge : .unexpectedServerError,
-            abandonStalledPeer: true)
+                ? .messageTooLarge : .unexpectedServerError)
 
         let message = ConsoleDisconnectMessage(vmId: removed.session.vmId, sessionId: sessionId)
         let agentKey = removed.session.agentKey
@@ -537,7 +538,7 @@ final class ConsoleSessionManager: @unchecked Sendable {
             // including a live graphics session.
             guard let websocket = removed.websocket else { continue }
             websocket.send("error: \(reason)")
-            _ = websocket.close(code: .normalClosure)
+            websocket.closeAbandoningStalledPeer(code: .normalClosure)
         }
     }
 

@@ -906,7 +906,9 @@ final class GuestExecSessionManager: @unchecked Sendable {
         to websocket: WebSocket
     ) {
         sendControlFrame(frame, to: websocket)
-        _ = websocket.close(code: .normalClosure)
+        // The session is already gone, so a browser that stopped reading
+        // could otherwise hold this socket and its queued output budget open.
+        websocket.closeAbandoningStalledPeer(code: .normalClosure)
     }
 
     /// Must be called while holding `lock`.

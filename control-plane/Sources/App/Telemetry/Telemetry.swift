@@ -66,6 +66,13 @@ enum Telemetry {
         recordGauge(label: "strato_interactive_output_queued_bytes", value: Double(queuedBytes), factory: factory)
     }
 
+    /// Browser-bound console and exec bytes queued or in flight on this
+    /// replica. Published on every reservation and release, so a stalled
+    /// browser's backlog is visible while it builds and clears once it drains.
+    static func recordInteractiveQueuedBytes(_ queuedBytes: Int, factory: (any MetricsFactory)? = nil) {
+        recordGauge(label: "strato_interactive_output_queued_bytes", value: Double(queuedBytes), factory: factory)
+    }
+
     /// A new console or exec session refused by the replica-wide ceiling.
     static func interactiveSessionRefused(kind: String, reason: String, factory: (any MetricsFactory)? = nil) {
         incrementCounter(

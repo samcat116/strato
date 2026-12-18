@@ -336,7 +336,7 @@ Replica-local; sum across replicas for a fleet view.
 | Metric | Type | Labels | Meaning |
 |--------|------|--------|---------|
 | `strato_interactive_sessions` | gauge | — | Attached serial-console, graphics-console, and exec sessions on this replica. Ceiling: 1,024 |
-| `strato_interactive_output_queued_bytes` | gauge | — | Browser output handed to WebSockets and not yet written. Ceiling: 256 MiB per replica, 4 MiB or 1,024 frames per session |
+| `strato_interactive_output_queued_bytes` | gauge | — | Browser output handed to WebSockets and not yet written; updated on every write and completion. Ceiling: 256 MiB per replica, 4 MiB or 1,024 frames per session |
 | `strato_interactive_session_refusals_total` | counter | `kind` = `serial_console` \| `graphics_console` \| `exec`, `reason` = `session_limit` | A new session was refused because the replica was at its session ceiling. The browser gets close code 1013 (try again later) |
 | `strato_interactive_output_aborts_total` | counter | `kind`, `reason` = `session_budget` \| `replica_budget` \| `write_failed` | A session was closed because its browser stopped reading or its socket failed. The agent stream is closed with it |
 
