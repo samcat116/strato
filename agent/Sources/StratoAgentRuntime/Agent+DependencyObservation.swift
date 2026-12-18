@@ -108,6 +108,7 @@ extension Agent {
                         }
                         return .healthy
                     }))
+            registry.append(contentsOf: hostRuntimeDependencyModules())
             #endif
 
             if effectiveNetworkMode == .ovn {
@@ -154,6 +155,37 @@ extension Agent {
             await self?.runDependencyObservationLoop()
         }
     }
+
+    #if os(Linux)
+    /// Storage and runtime prerequisites the startup preflight checks once,
+    /// re-checked on every observation pass (STR-343).
+    ///
+    /// Each module withdraws only the placement it affects. Firecracker and
+    /// the sandbox guest image are observed only where the agent built the
+    /// runtime that needs them, so a QEMU-only host never reports them.
+    func hostRuntimeDependencyModules() -> [any NodeDependencyModule] {
+        var modules: [any NodeDependencyModule] = [
+            HostStorageDependencyModule(locations: [
+                HostStorageLocation(path: configuration.vmStoragePath, configKey: "vm_storage_dir"),
+                HostStorageLocation(path: configuration.volumeStoragePath, configKey: "volume_storage_dir"),
+                HostStorageLocation(
+                    path: configuration.imageCachePath ?? ImageCacheService.defaultCachePath,
+                    configKey: "image_cache_dir"),
+            ]),
+            QemuImgDependencyModule(path: FileSystemStorageBackend.defaultQemuImgPath),
+        ]
+        if hypervisorServices[.firecracker] != nil || sandboxRuntime != nil {
+            modules.append(
+                FirecrackerDependencyModule(
+                    binaryPath: configuration.firecrackerBinaryPath,
+                    socketDirectory: configuration.firecrackerSocketDir))
+        }
+        if sandboxRuntime != nil, let guestImagePath = configuration.sandboxGuestImagePath {
+            modules.append(SandboxGuestImageDependencyModule(path: guestImagePath))
+        }
+        return modules
+    }
+    #endif
 
     func runDependencyObservationLoop() async {
         while !Task.isCancelled, !shutdownRequested {

@@ -57,7 +57,9 @@ Gating is feature-scoped:
 - OVN/OVS gates overlay networking, sandbox NICs, and the per-network resolver;
 - SPIRE reports workload-identity readiness;
 - future FRR health gates dynamic routing only;
-- future Ceph client health gates Ceph-backed volumes only.
+- future Ceph client health gates Ceph-backed volumes only;
+- host storage, qemu-img, Firecracker, and the sandbox guest image gate the
+  placement backends that need them (see below).
 
 A dependency transition never deletes, stops, or migrates a running workload.
 It only changes admission of new work that needs the affected feature.
@@ -88,6 +90,48 @@ placements but passes `allowRemediation: false` to the manager, even if a future
 module is accidentally registered with broader ownership. Controlled repair is
 enabled one dependency at a time only after the observation data shows that its
 policy is safe.
+
+## Host storage and runtime health (STR-343)
+
+The startup host preflight checks storage directories and runtime binaries once
+per registration. A host that loses a mount, goes read-only, or loses a binary
+while connected would otherwise keep advertising placement it cannot serve.
+Four Linux modules re-check the same facts on every observation pass:
+
+| Dependency | Checks | Withdraws |
+|---|---|---|
+| `host_storage` | `vm_storage_dir`, `volume_storage_dir`, and `image_cache_dir` exist, are directories, are still on the filesystem they were on when the agent first saw them, are not on a read-only filesystem, and accept a probe file | QEMU, Firecracker, and sandbox placement |
+| `qemu_img` | `qemu-img` is executable | QEMU placement |
+| `firecracker` | the Firecracker binary is executable, `/dev/kvm` is readable and writable, and the socket directory exists and is writable | Firecracker and sandbox placement |
+| `sandbox_guest_image` | the sandbox guest base image exists | sandbox placement |
+
+`firecracker` is registered only where the agent built a Firecracker VM or
+sandbox runtime, and `sandbox_guest_image` only where it built the sandbox
+runtime. These checks never create anything: a missing directory is reported
+rather than recreated, because recreating it would hide a lost mount behind an
+empty directory on the root filesystem. A device change is treated the same
+way; restore the mount, or restart the agent to accept a deliberate move.
+Each check runs on a private queue and refuses to start while an earlier one
+is still blocked, so a hung network filesystem costs one thread and reports
+`command_timed_out` instead of stacking probes.
+
+The IDs and the `firecracker_placement` and `sandbox_placement` capabilities
+are closed protocol enum values, so the agent sends them only to a control
+plane that agreed to the `node-dependency/host-runtime-v1` protocol capability.
+Registration is sent before that agreement exists, so it omits them; the
+registration-time preflight still gates those backends, and the agent sends a
+heartbeat carrying them as soon as registration completes. On the control
+plane, QEMU placement already requires every fresh observation affecting it, so
+`host_storage` and `qemu_img` join libvirt there. Firecracker and sandbox
+placement keep the registration probe as their authority when an agent has
+never reported these dependencies, and fail closed like libvirt once a report
+exists but is unhealthy or older than 60 seconds.
+
+Rolling the control plane back to a release that predates these values after
+agents have reported them leaves agent rows that the older release cannot
+decode. Roll agents back first: an older agent's registration and heartbeats
+replace the stored snapshot without the new values. Otherwise clear
+`agents.dependency_observations` for the affected rows before downgrading.
 
 Ceph adds two different module families rather than pretending every dependency
 is a unit. Client hosts check version, configuration, keyring, cluster

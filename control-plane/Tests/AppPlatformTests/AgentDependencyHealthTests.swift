@@ -237,6 +237,136 @@ struct AgentDependencyHealthTests {
         #expect(!agent.hostMemoryProfileAllowsPlacement(at: instant))
     }
 
+    // MARK: - Host runtime health (STR-343)
+
+    private var libvirtHealthy: NodeDependencyObservation {
+        observation(.libvirt, capability: .qemuPlacement, state: .healthy, checkedAt: Date())
+    }
+
+    @Test("A Firecracker failure withdraws Firecracker and sandbox placement and leaves QEMU in place")
+    func firecrackerFailureIsScoped() {
+        let now = Date()
+        let agent = makeAgent(
+            observations: [
+                libvirtHealthy,
+                hostRuntime(.firecracker, [.firecrackerPlacement, .sandboxPlacement], .unhealthy, now),
+            ], receivedAt: now)
+        let instant = ClusterInstant.testing(now)
+        #expect(agent.supportedHypervisors(at: instant) == [.qemu])
+        #expect(!agent.effectiveSandboxCapable(at: instant))
+        #expect(!agent.supportsSnapshotArtifact(.sandboxSnapshot, at: instant))
+        #expect(!agent.workingUpdateCapabilities(at: instant).contains("sandbox"))
+        // The raw registration fact is untouched; only placement is withdrawn.
+        #expect(agent.sandboxCapable)
+    }
+
+    @Test("A missing sandbox guest image withdraws only sandbox placement")
+    func guestImageFailureIsScoped() {
+        let now = Date()
+        let agent = makeAgent(
+            observations: [
+                libvirtHealthy,
+                hostRuntime(.firecracker, [.firecrackerPlacement, .sandboxPlacement], .healthy, now),
+                hostRuntime(.sandboxGuestImage, [.sandboxPlacement], .unhealthy, now),
+            ], receivedAt: now)
+        let instant = ClusterInstant.testing(now)
+        #expect(Set(agent.supportedHypervisors(at: instant)) == [.qemu, .firecracker])
+        #expect(!agent.effectiveSandboxCapable(at: instant))
+    }
+
+    @Test("qemu-img loss withdraws QEMU placement only")
+    func qemuImgFailureIsScoped() {
+        let now = Date()
+        let agent = makeAgent(
+            observations: [
+                libvirtHealthy,
+                hostRuntime(.qemuImg, [.qemuPlacement], .unhealthy, now),
+            ], receivedAt: now)
+        let instant = ClusterInstant.testing(now)
+        #expect(agent.supportedHypervisors(at: instant) == [.firecracker])
+        #expect(agent.effectiveSandboxCapable(at: instant))
+    }
+
+    @Test("Lost host storage withdraws every placement backend, and recovery restores them")
+    func hostStorageWithdrawsAllAndRecovers() {
+        let now = Date()
+        let lost = makeAgent(
+            observations: [
+                libvirtHealthy,
+                hostRuntime(.hostStorage, [.qemuPlacement, .firecrackerPlacement, .sandboxPlacement], .unhealthy, now),
+            ], receivedAt: now)
+        let instant = ClusterInstant.testing(now)
+        #expect(lost.supportedHypervisors(at: instant).isEmpty)
+        #expect(!lost.effectiveSandboxCapable(at: instant))
+        #expect(!lost.supportsSnapshotArtifact(.volumeSnapshot, at: instant))
+
+        let recovered = makeAgent(
+            observations: [
+                libvirtHealthy,
+                hostRuntime(.hostStorage, [.qemuPlacement, .firecrackerPlacement, .sandboxPlacement], .healthy, now),
+            ], receivedAt: now)
+        #expect(Set(recovered.supportedHypervisors(at: instant)) == [.qemu, .firecracker])
+        #expect(recovered.effectiveSandboxCapable(at: instant))
+    }
+
+    @Test("Stale host-runtime reports fail closed; an agent that never reports them keeps its registered capabilities")
+    func hostRuntimeStaleAndAbsent() {
+        let receivedAt = Date(timeIntervalSince1970: 50_000)
+        let reporting = makeAgent(
+            observations: [
+                observation(.libvirt, capability: .qemuPlacement, state: .healthy, checkedAt: receivedAt),
+                hostRuntime(.firecracker, [.firecrackerPlacement, .sandboxPlacement], .healthy, receivedAt),
+            ], receivedAt: receivedAt)
+        let fresh = ClusterInstant.testing(receivedAt.addingTimeInterval(59))
+        #expect(Set(reporting.supportedHypervisors(at: fresh)) == [.qemu, .firecracker])
+        #expect(reporting.effectiveSandboxCapable(at: fresh))
+        let stale = ClusterInstant.testing(receivedAt.addingTimeInterval(61))
+        #expect(reporting.supportedHypervisors(at: stale).isEmpty)
+        #expect(!reporting.effectiveSandboxCapable(at: stale))
+
+        // An agent that predates STR-343 (or a control plane it did not
+        // negotiate the capability with) reports only libvirt. Firecracker
+        // and sandbox placement stay with its registration-time probe.
+        let legacy = makeAgent(
+            observations: [
+                observation(.libvirt, capability: .qemuPlacement, state: .healthy, checkedAt: receivedAt)
+            ], receivedAt: receivedAt)
+        #expect(Set(legacy.supportedHypervisors(at: fresh)) == [.qemu, .firecracker])
+        #expect(legacy.effectiveSandboxCapable(at: fresh))
+        #expect(legacy.supportedHypervisors(at: stale) == [.firecracker])
+        #expect(legacy.effectiveSandboxCapable(at: stale))
+    }
+
+    @Test("The agents API reports sandbox capability as placement sees it")
+    func apiReportsEffectiveSandboxCapability() throws {
+        let now = Date()
+        let agent = makeAgent(
+            observations: [
+                libvirtHealthy,
+                hostRuntime(.sandboxGuestImage, [.sandboxPlacement], .unhealthy, now),
+            ], receivedAt: now)
+        agent.id = UUID()
+        #expect(try !AgentResponse(from: agent, targetVersion: nil, at: .testing(now)).sandboxCapable)
+    }
+
+    private func hostRuntime(
+        _ id: NodeDependencyID, _ capabilities: [NodeCapability],
+        _ state: NodeDependencyFunctionalState, _ checkedAt: Date
+    ) -> NodeDependencyObservation {
+        NodeDependencyObservation(
+            id: id,
+            role: id == .firecracker || id == .sandboxGuestImage ? .compute : .storage,
+            desiredState: .required,
+            ownership: .observeOnly,
+            supervisorState: .notApplicable,
+            compatibility: .compatible,
+            functionalState: state,
+            checkedAt: checkedAt,
+            reason: state == .unhealthy ? .init(code: .functionalProbeFailed, message: "test failure") : nil,
+            consecutiveFailures: state == .unhealthy ? 2 : 0,
+            affectedCapabilities: capabilities)
+    }
+
     private func makeAgent(
         observations: [NodeDependencyObservation],
         receivedAt: Date = Date()

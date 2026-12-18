@@ -10,8 +10,16 @@ public enum AgentProtocolCompatibility {
     public static var localOffer: Strato_Agent_V1_ProtocolOffer {
         var offer = Strato_Agent_V1_ProtocolOffer()
         offer.major = major
+        offer.capabilities = [hostRuntimeDependencies]
         return offer
     }
+
+    /// The agent may report the host-runtime dependency IDs (`host_storage`,
+    /// `qemu_img`, `firecracker`, `sandbox_guest_image`) and the capabilities
+    /// they affect (`firecracker_placement`, `sandbox_placement`) on
+    /// heartbeats (STR-343). Both enums are closed, so a peer without this
+    /// capability would reject a report carrying them.
+    public static let hostRuntimeDependencies = "node-dependency/host-runtime-v1"
 
     /// Errors intentionally contain no remote values: callers can log them
     /// without leaking arbitrary peer-controlled contents.
