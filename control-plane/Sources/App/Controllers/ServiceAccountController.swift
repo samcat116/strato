@@ -73,11 +73,15 @@ struct ServiceAccountController: RouteCollection {
         /// For a VM's instance-identity registration (STR-55), the VM it names.
         /// Nil on every agent and service-account row.
         let vmId: UUID?
+        /// For a sandbox's instance-identity registration (STR-166), the
+        /// sandbox it names. Nil on every other row.
+        let sandboxId: UUID?
         let displayName: String?
         let createdAt: Date?
 
         /// - Parameter displayName: overrides the stored label. VM-owned rows
-        ///   store none and are hydrated from the VM's current name, so the
+        ///   and sandbox-owned rows store none and are hydrated from the guest's
+        ///   current name, so the
         ///   registry never shows a name a rename has already invalidated.
         init(_ row: WorkloadRegistration, displayName: String? = nil) throws {
             self.id = try row.requireID()
@@ -87,6 +91,7 @@ struct ServiceAccountController: RouteCollection {
             self.serviceAccountId = row.$serviceAccount.id
             self.organizationId = row.$organization.id
             self.vmId = row.$vm.id
+            self.sandboxId = row.$sandbox.id
             self.displayName = displayName ?? row.displayName
             self.createdAt = row.createdAt
         }

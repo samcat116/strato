@@ -494,6 +494,11 @@ struct SandboxDetailResponse: Content {
     let lastActiveAt: Date?
     let hypervisorId: String?
     let restoredFromSnapshotId: UUID?
+    /// The SPIFFE ID of the sandbox's instance identity (STR-166). A name, not
+    /// a credential. A fork's is its own, never its source's (STR-173). Nil
+    /// after an administrator revoked the registration, and on responses
+    /// built without the lookup.
+    let spiffeId: String?
     let cpuTemplate: String?
     let status: SandboxStatus
     let exitCode: Int?
@@ -537,7 +542,8 @@ struct SandboxDetailResponse: Content {
     let createdAt: Date?
     let updatedAt: Date?
 
-    init(from sandbox: Sandbox, securityGroupsEnforced: Bool? = nil) {
+    init(from sandbox: Sandbox, securityGroupsEnforced: Bool? = nil, spiffeId: String? = nil) {
+        self.spiffeId = spiffeId
         self.suspension = sandbox.suspensionEvidence
         self.id = sandbox.id
         self.admittedReservation = sandbox.admittedReservation

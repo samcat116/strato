@@ -614,6 +614,13 @@ extension Application {
         }
         set { setStorageValue(ControlPlaneConfigurationKey.self, to: newValue) }
     }
+
+    /// The loaded configuration, or nil before it is. For the few call sites
+    /// that run in bare test applications which never load one — migration
+    /// registration — and have a documented default to fall back to.
+    var loadedControlPlaneConfiguration: ControlPlaneConfiguration? {
+        storage[ControlPlaneConfigurationKey.self]
+    }
 }
 
 extension Request {

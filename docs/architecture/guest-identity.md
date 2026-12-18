@@ -12,7 +12,9 @@ VM's current placement. STR-62 exposes that token to an IMDSv2-authenticated VM
 at `GET /strato/v1/identity?audience=<audience>`; the agent enforces the
 published audience policy and caches each `(VM, audience)` token through its
 half-life. That is not the X.509 SVID, key, bundle, or standard Workload API path
-this proposal designs, and sandboxes still have no registration (STR-166). Issue
+this proposal designs. STR-166 gives every sandbox the same registration, under
+`spiffe://<trust-domain>/sandbox/<sandbox-id>`, and STR-173 makes a forked
+sandbox a new principal with a registration of its own. Issue
 [#496](https://github.com/samcat116/strato/issues/496) (STR-16) is the umbrella.
 
 ## What this is
@@ -200,7 +202,7 @@ plugin — is what vouched for the workload.
 | `spiffe://<td>/agent/<name>` | the strato-agent workload on that node | existing, reserved |
 | `spiffe://<td>/control-plane` | the control plane | existing |
 | `spiffe://<org-td>/vm/<vm-uuid>` | **a guest VM** | minted by STR-55; reserved |
-| `spiffe://<org-td>/sandbox/<sandbox-uuid>` | **a guest sandbox** | reserved |
+| `spiffe://<org-td>/sandbox/<sandbox-uuid>` | **a guest sandbox** | minted by STR-166; reserved |
 
 `<org-td>` is the same domain as the hosting node's `<td>` — see
 [the placement prerequisite](#the-placement-prerequisite).
@@ -347,13 +349,40 @@ Why this shape:
   guest resumes there; the source node's stream then empties on its own. This is
   the one piece with real distributed-systems risk — ordering against the resume
   — and it gets its own issue rather than a footnote.
-- **Forks and clones**: a checkpoint-forked sandbox is a *new* principal and must
-  not inherit its parent's key. Because identity is pushed over a live channel
-  rather than baked into a config drive or an image, this composes with the
-  existing `reidentify` machinery
+- **Forks and clones** (STR-173): a checkpoint-forked sandbox is a *new*
+  principal and must not inherit its parent's key. Because identity is pushed
+  over a live channel rather than baked into a config drive or an image, this
+  composes with the existing `reidentify` machinery
   ([#427](https://github.com/samcat116/strato/issues/427), and the clone-safety
   policy in [sandboxes](./sandboxes.md)) instead of fighting it. Every rejected
-  alternative below fails this case, most of them silently.
+  alternative below fails this case, most of them silently. Three rules, the
+  first two enforced today:
+  1. **A fork is a create.** It runs the sandbox create transaction under its own
+     freshly drawn id, so it gets its own `workload_registrations` row and
+     SPIFFE ID and holds none of the bindings its source's principal holds.
+     Nothing copies or re-points the source's row.
+  2. **Nothing the host archives carries identity.** A checkpoint is
+     `memory.snap`, `vmstate.snap`, `rootfs.ext4` and `config.img`, and the
+     config drive, `launch` and `reidentify` carry a sandbox's *name* and a
+     host↔guest liveness nonce, never a credential.
+     `SandboxForkIdentitySafetyTests` pins each schema against a reviewed key
+     list, so moving identity into any of them fails a test rather than a fork.
+  3. **Guest memory is the exception, and it gets a fence.** "Nothing in the
+     snapshot to clone" holds for the disk and the config drive, not for RAM.
+     Once SVIDs are delivered, a checkpoint taken while one was live holds its
+     private key in `memory.snap`, in the forwarder and in every workload that
+     fetched it, and nothing can scrub a workload's heap. X.509 SVIDs cannot be
+     revoked one by one (deleting the entry stops *new* issuance), so the only
+     bound is expiry. The delivery path therefore records, per checkpoint, the
+     latest `notAfter` of any credential the guest held at capture, and fork
+     admission refuses a fork of that checkpoint until the instant has passed
+     (`409` with `Retry-After`), failing closed when the record is missing.
+     Restore *in place* is unaffected: it is the same principal. Short SVID
+     TTLs for sandboxes shorten the wait. After the fence, the fork's identity
+     channel is opened only once `reidentify` has succeeded, with selectors
+     derived from the **fork's** id, so it can only ever yield the fork's
+     identity. This lands with the delivery items (5 to 7 below), because
+     nothing is delivered yet.
 
 ## Trust and blast radius
 
@@ -668,8 +697,8 @@ Filed under [#496](https://github.com/samcat116/strato/issues/496):
    (`deploy/agent/install.sh`, `deploy/compose/spiffe/`, Helm).~~ **Done — STR-164.**
 2. ~~Reserve `/vm/` and `/sandbox/` in
    `WorkloadRegistry.validateRegistrable`.~~ **Done** — STR-165.
-3. Per-sandbox `WorkloadRegistration` lifecycle (STR-166) — the sandbox twin of
-   #789, and the reason VMs and sandboxes are asymmetric today.
+3. ~~Per-sandbox `WorkloadRegistration` lifecycle (STR-166).~~ **Done**: the
+   sandbox twin of #789, unconditional for the same reason.
 4. Guest SPIRE entry lifecycle parented to the hosting node, including
    re-parenting on placement change.
 5. Agent: per-guest delegated-identity subscription manager — passing
@@ -680,7 +709,9 @@ Filed under [#496](https://github.com/samcat116/strato/issues/496):
 8. ~~QEMU `vhost-vsock-pci` and host preflight.~~ **Done** — STR-76 (host-global
    CID allocation landed in STR-72).
 9. `strato-guest-identity` daemon for VMs, installed by cloud-init.
-10. Fork/clone identity safety.
+10. Fork/clone identity safety (STR-173). **Done** for registration and archive
+    state: forks are new principals and the archive is pinned credential-free.
+    The memory fence and the fork-side channel ride on items 5 to 7.
 11. Audit events and metrics for guest identity issuance and refusal. **Done for
     the STR-57 JWT path**; the future delegated X.509 path still needs its own
     lifecycle signals.
