@@ -54,6 +54,10 @@ extension FirecrackerSandboxRuntime {
             throw SandboxRuntimeError.jailerRequiredUnavailable(jailerBlockedReason)
         }
 
+        // Before any guest exists: a checkpoint can then tell "handed nothing"
+        // from "the record was lost", and only the first may be forked.
+        try credentialLedger.open(sandboxId: sandboxId)
+
         logger.info(
             "Creating sandbox",
             metadata: ["strato.sandbox.id": .string(sandboxId), "image": .string(spec.image)])
@@ -1193,6 +1197,7 @@ extension FirecrackerSandboxRuntime {
         try await prepareJailUIDRelease(for: sandboxId, jailUID: jailUID)
         if let id = UUID(uuidString: sandboxId) {
             try suspensionStore.remove(sandboxId: id)
+            try credentialLedger.remove(sandboxId: sandboxId)
             suspensionRecords.removeValue(forKey: sandboxId)
             suspensionGuards.removeValue(forKey: sandboxId)
             idleActivityObservations.removeValue(forKey: sandboxId)

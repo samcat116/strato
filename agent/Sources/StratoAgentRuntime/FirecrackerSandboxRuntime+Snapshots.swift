@@ -136,6 +136,11 @@ extension FirecrackerSandboxRuntime {
         let archiveRootfs = archiveDir + "/" + SnapshotFile.rootfs
         let archiveConfig = archiveDir + "/" + SnapshotFile.configImage
 
+        // Read only now that the guest is paused: delivery records before it
+        // delivers, so nothing the captured memory holds can be missing here.
+        let guestCredentialNotAfter = credentialLedger.notAfterForCapture(
+            sandboxId: sandboxId, guestControlProtocolVersion: guestControlProtocolVersion)
+
         do {
             try await captureSnapshot(
                 manager: managed.manager, jail: managed.jail,
@@ -186,7 +191,8 @@ extension FirecrackerSandboxRuntime {
             firecrackerVersion: info.vmlinuxVersion,
             guestControlProtocolVersion: guestControlProtocolVersion,
             forkLayoutVersion: managed.jail == nil ? nil : SandboxSnapshotForkLayout.currentVersion,
-            cpuTemplate: managed.spec.optionalCpuTemplate)
+            cpuTemplate: managed.spec.optionalCpuTemplate,
+            guestCredentialNotAfter: guestCredentialNotAfter)
         logger.info(
             "Sandbox checkpoint complete",
             metadata: [

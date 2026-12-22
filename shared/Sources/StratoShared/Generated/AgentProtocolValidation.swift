@@ -2221,6 +2221,7 @@ extension Strato_Agent_V1_ObservedSecurityGroupState {
 extension Strato_Agent_V1_ObservedSnapshotFacts {
     public func validateProtocol() throws {
         if hasArchitecture { try architecture.validateProtocol() }
+        if hasGuestCredentialNotAfter { try guestCredentialNotAfter.validateProtocol() }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {

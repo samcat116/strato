@@ -13,4 +13,18 @@ public enum SandboxGuestControlProtocol {
     /// The published/default guest and bootstrap continue to use v4.
     public static let idlePolicyVersion = 5
     public static func supports(_ version: Int) -> Bool { version == currentVersion || version == idlePolicyVersion }
+
+    /// Whether a guest at `version` could have been handed an identity
+    /// credential, and so could hold a live private key in checkpointed memory
+    /// (STR-382).
+    ///
+    /// v4 and v5 have no identity channel, so nothing could have been
+    /// delivered to them. Every other version answers yes without being
+    /// listed: the protocol bump that adds the channel (STR-170) then arms the
+    /// fork fence by itself, rather than relying on someone remembering to.
+    public static func canHoldIdentityCredential(_ version: Int) -> Bool {
+        !versionsWithoutIdentityChannel.contains(version)
+    }
+
+    private static let versionsWithoutIdentityChannel: Set<Int> = [4, 5]
 }

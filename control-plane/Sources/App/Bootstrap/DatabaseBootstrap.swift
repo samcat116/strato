@@ -273,5 +273,8 @@ extension Application {
             AddSandboxWorkloadRegistrations(
                 platformTrustDomain: loadedControlPlaneConfiguration?.requiredString(.spireTrustDomain),
                 orgTrustDomainsEnabled: loadedControlPlaneConfiguration?.bool(.spireOrgTrustDomainsEnabled)))
+
+        // STR-382: how long a checkpoint's memory may hold a live credential.
+        migrations.add(AddSandboxSnapshotGuestCredentialExpiry())
     }
 }

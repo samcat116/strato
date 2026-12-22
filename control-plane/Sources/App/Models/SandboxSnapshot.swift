@@ -88,6 +88,14 @@ final class SandboxSnapshot: Model, @unchecked Sendable {
     @OptionalField(key: "fork_layout_version")
     var forkLayoutVersion: Int?
 
+    /// Latest expiry of any identity credential the guest had been handed when
+    /// it was captured, as the agent reported it (STR-382). Its private key may
+    /// be in the checkpointed memory, so forks wait for this instant to pass.
+    /// The Unix epoch means none was held; nil means no record. See
+    /// `forkCredentialFence(at:)`.
+    @OptionalField(key: "guest_credential_not_after")
+    var guestCredentialNotAfter: Date?
+
     /// Firecracker CPU template the checkpointed guest booted with (issue
     /// #428), agent-reported at creation. Nil means passthrough: the snapshot
     /// only restores on hosts whose CPU model equals `sourceCPUModel`.
@@ -249,6 +257,63 @@ extension SandboxSnapshot {
     }
 }
 
+// MARK: - Fork credential fence (STR-382)
+
+extension SandboxSnapshot {
+    /// Whether a fork of this checkpoint could still act as its source.
+    enum ForkCredentialFence: Equatable {
+        /// Nothing in the checkpoint can authenticate as the source any more.
+        case open
+        /// The guest held a credential that stays valid through this instant.
+        case closed(notAfter: Date)
+        /// The guest could have held one, and nobody recorded whether it did.
+        case unrecorded
+    }
+
+    /// A fork is a new principal (STR-173), but its memory is a copy of the
+    /// source's, private keys included. SVIDs cannot be revoked one by one, so
+    /// the fork has to wait until every credential the guest was handed has
+    /// expired. A restore in place needs no fence: it is the same principal.
+    ///
+    /// `notAfter` itself is still inside an X.509 validity period, hence the
+    /// strict comparison.
+    func forkCredentialFence(at instant: Date) -> ForkCredentialFence {
+        if let guestCredentialNotAfter {
+            return instant > guestCredentialNotAfter ? .open : .closed(notAfter: guestCredentialNotAfter)
+        }
+        // An unknown guest version is treated as one that could have held a
+        // credential. Fork admission refuses those on their own terms first.
+        let couldHoldCredential =
+            guestControlProtocolVersion.map(SandboxGuestControlProtocol.canHoldIdentityCredential) ?? true
+        return couldHoldCredential ? .unrecorded : .open
+    }
+
+    /// Refuses a fork the fence has not cleared. A closed fence is a `409` that
+    /// says when to retry; an unrecorded one never clears, so it does not.
+    func requireForkCredentialFenceOpen(at instant: Date) throws {
+        switch forkCredentialFence(at: instant) {
+        case .open:
+            return
+        case .closed(let notAfter):
+            let retryAfter = Int(notAfter.timeIntervalSince(instant).rounded(.down)) + 1
+            throw Abort(
+                .conflict,
+                headers: ["Retry-After": String(retryAfter)],
+                reason:
+                    "Snapshot's memory may hold the source sandbox's identity credential, which is valid until "
+                    + "\(notAfter.formatted(.iso8601)); it cannot be forked until that has expired. "
+                    + "Restoring it in place is unaffected.")
+        case .unrecorded:
+            throw Abort(
+                .conflict,
+                reason:
+                    "Snapshot has no record of whether its guest held an identity credential, so it cannot be "
+                    + "forked. Take a new snapshot of the source sandbox and fork that; restoring this one in "
+                    + "place is unaffected.")
+        }
+    }
+}
+
 // MARK: - Conditions and convergence (STR-150)
 
 extension SandboxSnapshot: ConvergenceObservable {
@@ -312,6 +377,7 @@ extension SandboxSnapshot: SnapshotArtifactResource {
         architecture = committed.architecture
         guestControlProtocolVersion = committed.guestControlProtocolVersion
         forkLayoutVersion = committed.forkLayoutVersion
+        guestCredentialNotAfter = committed.guestCredentialNotAfter
         cpuTemplate = committed.cpuTemplate
         sourceCPUModel = committed.sourceCPUModel
         captureMode = committed.captureMode
@@ -353,6 +419,15 @@ extension SandboxSnapshot: SnapshotArtifactResource {
         if facts.hasCpuTemplate, cpuTemplate != facts.cpuTemplate {
             cpuTemplate = facts.cpuTemplate
             changed = true
+        }
+        // Only ever forward: a later report cannot make a key already in the
+        // checkpoint expire sooner.
+        if facts.hasGuestCredentialNotAfter {
+            let reported = facts.guestCredentialNotAfter.date
+            if guestCredentialNotAfter.map({ $0 < reported }) ?? true {
+                guestCredentialNotAfter = reported
+                changed = true
+            }
         }
         return changed
     }

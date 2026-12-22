@@ -18,7 +18,8 @@ import StratoShared
 ///
 /// What they cannot pin is guest memory: once SVIDs are delivered, a checkpoint
 /// taken while one was live holds its key in `memory.snap`. That half of the
-/// rule is a fork-admission fence (see the design doc), not a host schema.
+/// rule is a fork-admission fence fed by `SandboxCredentialLedger` (STR-382),
+/// not a host schema.
 @Suite("Sandbox fork identity safety")
 struct SandboxForkIdentitySafetyTests {
 

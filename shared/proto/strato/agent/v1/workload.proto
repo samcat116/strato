@@ -3324,6 +3324,13 @@ message ObservedSnapshotFacts {
   // model.
   // Optional:
   optional string cpu_template = 9;
+  // Latest `notAfter` of any identity credential (an X.509-SVID and its key)
+  // the guest had been handed when it was captured, and may therefore still
+  // hold in checkpointed memory (STR-382). The Unix epoch is a positive
+  // statement that it was handed none. Absence is "no record", which the
+  // control plane refuses to fork from when the guest could have held one.
+  // Optional:
+  google.protobuf.Timestamp guest_credential_not_after = 10;
 }
 
 // One snapshot artifact's state as actually observed on an agent (STR-150).
