@@ -151,7 +151,7 @@ export function LoginForm() {
         {ssoFailed && (
           <div
             role="alert"
-            className="p-3 bg-red-500/10 border border-red-300 rounded-md text-sm text-red-800"
+            className="p-3 bg-destructive/10 border border-destructive/40 rounded-md text-sm text-destructive"
           >
             Single sign-on failed. Please try again, or contact your
             organization administrator.
@@ -159,7 +159,7 @@ export function LoginForm() {
         )}
 
         {!isWebAuthnSupported && (
-          <div className="p-3 bg-red-500/10 border border-red-300 rounded-md text-sm text-red-800">
+          <div className="p-3 bg-destructive/10 border border-destructive/40 rounded-md text-sm text-destructive">
             WebAuthn is not supported in this browser. Please use a modern
             browser with passkey support.
           </div>
@@ -173,9 +173,9 @@ export function LoginForm() {
           disabled={isLoading || !isWebAuthnSupported}
         >
           {isLoading ? (
-            <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+            <Loader2 className="h-4 w-4 animate-spin" />
           ) : (
-            <KeyRound className="h-4 w-4 mr-2" />
+            <KeyRound className="h-4 w-4" />
           )}
           Sign in with Passkey
         </Button>
@@ -214,7 +214,7 @@ export function LoginForm() {
             disabled={isLoading || !isWebAuthnSupported}
           >
             {isLoading ? (
-              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+              <Loader2 className="h-4 w-4 animate-spin" />
             ) : null}
             Sign in with Username
           </Button>
@@ -240,7 +240,7 @@ export function LoginForm() {
             onClick={() => setSsoOpen(true)}
             disabled={isLoading}
           >
-            <Building2 className="h-4 w-4 mr-2" />
+            <Building2 className="h-4 w-4" />
             Sign in with SSO
           </Button>
         ) : ssoProviders.length > 0 ? (
@@ -253,7 +253,7 @@ export function LoginForm() {
                 className="w-full border-input text-foreground hover:bg-accent"
                 onClick={() => handleSsoContinue(provider)}
               >
-                <Building2 className="h-4 w-4 mr-2" />
+                <Building2 className="h-4 w-4" />
                 Continue with {provider.name}
               </Button>
             ))}
@@ -293,9 +293,9 @@ export function LoginForm() {
               disabled={ssoLoading}
             >
               {ssoLoading ? (
-                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
-                <Building2 className="h-4 w-4 mr-2" />
+                <Building2 className="h-4 w-4" />
               )}
               Continue
             </Button>
@@ -308,7 +308,7 @@ export function LoginForm() {
             {registration.bootstrapRequired
               ? "No accounts exist yet. "
               : "Don't have an account? "}
-            <Link href="/register" className="text-blue-600 hover:text-blue-700">
+            <Link href="/register" className="text-info hover:text-info">
               {registration.bootstrapRequired
                 ? "Create the first one"
                 : "Create one"}

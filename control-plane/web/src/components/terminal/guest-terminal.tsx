@@ -159,12 +159,12 @@ export function GuestTerminal({
         >
           {isActive ? (
             <>
-              <RotateCcw className="h-4 w-4 mr-1" />
+              <RotateCcw className="h-4 w-4" />
               Restart
             </>
           ) : (
             <>
-              <Play className="h-4 w-4 mr-1" />
+              <Play className="h-4 w-4" />
               Run
             </>
           )}

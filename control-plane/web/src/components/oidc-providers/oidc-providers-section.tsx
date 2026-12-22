@@ -121,7 +121,7 @@ export function OIDCProvidersSection({
             className="bg-primary hover:bg-primary/90"
             onClick={openCreate}
           >
-            <Plus className="h-4 w-4 mr-2" />
+            <Plus className="h-4 w-4" />
             Add Provider
           </Button>
         )}
@@ -199,7 +199,7 @@ export function OIDCProvidersSection({
                   </TableCell>
                   <TableCell>
                     {provider.discoveryURL ? (
-                      <Badge className="bg-blue-500/10 text-blue-700 border-transparent">
+                      <Badge className="bg-info/10 text-info border-transparent">
                         Discovery
                       </Badge>
                     ) : (
@@ -210,7 +210,7 @@ export function OIDCProvidersSection({
                   </TableCell>
                   <TableCell>
                     {provider.enabled ? (
-                      <Badge className="bg-green-500/10 text-green-700 border-transparent">
+                      <Badge className="bg-success/10 text-success border-transparent">
                         Enabled
                       </Badge>
                     ) : (
@@ -269,7 +269,7 @@ export function OIDCProvidersSection({
                         <Button
                           size="icon-sm"
                           variant="ghost"
-                          className="text-muted-foreground hover:text-red-600 hover:bg-red-500/10"
+                          className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
                           onClick={() => setDeleteTarget(provider)}
                           aria-label={`Delete ${provider.name}`}
                           title="Delete"

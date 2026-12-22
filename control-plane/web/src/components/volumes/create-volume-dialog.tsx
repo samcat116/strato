@@ -12,6 +12,7 @@ import {
 import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
 import { volumesApi } from "@/lib/api/volumes";
 import { useAcceptedMutation } from "@/lib/hooks/use-accepted-mutation";
 import { useImages } from "@/lib/hooks/use-images";
@@ -26,9 +27,6 @@ interface CreateVolumeDialogProps {
   onOpenChange: (open: boolean) => void;
   onCreated?: () => void;
 }
-
-const selectClassName =
-  "w-full h-9 px-3 py-2 bg-background border border-border text-foreground rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed";
 
 export function CreateVolumeDialog({
   open,
@@ -219,7 +217,7 @@ export function CreateVolumeDialog({
                 <Label htmlFor="volumeFormat" className="text-foreground">
                   Format
                 </Label>
-                <select
+                <NativeSelect
                   id="volumeFormat"
                   value={formData.format}
                   onChange={(e) =>
@@ -229,17 +227,16 @@ export function CreateVolumeDialog({
                     })
                   }
                   disabled={isLoading || selectedPool?.mode === "ceph"}
-                  className={selectClassName}
                 >
                   <option value="qcow2">qcow2</option>
                   <option value="raw">raw</option>
-                </select>
+                </NativeSelect>
               </div>
               <div className="space-y-2">
                 <Label htmlFor="volumeType" className="text-foreground">
                   Type
                 </Label>
-                <select
+                <NativeSelect
                   id="volumeType"
                   value={formData.volumeType}
                   onChange={(e) =>
@@ -249,11 +246,10 @@ export function CreateVolumeDialog({
                     })
                   }
                   disabled={isLoading}
-                  className={selectClassName}
                 >
                   <option value="data">Data</option>
                   <option value="boot">Boot</option>
-                </select>
+                </NativeSelect>
               </div>
             </div>
             <div className="space-y-2">
@@ -266,7 +262,7 @@ export function CreateVolumeDialog({
                   Loading storage pools...
                 </div>
               ) : (
-                <select
+                <NativeSelect
                   id="volumeStoragePool"
                   value={selectedPoolId}
                   onChange={(event) => {
@@ -281,7 +277,6 @@ export function CreateVolumeDialog({
                     }));
                   }}
                   disabled={isLoading || !!poolsQuery.error}
-                  className={selectClassName}
                 >
                   <option value="">Default local pool</option>
                   {selectablePools.map((pool) => (
@@ -292,7 +287,7 @@ export function CreateVolumeDialog({
                         : ""}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
               )}
               <p className="text-xs text-muted-foreground">
                 {poolsQuery.error
@@ -313,7 +308,7 @@ export function CreateVolumeDialog({
               <Label htmlFor="volumeBlockMode" className="text-foreground">
                 QEMU block I/O mode
               </Label>
-              <select
+              <NativeSelect
                 id="volumeBlockMode"
                 value={formData.blockMode}
                 onChange={(event) =>
@@ -323,12 +318,11 @@ export function CreateVolumeDialog({
                   })
                 }
                 disabled={isLoading}
-                className={selectClassName}
               >
                 <option value="conservative">Conservative (default)</option>
                 <option value="direct">Direct I/O when supported</option>
                 <option value="cachedShared">Cached shared base</option>
-              </select>
+              </NativeSelect>
               <p className="text-xs text-muted-foreground">
                 Direct I/O is enabled only after the agent probes the actual
                 QEMU, kernel, filesystem, and volume. Unsupported combinations
@@ -345,14 +339,13 @@ export function CreateVolumeDialog({
                   Loading images...
                 </div>
               ) : (
-                <select
+                <NativeSelect
                   id="volumeSourceImage"
                   value={formData.sourceImageId}
                   onChange={(e) =>
                     setFormData({ ...formData, sourceImageId: e.target.value })
                   }
                   disabled={isLoading}
-                  className={selectClassName}
                 >
                   <option value="">None (empty volume)</option>
                   {readyImages.map((image) => (
@@ -361,7 +354,7 @@ export function CreateVolumeDialog({
                       {image.sizeFormatted ? ` (${image.sizeFormatted})` : ""}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
               )}
               <p className="text-xs text-muted-foreground">
                 Populate the volume from a disk image instead of starting

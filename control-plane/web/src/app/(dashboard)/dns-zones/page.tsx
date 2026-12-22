@@ -4,7 +4,7 @@ import { confirmAction } from "@/providers/confirmation-provider";
 
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Network, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { SelectField } from "@/components/networking/select-field";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { ProjectRequiredState } from "@/components/ui/project-required-state";
+import { PageHeader, PageShell } from "@/components/ui/page-header";
 import {
   dnsApi,
   type CreateDNSRecordRequest,
@@ -106,17 +107,11 @@ export default function DNSZonesPage() {
   const error = zonesQuery.error ?? recordsQuery.error ?? networksQuery.error;
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6">
-      <div className="flex items-center gap-3">
-        <Network className="h-8 w-8 text-blue-600" />
-        <div>
-          <h1 className="text-2xl font-semibold">DNS zones</h1>
-          <p className="text-muted-foreground">
-            Manage DNS zones, records, and network attachments for{" "}
-            {currentProject.name}
-          </p>
-        </div>
-      </div>
+    <PageShell>
+      <PageHeader
+        title="DNS Zones"
+        description={`Manage DNS zones, records, and network attachments for${" "} ${currentProject.name}`}
+      />
 
       <QueryErrorNotice
         resource="DNS zones"
@@ -382,6 +377,6 @@ export default function DNSZonesPage() {
           )}
         </CardContent>
       </Card>
-    </div>
+    </PageShell>
   );
 }

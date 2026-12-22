@@ -60,7 +60,7 @@ export function AgentAutoUpdateCard({ agent }: AgentAutoUpdateCardProps) {
             <RefreshCw className="h-5 w-5" />
             Auto-update
             {agent.autoUpdate ? (
-              <Badge className="bg-green-600">Enabled</Badge>
+              <Badge className="bg-success">Enabled</Badge>
             ) : (
               <Badge variant="secondary" className="bg-muted">
                 Disabled
@@ -74,7 +74,7 @@ export function AgentAutoUpdateCard({ agent }: AgentAutoUpdateCardProps) {
             onClick={() => toggle(!agent.autoUpdate)}
             disabled={patchAgent.isPending}
           >
-            {patchAgent.isPending && <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />}
+            {patchAgent.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
             {agent.autoUpdate ? "Disable" : "Enable"}
           </Button>
         </div>
@@ -91,7 +91,7 @@ export function AgentAutoUpdateCard({ agent }: AgentAutoUpdateCardProps) {
           <div className="flex items-start justify-between gap-2 text-foreground">
             <div className="flex items-start gap-2">
               {agent.updateFailureReason ? (
-                <AlertTriangle className="h-4 w-4 mt-0.5 text-red-600 dark:text-red-400" />
+                <AlertTriangle className="h-4 w-4 mt-0.5 text-destructive" />
               ) : (
                 <Loader2 className="h-4 w-4 mt-0.5 animate-spin text-muted-foreground" />
               )}
@@ -114,9 +114,9 @@ export function AgentAutoUpdateCard({ agent }: AgentAutoUpdateCardProps) {
               disabled={cancelUpdate.isPending}
             >
               {cancelUpdate.isPending ? (
-                <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
-                <XCircle className="h-4 w-4 mr-1.5" />
+                <XCircle className="h-4 w-4" />
               )}
               Cancel
             </Button>
@@ -124,14 +124,14 @@ export function AgentAutoUpdateCard({ agent }: AgentAutoUpdateCardProps) {
         )}
 
         {agent.updateBlockedReason && (
-          <div className="flex items-start gap-2 text-amber-600 dark:text-amber-400">
+          <div className="flex items-start gap-2 text-warning">
             <PauseCircle className="h-4 w-4 mt-0.5" />
             <p>Blocked: {agent.updateBlockedReason}</p>
           </div>
         )}
 
         {agent.updateFailureReason && (
-          <div className="flex items-start gap-2 text-red-600 dark:text-red-400">
+          <div className="flex items-start gap-2 text-destructive">
             <AlertTriangle className="h-4 w-4 mt-0.5" />
             <p>
               Update failed{agent.updateAssignmentSource === "manual" ? "" : " (rollout halted here)"}:{" "}

@@ -79,10 +79,10 @@ export function AgentUpdateAction({ agent, size = "default" }: AgentUpdateAction
       <Button
         variant="outline"
         size={size}
-        className="border-amber-500/50 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10"
+        className="border-warning/50 text-warning hover:bg-warning/10"
         onClick={() => setOpen(true)}
       >
-        <ArrowUpCircle className="h-4 w-4 mr-1.5" />
+        <ArrowUpCircle className="h-4 w-4" />
         Update
       </Button>
 
@@ -120,7 +120,7 @@ export function AgentUpdateAction({ agent, size = "default" }: AgentUpdateAction
             </DialogDescription>
           </DialogHeader>
           {conflict && (
-            <p className="text-sm text-amber-600 dark:text-amber-400">
+            <p className="text-sm text-warning">
               {conflict}
             </p>
           )}

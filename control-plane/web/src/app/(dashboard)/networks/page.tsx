@@ -1,12 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { Network as NetworkIcon, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { ResourceListControls, useResourceList } from "@/components/ui/resource-list-controls";
 import { ProjectRequiredState } from "@/components/ui/project-required-state";
+import { PageHeader, PageShell } from "@/components/ui/page-header";
 import {
   NetworkTable,
   CreateNetworkDialog,
@@ -36,27 +37,23 @@ export default function NetworksPage() {
   const list = useResourceList(networks, (network) => `${network.name} ${network.subnet} ${network.subnet6 ?? ""}`);
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <NetworkIcon className="h-8 w-8 text-blue-600" />
-          <div>
-            <h2 className="text-2xl font-semibold text-foreground">Networks</h2>
-            <p className="text-muted-foreground">
-              {currentProject
-                ? `Networks available in ${currentProject.name}`
-                : "Manage the logical networks your VMs attach to"}
-            </p>
-          </div>
-        </div>
-        {permissions.create && <Button
-          className="bg-primary hover:bg-primary/90"
-          onClick={() => setCreateOpen(true)}
-        >
-          <Plus className="h-4 w-4 mr-2" />
-          Create Network
-        </Button>}
-      </div>
+    <PageShell>
+      <PageHeader
+        title="Networks"
+        description={
+          currentProject
+            ? `Networks available in ${currentProject.name}`
+            : "Manage the logical networks your VMs attach to"
+        }
+        actions={
+          permissions.create && (
+            <Button onClick={() => setCreateOpen(true)}>
+              <Plus />
+              Create Network
+            </Button>
+          )
+        }
+      />
 
       <QueryErrorNotice
         resource="networks"
@@ -119,6 +116,6 @@ export default function NetworksPage() {
           if (!open) setACLSelection(null);
         }}
       />
-    </div>
+    </PageShell>
   );
 }

@@ -310,7 +310,7 @@ function WebhookForm({
                 Active
               </label>
               {webhook?.disabledReason && !isActive && (
-                <p className="text-xs text-amber-700 dark:text-amber-400">
+                <p className="text-xs text-warning">
                   Automatically disabled: {webhook.disabledReason}. Re-enable
                   once the endpoint is fixed.
                 </p>
@@ -336,7 +336,7 @@ function WebhookForm({
           >
             {isPending ? (
               <>
-                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" />
                 {isEdit ? "Saving..." : "Creating..."}
               </>
             ) : isEdit ? (

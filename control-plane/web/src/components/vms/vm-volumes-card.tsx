@@ -31,15 +31,13 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
+import { NativeSelect } from "@/components/ui/native-select";
 import { VolumeSize, VolumeStatusBadge } from "@/components/volumes";
 import { volumesApi } from "@/lib/api/volumes";
 import { useAcceptedMutation } from "@/lib/hooks/use-accepted-mutation";
 import { useVolumes, useInvalidateVolumes } from "@/lib/hooks/use-volumes";
 import { toast } from "sonner";
 import type { VM, VolumeBlockMode } from "@/types/api";
-
-const selectClassName =
-  "w-full h-9 px-3 py-2 bg-background border border-border text-foreground rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed";
 
 export function VMVolumesCard({ vm }: { vm: VM }) {
   const { data: volumes = [], isLoading } = useVolumes(vm.projectId);
@@ -120,7 +118,7 @@ export function VMVolumesCard({ vm }: { vm: VM }) {
           className="border-input text-foreground/80 hover:bg-accent"
           onClick={() => setAttachOpen(true)}
         >
-          <Plus className="h-4 w-4 mr-2" />
+          <Plus className="h-4 w-4" />
           Attach Volume
         </Button>
       </CardHeader>
@@ -168,7 +166,7 @@ export function VMVolumesCard({ vm }: { vm: VM }) {
                   <TableCell>
                     <Link
                       href="/storage/volumes"
-                      className="font-medium text-foreground hover:text-blue-700"
+                      className="font-medium text-foreground hover:text-info"
                     >
                       {volume.name}
                     </Link>
@@ -183,7 +181,7 @@ export function VMVolumesCard({ vm }: { vm: VM }) {
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="text-yellow-700 hover:text-yellow-700 hover:bg-yellow-500/10"
+                      className="text-warning hover:text-warning hover:bg-warning/10"
                       onClick={() => handleDetach(volume.id!, volume.name)}
                       disabled={
                         volume.status !== "attached" ||
@@ -224,19 +222,18 @@ export function VMVolumesCard({ vm }: { vm: VM }) {
                     No available volumes.{" "}
                     <Link
                       href="/storage/volumes"
-                      className="text-blue-600 hover:underline"
+                      className="text-info hover:underline"
                     >
                       Create a volume
                     </Link>{" "}
                     first.
                   </div>
                 ) : (
-                  <select
+                  <NativeSelect
                     id="vmAttachVolume"
                     value={attachVolumeId}
                     onChange={(e) => setAttachVolumeId(e.target.value)}
                     disabled={isAttaching}
-                    className={selectClassName}
                   >
                     <option value="" disabled>
                       Select a volume
@@ -246,7 +243,7 @@ export function VMVolumesCard({ vm }: { vm: VM }) {
                         {volume.name} ({volume.sizeFormatted})
                       </option>
                     ))}
-                  </select>
+                  </NativeSelect>
                 )}
               </div>
               {vm.hypervisorType !== "firecracker" && (
@@ -254,20 +251,19 @@ export function VMVolumesCard({ vm }: { vm: VM }) {
                   <Label htmlFor="vmAttachBlockMode" className="text-foreground">
                     QEMU block I/O mode
                   </Label>
-                  <select
+                  <NativeSelect
                     id="vmAttachBlockMode"
                     value={attachBlockMode}
                     onChange={(event) =>
                       setAttachBlockMode(event.target.value as VolumeBlockMode | "")
                     }
                     disabled={isAttaching}
-                    className={selectClassName}
                   >
                     <option value="">Use volume setting</option>
                     <option value="conservative">Conservative</option>
                     <option value="direct">Direct I/O when supported</option>
                     <option value="cachedShared">Cached shared base</option>
-                  </select>
+                  </NativeSelect>
                   <p className="text-xs text-muted-foreground">
                     Direct I/O falls back safely when the concrete attachment
                     does not pass the host capability probe.

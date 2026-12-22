@@ -47,18 +47,18 @@ function executionArguments(event: AuditEvent): string | undefined {
 
 function executionOutcomeClass(outcome: string): string {
   if (outcome === "exited" || outcome === "accepted" || outcome === "started") {
-    return "bg-emerald-900/30 text-emerald-700 border-transparent";
+    return "bg-success/15 text-success border-transparent";
   }
   if (outcome === "timed_out" || outcome === "terminated") {
-    return "bg-amber-900/30 text-amber-700 border-transparent";
+    return "bg-warning/15 text-warning border-transparent";
   }
-  return "bg-red-900/40 text-red-700 border-transparent";
+  return "bg-destructive/15 text-destructive border-transparent";
 }
 
 function statusBadgeClass(status: number): string {
-  if (status >= 500) return "bg-red-900/40 text-red-700 border-transparent";
-  if (status >= 400) return "bg-amber-900/30 text-amber-700 border-transparent";
-  return "bg-emerald-900/30 text-emerald-700 border-transparent";
+  if (status >= 500) return "bg-destructive/15 text-destructive border-transparent";
+  if (status >= 400) return "bg-warning/15 text-warning border-transparent";
+  return "bg-success/15 text-success border-transparent";
 }
 
 /** "vm 4f2a…" when the event names a resource, otherwise the request line. */
@@ -153,7 +153,7 @@ export function AuditEventTable({
                       {eventLabel ?? event.eventType}
                     </span>
                     {event.adminBypass && (
-                      <Badge className="bg-purple-900/40 text-purple-700 border-transparent gap-1">
+                      <Badge className="bg-purple-500/20 text-purple-600 dark:text-purple-400 border-transparent gap-1">
                         <ShieldAlert className="h-3 w-3" />
                         Admin bypass
                       </Badge>

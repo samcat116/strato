@@ -27,15 +27,15 @@ const LOG_LEVEL_CONFIG: Record<
   },
   info: {
     icon: <CheckCircle className="h-4 w-4" />,
-    className: "text-blue-600",
+    className: "text-info",
   },
   warning: {
     icon: <AlertTriangle className="h-4 w-4" />,
-    className: "text-yellow-700",
+    className: "text-warning",
   },
   error: {
     icon: <AlertCircle className="h-4 w-4" />,
-    className: "text-red-600",
+    className: "text-destructive",
   },
   // A line the backend could not classify — possibly an error from a newer
   // agent — must not masquerade as success; muted, not green.
@@ -46,10 +46,10 @@ const LOG_LEVEL_CONFIG: Record<
 };
 
 const EVENT_TYPE_CONFIG: Record<VMEventType, string> = {
-  status_change: "bg-purple-500/20 text-purple-700 border-purple-500/30",
-  operation: "bg-blue-500/20 text-blue-700 border-blue-500/30",
-  error: "bg-red-500/20 text-red-700 border-red-500/30",
-  info: "bg-green-500/20 text-green-700 border-green-500/30",
+  status_change: "bg-purple-500/20 text-purple-600 dark:text-purple-400 border-purple-500/30",
+  operation: "bg-info/20 text-info border-info/30",
+  error: "bg-destructive/20 text-destructive border-destructive/30",
+  info: "bg-success/20 text-success border-success/30",
   unknown: "bg-gray-500/20 text-muted-foreground border-gray-500/30",
 };
 

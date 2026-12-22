@@ -51,7 +51,7 @@ export function SandboxNetworkCard({ sandbox }: { sandbox: Sandbox }) {
           // reads as "filtered" — but a different cause, so different copy:
           // the host this sandbox landed on cannot realize a sandbox NIC
           // (backend STR-103), so there is no port for the groups to contain.
-          <div className="mb-3 flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-400">
+          <div className="mb-3 flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm text-warning">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>
               Security groups are <strong>not enforced</strong> on this
@@ -166,7 +166,7 @@ export function SandboxNetworkCard({ sandbox }: { sandbox: Sandbox }) {
             managed on the{" "}
             <Link
               href="/security-groups"
-              className="text-blue-600 hover:underline"
+              className="text-info hover:underline"
             >
               Security Groups
             </Link>{" "}
@@ -176,7 +176,7 @@ export function SandboxNetworkCard({ sandbox }: { sandbox: Sandbox }) {
         {securityGroupsFailed && (
           // A failed fetch must not silently hide the security-group UI as if
           // no groups existed.
-          <p className="mt-3 text-xs text-red-600">
+          <p className="mt-3 text-xs text-destructive">
             Failed to load security groups; attach/detach is unavailable until
             the page is refreshed.
           </p>

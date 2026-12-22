@@ -13,6 +13,8 @@ import { Label } from "@/components/ui/label";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
+import { PageHeader, PageShell } from "@/components/ui/page-header";
+import { NoOrganizationSelected, PageLoading } from "@/components/ui/page-states";
 import { organizationsApi } from "@/lib/api/organizations";
 import { usePermissions } from "@/lib/hooks";
 import { SCIMTokensSection } from "@/components/scim-tokens";
@@ -102,34 +104,15 @@ function OrganizationSettingsContent() {
     }
   };
 
-  if (!id) {
-    return (
-      <div className="max-w-4xl mx-auto">
-        <div className="text-center py-12">
-          <p className="text-muted-foreground">No organization selected</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (isOrgLoading) {
-    return (
-      <div className="max-w-4xl mx-auto space-y-6">
-        <Skeleton className="h-8 w-64 bg-muted" />
-        <Skeleton className="h-64 w-full bg-muted" />
-      </div>
-    );
-  }
+  if (!id) return <NoOrganizationSelected />;
+  if (isOrgLoading) return <PageLoading />;
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
-      {/* Header */}
-      <div>
-        <h2 className="text-2xl font-semibold text-foreground">
-          Organization Settings
-        </h2>
-        <p className="text-muted-foreground">Manage your organization configuration</p>
-      </div>
+    <PageShell>
+      <PageHeader
+        title="Organization"
+        description="Manage your organization configuration"
+      />
 
       {/* Tabs */}
       <Tabs defaultValue="general" className="space-y-6">
@@ -157,7 +140,7 @@ function OrganizationSettingsContent() {
               </CardTitle>
             </CardHeader>
             <CardContent>
-              <form onSubmit={handleSubmit} className="space-y-4">
+              <form onSubmit={handleSubmit} className="max-w-2xl space-y-4">
                 <div className="space-y-2">
                   <Label htmlFor="name" className="text-foreground">
                     Organization Name
@@ -210,12 +193,12 @@ function OrganizationSettingsContent() {
                 >
                   {isLoading ? (
                     <>
-                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                      <Loader2 className="h-4 w-4 animate-spin" />
                       Saving...
                     </>
                   ) : (
                     <>
-                      <Save className="h-4 w-4 mr-2" />
+                      <Save className="h-4 w-4" />
                       Save Changes
                     </>
                   )}
@@ -240,6 +223,6 @@ function OrganizationSettingsContent() {
           <SSFStreamsSection orgId={id} canManage={canManageMembers} />
         </TabsContent>
       </Tabs>
-    </div>
+    </PageShell>
   );
 }

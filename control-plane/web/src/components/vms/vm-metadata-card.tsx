@@ -17,6 +17,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { vmsApi } from "@/lib/api/vms";
 import type { VM } from "@/types/api";
 
@@ -82,7 +83,7 @@ export function VMMetadataCard({ vm, onUpdated }: VMMetadataCardProps) {
             </p>
           </div>
           <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
-            <Pencil className="mr-2 h-4 w-4" />
+            <Pencil className="h-4 w-4" />
             Edit metadata
           </Button>
         </CardHeader>
@@ -204,8 +205,8 @@ function VMMetadataForm({
                   ])
                 }
               >
-                <Plus className="mr-2 h-4 w-4" />
-                Add tag
+                <Plus className="h-4 w-4" />
+                Add Tag
               </Button>
             </div>
             {tags.length ? (
@@ -229,9 +230,9 @@ function VMMetadataForm({
                       aria-label={`Tag ${index + 1} key`}
                       placeholder="environment"
                       disabled={isLoading}
-                      className="w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
+                      className="w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring/50 disabled:opacity-50"
                     />
-                    <textarea
+                    <Textarea
                       value={tag.value}
                       onChange={(event) =>
                         setTags((current) =>
@@ -245,8 +246,7 @@ function VMMetadataForm({
                       aria-label={`Tag ${index + 1} value`}
                       placeholder="production"
                       rows={1}
-                      disabled={isLoading}
-                      className="min-h-10 w-full resize-y rounded-md border border-border bg-background px-3 py-2 font-mono text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
+                      disabled={isLoading} className="font-mono resize-y"
                     />
                     <Button
                       type="button"
@@ -275,21 +275,20 @@ function VMMetadataForm({
 
           <div className="space-y-2">
             <Label htmlFor="vmMetadataAuthorizedKeys">SSH authorized keys</Label>
-            <textarea
+            <Textarea
               id="vmMetadataAuthorizedKeys"
               value={authorizedKeys}
               onChange={(event) => setAuthorizedKeys(event.target.value)}
               placeholder="ssh-ed25519 AAAA... operator@example"
               rows={7}
-              disabled={isLoading}
-              className="w-full resize-y rounded-md border border-border bg-background px-3 py-2 font-mono text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
+              disabled={isLoading} className="font-mono text-xs resize-y"
             />
             <p className="text-xs text-muted-foreground">
               One OpenSSH public key per line.
             </p>
           </div>
 
-          <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-foreground">
+          <div className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm text-foreground">
             {usesIMDS ? (
               <>
                 Strato publishes these changes to instance metadata without
@@ -314,7 +313,7 @@ function VMMetadataForm({
           <Button type="submit" disabled={isLoading}>
             {isLoading ? (
               <>
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" />
                 Saving...
               </>
             ) : (

@@ -145,7 +145,7 @@ export function VolumeActions({ volume, onActionComplete, allowedActions }: Volu
             className="text-foreground hover:bg-accent cursor-pointer"
             disabled={!canAttach || !permissions.attach}
           >
-            <Link2 className="h-4 w-4 mr-2 text-blue-600" />
+            <Link2 className="h-4 w-4 text-info" />
             Attach to VM
           </DropdownMenuItem>
           <DropdownMenuItem
@@ -153,7 +153,7 @@ export function VolumeActions({ volume, onActionComplete, allowedActions }: Volu
             className="text-foreground hover:bg-accent cursor-pointer"
             disabled={!canDetach || !permissions.detach}
           >
-            <Unlink className="h-4 w-4 mr-2 text-yellow-700" />
+            <Unlink className="h-4 w-4 text-warning" />
             Detach
           </DropdownMenuItem>
           <DropdownMenuItem
@@ -161,7 +161,7 @@ export function VolumeActions({ volume, onActionComplete, allowedActions }: Volu
             className="text-foreground hover:bg-accent cursor-pointer"
             disabled={!canResize || !permissions.resize}
           >
-            <Expand className="h-4 w-4 mr-2 text-blue-600" />
+            <Expand className="h-4 w-4 text-info" />
             Resize
           </DropdownMenuItem>
           <DropdownMenuItem
@@ -169,7 +169,7 @@ export function VolumeActions({ volume, onActionComplete, allowedActions }: Volu
             className="text-foreground hover:bg-accent cursor-pointer"
             disabled={!canSnapshot || !permissions.snapshot}
           >
-            <Camera className="h-4 w-4 mr-2 text-purple-600" />
+            <Camera className="h-4 w-4 text-purple-600 dark:text-purple-400" />
             Snapshot
           </DropdownMenuItem>
           <DropdownMenuItem
@@ -177,16 +177,16 @@ export function VolumeActions({ volume, onActionComplete, allowedActions }: Volu
             className="text-foreground hover:bg-accent cursor-pointer"
             disabled={!canClone || !permissions.clone}
           >
-            <Copy className="h-4 w-4 mr-2 text-purple-600" />
+            <Copy className="h-4 w-4 text-purple-600 dark:text-purple-400" />
             Clone
           </DropdownMenuItem>
           <DropdownMenuSeparator className="bg-muted" />
           <DropdownMenuItem
             onClick={() => setOpenDialog("delete")}
-            className="text-red-600 hover:bg-red-500/10 cursor-pointer"
+            className="text-destructive hover:bg-destructive/10 cursor-pointer"
             disabled={!canDelete || !permissions.delete}
           >
-            <Trash2 className="h-4 w-4 mr-2" />
+            <Trash2 className="h-4 w-4" />
             Delete
           </DropdownMenuItem>
         </DropdownMenuContent>

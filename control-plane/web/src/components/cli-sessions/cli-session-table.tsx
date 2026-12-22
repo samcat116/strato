@@ -124,7 +124,7 @@ export function CLISessionTable({ sessions, isLoading }: CLISessionTableProps) {
               <Button
                 size="icon-sm"
                 variant="ghost"
-                className="text-muted-foreground hover:text-red-600 hover:bg-red-500/10"
+                className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
                 onClick={() => handleRevoke(session)}
                 disabled={pendingId === session.id}
                 aria-label={`Revoke ${session.clientName}`}

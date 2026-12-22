@@ -53,7 +53,7 @@ export const navTree: NavItem[] = [
     label: "Compute",
     icon: Server,
     children: [
-      { label: "Instances", href: "/vms", icon: Rows3 },
+      { label: "Virtual Machines", href: "/vms", icon: Rows3 },
       { label: "Sandboxes", href: "/sandboxes", icon: Container },
       { label: "Images", href: "/images", icon: Layers },
     ],
@@ -132,7 +132,7 @@ export const navTree: NavItem[] = [
   },
 ];
 
-/** Matches the item's route and any nested route (e.g. /vms/detail highlights Instances). */
+/** Matches the item's route and any nested route (e.g. /vms/detail highlights Virtual Machines). */
 export function isNavActive(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
 }

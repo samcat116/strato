@@ -19,7 +19,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
+import { PageHeader, PageShell } from "@/components/ui/page-header";
+import { PageLoading, SystemAdminRequired } from "@/components/ui/page-states";
 import { AuditEventTable } from "@/components/audit/audit-event-table";
 import {
   auditResultsAreCurrent,
@@ -116,37 +117,15 @@ export default function AdminAuditPage() {
     setOffset(0);
   };
 
-  if (isAuthLoading) {
-    return (
-      <div className="max-w-6xl mx-auto space-y-6">
-        <Skeleton className="h-8 w-64 bg-muted" />
-        <Skeleton className="h-64 w-full bg-muted" />
-      </div>
-    );
-  }
-
-  if (!isSystemAdmin) {
-    return (
-      <div className="max-w-6xl mx-auto">
-        <div className="text-center py-12">
-          <ShieldAlert className="h-10 w-10 mx-auto mb-4 text-muted-foreground" />
-          <p className="text-muted-foreground">
-            You need system administrator rights to view the audit log.
-          </p>
-        </div>
-      </div>
-    );
-  }
+  if (isAuthLoading) return <PageLoading />;
+  if (!isSystemAdmin) return <SystemAdminRequired task="view the audit log" />;
 
   return (
-    <div className="max-w-6xl mx-auto space-y-6">
-      {/* Header */}
-      <div>
-        <h2 className="text-2xl font-semibold text-foreground">Audit Log</h2>
-        <p className="text-muted-foreground">
-          Authentication and API activity across this Strato installation
-        </p>
-      </div>
+    <PageShell>
+      <PageHeader
+        title="Audit Log"
+        description="Authentication and API activity across this Strato installation"
+      />
 
       <Card className="bg-card border-border">
         <CardHeader>
@@ -210,7 +189,7 @@ export default function AdminAuditPage() {
                 className="w-72 bg-background border-border text-foreground font-mono"
               />
               {hasInvalidVMFilter && (
-                <p className="text-xs text-amber-700">Enter a complete VM UUID.</p>
+                <p className="text-xs text-warning">Enter a complete VM UUID.</p>
               )}
             </div>
 
@@ -310,7 +289,7 @@ export default function AdminAuditPage() {
           </div>
 
           {error ? (
-            <div className="text-center py-8 text-red-600">
+            <div className="text-center py-8 text-destructive">
               {auditErrorMessage(error, "Failed to load audit events")}
             </div>
           ) : (
@@ -362,6 +341,6 @@ export default function AdminAuditPage() {
           )}
         </CardContent>
       </Card>
-    </div>
+    </PageShell>
   );
 }

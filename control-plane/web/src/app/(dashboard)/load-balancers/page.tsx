@@ -4,7 +4,7 @@ import { confirmAction } from "@/providers/confirmation-provider";
 
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Scale, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { SelectField } from "@/components/networking/select-field";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { ProjectRequiredState } from "@/components/ui/project-required-state";
+import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { loadBalancersApi } from "@/lib/api/platform-services";
 import { useNetworks, usePermissions, useWorkMutation } from "@/lib/hooks";
 import { useProjectContext } from "@/providers";
@@ -83,16 +84,11 @@ export default function LoadBalancersPage() {
   const error = loadBalancersQuery.error ?? networksQuery.error;
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6">
-      <div className="flex items-center gap-3">
-        <Scale className="h-8 w-8 text-blue-600" />
-        <div>
-          <h1 className="text-2xl font-semibold">Load balancers</h1>
-          <p className="text-muted-foreground">
-            Distribute traffic across services in {currentProject.name}
-          </p>
-        </div>
-      </div>
+    <PageShell>
+      <PageHeader
+        title="Load Balancers"
+        description={`Distribute traffic across services in ${currentProject.name}`}
+      />
 
       <QueryErrorNotice
         resource="load balancers"
@@ -172,7 +168,7 @@ export default function LoadBalancersPage() {
                     listeners · {loadBalancer.backends.length} backends
                   </p>
                   {loadBalancer.lastError && (
-                    <p className="text-sm text-red-600" role="alert">
+                    <p className="text-sm text-destructive" role="alert">
                       {loadBalancer.lastError}
                     </p>
                   )}
@@ -353,6 +349,6 @@ export default function LoadBalancersPage() {
           )}
         </CardContent>
       </Card>
-    </div>
+    </PageShell>
   );
 }

@@ -18,12 +18,15 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
+import { PageLoading, SystemAdminRequired } from "@/components/ui/page-states";
+import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { platformOperationsApi } from "@/lib/api/platform-services";
 import { useWorkMutation } from "@/lib/hooks";
 import { useAuth, useProjectContext } from "@/providers";
+import { errorMessage } from "@/lib/errors";
 
 export default function GovernancePage() {
-  const { user } = useAuth();
+  const { user, isLoading: isAuthLoading } = useAuth();
   const { currentProject } = useProjectContext();
   const queryClient = useQueryClient();
   const [guardrailName, setGuardrailName] = useState("");
@@ -74,19 +77,24 @@ export default function GovernancePage() {
         action: whoAction,
         node: { type: whoNodeType as "project", id: whoNodeId },
       }),
-    onError: (error) => toast.error(error.message),
+    onError: (error) => toast.error(errorMessage(error, "Lookup failed")),
   });
 
+  if (isAuthLoading) return <PageLoading />;
   if (!user?.isSystemAdmin) {
-    return <p className="py-12 text-center text-muted-foreground">System administrator access is required.</p>;
+    return <SystemAdminRequired task="view governance operations" />;
   }
 
   const error = versionQuery.error ?? summaryQuery.error ?? logsQuery.error ?? hierarchyQuery.error;
   const report = hierarchyQuery.data;
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6">
-      <div><h1 className="text-2xl font-semibold">Governance operations</h1><p className="text-muted-foreground">Policy health, authorization decisions, guardrails, and hierarchy integrity</p></div>
+    <PageShell>
+      <PageHeader
+        title="Governance"
+        description="Policy health, authorization decisions, guardrails, and hierarchy integrity"
+      />
+
       <QueryErrorNotice resource="governance telemetry" error={error} hasData={versionQuery.data !== undefined || summaryQuery.data !== undefined} onRetry={refresh} />
 
       <div className="grid gap-4 md:grid-cols-3">
@@ -102,6 +110,6 @@ export default function GovernancePage() {
       <Card><CardHeader><CardTitle>Who can?</CardTitle></CardHeader><CardContent className="space-y-4"><form className="grid gap-3 md:grid-cols-[1fr_1fr_2fr_auto]" onSubmit={(event) => { event.preventDefault(); whoCan.mutate(); }}><div><Label htmlFor="who-action">Action</Label><Input id="who-action" value={whoAction} onChange={(e) => setWhoAction(e.target.value)} required /></div><div><Label htmlFor="who-node-type">Node type</Label><Input id="who-node-type" value={whoNodeType} onChange={(e) => setWhoNodeType(e.target.value)} required /></div><div><Label htmlFor="who-node-id">Node ID</Label><Input id="who-node-id" value={whoNodeId} onChange={(e) => setWhoNodeId(e.target.value)} placeholder={currentProject?.id} required /></div><Button className="self-end">Resolve</Button></form>{whoCan.data && <pre className="max-h-80 overflow-auto rounded-lg bg-muted p-3 text-xs">{JSON.stringify(whoCan.data, null, 2)}</pre>}</CardContent></Card>
 
       <Card><CardHeader><CardTitle className="flex items-center gap-2"><Activity className="h-5 w-5" />Recent authorization decisions</CardTitle></CardHeader><CardContent><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b"><th className="p-2">Time</th><th className="p-2">Decision</th><th className="p-2">Action</th><th className="p-2">Subject</th><th className="p-2">Tier</th></tr></thead><tbody>{(logsQuery.data ?? []).map((entry) => <tr key={entry.id} className="border-b"><td className="p-2 whitespace-nowrap">{entry.createdAt ? formatDateTime(entry.createdAt) : "—"}</td><td className="p-2">{entry.decision}</td><td className="p-2 font-mono">{entry.action ?? "—"}</td><td className="p-2 font-mono">{entry.subject}</td><td className="p-2">{entry.tier ?? "—"}</td></tr>)}</tbody></table></div></CardContent></Card>
-    </div>
+    </PageShell>
   );
 }

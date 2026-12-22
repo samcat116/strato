@@ -1,15 +1,12 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import {
-  FolderKanban,
-  Plus,
-  Search,
-  X,
-} from "lucide-react";
+import { Plus, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
+import { PageHeader, PageShell } from "@/components/ui/page-header";
+import { PageMessage } from "@/components/ui/page-states";
 import {
   ProjectsTable,
   ProjectFormDialog,
@@ -86,37 +83,28 @@ export default function ProjectsPage() {
 
   if (!currentOrg) {
     return (
-      <div className="max-w-6xl mx-auto py-12 text-center text-muted-foreground">
+      <PageMessage>
         Select an organization to manage its projects.
-      </div>
+      </PageMessage>
     );
   }
 
   const isSearching = query.trim().length > 0;
 
   return (
-    <div className="max-w-6xl mx-auto space-y-6">
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex min-w-0 items-center gap-3">
-          <FolderKanban className="h-8 w-8 shrink-0 text-blue-600" />
-          <div className="min-w-0">
-            <h1 className="text-2xl font-semibold text-foreground">Projects</h1>
-            <p className="truncate text-sm text-muted-foreground">
-              All projects in {currentOrg.name}, organized by their place in the
-              hierarchy
-            </p>
-          </div>
-        </div>
-        {canCreate && (
-          <Button
-            className="shrink-0 bg-primary hover:bg-primary/90"
-            onClick={() => setCreateOpen(true)}
-          >
-            <Plus className="h-4 w-4 mr-2" />
-            New Project
-          </Button>
-        )}
-      </div>
+    <PageShell>
+      <PageHeader
+        title="Projects"
+        description={`All projects in ${currentOrg.name}, organized by their place in the hierarchy`}
+        actions={
+          canCreate && (
+            <Button onClick={() => setCreateOpen(true)}>
+              <Plus />
+              Create Project
+            </Button>
+          )
+        }
+      />
 
       <QueryErrorNotice
         resource="projects"
@@ -210,6 +198,6 @@ export default function ProjectsPage() {
         onOpenChange={(open) => !open && setTransferProject(null)}
         project={transferProject}
       />
-    </div>
+    </PageShell>
   );
 }

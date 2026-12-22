@@ -24,6 +24,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { NativeSelect } from "@/components/ui/native-select";
 import {
   NicSecurityGroupMenu,
   NicSecurityGroupNames,
@@ -177,7 +178,7 @@ export function VMNetworkCard({ vm }: { vm: VM }) {
                   : undefined
               }
             >
-              <Plus className="mr-1 h-4 w-4" /> Attach
+              <Plus className="h-4 w-4" /> Attach
             </Button>
           </div>
           {(vm.observedHostname || vm.qgaAvailable != null) && (
@@ -201,7 +202,7 @@ export function VMNetworkCard({ vm }: { vm: VM }) {
           // that ignores them entirely, which reads as "filtered" when it
           // isn't. Derived server-side — listing agents is admin-only, so a
           // project user could never work this out from the agent's version.
-          <div className="mb-3 flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-400">
+          <div className="mb-3 flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm text-warning">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>
               Security groups are <strong>not enforced</strong> on this VM&apos;s
@@ -297,7 +298,7 @@ export function VMNetworkCard({ vm }: { vm: VM }) {
                       {nic.attachmentState?.replaceAll("_", " ") ?? "attached"}
                     </div>
                     {nic.attachmentError && (
-                      <div className="mt-1 max-w-56 text-xs text-red-600">
+                      <div className="mt-1 max-w-56 text-xs text-destructive">
                         {nic.attachmentError}
                       </div>
                     )}
@@ -346,7 +347,7 @@ export function VMNetworkCard({ vm }: { vm: VM }) {
                                 onClick={() => setDetachNIC(nic)}
                                 disabled={mutationPending}
                               >
-                                <Trash2 className="h-4 w-4 text-red-600" />
+                                <Trash2 className="h-4 w-4 text-destructive" />
                               </Button>
                             )}
                         </>
@@ -364,7 +365,7 @@ export function VMNetworkCard({ vm }: { vm: VM }) {
             on the{" "}
             <Link
               href="/security-groups"
-              className="text-blue-600 hover:underline"
+              className="text-info hover:underline"
             >
               Security Groups
             </Link>{" "}
@@ -374,7 +375,7 @@ export function VMNetworkCard({ vm }: { vm: VM }) {
         {securityGroupsFailed && (
           // A failed fetch must not silently hide the security-group UI as if
           // no groups existed.
-          <p className="mt-3 text-xs text-red-600">
+          <p className="mt-3 text-xs text-destructive">
             Failed to load security groups; group membership cannot be edited
             until the page is refreshed.
           </p>
@@ -396,12 +397,11 @@ export function VMNetworkCard({ vm }: { vm: VM }) {
           <div className="space-y-4 py-2">
             <div className="space-y-2">
               <Label htmlFor="attach-network">Network</Label>
-              <select
+              <NativeSelect
                 id="attach-network"
                 value={networkId}
                 onChange={(event) => setNetworkId(event.target.value)}
                 disabled={mutationPending || networks.length === 0}
-                className="w-full h-9 px-3 py-2 bg-background border border-border text-foreground rounded-md text-sm"
               >
                 <option value="" disabled>
                   Select a network
@@ -413,7 +413,7 @@ export function VMNetworkCard({ vm }: { vm: VM }) {
                       {network.name} ({network.subnet})
                     </option>
                   ))}
-              </select>
+              </NativeSelect>
             </div>
             <div className="space-y-2">
               <Label htmlFor="attach-mtu">MTU (optional)</Label>
@@ -476,9 +476,9 @@ export function VMNetworkCard({ vm }: { vm: VM }) {
             </Button>
             <Button onClick={attach} disabled={mutationPending || !networkId}>
               {busyKey === "attach" && (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" />
               )}
-              Attach interface
+              Attach Interface
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -511,7 +511,7 @@ export function VMNetworkCard({ vm }: { vm: VM }) {
               onClick={() => detachNIC && detach(detachNIC)}
             >
               {detachNIC && busyKey === detachNIC.id && (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" />
               )}
               Detach interface
             </Button>

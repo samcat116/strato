@@ -27,7 +27,7 @@ export function RolesSection({
   ownerId,
   canManage,
 }: RolesSectionProps) {
-  const { data: roles = [], isLoading, error, refetch } = useRoles(ownerType, ownerId);
+  const { data: roles = [], isLoading, isLoadingError, error, refetch } = useRoles(ownerType, ownerId);
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingRole, setEditingRole] = useState<IAMRole | null>(null);
@@ -57,8 +57,8 @@ export function RolesSection({
               className="bg-primary hover:bg-primary/90"
               onClick={handleCreate}
             >
-              <Plus className="h-4 w-4 mr-2" />
-              Create role
+              <Plus className="h-4 w-4" />
+              Create Role
             </Button>
           )}
         </CardHeader>
@@ -72,7 +72,7 @@ export function RolesSection({
           <QueryErrorNotice
             resource="roles"
             error={error}
-            hasData={roles.length > 0}
+            hasData={!isLoadingError}
             onRetry={() => void refetch()}
           />
           <RolesTable

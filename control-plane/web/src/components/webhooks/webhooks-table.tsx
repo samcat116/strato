@@ -162,7 +162,7 @@ export function WebhooksTable({
                 <div className="flex flex-col gap-1">
                   <div className="flex flex-wrap items-center gap-1">
                     {webhook.isActive ? (
-                      <Badge className="bg-green-500/10 text-green-700 border-transparent">
+                      <Badge className="bg-success/10 text-success border-transparent">
                         Active
                       </Badge>
                     ) : (
@@ -172,7 +172,7 @@ export function WebhooksTable({
                     )}
                     {webhook.isActive && webhook.failingSince && (
                       <Badge
-                        className="bg-amber-900/30 text-amber-700 border-transparent gap-1"
+                        className="bg-warning/15 text-warning border-transparent gap-1"
                         title={`Deliveries have been failing since ${formatDateTime(
                           webhook.failingSince
                         )}`}
@@ -184,7 +184,7 @@ export function WebhooksTable({
                   </div>
                   {webhook.disabledReason && (
                     <span
-                      className="flex items-start gap-1 text-xs text-amber-700 dark:text-amber-400 max-w-56"
+                      className="flex items-start gap-1 text-xs text-warning max-w-56"
                       title={webhook.disabledReason}
                     >
                       <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
@@ -257,7 +257,7 @@ export function WebhooksTable({
                       <Button
                         size="icon-sm"
                         variant="ghost"
-                        className="text-muted-foreground hover:text-red-600 hover:bg-red-500/10"
+                        className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
                         onClick={() => onDelete(webhook)}
                         aria-label={`Delete ${webhook.name}`}
                         title="Delete"

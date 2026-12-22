@@ -112,11 +112,11 @@ export function APIKeyTable({ apiKeys, isLoading }: APIKeyTableProps) {
               </TableCell>
               <TableCell>
                 {expired ? (
-                  <Badge className="bg-yellow-500/10 text-yellow-700 border-transparent">
+                  <Badge className="bg-warning/10 text-warning border-transparent">
                     Expired
                   </Badge>
                 ) : key.isActive ? (
-                  <Badge className="bg-green-500/10 text-green-700 border-transparent">
+                  <Badge className="bg-success/10 text-success border-transparent">
                     Active
                   </Badge>
                 ) : (
@@ -144,7 +144,7 @@ export function APIKeyTable({ apiKeys, isLoading }: APIKeyTableProps) {
                 <Button
                   size="icon-sm"
                   variant="ghost"
-                  className="text-muted-foreground hover:text-red-600 hover:bg-red-500/10"
+                  className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
                   onClick={() => handleRevoke(key)}
                   disabled={pendingId === key.id}
                   aria-label={`Revoke ${key.name}`}

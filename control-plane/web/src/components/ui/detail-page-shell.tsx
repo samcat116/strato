@@ -4,6 +4,7 @@ import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { PageShell } from "@/components/ui/page-header";
 
 interface DetailNavigation {
   backHref: string;
@@ -11,7 +12,7 @@ interface DetailNavigation {
 }
 
 export function DetailPageShell({ children }: PropsWithChildren) {
-  return <div className="max-w-4xl mx-auto space-y-6">{children}</div>;
+  return <PageShell>{children}</PageShell>;
 }
 
 export function DetailGrid({ children }: PropsWithChildren) {
@@ -42,17 +43,17 @@ export function DetailPageMissing({
   backLabel,
 }: DetailNavigation & { message: string }) {
   return (
-    <div className="max-w-4xl mx-auto">
+    <PageShell>
       <div className="text-center py-12">
         <p className="text-muted-foreground mb-4">{message}</p>
         <Button asChild variant="outline" className="border-input">
           <Link href={backHref}>
-            <ArrowLeft className="h-4 w-4 mr-2" />
+            <ArrowLeft className="h-4 w-4" />
             {backLabel}
           </Link>
         </Button>
       </div>
-    </div>
+    </PageShell>
   );
 }
 
@@ -91,7 +92,7 @@ export function DetailPageHeader({
           {backLabel}
         </Link>
         <div className="flex items-center gap-3">
-          <h2 className="text-2xl font-semibold text-foreground">{title}</h2>
+          <h1 className="text-2xl font-semibold text-foreground">{title}</h1>
           {badge}
         </div>
         {description != null && <div className={descriptionClassName}>{description}</div>}

@@ -1,5 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { errorMessage } from "@/lib/errors";
 
 interface WorkMutationOptions {
   onSuccess?: () => void;
@@ -17,6 +18,6 @@ export function useWorkMutation({
       onSuccess?.();
       if (successMessage) toast.success(successMessage);
     },
-    onError: (error) => toast.error(error.message),
+    onError: (error) => toast.error(errorMessage(error, "Request failed")),
   });
 }

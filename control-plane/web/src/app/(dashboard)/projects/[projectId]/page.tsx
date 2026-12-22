@@ -1,11 +1,10 @@
 "use client";
 
 import { useParams } from "next/navigation";
-import Link from "next/link";
-import { ArrowLeft, FolderKanban } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
+import { DetailPageHeader, DetailPageShell } from "@/components/ui/detail-page-shell";
 import { ProjectMembersSection } from "@/components/project-members";
 import { RolesSection, PoliciesSection } from "@/components/iam";
 import { useProject, usePermissions } from "@/lib/hooks";
@@ -38,30 +37,19 @@ export default function ProjectDetailPage() {
   const canManage = permissions.set_policy;
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
-      <Link
-        href="/projects"
-        className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
-      >
-        <ArrowLeft className="h-4 w-4" />
-        Back to projects
-      </Link>
-
-      <div className="flex items-center gap-3">
-        <FolderKanban className="h-8 w-8 text-blue-600" />
-        <div>
-          {isLoading ? (
+    <DetailPageShell>
+      <DetailPageHeader
+        backHref="/projects"
+        backLabel="Back to Projects"
+        title={
+          isLoading ? (
             <Skeleton className="h-8 w-48 bg-muted" />
           ) : (
-            <h1 className="text-2xl font-semibold text-foreground">
-              {project?.name ?? "Project"}
-            </h1>
-          )}
-          {project?.description && (
-            <p className="text-sm text-muted-foreground">{project.description}</p>
-          )}
-        </div>
-      </div>
+            project?.name ?? "Project"
+          )
+        }
+        description={project?.description || undefined}
+      />
 
       <QueryErrorNotice
         resource="project"
@@ -96,6 +84,6 @@ export default function ProjectDetailPage() {
           />
         </>
       ) : null}
-    </div>
+    </DetailPageShell>
   );
 }
