@@ -235,6 +235,20 @@ struct MissingInventoryHostProbeTests {
             procDirectory: root + "/proc")
     }
 
+    @Test("The agent's own state-directory lock does not block a new host")
+    func ownershipLock() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        try FileManager.default.createDirectory(atPath: root + "/proc", withIntermediateDirectories: true)
+        let lock = try AgentStateDirectoryLock(at: root + "/vms")
+        try withExtendedLifetime(lock) {
+            try MissingInventoryHostProbe.verify(
+                vmStoragePath: root + "/vms", socketDirectory: root + "/sockets",
+                jailDirectory: root + "/jails", firecrackerBinaryPath: "/usr/bin/firecracker",
+                procDirectory: root + "/proc")
+        }
+    }
+
     @Test("A Firecracker-only host can prove freshness without a libvirt daemon")
     func noLibvirtDaemon() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
