@@ -26,7 +26,7 @@ configured for SPIRE (see [Enrolling a node](#enrolling-a-node)).
 | --- | --- |
 | OS | Linux with systemd and KVM. Ubuntu 26.04 or another distribution shipping libvirt 11.5+; **Ubuntu 24.04 is not supported** (libvirt 10.0.0) |
 | libvirt | **11.5.0 or newer**, with `qemu:///system` reachable |
-| Packages | `qemu-utils`, `ceph-common`, `qemu-system-<arch>`, `ovmf`/`qemu-efi-aarch64`, `libvirt-daemon-system`, `libvirt-clients`, `swtpm`, `swtpm-tools`, plus `ovn-host`/`openvswitch-switch` for SDN networking |
+| Packages | `qemu-utils`, `genisoimage`, `ceph-common`, `qemu-system-<arch>`, `ovmf`/`qemu-efi-aarch64`, `libvirt-daemon-system`, `libvirt-clients`, `swtpm`, `swtpm-tools`, plus `ovn-host`/`openvswitch-switch` for SDN networking |
 
 The [install script](#one-command-install) installs and configures all of it.
 

@@ -115,6 +115,8 @@ RUN export DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true \
     # materialization, resize and snapshot. Not qemu-system-*: the agent never
     # launches QEMU — libvirtd does, on the host.
     qemu-utils \
+    # Builds the cloud-init seed ISO attached to bootstrapped VMs.
+    genisoimage \
     # The client side of libvirt only: a containerized agent drives the *host's*
     # libvirtd (mount /run/libvirt in), so the daemon, QEMU and swtpm belong on
     # the host, not in this image. virsh is what the host preflight and the
