@@ -51,12 +51,25 @@ export function useResourceList<T>(
     window.history.replaceState(window.history.state, "", url);
   }, [query, currentPage]);
 
+  const setQuery = (value: string) => {
+    setQueryState(value);
+    setPage(1);
+  };
+
   return {
-    query,
-    setQuery: (value: string) => {
-      setQueryState(value);
-      setPage(1);
+    /** Everything `ResourceListControls` needs besides its label. */
+    controls: {
+      query,
+      onQueryChange: setQuery,
+      page: currentPage,
+      onPageChange: setPage,
+      totalPages,
+      filteredCount: filteredItems.length,
+      totalCount: items.length,
+      pageSize,
     },
+    query,
+    setQuery,
     page: currentPage,
     setPage,
     pageItems,

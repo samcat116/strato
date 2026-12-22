@@ -1,322 +1,207 @@
 "use client";
 
-import { confirmAction } from "@/providers/confirmation-provider";
-
 import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Trash2 } from "lucide-react";
-import { SelectField } from "@/components/networking/select-field";
+import { Plus } from "lucide-react";
+
+import {
+  AllocateFloatingIPDialog,
+  AttachFloatingIPDialog,
+  FloatingIPPoolDialog,
+  FloatingIPPoolTable,
+  FloatingIPTable,
+} from "@/components/floating-ips";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { QueryErrorNotice } from "@/components/ui/query-error-notice";
-import { ProjectRequiredState } from "@/components/ui/project-required-state";
-import { NativeSelect } from "@/components/ui/native-select";
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
-import { floatingIPsApi } from "@/lib/api/platform-services";
-import { usePermissions, useSites, useVMs, useWorkMutation } from "@/lib/hooks";
-import { useAuth, useOrganization, useProjectContext } from "@/providers";
+import { ProjectRequiredState } from "@/components/ui/project-required-state";
+import { QueryErrorNotice } from "@/components/ui/query-error-notice";
+import {
+  ResourceListControls,
+  useResourceList,
+} from "@/components/ui/resource-list-controls";
+import type { FloatingIP, FloatingIPPool } from "@/lib/api/platform-services";
+import { usePermissions, useSites, useVMs } from "@/lib/hooks";
+import {
+  useFloatingIPPools,
+  useFloatingIPs,
+  useInvalidateFloatingIPs,
+} from "@/lib/hooks/use-networking-services";
+import { useOrganization, useProjectContext } from "@/providers";
+import type { ActionCheckItem } from "@/types/api";
+
+type OpenDialog =
+  | { kind: "allocate" }
+  | { kind: "attach"; address: FloatingIP }
+  | { kind: "pool"; pool?: FloatingIPPool };
 
 export default function FloatingIPsPage() {
-  const { currentProject } = useProjectContext();
+  const { currentProject, isLoading: projectsLoading } = useProjectContext();
   const { currentOrg } = useOrganization();
-  const { user } = useAuth();
   const projectId = currentProject?.id;
-  const queryClient = useQueryClient();
-  const sitesQuery = useSites();
-  const vmsQuery = useVMs();
+  const floatingIPsQuery = useFloatingIPs(projectId);
+  const { data: floatingIPs = [] } = floatingIPsQuery;
+  const poolsQuery = useFloatingIPPools();
+  const { data: pools = [] } = poolsQuery;
+  const { data: sites = [] } = useSites();
+  const { data: vms = [] } = useVMs();
+  const projectVMs = vms.filter((vm) => vm.projectId === projectId);
+  const invalidate = useInvalidateFloatingIPs();
+  const [dialog, setDialog] = useState<OpenDialog | null>(null);
 
-  const [poolName, setPoolName] = useState("");
-  const [poolCIDR, setPoolCIDR] = useState("");
-  const [poolGateway, setPoolGateway] = useState("");
-  const [poolSite, setPoolSite] = useState("");
-  const [allocationPool, setAllocationPool] = useState("");
-  const [selectedVMs, setSelectedVMs] = useState<Record<string, string>>({});
-
-  const { permissions } = usePermissions(
-    projectId
-      ? [
-          {
-            key: "allocate",
-            action: "floatingip:create",
-            node: { type: "project", id: projectId },
-          },
-        ]
-      : []
-  );
-  const poolsQuery = useQuery({
-    queryKey: ["floating-ip-pools"],
-    queryFn: ({ signal }) => floatingIPsApi.listPools(signal),
-  });
-  const floatingIPsQuery = useQuery({
-    queryKey: ["floating-ips", { projectId }],
-    queryFn: ({ signal }) => floatingIPsApi.list(projectId!, signal),
-    enabled: !!projectId,
-  });
-  const { permissions: resourcePermissions } = usePermissions(
-    (floatingIPsQuery.data ?? []).flatMap((address) => [
-      {
-        key: `attach:${address.id}`,
-        action: "floatingip:attach",
-        node: { type: "floating_ip", id: address.id },
-      },
-      {
-        key: `detach:${address.id}`,
-        action: "floatingip:detach",
-        node: { type: "floating_ip", id: address.id },
-      },
-      {
-        key: `release:${address.id}`,
-        action: "floatingip:release",
-        node: { type: "floating_ip", id: address.id },
-      },
-    ])
-  );
-
-  const refresh = () => {
-    void queryClient.invalidateQueries({ queryKey: ["floating-ip-pools"] });
-    void queryClient.invalidateQueries({ queryKey: ["floating-ips"] });
-  };
-  const mutation = useWorkMutation({
-    onSuccess: refresh,
-    successMessage: "Floating IP updated",
-  });
-  const confirmMutation = async (message: string, work: () => Promise<unknown>) => {
-    if (await confirmAction(message)) mutation.mutate(work);
-  };
-
-  if (!currentProject) {
-    return <ProjectRequiredState resource="Floating IPs" />;
+  const checks: ActionCheckItem[] = [];
+  if (projectId) {
+    checks.push({
+      key: "allocate",
+      action: "floatingip:create",
+      node: { type: "project", id: projectId },
+    });
   }
+  if (currentOrg) {
+    checks.push({
+      key: "createPool",
+      action: "agent:manage",
+      node: { type: "organization", id: currentOrg.id },
+    });
+  }
+  const { permissions } = usePermissions(checks);
 
-  const floatingIPs = floatingIPsQuery.data ?? [];
-  const projectVMs = (vmsQuery.data ?? []).filter(
-    (vm) => vm.projectId === currentProject.id
+  const list = useResourceList(
+    floatingIPs,
+    (address) =>
+      `${address.address} ${address.fixedIP ?? ""} ${address.networkName ?? ""} ${
+        projectVMs.find((vm) => vm.id === address.vmId)?.name ?? ""
+      }`
   );
-  const error =
-    floatingIPsQuery.error ??
-    poolsQuery.error ??
-    sitesQuery.error ??
-    vmsQuery.error;
+  const close = () => setDialog(null);
+  const refresh = () => void invalidate();
 
   return (
     <PageShell>
       <PageHeader
         title="Floating IPs"
-        description={`Manage public addresses for ${currentProject.name}`}
+        description={
+          currentProject
+            ? `Public addresses in ${currentProject.name}`
+            : "Public addresses you can move between VMs"
+        }
+        actions={
+          permissions.allocate && (
+            <Button onClick={() => setDialog({ kind: "allocate" })}>
+              <Plus />
+              Allocate Floating IP
+            </Button>
+          )
+        }
       />
 
       <QueryErrorNotice
         resource="floating IPs"
-        error={error}
+        error={floatingIPsQuery.error}
         hasData={floatingIPsQuery.data !== undefined}
-        onRetry={refresh}
+        onRetry={() => void floatingIPsQuery.refetch()}
       />
 
       <Card>
         <CardHeader>
           <CardTitle className="text-lg font-semibold">
-            {currentProject.name} Floating IPs ({floatingIPs.length})
+            {projectsLoading
+              ? "Loading project…"
+              : currentProject
+                ? `${currentProject.name} Floating IPs (${floatingIPs.length})`
+                : "Floating IPs"}
           </CardTitle>
         </CardHeader>
-        <CardContent className="space-y-5">
-          {user?.isSystemAdmin && currentOrg && (
-            <form
-              className="grid gap-3 md:grid-cols-5"
-              onSubmit={(event) => {
-                event.preventDefault();
-                mutation.mutate(() =>
-                  floatingIPsApi.createPool({
-                    name: poolName,
-                    cidr: poolCIDR,
-                    gateway: poolGateway || undefined,
-                    siteId: poolSite,
-                    organizationId: currentOrg.id,
-                  })
-                );
-              }}
-            >
-              <div>
-                <Label htmlFor="pool-name">Pool name</Label>
-                <Input
-                  id="pool-name"
-                  value={poolName}
-                  onChange={(event) => setPoolName(event.target.value)}
-                  required
-                />
-              </div>
-              <div>
-                <Label htmlFor="pool-cidr">CIDR</Label>
-                <Input
-                  id="pool-cidr"
-                  value={poolCIDR}
-                  onChange={(event) => setPoolCIDR(event.target.value)}
-                  placeholder="203.0.113.0/24"
-                  required
-                />
-              </div>
-              <div>
-                <Label htmlFor="pool-gateway">Gateway</Label>
-                <Input
-                  id="pool-gateway"
-                  value={poolGateway}
-                  onChange={(event) => setPoolGateway(event.target.value)}
-                />
-              </div>
-              <SelectField
-                id="pool-site"
-                label="Site"
-                value={poolSite}
-                onChange={setPoolSite}
-              >
-                <option value="">Select a site</option>
-                {(sitesQuery.data ?? []).map((site) => (
-                  <option key={site.id} value={site.id}>
-                    {site.name}
-                  </option>
-                ))}
-              </SelectField>
-              <Button className="self-end" disabled={mutation.isPending}>
-                Create pool
-              </Button>
-            </form>
+        <CardContent>
+          {!projectsLoading && !currentProject ? (
+            <ProjectRequiredState resource="Floating IPs" />
+          ) : (
+            <>
+              <ResourceListControls label="floating IPs" {...list.controls} />
+              <FloatingIPTable
+                floatingIPs={list.pageItems}
+                pools={pools}
+                vms={projectVMs}
+                isLoading={floatingIPsQuery.isLoading || projectsLoading}
+                onAttach={(address) => setDialog({ kind: "attach", address })}
+                onChanged={refresh}
+              />
+            </>
           )}
-
-          {permissions.allocate && (
-            <form
-              className="flex items-end gap-3"
-              onSubmit={(event) => {
-                event.preventDefault();
-                mutation.mutate(() =>
-                  floatingIPsApi.allocate({
-                    poolId: allocationPool,
-                    projectId: currentProject.id,
-                  })
-                );
-              }}
-            >
-              <div className="min-w-64">
-                <SelectField
-                  id="allocation-pool"
-                  label="Address pool"
-                  value={allocationPool}
-                  onChange={setAllocationPool}
-                >
-                  <option value="">Select a pool</option>
-                  {(poolsQuery.data ?? []).map((pool) => (
-                    <option key={pool.id} value={pool.id}>
-                      {pool.name} ({pool.cidr})
-                    </option>
-                  ))}
-                </SelectField>
-              </div>
-              <Button disabled={mutation.isPending}>Allocate address</Button>
-            </form>
-          )}
-
-          <div className="divide-y rounded-lg border">
-            {floatingIPs.map((address) => (
-              <div
-                key={address.id}
-                className="flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div>
-                  <p className="font-mono font-medium">{address.address}</p>
-                  <p className="text-sm text-muted-foreground">
-                    {address.vmId
-                      ? `Attached to ${
-                          projectVMs.find((vm) => vm.id === address.vmId)?.name ??
-                          address.vmId
-                        }`
-                      : "Reserved, not attached"}
-                  </p>
-                </div>
-                <div className="flex items-end gap-2">
-                  {!address.vmId &&
-                    resourcePermissions[`attach:${address.id}`] && (
-                      <>
-                        <div>
-                          <Label
-                            className="sr-only"
-                            htmlFor={`floating-vm-${address.id}`}
-                          >
-                            VM for {address.address}
-                          </Label>
-                          <NativeSelect
-                            id={`floating-vm-${address.id}`}
-                            value={selectedVMs[address.id] ?? ""}
-                            onChange={(event) =>
-                              setSelectedVMs((current) => ({
-                                ...current,
-                                [address.id]: event.target.value,
-                              }))
-                            }
-                          >
-                            <option value="">Select VM</option>
-                            {projectVMs.map((vm) => (
-                              <option key={vm.id} value={vm.id}>
-                                {vm.name}
-                              </option>
-                            ))}
-                          </NativeSelect>
-                        </div>
-                        <Button
-                          size="sm"
-                          disabled={!selectedVMs[address.id] || mutation.isPending}
-                          onClick={() =>
-                            mutation.mutate(() =>
-                              floatingIPsApi.attach(
-                                address.id,
-                                selectedVMs[address.id]
-                              )
-                            )
-                          }
-                        >
-                          Attach
-                        </Button>
-                      </>
-                    )}
-                  {address.vmId &&
-                    resourcePermissions[`detach:${address.id}`] && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={mutation.isPending}
-                        onClick={() =>
-                          mutation.mutate(() => floatingIPsApi.detach(address.id))
-                        }
-                      >
-                        Detach
-                      </Button>
-                    )}
-                  {resourcePermissions[`release:${address.id}`] && (
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label={`Release ${address.address}`}
-                      disabled={!!address.vmId || mutation.isPending}
-                      onClick={() =>
-                        confirmMutation(
-                          `Release floating IP ${address.address}?`,
-                          () => floatingIPsApi.release(address.id)
-                        )
-                      }
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
-                  )}
-                </div>
-              </div>
-            ))}
-            {floatingIPsQuery.data?.length === 0 && (
-              <p className="p-4 text-sm text-muted-foreground">
-                No floating IPs allocated.
-              </p>
-            )}
-          </div>
         </CardContent>
       </Card>
+
+      {(permissions.createPool || pools.length > 0 || poolsQuery.error) && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-lg font-semibold">
+              Address Pools ({pools.length})
+            </CardTitle>
+            <CardDescription>
+              Public ranges that floating IPs are allocated from.
+            </CardDescription>
+            {permissions.createPool && (
+              <CardAction>
+                <Button
+                  variant="outline"
+                  onClick={() => setDialog({ kind: "pool" })}
+                >
+                  <Plus />
+                  Create Address Pool
+                </Button>
+              </CardAction>
+            )}
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <QueryErrorNotice
+              resource="address pools"
+              error={poolsQuery.error}
+              hasData={poolsQuery.data !== undefined}
+              onRetry={() => void poolsQuery.refetch()}
+            />
+            <FloatingIPPoolTable
+              pools={pools}
+              sites={sites}
+              isLoading={poolsQuery.isLoading}
+              onEdit={(pool) => setDialog({ kind: "pool", pool })}
+              onDeleted={refresh}
+            />
+          </CardContent>
+        </Card>
+      )}
+
+      {dialog?.kind === "allocate" && currentProject && (
+        <AllocateFloatingIPDialog
+          pools={pools}
+          projectId={currentProject.id}
+          projectName={currentProject.name}
+          onClose={close}
+          onSaved={refresh}
+        />
+      )}
+      {dialog?.kind === "attach" && (
+        <AttachFloatingIPDialog
+          address={dialog.address}
+          vms={projectVMs}
+          onClose={close}
+          onSaved={refresh}
+        />
+      )}
+      {dialog?.kind === "pool" && currentOrg && (
+        <FloatingIPPoolDialog
+          pool={dialog.pool}
+          sites={sites}
+          organizationId={currentOrg.id}
+          onClose={close}
+          onSaved={refresh}
+        />
+      )}
     </PageShell>
   );
 }
