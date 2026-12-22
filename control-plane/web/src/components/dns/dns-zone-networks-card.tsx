@@ -16,6 +16,7 @@ import {
 import { Field } from "@/components/ui/field";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { NativeSelect } from "@/components/ui/native-select";
+import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { ResourceTable } from "@/components/ui/resource-table";
 import { RowAction } from "@/components/ui/row-action";
 import { TableCell, TableRow } from "@/components/ui/table";
@@ -98,7 +99,8 @@ export function DNSZoneNetworksCard({
   onChanged: () => void;
 }) {
   const [attaching, setAttaching] = useState(false);
-  const { data: networks = [] } = useNetworks(zone.projectId);
+  const networksQuery = useNetworks(zone.projectId);
+  const { data: networks = [] } = networksQuery;
   const attachedIds = new Set(zone.networks.map((item) => item.networkId));
   const available = networks.filter(
     (network) => network.id && !attachedIds.has(network.id)
@@ -138,7 +140,13 @@ export function DNSZoneNetworksCard({
           </CardAction>
         )}
       </CardHeader>
-      <CardContent>
+      <CardContent className="space-y-4">
+        <QueryErrorNotice
+          resource="networks"
+          error={networksQuery.error}
+          hasData={networksQuery.data !== undefined}
+          onRetry={() => void networksQuery.refetch()}
+        />
         <ResourceTable
           columns={["Network", "Role"]}
           isLoading={false}

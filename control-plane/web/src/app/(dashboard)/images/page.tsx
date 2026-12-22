@@ -66,7 +66,7 @@ export default function ImagesPage() {
             <ProjectRequiredState resource="Images" />
           ) : (
             <>
-              <ResourceListControls label="images" query={list.query} onQueryChange={list.setQuery} page={list.page} onPageChange={list.setPage} totalPages={list.totalPages} filteredCount={list.filteredCount} totalCount={list.totalCount} pageSize={list.pageSize} />
+              <ResourceListControls label="images" {...list.controls} />
               <ImageTable
                 images={list.pageItems}
                 projectId={projectId}

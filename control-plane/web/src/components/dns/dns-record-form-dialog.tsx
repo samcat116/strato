@@ -35,7 +35,7 @@ interface DNSRecordFormDialogProps {
   onSaved: () => void;
 }
 
-/** Creates a DNS record or edits an existing one. Mount it to open it. */
+/** Creates a DNS record or edits an existing one. */
 export function DNSRecordFormDialog({
   zone,
   record,

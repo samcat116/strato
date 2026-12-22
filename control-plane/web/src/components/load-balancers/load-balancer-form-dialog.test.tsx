@@ -63,7 +63,7 @@ describe("LoadBalancerFormDialog", () => {
     ).toBe(true);
   });
 
-  it("keeps the other settings when one of them is edited", async () => {
+  it("sends only the setting that was edited", async () => {
     renderForm(loadBalancer);
 
     fireEvent.change(screen.getByLabelText("Protocol"), {
@@ -73,9 +73,7 @@ describe("LoadBalancerFormDialog", () => {
 
     await waitFor(() =>
       expect(loadBalancersApi.update).toHaveBeenCalledWith("lb-1", {
-        name: "web",
         protocol: "udp",
-        healthCheck: loadBalancer.healthCheck,
       })
     );
   });

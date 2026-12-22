@@ -33,8 +33,10 @@ export default function LoadBalancersPage() {
   const projectId = currentProject?.id;
   const query = useLoadBalancers(projectId);
   const { data: loadBalancers = [], isLoading } = query;
-  const { data: networks = [] } = useNetworks(projectId);
-  const { data: vms = [] } = useVMs();
+  const networksQuery = useNetworks(projectId);
+  const { data: networks = [] } = networksQuery;
+  const vmsQuery = useVMs();
+  const { data: vms = [] } = vmsQuery;
   const invalidate = useInvalidateLoadBalancers();
   const [form, setForm] = useState<"create" | LoadBalancer | null>(null);
   // An id, not the object, so the dialog follows refreshed health and members.
@@ -78,6 +80,18 @@ export default function LoadBalancersPage() {
         error={query.error}
         hasData={query.data !== undefined}
         onRetry={() => void query.refetch()}
+      />
+      <QueryErrorNotice
+        resource="networks"
+        error={networksQuery.error}
+        hasData={networksQuery.data !== undefined}
+        onRetry={() => void networksQuery.refetch()}
+      />
+      <QueryErrorNotice
+        resource="virtual machines"
+        error={vmsQuery.error}
+        hasData={vmsQuery.data !== undefined}
+        onRetry={() => void vmsQuery.refetch()}
       />
 
       <Card>

@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
 import { errorMessage } from "@/lib/errors";
+import { cn } from "@/lib/utils";
 
 interface FormDialogProps {
   open: boolean;
@@ -71,7 +72,7 @@ export function FormDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !isPending && onOpenChange(next)}>
-      <DialogContent className={className}>
+      <DialogContent className={cn("max-h-[90vh] overflow-y-auto", className)}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           {description != null && (

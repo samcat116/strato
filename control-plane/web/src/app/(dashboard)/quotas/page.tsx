@@ -74,7 +74,7 @@ function collectScopes(
   const walkFolder = (folder: FolderNode, depth: number) => {
     scopes.push({
       key: `folder-${folder.id}`,
-      icon: <FolderTree className="h-4 w-4 text-purple-600 dark:text-purple-400" />,
+      icon: <FolderTree className="h-4 w-4 text-muted-foreground" />,
       label: folder.name,
       sublabel: "Folder",
       depth,

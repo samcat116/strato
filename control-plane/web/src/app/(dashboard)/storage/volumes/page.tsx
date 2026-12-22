@@ -68,7 +68,7 @@ export default function VolumesPage() {
             <ProjectRequiredState resource="Volumes" />
           ) : (
             <>
-              <ResourceListControls label="volumes" query={list.query} onQueryChange={list.setQuery} page={list.page} onPageChange={list.setPage} totalPages={list.totalPages} filteredCount={list.filteredCount} totalCount={list.totalCount} pageSize={list.pageSize} />
+              <ResourceListControls label="volumes" {...list.controls} />
               <VolumeTable
                 volumes={list.pageItems}
                 vms={vms}

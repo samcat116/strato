@@ -31,9 +31,9 @@ export default function AdminUsersPage() {
         description="Manage all user accounts on this Strato installation"
         actions={
           <Button onClick={() => setCreateOpen(true)}>
-              <UserPlus />
-              Create User
-            </Button>
+            <UserPlus />
+            Create User
+          </Button>
         }
       />
 
@@ -53,7 +53,7 @@ export default function AdminUsersPage() {
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <ResourceListControls label="users" query={list.query} onQueryChange={list.setQuery} page={list.page} onPageChange={list.setPage} totalPages={list.totalPages} filteredCount={list.filteredCount} totalCount={list.totalCount} pageSize={list.pageSize} />
+          <ResourceListControls label="users" {...list.controls} />
           <UserTable
             users={list.pageItems}
             isLoading={isLoading}

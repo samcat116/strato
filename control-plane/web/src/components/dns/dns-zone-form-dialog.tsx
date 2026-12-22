@@ -6,6 +6,7 @@ import { Field } from "@/components/ui/field";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
 import { dnsApi, type DNSZone } from "@/lib/api/platform-services";
+import { changedFields } from "@/lib/changed-fields";
 
 interface DNSZoneFormDialogProps {
   /** The zone to edit; omit to create one in `projectId`. */
@@ -15,16 +16,20 @@ interface DNSZoneFormDialogProps {
   onSaved: () => void;
 }
 
-/** Creates a DNS zone or edits an existing one. Mount it to open it. */
+/** Creates a DNS zone or edits an existing one. */
 export function DNSZoneFormDialog({
   zone,
   projectId,
   onClose,
   onSaved,
 }: DNSZoneFormDialogProps) {
-  const [name, setName] = useState(zone?.name ?? "");
-  const [description, setDescription] = useState(zone?.description ?? "");
-  const renaming = !!zone && name.trim() !== zone.name;
+  const [initial] = useState({
+    name: zone?.name ?? "",
+    description: zone?.description ?? "",
+  });
+  const [name, setName] = useState(initial.name);
+  const [description, setDescription] = useState(initial.description);
+  const renaming = !!zone && name.trim() !== initial.name;
 
   return (
     <FormDialog
@@ -37,7 +42,7 @@ export function DNSZoneFormDialog({
       disabled={!name.trim()}
       onSubmit={async () => {
         const data = { name: name.trim(), description: description.trim() };
-        if (zone) await dnsApi.updateZone(zone.id, data);
+        if (zone) await dnsApi.updateZone(zone.id, changedFields(initial, data));
         else await dnsApi.createZone({ ...data, projectId });
         onSaved();
       }}
@@ -49,7 +54,7 @@ export function DNSZoneFormDialog({
         label="Name"
         hint={
           renaming
-            ? `Every record moves to the new name. Lookups under ${zone.name} stop working.`
+            ? `Every record moves to the new name. Lookups under ${initial.name} stop working.`
             : undefined
         }
       >

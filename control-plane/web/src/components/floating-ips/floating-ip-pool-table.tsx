@@ -13,6 +13,7 @@ import {
 } from "@/lib/api/platform-services";
 import { errorMessage } from "@/lib/errors";
 import { usePermissions } from "@/lib/hooks";
+import { useAuth } from "@/providers";
 import { confirmAction } from "@/providers/confirmation-provider";
 import type { ActionCheckItem, Site } from "@/types/api";
 
@@ -55,7 +56,14 @@ export function FloatingIPPoolTable({
   onDeleted,
 }: FloatingIPPoolTableProps) {
   const [busyId, setBusyId] = useState<string | null>(null);
+  const { user } = useAuth();
   const { permissions } = usePermissions(pools.flatMap(manageCheck));
+  // Pools from before pools had owners have nothing to check against. The API
+  // lets only system administrators manage those.
+  const canManage = (pool: FloatingIPPool) =>
+    pool.organizationId || pool.organizationalUnitId
+      ? permissions[pool.id]
+      : user?.isSystemAdmin;
 
   const remove = async (pool: FloatingIPPool) => {
     const confirmed = await confirmAction({
@@ -99,7 +107,7 @@ export function FloatingIPPoolTable({
             {pool.allocatedCount}
           </TableCell>
           <TableCell className="text-right">
-            {permissions[pool.id] && (
+            {canManage(pool) && (
               <>
                 <RowAction
                   icon={Pencil}

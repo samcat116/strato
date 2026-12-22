@@ -13,6 +13,7 @@ import {
   type LoadBalancer,
   type LoadBalancerHealthCheck,
 } from "@/lib/api/platform-services";
+import { changedFields } from "@/lib/changed-fields";
 import type { Network } from "@/types/api";
 
 // Matches LoadBalancerHealthCheckConfig.disabled in the control plane.
@@ -41,7 +42,7 @@ interface LoadBalancerFormDialogProps {
   onSaved: () => void;
 }
 
-/** Creates a load balancer or edits an existing one. Mount it to open it. */
+/** Creates a load balancer or edits an existing one. */
 export function LoadBalancerFormDialog({
   loadBalancer,
   projectId,
@@ -50,16 +51,17 @@ export function LoadBalancerFormDialog({
   onClose,
   onSaved,
 }: LoadBalancerFormDialogProps) {
-  const [name, setName] = useState(loadBalancer?.name ?? "");
+  const [initial] = useState({
+    name: loadBalancer?.name ?? "",
+    protocol: loadBalancer?.protocol ?? "tcp",
+    healthCheck: loadBalancer?.healthCheck ?? DEFAULT_HEALTH_CHECK,
+  });
+  const [name, setName] = useState(initial.name);
   const [networkId, setNetworkId] = useState(
     loadBalancer?.logicalNetworkId ?? ""
   );
-  const [protocol, setProtocol] = useState<LoadBalancer["protocol"]>(
-    loadBalancer?.protocol ?? "tcp"
-  );
-  const [healthCheck, setHealthCheck] = useState(
-    loadBalancer?.healthCheck ?? DEFAULT_HEALTH_CHECK
-  );
+  const [protocol, setProtocol] = useState(initial.protocol);
+  const [healthCheck, setHealthCheck] = useState(initial.healthCheck);
 
   const timeoutTooLong =
     healthCheck.timeoutSeconds > healthCheck.intervalSeconds;
@@ -67,11 +69,10 @@ export function LoadBalancerFormDialog({
   const save = async () => {
     const trimmedName = name.trim();
     if (loadBalancer) {
-      await loadBalancersApi.update(loadBalancer.id, {
-        name: trimmedName,
-        protocol,
-        healthCheck,
-      });
+      await loadBalancersApi.update(
+        loadBalancer.id,
+        changedFields(initial, { name: trimmedName, protocol, healthCheck })
+      );
     } else {
       await loadBalancersApi.create({
         name: trimmedName,
@@ -111,7 +112,7 @@ export function LoadBalancerFormDialog({
           value={name}
           onChange={(event) => setName(event.target.value)}
           placeholder="web"
-          maxLength={100}
+          maxLength={128}
           required
           autoFocus
         />

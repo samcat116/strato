@@ -68,15 +68,7 @@ export function useResourceList<T>(
       totalCount: items.length,
       pageSize,
     },
-    query,
-    setQuery,
-    page: currentPage,
-    setPage,
     pageItems,
-    filteredCount: filteredItems.length,
-    totalCount: items.length,
-    totalPages,
-    pageSize,
   };
 }
 

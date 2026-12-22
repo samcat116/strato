@@ -75,7 +75,7 @@ export default function VMsPage() {
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <ResourceListControls label="virtual machines" query={list.query} onQueryChange={list.setQuery} page={list.page} onPageChange={list.setPage} totalPages={list.totalPages} filteredCount={list.filteredCount} totalCount={list.totalCount} pageSize={list.pageSize} />
+          <ResourceListControls label="virtual machines" {...list.controls} />
           <VMTable
             vms={list.pageItems}
             isLoading={isLoading}

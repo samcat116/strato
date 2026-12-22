@@ -35,6 +35,16 @@ function backendLabel(backend: Backend, vms: VM[]): string {
   return backend.ipAddress ?? backend.vmId ?? "Unavailable";
 }
 
+/** A VM's possible targets. Backends are IPv4 only, so other interfaces don't count. */
+function ipv4Interfaces(vm: VM | undefined) {
+  return (vm?.networkInterfaces ?? []).flatMap((nic) => {
+    const ipv4 = nic.addresses.find((address) => address.family === "ipv4");
+    return ipv4
+      ? [{ index: nic.orderIndex, name: nic.deviceName, address: ipv4.address }]
+      : [];
+  });
+}
+
 interface LoadBalancerTargetsDialogProps {
   loadBalancer: LoadBalancer;
   /** VMs in the load balancer's project, offered as backends. */
@@ -89,10 +99,7 @@ export function LoadBalancerTargetsDialog({
   });
 
   const selectedVM = vms.find((vm) => vm.id === target);
-  // Backends are IPv4 only, so an interface without one can't be a target.
-  const interfaces = (selectedVM?.networkInterfaces ?? []).filter((nic) =>
-    nic.addresses.some((address) => address.family === "ipv4")
-  );
+  const interfaces = ipv4Interfaces(selectedVM);
 
   const startEditing = (listener: LoadBalancerListener) => {
     setEditing(listener);
@@ -297,14 +304,10 @@ export function LoadBalancerTargetsDialog({
                   onChange={(event) => {
                     const next = event.target.value;
                     setTarget(next);
-                    const first = vms
-                      .find((vm) => vm.id === next)
-                      ?.networkInterfaces?.find((nic) =>
-                        nic.addresses.some(
-                          (address) => address.family === "ipv4"
-                        )
-                      );
-                    setNicIndex(first ? String(first.orderIndex) : "");
+                    const [first] = ipv4Interfaces(
+                      vms.find((vm) => vm.id === next)
+                    );
+                    setNicIndex(first ? String(first.index) : "");
                   }}
                   required
                 >
@@ -344,14 +347,8 @@ export function LoadBalancerTargetsDialog({
                       </option>
                     )}
                     {interfaces.map((nic) => (
-                      <option key={nic.orderIndex} value={nic.orderIndex}>
-                        {nic.deviceName} (
-                        {
-                          nic.addresses.find(
-                            (address) => address.family === "ipv4"
-                          )?.address
-                        }
-                        )
+                      <option key={nic.index} value={nic.index}>
+                        {nic.name} ({nic.address})
                       </option>
                     ))}
                   </NativeSelect>

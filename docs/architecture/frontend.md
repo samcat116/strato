@@ -136,7 +136,9 @@ Conventions that keep pages looking like one application:
   themes, so no `dark:` pair is needed.
 - **Lists and forms.** A resource list is a `ResourceTable` with `RowAction`
   icon buttons. Creating and editing happen in a `FormDialog`, which stays open
-  with the entered values when the request fails. Hide actions the user lacks
+  with the entered values when the request fails. An edit sends only what the
+  user changed (`changedFields` in `lib/changed-fields.ts`), so it can't undo
+  someone else's change to another field. Hide actions the user lacks
   permission for; disable an action the resource's state rules out, and let its
   `title` say what to do first.
 - **Form controls.** Use `Input`, `Textarea`, and `NativeSelect`. Reach for the

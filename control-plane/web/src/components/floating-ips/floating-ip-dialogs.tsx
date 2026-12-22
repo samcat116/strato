@@ -18,7 +18,7 @@ interface DialogProps {
   onSaved: () => void;
 }
 
-/** Allocates an address from a pool to a project. Mount it to open it. */
+/** Allocates an address from a pool to a project. */
 export function AllocateFloatingIPDialog({
   pools,
   projectId,
@@ -75,7 +75,7 @@ export function AllocateFloatingIPDialog({
   );
 }
 
-/** Attaches an address to one of a VM's interfaces. Mount it to open it. */
+/** Attaches an address to one of a VM's interfaces. */
 export function AttachFloatingIPDialog({
   address,
   vms,
@@ -141,7 +141,7 @@ export function AttachFloatingIPDialog({
   );
 }
 
-/** Creates an address pool or edits an existing one. Mount it to open it. */
+/** Creates an address pool or edits an existing one. */
 export function FloatingIPPoolDialog({
   pool,
   sites,
@@ -174,6 +174,7 @@ export function FloatingIPPoolDialog({
       onSubmit={async () => {
         const trimmedGateway = gateway.trim() || undefined;
         if (pool) {
+          // A full replacement: leaving the gateway out removes it.
           await floatingIPsApi.updatePool(pool.id, {
             siteId,
             gateway: trimmedGateway,
@@ -218,7 +219,7 @@ export function FloatingIPPoolDialog({
       </div>
       <Field
         id="pool-gateway"
-        label={pool?.gateway ? "Gateway" : "Gateway (optional)"}
+        label="Gateway (optional)"
         hint="Never allocated to a project."
       >
         <Input
@@ -227,8 +228,6 @@ export function FloatingIPPoolDialog({
           value={gateway}
           onChange={(event) => setGateway(event.target.value)}
           placeholder="203.0.113.1"
-          // The API can replace a gateway but has no way to remove one.
-          required={!!pool?.gateway}
         />
       </Field>
       <Field id="pool-site" label="Site">
@@ -239,6 +238,9 @@ export function FloatingIPPoolDialog({
           required
         >
           <option value="">Select a site</option>
+          {pool && !sites.some((site) => site.id === pool.siteId) && (
+            <option value={pool.siteId}>Current site</option>
+          )}
           {sites.map((site) => (
             <option key={site.id} value={site.id}>
               {site.name}

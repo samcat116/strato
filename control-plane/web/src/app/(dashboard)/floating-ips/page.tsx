@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Plus } from "lucide-react";
 
 import {
@@ -27,7 +27,7 @@ import {
   useResourceList,
 } from "@/components/ui/resource-list-controls";
 import type { FloatingIP, FloatingIPPool } from "@/lib/api/platform-services";
-import { usePermissions, useSites, useVMs } from "@/lib/hooks";
+import { usePermissions, useSites, useVisibleSites, useVMs } from "@/lib/hooks";
 import {
   useFloatingIPPools,
   useFloatingIPs,
@@ -49,9 +49,17 @@ export default function FloatingIPsPage() {
   const { data: floatingIPs = [] } = floatingIPsQuery;
   const poolsQuery = useFloatingIPPools();
   const { data: pools = [] } = poolsQuery;
-  const { data: sites = [] } = useSites();
-  const { data: vms = [] } = useVMs();
-  const projectVMs = vms.filter((vm) => vm.projectId === projectId);
+  // Pools from every organization are listed here, so naming and moving them
+  // takes more sites than creating one in the current organization does.
+  const sitesQuery = useSites();
+  const visibleSitesQuery = useVisibleSites();
+  const { data: visibleSites = [] } = visibleSitesQuery;
+  const vmsQuery = useVMs();
+  const vms = vmsQuery.data;
+  const projectVMs = useMemo(
+    () => (vms ?? []).filter((vm) => vm.projectId === projectId),
+    [vms, projectId]
+  );
   const invalidate = useInvalidateFloatingIPs();
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
 
@@ -72,13 +80,14 @@ export default function FloatingIPsPage() {
   }
   const { permissions } = usePermissions(checks);
 
-  const list = useResourceList(
-    floatingIPs,
-    (address) =>
+  const searchText = useCallback(
+    (address: FloatingIP) =>
       `${address.address} ${address.fixedIP ?? ""} ${address.networkName ?? ""} ${
         projectVMs.find((vm) => vm.id === address.vmId)?.name ?? ""
-      }`
+      }`,
+    [projectVMs]
   );
+  const list = useResourceList(floatingIPs, searchText);
   const close = () => setDialog(null);
   const refresh = () => void invalidate();
 
@@ -106,6 +115,12 @@ export default function FloatingIPsPage() {
         error={floatingIPsQuery.error}
         hasData={floatingIPsQuery.data !== undefined}
         onRetry={() => void floatingIPsQuery.refetch()}
+      />
+      <QueryErrorNotice
+        resource="virtual machines"
+        error={vmsQuery.error}
+        hasData={vmsQuery.data !== undefined}
+        onRetry={() => void vmsQuery.refetch()}
       />
 
       <Card>
@@ -165,9 +180,21 @@ export default function FloatingIPsPage() {
               hasData={poolsQuery.data !== undefined}
               onRetry={() => void poolsQuery.refetch()}
             />
+            <QueryErrorNotice
+              resource="sites"
+              error={sitesQuery.error ?? visibleSitesQuery.error}
+              hasData={
+                sitesQuery.data !== undefined &&
+                visibleSitesQuery.data !== undefined
+              }
+              onRetry={() => {
+                void sitesQuery.refetch();
+                void visibleSitesQuery.refetch();
+              }}
+            />
             <FloatingIPPoolTable
               pools={pools}
-              sites={sites}
+              sites={visibleSites}
               isLoading={poolsQuery.isLoading}
               onEdit={(pool) => setDialog({ kind: "pool", pool })}
               onDeleted={refresh}
@@ -196,7 +223,7 @@ export default function FloatingIPsPage() {
       {dialog?.kind === "pool" && currentOrg && (
         <FloatingIPPoolDialog
           pool={dialog.pool}
-          sites={sites}
+          sites={dialog.pool ? visibleSites : (sitesQuery.data ?? [])}
           organizationId={currentOrg.id}
           onClose={close}
           onSaved={refresh}

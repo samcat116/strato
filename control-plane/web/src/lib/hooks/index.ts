@@ -4,7 +4,7 @@ export {
   useVMSnapshots,
   useInvalidateVMs,
 } from "./use-vms";
-export { useSites } from "./use-sites";
+export { useSites, useVisibleSites } from "./use-sites";
 export { useWorkMutation } from "./use-work-mutation";
 export {
   useCephCluster,

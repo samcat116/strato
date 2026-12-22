@@ -133,10 +133,12 @@ export function ProjectProvider({
   const switchProject = useCallback(
     (projectId: string) => {
       if (!orgId) return;
+      // Coming back to this organization later reads this, not `choice`.
+      remembered.set(orgId, projectId);
       setChoice({ orgId, projectId });
       writeStoredProject(orgId, projectId);
     },
-    [orgId]
+    [orgId, remembered]
   );
 
   return (
