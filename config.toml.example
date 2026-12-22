@@ -342,6 +342,11 @@ log_level = "info"
 # east-west are realized but no SNAT. The operator connects `bridge` to the
 # external network out of band; the agent only wires the OVN side.
 #
+# Taking this section out again removes what it added to OVN after the agent
+# restarts: SNAT, floating IPs and the external switch, so egress stops. The
+# bridge and its ovn-bridge-mappings entry stay for you to remove (see "Removing
+# the uplink" in docs/architecture/networking.md).
+#
 # Networks are dual-stack by default, so their router ports advertise an IPv6
 # default route. Set external_cidr6/gateway6 to give that route somewhere to go —
 # without them the v6 SNAT rule is skipped and IPv6 egress black-holes (clients

@@ -172,12 +172,7 @@ extension NetworkServiceLinux {
             throw NetworkError.ovnError(
                 "external router port \(portName) not found while binding its gateway chassis")
         }
-        let refs = Set(port.gateway_chassis ?? [])
-        let bindings: [GatewayChassisBinding] = try await ovnManager.getGatewayChassis().compactMap { row in
-            guard let uuid = row.uuid, refs.contains(uuid) else { return nil }
-            return GatewayChassisBinding(
-                uuid: uuid, chassisName: row.chassis_name, managed: Self.isManaged(row.external_ids))
-        }
+        let bindings = try await gatewayChassisBindings(of: port)
         let actions = GatewayChassisPlan.plan(localChassis: chassisName, existing: bindings)
         for uuid in actions.deleteUUIDs {
             try await ovnManager.deleteGatewayChassis(uuid: uuid)
@@ -193,6 +188,49 @@ extension NetworkServiceLinux {
                 "Bound external router port to gateway chassis",
                 metadata: ["port": .string(portName), "chassis": .string(chassisName)])
         }
+    }
+
+    fileprivate func gatewayChassisBindings(of port: OVNLogicalRouterPort) async throws -> [GatewayChassisBinding] {
+        let refs = Set(port.gateway_chassis ?? [])
+        guard let ovnManager, !refs.isEmpty else { return [] }
+        return try await ovnManager.getGatewayChassis().compactMap { row in
+            guard let uuid = row.uuid, refs.contains(uuid) else { return nil }
+            return GatewayChassisBinding(
+                uuid: uuid, chassisName: row.chassis_name, managed: Self.isManaged(row.external_ids))
+        }
+    }
+
+    /// Decide what this host having no `[ovn_uplink]` means for a router that
+    /// wants egress, and start withdrawing an uplink it used to have (STR-387).
+    ///
+    /// The gateway chassis tells the two cases apart. When the site's network
+    /// controller moves to a host that has no uplink of its own, the router is
+    /// still pinned to the previous controller, which keeps carrying its
+    /// traffic: that uplink is left alone. Otherwise this host was the gateway
+    /// and its operator removed the section, so the caller tears the uplink
+    /// down. Only the default routes go here, because the topology diff covers
+    /// every other object but not static routes. The `ovn-bridge-mappings` entry
+    /// and the provider bridge stay: an operator may have set up either, and
+    /// neither does anything without the external switch.
+    func withdrawUplink(for router: DesiredRouter) async throws -> UplinkState {
+        guard let ovnManager else {
+            throw NetworkError.notConnected("OVN manager not connected")
+        }
+        if let port = try await ovnManager.getLogicalRouterPort(named: router.externalRouterPortName) {
+            let bindings = try await gatewayChassisBindings(of: port)
+            if !bindings.isEmpty,
+                GatewayChassisPlan.isServedElsewhere(
+                    localChassis: try await localChassisSystemID(), existing: bindings)
+            {
+                logger.debug(
+                    "Another chassis is this router's gateway; leaving its uplink in place",
+                    metadata: ["router": .string(router.name)])
+                return .unavailable
+            }
+        }
+        try await removeManagedDefaultRoute(router: router.name, family: .v4)
+        try await removeManagedDefaultRoute(router: router.name, family: .v6)
+        return .withdrawn
     }
 
     /// The chassis `system-id` of the local OVS — the name `ovn-controller`

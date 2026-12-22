@@ -303,10 +303,7 @@ extension NetworkServiceLinux {
 
         let logicalSwitch = OVNLogicalSwitch(
             name: name,
-            external_ids: [
-                "subnet": subnet,
-                "description": "Auto-created network for VM",
-            ]
+            external_ids: TenantSwitchIdentity.externalIDs(subnet: subnet)
         )
 
         let uuidString = try await ovnManager.createLogicalSwitch(logicalSwitch)

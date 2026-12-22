@@ -53,4 +53,10 @@ public enum GatewayChassisPlan {
         let stale = existing.filter { $0.managed && $0.chassisName != localChassis }.map(\.uuid)
         return Actions(deleteUUIDs: stale, createForLocalChassis: !satisfied)
     }
+
+    /// Whether a chassis other than `localChassis` is a gateway for the port, so
+    /// traffic can leave through that host whatever this one is configured with.
+    public static func isServedElsewhere(localChassis: String, existing: [GatewayChassisBinding]) -> Bool {
+        existing.contains { $0.chassisName != localChassis }
+    }
 }

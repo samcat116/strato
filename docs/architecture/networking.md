@@ -1154,8 +1154,13 @@ single network within a site** (Phase 2).
   place** to the UUID name — a rename keeps the same OVSDB row, so existing VM
   ports and their dataplane bindings migrate without re-creation.
 - Teardown identifies Strato-owned objects by a `strato-managed` external-id
-  (external switches also carry `strato-role=external`), never by name prefix, so
-  operator or other-feature objects are never candidates.
+  (switches also carry `strato-role`, `external` or `tenant`), never by name
+  prefix alone, so operator or other-feature objects are never candidates.
+  Tenant switches from agents that predate the marker are recognized by their
+  UUID-derived name together with the description those agents stamped.
+- **Deleting a network** removes its ports first and then, once nothing is
+  attached to the switch, its `DHCP_Options` rows and the switch. A workload port
+  that is still there defers both to a later pass.
 - SNAT egress uses an external logical switch with a `localnet` port on a
   configured physnet, mapped to a provider bridge, plus a gateway router port and
   a default route. The agent binds the gateway router port to its own chassis
@@ -1171,6 +1176,23 @@ single network within a site** (Phase 2).
   uplink config, routers and east-west are realized but no SNAT
   (`externalAccess` has no effect). The operator connects the provider bridge to
   the external network out of band.
+- **Removing the uplink:** taking `[ovn_uplink]` out of the config and restarting
+  the agent tears down what it realized: SNAT and floating-IP rules, the default
+  routes, the gateway router port, and the external switch. Egress stops, and
+  networks that ask for it report that no uplink is available. Two cases keep
+  the live uplink instead: an invalid `external_cidr` (a typo must not cut
+  traffic), and a gateway port bound to another chassis (the site's network
+  controller moved to a host without an uplink, while the previous one still
+  carries the traffic). The provider bridge and the `ovn-bridge-mappings` entry
+  stay, because the operator may have created either. To remove them:
+
+  ```bash
+  ovs-vsctl get open_vswitch . external_ids:ovn-bridge-mappings
+  # Only if physnet-strato:br-ex is the whole value; otherwise set it to the rest.
+  ovs-vsctl remove open_vswitch . external_ids ovn-bridge-mappings
+  # Only if nothing else uses the bridge. This cuts any NIC attached to it.
+  ovs-vsctl del-br br-ex
+  ```
 - **Dual-stack egress:** networks are dual-stack by default, so a router port
   with a v6 prefix sends RAs carrying an IPv6 default route. That route needs a
   matching SNAT rule or it black-holes (issue #519), so an `externalAccess`

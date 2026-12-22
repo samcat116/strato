@@ -18,6 +18,7 @@ extension NetworkServiceLinux: NetworkActuator {
         let switchPorts = try await ovnManager.getLogicalSwitchPorts()
         let switches = try await ovnManager.getLogicalSwitches()
         let nats = try await ovnManager.getNATRules()
+        let dhcpRows = try await ovnManager.getDHCPOptions()
 
         // Only consider objects this reconciler owns, keyed off the
         // `strato-managed` external-id it stamps on everything it creates — never
@@ -55,7 +56,12 @@ extension NetworkServiceLinux: NetworkActuator {
             // to its teardown diff.
             serviceLocalPortNames: Set(
                 switchPorts.filter { $0.portType == Self.localPortType && Self.isManaged($0.external_ids) }
-                    .map(\.name)))
+                    .map(\.name)),
+            tenantSwitchNames: Set(
+                switches.filter { TenantSwitchIdentity.isOwned(name: $0.name, externalIDs: $0.external_ids) }
+                    .map(\.name)
+                    + dhcpRows.compactMap { DHCPRowIdentity.ownerNetworkID($0.external_ids) }
+                    .map { OVNNaming.switchName(networkId: $0) }))
         #else
         return ObservedNetworkTopology()
         #endif
@@ -277,7 +283,7 @@ extension NetworkServiceLinux: NetworkActuator {
         #endif
     }
 
-    func ensureUplink(for router: DesiredRouter) async throws -> Bool {
+    func ensureUplink(for router: DesiredRouter) async throws -> UplinkState {
         #if os(Linux)
         guard let ovnManager else {
             throw NetworkError.notConnected("OVN manager not connected")
@@ -290,7 +296,7 @@ extension NetworkServiceLinux: NetworkActuator {
             logger.info(
                 "No OVN uplink configured; realizing router without SNAT egress",
                 metadata: ["router": .string(router.name)])
-            return false
+            return try await withdrawUplink(for: router)
         }
         guard let externalIP = uplink.externalIP,
             let uplinkMAC = OVNNaming.routerPortMAC(gateway: externalIP)
@@ -298,7 +304,9 @@ extension NetworkServiceLinux: NetworkActuator {
             logger.error(
                 "OVN uplink external_cidr is not a valid ip/prefix; skipping SNAT",
                 metadata: ["externalCIDR": .string(uplink.externalCIDR)])
-            return false
+            // Not a withdrawal: the operator still wants an uplink, so a typo
+            // leaves the one already realized carrying traffic.
+            return .unavailable
         }
 
         // Provider bridge + physnet mapping. The operator connects the bridge to
@@ -403,7 +411,7 @@ extension NetworkServiceLinux: NetworkActuator {
         // Every path that does NOT install a `::/0` must also drop one we
         // installed earlier — a removed `external_cidr6`, a removed or now
         // malformed `gateway6`. Topology teardown covers switches, ports,
-        // routers, and SNAT, never static routes, so nothing else would: the
+        // routers, and NAT, never static routes, so nothing else would: the
         // router would keep steering v6 traffic at a next hop the config no
         // longer names. Never let this throw — it would escape ensureUplink and
         // cost the router its IPv4 SNAT, the very coupling fixed above.
@@ -417,9 +425,9 @@ extension NetworkServiceLinux: NetworkActuator {
             }
         }
 
-        return true
+        return .ready
         #else
-        return false
+        return .unavailable
         #endif
     }
 
@@ -429,7 +437,7 @@ extension NetworkServiceLinux: NetworkActuator {
             throw NetworkError.notConnected("OVN manager not connected")
         }
         // SNAT to the configured dedicated external IP of the rule's own address
-        // family (reconcile only calls this after ensureUplink returned true, so
+        // family (reconcile only calls this after ensureUplink returned .ready, so
         // the v4 uplink config is present/valid).
         let externalIP: String
         if IPv6CIDR(logicalIP) != nil {
@@ -681,6 +689,40 @@ extension NetworkServiceLinux: NetworkActuator {
             "logical router \(name)",
             delete: { try await ovnManager.deleteLogicalRouter(named: name) },
             exists: { try await ovnManager.getLogicalRouter(named: name) != nil })
+        #endif
+    }
+
+    func removeTenantSwitch(name: String) async throws {
+        #if os(Linux)
+        guard let ovnManager else {
+            throw NetworkError.notConnected("OVN manager not connected")
+        }
+        // Read again rather than trusting the pass's snapshot, which predates
+        // the port removals above. Deleting the switch row drops every port on
+        // it, so a workload port still attached means it isn't ours to delete yet.
+        let ports = try await ovnManager.getLogicalSwitch(named: name)?.ports ?? []
+        guard ports.isEmpty else {
+            logger.debug(
+                "Keeping a removed network's switch until its ports are gone",
+                metadata: ["switch": .string(name), "ports": .stringConvertible(ports.count)])
+            return
+        }
+        // The switch goes last: it, or a row still naming the network, is what
+        // brings an interrupted removal back here.
+        for row in try await ovnManager.getDHCPOptions() {
+            guard let networkId = DHCPRowIdentity.ownerNetworkID(row.external_ids),
+                OVNNaming.switchName(networkId: networkId) == name, let uuid = row.uuid
+            else { continue }
+            try await deleteConfirmingAbsence(
+                "DHCP options \(row.cidr) of \(name)",
+                delete: { try await ovnManager.deleteDHCPOptions(uuid: uuid) },
+                exists: { try await ovnManager.getDHCPOptions().contains { $0.uuid == uuid } })
+        }
+        try await deleteConfirmingAbsence(
+            "logical switch \(name)",
+            delete: { try await ovnManager.deleteLogicalSwitch(named: name) },
+            exists: { try await ovnManager.getLogicalSwitch(named: name) != nil })
+        logger.info("Removed a deleted network's switch", metadata: ["switch": .string(name)])
         #endif
     }
 

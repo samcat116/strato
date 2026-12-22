@@ -263,7 +263,7 @@ private struct TeardownThroughRuntime: NetworkActuator {
     func removeServiceLocalPort(name: String) async throws { try await service.removeServiceLocalPort(name: name) }
     func ensureRouter(_ router: DesiredRouter) async throws {}
     func ensureRouterPort(_ port: DesiredRouterPort, onRouter routerName: String) async throws {}
-    func ensureUplink(for router: DesiredRouter) async throws -> Bool { true }
+    func ensureUplink(for router: DesiredRouter) async throws -> UplinkState { .ready }
     func ensureSNAT(router routerName: String, logicalIP: String) async throws {}
     func removeSNAT(router routerName: String, logicalIP: String) async throws {
         try await service.removeSNAT(router: routerName, logicalIP: logicalIP)
@@ -277,6 +277,7 @@ private struct TeardownThroughRuntime: NetworkActuator {
     func removeRouterPort(name: String) async throws { try await service.removeRouterPort(name: name) }
     func removeExternalSwitch(name: String) async throws { try await service.removeExternalSwitch(name: name) }
     func removeRouter(name: String) async throws { try await service.removeRouter(name: name) }
+    func removeTenantSwitch(name: String) async throws { try await service.removeTenantSwitch(name: name) }
     func observeDNSZones() async throws -> [ObservedDNSZone] { [] }
     func ensureDNSZone(_ write: DNSZoneWrite) async throws {}
     func removeDNSZone(uuid: String) async throws {}
