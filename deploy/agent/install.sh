@@ -618,12 +618,13 @@ apt_packages() {
     qemu_system="qemu-system-x86"
     firmware="ovmf"
   fi
-  # Base: local disk tooling (qemu-img), the Ceph RBD client used by external
-  # pool backends, the qemu-system for this arch, UEFI firmware for disk-image
-  # boot, glib (QEMUKit links it), and socat. ceph-common installs both `rbd`
+  # Base: local disk tooling (qemu-img), genisoimage for the cloud-init seed ISO
+  # every bootstrapped VM gets, the Ceph RBD client used by external pool
+  # backends, the qemu-system for this arch, UEFI firmware for disk-image boot,
+  # glib (QEMUKit links it), and socat. ceph-common installs both `rbd`
   # and the krbd userspace map/unmap frontend; it does not install or start a
   # monitor, manager, or OSD.
-  local pkgs=(qemu-utils ceph-common "$qemu_system" "$firmware" libglib2.0-0 socat ca-certificates)
+  local pkgs=(qemu-utils genisoimage ceph-common "$qemu_system" "$firmware" libglib2.0-0 socat ca-certificates)
   # libvirtd is the second daemon the agent drives VMs through: the daemon
   # itself plus virsh, which both this script's preflight and the agent's use
   # to prove qemu:///system is reachable and new enough. swtpm backs guest
@@ -896,6 +897,9 @@ check_present() {
 # check_kvm — /dev/kvm must exist and be read/writable for hardware accel.
 check_kvm() { [ -e /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; }
 
+# check_iso_tool — the two paths the agent runs to build a seed ISO.
+check_iso_tool() { [ -x /usr/bin/genisoimage ] || [ -x /usr/bin/mkisofs ]; }
+
 # version_ge <have> <want> — dotted numeric comparison (11.5 >= 11.5.0).
 version_ge() {
   case "$1$2" in
@@ -938,6 +942,10 @@ preflight() {
   PREFLIGHT_OK=1
   log "Host preflight:"
   check_present "qemu-img" "install qemu-utils" command -v qemu-img
+  if [ "$OS" = "linux" ]; then
+    check_present "genisoimage (cloud-init seed)" \
+      "install genisoimage; without it creating a VM that needs a cloud-init seed fails" check_iso_tool
+  fi
   check_present "rbd (Ceph client)" \
     "install ceph-common; without it this host does not advertise Ceph-backed volumes" \
     command -v rbd
