@@ -48,6 +48,10 @@ public struct SandboxCredentialLedger: Sendable {
     }
 
     /// Durably note a credential about to be delivered.
+    ///
+    /// Nothing calls this yet, on purpose: guests have no identity channel
+    /// until STR-170 adds one, and that channel must call this before every
+    /// delivery.
     public func recordDelivery(sandboxId: String, notAfter: Date) throws {
         guard notAfter > Self.noneHeld, notAfter < .distantFuture else { throw LedgerError.invalidExpiry }
         if let recorded = try load(sandboxId: sandboxId), recorded >= notAfter { return }
@@ -81,6 +85,16 @@ public struct SandboxCredentialLedger: Sendable {
         }
         return SandboxGuestControlProtocol.canHoldIdentityCredential(guestControlProtocolVersion)
             ? nil : Self.noneHeld
+    }
+
+    /// Drop the record of a guest that is gone but was never deleted, such as a
+    /// failed create, so it does not outlive the sandbox. Only "none held" may
+    /// go, because the next create writes the same thing back. A real expiry
+    /// still bounds the sandbox's earlier checkpoints, and an unreadable record
+    /// might be one.
+    public func removeIfNoneHeld(sandboxId: String) throws {
+        guard let recorded = try? load(sandboxId: sandboxId), recorded == Self.noneHeld else { return }
+        try remove(sandboxId: sandboxId)
     }
 
     public func remove(sandboxId: String) throws {

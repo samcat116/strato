@@ -426,6 +426,8 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
         if let plan {
             try await removeJailArtifactsForUIDRelease(plan)
         }
+        // A failed create ends here and never reaches `deleteSandbox`.
+        try credentialLedger.removeIfNoneHeld(sandboxId: sandboxId)
         sandboxes.removeValue(forKey: sandboxId)
         jailUIDReleaseReady.insert(sandboxId)
     }

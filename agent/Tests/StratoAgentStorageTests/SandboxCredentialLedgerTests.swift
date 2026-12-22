@@ -93,4 +93,24 @@ struct SandboxCredentialLedgerTests {
             try ledger.remove(sandboxId: sandboxId)
         }
     }
+
+    @Test("A failed create drops only a record that says none held")
+    func failedCreateKeepsWhatItCannotRecreate() throws {
+        try withLedger { ledger, directory in
+            let path = directory + "/" + sandboxId + ".json"
+            try ledger.open(sandboxId: sandboxId)
+            try ledger.removeIfNoneHeld(sandboxId: sandboxId)
+            #expect(!FileManager.default.fileExists(atPath: path))
+            try ledger.removeIfNoneHeld(sandboxId: sandboxId)
+
+            let expiry = Date(timeIntervalSince1970: 2_000_000_000)
+            try ledger.recordDelivery(sandboxId: sandboxId, notAfter: expiry)
+            try ledger.removeIfNoneHeld(sandboxId: sandboxId)
+            #expect(try ledger.load(sandboxId: sandboxId) == expiry)
+
+            try Data("{".utf8).write(to: URL(fileURLWithPath: path))
+            try ledger.removeIfNoneHeld(sandboxId: sandboxId)
+            #expect(FileManager.default.fileExists(atPath: path))
+        }
+    }
 }
