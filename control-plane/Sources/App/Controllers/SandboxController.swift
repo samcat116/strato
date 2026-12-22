@@ -342,20 +342,27 @@ struct SandboxController: RouteCollection {
                 .badRequest, reason: "Sandbox cannot be stopped in current state: \(sandbox.status.protocolValue)")
         }
 
+        // `suspend` omitted (or no body): suspend when this sandbox can be
+        // checkpointed, otherwise pause. `true` requires suspension and refuses
+        // when it can't be admitted; `false` always pauses.
         struct StopRequest: Content { let suspend: Bool? }
-        let suspend =
-            (req.body.data?.readableBytes ?? 0) == 0 ? false : try req.content.decode(StopRequest.self).suspend ?? false
+        let requested =
+            (req.body.data?.readableBytes ?? 0) == 0 ? nil : try req.content.decode(StopRequest.self).suspend
         let userID = try user.requireID()
         let accepted = try await req.resourceMutation.accept(
             .shutdown, on: sandbox, actor: .user(userID), dispatch: .stateSync,
             on: req.db, app: req.application
         ) { @Sendable db in
             sandbox.suspensionAfterSnapshotId = nil
-            if suspend {
+            switch requested {
+            case true?:
                 try await SandboxSuspensionService.admitSuspension(sandbox, on: db)
                 sandbox.setDesiredStatus(.suspended)
-            } else {
+            case false?:
                 sandbox.setDesiredStatus(.stopped)
+            case nil:
+                let suspended = try await SandboxSuspensionService.admitSuspensionIfPossible(sandbox, on: db)
+                sandbox.setDesiredStatus(suspended ? .suspended : .stopped)
             }
         }
 

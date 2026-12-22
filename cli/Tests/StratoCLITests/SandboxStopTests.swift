@@ -3,9 +3,9 @@ import Testing
 
 @testable import StratoCLICore
 
-/// `strato sandbox stop` keeps its historical pause unless `--suspend` asks
-/// for a checkpoint that frees host memory (STR-312). The control plane reads
-/// an empty body as pause, so a plain stop must send none at all.
+/// `strato sandbox stop` leaves the choice to the control plane by default,
+/// which suspends when it can and pauses otherwise (STR-312). `--suspend` and
+/// `--pause` pin the mode with an explicit `suspend` field.
 @Suite("Sandbox stop")
 struct SandboxStopTests {
     static let sandboxID = "6f9619ff-8b86-4d01-b42d-00cf4fc964ff"
@@ -17,7 +17,7 @@ struct SandboxStopTests {
         "targetGeneration":3,"mutationId":"\(mutationID)"}
         """
 
-    private func stop(suspend: Bool) async throws -> (AcceptedMutation, MockTransport.RecordedRequest) {
+    private func stop(_ mode: SandboxStopMode) async throws -> (AcceptedMutation, MockTransport.RecordedRequest) {
         try await withTemporaryDirectoryAsync { directory in
             let store = CredentialStore(directory: directory)
             try store.store(StoredCredentials(accessToken: "st", refreshToken: "rt"), for: "test")
@@ -26,26 +26,30 @@ struct SandboxStopTests {
                 serverURL: URL(string: "https://strato.example.com")!, contextName: "test",
                 credentialStore: store, transport: transport
             ).client
-            let accepted = try await requestSandboxStop(client, sandboxID: Self.sandboxID, suspend: suspend)
+            let accepted = try await requestSandboxStop(client, sandboxID: Self.sandboxID, mode: mode)
             return (accepted, try #require(transport.recordedRequests.first))
         }
     }
 
-    @Test("A plain stop sends no body, so the control plane keeps pause semantics")
+    @Test("A plain stop sends no body, so the control plane picks suspend or pause")
     func plainStopSendsNoBody() async throws {
-        let (accepted, request) = try await stop(suspend: false)
+        let (accepted, request) = try await stop(.automatic)
         #expect(accepted.id == Self.mutationID)
         #expect(request.request.method == .post)
         #expect(request.path == "/api/sandboxes/\(Self.sandboxID)/stop")
         #expect(request.bodyText.isEmpty)
     }
 
-    @Test("--suspend sends suspend=true to the same stop endpoint")
-    func suspendSendsFlag() async throws {
-        let (accepted, request) = try await stop(suspend: true)
+    @Test(
+        "--suspend and --pause send an explicit suspend field to the same endpoint",
+        arguments: [
+            (SandboxStopMode.suspend, true), (.pause, false),
+        ])
+    func explicitModesSendField(mode: SandboxStopMode, expected: Bool) async throws {
+        let (accepted, request) = try await stop(mode)
         #expect(accepted.id == Self.mutationID)
         #expect(request.path == "/api/sandboxes/\(Self.sandboxID)/stop")
         let body = try JSONSerialization.jsonObject(with: Data(request.bodyText.utf8)) as? [String: Any]
-        #expect(body?["suspend"] as? Bool == true)
+        #expect(body?["suspend"] as? Bool == expected)
     }
 }

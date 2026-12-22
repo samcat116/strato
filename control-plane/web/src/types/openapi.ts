@@ -790,7 +790,7 @@ export interface paths {
         put?: never;
         /**
          * Stop a sandbox
-         * @description Empty requests preserve pause behavior. With suspend=true, reserves internal checkpoint storage and converges to Suspended only after a verified durable checkpoint and VMM destruction. Start readmits compute.
+         * @description Without suspend, suspends when the agent has reported a checkpoint estimate and the storage quota can hold it, and otherwise pauses. suspend=true requires suspension (409 without an estimate, 403 over quota); suspend=false always pauses. Suspension reserves internal checkpoint storage and converges to Suspended only after a verified durable checkpoint and VMM destruction. Start readmits compute.
          */
         post: operations["stopSandbox"];
         delete?: never;
@@ -12499,7 +12499,7 @@ export interface operations {
         requestBody?: {
             content: {
                 "application/json": {
-                    /** @default false */
+                    /** @description Omit to suspend when possible and pause otherwise. true requires suspension; false always pauses. */
                     suspend?: boolean;
                 };
             };
