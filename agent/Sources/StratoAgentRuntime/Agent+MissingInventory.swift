@@ -168,7 +168,11 @@ enum MissingInventoryHostProbe {
                 throw MissingInventoryEvidence("surviving Firecracker artifacts at \(path)")
             }
         }
-        let bookkeeping: Set<String> = ["vm-manifest.json", "snapshot-records.json", "instance-metadata.json"]
+        // The running agent always holds its own ownership lock here, so the
+        // lock file says nothing about workloads.
+        let bookkeeping: Set<String> = [
+            "vm-manifest.json", "snapshot-records.json", "instance-metadata.json", AgentStateDirectoryLock.fileName,
+        ]
         for name in try children(vmStoragePath) where !bookkeeping.contains(name) {
             let path = (vmStoragePath as NSString).appendingPathComponent(name)
             // An empty jail root can be created during runtime initialization.

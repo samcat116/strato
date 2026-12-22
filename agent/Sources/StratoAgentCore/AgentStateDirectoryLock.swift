@@ -8,13 +8,15 @@ import Darwin
 /// Local process ownership, independent of control-plane inventory/session fencing.
 /// The lock file must never be unlinked: a replacement inode would permit two owners.
 public final class AgentStateDirectoryLock: Sendable {
+    public static let fileName = ".agent.lock"
+
     let descriptor: CInt
 
     public init(at path: String) throws {
         let directory = try ManagedStatePermissions.directory(at: path, create: true)
         defer { _ = close(directory) }
-        let lockPath = (path as NSString).appendingPathComponent(".agent.lock")
-        let file = openat(directory, ".agent.lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
+        let lockPath = (path as NSString).appendingPathComponent(Self.fileName)
+        let file = openat(directory, Self.fileName, O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
         guard file >= 0 else {
             throw DurableFileWriteError(operation: "open agent ownership lock", path: lockPath, errorNumber: errno)
         }
