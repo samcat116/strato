@@ -19,6 +19,12 @@ The strato-agent image ships FRR but leaves it unconfigured and not running —
 BGP peering (AS numbers, neighbors, filters) is site-specific operator
 configuration.
 
+> **Known gap (STR-383):** the steps below do not bring up a BGP session yet.
+> OVN installs the routes in the VRF and FRR reads them, but the agent does not
+> set `routing-protocol-redirect`, so BGP traffic for the router's external
+> address never reaches FRR. Use static routes (last section) until that is
+> fixed.
+
 ## Quick start (on the egress host)
 
 1. Enable dynamic routing in `/etc/strato/config.toml`:
