@@ -105,6 +105,19 @@ public struct DomainMemoryLayout: Sendable, Equatable {
         return min(aligned, virtioMem.sizeBytes)
     }
 
+    /// The balloon size that leaves a running guest holding `targetBytes` in
+    /// total, once it has been granted `grantedBytes`.
+    ///
+    /// The balloon counts boot memory only. What virtio-mem has plugged in sits
+    /// on top of it, so it comes off the target first, and libvirt refuses a
+    /// size above the boot memory. A target below the plugged amount asks for
+    /// the smallest balloon rather than for zero.
+    public func balloonBytes(forTotal targetBytes: Int64, granted grantedBytes: Int64) -> Int64 {
+        let total = min(targetBytes, grantedBytes, maximumBytes)
+        guard let virtioMem, let plugged = requestedBytes(forTotal: grantedBytes) else { return total }
+        return min(max(total - plugged, virtioMem.blockBytes), bootBytes)
+    }
+
     /// How much of `targetBytes` this domain cannot deliver, or nil when it can
     /// deliver all of it.
     ///

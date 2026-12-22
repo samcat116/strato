@@ -324,11 +324,13 @@ resize are sent with `AFFECT_LIVE|AFFECT_CONFIG`**, so they land on the running
 guest *and* in the persistent definition. A process driver can leave the
 definition alone because it respawns from a stored configuration the agent keeps
 in step and re-reads the spec at every boot; here a live-only change silently
-un-happens at the guest's next power cycle. The same correction applies to a
-memory change on a VM with no virtio-mem device: it is written to `CONFIG` alone
-rather than left for a boot that would not pick it up. A running vCPU shrink is
-different: because it cannot change the live domain, it is rejected rather than
-reported as a completed online resize.
+un-happens at the guest's next power cycle. A running virtio-mem resize reaches
+both with two calls, definition first: libvirt matches the live device by its
+alias, which the definition does not have, so it refuses one combined update.
+The same correction applies to a memory change on a VM with no virtio-mem
+device: it is written to `CONFIG` alone rather than left for a boot that would
+not pick it up. A running vCPU shrink is different: because it cannot change the
+live domain, it is rejected rather than reported as a completed online resize.
 
 Three consequences follow:
 

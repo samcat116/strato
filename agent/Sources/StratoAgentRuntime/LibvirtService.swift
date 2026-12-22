@@ -2147,31 +2147,44 @@ actor LibvirtService: HypervisorService {
                     + "until the definition is rewritten. \(live ? "Stop and start" : "Start") the VM — a "
                     + "boot redefines it with the headroom its current size range asks for.")
         }
-        guard requested != virtioMem.requestedBytes else { return }
+        // `layout` describes the running guest when there is one, so the
+        // definition's own size is read separately. A definition with no device
+        // has nothing to update: the next boot redefines it.
+        var persistent = virtioMem.requestedBytes
+        if live {
+            let definition = try await inactiveDomainXML(dom, vmId: vmId)
+            persistent =
+                try DomainMemoryInventory.memoryLayout(inDomainXML: definition).virtioMem?.requestedBytes
+                ?? requested
+        }
+        let updates = LibvirtDomain.memoryUpdateFlags(
+            target: requested, live: live ? virtioMem.requestedBytes : nil, persistent: persistent)
+        guard !updates.isEmpty else { return }
 
-        let xml = try DomainDeviceXML.memoryDevice(virtioMem, requestedBytes: requested)
-        let flags = live ? LibvirtDomain.affectLiveAndConfig : LibvirtDomain.affectConfig
-        try await call("libvirt-resize-memory", vmId: vmId) { client, deadline in
-            try await client.domainUpdateDeviceFlags(
-                dom: dom, xml: xml, flags: flags, deadline: deadline)
+        func update(requestedBytes: Int64, flags: UInt32) async throws {
+            let xml = try DomainDeviceXML.memoryDevice(virtioMem, requestedBytes: requestedBytes)
+            try await call("libvirt-resize-memory", vmId: vmId) { client, deadline in
+                try await client.domainUpdateDeviceFlags(
+                    dom: dom, xml: xml, flags: flags, deadline: deadline)
+            }
+        }
+        for flags in updates {
+            do {
+                try await update(requestedBytes: requested, flags: flags)
+            } catch {
+                // Put the definition back. If the caller now gives up on this
+                // size, nothing else would notice it before the next boot.
+                if flags == LibvirtDomain.affectLive {
+                    try? await update(
+                        requestedBytes: virtioMem.requestedBytes, flags: LibvirtDomain.affectConfig)
+                }
+                throw error
+            }
         }
 
-        // The plugged region is only half of what the next boot reads. libvirt
-        // starts a domain at its initial memory, plugs the device's persisted
-        // `<requested>` in on top, and then — because `cur_balloon` differs
-        // from the total — drives the balloon to the persisted
-        // `<currentMemory>`, which for a VM defined with headroom is still its
-        // *boot* size. Without this write a VM grown to 6 GiB comes back from a
-        // power cycle with 6 GiB plugged and the balloon squeezing it to 2, and
-        // the reconciler sees the spec it recorded as already applied.
-        //
-        // This is not the hazard `applyBalloonTarget` refuses below. There,
-        // `<currentMemory>` *is* the boot size, because a VM with no memory
-        // device has nowhere else to put one; here the boot size lives in
-        // `<memory>` minus the device, so writing the allocation cannot change
-        // what the VM boots with.
-        try await setDefinedAllocation(dom, vmId: vmId, bytes: spec.memoryBytes)
-
+        // `<currentMemory>` stays at the boot size: with a virtio-mem device it
+        // sets the balloon for boot memory only, so the next boot does not
+        // squeeze what `<requested>` plugs in, and libvirt refuses more.
         logger.info(
             "Requested virtio-mem resize",
             metadata: [
@@ -2238,23 +2251,22 @@ actor LibvirtService: HypervisorService {
     /// nothing to drive. Live only, and for a VM with no memory device that is
     /// load-bearing: there `<currentMemory>` in the definition *is* the boot
     /// size — `<memory>` minus no devices — so writing a balloon target to it
-    /// would quietly change what the VM boots with. (A VM with headroom keeps
-    /// its boot size in `<memory>` minus the device instead, which is why
-    /// `resizeMemory` can persist that VM's allocation without the same risk.)
+    /// would quietly change what the VM boots with.
     ///
-    /// Clamped to `layout.maximumBytes`, which is the ceiling as the **live**
-    /// domain has it: `layout` is read before the resize, and the only thing
-    /// that could have moved the ceiling since is `setDefinedMemory`, which
-    /// writes `CONFIG` alone and so cannot have raised the live one. Asking the
+    /// The size asked for comes from `DomainMemoryLayout.balloonBytes`, because
+    /// libvirt's number covers boot memory only and refuses anything above it.
+    ///
+    /// `layout` is the **live** domain as it was read before the resize, and that
+    /// is the correct reading rather than a stale one: `setDefinedMemory` writes
+    /// `CONFIG` alone and so cannot have raised the live ceiling. Asking the
     /// balloon for a size the running guest cannot hold would fail every resize
-    /// of a no-headroom VM with a warning about a bound the operator did not
-    /// set — so the pre-resize reading is the correct one here, not a stale one.
+    /// of a no-headroom VM with a warning about a bound the operator did not set.
     private func applyBalloonTarget(
         _ dom: Domain, vmId: String, spec: VMSpec, layout: DomainMemoryLayout
     ) async {
-        let target = min(
-            spec.hasBalloonTargetBytes ? spec.balloonTargetBytes : spec.memoryBytes, spec.memoryBytes,
-            layout.maximumBytes)
+        let target = layout.balloonBytes(
+            forTotal: spec.hasBalloonTargetBytes ? spec.balloonTargetBytes : spec.memoryBytes,
+            granted: spec.memoryBytes)
         do {
             try await call("libvirt-balloon-target", vmId: vmId) { client, deadline in
                 try await client.domainSetMemory(
