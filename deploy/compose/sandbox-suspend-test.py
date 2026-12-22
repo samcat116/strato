@@ -205,7 +205,10 @@ class Run:
         sandbox_id = accepted["resource"]["id"]
         with self.lock:
             self.created.append(sandbox_id)
-        self.wait(sandbox_id, accepted["targetGeneration"], f"create {name}", status="Running")
+        # A sandbox created without restoreFrom converges to Stopped; the
+        # workload runs only after an explicit start.
+        self.wait(sandbox_id, accepted["targetGeneration"], f"create {name}", status="Stopped")
+        self.start(sandbox_id)
         return sandbox_id
 
     def detail(self, sandbox_id: str) -> dict:
