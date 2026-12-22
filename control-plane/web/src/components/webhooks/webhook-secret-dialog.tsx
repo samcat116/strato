@@ -69,8 +69,8 @@ export function WebhookSecretDialog({
             </div>
           </div>
 
-          <div className="p-4 bg-blue-500/10 rounded-lg border border-blue-500/30">
-            <p className="text-sm text-blue-800">
+          <div className="p-4 bg-info/10 rounded-lg border border-info/30">
+            <p className="text-sm text-info">
               <strong>Important:</strong> Store this secret in your receiving
               service now and use it to verify the signature on incoming
               deliveries. It cannot be retrieved again after you close this

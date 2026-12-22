@@ -42,7 +42,7 @@ export function QuotaCard({
             {quota.environment && (
               <Badge
                 variant="outline"
-                className="border-blue-500/40 text-blue-700"
+                className="border-info/40 text-info"
               >
                 {quota.environment}
               </Badge>
@@ -63,7 +63,7 @@ export function QuotaCard({
             <Button
               variant="ghost"
               size="icon"
-              className="h-7 w-7 text-muted-foreground hover:text-red-600 hover:bg-accent"
+              className="h-7 w-7 text-muted-foreground hover:text-destructive hover:bg-accent"
               onClick={() => onDelete(quota)}
               aria-label="Delete quota"
             >

@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
 import { volumesApi } from "@/lib/api/volumes";
 import { useAcceptedMutation } from "@/lib/hooks/use-accepted-mutation";
 import { useVMs } from "@/lib/hooks/use-vms";
@@ -28,9 +29,6 @@ interface AttachVolumeDialogProps {
   onOpenChange: (open: boolean) => void;
   onSuccess?: () => void;
 }
-
-const selectClassName =
-  "w-full h-9 px-3 py-2 bg-background border border-border text-foreground rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed";
 
 // The name reaches a hypervisor as an object id, so the API refuses anything
 // outside this charset with a 400. Mirrored here to answer before the round
@@ -116,12 +114,11 @@ export function AttachVolumeDialog({
                   No VMs available in this volume&apos;s project.
                 </div>
               ) : (
-                <select
+                <NativeSelect
                   id="attachVm"
                   value={vmId}
                   onChange={(e) => setVmId(e.target.value)}
                   disabled={isLoading}
-                  className={selectClassName}
                 >
                   <option value="" disabled>
                     Select a VM
@@ -131,7 +128,7 @@ export function AttachVolumeDialog({
                       {vm.name} ({vm.status})
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
               )}
             </div>
             <div className="space-y-2">

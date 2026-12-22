@@ -5,6 +5,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
 import {
   createNetworkInterfaceDraft,
   type VMNetworkInterfaceDraft,
@@ -90,7 +91,7 @@ export function VMNetworkInterfacesFields({
               ])
             }
           >
-            <Plus className="mr-1 h-4 w-4" /> Add NIC
+            <Plus className="h-4 w-4" /> Add NIC
           </Button>
         </div>
       
@@ -113,13 +114,13 @@ export function VMNetworkInterfacesFields({
                   )
                 }
               >
-                <Trash2 className="h-4 w-4 text-red-600" />
+                <Trash2 className="h-4 w-4 text-destructive" />
               </Button>
             </div>
             <div className="grid gap-3 sm:grid-cols-[1fr_9rem]">
               <div className="space-y-1">
                 <Label htmlFor={`network-${nic.key}`}>Network</Label>
-                <select
+                <NativeSelect
                   id={`network-${nic.key}`}
                   value={nic.networkId}
                   onChange={(event) =>
@@ -127,7 +128,6 @@ export function VMNetworkInterfacesFields({
                   }
                   disabled={isLoading || networks.length === 0}
                   required
-                  className="w-full h-9 px-3 py-2 bg-background border border-border text-foreground rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
                 >
                   <option value="" disabled>Select a network</option>
                   {networks.filter((network) => network.id).map((network) => (
@@ -135,7 +135,7 @@ export function VMNetworkInterfacesFields({
                       {network.name} ({network.subnet})
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
               </div>
               <div className="space-y-1">
                 <Label htmlFor={`mtu-${nic.key}`}>MTU (optional)</Label>
@@ -192,7 +192,7 @@ export function VMNetworkInterfacesFields({
       {!nativeNAT && securityGroupsFailed && (
         // A failed fetch must not read as "this project has no groups":
         // the VM would silently land on the default group only.
-        <p className="text-xs text-red-600">
+        <p className="text-xs text-destructive">
           Failed to load security groups — the VM will use the
           project&apos;s default group. Retry from the Security Groups
           page.

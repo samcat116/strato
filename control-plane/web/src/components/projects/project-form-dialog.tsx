@@ -283,7 +283,7 @@ export function ProjectFormDialog({
                       type="button"
                       onClick={() => removeEnvironment(env)}
                       disabled={isPending || environments.length <= 1}
-                      className="text-muted-foreground hover:text-red-600 disabled:opacity-40 disabled:hover:text-muted-foreground"
+                      className="text-muted-foreground hover:text-destructive disabled:opacity-40 disabled:hover:text-muted-foreground"
                       aria-label={`Remove ${env}`}
                     >
                       <X className="h-3 w-3" />
@@ -369,7 +369,7 @@ export function ProjectFormDialog({
             >
               {isPending ? (
                 <>
-                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  <Loader2 className="h-4 w-4 animate-spin" />
                   {isEdit ? "Saving..." : "Creating..."}
                 </>
               ) : isEdit ? (

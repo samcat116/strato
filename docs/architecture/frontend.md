@@ -122,6 +122,27 @@ with shadcn/ui primitives ("new-york" style, Radix under the hood) in
 label, select, and dialog primitives; toasts are sonner; icons are
 lucide-react.
 
+Conventions that keep pages looking like one application:
+
+- **Page frame.** A top-level page is a `PageShell` with a `PageHeader`
+  (`components/ui/page-header.tsx`). The title is the page's sidebar label, and
+  the create button goes in `actions`. Detail pages use `DetailPageShell` and
+  `DetailPageHeader`. Loading, no-organization, and administrator-only states
+  come from `components/ui/page-states.tsx`; pages about the current
+  organization use `components/layout/org-access-page.tsx`.
+- **Status colors.** Use `text-success`, `text-warning`, `text-info`, and
+  `text-destructive` (and the matching `bg-*/20` and `border-*/30`) instead of
+  palette classes such as `text-red-600`. `globals.css` defines each for both
+  themes, so no `dark:` pair is needed.
+- **Form controls.** Use `Input`, `Textarea`, and `NativeSelect`. Reach for the
+  Radix `Select` only when an option needs more than text.
+- **Buttons.** `Button` already spaces its icon, so icons take no margin.
+  Button labels are in title case, and the verb for making a resource is
+  "Create".
+- **Feedback.** Confirm destructive actions with `confirmAction`, never
+  `window.confirm`. Turn errors into text with `errorMessage`, and dates with
+  `lib/format-time.ts`.
+
 The most involved pieces:
 
 - **Graphics console** (`components/vms/vnc-display.tsx` + `lib/hooks/use-vnc.ts`):

@@ -1966,6 +1966,43 @@ extension Strato_Agent_V1_UnrecognizedWorkload: Codable {
 
 }
 
+/// One artifact the control plane asked an agent to remove and the agent has
+/// verified is not on its host (STR-386).
+///
+/// Omission from a report's full lists says only that the agent does not see
+/// the artifact. This says it looked because it was asked to delete it, which
+/// is what lets the control plane's inventory guard accept a finished deletion
+/// from an agent that restarted before reporting it.
+public typealias ConfirmedWorkloadAbsence = Strato_Agent_V1_ConfirmedWorkloadAbsence
+extension Strato_Agent_V1_ConfirmedWorkloadAbsence: Codable {
+
+    public init(kind: WorkloadKind, workloadId: UUID, generation: Int64) {
+        self.init()
+        self._jsonKind = kind
+        self._jsonWorkloadId = workloadId
+        self._jsonGeneration = generation
+    }
+
+    private enum CodingKeys: String, CodingKey { case kind; case workloadId; case generation }
+
+    public init(from decoder: any Swift.Decoder) throws {
+        self.init()
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self._jsonKind = try container.decode(WorkloadKind.self, forKey: .kind)
+        self._jsonWorkloadId = try container.decode(UUID.self, forKey: .workloadId)
+        self._jsonGeneration = try container.decode(Int64.self, forKey: .generation)
+    }
+
+    public func encode(to encoder: any Swift.Encoder) throws {
+        try validateProtocol()
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(_jsonKind, forKey: .kind)
+        try container.encode(_jsonWorkloadId, forKey: .workloadId)
+        try container.encode(_jsonGeneration, forKey: .generation)
+    }
+
+}
+
 /// Why an agent refused to converge the teardowns a sync authorized (STR-98
 /// phase 2): the blast-radius guard tripped.
 ///
@@ -2445,7 +2482,8 @@ extension Strato_Agent_V1_ObservedStateReport: WebSocketMessage {
         networks: [ObservedNetworkState]? = nil,
         securityGroups: [ObservedSecurityGroupState]? = nil,
         portMemberships: [ObservedPortMembershipState]? = nil,
-        storageDevices: [ObservedStorageDevice]? = nil
+        storageDevices: [ObservedStorageDevice]? = nil,
+        confirmedAbsences: [ConfirmedWorkloadAbsence]? = nil
     ) {
         self.init()
         self._jsonRequestId = requestId
@@ -2467,13 +2505,14 @@ extension Strato_Agent_V1_ObservedStateReport: WebSocketMessage {
         self._jsonSecurityGroups = securityGroups
         self._jsonPortMemberships = portMemberships
         self._jsonStorageDevices = storageDevices
+        self._jsonConfirmedAbsences = confirmedAbsences
     }
 
     private enum CodingKeys: String, CodingKey {
         case requestId; case timestamp; case agentId; case vms; case sandboxes; case resources;
         case resourceEnforcement; case hostResourceTelemetry; case agentUpdateStatus; case unrecognized;
         case teardownRefusal; case manifestStatus; case volumes; case snapshots; case loadBalancers; case networks;
-        case securityGroups; case portMemberships; case storageDevices
+        case securityGroups; case portMemberships; case storageDevices; case confirmedAbsences
     }
 
     public init(from decoder: any Swift.Decoder) throws {
@@ -2505,6 +2544,8 @@ extension Strato_Agent_V1_ObservedStateReport: WebSocketMessage {
         self._jsonPortMemberships = try container.decodeIfPresent(
             [ObservedPortMembershipState].self, forKey: .portMemberships)
         self._jsonStorageDevices = try container.decodeIfPresent([ObservedStorageDevice].self, forKey: .storageDevices)
+        self._jsonConfirmedAbsences = try container.decodeIfPresent(
+            [ConfirmedWorkloadAbsence].self, forKey: .confirmedAbsences)
     }
 
     public func encode(to encoder: any Swift.Encoder) throws {
@@ -2529,6 +2570,7 @@ extension Strato_Agent_V1_ObservedStateReport: WebSocketMessage {
         try container.encodeIfPresent(_jsonSecurityGroups, forKey: .securityGroups)
         try container.encodeIfPresent(_jsonPortMemberships, forKey: .portMemberships)
         try container.encodeIfPresent(_jsonStorageDevices, forKey: .storageDevices)
+        try container.encodeIfPresent(_jsonConfirmedAbsences, forKey: .confirmedAbsences)
     }
 
 }

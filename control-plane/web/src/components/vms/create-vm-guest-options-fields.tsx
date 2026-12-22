@@ -2,6 +2,8 @@
 
 import type { Dispatch, SetStateAction } from "react";
 import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
+import { Textarea } from "@/components/ui/textarea";
 import type { Image, MetadataSource } from "@/types/api";
 
 interface VMGuestOptionsFieldsProps {
@@ -62,14 +64,13 @@ export function VMGuestOptionsFields({
               : "Choose where cloud-init reads hostname, SSH keys, and user data at first boot."}
           </p>
         </div>
-        <select
+        <NativeSelect
           id="metadataSource"
           value={metadataSourceForcedToISO ? "iso" : metadataSource}
           onChange={(e) =>
             setMetadataSource(e.target.value as MetadataSource)
           }
           disabled={isLoading || metadataSourceForcedToISO}
-          className="w-full px-3 py-2 bg-background border border-input text-foreground rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <option value="imds">
             Instance metadata service (x86 QEMU default)
@@ -77,7 +78,7 @@ export function VMGuestOptionsFields({
           <option value="iso">
             {isFirecracker ? "Firecracker MMDS" : "Seed ISO"}
           </option>
-        </select>
+        </NativeSelect>
         {isAppleVirtualization ? (
           <p className="text-xs text-muted-foreground">
             Apple Virtualization uses the seed ISO for hostname, SSH keys, and user data.
@@ -269,7 +270,7 @@ export function VMGuestOptionsFields({
           Cloud-init user data{" "}
           <span className="text-muted-foreground">(optional)</span>
         </Label>
-        <textarea
+        <Textarea
           id="userData"
           placeholder={"#cloud-config\npackages:\n  - nginx\nruncmd:\n  - systemctl enable --now nginx"}
           value={userData}
@@ -278,8 +279,7 @@ export function VMGuestOptionsFields({
           }
           rows={5}
           spellCheck={false}
-          disabled={isLoading}
-          className="w-full px-3 py-2 bg-background border border-border text-foreground rounded-md font-mono text-xs focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed resize-y"
+          disabled={isLoading} className="font-mono text-xs resize-y"
         />
         <p className="text-xs text-muted-foreground">
           {isFirecracker ? (

@@ -14,6 +14,8 @@ import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
 import { WorkloadResourceClassField, GUARANTEED_RESOURCE_CLASS_ID } from "@/components/ui/workload-resource-class-field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
+import { Textarea } from "@/components/ui/textarea";
 import { sandboxesApi } from "@/lib/api/sandboxes";
 import { useAcceptedMutation } from "@/lib/hooks/use-accepted-mutation";
 import { useNetworks } from "@/lib/hooks/use-networks";
@@ -183,13 +185,13 @@ export function CreateSandboxDialog({
           <div className="space-y-4 py-4">
             <WorkloadResourceClassField siteID={formData.resourceClassSiteID} onChange={(siteID) => setFormData((current) => ({ ...current, resourceClassSiteID: siteID }))} disabled={isLoading} />
             {quotaError && (
-              <div className="flex items-start gap-2 rounded-md border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-700">
+              <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
                 <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
                 <div className="space-y-1">
                   <p>{quotaError}</p>
                   <Link
                     href="/quotas"
-                    className="inline-block font-medium text-red-800 underline hover:text-red-800"
+                    className="inline-block font-medium text-destructive underline hover:text-destructive"
                   >
                     Review resource quotas
                   </Link>
@@ -313,7 +315,7 @@ export function CreateSandboxDialog({
                 Environment{" "}
                 <span className="text-muted-foreground">(optional)</span>
               </Label>
-              <textarea
+              <Textarea
                 id="env"
                 placeholder={"KEY=value\nOTHER=value"}
                 value={formData.env}
@@ -321,8 +323,7 @@ export function CreateSandboxDialog({
                   setFormData({ ...formData, env: e.target.value })
                 }
                 disabled={isLoading}
-                rows={3}
-                className="w-full px-3 py-2 bg-background border border-border text-foreground rounded-md text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
+                rows={3} className="font-mono text-xs"
               />
               <p className="text-xs text-muted-foreground">
                 One <code>KEY=value</code> per line. Merged over the image&apos;s
@@ -371,14 +372,13 @@ export function CreateSandboxDialog({
               <Label htmlFor="network" className="text-foreground">
                 Network
               </Label>
-              <select
+              <NativeSelect
                 id="network"
                 value={formData.networkId}
                 onChange={(e) =>
                   setFormData({ ...formData, networkId: e.target.value })
                 }
                 disabled={isLoading || networks.length === 0}
-                className="w-full h-9 px-3 py-2 bg-background border border-border text-foreground rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {/* Not `disabled`, unlike VM create: a sandbox with no
                     interface is a supported outcome, not an unfilled field. */}
@@ -390,7 +390,7 @@ export function CreateSandboxDialog({
                       {network.name} ({network.subnet})
                     </option>
                   ))}
-              </select>
+              </NativeSelect>
               <p className="text-xs text-muted-foreground">
                 {networks.length === 0
                   ? "This project has no networks yet. The sandbox will be created without an interface."
@@ -439,7 +439,7 @@ export function CreateSandboxDialog({
             {formData.networkId && securityGroupsFailed && (
               // A failed fetch must not read as "this project has no groups":
               // the sandbox would silently land on the default group only.
-              <p className="text-xs text-red-600">
+              <p className="text-xs text-destructive">
                 Failed to load security groups — the sandbox will use the
                 project&apos;s default group. Retry from the Security Groups
                 page.

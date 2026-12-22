@@ -27,7 +27,7 @@ export function StatusBadge<Status extends string>({
   status,
   config,
   resourceId,
-  pendingClassName = "bg-blue-500/20 text-blue-600 border-blue-500/30 animate-pulse",
+  pendingClassName = "bg-info/20 text-info border-info/30 animate-pulse",
 }: {
   status: Status;
   config: Record<Status, StatusBadgeConfig>;

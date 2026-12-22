@@ -74,14 +74,14 @@ export function NodeAttestationCard({ groups }: { groups: NodeAttestationGroup[]
             >
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
-                  group.banned > 0 ? "bg-amber-500" : "bg-green-500"
+                  group.banned > 0 ? "bg-warning" : "bg-success"
                 }`}
                 aria-hidden
               />
               <span className="text-foreground">{group.count}</span>
               <span className="text-muted-foreground">· {group.attestationType}</span>
               {group.banned > 0 && (
-                <span className="text-red-600 dark:text-red-400">
+                <span className="text-destructive">
                   ({group.banned} banned)
                 </span>
               )}
@@ -102,8 +102,8 @@ export function NodeAttestationCard({ groups }: { groups: NodeAttestationGroup[]
  */
 export function FederationCard({ federation }: { federation: FederationInfo }) {
   const stateClass: Record<string, string> = {
-    synced: "text-green-600 dark:text-green-400",
-    refresh_failed: "text-red-600 dark:text-red-400",
+    synced: "text-success",
+    refresh_failed: "text-destructive",
     unknown: "text-muted-foreground",
   };
   return (
@@ -170,7 +170,7 @@ export function IssuanceCard({ issuance }: { issuance: IssuanceInfo }) {
       <CardContent>
         {issuance.available ? (
           <div className="space-y-3">
-            <IssuanceBar label="X.509-SVID" value={issuance.x509SVIDs ?? 0} className="bg-blue-500" />
+            <IssuanceBar label="X.509-SVID" value={issuance.x509SVIDs ?? 0} className="bg-info" />
             <IssuanceBar label="JWT-SVID" value={issuance.jwtSVIDs ?? 0} className="bg-purple-500" />
           </div>
         ) : (

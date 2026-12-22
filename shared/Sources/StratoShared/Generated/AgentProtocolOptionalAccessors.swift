@@ -4416,6 +4416,13 @@ extension Strato_Agent_V1_ObservedStateReport {
             if let newValue { storageDevices = newValue } else { clearStorageDevices() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalConfirmedAbsences: Strato_Agent_V1_ObservedStateReportConfirmedAbsencesSection? {
+        get { hasConfirmedAbsences ? confirmedAbsences : nil }
+        set {
+            if let newValue { confirmedAbsences = newValue } else { clearConfirmedAbsences() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_ObservedStorageDevice {
@@ -5577,6 +5584,30 @@ extension Strato_Agent_V1_UnrecognizedWorkload {
         get { hasStatus ? status : nil }
         set {
             if let newValue { status = newValue } else { clearStatus() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_ConfirmedWorkloadAbsence {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalKind: Strato_Agent_V1_WorkloadKind? {
+        get { hasKind ? kind : nil }
+        set {
+            if let newValue { kind = newValue } else { clearKind() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalWorkloadID: String? {
+        get { hasWorkloadID ? workloadID : nil }
+        set {
+            if let newValue { workloadID = newValue } else { clearWorkloadID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalGeneration: Int64? {
+        get { hasGeneration ? generation : nil }
+        set {
+            if let newValue { generation = newValue } else { clearGeneration() }
         }
     }
 }

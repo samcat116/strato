@@ -735,6 +735,13 @@ extension Agent {
         let teardownRefusal = await reconciler.lastTeardownRefusal()
         let volumes = await observedVolumeStates(reconciler: reconciler)
         let snapshots = await observedSnapshotStates(reconciler: reconciler)
+        let manifestStatus = self.manifestStatus()
+        // Read after the lists above, then stripped of anything they contain.
+        let confirmedAbsences =
+            manifestStatus?.inventoryComplete == false
+            ? []
+            : await reconciler.confirmedAbsences().omittingListed(
+                vms: observed, sandboxes: sandboxes, volumes: volumes, snapshots: snapshots)
         let loadBalancers = await networkService?.observedLoadBalancers()
         let storageDevices = await storageDeviceInventory.snapshot()
         let resourceCapture = await captureResourceEnforcement(observedVMs: observed, observedSandboxes: sandboxes)
@@ -755,7 +762,7 @@ extension Agent {
             // (STR-138). When the manifest is unreadable this also declares
             // the lists above to be no inventory at all, so the control plane
             // reads no absence from them.
-            manifestStatus: manifestStatus(),
+            manifestStatus: manifestStatus,
             // A list when this agent can account for its volume store — an
             // empty one is the honest "I hold no volumes" the control plane
             // needs to confirm deletions — and nil when it cannot enumerate the
@@ -771,7 +778,11 @@ extension Agent {
             networks: observedNetworkFabric.networks,
             securityGroups: observedNetworkFabric.securityGroups,
             portMemberships: observedNetworkFabric.portMemberships,
-            storageDevices: storageDevices
+            storageDevices: storageDevices,
+            // Finished deletions, said out loud (STR-386). An omission alone
+            // is refused as unproven right after a restart, and an agent with
+            // nothing left to delete would otherwise never report anything new.
+            confirmedAbsences: confirmedAbsences.isEmpty ? nil : confirmedAbsences
         )
         // A newer report started while this one was assembling — which is
         // exactly what happens when this one overran its budget and was

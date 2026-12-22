@@ -110,7 +110,7 @@ export function VMIdentityCard({ vm }: VMIdentityCardProps) {
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-1">
             <CardTitle className="text-lg font-semibold text-foreground flex items-center gap-2">
-              <Fingerprint className="h-5 w-5 text-blue-600" />
+              <Fingerprint className="h-5 w-5 text-info" />
               Instance identity
             </CardTitle>
             <p className="text-sm text-muted-foreground">
@@ -122,9 +122,9 @@ export function VMIdentityCard({ vm }: VMIdentityCardProps) {
             variant="outline"
             className={
               identityAvailable
-                ? "border-green-500/60 bg-green-500/10 text-green-700 dark:text-green-400"
+                ? "border-success/60 bg-success/10 text-success"
                 : identityState === "revoked"
-                  ? "border-red-500/60 bg-red-500/10 text-red-700 dark:text-red-400"
+                  ? "border-destructive/60 bg-destructive/10 text-destructive"
                   : "border-border bg-muted text-muted-foreground"
             }
           >
@@ -161,7 +161,7 @@ export function VMIdentityCard({ vm }: VMIdentityCardProps) {
             </div>
 
             {vm.metadataEnabled === false && (
-              <p className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-300">
+              <p className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm text-warning">
                 Instance metadata is disabled, so software in this VM cannot
                 currently request identity credentials. The principal and its
                 role assignment still exist.
@@ -220,14 +220,14 @@ export function VMIdentityCard({ vm }: VMIdentityCardProps) {
                 <Button
                   type="button"
                   variant="outline"
-                  className="border-input text-red-600 hover:bg-red-500/10 hover:text-red-700"
+                  className="border-input text-destructive hover:bg-destructive/10 hover:text-destructive"
                   onClick={handleRevoke}
                   disabled={isPending}
                 >
                   {isPending ? (
-                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                    <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
-                    <Trash2 className="h-4 w-4 mr-2" />
+                    <Trash2 className="h-4 w-4" />
                   )}
                   Revoke role
                 </Button>

@@ -13,7 +13,7 @@ interface SandboxLogViewerProps {
 
 const STREAM_BADGE_CLASS: Record<SandboxLogStream, string> = {
   stdout: "bg-gray-500/20 text-foreground/80 border-gray-500/30",
-  stderr: "bg-amber-500/20 text-amber-700 border-amber-500/30",
+  stderr: "bg-warning/20 text-warning border-warning/30",
 };
 
 function getStream(entry: SandboxLogEntry): SandboxLogStream {
@@ -35,7 +35,7 @@ function renderRow(log: SandboxLogEntry) {
       </td>
       <td
         className={`px-2 py-2 break-words w-full ${
-          stream === "stderr" ? "text-amber-700" : "text-foreground/90"
+          stream === "stderr" ? "text-warning" : "text-foreground/90"
         }`}
       >
         {log.message}

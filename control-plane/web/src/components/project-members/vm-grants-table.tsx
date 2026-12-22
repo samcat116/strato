@@ -148,7 +148,7 @@ export function VMGrantsTable({
               <TableCell>
                 <Link
                   href={`/vms/${vm.id}`}
-                  className="font-medium text-blue-600 hover:text-blue-700 hover:underline"
+                  className="font-medium text-info hover:text-info hover:underline"
                 >
                   {vm.name}
                 </Link>
@@ -170,7 +170,7 @@ export function VMGrantsTable({
                     variant="outline"
                     className={
                       identityRevoked
-                        ? "border-red-500/60 bg-red-500/10 text-red-700 dark:text-red-400"
+                        ? "border-destructive/60 bg-destructive/10 text-destructive"
                         : "border-border bg-muted text-muted-foreground"
                     }
                   >
@@ -210,7 +210,7 @@ export function VMGrantsTable({
                     <Button
                       size="icon-sm"
                       variant="ghost"
-                      className="text-muted-foreground hover:text-red-600 hover:bg-red-500/10"
+                      className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
                       onClick={() => handleRevoke(vm, grant)}
                       disabled={isPending}
                       aria-label={`Revoke ${vm.name}'s project role`}

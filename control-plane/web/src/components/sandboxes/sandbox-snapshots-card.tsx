@@ -165,8 +165,8 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
                   : "Wait for an agent to place and confirm the sandbox before taking a snapshot"
               }
             >
-              <Camera className="h-4 w-4 mr-2" />
-              Take snapshot
+              <Camera className="h-4 w-4" />
+              Take Snapshot
             </Button>
           )}
         </CardHeader>
@@ -177,7 +177,7 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
               Loading snapshots…
             </div>
           ) : error ? (
-            <p className="text-sm text-red-600">Failed to load snapshots.</p>
+            <p className="text-sm text-destructive">Failed to load snapshots.</p>
           ) : snapshots?.length ? (
             <div className="divide-y divide-border">
               {snapshots.map((snapshot) => (
@@ -225,9 +225,9 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
                       title="Copy this snapshot to object storage so it survives agent loss and can restore or fork on other agents"
                     >
                       {exportingId === snapshot.id ? (
-                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                        <Loader2 className="h-4 w-4 animate-spin" />
                       ) : (
-                        <CloudUpload className="h-4 w-4 mr-2" />
+                        <CloudUpload className="h-4 w-4" />
                       )}
                       Export
                     </Button>
@@ -237,7 +237,7 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
                       disabled={snapshot.status !== "ready"}
                       onClick={() => beginFork(snapshot)}
                     >
-                      <GitFork className="h-4 w-4 mr-2" />
+                      <GitFork className="h-4 w-4" />
                       Fork
                     </Button>
                   </div>
@@ -309,9 +309,9 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
               </Button>
               <Button type="submit" disabled={isCreating}>
                 {isCreating && (
-                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  <Loader2 className="h-4 w-4 animate-spin" />
                 )}
-                {stopAfterSnapshot ? "Snapshot and stop" : "Take snapshot"}
+                {stopAfterSnapshot ? "Snapshot and stop" : "Take Snapshot"}
               </Button>
             </DialogFooter>
           </form>
@@ -357,7 +357,7 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
                 Cancel
               </Button>
               <Button type="submit" disabled={isForking || !name.trim()}>
-                {isForking && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+                {isForking && <Loader2 className="h-4 w-4 animate-spin" />}
                 Fork sandbox
               </Button>
             </DialogFooter>

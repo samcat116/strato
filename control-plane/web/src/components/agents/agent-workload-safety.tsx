@@ -85,7 +85,10 @@ export function AgentWorkloadSafetyCard({ agent }: AgentWorkloadSafetyCardProps)
         <CardTitle className="text-lg font-semibold text-foreground flex items-center gap-2">
           <ShieldAlert className="h-5 w-5" />
           Workload safety
-          <Badge variant="secondary" className="bg-amber-600 text-white">
+          <Badge
+            variant="outline"
+            className="border-warning/40 bg-warning/10 text-warning"
+          >
             Attention
           </Badge>
         </CardTitle>
@@ -95,8 +98,8 @@ export function AgentWorkloadSafetyCard({ agent }: AgentWorkloadSafetyCardProps)
           <div
             className={
               blind
-                ? "flex items-start gap-2 text-red-600 dark:text-red-400"
-                : "flex items-start gap-2 text-amber-600 dark:text-amber-400"
+                ? "flex items-start gap-2 text-destructive"
+                : "flex items-start gap-2 text-warning"
             }
           >
             <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
@@ -113,7 +116,7 @@ export function AgentWorkloadSafetyCard({ agent }: AgentWorkloadSafetyCardProps)
         )}
 
         {agent.teardownRefusalReason && (
-          <div className="flex items-start gap-2 text-red-600 dark:text-red-400">
+          <div className="flex items-start gap-2 text-destructive">
             <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
             <p>
               Teardown refused: {agent.teardownRefusalReason}
@@ -158,7 +161,7 @@ export function AgentWorkloadSafetyCard({ agent }: AgentWorkloadSafetyCardProps)
                   disabled={adopting === sourceAgentId}
                 >
                   {adopting === sourceAgentId && (
-                    <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
+                    <Loader2 className="h-4 w-4 animate-spin" />
                   )}
                   Adopt workloads
                 </Button>
@@ -166,7 +169,7 @@ export function AgentWorkloadSafetyCard({ agent }: AgentWorkloadSafetyCardProps)
             ))}
 
             {strandedHere > 0 && (
-              <p className="text-amber-600 dark:text-amber-400">
+              <p className="text-warning">
                 {strandedHere} of them are already assigned to this agent, which means a
                 sync omitted workloads it owns. That is a control-plane bug — check the
                 control-plane logs for withheld teardowns before changing anything here.

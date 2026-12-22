@@ -1257,9 +1257,12 @@ paths:
         - $ref: "#/components/parameters/IdempotencyKey"
       summary: Stop a sandbox
       description: >-
-        Empty requests preserve pause behavior. With suspend=true, reserves
-        internal checkpoint storage and converges to Suspended only after a
-        verified durable checkpoint and VMM destruction. Start readmits compute.
+        Without suspend, suspends when the agent has reported a checkpoint
+        estimate and the storage quota can hold it, and otherwise pauses.
+        suspend=true requires suspension (409 without an estimate, 403 over
+        quota); suspend=false always pauses. Suspension reserves internal
+        checkpoint storage and converges to Suspended only after a verified
+        durable checkpoint and VMM destruction. Start readmits compute.
       requestBody:
         required: false
         content:
@@ -1267,7 +1270,11 @@ paths:
             schema:
               type: object
               properties:
-                suspend: { type: boolean, default: false }
+                suspend:
+                  type: boolean
+                  description: >-
+                    Omit to suspend when possible and pause otherwise. true
+                    requires suspension; false always pauses.
       tags: [Sandboxes]
       responses:
         "202": { $ref: "#/components/responses/AcceptedSandboxMutation" }

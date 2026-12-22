@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { Loader2 } from "lucide-react";
 import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
 import type { Image } from "@/types/api";
 
 interface VMImageSelectorProps {
@@ -39,17 +40,16 @@ export function VMImageSelector({
       ) : readyImages.length === 0 ? (
         <div className="text-sm text-muted-foreground py-2">
           No images available.{" "}
-          <Link href="/images" className="text-blue-600 hover:underline">
+          <Link href="/images" className="text-info hover:underline">
             Upload an image
           </Link>{" "}
           first.
         </div>
       ) : (
-        <select
+        <NativeSelect
           value={imageId}
           onChange={(event) => onSelect(event.target.value)}
           disabled={isLoading}
-          className="w-full h-9 px-3 py-2 bg-background border border-border text-foreground rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <option value="" disabled>
             Select an image
@@ -60,7 +60,7 @@ export function VMImageSelector({
               {image.sizeFormatted ? ` (${image.sizeFormatted})` : ""}
             </option>
           ))}
-        </select>
+        </NativeSelect>
       )}
     </div>
   );

@@ -1,12 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { Plus, Shield } from "lucide-react";
+import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { ResourceListControls, useResourceList } from "@/components/ui/resource-list-controls";
 import { ProjectRequiredState } from "@/components/ui/project-required-state";
+import { PageHeader, PageShell } from "@/components/ui/page-header";
 import {
   SecurityGroupTable,
   CreateSecurityGroupDialog,
@@ -27,6 +28,7 @@ export default function SecurityGroupsPage() {
   const {
     data: groups = [],
     isLoading,
+    isLoadingError,
     error,
   } = useSecurityGroups(currentProject?.id);
   const invalidateSecurityGroups = useInvalidateSecurityGroups();
@@ -36,31 +38,25 @@ export default function SecurityGroupsPage() {
   const rulesGroup = groups.find((group) => group.id === rulesGroupId) ?? null;
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <Shield className="h-8 w-8 text-blue-600" />
-          <div>
-            <h2 className="text-2xl font-semibold text-foreground">
-              Security Groups
-            </h2>
-            <p className="text-muted-foreground">
-              {currentProject
-                ? `Security groups available in ${currentProject.name}`
-                : "Manage the firewall rule sets your VM interfaces attach to"}
-            </p>
-          </div>
-        </div>
-        {permissions.create && <Button
-          className="bg-primary hover:bg-primary/90"
-          onClick={() => setCreateOpen(true)}
-        >
-          <Plus className="h-4 w-4 mr-2" />
-          Create Security Group
-        </Button>}
-      </div>
+    <PageShell>
+      <PageHeader
+        title="Security Groups"
+        description={
+          currentProject
+            ? `Security groups available in ${currentProject.name}`
+            : "Manage the firewall rule sets your VM interfaces attach to"
+        }
+        actions={
+          permissions.create && (
+            <Button onClick={() => setCreateOpen(true)}>
+              <Plus />
+              Create Security Group
+            </Button>
+          )
+        }
+      />
 
-      <QueryErrorNotice resource="security groups" error={error} hasData={groups.length > 0} onRetry={() => void invalidateSecurityGroups()} />
+      <QueryErrorNotice resource="security groups" error={error} hasData={!isLoadingError} onRetry={() => void invalidateSecurityGroups()} />
 
       <Card className="bg-card border-border">
         <CardHeader>
@@ -115,6 +111,6 @@ export default function SecurityGroupsPage() {
         }}
         onChanged={invalidateSecurityGroups}
       />
-    </div>
+    </PageShell>
   );
 }

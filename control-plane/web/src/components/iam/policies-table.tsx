@@ -132,14 +132,14 @@ export function PoliciesTable({
                 {policy.effect === "forbid" ? (
                   <Badge
                     variant="outline"
-                    className="border-red-500/60 bg-red-500/10 text-red-600 dark:text-red-400"
+                    className="border-destructive/60 bg-destructive/10 text-destructive"
                   >
                     Forbid
                   </Badge>
                 ) : (
                   <Badge
                     variant="outline"
-                    className="border-green-500/60 bg-green-500/10 text-green-600 dark:text-green-400"
+                    className="border-success/60 bg-success/10 text-success"
                   >
                     Permit
                   </Badge>
@@ -175,7 +175,7 @@ export function PoliciesTable({
                       <Button
                         size="icon-sm"
                         variant="ghost"
-                        className="text-muted-foreground hover:text-red-600 hover:bg-red-500/10"
+                        className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
                         onClick={() => handleDelete(policy)}
                         disabled={isPending}
                         aria-label={`Delete ${policy.name}`}

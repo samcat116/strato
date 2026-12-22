@@ -150,7 +150,7 @@ export function SnapshotTable({
                     </p>
                   )}
                   {snapshot.status === "error" && snapshot.errorMessage && (
-                    <p className="text-sm text-red-600 truncate max-w-xs">
+                    <p className="text-sm text-destructive truncate max-w-xs">
                       {snapshot.errorMessage}
                     </p>
                   )}
@@ -179,7 +179,7 @@ export function SnapshotTable({
                   <Button
                     size="sm"
                     variant="ghost"
-                    className="text-red-600 hover:text-red-700 hover:bg-red-500/10"
+                    className="text-destructive hover:text-destructive hover:bg-destructive/10"
                     onClick={() => setDeleteTarget(snapshot)}
                     disabled={!canDelete(snapshot)}
                     aria-label={`Delete ${snapshot.name}`}

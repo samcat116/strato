@@ -7,19 +7,19 @@ import type { AgentStatus } from "@/types/api";
 const statusConfig: Record<AgentStatus, StatusBadgeConfig> = {
   online: {
     label: "Online",
-    className: "bg-green-500/20 text-green-600 border-green-500/30",
+    className: "bg-success/20 text-success border-success/30",
   },
   offline: {
     label: "Offline",
-    className: "bg-red-500/20 text-red-600 border-red-500/30",
+    className: "bg-destructive/20 text-destructive border-destructive/30",
   },
   connecting: {
     label: "Connecting",
-    className: "bg-yellow-500/20 text-yellow-700 border-yellow-500/30",
+    className: "bg-warning/20 text-warning border-warning/30",
   },
   error: {
     label: "Error",
-    className: "bg-red-500/20 text-red-600 border-red-500/30",
+    className: "bg-destructive/20 text-destructive border-destructive/30",
   },
 };
 

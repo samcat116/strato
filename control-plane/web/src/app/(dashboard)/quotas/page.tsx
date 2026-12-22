@@ -1,16 +1,18 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Building2, FolderTree, Boxes, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { PageHeader, PageShell } from "@/components/ui/page-header";
+import { NoOrganizationSelected } from "@/components/ui/page-states";
+import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { QuotaCard, QuotaDialog } from "@/components/quotas";
-import { organizationsApi } from "@/lib/api/organizations";
 import {
   useHierarchy,
   useDeleteQuota,
+  usePermissions,
   quotaErrorMessage,
   type QuotaCreateTarget,
 } from "@/lib/hooks";
@@ -45,7 +47,7 @@ function collectScopes(
 
   scopes.push({
     key: `org-${org.id}`,
-    icon: <Building2 className="h-4 w-4 text-blue-600" />,
+    icon: <Building2 className="h-4 w-4 text-info" />,
     label: org.name,
     sublabel: "Organization",
     depth: 0,
@@ -59,7 +61,7 @@ function collectScopes(
   ) => {
     scopes.push({
       key: `project-${project.id}`,
-      icon: <Boxes className="h-4 w-4 text-emerald-600" />,
+      icon: <Boxes className="h-4 w-4 text-success" />,
       label: project.name,
       sublabel: "Project",
       depth,
@@ -72,7 +74,7 @@ function collectScopes(
   const walkFolder = (folder: FolderNode, depth: number) => {
     scopes.push({
       key: `folder-${folder.id}`,
-      icon: <FolderTree className="h-4 w-4 text-purple-600" />,
+      icon: <FolderTree className="h-4 w-4 text-purple-600 dark:text-purple-400" />,
       label: folder.name,
       sublabel: "Folder",
       depth,
@@ -93,16 +95,9 @@ export default function QuotasPage() {
   const { currentOrg } = useOrganization();
   const orgId = currentOrg?.id;
 
-  const { data: hierarchy, isLoading, error } = useHierarchy(orgId);
+  const hierarchyQuery = useHierarchy(orgId);
+  const { data: hierarchy, isLoading } = hierarchyQuery;
   const deleteQuota = useDeleteQuota();
-
-  // Fetch org detail for the caller's role (list responses omit it).
-  const { data: orgDetail } = useQuery({
-    queryKey: ["organization", orgId],
-    queryFn: ({ signal }) => organizationsApi.get(orgId!, signal),
-    enabled: !!orgId,
-  });
-  const canManage = orgDetail?.userRole === "admin";
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogSeq, setDialogSeq] = useState(0);
@@ -115,6 +110,33 @@ export default function QuotasPage() {
     () => (hierarchy && orgId ? collectScopes(hierarchy, orgId) : []),
     [hierarchy, orgId]
   );
+
+  // Organization and folder quotas are gated by `org:update` on the
+  // organization; a project's own quotas by `quota:manage` on that project.
+  const { permissions } = usePermissions([
+    ...(orgId
+      ? [
+          {
+            key: "org",
+            action: "org:update",
+            node: { type: "organization" as const, id: orgId },
+          },
+        ]
+      : []),
+    ...scopes.flatMap((scope) =>
+      scope.target.scope === "project"
+        ? [
+            {
+              key: scope.key,
+              action: "quota:manage",
+              node: { type: "project" as const, id: scope.target.projectId },
+            },
+          ]
+        : []
+    ),
+  ]);
+  const canManage = (scope: QuotaScope) =>
+    permissions[scope.target.scope === "project" ? scope.key : "org"] ?? false;
 
   const openCreate = (scope: QuotaScope) => {
     setEditingQuota(undefined);
@@ -153,38 +175,27 @@ export default function QuotasPage() {
     }
   };
 
-  if (!orgId) {
-    return (
-      <div className="max-w-5xl mx-auto text-center py-12">
-        <p className="text-muted-foreground">No organization selected</p>
-      </div>
-    );
-  }
+  if (!currentOrg) return <NoOrganizationSelected />;
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
-      <div>
-        <h2 className="text-2xl font-semibold text-foreground">
-          Resource Quotas
-        </h2>
-        <p className="text-muted-foreground">
-          Set and monitor resource limits across your organization, folders,
-          and projects
-        </p>
-      </div>
+    <PageShell>
+      <PageHeader
+        title="Quotas"
+        description="Set and monitor resource limits across your organization, folders, and projects"
+      />
+
+      <QueryErrorNotice
+        resource="quotas"
+        error={hierarchyQuery.error}
+        hasData={hierarchy !== undefined}
+        onRetry={() => void hierarchyQuery.refetch()}
+      />
 
       {isLoading ? (
         <div className="space-y-4">
           <Skeleton className="h-40 w-full bg-muted" />
           <Skeleton className="h-40 w-full bg-muted" />
         </div>
-      ) : error ? (
-        <Card className="bg-card border-border">
-          <CardContent className="py-12 text-center text-muted-foreground">
-            Failed to load quotas. You may not have access to this
-            organization&apos;s hierarchy.
-          </CardContent>
-        </Card>
       ) : (
         <div className="space-y-4">
           {scopes.map((scope) => (
@@ -205,15 +216,15 @@ export default function QuotasPage() {
                     )}
                   </div>
                 </div>
-                {canManage && (
+                {canManage(scope) && (
                   <Button
                     size="sm"
                     variant="outline"
                     className="border-input text-foreground/80 hover:bg-accent shrink-0"
                     onClick={() => openCreate(scope)}
                   >
-                    <Plus className="h-4 w-4 mr-1" />
-                    Add Quota
+                    <Plus className="h-4 w-4" />
+                    Create Quota
                   </Button>
                 )}
               </CardHeader>
@@ -228,7 +239,7 @@ export default function QuotasPage() {
                       <QuotaCard
                         key={quota.id}
                         quota={quota}
-                        canManage={canManage}
+                        canManage={canManage(scope)}
                         onEdit={(q) => openEdit(scope, q)}
                         onDelete={deleteConfirmedQuota}
                       />
@@ -251,6 +262,6 @@ export default function QuotasPage() {
         environments={dialogEnvironments}
       />
 
-    </div>
+    </PageShell>
   );
 }

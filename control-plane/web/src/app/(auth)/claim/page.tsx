@@ -137,7 +137,7 @@ function ClaimCard() {
           </CardDescription>
         </CardHeader>
         <CardFooter className="flex justify-center">
-          <Link href="/login" className="text-blue-600 hover:text-blue-700 text-sm">
+          <Link href="/login" className="text-info hover:text-info text-sm">
             Go to sign in
           </Link>
         </CardFooter>
@@ -159,7 +159,7 @@ function ClaimCard() {
       </CardHeader>
       <CardContent className="space-y-4">
         {!webAuthnSupported && (
-          <div className="p-3 bg-red-500/10 border border-red-300 rounded-md text-sm text-red-800">
+          <div className="p-3 bg-destructive/10 border border-destructive/40 rounded-md text-sm text-destructive">
             WebAuthn is not supported in this browser. Please use a modern
             browser with passkey support.
           </div>
@@ -168,7 +168,7 @@ function ClaimCard() {
         {phase === "complete" ? (
           <div className="text-center space-y-4">
             <div className="flex justify-center">
-              <CheckCircle2 className="h-16 w-16 text-green-600" />
+              <CheckCircle2 className="h-16 w-16 text-success" />
             </div>
             <p className="text-foreground/80">
               Welcome to Strato, <strong>{info?.displayName}</strong>!
@@ -200,9 +200,9 @@ function ClaimCard() {
               disabled={phase === "enrolling" || !webAuthnSupported}
             >
               {phase === "enrolling" ? (
-                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
-                <KeyRound className="h-4 w-4 mr-2" />
+                <KeyRound className="h-4 w-4" />
               )}
               Create Passkey
             </Button>

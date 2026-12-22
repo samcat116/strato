@@ -220,7 +220,7 @@ function MembersManager({
                       <Button
                         size="icon-sm"
                         variant="ghost"
-                        className="text-muted-foreground hover:text-red-600 hover:bg-red-500/10"
+                        className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
                         onClick={() => handleRemove(member.id, label)}
                         disabled={isPending}
                         aria-label={`Remove ${label}`}

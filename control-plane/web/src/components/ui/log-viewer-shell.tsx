@@ -110,17 +110,17 @@ export function LogViewerShell<Entry extends LogEntry>({
             size="sm"
             onClick={() => onAutoRefreshChange(!autoRefresh)}
             className={`border-input ${
-              autoRefresh ? "bg-green-900/20 border-green-700" : ""
+              autoRefresh ? "bg-success/20 border-success/40" : ""
             }`}
           >
             {autoRefresh ? (
               <>
-                <Clock className="h-4 w-4 mr-1" />
+                <Clock className="h-4 w-4" />
                 Live
               </>
             ) : (
               <>
-                <Pause className="h-4 w-4 mr-1" />
+                <Pause className="h-4 w-4" />
                 Paused
               </>
             )}
@@ -156,9 +156,9 @@ export function LogViewerShell<Entry extends LogEntry>({
       <CardContent className="p-0">
         {/* Polling indicator */}
         {autoRefresh && (
-          <div className="flex items-center gap-2 px-4 py-2 bg-green-900/10 border-b border-border">
-            <div className="h-2 w-2 rounded-full bg-green-500 animate-pulse" />
-            <span className="text-xs text-green-600">
+          <div className="flex items-center gap-2 px-4 py-2 bg-success/10 border-b border-border">
+            <div className="h-2 w-2 rounded-full bg-success animate-pulse" />
+            <span className="text-xs text-success">
               Auto-refreshing every 5 seconds
             </span>
           </div>

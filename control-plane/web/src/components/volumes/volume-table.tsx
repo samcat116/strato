@@ -96,7 +96,7 @@ export function VolumeTable({
                   </p>
                 )}
                 {volume.status === "error" && volume.errorMessage && (
-                  <p className="text-sm text-red-600 truncate max-w-xs">
+                  <p className="text-sm text-destructive truncate max-w-xs">
                     {volume.errorMessage}
                   </p>
                 )}
@@ -124,7 +124,7 @@ export function VolumeTable({
                 </p>
                 {volume.appliedBlockPolicy?.fallbackReason && (
                   <p
-                    className="max-w-xs text-xs text-amber-700"
+                    className="max-w-xs text-xs text-warning"
                     title={volume.appliedBlockPolicy.fallbackReason}
                   >
                     {volume.appliedBlockPolicy.fallbackReason}
@@ -138,7 +138,7 @@ export function VolumeTable({
                 {attachedVM ? (
                   <Link
                     href={`/vms/${attachedVM.id}`}
-                    className="text-blue-600 hover:text-blue-700 hover:underline"
+                    className="text-info hover:text-info hover:underline"
                   >
                     {attachedVM.name}
                     {volume.deviceName && (

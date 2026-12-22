@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { useResourceList } from "@/components/ui/resource-list-controls";
 import { Skeleton } from "@/components/ui/skeleton";
+import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { sitesApi } from "@/lib/api/sites";
 import {
   isAgentsForbidden,
@@ -283,27 +284,23 @@ export default function SitesPage() {
     !editableAgents.some((agent) => agent.id === editingSite.networkControllerAgentId);
 
   return (
-    <div className="mx-auto max-w-[1360px] space-y-3.5">
-      <header className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center">
-        <div>
-          <h1 className="text-[22px] font-bold tracking-tight">Sites</h1>
-          <div className="mt-0.5 font-mono text-[12.5px] text-muted-foreground">
-            availability zones
-            {agentsKnown &&
-              ` · ${stats.live} live · ${stats.provisioning} provisioning`}
-          </div>
-        </div>
-        <div className="flex-1" />
-        {permissions.create && (
-          <Button
-            onClick={openCreate}
-            className="h-[34px] rounded-lg px-4 text-[12.5px] font-semibold"
-          >
-            <Plus className="h-3.5 w-3.5" strokeWidth={2.2} />
-            New site
-          </Button>
-        )}
-      </header>
+    <PageShell>
+      <PageHeader
+        title="Sites"
+        description={
+          agentsKnown
+            ? `Availability zones · ${stats.live} live · ${stats.provisioning} provisioning`
+            : "Availability zones"
+        }
+        actions={
+          permissions.create && (
+            <Button onClick={openCreate}>
+              <Plus />
+              Create Site
+            </Button>
+          )
+        }
+      />
 
       <QueryErrorNotice
         resource="sites"
@@ -375,9 +372,9 @@ export default function SitesPage() {
             }
           />
           <KpiCard
-            label="Instances"
+            label="VMs"
             value={vmsKnown ? String(vms.length) : "—"}
-            sub={vmsKnown ? `${stats.runningVMs} running` : "instance data unavailable"}
+            sub={vmsKnown ? `${stats.runningVMs} running` : "VM data unavailable"}
           />
           <KpiCard
             label="Controller coverage"
@@ -436,6 +433,6 @@ export default function SitesPage() {
         currentControllerMissing={!!currentControllerMissing}
         onSubmit={handleSubmit}
       />
-    </div>
+    </PageShell>
   );
 }

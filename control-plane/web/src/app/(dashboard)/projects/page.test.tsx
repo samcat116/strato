@@ -88,7 +88,7 @@ describe("ProjectsPage permissions", () => {
     renderProjectsPage();
 
     expect(
-      screen.getByRole("button", { name: "New Project" })
+      screen.getByRole("button", { name: "Create Project" })
     ).toBeVisible();
   });
 

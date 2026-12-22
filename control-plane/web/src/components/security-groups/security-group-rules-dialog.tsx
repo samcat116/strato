@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
 import { securityGroupsApi } from "@/lib/api/security-groups";
 import { toast } from "sonner";
 import type {
@@ -32,9 +33,6 @@ interface SecurityGroupRulesDialogProps {
   onOpenChange: (open: boolean) => void;
   onChanged?: () => void;
 }
-
-const selectClassName =
-  "w-full h-9 px-3 py-2 bg-background border border-border text-foreground rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed";
 
 /** "Ingress IPv4 TCP 443 from 0.0.0.0/0" / "Egress IPv6 any to group web". */
 function ruleSummary(
@@ -232,7 +230,7 @@ function SecurityGroupRules({
               <Button
                 size="sm"
                 variant="ghost"
-                className="text-red-600 hover:text-red-700 hover:bg-red-500/10 shrink-0"
+                className="text-destructive hover:text-destructive hover:bg-destructive/10 shrink-0"
                 onClick={() => handleDeleteRule(rule)}
                 disabled={busyRuleId === rule.id}
                 title="Delete rule"
@@ -272,7 +270,7 @@ function SecurityGroupRules({
               <Label htmlFor="ruleDirection" className="text-foreground">
                 Direction
               </Label>
-              <select
+              <NativeSelect
                 id="ruleDirection"
                 value={form.direction}
                 onChange={(e) =>
@@ -282,34 +280,32 @@ function SecurityGroupRules({
                   })
                 }
                 disabled={isAdding}
-                className={selectClassName}
               >
                 <option value="ingress">Ingress</option>
                 <option value="egress">Egress</option>
-              </select>
+              </NativeSelect>
             </div>
             <div className="space-y-2">
               <Label htmlFor="ruleEthertype" className="text-foreground">
                 Ethertype
               </Label>
-              <select
+              <NativeSelect
                 id="ruleEthertype"
                 value={form.ethertype}
                 onChange={(e) =>
                   setForm({ ...form, ethertype: e.target.value as Ethertype })
                 }
                 disabled={isAdding}
-                className={selectClassName}
               >
                 <option value="ipv4">IPv4</option>
                 <option value="ipv6">IPv6</option>
-              </select>
+              </NativeSelect>
             </div>
             <div className="space-y-2">
               <Label htmlFor="ruleProtocol" className="text-foreground">
                 Protocol
               </Label>
-              <select
+              <NativeSelect
                 id="ruleProtocol"
                 value={form.protocol}
                 onChange={(e) =>
@@ -321,13 +317,12 @@ function SecurityGroupRules({
                   })
                 }
                 disabled={isAdding}
-                className={selectClassName}
               >
                 <option value="">Any</option>
                 <option value="tcp">TCP</option>
                 <option value="udp">UDP</option>
                 <option value="icmp">ICMP</option>
-              </select>
+              </NativeSelect>
             </div>
           </div>
 
@@ -411,14 +406,13 @@ function SecurityGroupRules({
               />
             )}
             {form.peerType === "group" && (
-              <select
+              <NativeSelect
                 id="ruleRemoteGroup"
                 value={form.remoteGroupId}
                 onChange={(e) =>
                   setForm({ ...form, remoteGroupId: e.target.value })
                 }
                 disabled={isAdding}
-                className={selectClassName}
               >
                 <option value="" disabled>
                   Select a security group
@@ -428,7 +422,7 @@ function SecurityGroupRules({
                     {g.name}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             )}
           </div>
 
@@ -476,12 +470,12 @@ function SecurityGroupRules({
           >
             {isAdding ? (
               <>
-                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" />
                 Adding...
               </>
             ) : (
               <>
-                <Plus className="h-4 w-4 mr-2" />
+                <Plus className="h-4 w-4" />
                 Add Rule
               </>
             )}

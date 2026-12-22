@@ -53,11 +53,13 @@ export function WebhooksSection({ orgId, canManage }: WebhooksSectionProps) {
   const {
     data: webhooks = [],
     isLoading,
+    isLoadingError: webhooksMissing,
     error: webhooksError,
     refetch: refetchWebhooks,
   } = useWebhooks(orgId);
   const {
     data: projects = [],
+    isLoadingError: projectsMissing,
     error: projectsError,
     refetch: refetchProjects,
   } = useProjectsForOrganization(orgId);
@@ -123,7 +125,7 @@ export function WebhooksSection({ orgId, canManage }: WebhooksSectionProps) {
             className="bg-primary hover:bg-primary/90"
             onClick={openCreate}
           >
-            <Plus className="h-4 w-4 mr-2" />
+            <Plus className="h-4 w-4" />
             Create Webhook
           </Button>
         )}
@@ -141,7 +143,7 @@ export function WebhooksSection({ orgId, canManage }: WebhooksSectionProps) {
         <QueryErrorNotice
           resource="webhooks"
           error={webhooksError ?? projectsError}
-          hasData={webhooks.length > 0 || projects.length > 0}
+          hasData={!webhooksMissing && !projectsMissing}
           onRetry={() => {
             void Promise.all([refetchWebhooks(), refetchProjects()]);
           }}

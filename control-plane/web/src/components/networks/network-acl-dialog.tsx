@@ -17,6 +17,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { NativeSelect } from "@/components/ui/native-select";
 import {
   useCreateNetworkACL,
   useCreateNetworkACLRule,
@@ -33,6 +34,7 @@ import type {
   NetworkACLRuleEthertype,
 } from "@/types/api";
 import { MAX_NETWORK_ACL_RULES } from "@/types/api";
+import { confirmAction } from "@/providers/confirmation-provider";
 
 interface NetworkACLDialogProps {
   network: Network | null;
@@ -40,9 +42,6 @@ interface NetworkACLDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
-
-const selectClassName =
-  "w-full h-9 px-3 py-2 bg-background border border-border text-foreground rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed";
 
 function ruleSummary(rule: NetworkACLRule): string {
   const family = rule.ethertype === "ipv4" ? "IPv4" : "IPv6";
@@ -127,9 +126,11 @@ function NetworkACLManager({
   const handleCreateACL = async () => {
     if (!canManage) return;
     if (
-      !confirm(
-        `Create an empty ACL for "${networkName}"? Unmatched ingress and egress IP traffic will be denied immediately.`
-      )
+      !(await confirmAction({
+        title: "Create network ACL",
+        description: `Create an empty ACL for "${networkName}"? Unmatched ingress and egress IP traffic will be denied immediately.`,
+        confirmLabel: "Create ACL",
+      }))
     ) {
       return;
     }
@@ -147,9 +148,11 @@ function NetworkACLManager({
   const handleDeleteACL = async () => {
     if (!canManage) return;
     if (
-      !confirm(
-        `Delete the ACL for "${networkName}"? Network-level filtering and all of its rules will be removed; NIC security groups will continue to apply.`
-      )
+      !(await confirmAction({
+        title: "Delete network ACL",
+        description: `Delete the ACL for "${networkName}"? Network-level filtering and all of its rules will be removed; NIC security groups will continue to apply.`,
+        confirmLabel: "Delete",
+      }))
     ) {
       return;
     }
@@ -167,9 +170,11 @@ function NetworkACLManager({
   const handleDeleteRule = async (rule: NetworkACLRule) => {
     if (!canManage) return;
     if (
-      !confirm(
-        `Delete ${rule.direction} rule #${rule.ruleNumber}? The next matching rule, or the default deny, will take effect.`
-      )
+      !(await confirmAction({
+        title: "Delete ACL rule",
+        description: `Delete ${rule.direction} rule #${rule.ruleNumber}? The next matching rule, or the default deny, will take effect.`,
+        confirmLabel: "Delete",
+      }))
     ) {
       return;
     }
@@ -271,7 +276,7 @@ function NetworkACLManager({
             The network policy could not be loaded.
           </DialogDescription>
         </DialogHeader>
-        <div className="rounded-md border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-700 dark:text-red-300">
+        <div className="rounded-md border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive">
           {aclQuery.error instanceof Error
             ? aclQuery.error.message
             : "Failed to load network ACL"}
@@ -298,8 +303,8 @@ function NetworkACLManager({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex gap-3 rounded-md border border-amber-500/40 bg-amber-500/10 p-4">
-          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+        <div className="flex gap-3 rounded-md border border-warning/40 bg-warning/10 p-4">
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-warning" />
           <div className="space-y-1 text-sm">
             <p className="font-medium text-foreground">
               An empty ACL is default-deny in both directions
@@ -320,9 +325,9 @@ function NetworkACLManager({
             disabled={createACL.isPending}
           >
             {createACL.isPending ? (
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
-              <Shield className="mr-2 h-4 w-4" />
+              <Shield className="h-4 w-4" />
             )}
             Create Empty ACL
           </Button>
@@ -385,7 +390,7 @@ function NetworkACLManager({
                   type="button"
                   size="sm"
                   variant="ghost"
-                  className="shrink-0 text-red-600 hover:bg-red-500/10 hover:text-red-700"
+                  className="shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
                   onClick={() => void handleDeleteRule(rule)}
                   disabled={busyRuleId === rule.id || isMutating}
                   aria-label={`Delete ${rule.direction} rule ${rule.ruleNumber}`}
@@ -422,7 +427,7 @@ function NetworkACLManager({
             Read-only access: rule and ACL mutations are unavailable.
           </p>
         )}
-        <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-muted-foreground">
+        <div className="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-muted-foreground">
           New flows are evaluated against the applicable rule in each
           direction. Return traffic already tracked by a security group&apos;s
           stateful connection is not re-evaluated by this network ACL.
@@ -458,7 +463,7 @@ function NetworkACLManager({
             </div>
             <div className="space-y-2">
               <Label htmlFor="naclDirection">Direction</Label>
-              <select
+              <NativeSelect
                 id="naclDirection"
                 value={form.direction}
                 onChange={(event) =>
@@ -468,15 +473,14 @@ function NetworkACLManager({
                   })
                 }
                 disabled={isMutating}
-                className={selectClassName}
               >
                 <option value="ingress">Ingress</option>
                 <option value="egress">Egress</option>
-              </select>
+              </NativeSelect>
             </div>
             <div className="space-y-2">
               <Label htmlFor="naclAction">Action</Label>
-              <select
+              <NativeSelect
                 id="naclAction"
                 value={form.action}
                 onChange={(event) =>
@@ -486,15 +490,14 @@ function NetworkACLManager({
                   })
                 }
                 disabled={isMutating}
-                className={selectClassName}
               >
                 <option value="allow">Allow</option>
                 <option value="deny">Deny</option>
-              </select>
+              </NativeSelect>
             </div>
             <div className="space-y-2">
               <Label htmlFor="naclEthertype">Ethertype</Label>
-              <select
+              <NativeSelect
                 id="naclEthertype"
                 value={form.ethertype}
                 onChange={(event) =>
@@ -505,18 +508,17 @@ function NetworkACLManager({
                   })
                 }
                 disabled={isMutating}
-                className={selectClassName}
               >
                 <option value="ipv4">IPv4</option>
                 <option value="ipv6">IPv6</option>
-              </select>
+              </NativeSelect>
             </div>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="naclProtocol">Protocol</Label>
-              <select
+              <NativeSelect
                 id="naclProtocol"
                 value={form.protocol}
                 onChange={(event) =>
@@ -528,13 +530,12 @@ function NetworkACLManager({
                   })
                 }
                 disabled={isMutating}
-                className={selectClassName}
               >
                 <option value="">Any</option>
                 <option value="tcp">TCP</option>
                 <option value="udp">UDP</option>
                 <option value="icmp">ICMP</option>
-              </select>
+              </NativeSelect>
             </div>
             <div className="space-y-2">
               <Label htmlFor="naclRemoteCIDR">
@@ -618,9 +619,9 @@ function NetworkACLManager({
             disabled={isMutating || acl.rules.length >= MAX_NETWORK_ACL_RULES}
           >
             {createRule.isPending ? (
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
-              <Plus className="mr-2 h-4 w-4" />
+              <Plus className="h-4 w-4" />
             )}
             Add Rule
           </Button>
@@ -631,14 +632,14 @@ function NetworkACLManager({
         <Button
           type="button"
           variant="outline"
-          className="border-red-500/40 text-red-600 hover:bg-red-500/10 hover:text-red-700"
+          className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
           onClick={() => void handleDeleteACL()}
           disabled={isMutating}
         >
           {deleteACL.isPending ? (
-            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            <Loader2 className="h-4 w-4 animate-spin" />
           ) : (
-            <Trash2 className="mr-2 h-4 w-4" />
+            <Trash2 className="h-4 w-4" />
           )}
           Delete ACL
         </Button>

@@ -187,7 +187,7 @@ export function CreateAPIKeyDialog({
                   onClick={handleCopy}
                 >
                   {copied ? (
-                    <Check className="h-4 w-4 text-green-600" />
+                    <Check className="h-4 w-4 text-success" />
                   ) : (
                     <Copy className="h-4 w-4" />
                   )}
@@ -195,8 +195,8 @@ export function CreateAPIKeyDialog({
               </div>
             </div>
 
-            <div className="p-4 bg-blue-500/10 rounded-lg border border-blue-500/30">
-              <p className="text-sm text-blue-800">
+            <div className="p-4 bg-info/10 rounded-lg border border-info/30">
+              <p className="text-sm text-info">
                 <strong>Important:</strong> Store this key somewhere safe. For
                 security reasons, it cannot be retrieved again after you close
                 this dialog.

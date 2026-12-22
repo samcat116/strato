@@ -1,4 +1,5 @@
 import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
 
 interface SelectFieldProps {
   id: string;
@@ -18,15 +19,14 @@ export function SelectField({
   return (
     <div>
       <Label htmlFor={id}>{label}</Label>
-      <select
+      <NativeSelect
         id={id}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
         required
       >
         {children}
-      </select>
+      </NativeSelect>
     </div>
   );
 }

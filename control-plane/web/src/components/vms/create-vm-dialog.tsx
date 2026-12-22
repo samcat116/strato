@@ -14,6 +14,7 @@ import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
 import { WorkloadResourceClassField, GUARANTEED_RESOURCE_CLASS_ID } from "@/components/ui/workload-resource-class-field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
 import {
   VMNetworkInterfacesFields,
   initialNIC,
@@ -329,13 +330,13 @@ export function CreateVMDialog({
           <div className="space-y-4 py-4">
             <WorkloadResourceClassField siteID={formData.resourceClassSiteID} onChange={(siteID) => setFormData((current) => ({ ...current, resourceClassSiteID: siteID }))} disabled={isLoading} />
             {quotaError && (
-              <div className="flex items-start gap-2 rounded-md border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-700">
+              <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
                 <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
                 <div className="space-y-1">
                   <p>{quotaError}</p>
                   <Link
                     href="/quotas"
-                    className="inline-block font-medium text-red-800 underline hover:text-red-800"
+                    className="inline-block font-medium text-destructive underline hover:text-destructive"
                   >
                     Review resource quotas
                   </Link>
@@ -405,17 +406,16 @@ export function CreateVMDialog({
 
             <div className="space-y-2">
               <Label htmlFor="hypervisor">Hypervisor</Label>
-              <select id="hypervisor" value={hypervisor}
+              <NativeSelect id="hypervisor" value={hypervisor}
                 onChange={(event) => setHypervisor(event.target.value as HypervisorType | "")}
-                disabled={isLoading}
-                className="w-full px-3 py-2 bg-background border border-input rounded-md">
+                disabled={isLoading}>
                 <option value="">Automatic</option>
                 {compatible.map((backend) => (
                   <option key={backend} value={backend}>
                     {backend === "qemu" ? "QEMU" : backend === "firecracker" ? "Firecracker" : "Apple Virtualization (macOS)"}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
               {isAppleVirtualization && (
                 <p className="text-xs text-muted-foreground">
                   Requires a Mac matching the image architecture. Uses NAT networking and seed ISO bootstrap.
@@ -433,7 +433,7 @@ export function CreateVMDialog({
                   Loading storage pools...
                 </div>
               ) : (
-                <select
+                <NativeSelect
                   id="vmStoragePool"
                   value={selectedPoolId}
                   onChange={(event) =>
@@ -444,7 +444,6 @@ export function CreateVMDialog({
                     }))
                   }
                   disabled={isLoading || !!poolsQuery.error}
-                  className="w-full h-9 px-3 py-2 bg-background border border-border text-foreground rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <option value="">Default local pool</option>
                   {selectablePools.map((pool) => (
@@ -455,7 +454,7 @@ export function CreateVMDialog({
                         : ""}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
               )}
               <p className="text-xs text-muted-foreground">
                 {poolsQuery.error
@@ -521,7 +520,7 @@ export function CreateVMDialog({
               <Label htmlFor="vmBlockMode" className="text-foreground">
                 Boot-disk QEMU I/O mode
               </Label>
-              <select
+              <NativeSelect
                 id="vmBlockMode"
                 value={formData.blockMode}
                 onChange={(event) =>
@@ -531,12 +530,11 @@ export function CreateVMDialog({
                   })
                 }
                 disabled={isLoading || !isQEMU}
-                className="w-full h-9 px-3 py-2 bg-background border border-border text-foreground rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <option value="conservative">Conservative (default)</option>
                 <option value="direct">Direct I/O when supported</option>
                 <option value="cachedShared">Cached shared base</option>
-              </select>
+              </NativeSelect>
               <p className="text-xs text-muted-foreground">
                 {!isQEMU
                   ? "Block-device policy is available only for QEMU."

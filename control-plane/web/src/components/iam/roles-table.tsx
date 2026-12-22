@@ -152,7 +152,7 @@ export function RolesTable({
                         <Button
                           size="icon-sm"
                           variant="ghost"
-                          className="text-muted-foreground hover:text-red-600 hover:bg-red-500/10"
+                          className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
                           onClick={() => handleDelete(role)}
                           disabled={isPending}
                           aria-label={`Delete ${role.name}`}

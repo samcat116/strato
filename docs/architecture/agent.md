@@ -934,11 +934,30 @@ failed resize is re-planned by the next sync rather than looking applied.
   boundary deterministic in tests. Permanent failures suppress later retries
   at that generation, logging one warning and incrementing the actor-local
   `retryCapSuppressions` diagnostic once when suppression first happens. A new
-  generation re-arms either path. `waitingOnDependency` records nothing and
-  retries silently on every sync, while `blocked` records the reason and also
+  generation re-arms either path. `waitingOnDependency` records no failure and
+  retries silently: on every sync, and as soon as other work on this host may
+  have satisfied it (below), while `blocked` records the reason and also
   retries every sync — the precondition it names clears without anyone
   minting a new generation (STR-199). `.adopt` executes first and then
   re-plans from the adopted workload's actual status.
+
+### Retrying dependency waits (STR-385)
+
+A dependency wait does not sit out the idle poll window (45 s). The reconciler
+keeps the last sync it planned and the set of workloads that are waiting. When
+an item finishes, successfully or not, or a create or adopt completes even
+though a later step stops the item, the waiting set is planned again from that
+sync. The re-plan runs on the desired-state lane, so it cannot interleave with a
+newer sync, and it touches nothing outside the waiting set: drift correction,
+`blocked` retries and tombstoned teardowns still wait for the control plane. An
+item that waits again does not trigger another re-plan, so a dependency that
+only another host can satisfy (a switch the site's network controller has not
+realized, for example) is retried by later syncs instead of in a loop.
+
+A new VM depends on this. Its boot volume is materialized first and waits for
+the VM it attaches to. The VM is then defined, and its boot waits for that
+volume to reach the admitted size. Sandbox restores over the host's concurrency
+cap use the same path: each finished restore lets a refused one try again.
 
 ### Volume lanes and the enqueue order (STR-148)
 
@@ -985,6 +1004,14 @@ exception is a report carrying `manifestStatus.inventoryComplete == false`,
 which is an agent saying it cannot enumerate its own workloads at all (see
 [Storage](#when-the-manifest-cant-be-read-str-138)); the control plane applies
 nothing from its lists.
+
+Finished deletions are also said out loud, in `confirmedAbsences` (STR-386):
+every `.absent` entry of the last sync that this process deleted or found
+already gone. The control plane refuses an unexplained omission in the first
+report after a registration, and an agent that restarted right after a teardown
+has no work left that would change its next report. An artifact the report still
+lists, one that is still converging, and any family the agent cannot enumerate
+are never confirmed.
 
 ### Holding what the control plane didn't mention (STR-98)
 

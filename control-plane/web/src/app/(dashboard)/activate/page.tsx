@@ -108,11 +108,11 @@ function ActivateForm() {
         <CardHeader className="text-center">
           <div
             className={`mx-auto mb-2 flex h-12 w-12 items-center justify-center rounded-full ${
-              outcome === "approved" ? "bg-green-500/10" : "bg-muted"
+              outcome === "approved" ? "bg-success/10" : "bg-muted"
             }`}
           >
             {outcome === "approved" ? (
-              <Check className="h-6 w-6 text-green-600" />
+              <Check className="h-6 w-6 text-success" />
             ) : (
               <X className="h-6 w-6 text-muted-foreground" />
             )}
@@ -270,7 +270,7 @@ function ActivateForm() {
             />
           </div>
           {pending.isError && (
-            <p className="text-sm text-red-600">
+            <p className="text-sm text-destructive">
               That code wasn&apos;t recognized. It may have expired — run{" "}
               <code className="font-mono">strato login</code> again for a fresh
               code.

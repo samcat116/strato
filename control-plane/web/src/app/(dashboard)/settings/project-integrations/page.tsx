@@ -12,6 +12,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { ProjectRequiredState } from "@/components/ui/project-required-state";
+import { NativeSelect } from "@/components/ui/native-select";
+import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { usePermissions, useWorkMutation } from "@/lib/hooks";
 import {
   registryCredentialsApi,
@@ -19,6 +21,7 @@ import {
 } from "@/lib/api/platform-services";
 import { selectedServiceAccountForProject } from "@/lib/service-account-selection";
 import { useProjectContext } from "@/providers";
+import { errorMessage } from "@/lib/errors";
 
 export default function ProjectIntegrationsPage() {
   const { currentProject } = useProjectContext();
@@ -96,12 +99,12 @@ export default function ProjectIntegrationsPage() {
       refresh();
       toast.success("Registry credential added");
     },
-    onError: (error) => toast.error(error.message),
+    onError: (error) => toast.error(errorMessage(error, "Request failed")),
   });
   const deleteCredential = useMutation({
     mutationFn: (id: string) => registryCredentialsApi.delete(projectId!, id),
     onSuccess: refresh,
-    onError: (error) => toast.error(error.message),
+    onError: (error) => toast.error(errorMessage(error, "Request failed")),
   });
   const createAccount = useMutation({
     mutationFn: () =>
@@ -115,12 +118,12 @@ export default function ProjectIntegrationsPage() {
       refresh();
       toast.success("Service account created");
     },
-    onError: (error) => toast.error(error.message),
+    onError: (error) => toast.error(errorMessage(error, "Request failed")),
   });
   const deleteAccount = useMutation({
     mutationFn: serviceAccountsApi.delete,
     onSuccess: refresh,
-    onError: (error) => toast.error(error.message),
+    onError: (error) => toast.error(errorMessage(error, "Request failed")),
   });
   const manageAccount = useWorkMutation({
     onSuccess: refresh,
@@ -132,13 +135,11 @@ export default function ProjectIntegrationsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold">Project integrations</h1>
-        <p className="text-muted-foreground">
-          Machine identities and private registry access for {currentProject.name}
-        </p>
-      </div>
+    <PageShell>
+      <PageHeader
+        title="Project Integrations"
+        description={`Machine identities and private registry access for ${currentProject.name}`}
+      />
 
       <QueryErrorNotice
         resource="project integrations"
@@ -203,7 +204,7 @@ export default function ProjectIntegrationsPage() {
               <h3 className="font-medium">Role and SPIFFE identities</h3>
               <div className="flex flex-col gap-2 sm:flex-row">
                 <Label className="sr-only" htmlFor="service-account-role">Project role</Label>
-                <select id="service-account-role" value={accountRole} onChange={(event) => setAccountRole(event.target.value as typeof accountRole)} className="h-9 rounded-md border border-input bg-background px-3 text-sm">{["viewer", "operator", "editor", "admin"].map((role) => <option key={role}>{role}</option>)}</select>
+                <NativeSelect id="service-account-role" value={accountRole} onChange={(event) => setAccountRole(event.target.value as typeof accountRole)}>{["viewer", "operator", "editor", "admin"].map((role) => <option key={role}>{role}</option>)}</NativeSelect>
                 <Button variant="outline" onClick={() => manageAccount.mutate(() => serviceAccountsApi.setProjectRole(selectedAccountId, accountRole))}>Set role</Button>
                 <Button variant="ghost" onClick={() => manageAccount.mutate(() => serviceAccountsApi.clearProjectRole(selectedAccountId))}>Clear role</Button>
               </div>
@@ -216,6 +217,6 @@ export default function ProjectIntegrationsPage() {
           )}
         </CardContent>
       </Card>
-    </div>
+    </PageShell>
   );
 }

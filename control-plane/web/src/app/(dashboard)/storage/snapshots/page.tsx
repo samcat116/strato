@@ -1,12 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { Camera, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { ResourceListControls, useResourceList } from "@/components/ui/resource-list-controls";
 import { ProjectRequiredState } from "@/components/ui/project-required-state";
+import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { SnapshotTable, CreateSnapshotDialog } from "@/components/volumes";
 import {
   useVolumes,
@@ -37,27 +38,23 @@ export default function SnapshotsPage() {
   const list = useResourceList(snapshots, (snapshot) => `${snapshot.name} ${snapshot.description ?? ""} ${snapshot.status}`);
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <Camera className="h-8 w-8 text-blue-600" />
-          <div>
-            <h2 className="text-2xl font-semibold text-foreground">Snapshots</h2>
-            <p className="text-muted-foreground">
-              {currentProject
-                ? `Volume snapshots in ${currentProject.name}`
-                : "Point-in-time copies of your volumes"}
-            </p>
-          </div>
-        </div>
-        {canCreateSnapshot && <Button
-          className="bg-primary hover:bg-primary/90"
-          onClick={() => setCreateOpen(true)}
-        >
-          <Plus className="h-4 w-4 mr-2" />
-          Create Snapshot
-        </Button>}
-      </div>
+    <PageShell>
+      <PageHeader
+        title="Snapshots"
+        description={
+          currentProject
+            ? `Volume snapshots in ${currentProject.name}`
+            : "Point-in-time copies of your volumes"
+        }
+        actions={
+          canCreateSnapshot && (
+            <Button onClick={() => setCreateOpen(true)}>
+              <Plus />
+              Create Snapshot
+            </Button>
+          )
+        }
+      />
 
       <QueryErrorNotice
         resource="volume snapshots"
@@ -105,6 +102,6 @@ export default function SnapshotsPage() {
         onOpenChange={setCreateOpen}
         onSuccess={invalidateVolumes}
       />
-    </div>
+    </PageShell>
   );
 }

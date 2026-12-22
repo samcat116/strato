@@ -158,7 +158,7 @@ export function SitesTable({
               <TableHead className="text-[10.5px] font-semibold uppercase tracking-[0.4px] text-muted-foreground">Site</TableHead>
               <TableHead className="text-[10.5px] font-semibold uppercase tracking-[0.4px] text-muted-foreground">Region</TableHead>
               <TableHead className="text-[10.5px] font-semibold uppercase tracking-[0.4px] text-muted-foreground">Agents</TableHead>
-              <TableHead className="text-[10.5px] font-semibold uppercase tracking-[0.4px] text-muted-foreground">Instances</TableHead>
+              <TableHead className="text-[10.5px] font-semibold uppercase tracking-[0.4px] text-muted-foreground">VMs</TableHead>
               <TableHead className="min-w-52 text-[10.5px] font-semibold uppercase tracking-[0.4px] text-muted-foreground">Capacity</TableHead>
               <TableHead className="text-[10.5px] font-semibold uppercase tracking-[0.4px] text-muted-foreground">Controller</TableHead>
               <TableHead className="text-[10.5px] font-semibold uppercase tracking-[0.4px] text-muted-foreground">Lifecycle</TableHead>
@@ -222,14 +222,14 @@ export function SitesTable({
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
                           <DropdownMenuItem onClick={() => onEdit(site)}>
-                            <Pencil className="mr-2 h-4 w-4" />Edit site
+                            <Pencil className="h-4 w-4" />Edit site
                           </DropdownMenuItem>
                           <DropdownMenuItem onClick={() => onCephStorage(site)}>
-                            <Database className="mr-2 h-4 w-4" />Ceph storage
+                            <Database className="h-4 w-4" />Ceph storage
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
                           <DropdownMenuItem variant="destructive" onClick={() => onDelete(site)}>
-                            <Trash2 className="mr-2 h-4 w-4" />Delete site
+                            <Trash2 className="h-4 w-4" />Delete site
                           </DropdownMenuItem>
                         </DropdownMenuContent>
                       </DropdownMenu>

@@ -387,6 +387,15 @@ site controller's `networkControllerEpoch` fencing token (STR-378, see
 `ObservedStateReport` is the mirror image: the full observed VM/sandbox sets
 plus current resources, sent level-triggered from the agent.
 
+`ObservedStateReport.confirmedAbsences` (STR-386) adds the reason for some
+omissions: artifacts the last sync wanted `.absent` that the agent has verified
+are gone, each with the generation it answers. Omission still confirms a
+deletion. The confirmation is evidence for the control plane's
+[inventory guard](control-plane.md#observed-inventory-blast-radius-guard-1428),
+which otherwise refuses an omission it cannot explain. The field is optional and
+needs no capability: an older control plane ignores it, and an older agent that
+never sends it is guarded as before.
+
 ### When a report is not an inventory (STR-138, wire v30)
 
 `ObservedStateReport.manifestStatus` is the one thing that suspends those

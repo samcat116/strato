@@ -80,7 +80,7 @@ export function ImageTable({
             className="border-border hover:bg-accent/60"
           >
             <TableCell>
-              <Link href={`/images/${projectId}/${image.id}`} className="font-medium text-foreground hover:text-blue-700">{image.name}</Link>
+              <Link href={`/images/${projectId}/${image.id}`} className="font-medium text-foreground hover:text-info">{image.name}</Link>
               {image.description && (
                 <p className="text-sm text-muted-foreground truncate max-w-xs">
                   {image.description}
@@ -98,7 +98,7 @@ export function ImageTable({
                 downloadProgress={image.downloadProgress}
               />
               {image.errorMessage && (
-                <p className="text-xs text-red-600 mt-1 truncate max-w-xs">
+                <p className="text-xs text-destructive mt-1 truncate max-w-xs">
                   {image.errorMessage}
                 </p>
               )}
