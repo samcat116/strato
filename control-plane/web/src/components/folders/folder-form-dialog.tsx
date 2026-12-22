@@ -6,6 +6,7 @@ import { Field } from "@/components/ui/field";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
+import { changedFields } from "@/lib/changed-fields";
 import { useCreateFolder, useUpdateFolder } from "@/lib/hooks";
 import type { FolderNode } from "@/types/api";
 import type { FolderRow } from "./folder-tree";
@@ -33,15 +34,17 @@ export function FolderFormDialog({
 }: FolderFormDialogProps) {
   const create = useCreateFolder(organizationId);
   const update = useUpdateFolder(organizationId);
-  const [name, setName] = useState(folder?.name ?? "");
-  const [description, setDescription] = useState(folder?.description ?? "");
+  const [initial] = useState({
+    name: folder?.name ?? "",
+    description: folder?.description ?? "",
+  });
+  const [name, setName] = useState(initial.name);
+  const [description, setDescription] = useState(initial.description);
   const [parentId, setParentId] = useState(initialParentId);
 
   const values = { name: name.trim(), description: description.trim() };
-  const unchanged =
-    folder !== undefined &&
-    values.name === folder.name &&
-    values.description === folder.description;
+  const changes = changedFields(initial, values);
+  const unchanged = folder !== undefined && Object.keys(changes).length === 0;
 
   return (
     <FormDialog
@@ -58,7 +61,7 @@ export function FolderFormDialog({
       disabled={!values.name || unchanged}
       onSubmit={() =>
         folder
-          ? update.mutateAsync({ folderId: folder.id, data: values })
+          ? update.mutateAsync({ folderId: folder.id, data: changes })
           : create.mutateAsync({ ...values, parentOuId: parentId || null })
       }
       successMessage={
