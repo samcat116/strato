@@ -2147,22 +2147,44 @@ actor LibvirtService: HypervisorService {
                     + "until the definition is rewritten. \(live ? "Stop and start" : "Start") the VM — a "
                     + "boot redefines it with the headroom its current size range asks for.")
         }
-        guard requested != virtioMem.requestedBytes else { return }
+        // `layout` describes the running guest when there is one, so the
+        // definition's own size is read separately. A definition with no device
+        // has nothing to update: the next boot redefines it.
+        var persistent = virtioMem.requestedBytes
+        if live {
+            let definition = try await inactiveDomainXML(dom, vmId: vmId)
+            persistent =
+                try DomainMemoryInventory.memoryLayout(inDomainXML: definition).virtioMem?.requestedBytes
+                ?? requested
+        }
+        let updates = LibvirtDomain.memoryUpdateFlags(
+            target: requested, live: live ? virtioMem.requestedBytes : nil, persistent: persistent)
+        guard !updates.isEmpty else { return }
 
-        let xml = try DomainDeviceXML.memoryDevice(virtioMem, requestedBytes: requested)
-        for flags in LibvirtDomain.memoryUpdateFlags(domainIsLive: live) {
+        func update(requestedBytes: Int64, flags: UInt32) async throws {
+            let xml = try DomainDeviceXML.memoryDevice(virtioMem, requestedBytes: requestedBytes)
             try await call("libvirt-resize-memory", vmId: vmId) { client, deadline in
                 try await client.domainUpdateDeviceFlags(
                     dom: dom, xml: xml, flags: flags, deadline: deadline)
             }
         }
+        for flags in updates {
+            do {
+                try await update(requestedBytes: requested, flags: flags)
+            } catch {
+                // Put the definition back. If the caller now gives up on this
+                // size, nothing else would notice it before the next boot.
+                if flags == LibvirtDomain.affectLive {
+                    try? await update(
+                        requestedBytes: virtioMem.requestedBytes, flags: LibvirtDomain.affectConfig)
+                }
+                throw error
+            }
+        }
 
-        // `<currentMemory>` is left at the boot size on purpose. For a domain
-        // with a virtio-mem device it is the balloon's share of *boot* memory
-        // and nothing else: libvirt starts the guest with that much and plugs
-        // the persisted `<requested>` in on top. It also refuses a larger value
-        // ("cannot set memory higher than max memory"), because the device's
-        // region does not count towards what this call may set.
+        // `<currentMemory>` stays at the boot size: with a virtio-mem device it
+        // sets the balloon for boot memory only, so the next boot does not
+        // squeeze what `<requested>` plugs in, and libvirt refuses more.
         logger.info(
             "Requested virtio-mem resize",
             metadata: [
