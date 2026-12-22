@@ -102,6 +102,16 @@ struct OVNChassisBootstrapTests {
             OVNChassisBootstrap.stableIPv6Source(preferred: Self.temporary, addressesJSON: json) == "2001:db8:1::10")
     }
 
+    /// Peers that reach the global prefix may have no route to the others.
+    @Test("A stable address in another prefix is not used in its place")
+    func otherPrefixIsNotUsed() {
+        let json = Self.addresses(
+            Self.address("fd00:1::5"),
+            Self.address("2001:db8:2::5"),
+            Self.address(Self.temporary, "temporary", "dynamic"))
+        #expect(OVNChassisBootstrap.stableIPv6Source(preferred: Self.temporary, addressesJSON: json) == nil)
+    }
+
     @Test("No stable address on the link means no endpoint, not a temporary one")
     func noStableAddress() {
         let json = Self.addresses(

@@ -241,10 +241,14 @@ public enum OVNChassisBootstrap {
     /// The endpoint is saved in the chassis settings and peers keep tunnelling
     /// to it, so it has to outlive this boot's traffic. With privacy extensions
     /// on, the kernel prefers a temporary address (RFC 8981) that expires within
-    /// days, so that choice is replaced by a stable address on the same link:
-    /// one in the same prefix if there is one, and a statically assigned one
-    /// over an autoconfigured one. Nil when the link has no stable address, or
-    /// when `source` isn't listed and so can't be shown to be stable.
+    /// days, so that choice is replaced by a stable address in the same prefix
+    /// on the same link, a statically assigned one over an autoconfigured one.
+    ///
+    /// Nil when that prefix has no stable address, even if another one does:
+    /// peers that reach the kernel's choice may have no route to, say, a ULA on
+    /// the same link, and saving an unreachable endpoint is worse than asking
+    /// for `ovn_encap_ip`. Nil too when `source` isn't listed and so can't be
+    /// shown to be stable.
     public static func stableIPv6Source(preferred source: String, addressesJSON json: String) -> String? {
         guard let source = IPv6Address(source),
             let data = json.data(using: .utf8),
@@ -263,11 +267,8 @@ public enum OVNChassisBootstrap {
 
             let prefix = IPv6CIDR(base: source, prefix: selected.entry.prefixlen ?? 64)
             // `min` keeps the first of equals, so the kernel's order breaks ties.
-            return addresses.filter { isStable($0.entry) }.min { a, b in
-                func rank(_ candidate: (ip: IPv6Address, entry: LinkAddress)) -> Int {
-                    (prefix.contains(candidate.ip) ? 0 : 2) + (candidate.entry.dynamic == true ? 1 : 0)
-                }
-                return rank(a) < rank(b)
+            return addresses.filter { isStable($0.entry) && prefix.contains($0.ip) }.min { a, b in
+                a.entry.dynamic != true && b.entry.dynamic == true
             }?.ip.description
         }
         return nil
