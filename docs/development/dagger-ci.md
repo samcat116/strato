@@ -3,8 +3,8 @@
 Strato's Dagger module is `.dagger/modules/strato-ci/main.dang`. It runs
 containerized checks locally with Docker and a local cache, and the same checks
 run on Dagger Cloud for Entire Trails (see [Dagger Cloud and Entire](#dagger-cloud-and-entire)).
-Use Dagger **1.0.0-beta.21**, matching `dagger-module.toml`. Local runs need no
-Dagger Cloud account.
+Use Dagger **1.0.0**, matching the API version in the module's `dang.toml`.
+Local runs need no Dagger Cloud account.
 
 ## Run checks
 
@@ -12,7 +12,7 @@ Start Docker, then select the local engine from the repository root. This
 explicit selection overrides any inherited remote engine setting:
 
 ```bash
-export DAGGER_ENGINE=image://registry.dagger.io/engine:v1.0.0-beta.21
+export DAGGER_ENGINE=image://registry.dagger.io/engine:v1.0.0
 dagger check -l                         # list available checks
 dagger check                            # run every check
 dagger check --check web-test            # frontend unit/component tests
@@ -35,6 +35,22 @@ body again. Changing a check's source, command, or dependencies invalidates the
 affected operations. Images and external module references are pinned in
 `dagger.lock`; commit that file with the configuration and module source.
 
+## Change the module
+
+`dagger.toml` installs the module and the Dang SDK. The SDK writes
+`dagger-module.toml` and `dang.toml` beside `main.dang`; `dang.toml` records the
+Dang language version and the Dagger API version. After editing the module or
+changing either version, regenerate from the repository root and commit the
+result:
+
+```bash
+dagger generate -y
+```
+
+The `WorkspaceSDK.generate.stale` check comes from the SDK and fails when those
+files are out of date. Run `dagger lock update` to refresh the pinned images and
+the SDK release.
+
 ## Coverage
 
 | Check | Scope |
@@ -49,6 +65,7 @@ affected operations. Images and external module references are pinned in
 | `agent-build`, `cli-build`, `client-build`, `control-plane-build` | Swift 6.4 Linux production compilation |
 | `swift-format` | Strict formatting of the PR CI source and test folders |
 | `docs` | VitePress build and internal page links |
+| `WorkspaceSDK.generate.stale` | Generated Dagger module files match `dagger generate` |
 
 Broad Swift suites remain opt-in; `agent-protocol` runs focused compatibility tests automatically:
 
