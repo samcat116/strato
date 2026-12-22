@@ -145,6 +145,10 @@ public actor Reconciler {
     /// tombstoned, re-derived wholesale on every sync and reported to the
     /// control plane until it decides what they are.
     private var unrecognized: [UnrecognizedWorkload] = []
+    /// Everything the last sync wanted absent, with the generation that asked,
+    /// re-derived wholesale on every sync. Limited to families whose inventory
+    /// this host could read, because an unreadable store proves no absence.
+    private var wantedAbsent: [WorkloadRef: Int64] = [:]
     /// Set while the most recent sync's teardowns were refused by the
     /// blast-radius guard; cleared by the first sync that passes it.
     private var teardownRefusal: ObservedTeardownRefusal?
@@ -224,6 +228,27 @@ public actor Reconciler {
     /// meanwhile; only a tombstone in a later sync removes one.
     public func unrecognizedWorkloads() -> [UnrecognizedWorkload] {
         unrecognized
+    }
+
+    /// Deletions this host can vouch for (STR-386): the last sync wanted the
+    /// workload absent, and this process either finished deleting it or found
+    /// it already gone, at that same generation.
+    ///
+    /// The second case is the one that matters. An agent that restarts between
+    /// finishing a teardown and reporting it has nothing left to do and no
+    /// memory of having done it, so only answering the `.absent` entry tells
+    /// the control plane apart from a host that lost its inventory.
+    ///
+    /// The caller still drops anything the report lists as present: this map
+    /// follows syncs, and a report can observe the host after the last one.
+    public func confirmedAbsences() -> [ConfirmedWorkloadAbsence] {
+        wantedAbsent.compactMap { ref, generation in
+            guard inFlight[ref] == nil, let applied = lastApplied[ref], applied >= generation,
+                let workloadId = UUID(uuidString: ref.id)
+            else { return nil }
+            return ConfirmedWorkloadAbsence(kind: ref.kind, workloadId: workloadId, generation: generation)
+        }
+        .sorted { $0.workloadID < $1.workloadID }
     }
 
     /// The blast-radius guard's refusal of the most recent sync's teardowns,
@@ -318,7 +343,9 @@ public actor Reconciler {
                     "desiredVMs": .stringConvertible(message.vms.values.count),
                 ])
             // Nothing can be held against a host we cannot see, and last
-            // sync's held set describes a reality we no longer observe.
+            // sync's held set describes a reality we no longer observe. The
+            // same goes for vouching that something is gone from it.
+            wantedAbsent = [:]
             if !unrecognized.isEmpty {
                 unrecognized = []
                 await actuator.convergenceDidChange()
@@ -343,6 +370,13 @@ public actor Reconciler {
             presentNetworks: await actuator.observedNetworkSpecs(),
             presentFirecrackerMMDSInterfaces: await actuator.observedFirecrackerMMDSInterfaces())
         var plan = ReconcilePlan(items: [], unrecognized: vmPlan.unrecognized)
+        var absent: [WorkloadRef: Int64] = [:]
+        for entry in message.vms.values where entry.desiredStatus == .absent {
+            absent[WorkloadRef(kind: .vm, id: entry.vmID)] = entry.generation
+        }
+        for entry in message.sandboxes.values where entry.desiredStatus == .absent {
+            absent[WorkloadRef(kind: .sandbox, id: entry.sandboxID)] = entry.generation
+        }
 
         var volumePlan = ReconcilePlan()
         var presentVolumeCount = 0
@@ -355,6 +389,9 @@ public actor Reconciler {
                 desired: message.volumes.values, present: presentVolumes,
                 lastApplied: appliedGenerations(kind: .volume), tombstones: tombstones)
             plan.unrecognized += volumePlan.unrecognized
+            for entry in message.volumes.values where entry.desiredStatus == .absent {
+                absent[WorkloadRef(kind: .volume, id: entry.volumeID)] = entry.generation
+            }
         } else {
             logger.error(
                 "Skipping the volume half of this sync: this host cannot enumerate its volume store",
@@ -379,6 +416,9 @@ public actor Reconciler {
                 desired: message.snapshots.values, present: presentSnapshots,
                 lastApplied: appliedSnapshotGenerations(), tombstones: tombstones)
             plan.unrecognized += snapshotPlan.unrecognized
+            for entry in message.snapshots.values where entry.desiredStatus == .absent {
+                absent[WorkloadRef(kind: entry.kind.workloadKind, id: entry.snapshotID)] = entry.generation
+            }
         } else {
             logger.error(
                 "Skipping the snapshot half of this sync: this host cannot enumerate the artifacts it holds",
@@ -448,6 +488,7 @@ public actor Reconciler {
         // what *this* sync failed to account for, never an older one's leftovers.
         let heldChanged = unrecognized != plan.unrecognized
         unrecognized = plan.unrecognized
+        wantedAbsent = absent
         var items = plan.items
         var population: [WorkloadKind: Int] = [
             .vm: presentVMs.count,

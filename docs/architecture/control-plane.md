@@ -807,6 +807,24 @@ resource to error count; pending creates are not treated as loss and cannot dilu
 the denominator. Nil volume/snapshot sections are no opinion and neither establish
 a baseline nor dilute the denominator.
 
+An omission the agent explains is not a loss. `confirmedAbsences` lists the
+deletions the agent was asked for and has finished, or found already done
+(STR-386). The guard drops a row from both sides of its count when that row is
+terminating and the confirmation covers its current generation. A confirmation
+for a live row, an older generation, or another resource kind changes nothing.
+Without this, an agent that restarted between finishing a teardown and reporting
+it stayed quarantined: it had nothing left to delete, so every later report was
+the same refused first inventory. The baseline report right after such a restart
+is still refused, because the agent has not yet seen what it was asked to delete.
+Its report after the first desired-state sync clears the condition. Agents older
+than this field behave as before.
+
+A confirmation is only as good as the agent's inventory. If every volume on a
+host is being deleted while its volume disk is unmounted, the agent finds them
+gone and says so, and their rows are removed. When the disk returns, the agent
+reports those volumes as unrecognized and the control plane tombstones them. One
+live volume on the same disk is enough to refuse the whole report instead.
+
 A refused report changes no workload, volume, snapshot, network, or placement
 reservation state. The reason is persisted in the agent's existing inventory
 condition (`manifestInventoryComplete=false`, `manifestStatusReason`), logged,

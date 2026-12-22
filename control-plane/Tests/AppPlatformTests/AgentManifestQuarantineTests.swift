@@ -558,6 +558,96 @@ final class AgentManifestQuarantineTests {
         }
     }
 
+    @Test("A deletion the agent confirms after a restart is accepted; the same omission unexplained is not")
+    func confirmedAbsenceFinishesDeletionAfterRestart() async throws {
+        try await withQuarantineApp { app, builder, org, project in
+            let agent = try await self.makeAgent(app: app, org: org, name: "restarted-agent")
+            let agentId = try agent.requireID().uuidString
+            let owner = try await builder.createUser(
+                username: "restartowner", email: "restartowner@example.com", displayName: "Restart Owner",
+                isSystemAdmin: false)
+            let vm = try await builder.createVM(name: "deleted-before-restart", project: project)
+            let vmID = try vm.requireID()
+            vm.hypervisorId = agentId
+            vm.finalizers = [ResourceFinalizer.agentAbsent.rawValue]
+            vm.setFixtureDesiredStatus(.absent)
+            vm.generation = 3
+            try await vm.save(on: app.db)
+            let volume = try await builder.createVolume(
+                name: "deleted-boot-volume", project: project, desiredStatus: .absent,
+                generation: 2, observedGeneration: 1, attachedAgentID: agentId, createdBy: owner)
+            volume.finalizers = [ResourceFinalizer.agentAbsent.rawValue]
+            try await volume.save(on: app.db)
+            let volumeID = try volume.requireID()
+            try await VolumeReplica(volumeID: volumeID, agentId: agentId).save(on: app.db)
+
+            func report(_ confirmed: [ConfirmedWorkloadAbsence]?) async throws -> Agent {
+                let report = ObservedStateReport(
+                    agentId: agentId, vms: [], resources: self.healthyReport(agentId: agentId).resources,
+                    volumes: [], confirmedAbsences: confirmed)
+                await app.agentService.applyObservedStateReport(
+                    try MessageEnvelope(message: report), fromAgentKey: agent.identity.key)
+                return try #require(try await Agent.find(agent.id, on: app.db))
+            }
+            let volumeGone = ConfirmedWorkloadAbsence(kind: .volume, workloadId: volumeID, generation: 2)
+
+            // No explanation, an answer to an older request, and an answer
+            // about the wrong kind all leave the loss unexplained.
+            for unproven in [
+                nil,
+                [volumeGone, ConfirmedWorkloadAbsence(kind: .vm, workloadId: vmID, generation: 2)],
+                [volumeGone, ConfirmedWorkloadAbsence(kind: .sandbox, workloadId: vmID, generation: 3)],
+            ] {
+                let row = try await report(unproven)
+                #expect(row.manifestInventoryComplete == false)
+                #expect(row.manifestStatusReason?.contains("first authoritative inventory") == true)
+                #expect(try await VM.find(vmID, on: app.db) != nil)
+                #expect(try await Volume.find(volumeID, on: app.db) != nil)
+            }
+
+            let recovered = try await report([
+                volumeGone, ConfirmedWorkloadAbsence(kind: .vm, workloadId: vmID, generation: 3),
+            ])
+            #expect(recovered.manifestInventoryComplete != false)
+            #expect(recovered.manifestStatusReason == nil)
+            #expect(recovered.availableCPU == 6)
+            #expect(try await VM.find(vmID, on: app.db) == nil)
+            #expect(try await Volume.find(volumeID, on: app.db) == nil)
+        }
+    }
+
+    @Test("A confirmation never explains the loss of a live VM, nor lets one through beside it")
+    func confirmedAbsenceCannotHideALostVM() async throws {
+        try await withQuarantineApp { app, builder, org, project in
+            let agent = try await self.makeAgent(app: app, org: org, name: "lossy-agent")
+            let agentId = try agent.requireID().uuidString
+            let live = try await builder.createVM(name: "live-vm", project: project)
+            live.hypervisorId = agentId
+            live.setStatus(.running)
+            try await live.save(on: app.db)
+            let deleting = try await builder.createVM(name: "deleting-vm", project: project)
+            deleting.hypervisorId = agentId
+            deleting.finalizers = [ResourceFinalizer.agentAbsent.rawValue]
+            deleting.setFixtureDesiredStatus(.absent)
+            try await deleting.save(on: app.db)
+
+            let report = ObservedStateReport(
+                agentId: agentId, vms: [], resources: self.healthyReport(agentId: agentId).resources,
+                confirmedAbsences: [
+                    .init(kind: .vm, workloadId: try live.requireID(), generation: live.generation),
+                    .init(kind: .vm, workloadId: try deleting.requireID(), generation: deleting.generation),
+                ])
+            await app.agentService.applyObservedStateReport(
+                try MessageEnvelope(message: report), fromAgentKey: agent.identity.key)
+
+            let row = try #require(try await Agent.find(agent.id, on: app.db))
+            #expect(row.manifestInventoryComplete == false)
+            #expect(row.manifestStatusReason?.contains("refused 1 destructive absences among 1 placed") == true)
+            #expect(try #require(try await VM.find(live.id, on: app.db)).status == .running)
+            #expect(try await VM.find(deleting.id, on: app.db) != nil)
+        }
+    }
+
     @Test("A blind report does not confirm a deletion the agent never performed")
     func blindReportDoesNotReapATerminatingVM() async throws {
         try await withQuarantineApp { app, builder, org, project in

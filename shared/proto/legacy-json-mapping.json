@@ -29,6 +29,7 @@
       }
     },
     "CephVolumeStorage": {},
+    "ConfirmedWorkloadAbsence": {},
     "ConsoleConnectMessage": {},
     "ConsoleConnectedMessage": {},
     "ConsoleDataMessage": {},

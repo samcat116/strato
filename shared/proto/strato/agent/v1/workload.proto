@@ -3479,6 +3479,16 @@ message ObservedStateReport {
   // device absence.
   // Optional:
   ObservedStateReportStorageDevicesSection storage_devices = 19;
+  // Deletions this agent can vouch for (STR-386): every artifact the last sync
+  // wanted absent that this agent finished removing, or found already gone, at
+  // the entry's own generation. Omission from the lists above says only that
+  // the agent does not see the artifact; an entry here says it looked for that
+  // artifact because it was asked to delete it. The control plane's inventory
+  // guard uses the difference to accept a finished deletion from an agent that
+  // restarted before reporting it, without trusting an unexplained loss.
+  // Absence means this agent vouches for nothing.
+  // Optional:
+  ObservedStateReportConfirmedAbsencesSection confirmed_absences = 20;
 }
 
 message ObservedStorageDevice {
@@ -4296,6 +4306,24 @@ message UnrecognizedWorkload {
   // describes" reads very differently from holding a stopped one.
   // Optional:
   optional string status = 4;
+}
+
+// One artifact the control plane asked an agent to remove and the agent has
+// verified is not on its host (STR-386).
+//
+// It repeats in every report until a sync stops listing the artifact, so a
+// dropped report costs nothing. It never names an artifact the same report also
+// lists, one still converging, or one in a family the agent cannot enumerate.
+message ConfirmedWorkloadAbsence {
+  // Required:
+  optional WorkloadKind kind = 1;
+  // Required:
+  // Format: uuid.
+  optional string workload_id = 2;
+  // The generation of the absent desired entry this answers. The control plane
+  // honors it only when it covers the row's current generation.
+  // Required:
+  optional int64 generation = 3;
 }
 
 // Type of VM event
@@ -5265,6 +5293,13 @@ message ObservedStateReportPortMembershipsSection {
 message ObservedStateReportStorageDevicesSection {
   // Collection contents; the enclosing field carries presence.
   repeated ObservedStorageDevice values = 1;
+}
+
+// Collection presence is separate from its contents; the enclosing field
+// defines whether absence is permitted.
+message ObservedStateReportConfirmedAbsencesSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated ConfirmedWorkloadAbsence values = 1;
 }
 
 // Collection presence is separate from its contents; the enclosing field

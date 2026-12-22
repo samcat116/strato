@@ -12029,6 +12029,24 @@ public nonisolated struct Strato_Agent_V1_ObservedStateReport: @unchecked Sendab
   /// Clears the value of `storageDevices`. Subsequent reads from it will return its default value.
   public mutating func clearStorageDevices() {_uniqueStorage()._storageDevices = nil}
 
+  /// Deletions this agent can vouch for (STR-386): every artifact the last sync
+  /// wanted absent that this agent finished removing, or found already gone, at
+  /// the entry's own generation. Omission from the lists above says only that
+  /// the agent does not see the artifact; an entry here says it looked for that
+  /// artifact because it was asked to delete it. The control plane's inventory
+  /// guard uses the difference to accept a finished deletion from an agent that
+  /// restarted before reporting it, without trusting an unexplained loss.
+  /// Absence means this agent vouches for nothing.
+  /// Optional:
+  public var confirmedAbsences: Strato_Agent_V1_ObservedStateReportConfirmedAbsencesSection {
+    get {_storage._confirmedAbsences ?? Strato_Agent_V1_ObservedStateReportConfirmedAbsencesSection()}
+    set {_uniqueStorage()._confirmedAbsences = newValue}
+  }
+  /// Returns true if `confirmedAbsences` has been explicitly set.
+  public var hasConfirmedAbsences: Bool {_storage._confirmedAbsences != nil}
+  /// Clears the value of `confirmedAbsences`. Subsequent reads from it will return its default value.
+  public mutating func clearConfirmedAbsences() {_uniqueStorage()._confirmedAbsences = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -14232,6 +14250,59 @@ public nonisolated struct Strato_Agent_V1_UnrecognizedWorkload: Sendable {
   fileprivate var _workloadID: String? = nil
   fileprivate var _observedGeneration: Int64? = nil
   fileprivate var _status: String? = nil
+}
+
+/// One artifact the control plane asked an agent to remove and the agent has
+/// verified is not on its host (STR-386).
+///
+/// It repeats in every report until a sync stops listing the artifact, so a
+/// dropped report costs nothing. It never names an artifact the same report also
+/// lists, one still converging, or one in a family the agent cannot enumerate.
+public nonisolated struct Strato_Agent_V1_ConfirmedWorkloadAbsence: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Required:
+  public var kind: Strato_Agent_V1_WorkloadKind {
+    get {_kind ?? .unspecified}
+    set {_kind = newValue}
+  }
+  /// Returns true if `kind` has been explicitly set.
+  public var hasKind: Bool {self._kind != nil}
+  /// Clears the value of `kind`. Subsequent reads from it will return its default value.
+  public mutating func clearKind() {self._kind = nil}
+
+  /// Required:
+  /// Format: uuid.
+  public var workloadID: String {
+    get {_workloadID ?? String()}
+    set {_workloadID = newValue}
+  }
+  /// Returns true if `workloadID` has been explicitly set.
+  public var hasWorkloadID: Bool {self._workloadID != nil}
+  /// Clears the value of `workloadID`. Subsequent reads from it will return its default value.
+  public mutating func clearWorkloadID() {self._workloadID = nil}
+
+  /// The generation of the absent desired entry this answers. The control plane
+  /// honors it only when it covers the row's current generation.
+  /// Required:
+  public var generation: Int64 {
+    get {_generation ?? 0}
+    set {_generation = newValue}
+  }
+  /// Returns true if `generation` has been explicitly set.
+  public var hasGeneration: Bool {self._generation != nil}
+  /// Clears the value of `generation`. Subsequent reads from it will return its default value.
+  public mutating func clearGeneration() {self._generation = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _kind: Strato_Agent_V1_WorkloadKind? = nil
+  fileprivate var _workloadID: String? = nil
+  fileprivate var _generation: Int64? = nil
 }
 
 /// VM log message sent from agent to control plane
@@ -16559,6 +16630,21 @@ public nonisolated struct Strato_Agent_V1_ObservedStateReportStorageDevicesSecti
 
   /// Collection contents; the enclosing field carries presence.
   public var values: [Strato_Agent_V1_ObservedStorageDevice] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Collection presence is separate from its contents; the enclosing field
+/// defines whether absence is permitted.
+public nonisolated struct Strato_Agent_V1_ObservedStateReportConfirmedAbsencesSection: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Collection contents; the enclosing field carries presence.
+  public var values: [Strato_Agent_V1_ConfirmedWorkloadAbsence] = []
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -24073,7 +24159,7 @@ nonisolated extension Strato_Agent_V1_ObservedSnapshotState: SwiftProtobuf.Messa
 
 nonisolated extension Strato_Agent_V1_ObservedStateReport: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ObservedStateReport"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}timestamp\0\u{3}agent_id\0\u{1}vms\0\u{1}sandboxes\0\u{1}resources\0\u{3}resource_enforcement\0\u{3}host_resource_telemetry\0\u{3}agent_update_status\0\u{1}unrecognized\0\u{3}teardown_refusal\0\u{3}manifest_status\0\u{1}volumes\0\u{1}snapshots\0\u{3}load_balancers\0\u{1}networks\0\u{3}security_groups\0\u{3}port_memberships\0\u{3}storage_devices\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}timestamp\0\u{3}agent_id\0\u{1}vms\0\u{1}sandboxes\0\u{1}resources\0\u{3}resource_enforcement\0\u{3}host_resource_telemetry\0\u{3}agent_update_status\0\u{1}unrecognized\0\u{3}teardown_refusal\0\u{3}manifest_status\0\u{1}volumes\0\u{1}snapshots\0\u{3}load_balancers\0\u{1}networks\0\u{3}security_groups\0\u{3}port_memberships\0\u{3}storage_devices\0\u{3}confirmed_absences\0")
 
   fileprivate class _StorageClass {
     var _requestID: String? = nil
@@ -24095,6 +24181,7 @@ nonisolated extension Strato_Agent_V1_ObservedStateReport: SwiftProtobuf.Message
     var _securityGroups: Strato_Agent_V1_ObservedStateReportSecurityGroupsSection? = nil
     var _portMemberships: Strato_Agent_V1_ObservedStateReportPortMembershipsSection? = nil
     var _storageDevices: Strato_Agent_V1_ObservedStateReportStorageDevicesSection? = nil
+    var _confirmedAbsences: Strato_Agent_V1_ObservedStateReportConfirmedAbsencesSection? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -24124,6 +24211,7 @@ nonisolated extension Strato_Agent_V1_ObservedStateReport: SwiftProtobuf.Message
       _securityGroups = source._securityGroups
       _portMemberships = source._portMemberships
       _storageDevices = source._storageDevices
+      _confirmedAbsences = source._confirmedAbsences
     }
   }
 
@@ -24161,6 +24249,7 @@ nonisolated extension Strato_Agent_V1_ObservedStateReport: SwiftProtobuf.Message
         case 17: try { try decoder.decodeSingularMessageField(value: &_storage._securityGroups) }()
         case 18: try { try decoder.decodeSingularMessageField(value: &_storage._portMemberships) }()
         case 19: try { try decoder.decodeSingularMessageField(value: &_storage._storageDevices) }()
+        case 20: try { try decoder.decodeSingularMessageField(value: &_storage._confirmedAbsences) }()
         default: break
         }
       }
@@ -24230,6 +24319,9 @@ nonisolated extension Strato_Agent_V1_ObservedStateReport: SwiftProtobuf.Message
       try { if let v = _storage._storageDevices {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 19)
       } }()
+      try { if let v = _storage._confirmedAbsences {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 20)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -24258,6 +24350,7 @@ nonisolated extension Strato_Agent_V1_ObservedStateReport: SwiftProtobuf.Message
         if _storage._securityGroups != rhs_storage._securityGroups {return false}
         if _storage._portMemberships != rhs_storage._portMemberships {return false}
         if _storage._storageDevices != rhs_storage._storageDevices {return false}
+        if _storage._confirmedAbsences != rhs_storage._confirmedAbsences {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -26109,6 +26202,50 @@ nonisolated extension Strato_Agent_V1_UnrecognizedWorkload: SwiftProtobuf.Messag
     if lhs._workloadID != rhs._workloadID {return false}
     if lhs._observedGeneration != rhs._observedGeneration {return false}
     if lhs._status != rhs._status {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_ConfirmedWorkloadAbsence: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ConfirmedWorkloadAbsence"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}kind\0\u{3}workload_id\0\u{1}generation\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularEnumField(value: &self._kind) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self._workloadID) }()
+      case 3: try { try decoder.decodeSingularInt64Field(value: &self._generation) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._kind {
+      try visitor.visitSingularEnumField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._workloadID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._generation {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 3)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_ConfirmedWorkloadAbsence, rhs: Strato_Agent_V1_ConfirmedWorkloadAbsence) -> Bool {
+    if lhs._kind != rhs._kind {return false}
+    if lhs._workloadID != rhs._workloadID {return false}
+    if lhs._generation != rhs._generation {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -29197,6 +29334,36 @@ nonisolated extension Strato_Agent_V1_ObservedStateReportStorageDevicesSection: 
   }
 
   public static func ==(lhs: Strato_Agent_V1_ObservedStateReportStorageDevicesSection, rhs: Strato_Agent_V1_ObservedStateReportStorageDevicesSection) -> Bool {
+    if lhs.values != rhs.values {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_ObservedStateReportConfirmedAbsencesSection: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ObservedStateReportConfirmedAbsencesSection"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}values\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.values) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.values.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.values, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_ObservedStateReportConfirmedAbsencesSection, rhs: Strato_Agent_V1_ObservedStateReportConfirmedAbsencesSection) -> Bool {
     if lhs.values != rhs.values {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
