@@ -264,6 +264,33 @@ struct DomainMemoryInventoryTests {
         #expect(layout.shortfall(forTotal: 4 * Self.gib) == 2 * Self.gib)
     }
 
+    /// libvirt's balloon covers boot memory only, and it refuses more than that
+    /// for a domain with a virtio-mem device.
+    @Test("the balloon is sized from boot memory, below what virtio-mem plugged in")
+    func balloonWithVirtioMem() throws {
+        let layout = try DomainMemoryInventory.memoryLayout(
+            inDomainXML: Self.domain(Self.virtioMemDevice))
+        let gib = Self.gib
+
+        // 2 GiB boot, grown to 6 GiB: a full grant is a deflated balloon.
+        #expect(layout.balloonBytes(forTotal: 6 * gib, granted: 6 * gib) == 2 * gib)
+        #expect(layout.balloonBytes(forTotal: 5 * gib, granted: 6 * gib) == gib)
+        // The plugged 4 GiB is out of the balloon's reach.
+        #expect(layout.balloonBytes(forTotal: 3 * gib, granted: 6 * gib) == layout.virtioMem?.blockBytes)
+        // Nothing plugged in, so the balloon is the whole target.
+        #expect(layout.balloonBytes(forTotal: gib, granted: 2 * gib) == gib)
+        // Never above the grant.
+        #expect(layout.balloonBytes(forTotal: 8 * gib, granted: 2 * gib) == 2 * gib)
+    }
+
+    @Test("without a memory device the balloon target is clamped to the domain")
+    func balloonWithoutDevice() throws {
+        let layout = try DomainMemoryInventory.memoryLayout(
+            inDomainXML: Self.domain("", memoryKiB: 2_097_152))
+        #expect(layout.balloonBytes(forTotal: Self.gib, granted: 2 * Self.gib) == Self.gib)
+        #expect(layout.balloonBytes(forTotal: 4 * Self.gib, granted: 4 * Self.gib) == 2 * Self.gib)
+    }
+
     /// The fragment libvirt matches an update against. It has to preserve the
     /// complete live device, including the alias and address libvirt assigned,
     /// while changing only the requested allocation.

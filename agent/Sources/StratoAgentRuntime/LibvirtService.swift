@@ -2150,28 +2150,19 @@ actor LibvirtService: HypervisorService {
         guard requested != virtioMem.requestedBytes else { return }
 
         let xml = try DomainDeviceXML.memoryDevice(virtioMem, requestedBytes: requested)
-        let flags = live ? LibvirtDomain.affectLiveAndConfig : LibvirtDomain.affectConfig
-        try await call("libvirt-resize-memory", vmId: vmId) { client, deadline in
-            try await client.domainUpdateDeviceFlags(
-                dom: dom, xml: xml, flags: flags, deadline: deadline)
+        for flags in LibvirtDomain.memoryUpdateFlags(domainIsLive: live) {
+            try await call("libvirt-resize-memory", vmId: vmId) { client, deadline in
+                try await client.domainUpdateDeviceFlags(
+                    dom: dom, xml: xml, flags: flags, deadline: deadline)
+            }
         }
 
-        // The plugged region is only half of what the next boot reads. libvirt
-        // starts a domain at its initial memory, plugs the device's persisted
-        // `<requested>` in on top, and then — because `cur_balloon` differs
-        // from the total — drives the balloon to the persisted
-        // `<currentMemory>`, which for a VM defined with headroom is still its
-        // *boot* size. Without this write a VM grown to 6 GiB comes back from a
-        // power cycle with 6 GiB plugged and the balloon squeezing it to 2, and
-        // the reconciler sees the spec it recorded as already applied.
-        //
-        // This is not the hazard `applyBalloonTarget` refuses below. There,
-        // `<currentMemory>` *is* the boot size, because a VM with no memory
-        // device has nowhere else to put one; here the boot size lives in
-        // `<memory>` minus the device, so writing the allocation cannot change
-        // what the VM boots with.
-        try await setDefinedAllocation(dom, vmId: vmId, bytes: spec.memoryBytes)
-
+        // `<currentMemory>` is left at the boot size on purpose. For a domain
+        // with a virtio-mem device it is the balloon's share of *boot* memory
+        // and nothing else: libvirt starts the guest with that much and plugs
+        // the persisted `<requested>` in on top. It also refuses a larger value
+        // ("cannot set memory higher than max memory"), because the device's
+        // region does not count towards what this call may set.
         logger.info(
             "Requested virtio-mem resize",
             metadata: [
@@ -2238,23 +2229,22 @@ actor LibvirtService: HypervisorService {
     /// nothing to drive. Live only, and for a VM with no memory device that is
     /// load-bearing: there `<currentMemory>` in the definition *is* the boot
     /// size — `<memory>` minus no devices — so writing a balloon target to it
-    /// would quietly change what the VM boots with. (A VM with headroom keeps
-    /// its boot size in `<memory>` minus the device instead, which is why
-    /// `resizeMemory` can persist that VM's allocation without the same risk.)
+    /// would quietly change what the VM boots with.
     ///
-    /// Clamped to `layout.maximumBytes`, which is the ceiling as the **live**
-    /// domain has it: `layout` is read before the resize, and the only thing
-    /// that could have moved the ceiling since is `setDefinedMemory`, which
-    /// writes `CONFIG` alone and so cannot have raised the live one. Asking the
+    /// The size asked for comes from `DomainMemoryLayout.balloonBytes`, because
+    /// libvirt's number covers boot memory only and refuses anything above it.
+    ///
+    /// `layout` is the **live** domain as it was read before the resize, and that
+    /// is the correct reading rather than a stale one: `setDefinedMemory` writes
+    /// `CONFIG` alone and so cannot have raised the live ceiling. Asking the
     /// balloon for a size the running guest cannot hold would fail every resize
-    /// of a no-headroom VM with a warning about a bound the operator did not
-    /// set — so the pre-resize reading is the correct one here, not a stale one.
+    /// of a no-headroom VM with a warning about a bound the operator did not set.
     private func applyBalloonTarget(
         _ dom: Domain, vmId: String, spec: VMSpec, layout: DomainMemoryLayout
     ) async {
-        let target = min(
-            spec.hasBalloonTargetBytes ? spec.balloonTargetBytes : spec.memoryBytes, spec.memoryBytes,
-            layout.maximumBytes)
+        let target = layout.balloonBytes(
+            forTotal: spec.hasBalloonTargetBytes ? spec.balloonTargetBytes : spec.memoryBytes,
+            granted: spec.memoryBytes)
         do {
             try await call("libvirt-balloon-target", vmId: vmId) { client, deadline in
                 try await client.domainSetMemory(

@@ -156,6 +156,16 @@ struct LibvirtDomainTests {
         #expect(LibvirtDomain.affectMaximum == 4)
     }
 
+    /// libvirt finds the live device by its alias, which the persistent
+    /// definition does not have, so one combined update matches nothing.
+    @Test("A running memory resize updates the definition, then the live guest")
+    func runningMemoryResizeUsesSeparateUpdates() {
+        #expect(
+            LibvirtDomain.memoryUpdateFlags(domainIsLive: true)
+                == [LibvirtDomain.affectConfig, LibvirtDomain.affectLive])
+        #expect(LibvirtDomain.memoryUpdateFlags(domainIsLive: false) == [LibvirtDomain.affectConfig])
+    }
+
     @Test("A running vCPU shrink is refused instead of becoming a config-only success")
     func runningVCPUShrinkIsNotAnOnlineResize() throws {
         #expect(

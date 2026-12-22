@@ -295,6 +295,23 @@ public enum LibvirtDomain {
         return domainIsLive ? affectLiveAndConfig : affectConfig
     }
 
+    /// Flags for each `virDomainUpdateDeviceFlags` call that moves a virtio-mem
+    /// device's `<requested>`, in the order the calls must be made.
+    ///
+    /// A running domain takes two calls. The live device can only be addressed
+    /// by the `<alias>` libvirt gave it at start, and the persistent definition
+    /// has no alias. libvirt ignores the alias in a config-only update, but in a
+    /// combined live-and-config one it looks for it in both and refuses with
+    /// "memory not found".
+    ///
+    /// The definition is written first. A resize compares against the *live*
+    /// `<requested>`, so a failure between the calls leaves a difference for the
+    /// next reconcile to see. The other order would leave the live guest looking
+    /// finished and the definition stale until the next boot.
+    public static func memoryUpdateFlags(domainIsLive: Bool) -> [UInt32] {
+        domainIsLive ? [affectConfig, affectLive] : [affectConfig]
+    }
+
     /// `virDomainXMLFlags.VIR_DOMAIN_XML_INACTIVE` — describe the domain's
     /// persistent definition rather than the running guest.
     ///
