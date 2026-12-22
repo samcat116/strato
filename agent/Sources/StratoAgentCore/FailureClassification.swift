@@ -34,9 +34,10 @@ public enum FailureClassification: Sendable, Equatable {
     /// port on a shared site NB whose switch the site's network controller
     /// hasn't realized yet (issue #343). Not a failure at all: the reconciler
     /// reports no error (an error would fail the pending operation on the
-    /// control plane) and burns no retry budget; the periodic level-triggered
-    /// sync re-drives the item until the dependency lands, with the control
-    /// plane's operation completion budget as the backstop.
+    /// control plane) and burns no retry budget. The item is re-driven whenever
+    /// other work on this host may have satisfied it (STR-385) and on every
+    /// level-triggered sync, with the control plane's operation completion
+    /// budget as the backstop.
     case waitingOnDependency
 }
 

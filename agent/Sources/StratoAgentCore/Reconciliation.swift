@@ -138,6 +138,21 @@ public actor Reconciler {
     /// `convergencePhase` in observed reports.
     private var currentPhase: [WorkloadRef: String] = [:]
     private var failures: [WorkloadRef: ConvergenceFailure] = [:]
+    /// The most recent sync this host could plan against, kept so that work
+    /// waiting on a local dependency can be planned again without another one
+    /// (STR-385). Nil until the first sync, and after one that arrived while
+    /// the host could not enumerate its own workloads.
+    private var latestSync: DesiredStateMessage?
+    /// Workloads whose last pass stopped at `waitingOnDependency`. Tombstones
+    /// are left out: every teardown is admitted through the blast-radius
+    /// guard, which judges a whole sync.
+    private var waiting: Set<WorkloadRef> = []
+    /// Counts the local changes that could have satisfied a dependency. An item
+    /// compares it across its own pass, so a dependency that lands between the
+    /// check that missed it and the wait being recorded is not lost.
+    private var dependencyEpoch: UInt64 = 0
+    /// Coalesces a burst of convergences into one re-plan of the waiting set.
+    private var waitingRetryQueued = false
     /// Number of permanent failures that have suppressed their first retry.
     /// Process-local by design; it resets when the agent restarts.
     public private(set) var retryCapSuppressions = 0
@@ -279,7 +294,6 @@ public actor Reconciler {
             logger.error("Refusing invalid desired-state snapshot")
             return
         }
-        let tombstones = message.tombstones.values
 
         // Instance metadata is recorded before anything else this sync does,
         // and deliberately outside the presence guard below: the store is a
@@ -317,6 +331,7 @@ public actor Reconciler {
                     "syncId": .string(message.syncID),
                     "desiredVMs": .stringConvertible(message.vms.values.count),
                 ])
+            latestSync = nil
             // Nothing can be held against a host we cannot see, and last
             // sync's held set describes a reality we no longer observe.
             if !unrecognized.isEmpty {
@@ -326,9 +341,75 @@ public actor Reconciler {
             return
         }
 
+        latestSync = message
         await actuator.prepareManagedVolumeInventory(
             from: message.vms.values, desiredVolumes: message.volumes.values)
 
+        let plan = await planConvergence(of: message)
+
+        // Wholesale replacement, including the sandbox half's absence when the
+        // control plane doesn't speak sandbox sync: the report must describe
+        // what *this* sync failed to account for, never an older one's leftovers.
+        let heldChanged = unrecognized != plan.unrecognized
+        unrecognized = plan.unrecognized
+        var items = plan.items
+        let refusalChanged = applyTeardownGuard(
+            to: &items, syncId: message.syncID, present: plan.population)
+
+        logger.debug(
+            "Applying desired-state sync",
+            metadata: [
+                "syncId": .string(message.syncID),
+                "desiredVMs": .stringConvertible(message.vms.values.count),
+                "presentVMs": .stringConvertible(plan.population[.vm] ?? 0),
+                "desiredSandboxes": .stringConvertible(message.sandboxes.values.count),
+                "presentSandboxes": .stringConvertible(plan.population[.sandbox] ?? 0),
+                "desiredVolumes": .stringConvertible(message.volumes.values.count),
+                "presentVolumes": .stringConvertible(plan.population[.volume] ?? 0),
+                "desiredSnapshots": .stringConvertible(message.snapshots.values.count),
+                "presentSnapshots": .stringConvertible(
+                    plan.population.filter { $0.key.isSnapshotArtifact }.values.reduce(0, +)),
+                "unrecognized": .stringConvertible(plan.unrecognized.count),
+                "workItems": .stringConvertible(items.count),
+            ])
+        if !plan.unrecognized.isEmpty {
+            logger.warning(
+                "Holding workloads the control plane did not account for; awaiting its decision",
+                metadata: [
+                    "syncId": .string(message.syncID),
+                    "count": .stringConvertible(plan.unrecognized.count),
+                    "workloadIds": .string(
+                        plan.unrecognized.map { "\($0.kind.protocolValue):\($0.workloadID)" }
+                            .joined(separator: ",")),
+                ])
+        }
+
+        let advancedWithoutWork = await admit(items)
+
+        // Generations that advanced with no runtime work still need a fresh
+        // report, or the control plane would wait a full heartbeat interval to
+        // learn `observed_generation` caught up (and to complete operations).
+        // Newly held workloads and teardown refusals report immediately for the
+        // same reason: the held set is one half of a round trip the control
+        // plane can only finish once it has seen it.
+        if advancedWithoutWork || heldChanged || refusalChanged {
+            await actuator.convergenceDidChange()
+        }
+    }
+
+    /// One sync diffed against what this host holds right now.
+    private struct ConvergencePlan {
+        /// In enqueue order.
+        var items: [ReconcileWorkItem]
+        var unrecognized: [UnrecognizedWorkload]
+        /// Present workloads per kind, the teardown guard's denominators.
+        var population: [WorkloadKind: Int]
+    }
+
+    /// Diff `message` against the host, without changing any reconciler state.
+    /// The caller has already established that presence is complete.
+    private func planConvergence(of message: DesiredStateMessage) async -> ConvergencePlan {
+        let tombstones = message.tombstones.values
         let presentVMs = await actuator.observedPresence()
         // The durable half of the reconciler's memory (STR-151). `lastApplied`
         // is in-process and resets with the agent, which is exactly right for a
@@ -388,17 +469,12 @@ public actor Reconciler {
                 ])
         }
 
-        var presentSandboxCount = 0
-        var sandboxPlan = ReconcilePlan()
-        do {
-            let presentSandboxes = await actuator.observedSandboxPresence()
-            presentSandboxCount = presentSandboxes.count
-            sandboxPlan = Self.planSandboxes(
-                desired: message.sandboxes.values, present: presentSandboxes,
-                lastApplied: appliedGenerations(kind: .sandbox), tombstones: tombstones,
-                appliedEdges: appliedEdges)
-            plan.unrecognized += sandboxPlan.unrecognized
-        }
+        let presentSandboxes = await actuator.observedSandboxPresence()
+        let sandboxPlan = Self.planSandboxes(
+            desired: message.sandboxes.values, present: presentSandboxes,
+            lastApplied: appliedGenerations(kind: .sandbox), tombstones: tombstones,
+            appliedEdges: appliedEdges)
+        plan.unrecognized += sandboxPlan.unrecognized
 
         // Enqueue order matters even though multi-lane items already give
         // mutual exclusion: holding two lanes guarantees isolation, not
@@ -443,48 +519,18 @@ public actor Reconciler {
         plan.items =
             volumeData + vmPlan.items + volumeAttachment + requiredCaptures + sandboxPlan.items + remainingSnapshots
 
-        // Wholesale replacement, including the sandbox half's absence when the
-        // control plane doesn't speak sandbox sync: the report must describe
-        // what *this* sync failed to account for, never an older one's leftovers.
-        let heldChanged = unrecognized != plan.unrecognized
-        unrecognized = plan.unrecognized
-        var items = plan.items
         var population: [WorkloadKind: Int] = [
             .vm: presentVMs.count,
-            .sandbox: presentSandboxCount,
+            .sandbox: presentSandboxes.count,
             .volume: presentVolumeCount,
         ]
         population.merge(presentSnapshotCounts) { _, new in new }
-        let refusalChanged = applyTeardownGuard(
-            to: &items, syncId: message.syncID, present: population)
+        return ConvergencePlan(items: plan.items, unrecognized: plan.unrecognized, population: population)
+    }
 
-        logger.debug(
-            "Applying desired-state sync",
-            metadata: [
-                "syncId": .string(message.syncID),
-                "desiredVMs": .stringConvertible(message.vms.values.count),
-                "presentVMs": .stringConvertible(presentVMs.count),
-                "desiredSandboxes": .stringConvertible(message.sandboxes.values.count),
-                "presentSandboxes": .stringConvertible(presentSandboxCount),
-                "desiredVolumes": .stringConvertible(message.volumes.values.count),
-                "presentVolumes": .stringConvertible(presentVolumeCount),
-                "desiredSnapshots": .stringConvertible(message.snapshots.values.count),
-                "presentSnapshots": .stringConvertible(presentSnapshotCounts.values.reduce(0, +)),
-                "unrecognized": .stringConvertible(plan.unrecognized.count),
-                "workItems": .stringConvertible(items.count),
-            ])
-        if !plan.unrecognized.isEmpty {
-            logger.warning(
-                "Holding workloads the control plane did not account for; awaiting its decision",
-                metadata: [
-                    "syncId": .string(message.syncID),
-                    "count": .stringConvertible(plan.unrecognized.count),
-                    "workloadIds": .string(
-                        plan.unrecognized.map { "\($0.kind.protocolValue):\($0.workloadID)" }
-                            .joined(separator: ",")),
-                ])
-        }
-
+    /// Accept and enqueue planned work. Returns whether any generation advanced
+    /// without runtime work, which nothing else will report.
+    private func admit(_ items: [ReconcileWorkItem]) async -> Bool {
         var advancedWithoutWork = false
         for item in items {
             guard shouldExecute(item) else { continue }
@@ -519,14 +565,62 @@ public actor Reconciler {
                 await self?.execute(item)
             }
         }
+        return advancedWithoutWork
+    }
 
-        // Generations that advanced with no runtime work still need a fresh
-        // report, or the control plane would wait a full heartbeat interval to
-        // learn `observed_generation` caught up (and to complete operations).
-        // Newly held workloads and teardown refusals report immediately for the
-        // same reason: the held set is one half of a round trip the control
-        // plane can only finish once it has seen it.
-        if advancedWithoutWork || heldChanged || refusalChanged {
+    // MARK: Retrying dependency waits
+
+    /// Something on this host changed that work in `waiting` may have been
+    /// waiting for: a workload came into existence, or an item let go of what it
+    /// was holding (a restore permit, say) by finishing, well or badly.
+    ///
+    /// Without this the wait lasts until the next sync, and an idle long-poll
+    /// holds that back for its whole window (STR-385). A new VM hits it
+    /// routinely: its boot volume is materialized first and waits for the VM to
+    /// attach to, then the VM is defined and waits for that volume's final size.
+    ///
+    /// The retry cannot spin. It fires only when an item leaves the waiting set
+    /// or a workload is created, never because an item waited again.
+    private func dependencyMayHaveLanded() async {
+        dependencyEpoch &+= 1
+        await retryWaitingWork()
+    }
+
+    /// Queue one re-plan of the waiting set, on the lane desired-state syncs
+    /// use, so it cannot interleave with a newer sync being applied.
+    private func retryWaitingWork() async {
+        guard !waiting.isEmpty, !waitingRetryQueued else { return }
+        waitingRetryQueued = true
+        await queue.enqueue(keys: [MessageEnvelope.reconcileLane]) { [weak self] in
+            await self?.replanWaitingWork()
+        }
+    }
+
+    /// Plan the waiting workloads again from the desired state already held.
+    ///
+    /// They are re-planned rather than re-run because the first pass may have
+    /// got part of the way: a volume that was created and could not attach needs
+    /// an attach or a grow now, not another create. Everything else in the sync
+    /// is left alone, so drift correction, blocked retries, the held set and
+    /// teardowns keep the control plane's cadence.
+    private func replanWaitingWork() async {
+        waitingRetryQueued = false
+        // Taken whole. An item that still has to wait puts itself back, and one
+        // the plan no longer mentions has nothing left to wait for.
+        let candidates = waiting
+        waiting = []
+        guard !candidates.isEmpty, let message = latestSync, await actuator.presenceIsComplete() else { return }
+        let items = await planConvergence(of: message).items.filter {
+            !$0.isTombstone && candidates.contains(WorkloadRef($0))
+        }
+        guard !items.isEmpty else { return }
+        logger.debug(
+            "Retrying work that was waiting on a dependency",
+            metadata: [
+                "syncId": .string(message.syncID),
+                "workItems": .stringConvertible(items.count),
+            ])
+        if await admit(items) {
             await actuator.convergenceDidChange()
         }
     }
@@ -771,6 +865,11 @@ public actor Reconciler {
 
     private func execute(_ item: ReconcileWorkItem) async {
         let ref = WorkloadRef(item)
+        waiting.remove(ref)
+        let epochAtStart = dependencyEpoch
+        /// Whether this pass brought the workload under management, which is
+        /// what most waits are for. It counts even when a later step stops it.
+        var becamePresent = false
         await actuator.retireGuestConfigObservation(item)
         await actuator.resourceEnforcementWillConverge(item)
         var executingStep: ReconcileStep?
@@ -860,6 +959,7 @@ public actor Reconciler {
                         try await self.actuator.perform(step, item: item)
                     }
                 }
+                if step == .create || step == .adopt { becamePresent = true }
                 index += 1
             }
             // A VM that just left this host takes its metadata with it
@@ -908,13 +1008,14 @@ public actor Reconciler {
             // hasn't realized this workload's switch in the shared NB yet) is
             // not a failure: recording it would report `lastError` and fail
             // the pending operation on the control plane before the dependency
-            // has a chance to land. Record nothing and burn no attempts — the
-            // periodic level-triggered sync re-drives the item, and the
-            // operation's completion budget backstops a dependency that never
-            // arrives.
+            // has a chance to land. Record no failure and burn no attempts: the
+            // item is planned again as soon as other work here changes something
+            // it could be waiting for, and on every sync for a dependency only
+            // another host can satisfy. The operation's completion budget
+            // backstops one that never arrives.
             if classification == .waitingOnDependency {
                 logger.info(
-                    "Workload convergence waiting on a dependency; will retry on the next sync",
+                    "Workload convergence waiting on a dependency; will retry when it may have landed",
                     metadata: [
                         "kind": .string(item.kind.protocolValue),
                         "workloadId": .string(item.id),
@@ -924,6 +1025,12 @@ public actor Reconciler {
                 if inFlight[ref] == item.generation {
                     inFlight.removeValue(forKey: ref)
                     currentPhase.removeValue(forKey: ref)
+                }
+                if !item.isTombstone { waiting.insert(ref) }
+                if becamePresent {
+                    await dependencyMayHaveLanded()
+                } else if dependencyEpoch != epochAtStart {
+                    await retryWaitingWork()
                 }
                 await actuator.convergenceDidChange()
                 return
@@ -1005,6 +1112,7 @@ public actor Reconciler {
             inFlight.removeValue(forKey: ref)
             currentPhase.removeValue(forKey: ref)
         }
+        await dependencyMayHaveLanded()
         await actuator.convergenceDidChange()
     }
 
