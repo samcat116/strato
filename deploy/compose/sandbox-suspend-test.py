@@ -88,12 +88,35 @@ def percentile(values: list[float], p: float) -> float:
 
 
 class API:
-    def __init__(self, origin: str, key: str, ca_file: str | None):
+    def __init__(self, origin: str, key: str, ca_file: str | None, rate: float):
         self.origin = origin.rstrip("/")
         self.key = key
         self.context = ssl.create_default_context(cafile=ca_file) if ca_file else None
+        # The control plane rate-limits each caller (RATE_LIMIT_API_MAX per
+        # window, 300/min by default). Pace every request this run makes, so a
+        # burst's parallel waiters share the budget instead of tripping it.
+        self.interval = 1 / rate if rate > 0 else 0
+        self.pace_lock = threading.Lock()
+        self.next_slot = 0.0
+
+    def pace(self) -> None:
+        with self.pace_lock:
+            now = time.monotonic()
+            slot = max(now, self.next_slot)
+            self.next_slot = slot + self.interval
+        if slot > now:
+            time.sleep(slot - now)
 
     def call(self, method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
+        for _ in range(5):
+            code, payload, retry_after = self.call_once(method, path, body)
+            if code != 429:
+                return code, payload
+            time.sleep(min(max(retry_after, 1.0), 15.0))
+        return code, payload
+
+    def call_once(self, method: str, path: str, body: dict | None) -> tuple[int, dict, float]:
+        self.pace()
         data = None if body is None else json.dumps(body).encode()
         request = urllib.request.Request(self.origin + path, data=data, method=method)
         request.add_header("Authorization", f"Bearer {self.key}")
@@ -102,13 +125,17 @@ class API:
         try:
             with urllib.request.urlopen(request, context=self.context, timeout=60) as response:
                 raw = response.read()
-                return response.status, json.loads(raw) if raw else {}
+                return response.status, json.loads(raw) if raw else {}, 0.0
         except urllib.error.HTTPError as error:
             raw = error.read()
             try:
-                return error.code, json.loads(raw) if raw else {}
+                retry_after = float(error.headers.get("Retry-After") or 0)
+            except ValueError:
+                retry_after = 0.0
+            try:
+                return error.code, json.loads(raw) if raw else {}, retry_after
             except json.JSONDecodeError:
-                return error.code, {"raw": raw.decode(errors="replace")}
+                return error.code, {"raw": raw.decode(errors="replace")}, retry_after
 
     def expect(self, label: str, method: str, path: str, status: int, body: dict | None = None) -> dict:
         code, payload = self.call(method, path, body)
@@ -176,7 +203,7 @@ class Host:
 class Run:
     def __init__(self, args: argparse.Namespace):
         self.args = args
-        self.api = API(args.origin, args.api_key, args.ca_file)
+        self.api = API(args.origin, args.api_key, args.ca_file, args.api_rate)
         self.created: list[str] = []
         self.lock = threading.Lock()
         self.config_dir = tempfile.mkdtemp(prefix="str312-cli-")
@@ -205,7 +232,10 @@ class Run:
         sandbox_id = accepted["resource"]["id"]
         with self.lock:
             self.created.append(sandbox_id)
-        self.wait(sandbox_id, accepted["targetGeneration"], f"create {name}", status="Running")
+        # A sandbox created without restoreFrom converges to Stopped; the
+        # workload runs only after an explicit start.
+        self.wait(sandbox_id, accepted["targetGeneration"], f"create {name}", status="Stopped")
+        self.start(sandbox_id)
         return sandbox_id
 
     def detail(self, sandbox_id: str) -> dict:
@@ -513,6 +543,10 @@ def parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--network", help="Logical network UUID; omit for a NIC-less sandbox.")
     parser.add_argument("--quota", help="Quota UUID whose reserved usage covers --project.")
     parser.add_argument("--strato", default="strato", help="Path to the strato CLI.")
+    parser.add_argument("--api-rate", type=float, default=4.0,
+                        help="Most API requests per second this run sends, below the control plane's "
+                             "per-caller limit (default 4; 0 = unpaced). Agent restore times are unaffected; "
+                             "client latencies are measured at this polling resolution.")
     parser.add_argument("--ca-file",
                         help="CA bundle for this script's own API calls. The strato CLI used for guest exec "
                              "reads only the system trust store, so a private CA must also be installed there.")

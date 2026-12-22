@@ -2223,6 +2223,81 @@ final class SandboxTests {
         }
     }
 
+    /// A plain stop suspends whenever it can (STR-312), and falls back to the
+    /// historical pause when the agent hasn't reported a checkpoint estimate or
+    /// the project's storage quota can't hold one. An explicit `suspend: true`
+    /// still refuses instead of downgrading.
+    @Test(
+        "A plain stop suspends when admissible and pauses otherwise",
+        arguments: [
+            (estimate: Int64?.some(512), storageGB: Double?.none, expected: DesiredSandboxStatus.suspended),
+            (estimate: nil, storageGB: nil, expected: .stopped),
+            (estimate: 2 << 30, storageGB: 1, expected: .stopped),
+        ])
+    func defaultStopSuspendsWhenAdmissible(
+        estimate: Int64?, storageGB: Double?, expected: DesiredSandboxStatus
+    ) async throws {
+        try await withSandboxTestApp { app, _, project, sandbox, token in
+            _ = try await self.registerAgent(app: app, sandbox: sandbox)
+            if let storageGB {
+                _ = try await TestDataBuilder(db: app.db).createResourceQuota(
+                    name: "tight storage", maxStorageGB: storageGB, project: project)
+            }
+            sandbox.status = .running
+            sandbox.desiredStatus = .running
+            sandbox.observedGeneration = 1
+            sandbox.generation = 1
+            sandbox.suspensionStorageEstimateBytes = estimate
+            try await sandbox.save(on: app.db)
+            try await app.testing().test(
+                .POST, "/api/sandboxes/\(sandbox.id!)/stop",
+                beforeRequest: { req in req.headers.bearerAuthorization = .init(token: token) },
+                afterResponse: { response in #expect(response.status == .accepted) })
+            let reopened = try #require(try await Sandbox.find(sandbox.id, on: app.db))
+            #expect(reopened.desiredStatus == expected)
+            #expect(reopened.suspensionComputeReserved)
+            #expect(reopened.suspensionStorageBytes == (expected == .suspended ? estimate ?? 0 : 0))
+        }
+    }
+
+    @Test("Explicit suspend refuses over quota and explicit pause never suspends")
+    func explicitStopModes() async throws {
+        try await withSandboxTestApp { app, _, project, sandbox, token in
+            _ = try await self.registerAgent(app: app, sandbox: sandbox)
+            _ = try await TestDataBuilder(db: app.db).createResourceQuota(
+                name: "tight storage", maxStorageGB: 1, project: project)
+            sandbox.status = .running
+            sandbox.desiredStatus = .running
+            sandbox.observedGeneration = 1
+            sandbox.generation = 1
+            sandbox.suspensionStorageEstimateBytes = 2 << 30
+            try await sandbox.save(on: app.db)
+            try await app.testing().test(
+                .POST, "/api/sandboxes/\(sandbox.id!)/stop",
+                beforeRequest: { req in
+                    req.headers.bearerAuthorization = .init(token: token)
+                    try req.content.encode(["suspend": true])
+                },
+                afterResponse: { response in #expect(response.status == .forbidden) })
+            var reopened = try #require(try await Sandbox.find(sandbox.id, on: app.db))
+            #expect(reopened.desiredStatus == .running)
+            #expect(reopened.suspensionStorageBytes == 0)
+
+            reopened.suspensionStorageEstimateBytes = 512
+            try await reopened.save(on: app.db)
+            try await app.testing().test(
+                .POST, "/api/sandboxes/\(sandbox.id!)/stop",
+                beforeRequest: { req in
+                    req.headers.bearerAuthorization = .init(token: token)
+                    try req.content.encode(["suspend": false])
+                },
+                afterResponse: { response in #expect(response.status == .accepted) })
+            reopened = try #require(try await Sandbox.find(sandbox.id, on: app.db))
+            #expect(reopened.desiredStatus == .stopped)
+            #expect(reopened.suspensionStorageBytes == 0)
+        }
+    }
+
     @Test("Failed pre-destruction capture releases staging admission only after owner cleanup evidence")
     func suspensionFailedCaptureStorageCleanup() async throws {
         try await withSandboxTestApp { app, _, _, sandbox, _ in

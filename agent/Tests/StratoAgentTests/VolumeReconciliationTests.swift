@@ -708,6 +708,22 @@ struct VolumeReconciliationTests {
     /// empty inventory, because an empty inventory is authoritative — it would
     /// make this sync plan a create for every volume the control plane wants
     /// here, over bytes that are almost certainly still on disk.
+    /// STR-386: an absence is confirmed only from an inventory that was read.
+    @Test("A deleted volume is confirmed absent only while its store is readable")
+    func absenceNeedsAReadableStore() async {
+        let volumeId = UUID()
+        let actuator = MockVolumeActuator()
+        let reconciler = Self.reconciler(actuator)
+        let message = Self.sync(volumes: [Self.desired(volumeId, status: .absent, generation: 3)])
+
+        await reconciler.apply(message)
+        #expect(await reconciler.confirmedAbsences().map(\.workloadID) == [volumeId.uuidString])
+
+        await actuator.setInventoryReadable(false)
+        await reconciler.apply(message)
+        #expect(await reconciler.confirmedAbsences().isEmpty)
+    }
+
     @Test("A host that cannot enumerate its volume store converges nothing")
     func unreadableStoreConvergesNothing() async {
         let id = UUID()

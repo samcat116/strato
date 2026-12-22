@@ -1005,6 +1005,14 @@ which is an agent saying it cannot enumerate its own workloads at all (see
 [Storage](#when-the-manifest-cant-be-read-str-138)); the control plane applies
 nothing from its lists.
 
+Finished deletions are also said out loud, in `confirmedAbsences` (STR-386):
+every `.absent` entry of the last sync that this process deleted or found
+already gone. The control plane refuses an unexplained omission in the first
+report after a registration, and an agent that restarted right after a teardown
+has no work left that would change its next report. An artifact the report still
+lists, one that is still converging, and any family the agent cannot enumerate
+are never confirmed.
+
 ### Holding what the control plane didn't mention (STR-98)
 
 A workload present here that a sync doesn't list is not destroyed. The agent

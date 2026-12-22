@@ -1347,6 +1347,89 @@ struct ReconciliationTests {
         #expect(stillHeld.isEmpty)
     }
 
+    // MARK: - Confirmed absences (STR-386)
+
+    @Test("A restarted agent confirms a deletion that finished before it could report it")
+    func confirmsDeletionFoundAlreadyDone() async {
+        // The host is empty because the previous process finished the teardown.
+        // Nothing is left to do, so saying so is all this process can offer.
+        let vmId = UUID()
+        let actuator = MockActuator(presence: [:])
+        let reconciler = makeReconciler(actuator)
+        #expect(await reconciler.confirmedAbsences().isEmpty)
+
+        await reconciler.apply(Self.sync([Self.desired(vmId, status: .absent, generation: 4)]))
+        _ = await actuator.waitForReports(1)
+
+        #expect(await actuator.performed.isEmpty)
+        #expect(
+            await reconciler.confirmedAbsences()
+                == [ConfirmedWorkloadAbsence(kind: .vm, workloadId: vmId, generation: 4)])
+        // Reported at once, not on the next heartbeat.
+        #expect(await actuator.reportCount == 1)
+
+        // Repeats while the control plane still asks, and stops once it does not.
+        await reconciler.apply(Self.sync([Self.desired(vmId, status: .absent, generation: 4)]))
+        #expect(await reconciler.confirmedAbsences().count == 1)
+        await reconciler.apply(Self.sync([]))
+        #expect(await reconciler.confirmedAbsences().isEmpty)
+    }
+
+    @Test("A deletion is confirmed only after it succeeds")
+    func confirmsDeletionOnlyOnceDone() async {
+        struct Boom: Error {}
+        let vmId = UUID()
+        let actuator = MockActuator(presence: [vmId.uuidString: .managed(.running)])
+        await actuator.setFailure(Boom())
+        let reconciler = makeReconciler(actuator)
+
+        await reconciler.apply(Self.sync([Self.desired(vmId, status: .absent, generation: 2)]))
+        _ = await actuator.waitForReports(1)
+        #expect(await reconciler.confirmedAbsences().isEmpty)
+
+        await actuator.setFailure(nil)
+        await reconciler.apply(Self.sync([Self.desired(vmId, status: .absent, generation: 3)]))
+        _ = await actuator.waitForReports(2)
+        #expect(
+            await reconciler.confirmedAbsences()
+                == [ConfirmedWorkloadAbsence(kind: .vm, workloadId: vmId, generation: 3)])
+    }
+
+    @Test("A host that cannot see itself confirms nothing, not even what it confirmed before")
+    func blindHostConfirmsNothing() async {
+        let vmId = UUID()
+        let actuator = MockActuator(presence: [:])
+        let reconciler = makeReconciler(actuator)
+        let sync = Self.sync([Self.desired(vmId, status: .absent, generation: 2)])
+        await reconciler.apply(sync)
+        #expect(await reconciler.confirmedAbsences().count == 1)
+
+        await actuator.setPresenceComplete(false)
+        await reconciler.apply(sync)
+        #expect(await reconciler.confirmedAbsences().isEmpty)
+    }
+
+    @Test("A report never confirms an artifact it lists, or one in a store it could not read")
+    func confirmationsYieldToTheReport() {
+        let listed = UUID()
+        let gone = UUID()
+        let volume = UUID()
+        let checkpoint = UUID()
+        let all = [
+            ConfirmedWorkloadAbsence(kind: .vm, workloadId: listed, generation: 2),
+            ConfirmedWorkloadAbsence(kind: .vm, workloadId: gone, generation: 2),
+            ConfirmedWorkloadAbsence(kind: .volume, workloadId: volume, generation: 2),
+            ConfirmedWorkloadAbsence(kind: .vmCheckpoint, workloadId: checkpoint, generation: 2),
+        ]
+        let vms = [ObservedVMState(vmId: listed, status: .unknown, observedGeneration: 0)]
+        #expect(
+            all.omittingListed(vms: vms, sandboxes: [], volumes: nil, snapshots: nil).map(\.workloadID)
+                == [gone.uuidString])
+        #expect(
+            all.omittingListed(vms: vms, sandboxes: [], volumes: [], snapshots: []).map(\.workloadID)
+                == [gone.uuidString, volume.uuidString, checkpoint.uuidString])
+    }
+
     // MARK: - Blast-radius guard (STR-98 phase 2)
 
     @Test("A sync tombstoning the whole host is refused and reported")

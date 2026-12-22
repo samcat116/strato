@@ -1,10 +1,13 @@
 # Suspended sandboxes: STR-312
 
-The guarded lifecycle is wired end to end behind explicit opt-in. `POST stop`
-with `{"suspend": true}` requests durable suspension; an empty stop request keeps
-its existing pause behavior. `POST snapshots` with `stop=true,suspend=true` first
-captures the user-owned snapshot, then suspends the parent on its shared lane.
-Default idle policy remains disabled pending real VM acceptance.
+The guarded lifecycle is wired end to end, and a plain stop uses it. `POST stop`
+with no body (or no `suspend` field) suspends when the owning agent has reported a
+checkpoint estimate and the project's storage quota can hold it, and otherwise
+pauses as before. `{"suspend": true}` requires suspension and returns the
+refusal (`409` without an estimate, `403` over quota) instead of pausing;
+`{"suspend": false}` always pauses. `POST snapshots` with `stop=true,suspend=true`
+first captures the user-owned snapshot, then suspends the parent on its shared
+lane. Automatic idle suspension (STR-313) stays off by default.
 
 Wire version **68** adds desired and observed `Suspended`, a total internal
 checkpoint storage budget, an optional capture dependency and a retained
@@ -132,9 +135,11 @@ latency under a herd. `deploy/compose/sandbox-suspend-test.py` measures those on
 a Firecracker agent host; see
 [sandbox suspension in the E2E runbook](../development/e2e-testing.md#sandbox-suspension-str-312).
 The documented floor for a suspended sandbox is no Firecracker process and no
-cgroup memory on the host; only the checkpoint's bytes on disk remain. Until a
-run of that script on real KVM is recorded, this issue stays open and neither
-dependent feature (automatic idle suspension, UFFD restore) may be enabled.
+cgroup memory on the host; only the checkpoint's bytes on disk remain. A full
+run on real KVM (Firecracker 1.16.1, agent restart while suspended, a burst of 6
+against the default restore cap of 2) passed on 2026-12-22; the numbers are on
+STR-312. A 512 MiB sandbox's checkpoint took about 1 GiB of disk, and restore
+took about 0.8 s in the agent.
 
 Journal-backed wake and explicit restore bind the requested running generation before the first load await and recheck it immediately before the durable resuming commit and resume RPC. A newer stop or delete leaves the replacement paused; activity recovery after committed destruction is permitted only for the original suspension generation.
 

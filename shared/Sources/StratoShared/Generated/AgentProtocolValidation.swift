@@ -2275,6 +2275,7 @@ extension Strato_Agent_V1_ObservedStateReport {
         if hasSecurityGroups { try securityGroups.validateProtocol() }
         if hasPortMemberships { try portMemberships.validateProtocol() }
         if hasStorageDevices { try storageDevices.validateProtocol() }
+        if hasConfirmedAbsences { try confirmedAbsences.validateProtocol() }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
@@ -2294,6 +2295,7 @@ extension Strato_Agent_V1_ObservedStateReport {
         if hasSecurityGroups { try securityGroups.normalizeProtocolValues() }
         if hasPortMemberships { try portMemberships.normalizeProtocolValues() }
         if hasStorageDevices { try storageDevices.normalizeProtocolValues() }
+        if hasConfirmedAbsences { try confirmedAbsences.normalizeProtocolValues() }
     }
 }
 
@@ -2698,6 +2700,20 @@ extension Strato_Agent_V1_UnrecognizedWorkload {
         try requireProtocolField(hasWorkloadID)
         try requireProtocolField(UUID(uuidString: workloadID) != nil)
         try requireProtocolField(hasObservedGeneration)
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+        if hasWorkloadID { workloadID = try UUID(protocolString: workloadID).uuidString }
+    }
+}
+
+extension Strato_Agent_V1_ConfirmedWorkloadAbsence {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasKind)
+        try kind.validateProtocol()
+        try requireProtocolField(hasWorkloadID)
+        try requireProtocolField(UUID(uuidString: workloadID) != nil)
+        try requireProtocolField(hasGeneration)
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
@@ -3577,6 +3593,16 @@ extension Strato_Agent_V1_ObservedStateReportPortMembershipsSection {
 }
 
 extension Strato_Agent_V1_ObservedStateReportStorageDevicesSection {
+    public func validateProtocol() throws {
+        for item in values { try item.validateProtocol() }
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+        for index in values.indices { try values[index].normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_ObservedStateReportConfirmedAbsencesSection {
     public func validateProtocol() throws {
         for item in values { try item.validateProtocol() }
     }
