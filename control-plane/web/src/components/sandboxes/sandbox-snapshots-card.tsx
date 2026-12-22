@@ -4,7 +4,14 @@ import { formatDateTime } from "@/lib/format-time";
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Camera, CloudUpload, GitFork, Loader2 } from "lucide-react";
+import {
+  Camera,
+  CloudUpload,
+  GitFork,
+  History,
+  Loader2,
+  Trash2,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -24,6 +31,7 @@ import { useAcceptedMutation } from "@/lib/hooks/use-accepted-mutation";
 import { usePermissions } from "@/lib/hooks/use-permissions";
 import { sandboxCanBeSnapshotted } from "@/lib/sandbox-guards";
 import { useProjectContext } from "@/providers";
+import { confirmAction } from "@/providers/confirmation-provider";
 import type { Sandbox, SandboxSnapshot } from "@/types/api";
 import { formatMemory } from "@/lib/format-bytes";
 import { toast } from "sonner";
@@ -40,12 +48,25 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
   const { isLoading: isCreating, run: runCreate } = useAcceptedMutation();
   const { isLoading: isForking, run: runFork } = useAcceptedMutation();
   const { busyKey: exportingId, run: runExport } = useAcceptedMutation();
+  const { busyKey: busyId, run: runRowAction } = useAcceptedMutation();
   const { permissions } = usePermissions([
     {
       key: "snapshot",
       action: "sandbox:snapshot",
       node: { type: "sandbox", id: sandbox.id },
     },
+    ...(snapshots ?? []).flatMap((snapshot) => [
+      {
+        key: `restore:${snapshot.id}`,
+        action: "sandbox:restore",
+        node: { type: "sandbox_snapshot" as const, id: snapshot.id },
+      },
+      {
+        key: `delete:${snapshot.id}`,
+        action: "sandbox:snapshot",
+        node: { type: "sandbox_snapshot" as const, id: snapshot.id },
+      },
+    ]),
   ]);
   const canSnapshot = sandboxCanBeSnapshotted(sandbox);
 
@@ -104,6 +125,53 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
       errorMessage: "Failed to export snapshot",
       successMessage: `Exporting snapshot "${snapshot.name}"`,
     });
+
+  // A restore acts on the sandbox, so it is watched as a sandbox mutation; the
+  // snapshot itself does not change.
+  const restoreSnapshot = async (snapshot: SandboxSnapshot) => {
+    const confirmed = await confirmAction({
+      title: "Restore snapshot",
+      description: `Rewind "${sandbox.name}" to "${snapshot.name}"? Everything since then, in memory and on disk, is lost.`,
+      confirmLabel: "Restore",
+    });
+    if (!confirmed) return;
+    await runRowAction({
+      busyKey: snapshot.id,
+      intentKey: JSON.stringify(["POST", `/api/sandboxes/${sandbox.id}/snapshots/${snapshot.id}/restore`, null]),
+      request: (idempotencyKey) =>
+        sandboxesApi.restoreSnapshot(sandbox.id, snapshot.id, idempotencyKey),
+      watch: {
+        kind: "restore",
+        resourceKind: "sandbox",
+        resourceName: sandbox.name,
+      },
+      errorMessage: "Failed to restore snapshot",
+      successMessage: `Restoring "${snapshot.name}"`,
+    });
+  };
+
+  const deleteSnapshot = async (snapshot: SandboxSnapshot) => {
+    const confirmed = await confirmAction({
+      title: "Delete snapshot",
+      description: `Delete "${snapshot.name}"${snapshot.exportedAt ? " and its exported copy" : ""}? This can't be undone.`,
+      confirmLabel: "Delete",
+    });
+    if (!confirmed) return;
+    await runRowAction({
+      busyKey: snapshot.id,
+      intentKey: JSON.stringify(["DELETE", `/api/sandboxes/${sandbox.id}/snapshots/${snapshot.id}`, null]),
+      request: (idempotencyKey) =>
+        sandboxesApi.deleteSnapshot(sandbox.id, snapshot.id, idempotencyKey),
+      watch: {
+        snapshot: true,
+        kind: "delete",
+        resourceKind: "sandbox_snapshot",
+        resourceName: snapshot.name,
+      },
+      errorMessage: "Failed to delete snapshot",
+      successMessage: `Deleting "${snapshot.name}"`,
+    });
+  };
 
   const submitFork = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -240,6 +308,35 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
                       <GitFork className="h-4 w-4" />
                       Fork
                     </Button>
+                    {permissions[`restore:${snapshot.id}`] && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={
+                          snapshot.status !== "ready" || busyId === snapshot.id
+                        }
+                        onClick={() => void restoreSnapshot(snapshot)}
+                        title="Rewind this sandbox to the snapshot"
+                      >
+                        <History />
+                        Restore
+                      </Button>
+                    )}
+                    {permissions[`delete:${snapshot.id}`] && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={
+                          snapshot.status === "creating" ||
+                          busyId === snapshot.id
+                        }
+                        onClick={() => void deleteSnapshot(snapshot)}
+                        aria-label={`Delete snapshot ${snapshot.name}`}
+                        title="Delete snapshot"
+                      >
+                        <Trash2 />
+                      </Button>
+                    )}
                   </div>
                 </div>
               ))}

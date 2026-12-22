@@ -1,0 +1,81 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { vmsApi } from "@/lib/api/vms";
+import type { VM } from "@/types/api";
+import { EditVMDialog } from "./edit-vm-dialog";
+
+const GIB = 1024 ** 3;
+const vm = {
+  id: "vm-1",
+  name: "web",
+  hostname: "web",
+  description: "",
+  status: "Running",
+  cpu: 2,
+  maxCpu: 4,
+  memory: 2 * GIB,
+  maxMemory: 8 * GIB,
+  metadataEnabled: true,
+  hypervisorType: "qemu",
+} as VM;
+
+function renderDialog(overrides: Partial<VM> = {}) {
+  const onClose = vi.fn();
+  render(
+    <EditVMDialog vm={{ ...vm, ...overrides }} onClose={onClose} onSaved={vi.fn()} />
+  );
+  return onClose;
+}
+
+const save = () => screen.getByRole<HTMLButtonElement>("button", { name: "Save Changes" });
+
+describe("EditVMDialog", () => {
+  beforeEach(() => {
+    vi.spyOn(vmsApi, "update").mockResolvedValue(vm);
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("sends only the fields that changed", async () => {
+    const onClose = renderDialog();
+    expect(save().disabled).toBe(true);
+
+    fireEvent.change(screen.getByLabelText("Memory (GiB)"), {
+      target: { value: "4" },
+    });
+    fireEvent.click(save());
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(vmsApi.update).toHaveBeenCalledWith(
+      "vm-1",
+      { memory: 4 * GIB },
+      expect.any(String)
+    );
+  });
+
+  it("limits a running VM to growing within its ceiling", () => {
+    renderDialog();
+
+    const cpu = screen.getByLabelText<HTMLInputElement>("CPU cores");
+    expect(cpu.min).toBe("2");
+    expect(cpu.max).toBe("4");
+  });
+
+  it("lets a stopped VM shrink or outgrow its ceiling", () => {
+    renderDialog({ status: "Shutdown" });
+
+    const cpu = screen.getByLabelText<HTMLInputElement>("CPU cores");
+    expect(cpu.min).toBe("1");
+    expect(cpu.max).toBe("");
+  });
+
+  it("does not offer a resize while the VM is paused", () => {
+    renderDialog({ status: "Paused" });
+
+    expect(screen.getByLabelText<HTMLInputElement>("CPU cores").disabled).toBe(true);
+    expect(screen.getByLabelText<HTMLInputElement>("Name").disabled).toBe(false);
+  });
+});

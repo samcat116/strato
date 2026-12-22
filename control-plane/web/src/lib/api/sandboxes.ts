@@ -13,6 +13,7 @@ import type {
   AcceptedMutation,
   SandboxSnapshot,
   CreateSandboxSnapshotRequest,
+  UpdateSandboxRequest,
 } from "@/types/api";
 
 // Like VMs, sandbox lifecycle mutations are asynchronous: the server responds
@@ -38,6 +39,10 @@ export const sandboxesApi = {
     return api.post<AcceptedMutation<Sandbox>>(
       "/api/sandboxes", data, undefined, idempotencyKey
     );
+  },
+
+  update(id: string, data: UpdateSandboxRequest): Promise<Sandbox> {
+    return api.put<Sandbox>(`/api/sandboxes/${id}`, data);
   },
 
   delete(id: string, idempotencyKey?: string): Promise<AcceptedMutation<Sandbox>> {
@@ -88,6 +93,20 @@ export const sandboxesApi = {
   ): Promise<AcceptedMutation<SandboxSnapshot>> {
     return api.delete<AcceptedMutation<SandboxSnapshot>>(
       `/api/sandboxes/${id}/snapshots/${snapshotId}`, undefined, idempotencyKey
+    );
+  },
+
+  // Rewinds the sandbox itself, unlike a fork, so the 202 carries the sandbox.
+  restoreSnapshot(
+    id: string,
+    snapshotId: string,
+    idempotencyKey?: string
+  ): Promise<AcceptedMutation<Sandbox>> {
+    return api.post<AcceptedMutation<Sandbox>>(
+      `/api/sandboxes/${id}/snapshots/${snapshotId}/restore`,
+      undefined,
+      undefined,
+      idempotencyKey
     );
   },
 

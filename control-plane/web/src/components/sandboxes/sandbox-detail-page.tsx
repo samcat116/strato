@@ -2,6 +2,7 @@
 
 import { formatDate, formatDateTime, formatTime } from "@/lib/format-time";
 
+import { useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import {
@@ -11,8 +12,11 @@ import {
   Terminal,
   ScrollText,
   GitFork,
+  History,
   Network,
+  Pencil,
 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   DetailGrid,
@@ -33,7 +37,13 @@ import {
   SandboxNetworkCard,
 } from "@/components/sandboxes";
 import { formatMemory } from "@/lib/format-bytes";
-import { useSandbox, useInvalidateSandboxes } from "@/lib/hooks";
+import {
+  useInvalidateSandboxes,
+  usePermissions,
+  useSandbox,
+} from "@/lib/hooks";
+import { EditSandboxDialog } from "@/components/sandboxes/edit-sandbox-dialog";
+import { OperationHistoryCard } from "@/components/workloads/operation-history-card";
 import { ConvergenceFailureAlert } from "@/components/workloads/convergence-failure-alert";
 
 // Dynamically import SandboxTerminal to avoid SSR issues with xterm.js
@@ -55,6 +65,10 @@ const SandboxTerminal = dynamic(
 export function SandboxDetailPage({ id }: { id: string }) {
   const { data: sandbox, isLoading, error, refetch } = useSandbox(id);
   const invalidateSandboxes = useInvalidateSandboxes();
+  const [isEditing, setIsEditing] = useState(false);
+  const { permissions } = usePermissions([
+    { key: "update", action: "sandbox:update", node: { type: "sandbox", id } },
+  ]);
 
   if (!id) {
     return (
@@ -103,7 +117,19 @@ export function SandboxDetailPage({ id }: { id: string }) {
         description={sandbox.image}
         descriptionClassName="text-muted-foreground mt-1 font-mono text-sm"
         actions={
-          <SandboxActions sandbox={sandbox} onActionComplete={invalidateSandboxes} />
+          <div className="flex items-center gap-2">
+            {permissions.update && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setIsEditing(true)}
+              >
+                <Pencil />
+                Edit
+              </Button>
+            )}
+            <SandboxActions sandbox={sandbox} onActionComplete={invalidateSandboxes} />
+          </div>
         }
       />
 
@@ -145,6 +171,10 @@ export function SandboxDetailPage({ id }: { id: string }) {
           >
             <GitFork className="h-4 w-4" />
             Snapshots
+          </TabsTrigger>
+          <TabsTrigger value="activity" className="data-[state=active]:bg-muted">
+            <History className="h-4 w-4" />
+            Activity
           </TabsTrigger>
         </TabsList>
 
@@ -343,7 +373,18 @@ export function SandboxDetailPage({ id }: { id: string }) {
         <TabsContent value="snapshots" className="mt-6">
           <SandboxSnapshotsCard sandbox={sandbox} />
         </TabsContent>
+
+        <TabsContent value="activity" className="mt-6">
+          <OperationHistoryCard kind="sandboxes" resourceId={id} />
+        </TabsContent>
       </Tabs>
+      {isEditing && (
+        <EditSandboxDialog
+          sandbox={sandbox}
+          onClose={() => setIsEditing(false)}
+          onSaved={() => void invalidateSandboxes()}
+        />
+      )}
     </DetailPageShell>
   );
 }

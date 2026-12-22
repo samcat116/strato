@@ -15,6 +15,8 @@ import {
   Terminal,
   ScrollText,
   Monitor,
+  History,
+  Pencil,
 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import {
@@ -40,6 +42,9 @@ import { useVM, useInvalidateVMs, usePermissions } from "@/lib/hooks";
 import { VMGuestConfigurationCard } from "@/components/vms/vm-guest-configuration-card";
 import { VMExecSessionsCard } from "@/components/vms/vm-exec-sessions-card";
 import { VMGuestAgentCard } from "@/components/vms/vm-guest-agent-card";
+import { EditVMDialog } from "@/components/vms/edit-vm-dialog";
+import { RetryPlacementButton } from "@/components/vms/retry-placement-button";
+import { OperationHistoryCard } from "@/components/workloads/operation-history-card";
 import { ConvergenceFailureAlert } from "@/components/workloads/convergence-failure-alert";
 
 // Dynamically import VNCDisplay: noVNC touches `document` while its module is
@@ -105,10 +110,12 @@ function SecondarySection({
 
 export function VMDetailPage({ id }: { id: string }) {
   const [activeTab, setActiveTab] = useState("overview");
+  const [isEditing, setIsEditing] = useState(false);
   const { data: vm, isLoading, error, refetch } = useVM(id);
   const invalidateVMs = useInvalidateVMs();
   const { permissions } = usePermissions([
     { key: "exec", action: "vm:exec", node: { type: "virtual_machine", id } },
+    { key: "update", action: "vm:update", node: { type: "virtual_machine", id } },
   ]);
 
   if (!id) {
@@ -178,6 +185,11 @@ export function VMDetailPage({ id }: { id: string }) {
             >
               <Terminal aria-hidden="true" className="size-4" /> Open console
             </Button>
+            {permissions.update && (
+              <Button size="sm" variant="outline" onClick={() => setIsEditing(true)}>
+                <Pencil /> Edit
+              </Button>
+            )}
             <div className="border-l pl-2">
               <VMActions vm={vm} onActionComplete={invalidateVMs} />
             </div>
@@ -185,7 +197,10 @@ export function VMDetailPage({ id }: { id: string }) {
         </div>
       </header>
 
-      <ConvergenceFailureAlert conditions={vm.conditions} />
+      <ConvergenceFailureAlert
+        conditions={vm.conditions}
+        action={<RetryPlacementButton vm={vm} />}
+      />
 
       <Tabs
         value={activeTab}
@@ -242,6 +257,13 @@ export function VMDetailPage({ id }: { id: string }) {
             >
               <ScrollText aria-hidden="true" className="hidden size-4 sm:block" />
               Logs
+            </TabsTrigger>
+            <TabsTrigger
+              value="activity"
+              className="data-[state=active]:bg-muted"
+            >
+              <History aria-hidden="true" className="hidden size-4 sm:block" />
+              Activity
             </TabsTrigger>
           </TabsList>
         </div>
@@ -500,7 +522,18 @@ export function VMDetailPage({ id }: { id: string }) {
         <TabsContent value="logs" className="mt-4">
           <LogViewer vmId={id} />
         </TabsContent>
+
+        <TabsContent value="activity" className="mt-4">
+          <OperationHistoryCard kind="vms" resourceId={id} />
+        </TabsContent>
       </Tabs>
+      {isEditing && (
+        <EditVMDialog
+          vm={vm}
+          onClose={() => setIsEditing(false)}
+          onSaved={() => void invalidateVMs()}
+        />
+      )}
       {vm.guestAgentEnabled && (
         <div className={styles.panels}>
           <VMExecSessionsCard vmId={vm.id} />

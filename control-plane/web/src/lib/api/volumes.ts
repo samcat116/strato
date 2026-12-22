@@ -9,6 +9,8 @@ import type {
   CreateVolumeRequest,
   AttachVolumeRequest,
   ResizeVolumeRequest,
+  SetVolumeIOLimitsRequest,
+  UpdateVolumeRequest,
   CloneVolumeRequest,
   CreateVolumeSnapshotRequest,
 } from "@/types/api";
@@ -38,6 +40,19 @@ export const volumesApi = {
   create(data: CreateVolumeRequest, idempotencyKey?: string): Promise<AcceptedMutation<Volume>> {
     return api.post<AcceptedMutation<Volume>>(
       "/api/volumes", data, undefined, idempotencyKey
+    );
+  },
+
+  update(id: string, data: UpdateVolumeRequest): Promise<Volume> {
+    return api.put<Volume>(`/api/volumes/${id}`, data);
+  },
+
+  // A full replacement: an omitted field removes that cap.
+  setIOLimits(
+    id: string, data: SetVolumeIOLimitsRequest, idempotencyKey?: string
+  ): Promise<AcceptedMutation<Volume>> {
+    return api.post<AcceptedMutation<Volume>>(
+      `/api/volumes/${id}/io-limits`, data, undefined, idempotencyKey
     );
   },
 

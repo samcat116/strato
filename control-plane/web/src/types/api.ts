@@ -195,6 +195,10 @@ export interface AcceptedMutation<Resource> {
 }
 export type OperationResourceKind = OpenAPISchemas["OperationResourceKind"];
 
+export type UpdateVMRequest = OpenAPISchemas["UpdateVMRequest"];
+export type UpdateSandboxRequest = OpenAPISchemas["UpdateSandboxRequest"];
+export type UpdateVolumeRequest = OpenAPISchemas["UpdateVolumeRequest"];
+export type SetVolumeIOLimitsRequest = OpenAPISchemas["SetVolumeIOLimitsRequest"];
 export type Operation = WithRequired<OpenAPISchemas["ResourceOperation"], "id">;
 export type SandboxStatus = OpenAPISchemas["SandboxStatus"];
 

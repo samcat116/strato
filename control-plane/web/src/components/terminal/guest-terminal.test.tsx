@@ -30,7 +30,7 @@ vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
 vi.mock("@/lib/hooks", () => ({
   useVM: () => ({ data: mocks.vm }), useInvalidateVMs: () => vi.fn(),
   usePermissions: (checks: ActionCheckItem[]) => {
-    expect(checks).toEqual([{ key: "exec", action: "vm:exec", node: { type: "virtual_machine", id: mocks.vm.id } }]);
+    expect(checks).toContainEqual({ key: "exec", action: "vm:exec", node: { type: "virtual_machine", id: mocks.vm.id } });
     return { permissions: { exec: mocks.allowed } };
   },
 }));

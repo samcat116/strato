@@ -41,6 +41,9 @@ export {
   useForceAgentOffline,
   useInvalidateAgents,
   isAgentsForbidden,
+  useAgentEnrollments,
+  useRemoveAgent,
+  useResumeAgent,
 } from "./use-agents";
 export {
   useImages,

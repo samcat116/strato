@@ -22,6 +22,8 @@ interface FormDialogProps {
   submitLabel: string;
   pendingLabel?: string;
   disabled?: boolean;
+  /** Style the submit button for an action that removes something. */
+  destructive?: boolean;
   /** Throw to keep the dialog open with the entered values and show why. */
   onSubmit: () => Promise<unknown>;
   successMessage: string;
@@ -45,6 +47,7 @@ export function FormDialog({
   submitLabel,
   pendingLabel = "Saving…",
   disabled,
+  destructive,
   onSubmit,
   successMessage,
   errorFallback,
@@ -88,6 +91,7 @@ export function FormDialog({
             pendingLabel={pendingLabel}
             isPending={isPending}
             disabled={disabled}
+            destructive={destructive}
             onCancel={() => onOpenChange(false)}
           />
         </form>

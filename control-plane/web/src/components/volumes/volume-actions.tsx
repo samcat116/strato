@@ -5,9 +5,11 @@ import {
   Camera,
   Copy,
   Expand,
+  Gauge,
   Link2,
   Loader2,
   MoreHorizontal,
+  Pencil,
   Trash2,
   Unlink,
 } from "lucide-react";
@@ -37,6 +39,8 @@ import { AttachVolumeDialog } from "./attach-volume-dialog";
 import { ResizeVolumeDialog } from "./resize-volume-dialog";
 import { CreateSnapshotDialog } from "./create-snapshot-dialog";
 import { CloneVolumeDialog } from "./clone-volume-dialog";
+import { EditVolumeDialog } from "./edit-volume-dialog";
+import { VolumeIOLimitsDialog } from "./volume-io-limits-dialog";
 
 interface VolumeActionsProps {
   volume: Volume;
@@ -44,8 +48,15 @@ interface VolumeActionsProps {
   allowedActions?: Partial<Record<VolumeActionPermission, boolean>>;
 }
 
-type VolumeDialog = "attach" | "resize" | "snapshot" | "clone" | "delete";
-type VolumeActionPermission = VolumeDialog | "detach";
+type VolumeActionPermission =
+  | "attach"
+  | "detach"
+  | "resize"
+  | "snapshot"
+  | "clone"
+  | "delete";
+// Editing and I/O limits need the same `volume:update` as a resize.
+type VolumeDialog = Exclude<VolumeActionPermission, "detach"> | "edit" | "limits";
 
 export function VolumeActions({ volume, onActionComplete, allowedActions }: VolumeActionsProps) {
   const [openDialog, setOpenDialog] = useState<VolumeDialog | null>(null);
@@ -141,6 +152,14 @@ export function VolumeActions({ volume, onActionComplete, allowedActions }: Volu
         </DropdownMenuTrigger>
         <DropdownMenuContent className="bg-card border-border">
           <DropdownMenuItem
+            onClick={() => setOpenDialog("edit")}
+            className="text-foreground hover:bg-accent cursor-pointer"
+            disabled={!permissions.resize}
+          >
+            <Pencil className="h-4 w-4" />
+            Edit
+          </DropdownMenuItem>
+          <DropdownMenuItem
             onClick={() => setOpenDialog("attach")}
             className="text-foreground hover:bg-accent cursor-pointer"
             disabled={!canAttach || !permissions.attach}
@@ -163,6 +182,14 @@ export function VolumeActions({ volume, onActionComplete, allowedActions }: Volu
           >
             <Expand className="h-4 w-4 text-info" />
             Resize
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            onClick={() => setOpenDialog("limits")}
+            className="text-foreground hover:bg-accent cursor-pointer"
+            disabled={!permissions.resize}
+          >
+            <Gauge className="h-4 w-4 text-info" />
+            I/O Limits
           </DropdownMenuItem>
           <DropdownMenuItem
             onClick={() => setOpenDialog("snapshot")}
@@ -192,6 +219,20 @@ export function VolumeActions({ volume, onActionComplete, allowedActions }: Volu
         </DropdownMenuContent>
       </DropdownMenu>
 
+      {openDialog === "edit" && (
+        <EditVolumeDialog
+          volume={volume}
+          onClose={closeDialog}
+          onSaved={handleDialogSuccess}
+        />
+      )}
+      {openDialog === "limits" && (
+        <VolumeIOLimitsDialog
+          volume={volume}
+          onClose={closeDialog}
+          onSaved={handleDialogSuccess}
+        />
+      )}
       <AttachVolumeDialog
         volume={volume}
         open={openDialog === "attach"}

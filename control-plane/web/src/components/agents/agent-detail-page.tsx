@@ -26,6 +26,9 @@ import { AgentWorkloadSafetyCard } from "@/components/agents/agent-workload-safe
 import { AgentHostInfoCard } from "@/components/agents/agent-host-info-card";
 import { AgentStatusBadge } from "./agent-status-badge";
 import { AgentForceOfflineAction } from "@/components/agents/agent-force-offline-action";
+import { AgentRemoveAction } from "@/components/agents/agent-remove-action";
+import { AgentResumeNotice } from "@/components/agents/agent-resume-notice";
+import { AgentSiteField } from "@/components/agents/agent-site-field";
 import { formatCapacity } from "@/lib/format-bytes";
 import { useAgent, useVMs } from "@/lib/hooks";
 
@@ -101,11 +104,14 @@ export function AgentDetailPage({ agentId: id }: { agentId: string }) {
         description={agent.hostname}
         actions={
           <div className="flex items-center gap-2">
+            <AgentRemoveAction agent={agent} />
             <AgentForceOfflineAction agent={agent} />
             <AgentUpdateAction agent={agent} />
           </div>
         }
       />
+
+      <AgentResumeNotice agent={agent} />
 
       {/* Resources */}
       <DetailGrid>
@@ -199,6 +205,7 @@ export function AgentDetailPage({ agentId: id }: { agentId: string }) {
                 {agent.createdAt ? formatDateTime(agent.createdAt) : "Unknown"}
               </p>
             </div>
+            <AgentSiteField agent={agent} />
           </div>
         </CardContent>
       </Card>

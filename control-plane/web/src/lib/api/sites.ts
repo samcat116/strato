@@ -3,6 +3,7 @@
 import { api } from "./client";
 import { listAllPages } from "./pagination";
 import type {
+  Agent,
   CephCluster,
   CephProjectAccess,
   ConfigureCephProjectAccessRequest,
@@ -35,6 +36,10 @@ export const sitesApi = {
 
   delete(id: string): Promise<void> {
     return api.delete(`/api/sites/${id}`);
+  },
+
+  assignAgent(id: string, agentId: string): Promise<Agent> {
+    return api.post<Agent>(`/api/sites/${id}/agents/${agentId}`);
   },
 
   getCephCluster(id: string, signal?: AbortSignal): Promise<CephCluster> {

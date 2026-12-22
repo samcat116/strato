@@ -6,6 +6,7 @@ import type {
   AdoptWorkloadsResult,
   Agent,
   AgentEnrollment,
+  AgentEnrollmentListItem,
   AgentUpdateResult,
   CreateAgentEnrollmentRequest,
 } from "@/types/api";
@@ -44,6 +45,20 @@ export const agentsApi = {
     return api.post<Agent>(`/api/agents/${id}/actions/force-offline`);
   },
 
+  // Releases the hold force-offline leaves behind. The agent shows as online
+  // once it next reports in, not when this returns.
+  resume(id: string): Promise<void> {
+    return api.post<void>(`/api/agents/${id}/actions/resume`);
+  },
+
+  // Fails closed with a 503 while the node's SPIRE identity can't be revoked;
+  // `skipSpireDeprovision` acknowledges it was removed by hand.
+  deregister(id: string, skipSpireDeprovision = false): Promise<void> {
+    return api.delete<void>(
+      `/api/agents/${id}${skipSpireDeprovision ? "?skipSpireDeprovision=true" : ""}`
+    );
+  },
+
   // Moves the workloads this agent is demonstrably running off the agent
   // record they are still placed on (STR-98).
   adoptWorkloads(id: string, fromAgentId: string): Promise<AdoptWorkloadsResult> {
@@ -53,6 +68,20 @@ export const agentsApi = {
   },
 
   // SPIFFE/SPIRE enrollments — the only agent enrollment path.
+  listEnrollments(
+    organizationId: string, signal?: AbortSignal
+  ): Promise<AgentEnrollmentListItem[]> {
+    return listAllPages<AgentEnrollmentListItem>(
+      "/api/agent-enrollments", { organization_id: organizationId }, signal
+    );
+  },
+
+  revokeEnrollment(id: string, skipSpireDeprovision = false): Promise<void> {
+    return api.delete<void>(
+      `/api/agent-enrollments/${id}${skipSpireDeprovision ? "?skipSpireDeprovision=true" : ""}`
+    );
+  },
+
   createEnrollment(data: CreateAgentEnrollmentRequest): Promise<AgentEnrollment> {
     return api.post<AgentEnrollment>("/api/agent-enrollments", data);
   },

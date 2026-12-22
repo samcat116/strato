@@ -77,11 +77,62 @@ export function useAdoptAgentWorkloads() {
   );
 }
 
+// The control plane records the change first and closes the agent's connection
+// second. For an unreachable agent it can't confirm the second part and answers
+// 503 although the change stands, so ask what is true before reporting failure.
+async function toleratingUnconfirmedDisconnect(
+  request: () => Promise<unknown>,
+  tookEffect: () => Promise<boolean>
+): Promise<void> {
+  try {
+    await request();
+  } catch (error) {
+    const isUnconfirmed = error instanceof ApiError && error.status === 503;
+    if (!isUnconfirmed || !(await tookEffect())) throw error;
+  }
+}
+
 export function useForceAgentOffline() {
   return useInvalidatingMutation(
-    (id: string) => agentsApi.forceOffline(id),
+    (id: string) =>
+      toleratingUnconfirmedDisconnect(
+        () => agentsApi.forceOffline(id),
+        async () => (await agentsApi.get(id)).administrativelyOffline
+      ),
     (id) => [["agents"], ["agents", id]],
   );
+}
+
+export function useRemoveAgent() {
+  return useInvalidatingMutation(
+    ({ id, skipSpireDeprovision }: { id: string; skipSpireDeprovision: boolean }) =>
+      toleratingUnconfirmedDisconnect(
+        () => agentsApi.deregister(id, skipSpireDeprovision),
+        () =>
+          agentsApi.get(id).then(
+            () => false,
+            (error) => error instanceof ApiError && error.status === 404
+          )
+      ),
+    () => [["agents"], ["agent-enrollments"]],
+  );
+}
+
+export function useResumeAgent() {
+  return useInvalidatingMutation(
+    (id: string) => agentsApi.resume(id),
+    (id) => [["agents"], ["agents", id]],
+  );
+}
+
+export function useAgentEnrollments(organizationId: string | undefined) {
+  return useQuery({
+    queryKey: ["agent-enrollments", { orgId: organizationId ?? null }],
+    queryFn: ({ signal }) => agentsApi.listEnrollments(organizationId!, signal),
+    enabled: !!organizationId,
+    // A host redeeming its enrollment moves it out of this list.
+    refetchInterval: 10_000,
+  });
 }
 
 export function useInvalidateAgents() {
