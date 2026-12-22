@@ -8,8 +8,7 @@ import { ApiError } from "@/lib/api/client";
 /**
  * Confirms removing a node or its enrollment, both of which revoke the node's
  * SPIRE identity. When the control plane can't do that it refuses and names the
- * parameter that overrides it, and only then does this offer to go ahead. Mount
- * it to open it.
+ * parameter that overrides it, and only then does this offer to go ahead.
  */
 export function RevokeIdentityDialog({
   title,

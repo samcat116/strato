@@ -6,9 +6,10 @@ import { Field } from "@/components/ui/field";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
 import { sandboxesApi } from "@/lib/api/sandboxes";
+import { changedFields } from "@/lib/changed-fields";
 import type { Sandbox } from "@/types/api";
 
-/** Renames a sandbox or changes its idle budget. Mount it to open it. */
+/** Renames a sandbox or changes its idle budget. */
 export function EditSandboxDialog({
   sandbox,
   onClose,
@@ -18,10 +19,12 @@ export function EditSandboxDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const [name, setName] = useState(sandbox.name);
-  const [ttl, setTTL] = useState(
-    sandbox.ttlSeconds ? String(sandbox.ttlSeconds) : ""
-  );
+  const [initial] = useState({
+    name: sandbox.name,
+    ttlSeconds: sandbox.ttlSeconds ?? undefined,
+  });
+  const [name, setName] = useState(initial.name);
+  const [ttl, setTTL] = useState(String(initial.ttlSeconds ?? ""));
 
   return (
     <FormDialog
@@ -32,10 +35,13 @@ export function EditSandboxDialog({
       submitLabel="Save Changes"
       disabled={!name.trim()}
       onSubmit={async () => {
-        await sandboxesApi.update(sandbox.id, {
-          name: name.trim(),
-          ...(ttl ? { ttlSeconds: Number(ttl) } : {}),
-        });
+        await sandboxesApi.update(
+          sandbox.id,
+          changedFields(initial, {
+            name: name.trim(),
+            ttlSeconds: ttl ? Number(ttl) : undefined,
+          })
+        );
         onSaved();
       }}
       successMessage="Sandbox updated"
@@ -52,9 +58,9 @@ export function EditSandboxDialog({
       </Field>
       <Field
         id="edit-sandbox-ttl"
-        label={sandbox.ttlSeconds ? "Idle TTL (seconds)" : "Idle TTL (seconds, optional)"}
+        label={initial.ttlSeconds ? "Idle TTL (seconds)" : "Idle TTL (seconds, optional)"}
         hint={
-          sandbox.ttlSeconds
+          initial.ttlSeconds
             ? "The sandbox is deleted after being idle this long."
             : "The sandbox is deleted after being idle this long. Once set, it can be changed but not removed."
         }
@@ -65,7 +71,7 @@ export function EditSandboxDialog({
           min={1}
           value={ttl}
           onChange={(event) => setTTL(event.target.value)}
-          required={!!sandbox.ttlSeconds}
+          required={!!initial.ttlSeconds}
         />
       </Field>
     </FormDialog>

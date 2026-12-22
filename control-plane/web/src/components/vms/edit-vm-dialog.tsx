@@ -16,10 +16,15 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { vmsApi } from "@/lib/api/vms";
+import { changedFields } from "@/lib/changed-fields";
 import { useAcceptedMutation } from "@/lib/hooks/use-accepted-mutation";
 import type { UpdateVMRequest, VM } from "@/types/api";
 
 const GIB = 1024 ** 3;
+// The API accepts any positive size up to 64 TiB. A higher minimum here would
+// block every edit of a VM that is already smaller.
+const MIN_MEMORY_GIB = 1 / GIB;
+const MAX_MEMORY_GIB = 64 * 1024;
 
 interface EditVMDialogProps {
   vm: VM;
@@ -27,15 +32,23 @@ interface EditVMDialogProps {
   onSaved: () => void;
 }
 
-/** Renames, describes, and resizes a VM. Mount it to open it. */
+/** Renames, describes, and resizes a VM. */
 export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
-  const [name, setName] = useState(vm.name);
-  const [hostname, setHostname] = useState(vm.hostname ?? "");
-  const [description, setDescription] = useState(vm.description ?? "");
-  const [cpu, setCPU] = useState(String(vm.cpu));
-  const [memory, setMemory] = useState(String(vm.memory / GIB));
+  const [initial] = useState({
+    name: vm.name,
+    hostname: vm.hostname ?? "",
+    description: vm.description ?? "",
+    cpu: vm.cpu,
+    memory: vm.memory,
+    metadataEnabled: vm.metadataEnabled !== false,
+  });
+  const [name, setName] = useState(initial.name);
+  const [hostname, setHostname] = useState(initial.hostname);
+  const [description, setDescription] = useState(initial.description);
+  const [cpu, setCPU] = useState(String(initial.cpu));
+  const [memory, setMemory] = useState(String(initial.memory / GIB));
   const [metadataEnabled, setMetadataEnabled] = useState(
-    vm.metadataEnabled !== false
+    initial.metadataEnabled
   );
   const { isLoading, run } = useAcceptedMutation();
 
@@ -47,20 +60,14 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
 
   // Send only what changed: each field has its own preconditions, so echoing an
   // untouched one could fail an edit that has nothing to do with it.
-  const changes: UpdateVMRequest = {};
-  if (name.trim() !== vm.name) changes.name = name.trim();
-  if (hostname.trim() !== (vm.hostname ?? "")) {
-    changes.hostname = hostname.trim();
-  }
-  if (description.trim() !== (vm.description ?? "")) {
-    changes.description = description.trim();
-  }
-  if (Number(cpu) !== vm.cpu) changes.cpu = Number(cpu);
-  const memoryBytes = Math.round(Number(memory) * GIB);
-  if (memoryBytes !== vm.memory) changes.memory = memoryBytes;
-  if (metadataEnabled !== (vm.metadataEnabled !== false)) {
-    changes.metadataEnabled = metadataEnabled;
-  }
+  const changes: UpdateVMRequest = changedFields(initial, {
+    name: name.trim(),
+    hostname: hostname.trim(),
+    description: description.trim(),
+    cpu: Number(cpu),
+    memory: Math.round(Number(memory) * GIB),
+    metadataEnabled,
+  });
   const hasChanges = Object.keys(changes).length > 0;
 
   const handleSubmit = (event: FormEvent) => {
@@ -145,7 +152,7 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
                 <Input
                   id="edit-vm-cpu"
                   type="number"
-                  min={isRunning ? vm.cpu : 1}
+                  min={isRunning ? initial.cpu : 1}
                   max={isRunning ? vm.maxCpu : undefined}
                   value={cpu}
                   onChange={(event) => setCPU(event.target.value)}
@@ -166,8 +173,8 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
                   id="edit-vm-memory"
                   type="number"
                   step="any"
-                  min={0.125}
-                  max={isRunning ? vm.maxMemory / GIB : undefined}
+                  min={MIN_MEMORY_GIB}
+                  max={isRunning ? vm.maxMemory / GIB : MAX_MEMORY_GIB}
                   value={memory}
                   onChange={(event) => setMemory(event.target.value)}
                   disabled={!canResize}

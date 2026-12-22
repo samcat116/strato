@@ -47,8 +47,14 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
   const [name, setName] = useState("");
   const { isLoading: isCreating, run: runCreate } = useAcceptedMutation();
   const { isLoading: isForking, run: runFork } = useAcceptedMutation();
-  const { busyKey: exportingId, run: runExport } = useAcceptedMutation();
-  const { busyKey: busyId, run: runRowAction } = useAcceptedMutation();
+  // Each of these runs one request at a time and drops a second one, so its
+  // buttons are disabled on every row meanwhile, not just on the busy one.
+  const {
+    busyKey: exportingId,
+    isLoading: isExporting,
+    run: runExport,
+  } = useAcceptedMutation();
+  const { isLoading: isRowBusy, run: runRowAction } = useAcceptedMutation();
   const { permissions } = usePermissions([
     {
       key: "snapshot",
@@ -136,7 +142,6 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
     });
     if (!confirmed) return;
     await runRowAction({
-      busyKey: snapshot.id,
       intentKey: JSON.stringify(["POST", `/api/sandboxes/${sandbox.id}/snapshots/${snapshot.id}/restore`, null]),
       request: (idempotencyKey) =>
         sandboxesApi.restoreSnapshot(sandbox.id, snapshot.id, idempotencyKey),
@@ -158,7 +163,6 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
     });
     if (!confirmed) return;
     await runRowAction({
-      busyKey: snapshot.id,
       intentKey: JSON.stringify(["DELETE", `/api/sandboxes/${sandbox.id}/snapshots/${snapshot.id}`, null]),
       request: (idempotencyKey) =>
         sandboxesApi.deleteSnapshot(sandbox.id, snapshot.id, idempotencyKey),
@@ -286,8 +290,7 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
                       size="sm"
                       variant="outline"
                       disabled={
-                        snapshot.status !== "ready" ||
-                        exportingId === snapshot.id
+                        snapshot.status !== "ready" || isExporting
                       }
                       onClick={() => exportSnapshot(snapshot)}
                       title="Copy this snapshot to object storage so it survives agent loss and can restore or fork on other agents"
@@ -313,7 +316,7 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
                         size="sm"
                         variant="outline"
                         disabled={
-                          snapshot.status !== "ready" || busyId === snapshot.id
+                          snapshot.status !== "ready" || isRowBusy
                         }
                         onClick={() => void restoreSnapshot(snapshot)}
                         title="Rewind this sandbox to the snapshot"
@@ -327,8 +330,7 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
                         size="sm"
                         variant="outline"
                         disabled={
-                          snapshot.status === "creating" ||
-                          busyId === snapshot.id
+                          snapshot.status === "creating" || isRowBusy
                         }
                         onClick={() => void deleteSnapshot(snapshot)}
                         aria-label={`Delete snapshot ${snapshot.name}`}

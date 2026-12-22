@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { agentsApi } from "@/lib/api/agents";
 import { ApiError } from "@/lib/api/client";
 import { useInvalidatingMutation } from "@/lib/hooks/use-invalidating-mutation";
@@ -80,6 +81,7 @@ export function useAdoptAgentWorkloads() {
 // The control plane records the change first and closes the agent's connection
 // second. For an unreachable agent it can't confirm the second part and answers
 // 503 although the change stands, so ask what is true before reporting failure.
+// The agent may still be connected then, which the operator has to know.
 async function toleratingUnconfirmedDisconnect(
   request: () => Promise<unknown>,
   tookEffect: () => Promise<boolean>
@@ -88,7 +90,12 @@ async function toleratingUnconfirmedDisconnect(
     await request();
   } catch (error) {
     const isUnconfirmed = error instanceof ApiError && error.status === 503;
-    if (!isUnconfirmed || !(await tookEffect())) throw error;
+    // Not knowing whether it took effect is no reason to hide the first error.
+    if (!isUnconfirmed || !(await tookEffect().catch(() => false))) throw error;
+    toast.warning("Strato couldn't confirm that the agent disconnected", {
+      description:
+        "The change is saved. If the host is still running, stop the agent there.",
+    });
   }
 }
 

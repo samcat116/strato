@@ -104,7 +104,8 @@ export default function AgentsPage() {
         </CardContent>
       </Card>
 
-      {permissions.create && currentOrg && (
+      {/* Not gated on `create`: a folder's manager sees that folder's rows. */}
+      {currentOrg && (
         <AgentEnrollmentsCard organizationId={currentOrg.id} />
       )}
 

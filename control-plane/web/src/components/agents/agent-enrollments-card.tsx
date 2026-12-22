@@ -26,11 +26,27 @@ const statusConfig = {
     label: "Waiting for host",
     className: "bg-info/20 text-info border-info/30",
   },
+  installing: {
+    label: "Installing",
+    className: "bg-info/20 text-info border-info/30",
+  },
   expired: {
     label: "Expired",
     className: "bg-gray-500/20 text-muted-foreground border-gray-500/30",
   },
 };
+
+/**
+ * An enrollment stops being valid when a host redeems its token, which is
+ * before the agent registers. Only one past its expiry can no longer be used.
+ */
+function enrollmentStatus(
+  enrollment: AgentEnrollmentListItem,
+  now: number
+): keyof typeof statusConfig {
+  if (enrollment.isValid) return "waiting";
+  return Date.parse(enrollment.expiresAt) > now ? "installing" : "expired";
+}
 
 /**
  * Enrollments no host has used yet. Renders nothing when there are none, which
@@ -80,7 +96,7 @@ export function AgentEnrollmentsCard({
                 </TableCell>
                 <TableCell>
                   <StatusBadge
-                    status={enrollment.isValid ? "waiting" : "expired"}
+                    status={enrollmentStatus(enrollment, query.dataUpdatedAt)}
                     config={statusConfig}
                   />
                 </TableCell>

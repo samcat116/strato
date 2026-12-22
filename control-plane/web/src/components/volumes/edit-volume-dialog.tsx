@@ -6,9 +6,10 @@ import { Field } from "@/components/ui/field";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
 import { volumesApi } from "@/lib/api/volumes";
+import { changedFields } from "@/lib/changed-fields";
 import type { Volume } from "@/types/api";
 
-/** Renames or describes a volume. Mount it to open it. */
+/** Renames or describes a volume. */
 export function EditVolumeDialog({
   volume,
   onClose,
@@ -18,8 +19,12 @@ export function EditVolumeDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const [name, setName] = useState(volume.name);
-  const [description, setDescription] = useState(volume.description);
+  const [initial] = useState({
+    name: volume.name,
+    description: volume.description,
+  });
+  const [name, setName] = useState(initial.name);
+  const [description, setDescription] = useState(initial.description);
 
   return (
     <FormDialog
@@ -29,10 +34,13 @@ export function EditVolumeDialog({
       submitLabel="Save Changes"
       disabled={!name.trim()}
       onSubmit={async () => {
-        await volumesApi.update(volume.id!, {
-          name: name.trim(),
-          description: description.trim(),
-        });
+        await volumesApi.update(
+          volume.id!,
+          changedFields(initial, {
+            name: name.trim(),
+            description: description.trim(),
+          })
+        );
         onSaved();
       }}
       successMessage="Volume updated"

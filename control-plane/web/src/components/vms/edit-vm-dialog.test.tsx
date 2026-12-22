@@ -78,4 +78,31 @@ describe("EditVMDialog", () => {
     expect(screen.getByLabelText<HTMLInputElement>("CPU cores").disabled).toBe(true);
     expect(screen.getByLabelText<HTMLInputElement>("Name").disabled).toBe(false);
   });
+
+  it("doesn't undo a resize made while the dialog is open", async () => {
+    const dialog = (current: VM) => (
+      <EditVMDialog vm={current} onClose={vi.fn()} onSaved={vi.fn()} />
+    );
+    const view = render(dialog(vm));
+    view.rerender(dialog({ ...vm, cpu: 4 }));
+
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "api" } });
+    fireEvent.click(save());
+
+    await waitFor(() =>
+      expect(vmsApi.update).toHaveBeenCalledWith(
+        "vm-1",
+        { name: "api" },
+        expect.any(String)
+      )
+    );
+  });
+
+  it("accepts the size of a VM with very little memory", () => {
+    renderDialog({ status: "Shutdown", memory: 64 * 1024 ** 2 });
+
+    expect(
+      screen.getByLabelText<HTMLInputElement>("Memory (GiB)").checkValidity()
+    ).toBe(true);
+  });
 });

@@ -6,7 +6,7 @@ function describe({ iopsTotal, bpsTotal }: VolumeIOLimits): string {
   return [
     iopsTotal ? `${iopsTotal.toLocaleString()} IOPS` : null,
     bpsTotal
-      ? `${(bpsTotal / MIB).toLocaleString(undefined, { maximumFractionDigits: 2 })} MiB/s`
+      ? `${(bpsTotal / MIB).toLocaleString(undefined, { maximumFractionDigits: 3 })} MiB/s`
       : null,
   ]
     .filter(Boolean)
@@ -15,17 +15,25 @@ function describe({ iopsTotal, bpsTotal }: VolumeIOLimits): string {
 
 /**
  * The volume's I/O caps, if it has any. The agent reports back what it applied,
- * so limits it hasn't confirmed yet say so rather than read as in force.
+ * so a change it hasn't confirmed yet says so rather than reads as in force.
  */
 export function VolumeIOLimitsSummary({ volume }: { volume: Volume }) {
-  const requested = describe(volume.ioLimits ?? {});
-  if (!requested) return null;
-  const isApplied = describe(volume.appliedIOLimits ?? {}) === requested;
+  const requested = volume.ioLimits ?? {};
+  const applied = volume.appliedIOLimits ?? {};
+  // Compared as numbers: different limits can round to the same text.
+  const isApplied =
+    requested.iopsTotal === applied.iopsTotal &&
+    requested.bpsTotal === applied.bpsTotal;
+
+  const limits = describe(requested);
+  const remaining = describe(applied);
+  if (!limits && !remaining) return null;
 
   return (
     <p className="text-xs text-muted-foreground">
-      Limit: {requested}
-      {!isApplied && " (not applied yet)"}
+      {limits
+        ? `Limit: ${limits}${isApplied ? "" : " (not applied yet)"}`
+        : `Limit: ${remaining} (not removed yet)`}
     </p>
   );
 }

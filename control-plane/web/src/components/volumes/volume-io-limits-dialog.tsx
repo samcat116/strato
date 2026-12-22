@@ -18,7 +18,7 @@ import type { SetVolumeIOLimitsRequest, Volume } from "@/types/api";
 
 const MIB = 1024 ** 2;
 
-/** Caps a volume's I/O. Mount it to open it. */
+/** Caps a volume's I/O. */
 export function VolumeIOLimitsDialog({
   volume,
   onClose,
