@@ -6,9 +6,9 @@ import { errorMessage } from "@/lib/errors";
 export type AuditScope = { organizationId?: string };
 
 // The installation-wide trail is for system admins and an organization's for its
-// admins; enable the query only for a viewer who holds the matching right, so it
-// doesn't fire (and 403) for anyone else. keepPreviousData keeps the current
-// page on screen while the next page/filter loads.
+// admins. This hook doesn't check that: render its caller only for a viewer who
+// holds the matching right, or the request comes back 403. keepPreviousData
+// keeps the current page on screen while the next page/filter loads.
 export function useAuditEvents(
   { organizationId }: AuditScope,
   filters: AuditEventFilters,
