@@ -238,6 +238,10 @@ itself. Options, pluggable per site:
   only warranted when the fabric must carry L2/VTEP state for non-OVN endpoints.
 
 Contract each driver must satisfy: **chassis encap IPs are mutually routable.**
+Every chassis in a site therefore needs an encap IP of the same family. The agent
+detects one from the default route, IPv4 first and then IPv6, so in a site that
+mixes dual-stack and IPv6-only hosts set `ovn_encap_ip` to the IPv6 address on
+the dual-stack ones.
 
 **Topology guidance:** within a site, LAN or a local mesh. Between sites, use
 **direct site-to-site tunnels** for east-west — do _not_ hairpin east-west

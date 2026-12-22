@@ -309,8 +309,11 @@ log_level = "info"
 # ovn_encap_type = "geneve"
 #
 # This host's tunnel endpoint IP. Auto-detected from the default route when
-# unset — set it explicitly on multi-homed hosts where VM tunnel traffic
-# should use a specific network.
+# unset: the IPv4 one if the host has it, otherwise the IPv6 one (skipping
+# temporary privacy addresses, which expire). Set it explicitly on multi-homed
+# hosts where VM tunnel traffic should use a specific network. The detected
+# address is saved in the chassis settings and not looked up again, so also set
+# it if the host's address or IPv6 prefix changes.
 # ovn_encap_ip = "10.0.0.5"
 #
 # Set to false if an operator or config management owns the chassis

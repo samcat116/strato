@@ -88,7 +88,8 @@ extension NetworkServiceLinux {
         if plan.encapIPUnresolved {
             throw NetworkError.invalidConfiguration(
                 "cannot determine this host's tunnel endpoint IP: the chassis has no ovn-encap-ip, none is "
-                    + "configured, and auto-detection from the default route failed. Set ovn_encap_ip in the "
+                    + "configured, and neither an IPv4 nor an IPv6 default route gives a usable address (a "
+                    + "temporary IPv6 privacy address doesn't count). Set ovn_encap_ip in the "
                     + "agent configuration.")
         }
 
@@ -115,14 +116,24 @@ extension NetworkServiceLinux {
     }
 
     /// The IP the kernel would use as the source for off-host traffic — the
-    /// sensible default tunnel endpoint on single-NIC hosts. Multi-homed
-    /// hosts must set `ovn_encap_ip` explicitly.
+    /// sensible default tunnel endpoint on single-NIC hosts. IPv4 wins where
+    /// both families have a default route, so dual-stack hosts keep the endpoint
+    /// they always had; an IPv6-only host falls back to its stable IPv6 address.
+    /// Multi-homed hosts must set `ovn_encap_ip` explicitly.
     func detectEncapIP() async -> String? {
-        guard let result = try? await runProcess("ip", ["-j", "route", "get", "1.1.1.1"]),
-            result.status == 0
+        if let source = await routeSourceIP(["-j", "route", "get", "1.1.1.1"]) { return source }
+
+        guard let source = await routeSourceIP(["-j", "-6", "route", "get", "2606:4700:4700::1111"]),
+            let addresses = try? await runProcess("ip", ["-j", "-6", "addr", "show", "scope", "global"]),
+            addresses.status == 0
         else {
             return nil
         }
+        return OVNChassisBootstrap.stableIPv6Source(preferred: source, addressesJSON: addresses.output)
+    }
+
+    private func routeSourceIP(_ arguments: [String]) async -> String? {
+        guard let result = try? await runProcess("ip", arguments), result.status == 0 else { return nil }
         return OVNChassisBootstrap.parseRouteSourceIP(result.output)
     }
 
