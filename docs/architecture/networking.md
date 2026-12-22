@@ -1372,8 +1372,10 @@ verification on real multi-node hardware (recipe in
   Ubuntu noble (OVN 24.03) to 26.04 LTS (OVN 26.03), clearing the ≥ 25.03
   floor for dynamic routing.
 - Remaining in this phase: floating IPs are IPv4-only (like IPAM generally);
-  no floating-IP quota; UI; and end-to-end verification of the
-  Advertised_Route → FRR path on real multi-node hardware.
+  no floating-IP quota; UI; and the last step of the Advertised_Route → FRR
+  path. OVN installs the floating /32s in the VRF and FRR reads them, but the
+  BGP session does not come up because nothing redirects BGP traffic to FRR
+  (STR-383). Static routes (tier 1) were verified on one host on 2026-12-22.
 
 ### Phase 4 — CP-hosted ingress ("public IP as a service" / CDN)
 
@@ -1410,13 +1412,13 @@ verification on real multi-node hardware (recipe in
   IPv4 subnet, and each NIC carries one address row per family. IPv6 is
   allocated, delivered (RA + DHCPv6), and realized; what remains open is
   IPv6-specific L3 work such as external egress.
-- **The metadata service has not been verified against a real guest.** Every
-  piece is unit-tested and the listener is exercised end to end over loopback,
-  but nothing here has yet answered a request that crossed an OVN localport.
-  The specific things only a live host can show: that the child binds inside
-  `strato-md-<network>` (`ip netns exec ... ss -ltnp`), that the hop limit
-  survives to the guest on both the SYN/ACK and the data segments (different
-  kernel paths — `tcpdump` both), and the STR-54 question below. A chassis
+- **The metadata service is verified on one hypervisor only.** On 2026-12-22 an
+  Ubuntu 24.04 guest on an Ubuntu 26.04 host (OVN 26.03) booted through the
+  NoCloud path and read the EC2-style tree over the OVN localport, on both
+  `169.254.169.254` and `[fd00:ec2::254]`. The listener was bound inside
+  `strato-md-<network>`, missing, wrong and expired tokens got `401`, and every
+  packet the guest received from it carried TTL 1, the SYN/ACK included. Several
+  chassis serving one network, and a host reboot, are still untested. A chassis
   whose namespace failed to converge (the reboot/tmpfs case above) still gives
   a guest a route to a black hole, which now shows up as a hung probe rather
   than a refused connection — that is the failure mode to watch for when
@@ -1456,15 +1458,12 @@ verification on real multi-node hardware (recipe in
   half, and what caught the gateway-less `KeyError`, but silent on whether the
   per-chassis namespace converges and binds on real hardware. A boot test on
   Ubuntu 24.04/26.04, Debian 13, Fedora, and Rocky is still owed.
-- **STR-54's carve-out is verified as ACL construction, not as forwarding.**
-  The match strings and their priority are unit-tested; that a guest in a
-  no-egress group actually reaches the namespace is not. With STR-56's listener
-  in place this is now checkable, and it is the first thing to check: the
-  assumption is that `allow-related` on `from-lport` is enough for the reply —
-  i.e. that ovn-northd's established bypass in `ls_out_acl` admits it without a
-  standing `to-lport` allow. If it does not, the symptom is a guest whose SYN
-  leaves and whose SYN/ACK never arrives, which looks exactly like a listener
-  that never started.
+- **STR-54's carve-out is verified for a managed NIC on one host.** On
+  2026-12-22 a guest whose only security group had no rules could not ping its
+  gateway, but still reached the metadata service on both addresses. So
+  `allow-related` on `from-lport` is enough for the reply, without a standing
+  `to-lport` allow. Turning off `metadataEnabled` for that VM then made both
+  addresses time out, and turning it back on restored them.
 - **Downgrading an agent below wire v27 leaks its metadata namespaces.** A
   pre-STR-49 agent has no concept of `strato-md-*` namespaces or `mdp*` ports, so
   it neither converges nor removes them — the mirror of the localport's nil

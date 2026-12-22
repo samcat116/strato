@@ -167,7 +167,7 @@ volume_id = sys.argv[1]
 root = ET.parse(sys.argv[2]).getroot()
 for disk in root.findall("./devices/disk"):
     serial = disk.findtext("serial")
-    if serial == f"vol-{volume_id}":
+    if serial == f"vol-{volume_id.lower()}":
         target = disk.find("target")
         assert target is not None and target.get("dev"), "volume disk has no target"
         print(target.get("dev"))
@@ -194,7 +194,7 @@ expected_iops, expected_bps = int(expected_iops), int(expected_bps)
 root = ET.parse(path).getroot()
 disk = next(
     (item for item in root.findall("./devices/disk")
-     if item.findtext("serial") == f"vol-{volume_id}"),
+     if item.findtext("serial") == f"vol-{volume_id.lower()}"),
     None,
 )
 assert disk is not None, f"volume {volume_id} is absent"
@@ -219,26 +219,27 @@ print(json.dumps({"command": sys.argv[1:]}))
 PY
 )"
 
-  while true; do
+  # A VM converges once its domain runs, which is before the guest has booted
+  # far enough to answer, so an unreachable guest agent is retried.
+  while (( SECONDS - started < TIMEOUT_SECONDS )); do
     code="$(request POST "/api/vms/${VM_ID}/actions/run" "$TMP_DIR/command-accepted.json" "$body")"
-    if [[ "$code" == 202 ]]; then
-      break
+    if [[ "$code" == 503 ]]; then
+      sleep 1
+      continue
     fi
-    if [[ "$code" != 503 || $((SECONDS - started)) -ge $TIMEOUT_SECONDS ]]; then
+    if [[ "$code" != 202 ]]; then
       echo "FAIL: $label could not start guest command (HTTP $code)" >&2
       cat "$TMP_DIR/command-accepted.json" >&2
       exit 1
     fi
-    sleep 1
-  done
 
-  operation_id="$(json_get "d['id']" "$TMP_DIR/command-accepted.json")"
-  while (( SECONDS - started < TIMEOUT_SECONDS )); do
-    request GET "/api/operations/${operation_id}" "$TMP_DIR/command-operation.json" >/dev/null
-    status="$(json_get "d['status']" "$TMP_DIR/command-operation.json")"
-    case "$status" in
-      succeeded)
-        python3 - "$TMP_DIR/command-operation.json" "$stdout_file" <<'PY'
+    operation_id="$(json_get "d['id']" "$TMP_DIR/command-accepted.json")"
+    while (( SECONDS - started < TIMEOUT_SECONDS )); do
+      request GET "/api/operations/${operation_id}" "$TMP_DIR/command-operation.json" >/dev/null
+      status="$(json_get "d['status']" "$TMP_DIR/command-operation.json")"
+      case "$status" in
+        succeeded)
+          python3 - "$TMP_DIR/command-operation.json" "$stdout_file" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 result = d.get("result") or {}
@@ -247,15 +248,20 @@ assert result.get("truncated") is False, result
 with open(sys.argv[2], "w") as output:
     output.write(result.get("stdout", ""))
 PY
-        return
-        ;;
-      failed)
-        echo "FAIL: $label guest command failed" >&2
-        cat "$TMP_DIR/command-operation.json" >&2
-        exit 1
-        ;;
-    esac
-    sleep 1
+          return
+          ;;
+        failed)
+          if grep -qE 'guest agent not responding|vsock connection is closed' "$TMP_DIR/command-operation.json"; then
+            sleep 1
+            continue 2
+          fi
+          echo "FAIL: $label guest command failed" >&2
+          cat "$TMP_DIR/command-operation.json" >&2
+          exit 1
+          ;;
+      esac
+      sleep 1
+    done
   done
   echo "FAIL: timed out waiting for $label guest command" >&2
   exit 1
