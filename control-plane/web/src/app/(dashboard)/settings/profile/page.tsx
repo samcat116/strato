@@ -1,19 +1,18 @@
 "use client";
 
 import { PasskeysSection, ProfileForm } from "@/components/profile";
+import { PageHeader, PageShell } from "@/components/ui/page-header";
 
 export default function ProfilePage() {
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
-      <div>
-        <h2 className="text-2xl font-semibold text-foreground">Your profile</h2>
-        <p className="text-muted-foreground">
-          Update your account details and manage the passkeys you sign in with
-        </p>
-      </div>
+    <PageShell>
+      <PageHeader
+        title="Profile"
+        description="Update your account details and manage the passkeys you sign in with"
+      />
 
       <ProfileForm />
       <PasskeysSection />
-    </div>
+    </PageShell>
   );
 }

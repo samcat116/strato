@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
 import {
   useCreateQuota,
   useUpdateQuota,
@@ -243,14 +244,13 @@ export function QuotaDialog({
                 <Label htmlFor="environment" className="text-foreground">
                   Environment (optional)
                 </Label>
-                <select
+                <NativeSelect
                   id="environment"
                   value={form.environment}
                   onChange={(e) =>
                     setForm({ ...form, environment: e.target.value })
                   }
                   disabled={isLoading}
-                  className="w-full h-9 px-3 py-2 bg-background border border-border text-foreground rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50"
                 >
                   <option value="">All environments</option>
                   {environments?.map((env) => (
@@ -258,7 +258,7 @@ export function QuotaDialog({
                       {env}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
               </div>
             )}
 
@@ -302,7 +302,7 @@ export function QuotaDialog({
             >
               {isLoading ? (
                 <>
-                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  <Loader2 className="h-4 w-4 animate-spin" />
                   {isEdit ? "Saving..." : "Creating..."}
                 </>
               ) : isEdit ? (

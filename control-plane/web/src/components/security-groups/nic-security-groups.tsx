@@ -62,7 +62,7 @@ export function NicSecurityGroupNames({
     return (
       <Badge
         variant="secondary"
-        className="font-normal text-amber-700 dark:text-amber-400"
+        className="font-normal text-warning"
         title="No groups recorded. The port keeps its existing dataplane membership until a group is attached."
       >
         no groups

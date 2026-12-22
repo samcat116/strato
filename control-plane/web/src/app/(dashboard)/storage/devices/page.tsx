@@ -8,6 +8,7 @@ import {
   useSites,
   useStorageDevices,
 } from "@/lib/hooks";
+import { PageHeader, PageShell } from "@/components/ui/page-header";
 
 export default function StorageDevicesPage() {
   const [siteId, setSiteId] = useState<string>();
@@ -17,13 +18,12 @@ export default function StorageDevicesPage() {
   const mutation = useSetStorageDeviceOsdEligibility();
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold">Storage Devices</h1>
-        <p className="text-muted-foreground">
-          Inspect agent-reported physical disks and select safe disks for future Ceph OSD provisioning.
-        </p>
-      </div>
+    <PageShell>
+      <PageHeader
+        title="Devices"
+        description="Inspect agent-reported physical disks and select safe disks for future Ceph OSD provisioning."
+      />
+
       <StorageDeviceInventory
         devices={devices.data ?? []}
         sites={(sites.data ?? []).map((site) => ({ id: site.id, name: site.name }))}
@@ -40,6 +40,6 @@ export default function StorageDevicesPage() {
         onRetry={() => void Promise.all([devices.refetch(), sites.refetch(), agents.refetch()])}
         onSetOsdEligibility={(deviceId, osdEligible) => mutation.mutateAsync({ deviceId, osdEligible }).then(() => undefined)}
       />
-    </div>
+    </PageShell>
   );
 }

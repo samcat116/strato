@@ -113,7 +113,7 @@ export function VMDetailPage({ id }: { id: string }) {
 
   if (!id) {
     return (
-      <DetailPageMissing message="No VM ID provided" backHref="/vms" backLabel="Back to VMs" />
+      <DetailPageMissing message="No VM ID provided" backHref="/vms" backLabel="Back to Virtual Machines" />
     );
   }
 
@@ -126,7 +126,7 @@ export function VMDetailPage({ id }: { id: string }) {
       <DetailQueryError
         resourceName="VM"
         backHref="/vms"
-        backLabel="Back to VMs"
+        backLabel="Back to Virtual Machines"
         error={error}
         onRetry={() => void refetch()}
       />
@@ -150,7 +150,7 @@ export function VMDetailPage({ id }: { id: string }) {
           href="/vms"
           className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
         >
-          <ArrowLeft aria-hidden="true" className="size-4" /> Back to VMs
+          <ArrowLeft aria-hidden="true" className="size-4" /> Back to Virtual Machines
         </Link>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 space-y-1">
@@ -278,7 +278,7 @@ export function VMDetailPage({ id }: { id: string }) {
                       aria-valuemax={100}
                     >
                       <div
-                        className="h-1 rounded-full bg-blue-600"
+                        className="h-1 rounded-full bg-info"
                         style={{ width: `${memoryUsagePercent}%` }}
                       />
                     </div>
@@ -303,7 +303,7 @@ export function VMDetailPage({ id }: { id: string }) {
                 {vm.imageId && vm.projectId ? (
                   <Link
                     href={`/images/${vm.projectId}/${vm.imageId}`}
-                    className="text-blue-600 hover:underline"
+                    className="text-info hover:underline"
                   >
                     {vm.image}
                   </Link>
@@ -335,7 +335,7 @@ export function VMDetailPage({ id }: { id: string }) {
                 <dt className="text-xs text-muted-foreground">Hypervisor</dt>
                 <dd className="mt-1 break-all font-mono">
                   {vm.hypervisorId ? (
-                    <Link href={`/agents/${vm.hypervisorId}`} className="text-blue-600 hover:underline">
+                    <Link href={`/agents/${vm.hypervisorId}`} className="text-info hover:underline">
                       {vm.hypervisorId}
                     </Link>
                   ) : "Unassigned"}

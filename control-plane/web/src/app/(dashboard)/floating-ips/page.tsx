@@ -4,7 +4,7 @@ import { confirmAction } from "@/providers/confirmation-provider";
 
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Globe2, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { SelectField } from "@/components/networking/select-field";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -12,6 +12,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { ProjectRequiredState } from "@/components/ui/project-required-state";
+import { NativeSelect } from "@/components/ui/native-select";
+import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { floatingIPsApi } from "@/lib/api/platform-services";
 import { usePermissions, useSites, useVMs, useWorkMutation } from "@/lib/hooks";
 import { useAuth, useOrganization, useProjectContext } from "@/providers";
@@ -99,16 +101,11 @@ export default function FloatingIPsPage() {
     vmsQuery.error;
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6">
-      <div className="flex items-center gap-3">
-        <Globe2 className="h-8 w-8 text-blue-600" />
-        <div>
-          <h1 className="text-2xl font-semibold">Floating IPs</h1>
-          <p className="text-muted-foreground">
-            Manage public addresses for {currentProject.name}
-          </p>
-        </div>
-      </div>
+    <PageShell>
+      <PageHeader
+        title="Floating IPs"
+        description={`Manage public addresses for ${currentProject.name}`}
+      />
 
       <QueryErrorNotice
         resource="floating IPs"
@@ -246,7 +243,7 @@ export default function FloatingIPsPage() {
                           >
                             VM for {address.address}
                           </Label>
-                          <select
+                          <NativeSelect
                             id={`floating-vm-${address.id}`}
                             value={selectedVMs[address.id] ?? ""}
                             onChange={(event) =>
@@ -255,7 +252,6 @@ export default function FloatingIPsPage() {
                                 [address.id]: event.target.value,
                               }))
                             }
-                            className="h-9 rounded-md border border-input bg-background px-3 text-sm"
                           >
                             <option value="">Select VM</option>
                             {projectVMs.map((vm) => (
@@ -263,7 +259,7 @@ export default function FloatingIPsPage() {
                                 {vm.name}
                               </option>
                             ))}
-                          </select>
+                          </NativeSelect>
                         </div>
                         <Button
                           size="sm"
@@ -321,6 +317,6 @@ export default function FloatingIPsPage() {
           </div>
         </CardContent>
       </Card>
-    </div>
+    </PageShell>
   );
 }

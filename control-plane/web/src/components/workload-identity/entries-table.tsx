@@ -65,7 +65,7 @@ export function EntriesTable({ entries, isLoading, filtered }: EntriesTableProps
             <TableRow key={entry.id} className="border-border hover:bg-accent/60">
               <TableCell className="max-w-[240px]">
                 <div className="flex items-center gap-2">
-                  <span className="h-2 w-2 shrink-0 rounded-full bg-green-500" aria-hidden />
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-success" aria-hidden />
                   <span
                     className="truncate font-mono text-[13px] font-medium text-foreground"
                     title={entry.spiffeID}
@@ -76,7 +76,7 @@ export function EntriesTable({ entries, isLoading, filtered }: EntriesTableProps
                   {entry.admin && (
                     <Badge
                       variant="outline"
-                      className="border-amber-500/40 text-amber-600 dark:text-amber-400 text-[10px] px-1.5 py-0"
+                      className="border-warning/40 text-warning text-[10px] px-1.5 py-0"
                     >
                       admin
                     </Badge>

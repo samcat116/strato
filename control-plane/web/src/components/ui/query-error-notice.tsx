@@ -22,10 +22,10 @@ export function QueryErrorNotice({
   return (
     <div
       role="alert"
-      className="flex items-start justify-between gap-4 rounded-lg border border-amber-500/40 bg-amber-500/10 p-4"
+      className="flex items-start justify-between gap-4 rounded-lg border border-warning/40 bg-warning/10 p-4"
     >
       <div className="flex gap-3">
-        <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
+        <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-warning" />
         <div>
           <p className="font-medium text-foreground">
             {hasData

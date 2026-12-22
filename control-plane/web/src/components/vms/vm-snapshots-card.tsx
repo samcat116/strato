@@ -135,7 +135,7 @@ export function VMSnapshotsCard({ vm }: { vm: VM }) {
                   : "The VM must be running or paused to be checkpointed"
             }
           >
-            <Camera className="h-4 w-4 mr-2" />
+            <Camera className="h-4 w-4" />
             Checkpoint
           </Button>
         </CardHeader>
@@ -146,7 +146,7 @@ export function VMSnapshotsCard({ vm }: { vm: VM }) {
               Loading checkpoints…
             </div>
           ) : error ? (
-            <p className="text-sm text-red-600">Failed to load checkpoints.</p>
+            <p className="text-sm text-destructive">Failed to load checkpoints.</p>
           ) : snapshots?.length ? (
             <div className="divide-y divide-border">
               {snapshots.map((snapshot) => (
@@ -183,7 +183,7 @@ export function VMSnapshotsCard({ vm }: { vm: VM }) {
                         : ""}
                     </p>
                     {snapshot.errorMessage && (
-                      <p className="mt-1 text-xs text-red-600">
+                      <p className="mt-1 text-xs text-destructive">
                         {snapshot.errorMessage}
                       </p>
                     )}
@@ -197,7 +197,7 @@ export function VMSnapshotsCard({ vm }: { vm: VM }) {
                       }
                       onClick={() => setRestoring(snapshot)}
                     >
-                      <History className="h-4 w-4 mr-2" />
+                      <History className="h-4 w-4" />
                       Restore
                     </Button>
                     <Button
@@ -264,7 +264,7 @@ export function VMSnapshotsCard({ vm }: { vm: VM }) {
               </Button>
               <Button type="submit" disabled={isCreating}>
                 {isCreating && (
-                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  <Loader2 className="h-4 w-4 animate-spin" />
                 )}
                 Checkpoint
               </Button>
@@ -302,7 +302,7 @@ export function VMSnapshotsCard({ vm }: { vm: VM }) {
               disabled={busyId != null}
             >
               {busyId != null && (
-                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" />
               )}
               Delete
             </Button>
@@ -339,7 +339,7 @@ export function VMSnapshotsCard({ vm }: { vm: VM }) {
               disabled={busyId != null}
             >
               {busyId != null && (
-                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" />
               )}
               Restore
             </Button>

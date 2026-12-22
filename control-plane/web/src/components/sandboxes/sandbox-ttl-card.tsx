@@ -54,7 +54,7 @@ function TtlValue({
   if (remaining === null) {
     return (
       <>
-        <div className="text-xl font-bold text-red-600">Idle deadline reached</div>
+        <div className="text-xl font-bold text-destructive">Idle deadline reached</div>
         <p className="text-sm text-muted-foreground">Active or unknown activity can defer cleanup</p>
       </>
     );

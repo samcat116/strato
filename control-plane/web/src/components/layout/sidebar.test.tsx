@@ -23,16 +23,16 @@ describe("SidebarSection", () => {
     const compute = navTree.find((item) => item.label === "Compute")!;
     const { rerender } = render(<SidebarSection item={compute} />);
 
-    expect(screen.getByRole("link", { name: "Instances" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Virtual Machines" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Collapse Compute" }));
-    expect(screen.queryByRole("link", { name: "Instances" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Virtual Machines" })).toBeNull();
 
     pathname = "/dashboard";
     rerender(<SidebarSection item={compute} />);
-    expect(screen.queryByRole("link", { name: "Instances" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Virtual Machines" })).toBeNull();
 
     pathname = "/vms";
     rerender(<SidebarSection item={compute} />);
-    expect(screen.getByRole("link", { name: "Instances" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Virtual Machines" })).toBeVisible();
   });
 });

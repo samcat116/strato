@@ -160,7 +160,7 @@ export function SandboxActions({
         <Button
           size="sm"
           variant="ghost"
-          className="text-green-600 hover:text-green-700 hover:bg-green-500/10"
+          className="text-success hover:text-success hover:bg-success/10"
           onClick={() => handleAction("start")}
           disabled={isLoading}
           aria-label={`Start ${sandbox.name}`}
@@ -176,7 +176,7 @@ export function SandboxActions({
         <Button
           size="sm"
           variant="ghost"
-          className="text-red-600 hover:text-red-700 hover:bg-red-500/10"
+          className="text-destructive hover:text-destructive hover:bg-destructive/10"
           onClick={() => handleAction("stop")}
           disabled={isLoading}
           aria-label={`Stop ${sandbox.name}`}
@@ -208,7 +208,7 @@ export function SandboxActions({
               onClick={() => handleAction("start")}
               className="text-foreground hover:bg-accent cursor-pointer"
             >
-              <Play className="h-4 w-4 mr-2 text-green-600" />
+              <Play className="h-4 w-4 text-success" />
               Start
             </DropdownMenuItem>
           )}
@@ -217,7 +217,7 @@ export function SandboxActions({
               onClick={() => handleAction("stop")}
               className="text-foreground hover:bg-accent cursor-pointer"
             >
-              <Square className="h-4 w-4 mr-2 text-red-600" />
+              <Square className="h-4 w-4 text-destructive" />
               Stop
             </DropdownMenuItem>
           )}
@@ -226,15 +226,15 @@ export function SandboxActions({
             className="text-foreground hover:bg-accent cursor-pointer"
             disabled={sandbox.status !== "Running"}
           >
-            <RotateCcw className="h-4 w-4 mr-2 text-blue-600" />
+            <RotateCcw className="h-4 w-4 text-info" />
             Restart
           </DropdownMenuItem>}
           {permissions.delete && <DropdownMenuSeparator className="bg-muted" />}
           {permissions.delete && <DropdownMenuItem
             onClick={() => setShowDeleteConfirm(true)}
-            className="text-red-600 hover:bg-red-500/10 cursor-pointer"
+            className="text-destructive hover:bg-destructive/10 cursor-pointer"
           >
-            <Trash2 className="h-4 w-4 mr-2" />
+            <Trash2 className="h-4 w-4" />
             Delete
           </DropdownMenuItem>}
         </DropdownMenuContent>

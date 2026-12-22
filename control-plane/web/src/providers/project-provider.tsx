@@ -6,6 +6,7 @@ import {
   useState,
   useCallback,
   useMemo,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { useProjectsForOrganization } from "@/lib/hooks/use-projects";
@@ -48,6 +49,8 @@ function readStoredProject(orgId: string): string | null {
   }
 }
 
+const subscribeToNothing = () => () => {};
+
 function writeStoredProject(orgId: string, projectId: string) {
   if (typeof window === "undefined") return;
   try {
@@ -85,17 +88,31 @@ export function ProjectProvider({
     [unsortedProjects]
   );
 
-  // User's explicit selection for the current org, seeded from persisted state.
-  // When the org changes we re-derive the selection during render (the React-
-  // recommended alternative to a setState-in-effect) so switchers stay in sync.
-  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
-    () => (orgId ? readStoredProject(orgId) : null)
+  // The remembered project lives in localStorage, which the server cannot see.
+  // Reading it through an external store makes hydration render what the server
+  // rendered and only then apply the remembered choice; reading it in a state
+  // initializer made every page of a returning visitor fail to hydrate.
+  // Each organization is read once, so switching in another tab does not move
+  // this one to a different project under the user.
+  const [remembered] = useState(() => new Map<string, string | null>());
+  const storedProjectId = useSyncExternalStore(
+    subscribeToNothing,
+    () => {
+      if (!orgId) return null;
+      if (!remembered.has(orgId)) {
+        remembered.set(orgId, readStoredProject(orgId));
+      }
+      return remembered.get(orgId) ?? null;
+    },
+    () => null
   );
-  const [seededOrgId, setSeededOrgId] = useState(orgId);
-  if (orgId !== seededOrgId) {
-    setSeededOrgId(orgId);
-    setSelectedProjectId(orgId ? readStoredProject(orgId) : null);
-  }
+  // This visit's own choice, which still has to hold when storage is blocked.
+  const [choice, setChoice] = useState<{
+    orgId: string;
+    projectId: string;
+  } | null>(null);
+  const selectedProjectId =
+    choice && choice.orgId === orgId ? choice.projectId : storedProjectId;
 
   // Derive the active project: explicit selection > first project by name.
   //
@@ -115,8 +132,9 @@ export function ProjectProvider({
 
   const switchProject = useCallback(
     (projectId: string) => {
-      setSelectedProjectId(projectId);
-      if (orgId) writeStoredProject(orgId, projectId);
+      if (!orgId) return;
+      setChoice({ orgId, projectId });
+      writeStoredProject(orgId, projectId);
     },
     [orgId]
   );

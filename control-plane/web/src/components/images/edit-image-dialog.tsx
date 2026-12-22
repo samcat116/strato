@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
 import { useUpdateImage } from "@/lib/hooks/use-images";
 import { toast } from "sonner";
 import type { CPUArchitecture, Image, UpdateImageRequest } from "@/types/api";
@@ -154,13 +155,12 @@ export function EditImageDialog({
 
           <div className="space-y-2">
             <Label htmlFor="edit-image-arch">Architecture</Label>
-            <select
+            <NativeSelect
               id="edit-image-arch"
               value={architecture}
               onChange={(e) =>
                 setArchitecture(e.target.value as CPUArchitecture)
               }
-              className="w-full rounded-md bg-muted border border-input px-3 py-2 text-sm text-foreground"
               disabled={updateImage.isPending}
             >
               {ARCHITECTURES.map((arch) => (
@@ -168,7 +168,7 @@ export function EditImageDialog({
                   {arch}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </div>
 
           <div>

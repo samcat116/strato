@@ -23,7 +23,7 @@ interface GroupsSectionProps {
 }
 
 export function GroupsSection({ orgId, canManage }: GroupsSectionProps) {
-  const { data: groups = [], isLoading, error, refetch } = useGroups(orgId);
+  const { data: groups = [], isLoading, isLoadingError, error, refetch } = useGroups(orgId);
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingGroup, setEditingGroup] = useState<Group | null>(null);
@@ -58,7 +58,7 @@ export function GroupsSection({ orgId, canManage }: GroupsSectionProps) {
               className="bg-primary hover:bg-primary/90"
               onClick={handleCreate}
             >
-              <Plus className="h-4 w-4 mr-2" />
+              <Plus className="h-4 w-4" />
               Create Group
             </Button>
           )}
@@ -73,7 +73,7 @@ export function GroupsSection({ orgId, canManage }: GroupsSectionProps) {
           <QueryErrorNotice
             resource="groups"
             error={error}
-            hasData={groups.length > 0}
+            hasData={!isLoadingError}
             onRetry={() => void refetch()}
           />
           <GroupsTable

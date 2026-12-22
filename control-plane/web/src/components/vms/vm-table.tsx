@@ -67,7 +67,7 @@ export function VMTable({ vms, isLoading, onRefresh }: VMTableProps) {
             <TableCell>
               <Link
                 href={`/vms/${vm.id}`}
-                className="font-medium text-foreground hover:text-blue-700"
+                className="font-medium text-foreground hover:text-info"
               >
                 {vm.name}
               </Link>

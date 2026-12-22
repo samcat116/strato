@@ -66,15 +66,15 @@ export function ProjectMembersSection({
           <div className="flex items-center justify-between mb-4">
             <TabsList className="bg-background">
               <TabsTrigger value="users" className="data-[state=active]:bg-muted">
-                <Users className="h-4 w-4 mr-2" />
+                <Users className="h-4 w-4" />
                 Users ({users.length})
               </TabsTrigger>
               <TabsTrigger value="groups" className="data-[state=active]:bg-muted">
-                <UsersRound className="h-4 w-4 mr-2" />
+                <UsersRound className="h-4 w-4" />
                 Groups ({groups.length})
               </TabsTrigger>
               <TabsTrigger value="vms" className="data-[state=active]:bg-muted">
-                <Server className="h-4 w-4 mr-2" />
+                <Server className="h-4 w-4" />
                 VMs ({vms.length})
               </TabsTrigger>
             </TabsList>
@@ -88,8 +88,8 @@ export function ProjectMembersSection({
                   className="bg-primary hover:bg-primary/90"
                   onClick={() => setAddUserOpen(true)}
                 >
-                  <Plus className="h-4 w-4 mr-2" />
-                  Add member
+                  <Plus className="h-4 w-4" />
+                  Add Member
                 </Button>
               </div>
             )}
@@ -109,7 +109,7 @@ export function ProjectMembersSection({
                   className="bg-primary hover:bg-primary/90"
                   onClick={() => setAddGroupOpen(true)}
                 >
-                  <Plus className="h-4 w-4 mr-2" />
+                  <Plus className="h-4 w-4" />
                   Grant group
                 </Button>
               </div>

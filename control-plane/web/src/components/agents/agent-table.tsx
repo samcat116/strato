@@ -84,13 +84,13 @@ export function AgentTable({ agents, isLoading }: AgentTableProps) {
             className="border-border hover:bg-accent/60"
           >
             <TableCell>
-              <Link href={`/agents/${agent.id}`} className="font-medium text-foreground hover:text-blue-700">{agent.name}</Link>
+              <Link href={`/agents/${agent.id}`} className="font-medium text-foreground hover:text-info">{agent.name}</Link>
               <p className="text-sm text-muted-foreground flex items-center gap-1.5">
                 {agent.version}
                 {agent.updateAvailable && (
                   <Badge
                     variant="outline"
-                    className="border-amber-500/50 text-amber-600 dark:text-amber-400"
+                    className="border-warning/50 text-warning"
                     title={
                       agent.targetVersion
                         ? `Update available: ${agent.targetVersion}`

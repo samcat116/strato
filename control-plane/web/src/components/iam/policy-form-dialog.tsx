@@ -14,6 +14,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import { Textarea } from "@/components/ui/textarea";
 import {
   useCreatePolicy,
   useUpdatePolicy,
@@ -210,15 +211,15 @@ function PolicyForm({
                   variant="outline"
                   className={
                     validEffect === "forbid"
-                      ? "border-red-500/60 bg-red-500/10 text-red-600 dark:text-red-400"
-                      : "border-green-500/60 bg-green-500/10 text-green-600 dark:text-green-400"
+                      ? "border-destructive/60 bg-destructive/10 text-destructive"
+                      : "border-success/60 bg-success/10 text-success"
                   }
                 >
                   {validEffect === "forbid" ? "Forbid" : "Permit"}
                 </Badge>
               )}
             </div>
-            <textarea
+            <Textarea
               id="policyCedar"
               value={cedarText}
               onChange={(e) => {
@@ -229,8 +230,7 @@ function PolicyForm({
               placeholder={SAMPLE}
               rows={10}
               spellCheck={false}
-              disabled={isPending}
-              className="w-full px-3 py-2 bg-background border border-border text-foreground rounded-md font-mono text-xs focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-y"
+              disabled={isPending} className="font-mono text-xs resize-y"
             />
             <div className="flex items-center gap-3">
               <Button
@@ -242,7 +242,7 @@ function PolicyForm({
                 disabled={validatePolicy.isPending || !cedarText.trim()}
               >
                 {validatePolicy.isPending ? (
-                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  <Loader2 className="h-4 w-4 animate-spin" />
                 ) : null}
                 Validate
               </Button>
@@ -258,13 +258,13 @@ function PolicyForm({
               </label>
             </div>
             {validEffect && !cedarError && (
-              <p className="flex items-center gap-1.5 text-xs text-green-600 dark:text-green-400">
+              <p className="flex items-center gap-1.5 text-xs text-success">
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 Valid {validEffect} policy.
               </p>
             )}
             {cedarError && (
-              <p className="flex items-start gap-1.5 text-xs text-red-600 dark:text-red-400">
+              <p className="flex items-start gap-1.5 text-xs text-destructive">
                 <XCircle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
                 <span className="font-mono whitespace-pre-wrap">
                   {cedarError}
@@ -291,7 +291,7 @@ function PolicyForm({
           >
             {isPending ? (
               <>
-                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" />
                 {isEdit ? "Saving…" : "Creating…"}
               </>
             ) : isEdit ? (

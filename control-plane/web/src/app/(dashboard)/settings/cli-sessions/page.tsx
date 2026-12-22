@@ -3,25 +3,28 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CLISessionTable } from "@/components/cli-sessions";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
+import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { useCLISessions } from "@/lib/hooks";
 
 export default function CLISessionsPage() {
-  const { data: sessions = [], isLoading, error, refetch } = useCLISessions();
+  const { data: sessions = [], isLoading, isLoadingError, error, refetch } = useCLISessions();
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6">
-      <div>
-        <h2 className="text-2xl font-semibold text-foreground">CLI Sessions</h2>
-        <p className="text-muted-foreground">
-          Devices signed in with <code className="font-mono">strato login</code>.
-          Revoking a session signs that device out immediately.
-        </p>
-      </div>
+    <PageShell>
+      <PageHeader
+        title="CLI Sessions"
+        description={
+          <>
+            Devices signed in with <code className="font-mono">strato login</code>.
+            Revoking a session signs that device out immediately.
+          </>
+        }
+      />
 
       <QueryErrorNotice
         resource="CLI sessions"
         error={error}
-        hasData={sessions.length > 0}
+        hasData={!isLoadingError}
         onRetry={() => void refetch()}
       />
 
@@ -35,6 +38,6 @@ export default function CLISessionsPage() {
           <CLISessionTable sessions={sessions} isLoading={isLoading} />
         </CardContent>
       </Card>
-    </div>
+    </PageShell>
   );
 }

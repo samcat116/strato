@@ -81,7 +81,7 @@ export default function OnboardingPage() {
       <Card className="w-full max-w-md bg-card border-border">
         <CardHeader className="space-y-1">
           <CardTitle className="text-2xl font-bold text-foreground flex items-center gap-2">
-            <Building2 className="h-6 w-6 text-blue-600" />
+            <Building2 className="h-6 w-6 text-info" />
             Welcome to Strato
           </CardTitle>
           <CardDescription className="text-muted-foreground">
@@ -94,7 +94,7 @@ export default function OnboardingPage() {
           {isComplete ? (
             <div className="text-center space-y-4">
               <div className="flex justify-center">
-                <CheckCircle2 className="h-16 w-16 text-green-600" />
+                <CheckCircle2 className="h-16 w-16 text-success" />
               </div>
               <p className="text-foreground/80">
                 Your organization <strong>{orgName}</strong> is ready!
@@ -142,7 +142,7 @@ export default function OnboardingPage() {
               >
                 {isLoading ? (
                   <>
-                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                    <Loader2 className="h-4 w-4 animate-spin" />
                     Creating...
                   </>
                 ) : (

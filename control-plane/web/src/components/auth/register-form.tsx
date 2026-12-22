@@ -90,7 +90,7 @@ export function RegisterForm() {
       </CardHeader>
       <CardContent className="space-y-4">
         {!isWebAuthnSupported && (
-          <div className="p-3 bg-red-500/10 border border-red-300 rounded-md text-sm text-red-800">
+          <div className="p-3 bg-destructive/10 border border-destructive/40 rounded-md text-sm text-destructive">
             WebAuthn is not supported in this browser. Please use a modern
             browser with passkey support.
           </div>
@@ -99,17 +99,17 @@ export function RegisterForm() {
         {/* Step indicators */}
         <div className="flex items-center justify-center space-x-4 mb-6">
           <div
-            className={`flex items-center ${step === "username" ? "text-blue-600" : "text-muted-foreground"}`}
+            className={`flex items-center ${step === "username" ? "text-info" : "text-muted-foreground"}`}
           >
             <div
               className={`w-8 h-8 rounded-full flex items-center justify-center border-2 ${
                 step === "username"
-                  ? "border-blue-400 bg-blue-400/10"
-                  : "border-green-500 bg-green-500/10"
+                  ? "border-info/40 bg-info/10"
+                  : "border-success bg-success/10"
               }`}
             >
               {step !== "username" ? (
-                <CheckCircle2 className="h-5 w-5 text-green-600" />
+                <CheckCircle2 className="h-5 w-5 text-success" />
               ) : (
                 "1"
               )}
@@ -118,19 +118,19 @@ export function RegisterForm() {
           </div>
           <div className="w-8 h-px bg-muted" />
           <div
-            className={`flex items-center ${step === "passkey" ? "text-blue-600" : step === "complete" ? "text-green-600" : "text-muted-foreground"}`}
+            className={`flex items-center ${step === "passkey" ? "text-info" : step === "complete" ? "text-success" : "text-muted-foreground"}`}
           >
             <div
               className={`w-8 h-8 rounded-full flex items-center justify-center border-2 ${
                 step === "passkey"
-                  ? "border-blue-400 bg-blue-400/10"
+                  ? "border-info/40 bg-info/10"
                   : step === "complete"
-                    ? "border-green-500 bg-green-500/10"
+                    ? "border-success bg-success/10"
                     : "border-input"
               }`}
             >
               {step === "complete" ? (
-                <CheckCircle2 className="h-5 w-5 text-green-600" />
+                <CheckCircle2 className="h-5 w-5 text-success" />
               ) : (
                 "2"
               )}
@@ -213,9 +213,9 @@ export function RegisterForm() {
               disabled={isLoading || !isWebAuthnSupported}
             >
               {isLoading ? (
-                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
-                <KeyRound className="h-4 w-4 mr-2" />
+                <KeyRound className="h-4 w-4" />
               )}
               Create Passkey
             </Button>
@@ -235,7 +235,7 @@ export function RegisterForm() {
         {step === "complete" && (
           <div className="text-center space-y-4">
             <div className="flex justify-center">
-              <CheckCircle2 className="h-16 w-16 text-green-600" />
+              <CheckCircle2 className="h-16 w-16 text-success" />
             </div>
             <p className="text-foreground/80">
               Welcome to Strato, <strong>{username}</strong>!
@@ -248,7 +248,7 @@ export function RegisterForm() {
         <CardFooter className="flex justify-center">
           <p className="text-sm text-muted-foreground">
             Already have an account?{" "}
-            <Link href="/login" className="text-blue-600 hover:text-blue-700">
+            <Link href="/login" className="text-info hover:text-info">
               Sign in
             </Link>
           </p>

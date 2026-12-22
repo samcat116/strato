@@ -132,7 +132,7 @@ export function ProjectsTable({
             <TableCell>
               <Link
                 href={`/projects/${project.id}`}
-                className="font-medium text-foreground hover:text-blue-700 hover:underline"
+                className="font-medium text-foreground hover:text-info hover:underline"
               >
                 {project.name}
               </Link>
@@ -176,7 +176,7 @@ export function ProjectsTable({
                     variant="outline"
                     className={
                       env === project.defaultEnvironment
-                        ? "border-blue-500 text-blue-700"
+                        ? "border-info text-info"
                         : "border-input text-foreground/80"
                     }
                   >
@@ -226,16 +226,16 @@ export function ProjectsTable({
                             onClick={() => onTransfer(project)}
                             className="text-foreground focus:bg-accent focus:text-accent-foreground cursor-pointer"
                           >
-                            <ArrowRightLeft className="h-4 w-4 mr-2" />
+                            <ArrowRightLeft className="h-4 w-4" />
                             Transfer
                           </DropdownMenuItem>
                         )}
                         {actions.canDelete && (
                           <DropdownMenuItem
                             onClick={() => handleDelete(project)}
-                            className="text-red-600 focus:bg-accent focus:text-red-700 cursor-pointer"
+                            className="text-destructive focus:bg-accent focus:text-destructive cursor-pointer"
                           >
-                            <Trash2 className="h-4 w-4 mr-2" />
+                            <Trash2 className="h-4 w-4" />
                             Delete
                           </DropdownMenuItem>
                         )}

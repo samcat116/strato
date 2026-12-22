@@ -21,6 +21,8 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
+import { Textarea } from "@/components/ui/textarea";
 import {
   useCephCluster,
   useCephProjectAccess,
@@ -35,11 +37,7 @@ import {
 } from "@/lib/hooks";
 import { useOrganization } from "@/providers";
 import type { FolderNode, Site } from "@/types/api";
-
-const selectClassName =
-  "h-9 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50";
-const textareaClassName =
-  "min-h-20 w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs text-foreground shadow-sm outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50";
+import { confirmAction } from "@/providers/confirmation-provider";
 
 interface CephStorageDialogProps {
   site: Site | null;
@@ -339,7 +337,7 @@ function CephStorageDialogEditor({
     }
   };
 
-  const handleAccessSubmit = (event: FormEvent) => {
+  const handleAccessSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (!siteId || !selectedProjectId) return;
     if (!accessForm.clientName.trim().startsWith("client.")) {
@@ -362,9 +360,12 @@ function CephStorageDialogEditor({
     const replacesCredential = !!access && !!accessForm.keyring.trim();
     if (
       replacesCredential &&
-      !window.confirm(
-        "Confirm that the old cephx key is no longer accepted by the external Ceph cluster. Strato does not revoke or rotate external Ceph credentials."
-      )
+      !(await confirmAction({
+        title: "Replace cephx key",
+        description:
+          "Confirm that the old cephx key is no longer accepted by the external Ceph cluster. Strato does not revoke or rotate external Ceph credentials.",
+        confirmLabel: "Replace key",
+      }))
     ) {
       return;
     }
@@ -405,8 +406,15 @@ function CephStorageDialogEditor({
     onOpenChange(nextOpen);
   };
 
-  const handleDeleteCluster = () => {
-    if (!site || !window.confirm(`Remove the external Ceph cluster from ${site.name}? Existing pools or volumes must be removed first.`)) {
+  const handleDeleteCluster = async () => {
+    if (
+      !site ||
+      !(await confirmAction({
+        title: "Remove Ceph cluster",
+        description: `Remove the external Ceph cluster from ${site.name}? Existing pools or volumes must be removed first.`,
+        confirmLabel: "Remove",
+      }))
+    ) {
       return;
     }
     deleteCluster.mutate(undefined, {
@@ -416,9 +424,15 @@ function CephStorageDialogEditor({
     });
   };
 
-  const handleDeleteAccess = () => {
+  const handleDeleteAccess = async () => {
     const project = projects.find((item) => item.id === selectedProjectId);
-    if (!window.confirm(`Remove Ceph access for ${project?.name ?? "this project"}? Its pool must contain no volumes, and you must already have revoked this cephx identity in the external Ceph cluster. Strato will remove only its stored configuration.`)) {
+    if (
+      !(await confirmAction({
+        title: "Remove project Ceph access",
+        description: `Remove Ceph access for ${project?.name ?? "this project"}? Its pool must contain no volumes, and you must already have revoked this cephx identity in the external Ceph cluster. Strato will remove only its stored configuration.`,
+        confirmLabel: "Remove",
+      }))
+    ) {
       return;
     }
     deleteAccess.mutate(true, {
@@ -519,9 +533,8 @@ function CephStorageDialogEditor({
 
               <div className="space-y-2">
                 <Label htmlFor="ceph-monitors">Monitor endpoints</Label>
-                <textarea
+                <Textarea
                   id="ceph-monitors"
-                  className={textareaClassName}
                   value={clusterForm.monEndpoints}
                   placeholder={"v2:10.0.0.10:3300\nv2:[2001:db8::10]:3300"}
                   onChange={(event) =>
@@ -543,9 +556,8 @@ function CephStorageDialogEditor({
                 <Label htmlFor="ceph-observer-keyring">
                   Observer keyring {cluster && "(leave blank to keep current)"}
                 </Label>
-                <textarea
+                <Textarea
                   id="ceph-observer-keyring"
-                  className={textareaClassName}
                   value={clusterForm.keyring}
                   placeholder="[client.strato-observer]"
                   onChange={(event) =>
@@ -602,9 +614,8 @@ function CephStorageDialogEditor({
 
                 <div className="space-y-2">
                   <Label htmlFor="ceph-project">Project</Label>
-                  <select
+                  <NativeSelect
                     id="ceph-project"
-                    className={selectClassName}
                     value={selectedProjectId}
                     onChange={(event) => setSelectedProjectId(event.target.value)}
                     disabled={projectsLoading || accessPending}
@@ -619,7 +630,7 @@ function CephStorageDialogEditor({
                         {project.name}
                       </option>
                     ))}
-                  </select>
+                  </NativeSelect>
                 </div>
 
                 {projectPermissionsError || hierarchyQuery.error ? (
@@ -708,9 +719,8 @@ function CephStorageDialogEditor({
                       <Label htmlFor="ceph-project-keyring">
                         Project keyring {access && "(leave blank to keep current)"}
                       </Label>
-                      <textarea
+                      <Textarea
                         id="ceph-project-keyring"
-                        className={textareaClassName}
                         value={accessForm.keyring}
                         placeholder={`[${accessForm.clientName || "client.strato-project"}]\nkey = …\ncaps mon = "profile rbd"\ncaps mgr = "profile rbd pool=${accessForm.cephPoolName || "rbd"} namespace=${accessForm.namespace || "project"}"\ncaps osd = "profile rbd pool=${accessForm.cephPoolName || "rbd"} namespace=${accessForm.namespace || "project"}"`}
                         onChange={(event) =>

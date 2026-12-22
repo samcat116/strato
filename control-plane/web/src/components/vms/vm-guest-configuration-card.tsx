@@ -5,10 +5,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { Textarea } from "@/components/ui/textarea";
 import { usePermissions } from "@/lib/hooks/use-permissions";
 import { useAcceptedMutation } from "@/lib/hooks/use-accepted-mutation";
 import { vmsApi } from "@/lib/api/vms";
 import type { GuestConfig, VM } from "@/types/api";
+import { formatDateTime } from "@/lib/format-time";
 
 const emptyConfig: GuestConfig = { packages: [], files: [], services: [], sysctls: [] };
 
@@ -89,7 +91,7 @@ export function VMGuestConfigurationCard({ vm }: { vm: VM }) {
         <p>Desired generation {config.data.desiredGeneration}</p>
         <p>Guest configuration: {config.data.status}</p>
         {config.data.observedGeneration != null && <p>Observed generation {config.data.observedGeneration}</p>}
-        {config.data.reportReceivedAt && <p>Report received {new Date(config.data.reportReceivedAt).toLocaleString()}</p>}
+        {config.data.reportReceivedAt && <p>Report received {formatDateTime(config.data.reportReceivedAt)}</p>}
         {config.data.failureGeneration != null && config.data.failureGeneration !== config.data.desiredGeneration &&
           <p>Previous failure belongs to generation {config.data.failureGeneration}.</p>}
         {config.data.error && <p role="alert">{config.data.error}</p>}
@@ -115,8 +117,8 @@ export function VMGuestConfigurationCard({ vm }: { vm: VM }) {
           </DialogHeader>
           <form onSubmit={submit} className="space-y-4">
             <label htmlFor="guest-config-json">Configuration JSON</label>
-            <textarea id="guest-config-json" value={text} onChange={(event) => setText(event.target.value)}
-              disabled={mutation.isLoading} className="w-full min-h-64 font-mono text-sm border rounded p-2" />
+            <Textarea id="guest-config-json" value={text} onChange={(event) => setText(event.target.value)}
+              disabled={mutation.isLoading} className="font-mono min-h-64" />
             {error && <p role="alert">{error}</p>}
             <Button type="submit" disabled={mutation.isLoading}>Save desired configuration</Button>
           </form>

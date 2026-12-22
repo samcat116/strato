@@ -101,7 +101,7 @@ export function GroupGrantsTable({
                   {grant.external && (
                     <Badge
                       variant="outline"
-                      className="border-amber-500/60 bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                      className="border-warning/60 bg-warning/10 text-warning"
                       title="This group belongs to another organization"
                     >
                       External
@@ -127,7 +127,7 @@ export function GroupGrantsTable({
                   <Button
                     size="icon-sm"
                     variant="ghost"
-                    className="text-muted-foreground hover:text-red-600 hover:bg-red-500/10"
+                    className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
                     onClick={() => handleRevoke(grant)}
                     disabled={isPending}
                     aria-label={`Revoke ${grant.name}`}

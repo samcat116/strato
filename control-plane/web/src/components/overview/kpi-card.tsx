@@ -3,9 +3,9 @@ import { cn } from "@/lib/utils";
 export type KpiTone = "positive" | "warning" | "negative" | "neutral";
 
 const toneClasses: Record<KpiTone, string> = {
-  positive: "text-emerald-600",
-  warning: "text-amber-700",
-  negative: "text-red-600",
+  positive: "text-success",
+  warning: "text-warning",
+  negative: "text-destructive",
   neutral: "text-muted-foreground",
 };
 
