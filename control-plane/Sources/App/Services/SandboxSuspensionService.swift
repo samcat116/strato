@@ -17,6 +17,24 @@ enum SandboxSuspensionService {
         sandbox.suspensionStorageBytes = budget
     }
 
+    /// The default stop's admission: suspend when the agent has reported a
+    /// checkpoint estimate and the project's storage quota can hold it, and
+    /// otherwise report `false` so the caller pauses instead. Only those two
+    /// refusals fall back; any other error still fails the stop.
+    static func admitSuspensionIfPossible(_ sandbox: Sandbox, on db: any Database) async throws -> Bool {
+        guard sandbox.hypervisorId != nil, sandbox.observedGeneration > 0,
+            let estimate = sandbox.suspensionStorageEstimateBytes, estimate > 0
+        else { return false }
+        do {
+            try await admitSuspension(sandbox, on: db)
+            return true
+        } catch let abort as Abort where abort.status == .forbidden {
+            // Quota refusal. Its check runs before any reservation is applied,
+            // so nothing is left half-reserved in the enclosing transaction.
+            return false
+        }
+    }
+
     static func admitWake(_ sandbox: Sandbox, on db: any Database) async throws {
         sandbox.suspensionAfterSnapshotId = nil
         guard !sandbox.suspensionComputeReserved else { return }

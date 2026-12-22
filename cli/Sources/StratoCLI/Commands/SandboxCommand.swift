@@ -174,26 +174,40 @@ struct SandboxCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             abstract: "Stop a sandbox.",
             discussion: """
-                By default the sandbox is paused: its microVM stays resident on the host and keeps \
-                its memory reservation. With --suspend, the agent checkpoints the guest, verifies \
-                the checkpoint, then destroys the microVM, freeing its host memory. 'sandbox start' \
-                (or an exec) restores it where it left off.
+                By default the sandbox is suspended when its host can checkpoint it: the agent \
+                checkpoints the guest, verifies the checkpoint, then destroys the microVM, freeing \
+                its host memory. Otherwise it is paused, and the microVM stays resident with its \
+                memory reservation. --suspend fails instead of pausing; --pause always pauses. \
+                'sandbox start' (or an exec) resumes it where it left off.
                 """)
 
         @OptionGroup var global: GlobalOptions
         @Argument(help: "Sandbox id.") var id: String
-        @Flag(name: .long, help: "Checkpoint the sandbox and free its host memory instead of pausing it.")
+        @Flag(name: .long, help: "Require suspension; fail instead of pausing when it can't be done.")
         var suspend = false
+        @Flag(name: .long, help: "Pause instead of suspending; the microVM keeps its host memory.")
+        var pause = false
         @Flag(name: .long, help: "Return immediately instead of waiting.") var noWait = false
+
+        func validate() throws {
+            if suspend && pause { throw ValidationError("--suspend and --pause can't be combined.") }
+        }
 
         func run() async throws {
             try await runHandlingCLIErrors {
                 let env = try CLIEnvironment.resolve(global)
                 let client = env.makeClient()
-                let accepted = try await requestSandboxStop(client, sandboxID: id, suspend: suspend)
+                let mode: SandboxStopMode = suspend ? .suspend : pause ? .pause : .automatic
+                let accepted = try await requestSandboxStop(client, sandboxID: id, mode: mode)
+                let outcome =
+                    switch mode {
+                    case .suspend: "suspended"
+                    case .pause: "paused"
+                    case .automatic: "stopped"
+                    }
                 try await handleMutation(
                     accepted, client: client, noWait: noWait,
-                    format: global.output, successMessage: "Sandbox \(id) \(suspend ? "suspended" : "stopped").")
+                    format: global.output, successMessage: "Sandbox \(id) \(outcome).")
             }
         }
     }
