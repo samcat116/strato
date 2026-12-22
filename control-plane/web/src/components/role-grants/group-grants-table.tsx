@@ -18,30 +18,31 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
-  useRevokeProjectGroup,
-  projectMemberErrorMessage,
+  useRevokeGroupRole,
+  roleGrantErrorMessage,
 } from "@/lib/hooks";
+import type { GrantScope } from "@/lib/api/role-grants";
 import { toast } from "sonner";
-import type { ProjectGroupGrant } from "@/types/api";
+import type { RoleGrantGroup } from "@/types/api";
 
 interface GroupGrantsTableProps {
-  projectId: string;
-  grants: ProjectGroupGrant[];
+  scope: GrantScope;
+  grants: RoleGrantGroup[];
   isLoading?: boolean;
   canManage: boolean;
 }
 
 export function GroupGrantsTable({
-  projectId,
+  scope,
   grants,
   isLoading,
   canManage,
 }: GroupGrantsTableProps) {
-  const revoke = useRevokeProjectGroup(projectId);
+  const revoke = useRevokeGroupRole(scope);
   const [pendingId, setPendingId] = useState<string | null>(null);
 
-  const handleRevoke = async (grant: ProjectGroupGrant) => {
-    if (!await confirmAction(`Revoke ${grant.name}'s access to this project?`)) {
+  const handleRevoke = async (grant: RoleGrantGroup) => {
+    if (!await confirmAction(`Revoke ${grant.name}'s access to this ${scope.type}?`)) {
       return;
     }
     setPendingId(grant.groupId);
@@ -49,7 +50,7 @@ export function GroupGrantsTable({
       await revoke.mutateAsync(grant.groupId);
       toast.success(`Revoked ${grant.name}`);
     } catch (error) {
-      toast.error(projectMemberErrorMessage(error, "Failed to revoke group"));
+      toast.error(roleGrantErrorMessage(scope, error, "Failed to revoke group"));
     } finally {
       setPendingId(null);
     }
@@ -68,7 +69,7 @@ export function GroupGrantsTable({
   if (grants.length === 0) {
     return (
       <div className="text-center py-8 text-muted-foreground">
-        No groups have been granted a role on this project yet.
+        No groups have been granted a role on this {scope.type} yet.
       </div>
     );
   }
@@ -112,7 +113,7 @@ export function GroupGrantsTable({
               <TableCell>
                 <Badge
                   variant="secondary"
-                  className="bg-muted text-foreground capitalize"
+                  className="bg-muted text-foreground"
                 >
                   {grant.roleDisplayName}
                 </Badge>
@@ -121,6 +122,11 @@ export function GroupGrantsTable({
                 {grant.grantedAt
                   ? formatDate(grant.grantedAt)
                   : "—"}
+                {grant.expiresAt && (
+                  <div className="text-xs text-warning">
+                    Expires {formatDate(grant.expiresAt)}
+                  </div>
+                )}
               </TableCell>
               {canManage && (
                 <TableCell className="text-right">

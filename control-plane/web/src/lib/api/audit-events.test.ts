@@ -29,3 +29,19 @@ describe("auditEventsApi.list", () => {
     );
   });
 });
+
+describe("auditEventsApi.listForOrganization", () => {
+  beforeEach(() => get.mockReset());
+
+  it("reads the organization's own trail, not the installation-wide one", async () => {
+    get.mockResolvedValueOnce({ events: [], total: 0, limit: 50, offset: 0 });
+
+    await auditEventsApi.listForOrganization("org-1", { eventType: "auth.login" });
+
+    expect(get).toHaveBeenCalledWith(
+      "/api/organizations/org-1/audit-events",
+      { eventType: "auth.login" },
+      undefined
+    );
+  });
+});

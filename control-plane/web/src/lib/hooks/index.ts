@@ -127,6 +127,9 @@ export {
 } from "./use-webhooks";
 export {
   useOrganizationMembers,
+  useAddOrganizationMember,
+  useUpdateOrganizationMemberRole,
+  useRemoveOrganizationMember,
 } from "./use-organization-members";
 export {
   useGroups,
@@ -168,15 +171,26 @@ export {
   useProjectMembers,
   useProjectVMPrincipals,
   useVMProjectGrant,
-  useGrantProjectMember,
-  useUpdateProjectMemberRole,
-  useRevokeProjectMember,
-  useGrantProjectGroup,
-  useRevokeProjectGroup,
   useSetProjectWorkloadRole,
   useRevokeProjectWorkload,
   projectMemberErrorMessage,
 } from "./use-project-members";
+export {
+  grantScopeNodeType,
+  useGrantUserRole,
+  useUpdateUserRole,
+  useRevokeUserRole,
+  useGrantGroupRole,
+  useRevokeGroupRole,
+  roleGrantErrorMessage,
+} from "./use-role-grants";
+export {
+  useFolderMembers,
+  useCreateFolder,
+  useUpdateFolder,
+  useMoveFolder,
+  useDeleteFolder,
+} from "./use-folders";
 export {
   useNetworks,
   useInvalidateNetworks,

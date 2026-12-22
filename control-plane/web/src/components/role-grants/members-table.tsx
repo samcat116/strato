@@ -25,40 +25,43 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
-  useRevokeProjectMember,
-  useUpdateProjectMemberRole,
+  grantScopeNodeType,
+  useRevokeUserRole,
+  useUpdateUserRole,
   useBindableRoles,
-  projectMemberErrorMessage,
+  roleGrantErrorMessage,
 } from "@/lib/hooks";
+import type { GrantScope } from "@/lib/api/role-grants";
 import { toast } from "sonner";
 import { warnAboutGrantCeilings } from "@/lib/grant-ceilings";
-import type { ProjectMember, ProjectRole } from "@/types/api";
+import type { RoleGrantUser } from "@/types/api";
 
 interface MembersTableProps {
-  projectId: string;
-  members: ProjectMember[];
+  scope: GrantScope;
+  members: RoleGrantUser[];
   isLoading?: boolean;
   canManage: boolean;
 }
 
 export function MembersTable({
-  projectId,
+  scope,
   members,
   isLoading,
   canManage,
 }: MembersTableProps) {
-  const revoke = useRevokeProjectMember(projectId);
-  const updateRole = useUpdateProjectMemberRole(projectId);
+  const revoke = useRevokeUserRole(scope);
+  const updateRole = useUpdateUserRole(scope);
   const { data: roles = [], isLoading: rolesLoading } = useBindableRoles(
-    "project",
-    projectId
+    grantScopeNodeType(scope),
+    // Only someone who can change roles may list the ones to pick from.
+    canManage ? scope.id : ""
   );
   const [pendingId, setPendingId] = useState<string | null>(null);
 
-  const handleRevoke = async (member: ProjectMember) => {
+  const handleRevoke = async (member: RoleGrantUser) => {
     if (
       !await confirmAction(
-        `Remove ${member.displayName || member.username} from this project?`
+        `Remove ${member.displayName || member.username} from this ${scope.type}?`
       )
     ) {
       return;
@@ -68,13 +71,13 @@ export function MembersTable({
       await revoke.mutateAsync(member.userId);
       toast.success(`Removed ${member.displayName || member.username}`);
     } catch (error) {
-      toast.error(projectMemberErrorMessage(error, "Failed to remove member"));
+      toast.error(roleGrantErrorMessage(scope, error, "Failed to remove member"));
     } finally {
       setPendingId(null);
     }
   };
 
-  const handleRoleChange = async (member: ProjectMember, role: ProjectRole) => {
+  const handleRoleChange = async (member: RoleGrantUser, role: string) => {
     if (role === member.role) return;
     setPendingId(member.userId);
     const roleName = roles.find((candidate) => candidate.id === role)?.name ?? role;
@@ -86,7 +89,7 @@ export function MembersTable({
         `${member.displayName || member.username}'s ${roleName} role`
       );
     } catch (error) {
-      toast.error(projectMemberErrorMessage(error, "Failed to update role"));
+      toast.error(roleGrantErrorMessage(scope, error, "Failed to update role"));
     } finally {
       setPendingId(null);
     }
@@ -105,7 +108,7 @@ export function MembersTable({
   if (members.length === 0) {
     return (
       <div className="text-center py-8 text-muted-foreground">
-        No members have a direct role on this project yet.
+        No members have a direct role on this {scope.type} yet.
       </div>
     );
   }
@@ -140,7 +143,7 @@ export function MembersTable({
                       <Badge
                         variant="outline"
                         className="border-warning/60 bg-warning/10 text-warning"
-                        title="This user is not a member of the project's organization"
+                        title={`This user is not a member of the ${scope.type}'s organization`}
                       >
                         External
                       </Badge>
@@ -154,11 +157,11 @@ export function MembersTable({
                   <Select
                     value={member.role}
                     onValueChange={(role) =>
-                      handleRoleChange(member, role as ProjectRole)
+                      handleRoleChange(member, role)
                     }
                     disabled={isPending || rolesLoading}
                   >
-                    <SelectTrigger className="w-32 bg-background border-border text-foreground capitalize">
+                    <SelectTrigger className="w-32 bg-background border-border text-foreground">
                       <SelectValue placeholder={member.roleDisplayName} />
                     </SelectTrigger>
                     <SelectContent className="bg-card border-border">
@@ -176,16 +179,21 @@ export function MembersTable({
                 ) : (
                   <Badge
                     variant="secondary"
-                    className="bg-muted text-foreground capitalize"
+                    className="bg-muted text-foreground"
                   >
                     {member.roleDisplayName}
                   </Badge>
                 )}
               </TableCell>
               <TableCell className="text-muted-foreground text-sm">
-                {member.joinedAt
-                  ? formatDate(member.joinedAt)
+                {member.grantedAt
+                  ? formatDate(member.grantedAt)
                   : "—"}
+                {member.expiresAt && (
+                  <div className="text-xs text-warning">
+                    Expires {formatDate(member.expiresAt)}
+                  </div>
+                )}
               </TableCell>
               {canManage && (
                 <TableCell className="text-right">

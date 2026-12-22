@@ -5,6 +5,7 @@ import type {
   Organization,
   OrganizationMember,
   CreateOrganizationRequest,
+  GrantWriteResponse,
   UpdateOrganizationRequest,
 } from "@/types/api";
 
@@ -39,4 +40,24 @@ export const organizationsApi = {
     return api.get<OrganizationMember[]>(`/api/organizations/${orgId}/members`, undefined, signal);
   },
 
+  /** A null role adds the user to the organization without granting anything. */
+  addMember(
+    orgId: string,
+    userEmail: string,
+    role: string | null
+  ): Promise<GrantWriteResponse> {
+    return api.post(`/api/organizations/${orgId}/members`, { userEmail, role });
+  },
+
+  updateMemberRole(
+    orgId: string,
+    userId: string,
+    role: string | null
+  ): Promise<GrantWriteResponse> {
+    return api.patch(`/api/organizations/${orgId}/members/${userId}`, { role });
+  },
+
+  removeMember(orgId: string, userId: string): Promise<void> {
+    return api.delete(`/api/organizations/${orgId}/members/${userId}`);
+  },
 };

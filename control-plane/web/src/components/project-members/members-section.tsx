@@ -15,10 +15,13 @@ import {
   usePermissions,
   useProjectVMPrincipals,
 } from "@/lib/hooks";
-import { MembersTable } from "./members-table";
-import { GroupGrantsTable } from "./group-grants-table";
-import { AddMemberDialog } from "./add-member-dialog";
-import { AddGroupDialog } from "./add-group-dialog";
+import {
+  AddGroupDialog,
+  AddMemberDialog,
+  GroupGrantsTable,
+  MembersTable,
+} from "@/components/role-grants";
+import type { GrantScope } from "@/lib/api/role-grants";
 import { VMGrantsTable } from "./vm-grants-table";
 
 interface ProjectMembersSectionProps {
@@ -45,7 +48,11 @@ export function ProjectMembersSection({
   const [addUserOpen, setAddUserOpen] = useState(false);
   const [addGroupOpen, setAddGroupOpen] = useState(false);
 
-  const users = data?.users ?? [];
+  const scope: GrantScope = { type: "project", id: projectId };
+  const users = (data?.users ?? []).map(({ joinedAt, ...user }) => ({
+    ...user,
+    grantedAt: joinedAt,
+  }));
   const groups = data?.groups ?? [];
   const workloads = data?.workloads ?? [];
 
@@ -53,7 +60,7 @@ export function ProjectMembersSection({
     <Card className="bg-card border-border">
       <CardHeader>
         <CardTitle className="text-lg font-semibold text-foreground">
-          Members &amp; access
+          Members &amp; Access
         </CardTitle>
         {!canManage && (
           <p className="text-sm text-muted-foreground">
@@ -94,7 +101,7 @@ export function ProjectMembersSection({
               </div>
             )}
             <MembersTable
-              projectId={projectId}
+              scope={scope}
               members={users}
               isLoading={isLoading}
               canManage={canManage}
@@ -110,12 +117,12 @@ export function ProjectMembersSection({
                   onClick={() => setAddGroupOpen(true)}
                 >
                   <Plus className="h-4 w-4" />
-                  Grant group
+                  Grant Group
                 </Button>
               </div>
             )}
             <GroupGrantsTable
-              projectId={projectId}
+              scope={scope}
               grants={groups}
               isLoading={isLoading}
               canManage={canManage}
@@ -138,12 +145,12 @@ export function ProjectMembersSection({
       </CardContent>
 
       <AddMemberDialog
-        projectId={projectId}
+        scope={scope}
         open={addUserOpen}
         onOpenChange={setAddUserOpen}
       />
       <AddGroupDialog
-        projectId={projectId}
+        scope={scope}
         organizationId={organizationId}
         excludeGroupIds={groups.map((g) => g.groupId)}
         open={addGroupOpen}

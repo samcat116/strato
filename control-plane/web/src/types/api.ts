@@ -66,6 +66,19 @@ export type GrantWriteResponse = OpenAPISchemas["IAMGrantWriteResponse"];
 export type ProjectRole = OpenAPISchemas["ProjectMemberRoleInput"];
 export type ProjectMember = WithRequired<OpenAPISchemas["ProjectMember"], "userId">;
 export type ProjectGroupGrant = WithRequired<OpenAPISchemas["ProjectGroupGrant"], "groupId">;
+export type FolderMember = WithRequired<OpenAPISchemas["FolderMember"], "userId">;
+export type FolderGroupGrant = WithRequired<OpenAPISchemas["FolderGroupGrant"], "groupId">;
+export type FolderMembers = Omit<OpenAPISchemas["FolderMembers"], "users" | "groups"> & {
+  users: FolderMember[];
+  groups: FolderGroupGrant[];
+};
+/** A user's role on a project or folder, as the access tables show it. */
+export type RoleGrantUser = FolderMember;
+/** A group's role on a project or folder, as the access tables show it. */
+export type RoleGrantGroup = FolderGroupGrant;
+export type Folder = WithRequired<OpenAPISchemas["FolderDetail"], "id">;
+export type CreateFolderRequest = OpenAPISchemas["CreateFolderRequest"];
+export type UpdateFolderRequest = OpenAPISchemas["UpdateFolderRequest"];
 export type ProjectWorkloadGrant = OpenAPISchemas["ProjectWorkloadGrant"];
 export type VMProjectGrantResponse = OpenAPISchemas["VMProjectGrantResponse"];
 export type ProjectVMPrincipal = OpenAPISchemas["ProjectVMPrincipal"];

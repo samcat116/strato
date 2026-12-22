@@ -161,7 +161,9 @@ GET /api/audit-events?eventType=api.request&adminOnly=true&from=2026-07-01T00:00
 
 The response is `{ events, total, limit, offset }`.
 
-The system-administrator audit page exposes the five guest execution event
+The Audit Log page shows system administrators the full trail, which they can
+narrow to the current organization, and organization admins their organization's.
+It exposes the five guest execution event
 types. Paste a VM UUID into its VM filter, or select a VM resource cell in the
 table, to send both resource predicates. Execution rows show argv, outcome,
 exit code, phase, bounded reason, correlation, and correction metadata; missing
