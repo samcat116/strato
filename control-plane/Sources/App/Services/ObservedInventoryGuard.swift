@@ -13,6 +13,44 @@ struct ObservedInventoryGuard {
     struct Counts: Sendable {
         var placed = 0
         var destructiveAbsences = 0
+
+        mutating func add<R: FinalizableResource>(
+            _ established: [R], kind: WorkloadKind, reported: Set<UUID>, confirmed: ConfirmedAbsences
+        ) {
+            for resource in established {
+                guard let id = resource.id else { continue }
+                let absent = !reported.contains(id)
+                if absent, confirmed.cover(resource, id: id, kind: kind) { continue }
+                placed += 1
+                if absent { destructiveAbsences += 1 }
+            }
+        }
+    }
+
+    /// Deletions the agent vouched for (STR-386), by artifact. They answer a
+    /// request this control plane made, so they are the expected end of a
+    /// delete and not a loss: a confirmed row leaves both sides of the count,
+    /// where it can neither trip the guard nor dilute an unexplained loss.
+    struct ConfirmedAbsences {
+        private struct Key: Hashable {
+            let kind: WorkloadKind
+            let id: UUID
+        }
+        private var generations: [Key: Int64] = [:]
+
+        init(_ report: ObservedStateReport) throws {
+            for absence in report.confirmedAbsences.values {
+                let key = Key(kind: absence.kind, id: try UUID(protocolString: absence.workloadID))
+                generations[key] = max(generations[key] ?? absence.generation, absence.generation)
+            }
+        }
+
+        /// Only a row that is being deleted, and only at the generation it is
+        /// at now. The agent's word never explains the loss of a live row.
+        func cover<R: FinalizableResource>(_ resource: R, id: UUID, kind: WorkloadKind) -> Bool {
+            guard resource.isTerminating, let generation = generations[Key(kind: kind, id: id)] else { return false }
+            return generation >= resource.generation
+        }
     }
 
     let minimumResources: Int
@@ -59,7 +97,8 @@ struct ObservedInventoryGuard {
 
     /// Count only authoritative sections. Nil storage lists cannot establish a
     /// baseline, dilute the percentage, or imply deletion. Pending creates do
-    /// not assert presence and therefore are not treated as lost resources.
+    /// not assert presence and therefore are not treated as lost resources, and
+    /// neither are deletions the agent explicitly confirmed (STR-386).
     static func counts(for report: ObservedStateReport, on db: any Database) async throws -> [Section: Counts] {
         try report.validateProtocol()
         var normalized = report
@@ -73,20 +112,19 @@ struct ObservedInventoryGuard {
         }
         let vmIDs = Set(try report.vms.values.map { try UUID(protocolString: $0.vmID) })
         let sandboxIDs = Set(try report.sandboxes.values.map { try UUID(protocolString: $0.sandboxID) })
-        var counts: [Section: Counts] = [
-            .workloads: Counts(
-                placed: establishedVMs.count + establishedSandboxes.count,
-                destructiveAbsences: establishedVMs.filter { isAbsent($0.id, from: vmIDs) }.count
-                    + establishedSandboxes.filter { isAbsent($0.id, from: sandboxIDs) }.count)
-        ]
+        let confirmed = try ConfirmedAbsences(report)
+        var workloads = Counts()
+        workloads.add(establishedVMs, kind: .vm, reported: vmIDs, confirmed: confirmed)
+        workloads.add(establishedSandboxes, kind: .sandbox, reported: sandboxIDs, confirmed: confirmed)
+        var counts: [Section: Counts] = [.workloads: workloads]
         if report.hasVolumes {
             let observations = report.volumes.values
             let ids = Set(try observations.map { try UUID(protocolString: $0.volumeID) })
             let volumes = try await VolumeService.volumes(onAgent: report.agentID, on: db)
             let established = volumes.filter { $0.isTerminating || ($0.observedGeneration > 0 && $0.status != .error) }
-            counts[.volumes] = Counts(
-                placed: established.count,
-                destructiveAbsences: established.filter { isAbsent($0.id, from: ids) }.count)
+            var section = Counts()
+            section.add(established, kind: .volume, reported: ids, confirmed: confirmed)
+            counts[.volumes] = section
         }
         if report.hasSnapshots {
             let observations = report.snapshots.values
@@ -96,8 +134,8 @@ struct ObservedInventoryGuard {
                 let established = artifacts.filter {
                     $0.isTerminating || ($0.observedGeneration > 0 && $0.isPresentOnAgent)
                 }
-                snapshots.placed += established.count
-                snapshots.destructiveAbsences += established.filter { isAbsent($0.id, from: ids) }.count
+                snapshots.add(
+                    established, kind: A.artifactKind.workloadKind, reported: ids, confirmed: confirmed)
             }
             include(try await VolumeSnapshot.placed(onAgent: report.agentID, on: db))
             include(try await VMSnapshot.placed(onAgent: report.agentID, on: db))
@@ -105,10 +143,6 @@ struct ObservedInventoryGuard {
             counts[.snapshots] = snapshots
         }
         return counts
-    }
-
-    private static func isAbsent(_ id: UUID?, from reported: Set<UUID>) -> Bool {
-        id.map { !reported.contains($0) } ?? false
     }
 }
 

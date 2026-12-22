@@ -948,3 +948,30 @@ struct FamilyScopedSnapshot<Family: SnapshotArtifactFamily>: ReconcilableDesired
         observed.exported ? "present, exported" : "present"
     }
 }
+
+extension [ConfirmedWorkloadAbsence] {
+    /// Drops every confirmation a report's own lists contradict or cannot back
+    /// up: an artifact the report lists, and a whole family whose list is nil
+    /// because this host could not enumerate it (STR-386). A report must never
+    /// say "gone" and "here" about one id.
+    package func omittingListed(
+        vms: [ObservedVMState], sandboxes: [ObservedSandboxState],
+        volumes: [ObservedVolumeState]?, snapshots: [ObservedSnapshotState]?
+    ) -> [ConfirmedWorkloadAbsence] {
+        let listedVMs = Set(vms.map(\.vmID))
+        let listedSandboxes = Set(sandboxes.map(\.sandboxID))
+        let listedVolumes = volumes.map { Set($0.map(\.volumeID)) }
+        let listedSnapshots = snapshots.map { Set($0.map(\.snapshotID)) }
+        return filter { absence in
+            let listed: Set<String>? =
+                switch absence.kind {
+                case .vm: listedVMs
+                case .sandbox: listedSandboxes
+                case .volume: listedVolumes
+                case .volumeSnapshot, .vmCheckpoint, .sandboxSnapshot: listedSnapshots
+                case .unspecified, .UNRECOGNIZED: nil
+                }
+            return listed.map { !$0.contains(absence.workloadID) } ?? false
+        }
+    }
+}

@@ -429,7 +429,9 @@ your hypervisor hosts.
 | `OBSERVED_INVENTORY_ALLOW_BULK_LOSS` | `false` | Deliberate operator override after verifying loss or a bulk drain. Restore to false afterward. |
 
 A first destructive inventory after registration is refused regardless of the
-limits, unless the explicit override is enabled. Refused inventories appear on
+limits, unless the agent confirms each missing resource as a deletion it was asked
+for, or the explicit override is enabled. An agent restarted during a delete can
+therefore show a refusal until its first desired-state sync. Refused inventories appear on
 the agent's workload-safety card and suppress placements. Recover the host's
 inventory before overriding: an empty report is not proof that guests or their
 storage are gone. See [control-plane architecture](../architecture/control-plane.md#observed-inventory-blast-radius-guard-1428).
