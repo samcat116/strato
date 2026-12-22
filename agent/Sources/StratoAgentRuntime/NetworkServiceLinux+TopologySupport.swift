@@ -201,18 +201,17 @@ extension NetworkServiceLinux {
     }
 
     /// Decide what this host having no `[ovn_uplink]` means for a router that
-    /// wants egress, and start withdrawing an uplink it used to have (STR-387).
+    /// wants egress (STR-387).
     ///
     /// The gateway chassis tells the two cases apart. When the site's network
     /// controller moves to a host that has no uplink of its own, the router is
     /// still pinned to the previous controller, which keeps carrying its
     /// traffic: that uplink is left alone. Otherwise this host was the gateway
-    /// and its operator removed the section, so the caller tears the uplink
-    /// down. Only the default routes go here, because the topology diff covers
-    /// every other object but not static routes. The `ovn-bridge-mappings` entry
-    /// and the provider bridge stay: an operator may have set up either, and
-    /// neither does anything without the external switch.
-    func withdrawUplink(for router: DesiredRouter) async throws -> UplinkState {
+    /// and its operator removed the section, so the reconciler tears the uplink
+    /// down. The `ovn-bridge-mappings` entry and the provider bridge stay: an
+    /// operator may have set up either, and neither does anything without the
+    /// external switch.
+    func unconfiguredUplinkState(for router: DesiredRouter) async throws -> UplinkState {
         guard let ovnManager else {
             throw NetworkError.notConnected("OVN manager not connected")
         }
@@ -228,8 +227,6 @@ extension NetworkServiceLinux {
                 return .unavailable
             }
         }
-        try await removeManagedDefaultRoute(router: router.name, family: .v4)
-        try await removeManagedDefaultRoute(router: router.name, family: .v6)
         return .withdrawn
     }
 

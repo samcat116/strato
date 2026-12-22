@@ -1009,8 +1009,13 @@ public protocol NetworkActuator: Sendable {
     func ensureRouterPort(_ port: DesiredRouterPort, onRouter routerName: String) async throws
     /// Ensure the external uplink attachment (external switch + localnet + a
     /// gateway router port) for a router that needs SNAT. Anything but `.ready`
-    /// skips NAT this pass; `.withdrawn` also tears down what is there.
+    /// skips NAT this pass; `.withdrawn` also tears down what is there. Must
+    /// not remove anything itself: only the reconciler knows what is protected.
     func ensureUplink(for router: DesiredRouter) async throws -> UplinkState
+    /// Remove the default routes a withdrawn uplink installed on the router.
+    /// Separate from the teardown actions because the topology snapshot doesn't
+    /// carry static routes.
+    func removeUplinkRoutes(for router: DesiredRouter) async throws
     func ensureSNAT(router routerName: String, logicalIP: String) async throws
     func removeSNAT(router routerName: String, logicalIP: String) async throws
     /// Ensure a floating IP's `dnat_and_snat` rule (issue #344), re-pointing
@@ -1148,7 +1153,24 @@ extension NetworkReconciler {
             {
                 failures.append(failure)
             }
-            if uplink == .withdrawn { withdrawnUplinks.insert(router.name) }
+            // A network skipped as stale may still be using this router's uplink,
+            // so all of it waits, this router's other networks included: taking
+            // only part of it away would cut the protected network's egress.
+            if uplink == .withdrawn,
+                !protected.externalSwitchNames.contains(OVNNaming.externalSwitchName(routerKey: router.routerKey))
+            {
+                if let failure = await observeAttempt(
+                    logger, "remove uplink routes from \(router.name)",
+                    affectedNetworkIds: affectedUplinkIDs,
+                    {
+                        try await actuator.removeUplinkRoutes(for: router)
+                    })
+                {
+                    failures.append(failure)
+                } else {
+                    withdrawnUplinks.insert(router.name)
+                }
+            }
             guard uplink == .ready else {
                 logger.warning(
                     "No detectable host uplink; skipping SNAT this pass",

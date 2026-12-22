@@ -28,11 +28,11 @@ final class OVNLeftoverObjectsTests {
     }
 
     private func network(
-        _ id: UUID, key: String, octet: Int, externalAccess: Bool = false
+        _ id: UUID, key: String, octet: Int, externalAccess: Bool = false, generation: Int64 = 1
     ) -> DesiredNetworkState {
         DesiredNetworkState(
             networkId: id, name: key, subnet: "10.\(octet).0.0/24", gateway: "10.\(octet).0.1",
-            routerKey: key, externalAccess: externalAccess, dhcpEnabled: true, generation: 1)
+            routerKey: key, externalAccess: externalAccess, dhcpEnabled: true, generation: generation)
     }
 
     private func reconcile(
@@ -94,6 +94,29 @@ final class OVNLeftoverObjectsTests {
         }
     }
 
+    /// An operator put an empty switch of their own where a deleted network's
+    /// used to be, while that network's DHCP rows were still around.
+    @Test("A leftover DHCP row does not take an operator's switch of the same name with it")
+    func dhcpRowDoesNotClaimSwitch() async throws {
+        try await withNorthbound { northbound in
+            let agent = try await northbound.agent()
+            let observer = try await northbound.manager()
+            let id = UUID()
+            let operatorSwitch = OVNNaming.switchName(networkId: id)
+            _ = try await observer.createLogicalSwitch(
+                OVNLogicalSwitch(name: operatorSwitch, external_ids: ["description": "mine"]))
+            _ = try await observer.createDHCPOptions(
+                OVNDHCPOptions(
+                    cidr: "10.4.0.0/24", options: [:],
+                    external_ids: DHCPRowIdentity.externalIDs(networkId: id, networkName: "gone")))
+
+            _ = await reconcile([], on: agent)
+
+            #expect(try await observer.getLogicalSwitches().map(\.name) == [operatorSwitch])
+            #expect(try await observer.getDHCPOptions().isEmpty)
+        }
+    }
+
     @Test("A switch with a workload port is kept with its DHCP rows until the port is gone")
     func switchWaitsForWorkloadPorts() async throws {
         try await withNorthbound { northbound in
@@ -140,6 +163,30 @@ final class OVNLeftoverObjectsTests {
             // The tenant side is untouched, and the missing egress is still reported.
             #expect(try await observer.getLogicalRouter(named: "lr-p")?.ports?.count == 1)
             #expect(outcome.networks?.first?.failureClassification == .blocked)
+        }
+    }
+
+    @Test("A stale network on the router keeps the whole uplink until it is current again")
+    func staleNetworkKeepsUplink() async throws {
+        try await withNorthbound { northbound in
+            let agent = try await northbound.agent()
+            let observer = try await northbound.manager()
+            let (webID, dbID) = (UUID(), UUID())
+            let web = network(webID, key: "p", octet: 1, externalAccess: true, generation: 2)
+            let db = network(dbID, key: "p", octet: 2, externalAccess: true, generation: 2)
+            _ = await reconcile([web, db], on: agent)
+            try await seedUplink(on: observer, gatewayChassis: nil)
+
+            let staleDB = network(dbID, key: "p", octet: 2, externalAccess: true, generation: 1)
+            _ = await reconcile([web, staleDB], on: agent)
+            #expect(try await observer.getLogicalSwitch(named: "ls-ext-p") != nil)
+            #expect(try await observer.getNATRules().count == 1)
+            #expect(try await observer.getStaticRoutes().count == 2)
+
+            _ = await reconcile([web, db], on: agent)
+            #expect(try await observer.getLogicalSwitch(named: "ls-ext-p") == nil)
+            #expect(try await observer.getNATRules().isEmpty)
+            #expect(try await observer.getStaticRoutes().map(\.ip_prefix) == ["172.16.0.0/12"])
         }
     }
 

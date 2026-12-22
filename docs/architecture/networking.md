@@ -1179,12 +1179,13 @@ single network within a site** (Phase 2).
 - **Removing the uplink:** taking `[ovn_uplink]` out of the config and restarting
   the agent tears down what it realized: SNAT and floating-IP rules, the default
   routes, the gateway router port, and the external switch. Egress stops, and
-  networks that ask for it report that no uplink is available. Two cases keep
-  the live uplink instead: an invalid `external_cidr` (a typo must not cut
-  traffic), and a gateway port bound to another chassis (the site's network
-  controller moved to a host without an uplink, while the previous one still
-  carries the traffic). The provider bridge and the `ovn-bridge-mappings` entry
-  stay, because the operator may have created either. To remove them:
+  networks that ask for it report that no uplink is available. This waits a pass
+  when the sync carries an outdated generation of a network on the same router.
+  Two cases keep the live uplink instead: an invalid `external_cidr` (a typo must
+  not cut traffic), and a gateway port bound to another chassis (the site's
+  network controller moved to a host without an uplink, while the previous one
+  still carries the traffic). The provider bridge and the `ovn-bridge-mappings`
+  entry stay, because the operator may have created either. To remove them:
 
   ```bash
   ovs-vsctl get open_vswitch . external_ids:ovn-bridge-mappings

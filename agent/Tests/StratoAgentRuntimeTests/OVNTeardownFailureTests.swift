@@ -264,6 +264,7 @@ private struct TeardownThroughRuntime: NetworkActuator {
     func ensureRouter(_ router: DesiredRouter) async throws {}
     func ensureRouterPort(_ port: DesiredRouterPort, onRouter routerName: String) async throws {}
     func ensureUplink(for router: DesiredRouter) async throws -> UplinkState { .ready }
+    func removeUplinkRoutes(for router: DesiredRouter) async throws {}
     func ensureSNAT(router routerName: String, logicalIP: String) async throws {}
     func removeSNAT(router routerName: String, logicalIP: String) async throws {
         try await service.removeSNAT(router: routerName, logicalIP: logicalIP)

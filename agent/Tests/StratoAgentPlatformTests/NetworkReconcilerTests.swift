@@ -461,12 +461,26 @@ struct NetworkReconcilerTests {
         let removals = await actuator.calls.filter { $0.hasPrefix("remove") }
         #expect(
             removals == [
-                "removeDNAT(lr-p,203.0.113.32)", "removeSNAT(lr-p,192.168.1.0/24)",
+                "removeUplinkRoutes(lr-p)", "removeDNAT(lr-p,203.0.113.32)", "removeSNAT(lr-p,192.168.1.0/24)",
                 "removeSwitchRouterPort(lsp-ext-p-router)", "removeRouterPort(lrp-ext-p)",
                 "removeExternalSwitch(ls-ext-p)",
             ])
         // Egress was asked for and isn't there, so the network still says so.
         #expect(failures.contains { $0.message.contains("No detectable host uplink") })
+    }
+
+    @Test("A stale network sharing the router defers withdrawing its uplink")
+    func staleNetworkDefersUplinkWithdrawal() async throws {
+        let web = egressNetwork()
+        let stale = network(name: "db", subnet: "192.168.2.0/24", gateway: "192.168.2.1", routerKey: "p")
+        let actuator = RecordingNetworkActuator(
+            observed: NetworkReconciler.plan(networks: [web, stale]).expectedTopology, uplink: .withdrawn)
+
+        try await NetworkReconciler.reconcile(
+            networks: [web], actuator: actuator, logger: Logger(label: "test"),
+            protected: NetworkReconciler.protectedTopology(forStale: [stale]))
+
+        #expect(await actuator.calls.filter { $0.hasPrefix("remove") }.isEmpty)
     }
 
     @Test("An uplink that is only unavailable is left in place")
@@ -1079,6 +1093,9 @@ private actor RecordingNetworkActuator: NetworkActuator {
     func ensureUplink(for router: DesiredRouter) async throws -> UplinkState {
         calls.append("ensureUplink(\(router.name))")
         return uplink
+    }
+    func removeUplinkRoutes(for router: DesiredRouter) async throws {
+        calls.append("removeUplinkRoutes(\(router.name))")
     }
     func ensureSNAT(router routerName: String, logicalIP: String) async throws {
         calls.append("ensureSNAT(\(routerName),\(logicalIP))")

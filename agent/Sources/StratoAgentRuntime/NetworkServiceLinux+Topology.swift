@@ -283,6 +283,13 @@ extension NetworkServiceLinux: NetworkActuator {
         #endif
     }
 
+    func removeUplinkRoutes(for router: DesiredRouter) async throws {
+        #if os(Linux)
+        try await removeManagedDefaultRoute(router: router.name, family: .v4)
+        try await removeManagedDefaultRoute(router: router.name, family: .v6)
+        #endif
+    }
+
     func ensureUplink(for router: DesiredRouter) async throws -> UplinkState {
         #if os(Linux)
         guard let ovnManager else {
@@ -296,7 +303,7 @@ extension NetworkServiceLinux: NetworkActuator {
             logger.info(
                 "No OVN uplink configured; realizing router without SNAT egress",
                 metadata: ["router": .string(router.name)])
-            return try await withdrawUplink(for: router)
+            return try await unconfiguredUplinkState(for: router)
         }
         guard let externalIP = uplink.externalIP,
             let uplinkMAC = OVNNaming.routerPortMAC(gateway: externalIP)
@@ -700,7 +707,8 @@ extension NetworkServiceLinux: NetworkActuator {
         // Read again rather than trusting the pass's snapshot, which predates
         // the port removals above. Deleting the switch row drops every port on
         // it, so a workload port still attached means it isn't ours to delete yet.
-        let ports = try await ovnManager.getLogicalSwitch(named: name)?.ports ?? []
+        let existing = try await ovnManager.getLogicalSwitch(named: name)
+        let ports = existing?.ports ?? []
         guard ports.isEmpty else {
             logger.debug(
                 "Keeping a removed network's switch until its ports are gone",
@@ -717,6 +725,12 @@ extension NetworkServiceLinux: NetworkActuator {
                 "DHCP options \(row.cidr) of \(name)",
                 delete: { try await ovnManager.deleteDHCPOptions(uuid: uuid) },
                 exists: { try await ovnManager.getDHCPOptions().contains { $0.uuid == uuid } })
+        }
+        // A leftover DHCP row alone brings a name here, so the switch that has
+        // it now may be an operator's, or already gone.
+        guard let existing, TenantSwitchIdentity.isOwned(name: name, externalIDs: existing.external_ids) else {
+            logger.info("Removed a deleted network's DHCP options", metadata: ["switch": .string(name)])
+            return
         }
         try await deleteConfirmingAbsence(
             "logical switch \(name)",
