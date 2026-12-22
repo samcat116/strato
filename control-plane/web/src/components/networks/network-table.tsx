@@ -142,7 +142,7 @@ export function NetworkTable({
                     delivers them at VM creation. */}
                 <div className="space-y-0.5">
                   {network.dhcpEnabled ? (
-                    <Badge className="bg-blue-500/15 text-blue-700 border-blue-300">
+                    <Badge className="bg-info/15 text-info border-info/40">
                       DHCP
                     </Badge>
                   ) : (
@@ -171,7 +171,7 @@ export function NetworkTable({
                       the state is otherwise invisible — the zone realizes, the
                       resolver would answer, and the guest simply never asks. */}
                   {network.zoneResolutionWarning && (
-                    <div className="text-xs text-amber-700 dark:text-amber-500 max-w-xs text-pretty">
+                    <div className="text-xs text-warning max-w-xs text-pretty">
                       {network.zoneResolutionWarning}
                     </div>
                   )}
@@ -211,7 +211,7 @@ export function NetworkTable({
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="text-red-600 hover:text-red-700 hover:bg-red-500/10"
+                  className="text-destructive hover:text-destructive hover:bg-destructive/10"
                   onClick={() => handleDelete(network)}
                   disabled={!deletable || busyId === network.id}
                   title={disabledReason}

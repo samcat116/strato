@@ -14,19 +14,19 @@ interface ImageStatusBadgeProps {
 const statusConfig: Record<ImageStatus, StatusBadgeConfig> = {
   ready: {
     label: "Ready",
-    className: "bg-green-500/20 text-green-600 border-green-500/30 border",
+    className: "bg-success/20 text-success border-success/30 border",
   },
   uploading: {
     label: "Uploading",
-    className: "bg-blue-500/20 text-blue-600 border-blue-500/30 border",
+    className: "bg-info/20 text-info border-info/30 border",
   },
   downloading: {
     label: "Downloading",
-    className: "bg-blue-500/20 text-blue-600 border-blue-500/30 border",
+    className: "bg-info/20 text-info border-info/30 border",
   },
   validating: {
     label: "Validating",
-    className: "bg-yellow-500/20 text-yellow-700 border-yellow-500/30 border",
+    className: "bg-warning/20 text-warning border-warning/30 border",
   },
   pending: {
     label: "Pending",
@@ -35,7 +35,7 @@ const statusConfig: Record<ImageStatus, StatusBadgeConfig> = {
   },
   error: {
     label: "Error",
-    className: "bg-red-500/20 text-red-600 border-red-500/30 border",
+    className: "bg-destructive/20 text-destructive border-destructive/30 border",
   },
 };
 

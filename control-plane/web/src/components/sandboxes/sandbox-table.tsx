@@ -72,7 +72,7 @@ export function SandboxTable({
             <TableCell>
               <Link
                 href={`/sandboxes/${sandbox.id}`}
-                className="font-medium text-foreground hover:text-blue-700"
+                className="font-medium text-foreground hover:text-info"
               >
                 {sandbox.name}
               </Link>

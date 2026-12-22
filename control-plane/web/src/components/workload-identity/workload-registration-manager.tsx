@@ -14,6 +14,7 @@ import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { workloadRegistrationsApi } from "@/lib/api/platform-services";
 import { workloadRegistrationDeletionMessage } from "@/lib/workload-registration";
 import { useOrganization } from "@/providers";
+import { errorMessage } from "@/lib/errors";
 
 export function WorkloadRegistrationManager() {
   const { currentOrg } = useOrganization();
@@ -41,12 +42,12 @@ export function WorkloadRegistrationManager() {
       refresh();
       toast.success("Workload identity registered");
     },
-    onError: (error) => toast.error(error.message),
+    onError: (error) => toast.error(errorMessage(error, "Request failed")),
   });
   const remove = useMutation({
     mutationFn: workloadRegistrationsApi.delete,
     onSuccess: refresh,
-    onError: (error) => toast.error(error.message),
+    onError: (error) => toast.error(errorMessage(error, "Request failed")),
   });
 
   return (

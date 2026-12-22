@@ -16,6 +16,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
 import { iamApi } from "@/lib/api/iam";
 import {
   useActionCatalog,
@@ -387,7 +388,7 @@ function RoleForm({
             {/* Action picker */}
             <TabsContent value="actions" className="mt-3">
               {advanced && (
-                <p className="text-xs text-amber-600 dark:text-amber-400 mb-3">
+                <p className="text-xs text-warning mb-3">
                   You&apos;re editing raw Cedar. The action picker is disabled;
                   turn off advanced editing on the Cedar tab to use it.
                 </p>
@@ -457,16 +458,15 @@ function RoleForm({
             {/* Cedar preview / advanced editor */}
             <TabsContent value="cedar" className="mt-3 space-y-2">
               {readOnly ? (
-                <textarea
+                <Textarea
                   value={role?.cedarText ?? ""}
                   readOnly
                   rows={10}
-                  spellCheck={false}
-                  className="w-full px-3 py-2 bg-muted/40 border border-border text-foreground rounded-md font-mono text-xs resize-y"
+                  spellCheck={false} className="font-mono text-xs resize-y bg-muted/40"
                 />
               ) : advanced ? (
                 <>
-                  <textarea
+                  <Textarea
                     value={cedarText}
                     onChange={(e) => {
                       setCedarText(e.target.value);
@@ -475,8 +475,7 @@ function RoleForm({
                     }}
                     rows={10}
                     spellCheck={false}
-                    disabled={isPending}
-                    className="w-full px-3 py-2 bg-background border border-border text-foreground rounded-md font-mono text-xs focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-y"
+                    disabled={isPending} className="font-mono text-xs resize-y"
                   />
                   <div className="flex items-center gap-3">
                     <Button
@@ -488,7 +487,7 @@ function RoleForm({
                       disabled={validateRole.isPending || !cedarText.trim()}
                     >
                       {validateRole.isPending ? (
-                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                        <Loader2 className="h-4 w-4 animate-spin" />
                       ) : null}
                       Validate
                     </Button>
@@ -504,7 +503,7 @@ function RoleForm({
                     </Button>
                   </div>
                   {cedarActions && (
-                    <p className="flex items-center gap-1.5 text-xs text-green-600 dark:text-green-400">
+                    <p className="flex items-center gap-1.5 text-xs text-success">
                       <CheckCircle2 className="h-3.5 w-3.5" />
                       Valid — grants {cedarActions.length} action(s):{" "}
                       <span className="font-mono">
@@ -513,7 +512,7 @@ function RoleForm({
                     </p>
                   )}
                   {cedarError && (
-                    <p className="flex items-start gap-1.5 text-xs text-red-600 dark:text-red-400">
+                    <p className="flex items-start gap-1.5 text-xs text-destructive">
                       <XCircle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
                       <span className="font-mono whitespace-pre-wrap">
                         {cedarError}
@@ -531,18 +530,17 @@ function RoleForm({
                     </span>
                     ).
                   </p>
-                  <textarea
+                  <Textarea
                     value={
                       preview ||
                       "Select actions to generate a Cedar policy preview."
                     }
                     readOnly
                     rows={10}
-                    spellCheck={false}
-                    className="w-full px-3 py-2 bg-muted/40 border border-border text-foreground rounded-md font-mono text-xs resize-y"
+                    spellCheck={false} className="font-mono text-xs resize-y bg-muted/40"
                   />
                   {previewError && (
-                    <p className="flex items-start gap-1.5 text-xs text-red-600 dark:text-red-400">
+                    <p className="flex items-start gap-1.5 text-xs text-destructive">
                       <XCircle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
                       {previewError}
                     </p>
@@ -556,7 +554,7 @@ function RoleForm({
                     disabled={validateRole.isPending || selectedActions.size === 0}
                   >
                     {validateRole.isPending ? (
-                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                      <Loader2 className="h-4 w-4 animate-spin" />
                     ) : null}
                     Edit as Cedar
                   </Button>
@@ -584,7 +582,7 @@ function RoleForm({
             >
               {isPending ? (
                 <>
-                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  <Loader2 className="h-4 w-4 animate-spin" />
                   {isEdit ? "Saving…" : "Creating…"}
                 </>
               ) : isEdit ? (

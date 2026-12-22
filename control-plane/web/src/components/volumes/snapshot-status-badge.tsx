@@ -7,19 +7,19 @@ import type { SnapshotStatus } from "@/types/api";
 const statusConfig: Record<SnapshotStatus, StatusBadgeConfig> = {
   creating: {
     label: "Creating",
-    className: "bg-blue-500/20 text-blue-600 border-blue-500/30 animate-pulse",
+    className: "bg-info/20 text-info border-info/30 animate-pulse",
   },
   available: {
     label: "Available",
-    className: "bg-green-500/20 text-green-600 border-green-500/30",
+    className: "bg-success/20 text-success border-success/30",
   },
   deleting: {
     label: "Deleting",
-    className: "bg-red-500/20 text-red-600 border-red-500/30 animate-pulse",
+    className: "bg-destructive/20 text-destructive border-destructive/30 animate-pulse",
   },
   error: {
     label: "Error",
-    className: "bg-red-500/20 text-red-600 border-red-500/30",
+    className: "bg-destructive/20 text-destructive border-destructive/30",
   },
 };
 

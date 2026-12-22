@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { ResourceListControls, useResourceList } from "@/components/ui/resource-list-controls";
+import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { AgentTable, CreateEnrollmentDialog } from "@/components/agents";
 import { useAgents, useInvalidateAgents, usePermissions } from "@/lib/hooks";
 import { useOrganization } from "@/providers";
@@ -27,23 +28,19 @@ export default function AgentsPage() {
   const list = useResourceList(agents, (agent) => `${agent.name} ${agent.hostname} ${agent.status}`);
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-2xl font-semibold text-foreground">
-            Compute Agents
-          </h2>
-          <p className="text-muted-foreground">Manage your hypervisor nodes</p>
-        </div>
-        {permissions.create && <Button
-          className="bg-primary hover:bg-primary/90"
-          onClick={() => setCreateEnrollmentOpen(true)}
-        >
-          <Plus className="h-4 w-4 mr-2" />
-          Add Agent
-        </Button>}
-      </div>
+    <PageShell>
+      <PageHeader
+        title="Agents"
+        description="Manage your hypervisor nodes"
+        actions={
+          permissions.create && (
+            <Button onClick={() => setCreateEnrollmentOpen(true)}>
+              <Plus />
+              Add Agent
+            </Button>
+          )
+        }
+      />
 
       <QueryErrorNotice
         resource="compute agents"
@@ -73,7 +70,7 @@ export default function AgentsPage() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-green-600">
+            <div className="text-2xl font-bold text-success">
               {onlineCount}
             </div>
           </CardContent>
@@ -85,7 +82,7 @@ export default function AgentsPage() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-red-600">{offlineCount}</div>
+            <div className="text-2xl font-bold text-destructive">{offlineCount}</div>
           </CardContent>
         </Card>
       </div>
@@ -109,6 +106,6 @@ export default function AgentsPage() {
         onOpenChange={setCreateEnrollmentOpen}
         onCreated={invalidateAgents}
       />
-    </div>
+    </PageShell>
   );
 }

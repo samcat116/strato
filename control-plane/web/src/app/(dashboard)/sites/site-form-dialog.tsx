@@ -154,7 +154,7 @@ export function SiteFormDialog({
                   disabled={mutationPending}
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  Add label
+                  Add Label
                 </Button>
               </div>
               {form.labels.length === 0 ? (

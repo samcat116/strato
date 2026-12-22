@@ -2,7 +2,7 @@ import { Badge } from "@/components/ui/badge";
 const config: Record<string, { label: string; className: string }> = {
   x509: {
     label: "x509",
-    className: "bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/25",
+    className: "bg-info/15 text-info border-info/25",
   },
   jwt: {
     label: "jwt",

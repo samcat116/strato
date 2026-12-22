@@ -108,7 +108,7 @@ export function ImageDetailPage({
               )
             }
           >
-            <Download className="h-4 w-4 mr-2" />
+            <Download className="h-4 w-4" />
             Download
           </Button>
           <Button
@@ -116,7 +116,7 @@ export function ImageDetailPage({
             className="border-input"
             onClick={() => setEditOpen(true)}
           >
-            <Pencil className="h-4 w-4 mr-2" />
+            <Pencil className="h-4 w-4" />
             Edit
           </Button>
           </div>
@@ -240,11 +240,11 @@ export function ImageDetailPage({
                         {artifact.format ? ` · ${artifact.format}` : ""}
                       </span>
                     ) : artifact.status === "error" ? (
-                      <span className="text-xs text-red-600 truncate">
+                      <span className="text-xs text-destructive truncate">
                         {artifact.errorMessage || "Fetch failed"}
                       </span>
                     ) : (
-                      <span className="text-xs text-blue-600">
+                      <span className="text-xs text-info">
                         {artifact.status === "downloading"
                           ? `Downloading${
                               artifact.downloadProgress != null
@@ -271,14 +271,14 @@ export function ImageDetailPage({
                           )
                         }
                       >
-                        <Download className="h-4 w-4 mr-2" />
+                        <Download className="h-4 w-4" />
                         Download
                       </Button>
                     )}
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="text-red-600 hover:text-red-700 hover:bg-accent"
+                      className="text-destructive hover:text-destructive hover:bg-accent"
                       disabled={deleteArtifact.isPending}
                       onClick={() =>
                         deleteArtifact.mutate({

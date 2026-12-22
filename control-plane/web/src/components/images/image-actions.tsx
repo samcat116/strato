@@ -117,23 +117,23 @@ export function ImageActions({
             disabled={!canDownload}
             className="hover:bg-accent cursor-pointer"
           >
-            <Download className="mr-2 h-4 w-4" />
+            <Download className="h-4 w-4" />
             Download
           </DropdownMenuItem>
           {permissions.update && <DropdownMenuItem
             onClick={() => setEditOpen(true)}
             className="hover:bg-accent cursor-pointer"
           >
-            <Pencil className="mr-2 h-4 w-4" />
+            <Pencil className="h-4 w-4" />
             Edit
           </DropdownMenuItem>}
           {permissions.delete && <DropdownMenuSeparator className="bg-muted" />}
           {permissions.delete && <DropdownMenuItem
             onClick={() => setShowDeleteConfirm(true)}
             disabled={deleteImage.isPending}
-            className="hover:bg-accent cursor-pointer text-red-600"
+            className="hover:bg-accent cursor-pointer text-destructive"
           >
-            <Trash2 className="mr-2 h-4 w-4" />
+            <Trash2 className="h-4 w-4" />
             Delete
           </DropdownMenuItem>}
         </DropdownMenuContent>

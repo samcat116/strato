@@ -222,7 +222,10 @@ and an unchanged ballast hash. The quota reservation must also return.
 p50/p95/p99 restore latency both as the client saw it, which includes queueing
 for a restore permit, and as the agent reported it. It also samples the agent's
 suspension journal to find the most restores in flight, which must not exceed
-`--restore-cap`:
+`--restore-cap`. The script paces its API calls with `--api-rate` (default 4 per
+second) to stay under the control plane's per-caller limit, 300 per minute by
+default, and retries a 429 after `Retry-After`. Client latency is therefore only
+as fine as that polling; the agent's figure is exact:
 
 ```bash
 sudo deploy/compose/sandbox-suspend-test.py \

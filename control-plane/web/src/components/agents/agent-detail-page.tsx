@@ -24,6 +24,7 @@ import { AgentUpdateAction } from "@/components/agents/agent-update-action";
 import { AgentAutoUpdateCard } from "@/components/agents/agent-auto-update";
 import { AgentWorkloadSafetyCard } from "@/components/agents/agent-workload-safety";
 import { AgentHostInfoCard } from "@/components/agents/agent-host-info-card";
+import { AgentStatusBadge } from "./agent-status-badge";
 import { AgentForceOfflineAction } from "@/components/agents/agent-force-offline-action";
 import { formatCapacity } from "@/lib/format-bytes";
 import { useAgent, useVMs } from "@/lib/hooks";
@@ -95,12 +96,7 @@ export function AgentDetailPage({ agentId: id }: { agentId: string }) {
         backLabel="Back to Agents"
         title={agent.name}
         badge={
-          <Badge
-              variant={agent.isOnline ? "default" : "secondary"}
-              className={agent.isOnline ? "bg-green-600" : "bg-muted"}
-            >
-              {agent.isOnline ? "Online" : "Offline"}
-          </Badge>
+          <AgentStatusBadge status={agent.isOnline ? "online" : "offline"} />
         }
         description={agent.hostname}
         actions={
@@ -184,7 +180,7 @@ export function AgentDetailPage({ agentId: id }: { agentId: string }) {
                 {agent.updateAvailable && (
                   <Badge
                     variant="outline"
-                    className="border-amber-500/50 text-amber-600 dark:text-amber-400"
+                    className="border-warning/50 text-warning"
                   >
                     {agent.targetVersion
                       ? `Update available: ${agent.targetVersion}`

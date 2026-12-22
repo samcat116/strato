@@ -27,7 +27,7 @@ export function RecentInstances({ vms, agents, showAgent = true }: RecentInstanc
   return (
     <div className="overflow-x-auto rounded-[11px] border border-border bg-card">
       <div className="flex items-center border-b border-muted px-4 py-3">
-        <span className="text-[13.5px] font-semibold">Recent instances</span>
+        <span className="text-[13.5px] font-semibold">Recent VMs</span>
         <div className="flex-1" />
         <Link
           href="/vms"
@@ -39,7 +39,7 @@ export function RecentInstances({ vms, agents, showAgent = true }: RecentInstanc
 
       {recent.length === 0 ? (
         <div className="px-4 py-8 text-center text-[12.5px] text-muted-foreground">
-          No instances yet — create one to get started.
+          No VMs yet — create one to get started.
         </div>
       ) : (
         <>

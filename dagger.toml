@@ -1,2 +1,11 @@
 [modules.strato-ci]
 source = ".dagger/modules/strato-ci"
+
+[modules.dagger-dang-sdk]
+source = "github.com/dagger/dang-sdk"
+
+[sdks.dang]
+module = "dagger-dang-sdk"
+
+[sdks.dang.scopes.".dagger/modules/strato-ci"]
+is-module = true

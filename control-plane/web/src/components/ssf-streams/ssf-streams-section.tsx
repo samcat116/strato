@@ -184,7 +184,7 @@ export function SSFStreamsSection({ orgId, canManage }: SSFStreamsSectionProps) 
             className="bg-primary hover:bg-primary/90"
             onClick={openCreate}
           >
-            <Plus className="h-4 w-4 mr-2" />
+            <Plus className="h-4 w-4" />
             Add Stream
           </Button>
         )}
@@ -262,21 +262,21 @@ export function SSFStreamsSection({ orgId, canManage }: SSFStreamsSectionProps) 
                           Disabled
                         </Badge>
                       ) : !stream.registered ? (
-                        <Badge className="bg-yellow-500/10 text-yellow-700 border-transparent">
+                        <Badge className="bg-warning/10 text-warning border-transparent">
                           Not registered
                         </Badge>
                       ) : stream.verifiedAt ? (
-                        <Badge className="bg-green-500/10 text-green-700 border-transparent">
+                        <Badge className="bg-success/10 text-success border-transparent">
                           Verified
                         </Badge>
                       ) : (
-                        <Badge className="bg-blue-500/10 text-blue-700 border-transparent">
+                        <Badge className="bg-info/10 text-info border-transparent">
                           Registered
                         </Badge>
                       )}
                       {stream.lastError && (
                         <Badge
-                          className="bg-red-500/10 text-red-700 border-transparent"
+                          className="bg-destructive/10 text-destructive border-transparent"
                           title={stream.lastError}
                         >
                           Error
@@ -394,7 +394,7 @@ export function SSFStreamsSection({ orgId, canManage }: SSFStreamsSectionProps) 
                         <Button
                           size="icon-sm"
                           variant="ghost"
-                          className="text-muted-foreground hover:text-red-600 hover:bg-red-500/10"
+                          className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
                           onClick={() => setDeleteTarget(stream)}
                           aria-label={`Delete ${stream.name}`}
                           title="Delete"
@@ -524,7 +524,7 @@ function PushTokenDialog({
                   }
                 >
                   {copiedField === "endpoint" ? (
-                    <Check className="h-4 w-4 text-green-600" />
+                    <Check className="h-4 w-4 text-success" />
                   ) : (
                     <Copy className="h-4 w-4" />
                   )}
@@ -551,7 +551,7 @@ function PushTokenDialog({
                 }
               >
                 {copiedField === "token" ? (
-                  <Check className="h-4 w-4 text-green-600" />
+                  <Check className="h-4 w-4 text-success" />
                 ) : (
                   <Copy className="h-4 w-4" />
                 )}
@@ -559,8 +559,8 @@ function PushTokenDialog({
             </div>
           </div>
 
-          <div className="p-4 bg-blue-500/10 rounded-lg border border-blue-500/30">
-            <p className="text-sm text-blue-800">
+          <div className="p-4 bg-info/10 rounded-lg border border-info/30">
+            <p className="text-sm text-info">
               <strong>Important:</strong> Configure the endpoint and token in
               your identity provider&apos;s SSF transmitter now. The
               transmitter authenticates its deliveries with this bearer token,

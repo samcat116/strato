@@ -91,7 +91,7 @@ export function CommandPalette() {
     const results = (hierarchySearch?.results ?? []).map((result) => ({
       key: `${result.type}:${result.id}`,
       label: result.name,
-      hint: result.type === "vm" ? "Instance" : result.type === "project" ? "Project" : "Folder",
+      hint: result.type === "vm" ? "VM" : result.type === "project" ? "Project" : "Folder",
       href: result.type === "vm" ? `/vms/${result.id}` : result.type === "project" ? `/projects/${result.id}` : "/hierarchy",
       icon: result.type === "vm" ? Rows3 : FolderKanban,
     }));
@@ -178,7 +178,7 @@ export function CommandPalette() {
                   ? `command-palette-option-${activeIndex}`
                   : undefined
               }
-              placeholder="Search pages, instances, projects…"
+              placeholder="Search pages, VMs, projects…"
               className="h-11 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
             />
           </div>

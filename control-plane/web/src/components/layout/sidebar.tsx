@@ -235,7 +235,7 @@ function UserCard({ onNavigate }: { onNavigate?: () => void }) {
           <DropdownMenuSeparator />
           <DropdownMenuItem asChild className="cursor-pointer">
             <Link href="/settings/profile" onClick={onNavigate}>
-              <CircleUser className="mr-2 h-4 w-4" />
+              <CircleUser className="h-4 w-4" />
               Profile &amp; passkeys
             </Link>
           </DropdownMenuItem>
@@ -243,7 +243,7 @@ function UserCard({ onNavigate }: { onNavigate?: () => void }) {
             onClick={() => setCreateOrganizationOpen(true)}
             className="cursor-pointer"
           >
-            <Plus className="mr-2 h-4 w-4" />
+            <Plus className="h-4 w-4" />
             Create organization
           </DropdownMenuItem>
           <DropdownMenuSeparator />
@@ -255,7 +255,7 @@ function UserCard({ onNavigate }: { onNavigate?: () => void }) {
             }}
             className="cursor-pointer"
           >
-            <LogOut className="mr-2 h-4 w-4" />
+            <LogOut className="h-4 w-4" />
             Log out
           </DropdownMenuItem>
         </DropdownMenuContent>

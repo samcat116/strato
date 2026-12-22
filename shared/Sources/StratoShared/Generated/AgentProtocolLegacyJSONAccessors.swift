@@ -511,6 +511,30 @@ extension Strato_Agent_V1_CephVolumeStorage {
     }
 }
 
+extension Strato_Agent_V1_ConfirmedWorkloadAbsence {
+    var _jsonKind: Strato_Agent_V1_WorkloadKind {
+        get { kind }
+        set {
+            let value = newValue
+            self.kind = value
+        }
+    }
+    var _jsonWorkloadId: UUID {
+        get { legacyProtocolUUID(workloadID) }
+        set {
+            let value = newValue
+            self.workloadID = value.uuidString
+        }
+    }
+    var _jsonGeneration: Int64 {
+        get { generation }
+        set {
+            let value = newValue
+            self.generation = value
+        }
+    }
+}
+
 extension Strato_Agent_V1_ConsoleConnectMessage {
     var _jsonRequestId: String {
         get { requestID }
@@ -4937,6 +4961,16 @@ extension Strato_Agent_V1_ObservedStateReport {
                 self.storageDevices = Strato_Agent_V1_ObservedStateReportStorageDevicesSection.with { $0.values = value }
             } else {
                 clearStorageDevices()
+            }
+        }
+    }
+    var _jsonConfirmedAbsences: [Strato_Agent_V1_ConfirmedWorkloadAbsence]? {
+        get { hasConfirmedAbsences ? (confirmedAbsences.values) : nil }
+        set {
+            if let value = newValue {
+                self.confirmedAbsences = Strato_Agent_V1_ObservedStateReportConfirmedAbsencesSection.with { $0.values = value }
+            } else {
+                clearConfirmedAbsences()
             }
         }
     }

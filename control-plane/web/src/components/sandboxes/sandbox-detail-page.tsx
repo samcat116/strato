@@ -123,7 +123,7 @@ export function SandboxDetailPage({ id }: { id: string }) {
             className="data-[state=active]:bg-muted"
             disabled={!isRunning}
           >
-            <Terminal className="h-4 w-4 mr-2" />
+            <Terminal className="h-4 w-4" />
             Terminal
             {!isRunning && (
               <span className="ml-2 text-xs text-muted-foreground">
@@ -132,18 +132,18 @@ export function SandboxDetailPage({ id }: { id: string }) {
             )}
           </TabsTrigger>
           <TabsTrigger value="logs" className="data-[state=active]:bg-muted">
-            <ScrollText className="h-4 w-4 mr-2" />
+            <ScrollText className="h-4 w-4" />
             Logs
           </TabsTrigger>
           <TabsTrigger value="network" className="data-[state=active]:bg-muted">
-            <Network className="h-4 w-4 mr-2" />
+            <Network className="h-4 w-4" />
             Network
           </TabsTrigger>
           <TabsTrigger
             value="snapshots"
             className="data-[state=active]:bg-muted"
           >
-            <GitFork className="h-4 w-4 mr-2" />
+            <GitFork className="h-4 w-4" />
             Snapshots
           </TabsTrigger>
         </TabsList>
@@ -217,7 +217,7 @@ export function SandboxDetailPage({ id }: { id: string }) {
                   {sandbox.hypervisorId ? (
                     <Link
                       href={`/agents/${sandbox.hypervisorId}`}
-                      className="text-blue-600 hover:text-blue-700 hover:underline font-mono"
+                      className="text-info hover:text-info hover:underline font-mono"
                     >
                       {sandbox.hypervisorId}
                     </Link>
@@ -232,7 +232,7 @@ export function SandboxDetailPage({ id }: { id: string }) {
                       className={
                         sandbox.exitCode === 0
                           ? "text-foreground font-mono"
-                          : "text-red-600 font-mono"
+                          : "text-destructive font-mono"
                       }
                     >
                       {sandbox.exitCode}
@@ -297,7 +297,7 @@ export function SandboxDetailPage({ id }: { id: string }) {
                   <div className="space-y-1 font-mono text-xs">
                     {envEntries.map(([key, value]) => (
                       <div key={key} className="text-foreground break-all">
-                        <span className="text-blue-600">{key}</span>={value}
+                        <span className="text-info">{key}</span>={value}
                       </div>
                     ))}
                   </div>

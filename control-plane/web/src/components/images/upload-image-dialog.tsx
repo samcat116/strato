@@ -266,7 +266,7 @@ export function UploadImageDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
         <Button className="bg-primary hover:bg-primary/90">
-          <Upload className="mr-2 h-4 w-4" />
+          <Upload className="h-4 w-4" />
           Add Image
         </Button>
       </DialogTrigger>
@@ -295,7 +295,7 @@ export function UploadImageDialog({
           </div>
           <div className="min-w-0 flex-1 pt-px">
             <DialogTitle className="text-[17px] font-bold tracking-[-0.3px]">
-              Add image
+              Add Image
             </DialogTitle>
             <DialogDescription className="mt-[3px] text-[12.5px] leading-[1.4] text-muted-foreground">
               Bring a disk image into your organization&apos;s image library.
@@ -502,7 +502,7 @@ export function UploadImageDialog({
                         ? "Format will be detected from the file itself"
                         : `Format inferred from the file extension`
                     }
-                    className="flex flex-none items-center rounded-full bg-emerald-50 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400"
+                    className="flex flex-none items-center rounded-full bg-success/10 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-success"
                   >
                     {guessedFormat}
                   </span>

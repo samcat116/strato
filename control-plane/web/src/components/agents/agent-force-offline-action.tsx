@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { useForceAgentOffline, usePermissions } from "@/lib/hooks";
 import type { Agent } from "@/types/api";
+import { errorMessage } from "@/lib/errors";
 
 export function AgentForceOfflineAction({ agent }: { agent: Agent }) {
   const [open, setOpen] = useState(false);
@@ -29,8 +30,12 @@ export function AgentForceOfflineAction({ agent }: { agent: Agent }) {
 
   return (
     <>
-      <Button variant="destructive" onClick={() => setOpen(true)}>
-        Force offline
+      <Button
+        variant="outline"
+        className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+        onClick={() => setOpen(true)}
+      >
+        Force Offline
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
@@ -52,7 +57,7 @@ export function AgentForceOfflineAction({ agent }: { agent: Agent }) {
                     setOpen(false);
                     toast.success("Agent marked offline");
                   },
-                  onError: (error) => toast.error(error.message),
+                  onError: (error) => toast.error(errorMessage(error, "Failed to mark the agent offline")),
                 })
               }
             >

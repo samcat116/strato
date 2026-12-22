@@ -30,6 +30,7 @@ export function PoliciesSection({
   const {
     data: policies = [],
     isLoading,
+    isLoadingError,
     error,
     refetch,
   } = usePolicies(ownerType, ownerId);
@@ -60,8 +61,8 @@ export function PoliciesSection({
               className="bg-primary hover:bg-primary/90"
               onClick={handleCreate}
             >
-              <Plus className="h-4 w-4 mr-2" />
-              Create policy
+              <Plus className="h-4 w-4" />
+              Create Policy
             </Button>
           )}
         </CardHeader>
@@ -75,7 +76,7 @@ export function PoliciesSection({
           <QueryErrorNotice
             resource="policies"
             error={error}
-            hasData={policies.length > 0}
+            hasData={!isLoadingError}
             onRetry={() => void refetch()}
           />
           <PoliciesTable

@@ -103,14 +103,14 @@ export function WorkloadIdentityView({
 
       {errorMessage ? (
         <Card className="bg-card border-border">
-          <CardContent className="py-10 text-center text-red-600">{errorMessage}</CardContent>
+          <CardContent className="py-10 text-center text-destructive">{errorMessage}</CardContent>
         </Card>
       ) : data && !data.enabled ? (
         <NotConfigured />
       ) : (
         <>
           {data?.warning && (
-            <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-300">
+            <div className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
               <span>{data.warning}</span>
             </div>
@@ -121,9 +121,9 @@ export function WorkloadIdentityView({
             <div className="min-w-0 flex-1 space-y-4">
               <div className="flex flex-wrap gap-2">
                 <FilterChip label="All" count={counts.all} active={filter === "all"} onClick={() => setFilter("all")} />
-                <FilterChip label="Admin" count={counts.admin} dot="bg-amber-500" active={filter === "admin"} onClick={() => setFilter("admin")} />
-                <FilterChip label="Federated" count={counts.federated} dot="bg-emerald-500" active={filter === "federated"} onClick={() => setFilter("federated")} />
-                <FilterChip label="Downstream" count={counts.downstream} dot="bg-blue-500" active={filter === "downstream"} onClick={() => setFilter("downstream")} />
+                <FilterChip label="Admin" count={counts.admin} dot="bg-warning" active={filter === "admin"} onClick={() => setFilter("admin")} />
+                <FilterChip label="Federated" count={counts.federated} dot="bg-success" active={filter === "federated"} onClick={() => setFilter("federated")} />
+                <FilterChip label="Downstream" count={counts.downstream} dot="bg-info" active={filter === "downstream"} onClick={() => setFilter("downstream")} />
               </div>
 
               <Card className="bg-card border-border overflow-hidden py-0">

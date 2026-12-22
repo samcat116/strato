@@ -5,6 +5,7 @@ import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
+import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { CreateVMDialog } from "@/components/vms";
 import {
   AgentHealthDonut,
@@ -139,28 +140,28 @@ export default function OverviewPage() {
         ? { text: "all online", tone: "positive" as const }
         : { text: "none registered", tone: "neutral" as const };
 
+  const vmCount = `${vms.length} ${vms.length === 1 ? "VM" : "VMs"}`;
+
   return (
-    <div className="mx-auto max-w-[1360px] space-y-3.5">
-      {/* Header */}
-      <div className="mb-4 flex items-center gap-3.5">
-        <div>
-          <h1 className="text-[22px] font-bold tracking-tight">Overview</h1>
-          <div className="mt-0.5 font-mono text-[12.5px] text-muted-foreground">
-            {currentOrg?.name ?? "—"}
-            {agentsUsable &&
-              ` · ${agents.length} ${agents.length === 1 ? "agent" : "agents"}`}
-            {` · ${vms.length} ${vms.length === 1 ? "instance" : "instances"}`}
-          </div>
-        </div>
-        <div className="flex-1" />
-        {permissions.create_vm && <Button
-          onClick={() => setCreateVMOpen(true)}
-          className="h-[34px] rounded-lg px-4 text-[12.5px] font-semibold"
-        >
-          <Plus className="h-3.5 w-3.5" strokeWidth={2.2} />
-          New Instance
-        </Button>}
-      </div>
+    <PageShell>
+      <PageHeader
+        title="Overview"
+        description={[
+          currentOrg?.name ?? "—",
+          ...(agentsUsable
+            ? [`${agents.length} ${agents.length === 1 ? "agent" : "agents"}`]
+            : []),
+          vmCount,
+        ].join(" · ")}
+        actions={
+          permissions.create_vm && (
+            <Button onClick={() => setCreateVMOpen(true)}>
+              <Plus />
+              Create VM
+            </Button>
+          )
+        }
+      />
 
       <QueryErrorNotice
         resource="virtual machines"
@@ -190,17 +191,17 @@ export default function OverviewPage() {
                 label="vCPU allocated"
                 value={String(stats.allocVcpu)}
                 unit="vCPU"
-                sub={`across ${vms.length} ${vms.length === 1 ? "instance" : "instances"}`}
+                sub={`across ${vmCount}`}
               />
               <KpiCard
                 label="Memory allocated"
                 value={formatCapacity(stats.allocMemory)}
-                sub="provisioned to instances"
+                sub="provisioned to VMs"
               />
               <KpiCard
                 label="Storage allocated"
                 value={formatCapacity(stats.allocDisk)}
-                sub="provisioned to instances"
+                sub="provisioned to VMs"
               />
               <KpiCard
                 label="Projects"
@@ -322,7 +323,7 @@ export default function OverviewPage() {
       </div>
       )}
 
-      {/* Recent instances */}
+      {/* Recent VMs */}
       <RecentInstances vms={vms} agents={agents} showAgent={agentsUsable} />
 
       <CreateVMDialog
@@ -330,6 +331,6 @@ export default function OverviewPage() {
         onOpenChange={setCreateVMOpen}
         onCreated={invalidateVMs}
       />
-    </div>
+    </PageShell>
   );
 }

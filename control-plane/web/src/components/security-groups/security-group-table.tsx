@@ -157,7 +157,7 @@ export function SecurityGroupTable({
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="text-red-600 hover:text-red-700 hover:bg-red-500/10"
+                  className="text-destructive hover:text-destructive hover:bg-destructive/10"
                   onClick={() => handleDelete(group)}
                   disabled={!deletable || busyId === group.id}
                   title={disabledReason ?? "Delete security group"}

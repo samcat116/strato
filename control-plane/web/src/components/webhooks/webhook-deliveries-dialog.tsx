@@ -41,13 +41,13 @@ interface WebhookDeliveriesDialogProps {
 function statusBadgeClass(status: WebhookDelivery["status"]): string {
   switch (status) {
     case "succeeded":
-      return "bg-emerald-900/30 text-emerald-700 border-transparent";
+      return "bg-success/15 text-success border-transparent";
     case "dead":
-      return "bg-red-900/40 text-red-700 border-transparent";
+      return "bg-destructive/15 text-destructive border-transparent";
     case "dropped":
-      return "bg-orange-900/30 text-orange-700 border-transparent";
+      return "bg-warning/15 text-warning border-transparent";
     default:
-      return "bg-amber-900/30 text-amber-700 border-transparent";
+      return "bg-warning/15 text-warning border-transparent";
   }
 }
 
@@ -137,9 +137,9 @@ export function WebhookDeliveriesDialog({
               }
             >
               {sendTest.isPending ? (
-                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
-                <Send className="h-4 w-4 mr-2" />
+                <Send className="h-4 w-4" />
               )}
               Send test event
             </Button>

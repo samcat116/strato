@@ -91,7 +91,7 @@ export function SCIMTokensSection({ orgId, canManage }: SCIMTokensSectionProps) 
             className="bg-primary hover:bg-primary/90"
             onClick={() => setCreateOpen(true)}
           >
-            <Plus className="h-4 w-4 mr-2" />
+            <Plus className="h-4 w-4" />
             Create Token
           </Button>
         )}
@@ -158,11 +158,11 @@ export function SCIMTokensSection({ orgId, canManage }: SCIMTokensSectionProps) 
                     </TableCell>
                     <TableCell>
                       {expired ? (
-                        <Badge className="bg-yellow-500/10 text-yellow-700 border-transparent">
+                        <Badge className="bg-warning/10 text-warning border-transparent">
                           Expired
                         </Badge>
                       ) : token.isActive ? (
-                        <Badge className="bg-green-500/10 text-green-700 border-transparent">
+                        <Badge className="bg-success/10 text-success border-transparent">
                           Active
                         </Badge>
                       ) : (
@@ -205,7 +205,7 @@ export function SCIMTokensSection({ orgId, canManage }: SCIMTokensSectionProps) 
                         <Button
                           size="icon-sm"
                           variant="ghost"
-                          className="text-muted-foreground hover:text-red-600 hover:bg-red-500/10"
+                          className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
                           onClick={() => setDeleteTarget(token)}
                           aria-label={`Delete ${token.name}`}
                         >
