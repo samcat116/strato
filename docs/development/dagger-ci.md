@@ -70,8 +70,9 @@ the SDK release.
 
 `agent-protocol` compares the schemas with the commit where the work branched
 from `main`, using the public GitHub copy of `main` to find it. Comparing with
-the tip of `main` would report fields added there later as deletions. The check
-needs full Git history, so it fails in a shallow clone. A run on `main` itself
+the tip of `main` would report fields added there later as deletions. Its
+result stays cached until the schemas or their inputs change. The check needs full
+Git history, so it fails in a shallow clone. A run on `main` itself
 has nothing to compare beyond the frozen baseline.
 
 Broad Swift suites remain opt-in; `agent-protocol` runs focused compatibility tests automatically:

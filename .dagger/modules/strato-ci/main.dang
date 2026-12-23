@@ -99,12 +99,18 @@ type StratoCi {
   Agent schemas at the commit this work branched from. Comparing with the tip of
   main instead would report fields that main gained later as deletions. noLock
   keeps dagger.lock from pinning main to one commit.
+
+  The files are rebuilt from their contents because a directory taken from a Git
+  ref is cached by commit. That would rerun the whole check after every commit.
   """
   let agentProtocolBase(ws: Workspace!): Directory! {
-    ws.git.head
+    let tree = ws.git.head
       .commonAncestor(git("https://github.com/samcat116/strato").branch("main", noLock: true))
       .tree(discardGitDir: true)
-      .filter(include: ["buf.yaml", "shared/proto/**"])
+    let config = directory.withNewFile("buf.yaml", contents: tree.file("buf.yaml").contents)
+    tree.glob("shared/proto/**/*.proto").reduce(config) { files, path =>
+      files.withNewFile(path, contents: tree.file(path).contents)
+    }
   }
 
   """Pinned agent schemas, breaking changes since main, generated output, and independent binary compatibility peers."""

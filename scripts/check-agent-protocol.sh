@@ -24,20 +24,17 @@ swift format lint --strict --recursive tests/agent-protocol-peers/Package.swift 
     tests/agent-protocol-peers/Tests
 python3 scripts/tests/test_agent_protocol_accessors.py
 bash scripts/agent-protocol.sh check
-if [[ -n "$base" ]]; then
-    git rev-parse --verify "$base^{commit}" >/dev/null
-fi
-base_has() {
-    if [[ -n "$base_dir" ]]; then
-        [[ -f "$base_dir/$1" ]]
-    else
-        git cat-file -e "$base:$1" 2>/dev/null
+if [[ -n "$base_dir" ]]; then
+    if [[ ! -f "$base_dir/shared/proto/strato/agent/v1/workload.proto" ]]; then
+        echo "$base_dir has no workload schema; refusing to skip compatibility" >&2
+        exit 1
     fi
-}
-if [[ -n "$base$base_dir" ]]; then
-    if base_has shared/proto/strato/agent/v1/workload.proto; then
-        "${STRATO_BUF:-buf}" breaking --against "${base_dir:-.git#ref=$base}"
-    elif base_has shared/proto/baseline.binpb; then
+    "${STRATO_BUF:-buf}" breaking --against "$base_dir"
+elif [[ -n "$base" ]]; then
+    git rev-parse --verify "$base^{commit}" >/dev/null
+    if git cat-file -e "$base:shared/proto/strato/agent/v1/workload.proto" 2>/dev/null; then
+        "${STRATO_BUF:-buf}" breaking --against ".git#ref=$base"
+    elif git cat-file -e "$base:shared/proto/baseline.binpb" 2>/dev/null; then
         echo 'Target branch contains a baseline but no workload schema; refusing to skip compatibility' >&2
         exit 1
     else
