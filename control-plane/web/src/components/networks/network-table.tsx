@@ -86,6 +86,15 @@ export function NetworkTable({
               <span className="font-medium text-foreground">
                 {network.name}
               </span>
+              {!network.externalAccess && (
+                <Badge
+                  variant="outline"
+                  className="ml-2 border-input text-muted-foreground"
+                  title="Guests on this network can't reach anything outside the project"
+                >
+                  Internal only
+                </Badge>
+              )}
             </TableCell>
             <TableCell className="text-foreground/80 font-mono text-sm">
               <div>{network.subnet}</div>
@@ -132,6 +141,11 @@ export function NetworkTable({
                       ? network.dnsServers.join(", ")
                       : "no DNS"}
                 </div>
+                {network.resolverEnabled && !!network.resolverAddresses?.length && (
+                  <div className="text-xs text-muted-foreground font-mono">
+                    at {network.resolverAddresses.join(", ")}
+                  </div>
+                )}
                 {/* A network with a DNS zone attached whose guests are not
                     pointed at anything serving it (STR-201). Rendered in full
                     rather than truncated: the string names the remedy, and
@@ -164,7 +178,7 @@ export function NetworkTable({
                 <RowAction
                   icon={Pencil}
                   label={`Edit ${network.name}`}
-                  title="Edit gateway and DHCP settings"
+                  title="Edit gateway, external access and DHCP settings"
                   onClick={() => onEdit?.(network)}
                   disabled={busyId === network.id}
                 />

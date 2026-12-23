@@ -133,15 +133,9 @@ extension FirecrackerSandboxRuntime {
             imageDigest: materialized.manifestDigest, guestImage: guestImage, spec: spec,
             nicCount: networkAttachments.count)
         var warmMissed = true
-        if warmEligible, let warmEntry = warmCache.lookup(warmKey) {
+        if warmEligible, let warmEntry = await warmCache.lookup(warmKey) {
             warmMissed = false
             do {
-                // The meta sidecar carries the template identity the held
-                // guest must echo at boot; an entry without one is unusable.
-                guard let meta = warmCache.loadMeta(warmKey) else {
-                    throw SandboxRuntimeError.warmStartFailed(
-                        "cache entry has no readable meta sidecar")
-                }
                 let vm = try await provisionFromWarmSnapshot(
                     sandboxId: sandboxId, spec: spec, entry: warmEntry, configData: configData,
                     networkAttachments: networkAttachments)
@@ -150,7 +144,8 @@ extension FirecrackerSandboxRuntime {
                     vsockUdsPath: vm.vsockUdsPath, identityNonce: nonce, jail: vm.jail,
                     registryCredential: registryCredential,
                     networkAttachments: networkAttachments,
-                    warmHeldIdentity: (meta.templateId, meta.templateNonce),
+                    // The template identity the held guest must echo at boot.
+                    warmHeldIdentity: (warmEntry.meta.templateId, warmEntry.meta.templateNonce),
                     manager: vm.manager, lastExitCode: nil)
                 logger.info(
                     "Sandbox created from warm snapshot",
@@ -170,7 +165,7 @@ extension FirecrackerSandboxRuntime {
                         "warmKey": .string(warmKey.directoryName),
                         "error": .string(error.localizedDescription),
                     ])
-                warmCache.invalidate(warmKey)
+                await warmCache.invalidate(warmEntry)
                 warmMissed = true
             }
         }
@@ -601,6 +596,12 @@ extension FirecrackerSandboxRuntime {
             try await reflinkCopy(
                 from: entry.vmstatePath,
                 to: plan.hostPath(forInJail: SandboxJailPlan.snapshotVmstatePathInJail))
+            // The entry could have been replaced between those copies, and one
+            // build's memory over another's rootfs would corrupt the guest.
+            guard warmCache.isCurrent(entry) else {
+                throw SandboxRuntimeError.warmStartFailed(
+                    "the cache entry was removed or replaced while it was being staged")
+            }
             for path in [
                 plan.jailRoot, plan.jailRoot + "/run", rootfsHost, configHost, snapshotDirHost,
                 plan.hostPath(forInJail: SandboxJailPlan.snapshotMemoryPathInJail),

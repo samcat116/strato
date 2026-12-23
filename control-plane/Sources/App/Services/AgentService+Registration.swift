@@ -9,6 +9,16 @@ import SQLKit
 import Tracing
 import Metrics
 
+/// What an operator's teardown of an agent's connection could establish.
+enum AgentDisconnectOutcome: Sendable, Equatable {
+    /// The replica holding the socket closed it, or this one did.
+    case confirmed
+    /// Nothing proves the socket is gone: no replica is recorded as holding it
+    /// (coordination fails open, so that is not proof of absence), or the
+    /// recorded one did not acknowledge.
+    case unconfirmed
+}
+
 /// Owns agent enrollment, connection identity, heartbeat ingestion, and presence refresh.
 extension AgentService {
     // MARK: - Agent Registration
@@ -279,7 +289,12 @@ extension AgentService {
     /// silently — and since nothing is keyed by name any more, the lookup below
     /// missed and every teardown step was skipped. A dedicated type makes that
     /// mistake a compile error rather than a silent no-op.
-    func forceUnregisterAgent(_ identity: AgentIdentity) async throws {
+    ///
+    /// Callers commit the durable change first, so this never throws: an
+    /// unreachable agent is the usual reason to run it, and not knowing whether
+    /// a socket closed does not undo what was saved. The caller must report an
+    /// `.unconfirmed` outcome rather than claim the agent disconnected.
+    func forceUnregisterAgent(_ identity: AgentIdentity) async -> AgentDisconnectOutcome {
         let agentKey = identity.key
         // Capture routing before local cleanup clears claims. This works even
         // after the agent row and enrollment have been deleted.
@@ -287,29 +302,25 @@ extension AgentService {
         // Coordination fails open: a missing route cannot prove a remote
         // socket is absent. A known local connection can still be revoked.
         let hasLocalConnection = app.websocketManager.getConnection(agentKey: agentKey) != nil
-        var failure: (any Error)?
+        var outcome: AgentDisconnectOutcome = owner == nil && !hasLocalConnection ? .unconfirmed : .confirmed
         do {
             if let owner, owner != app.replicaID {
                 try await app.replicaBridge.disconnectAgent(agentKey: agentKey, owner: owner)
             }
         } catch {
-            failure = error
+            outcome = .unconfirmed
             app.logger.error("Agent revocation acknowledgement failed: \(error)")
         }
         await disconnectLocalAgent(agentKey: agentKey)
         if let owner {
             await app.coordination.clearAgentRoute(agentKey: agentKey, replicaId: owner)
         }
-        if owner == nil && !hasLocalConnection {
-            throw Abort(
-                .serviceUnavailable,
-                reason: "Agent revocation is durable, but socket ownership is unknown and teardown was not acknowledged"
-            )
+        if outcome == .unconfirmed {
+            app.logger.warning(
+                "Agent revocation is durable, but its disconnect was not confirmed",
+                metadata: ["strato.agent.identity": .string(agentKey)])
         }
-        if failure != nil {
-            throw Abort(
-                .serviceUnavailable, reason: "Agent revocation is durable, but socket teardown was not acknowledged")
-        }
+        return outcome
     }
 
     /// The bridge calls only this local half; never route a received RPC again.

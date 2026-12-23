@@ -109,12 +109,10 @@ extension Agent {
             reconnectTask = nil
         }
 
-        var delaySeconds = 1.0
-        let maxDelaySeconds = 30.0
+        var backoff = ControlPlaneReconnectBackoff()
         while isRunning {
-            let jitter = Double.random(in: 0...(delaySeconds * 0.3))
             do {
-                try await Task.sleep(for: .seconds(delaySeconds + jitter))
+                try await Task.sleep(for: backoff.delay())
             } catch {
                 return
             }
@@ -150,7 +148,7 @@ extension Agent {
             } catch {
                 logger.error("Reconnection attempt failed, will retry: \(error)")
                 await websocketClient?.disconnect()
-                delaySeconds = min(delaySeconds * 2, maxDelaySeconds)
+                backoff.recordFailure()
             }
         }
     }

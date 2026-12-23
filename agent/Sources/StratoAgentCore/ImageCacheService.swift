@@ -41,6 +41,9 @@ public actor ImageCacheService {
     /// Fetches one URL to a local temporary file, whose ownership passes to the caller.
     /// Injectable so tests can exercise the cache and its concurrency without a network.
     private let fetch: Fetcher
+    /// Transient network failures (timeouts, connection resets, 5xx) abort an
+    /// entire VM create if a single attempt is all they get.
+    private let retry: TransferRetry
 
     /// Fetches `url` to a temporary file and returns its location. Throws
     /// `TransientDownloadFailure` for failures worth retrying (network errors, 5xx, 408, 429)
@@ -74,11 +77,26 @@ public actor ImageCacheService {
         maxCacheSizeBytes: Int64? = nil,
         fetch: @escaping Fetcher = ImageCacheService.defaultFetch
     ) {
+        self.init(
+            logger: logger, cachePath: cachePath, controlPlaneURL: controlPlaneURL,
+            maxCacheSizeBytes: maxCacheSizeBytes, fetch: fetch, retry: TransferRetry())
+    }
+
+    /// Lets tests replace the retry schedule.
+    init(
+        logger: Logger,
+        cachePath: String?,
+        controlPlaneURL: String,
+        maxCacheSizeBytes: Int64? = nil,
+        fetch: @escaping Fetcher,
+        retry: TransferRetry
+    ) {
         self.logger = logger
         self.cachePath = cachePath ?? Self.defaultCachePath
         self.controlPlaneURL = controlPlaneURL
         self.maxCacheSizeBytes = maxCacheSizeBytes
         self.fetch = fetch
+        self.retry = retry
 
         // Ensure cache directory exists
         do {
@@ -286,11 +304,6 @@ public actor ImageCacheService {
 
     // MARK: - Download plumbing
 
-    /// Attempts per download before giving up. Transient network failures
-    /// (timeouts, connection resets, 5xx) abort an entire VM create if a
-    /// single attempt is all they get.
-    private static let maxDownloadAttempts = 3
-
     /// The full download path: free-space precheck, download with retries,
     /// checksum verification on a staging file, then atomic publish. The
     /// final path only ever holds verified, complete bytes.
@@ -373,30 +386,13 @@ public actor ImageCacheService {
     /// Downloads `url` to a temporary file, retrying transient failures with
     /// backoff. Returns the temporary file URL of a completed HTTP 200 body.
     private func downloadWithRetry(from url: URL) async throws -> URL {
-        var lastError: any Error = ImageCacheError.downloadFailed("no download attempt made")
-
-        for attempt in 1...Self.maxDownloadAttempts {
-            if attempt > 1 {
-                let backoffSeconds = Double(1 << (attempt - 1))  // 2s, 4s
-                logger.warning(
-                    "Retrying download after transient failure",
-                    metadata: [
-                        "url": .string(url.absoluteString),
-                        "attempt": .stringConvertible(attempt),
-                        "error": .string(String(describing: lastError)),
-                    ])
-                try? await Task.sleep(for: .seconds(backoffSeconds))
-            }
-
+        try await retry.run("Retrying download after transient failure", url: url, logger: logger) {
             do {
-                return try await fetch(url)
+                return .success(try await fetch(url))
             } catch let error as TransientDownloadFailure {
-                lastError = ImageCacheError.downloadFailed(error.reason)
-                continue
+                return .retry(ImageCacheError.downloadFailed(error.reason))
             }
         }
-
-        throw lastError
     }
 
     /// The fallback fetcher: one URLSession download, with server-side and throttling

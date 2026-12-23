@@ -128,6 +128,8 @@ export type HeldWorkload = OpenAPISchemas["HeldWorkload"];
 export type AdoptWorkloadsResult = OpenAPISchemas["AdoptWorkloadsResult"];
 export type AgentUpdateResult = OpenAPISchemas["AgentUpdateResult"];
 
+export type AgentDisconnectUnconfirmed =
+  OpenAPISchemas["AgentDisconnectUnconfirmed"];
 export type AgentEnrollment = OpenAPISchemas["AgentEnrollmentDetail"];
 
 export type AgentEnrollmentListItem = OpenAPISchemas["AgentEnrollmentListItem"];
@@ -273,10 +275,12 @@ export type SandboxLogsQueryParams = LogQueryParams;
 export type CreateOrganizationRequest = OpenAPISchemas["CreateOrganizationRequest"];
 export type UpdateOrganizationRequest = OpenAPISchemas["UpdateOrganizationRequest"];
 export type CreateAPIKeyRequest = OpenAPISchemas["CreateAPIKeyRequest"];
+export type UpdateAPIKeyRequest = OpenAPISchemas["UpdateAPIKeyRequest"];
 export type CreateAgentEnrollmentRequest = OpenAPISchemas["CreateAgentEnrollmentRequest"];
 export type ImageStatus = OpenAPISchemas["ImageStatus"];
 export type ImageFormat = OpenAPISchemas["ImageFormat"];
 export type ArtifactKind = OpenAPISchemas["ArtifactKind"];
+export type ArtifactFetchRequest = OpenAPISchemas["ArtifactFetchRequest"];
 export type ArtifactStatus = OpenAPISchemas["ArtifactStatus"];
 export type ImageArtifact = OpenAPISchemas["ImageArtifact"];
 export type Image = OpenAPISchemas["Image"];

@@ -26,6 +26,7 @@ const quota = {
     maxMemoryGB: 16,
     maxStorageGB: 100,
     maxVMs: 10,
+    maxSandboxes: 20,
     maxVolumes: 4,
     maxNetworks: 5,
   },
@@ -64,6 +65,41 @@ describe("QuotaDialog", () => {
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({ quotaId: "q-1", data: { maxVolumes: 0 } })
     );
+  });
+
+  it("raises only the sandbox limit", async () => {
+    update.mockResolvedValue(undefined);
+    edit();
+    expect(screen.getByLabelText("Max Sandboxes")).toHaveValue(20);
+    fireEvent.change(screen.getByLabelText("Max Sandboxes"), { target: { value: "30" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({ quotaId: "q-1", data: { maxSandboxes: 30 } })
+    );
+  });
+
+  it("leaves a new quota's sandbox limit to follow the VM limit when blank", async () => {
+    create.mockResolvedValue(undefined);
+    render(
+      <QuotaDialog
+        open
+        onOpenChange={vi.fn()}
+        target={{ scope: "organization", organizationId: "org-1" } as never}
+        scopeLabel="acme"
+      />
+    );
+    fireEvent.change(screen.getByLabelText("Quota Name"), { target: { value: "default" } });
+    expect(screen.getByLabelText("Max Sandboxes (optional)")).toHaveAttribute(
+      "placeholder",
+      "10 (the VM limit)"
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Create Quota" }));
+
+    await waitFor(() => expect(create).toHaveBeenCalled());
+    const { data } = create.mock.calls[0][0];
+    expect(data.maxVMs).toBe(10);
+    expect(data.maxSandboxes).toBeUndefined();
   });
 
   it("stays open with the entered values when the save fails", async () => {

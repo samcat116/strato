@@ -27,7 +27,7 @@ export function VMHardwareFields({
   setGraphicsConsole,
 }: VMHardwareFieldsProps) {
   return (
-    <div className="space-y-3 rounded-md border border-border p-4">
+    <div className="space-y-3 rounded-md border border-border p-3">
       <div className="space-y-1">
         <p className="text-sm font-medium">Virtual hardware</p>
         <p className="text-xs text-muted-foreground">

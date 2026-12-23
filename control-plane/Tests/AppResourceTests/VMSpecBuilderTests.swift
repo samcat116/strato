@@ -242,6 +242,34 @@ struct VMSpecBuilderTests {
             boot.cmdline == "image cmdline console=tty0 console=ttyS0,115200 console=ttyAMA0,115200 console=hvc0")
     }
 
+    @Test("A Firecracker VM's cmdline reaches the agent without a kernel path")
+    func testFirecrackerCmdline() throws {
+        let image = createTestImage(defaultCmdline: "console=ttyS0 image=1")
+        let vm = createTestVM(kernelPath: nil, cmdline: " console=ttyS0 vm=1\n")
+        vm.hypervisorType = .firecracker
+
+        let own = try directKernel(VMSpecBuilder.buildVMSpec(from: vm, image: image, networkInterfaces: []))
+        #expect(own.kernel == "")
+        #expect(own.initramfs == nil)
+        #expect(own.cmdline == "console=ttyS0 vm=1")
+
+        vm.cmdline = nil
+        let inherited = try directKernel(VMSpecBuilder.buildVMSpec(from: vm, image: image, networkInterfaces: []))
+        #expect(inherited.cmdline == "console=ttyS0 image=1")
+    }
+
+    @Test("A cmdline changes nothing where there is no kernel to pass it to")
+    func testCmdlineWithoutDirectKernel() throws {
+        let vm = createTestVM(kernelPath: nil, cmdline: "quiet")
+        let qemu = VMSpecBuilder.buildVMSpec(from: vm, image: createTestImage(), networkInterfaces: [])
+        #expect(qemu.boot == .disk(firmware: vm.firmwarePath))
+
+        vm.hypervisorType = .firecracker
+        vm.cmdline = nil
+        let firecracker = VMSpecBuilder.buildVMSpec(from: vm, image: createTestImage(), networkInterfaces: [])
+        #expect(firecracker.boot == .disk(firmware: vm.firmwarePath))
+    }
+
     @Test("VMSpecBuilder handles missing optional boot paths")
     func testMissingOptionalPaths() throws {
         let image = createTestImage()

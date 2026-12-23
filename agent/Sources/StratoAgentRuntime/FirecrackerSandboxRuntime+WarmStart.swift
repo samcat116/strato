@@ -164,7 +164,7 @@ extension FirecrackerSandboxRuntime {
                 createdAtUnixSeconds: Int64(Date().timeIntervalSince1970))
             try JSONEncoder().encode(meta).write(
                 to: URL(fileURLWithPath: staging + "/" + WarmSandboxSnapshotCache.metaFile))
-            try warmCache.publish(stagingDirectory: staging, for: key)
+            try await warmCache.publish(stagingDirectory: staging, for: key)
             stagingDirectory = nil
 
             try await teardownWarmTemplate(templateId: templateId, vm: vm, lease: lease)
@@ -180,10 +180,10 @@ extension FirecrackerSandboxRuntime {
             let budget = warmCacheBudgetBytes
             let sweepLogger = logger
             Task.detached(priority: .utility) {
-                cache.sweep(budgetBytes: budget, logger: sweepLogger)
+                await cache.sweep(budgetBytes: budget, logger: sweepLogger)
                 let regraceDelay = DiskCacheLRU.defaultGraceInterval + 60
                 try? await Task.sleep(nanoseconds: UInt64(regraceDelay * 1_000_000_000))
-                cache.sweep(budgetBytes: budget, logger: sweepLogger)
+                await cache.sweep(budgetBytes: budget, logger: sweepLogger)
             }
             logger.info(
                 "Warm-start template snapshot ready",
@@ -506,7 +506,7 @@ extension FirecrackerSandboxRuntime {
         let budget = warmCacheBudgetBytes
         let sweepLogger = logger
         Task.detached(priority: .utility) {
-            cache.sweep(budgetBytes: budget, logger: sweepLogger)
+            await cache.sweep(budgetBytes: budget, logger: sweepLogger)
         }
     }
 

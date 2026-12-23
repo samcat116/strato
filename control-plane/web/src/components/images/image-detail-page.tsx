@@ -12,6 +12,7 @@ import {
   FileType,
   Hash,
   Pencil,
+  Plus,
   Settings,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -26,9 +27,11 @@ import {
 } from "@/components/ui/detail-page-shell";
 import { Badge } from "@/components/ui/badge";
 import { DetailQueryError } from "@/components/ui/detail-query-error";
+import { AddArtifactDialog } from "@/components/images/add-artifact-dialog";
 import { EditImageDialog } from "@/components/images/edit-image-dialog";
 import { ImageStatusBadge } from "@/components/images/image-status-badge";
 import { useImage, useDeleteArtifact } from "@/lib/hooks/use-images";
+import { usePermissions } from "@/lib/hooks/use-permissions";
 import { imagesApi } from "@/lib/api/images";
 import { formatCapacity, formatMemory } from "@/lib/format-bytes";
 import type { ArtifactKind } from "@/types/api";
@@ -48,6 +51,10 @@ export function ImageDetailPage({
 }) {
   const { data: image, isLoading, error, refetch } = useImage(projectId, id);
   const [editOpen, setEditOpen] = useState(false);
+  const [addArtifactOpen, setAddArtifactOpen] = useState(false);
+  const { permissions } = usePermissions([
+    { key: "update", action: "image:update", node: { type: "image", id } },
+  ]);
   const deleteArtifact = useDeleteArtifact(projectId);
 
   if (!id || !projectId) {
@@ -132,6 +139,15 @@ export function ImageDetailPage({
         />
       )}
 
+      {addArtifactOpen && (
+        <AddArtifactDialog
+          image={image}
+          projectId={projectId}
+          open
+          onOpenChange={setAddArtifactOpen}
+        />
+      )}
+
       {/* Overview */}
       <DetailGrid>
         <StatCard title="Size" icon={<HardDrive className="h-4 w-4" />}>
@@ -203,20 +219,32 @@ export function ImageDetailPage({
         <CardHeader>
           <CardTitle className="text-lg font-semibold text-foreground flex items-center justify-between">
             <span>Artifacts</span>
-            {image.compatibleHypervisors &&
-              image.compatibleHypervisors.length > 0 && (
-                <span className="flex items-center gap-1">
-                  {image.compatibleHypervisors.map((h) => (
-                    <Badge
-                      key={h}
-                      variant="outline"
-                      className="border-input text-foreground/80 capitalize"
-                    >
-                      {h}
-                    </Badge>
-                  ))}
-                </span>
+            <span className="flex items-center gap-3">
+              {image.compatibleHypervisors &&
+                image.compatibleHypervisors.length > 0 && (
+                  <span className="flex items-center gap-1">
+                    {image.compatibleHypervisors.map((h) => (
+                      <Badge
+                        key={h}
+                        variant="outline"
+                        className="border-input text-foreground/80 capitalize"
+                      >
+                        {h}
+                      </Badge>
+                    ))}
+                  </span>
+                )}
+              {permissions.update && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setAddArtifactOpen(true)}
+                >
+                  <Plus className="h-4 w-4" />
+                  Add Artifact
+                </Button>
               )}
+            </span>
           </CardTitle>
         </CardHeader>
         <CardContent>

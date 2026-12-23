@@ -2,8 +2,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ServiceAccountsSection } from "./service-accounts-section";
 
-const { setRole, register, permissions, toastError } = vi.hoisted(() => ({
+const { setRole, updateAccount, register, permissions, toastError } = vi.hoisted(() => ({
   setRole: vi.fn(),
+  updateAccount: vi.fn(),
   register: vi.fn(),
   permissions: {} as Record<string, boolean>,
   toastError: vi.fn(),
@@ -14,9 +15,10 @@ vi.mock("@/lib/hooks", () => ({ usePermissions: () => ({ permissions }) }));
 vi.mock("@/lib/hooks/use-project-integrations", () => ({
   useServiceAccounts: () => ({
     data: [
-      { id: "sa-1", name: "deploy-bot", projectId: "p-1", projectRoles: ["viewer"] },
+      { id: "sa-1", name: "deploy-bot", description: "Deploys", projectId: "p-1", projectRoles: ["viewer"] },
     ],
   }),
+  useUpdateServiceAccount: () => ({ mutateAsync: updateAccount }),
   useDeleteServiceAccount: () => ({ isPending: false }),
   useCreateServiceAccount: () => ({ mutateAsync: vi.fn() }),
   useSetServiceAccountRole: () => ({ mutateAsync: setRole, isPending: false }),
@@ -39,6 +41,7 @@ function openAccess() {
 
 beforeEach(() => {
   permissions["delete:sa-1"] = true;
+  permissions["update:sa-1"] = true;
 });
 
 afterEach(() => {
@@ -49,6 +52,7 @@ afterEach(() => {
 describe("ServiceAccountsSection", () => {
   it("offers only what the user may do", () => {
     permissions["delete:sa-1"] = false;
+    permissions["update:sa-1"] = false;
     render(
       <ServiceAccountsSection
         projectId="p-1"
@@ -59,6 +63,20 @@ describe("ServiceAccountsSection", () => {
     expect(screen.getByText("deploy-bot")).toBeTruthy();
     expect(screen.queryAllByRole("button")).toHaveLength(0);
     expect(screen.queryByText("Actions")).toBeNull();
+  });
+
+  it("edits the description and can clear it", async () => {
+    updateAccount.mockResolvedValue(undefined);
+    render(<ServiceAccountsSection projectId="p-1" canCreate canManageAccess />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit deploy-bot" }));
+    expect(screen.getByLabelText<HTMLInputElement>("Name").readOnly).toBe(true);
+    fireEvent.change(screen.getByLabelText("Description (optional)"), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await waitFor(() =>
+      expect(updateAccount).toHaveBeenCalledWith({ id: "sa-1", description: "" })
+    );
   });
 
   it("starts from the current role and can clear it", async () => {

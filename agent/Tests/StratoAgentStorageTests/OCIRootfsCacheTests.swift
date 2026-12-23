@@ -21,10 +21,11 @@ struct OCIRootfsCacheTests {
         let cache = OCIRootfsCache(
             rootPath: root, logger: Logger(label: "test"),
             hashFile: { path in
-                let first = calls.withLock { count in
-                    count += 1; return count == 1
+                // The first hash is the publication's own.
+                let isLookup = calls.withLock { count in
+                    count += 1; return count == 2
                 }
-                if first {
+                if isLookup {
                     started.continuation.yield(())
                     release.wait()
                 }
@@ -49,6 +50,35 @@ struct OCIRootfsCacheTests {
         // A later, independent lookup still detects the successor's damage.
         #expect(await cache.lookup(manifestDigest: digest) == nil)
         #expect(!FileManager.default.fileExists(atPath: directory))
+    }
+
+    @Test("hashing an image for publication leaves the cache actor responsive")
+    func publicationHashesOffTheActor() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let started = AsyncStream<Void>.makeStream()
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        let cache = OCIRootfsCache(
+            rootPath: root, logger: Logger(label: "test"),
+            hashFile: { path in
+                started.continuation.yield(())
+                release.wait()
+                return try FileHashing.sha256Hex(ofFileAt: path)
+            })
+        let publication = Task { try await stageAndPublish(cache, digest: digest) }
+        var events = started.stream.makeAsyncIterator()
+        _ = await events.next()
+
+        // Both return only because the publication is not holding the actor,
+        // and neither sees an entry before it is complete.
+        #expect(await cache.lookup(manifestDigest: digest) == nil)
+        await cache.invalidate(manifestDigest: "sha256:" + String(repeating: "0", count: 64))
+
+        release.signal()
+        let published = try await publication.value
+        release.signal()
+        #expect(await cache.lookup(manifestDigest: digest)?.rootfsPath == published.rootfsPath)
     }
 
     @Test(

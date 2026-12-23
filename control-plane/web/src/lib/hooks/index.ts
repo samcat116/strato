@@ -70,7 +70,7 @@ export { useConsole } from "./use-console";
 export { useVNC } from "./use-vnc";
 export { useVMLogs } from "./use-vm-logs";
 export { useSandboxLogs } from "./use-sandbox-logs";
-export { useAPIKeys, useCreateAPIKey, useRevokeAPIKey } from "./use-api-keys";
+export { useAPIKeys, useCreateAPIKey, useRevokeAPIKey, useUpdateAPIKey } from "./use-api-keys";
 export {
   useCLISessions,
   useRevokeCLISession,

@@ -49,6 +49,8 @@ include screenshots for UI changes. Consult [code review](docs/development/code-
 - Terminology/decisions: [domain guidance](docs/agents/domain.md).
 - Real VM validation: [E2E skill](.agents/skills/e2e/SKILL.md).
 - `strato-dev`: [host notes](docs/agents/strato-dev.md).
+- Claude cloud session: [tools and prebuilt build cache](docs/agents/cloud-sessions.md);
+  read before the first Swift build.
 - Kubernetes: [deployment](docs/deployment/kubernetes.md).
 - Tickets: [tracker](docs/agents/issue-tracker.md), [triage labels](docs/agents/triage-labels.md).
 

@@ -69,7 +69,7 @@ struct WarmSandboxSnapshotCacheTests {
     private func publishEntry(
         _ cache: WarmSandboxSnapshotCache, key: WarmSnapshotKey, fill: String = "x",
         templateNonce: String = "template-nonce"
-    ) throws -> WarmSnapshotEntry {
+    ) async throws -> WarmSnapshotEntry {
         let staging = try cache.makeStagingDirectory()
         for file in [
             WarmSandboxSnapshotCache.memoryFile,
@@ -84,7 +84,7 @@ struct WarmSandboxSnapshotCacheTests {
             firecrackerVersion: "1.10.0", createdAtUnixSeconds: 1_752_700_000)
         try JSONEncoder().encode(meta).write(
             to: URL(fileURLWithPath: staging + "/" + WarmSandboxSnapshotCache.metaFile))
-        return try cache.publish(stagingDirectory: staging, for: key)
+        return try await cache.publish(stagingDirectory: staging, for: key)
     }
 
     // MARK: - Key derivation
@@ -128,7 +128,7 @@ struct WarmSandboxSnapshotCacheTests {
     /// send it down the cold path — rather than warm-restoring it into a
     /// microVM with no interface that reports perfectly healthy.
     @Test("a template's NIC shape is part of the key; no-NIC keeps its pre-STR-104 name")
-    func nicShapeKeysDistinctEntries() throws {
+    func nicShapeKeysDistinctEntries() async throws {
         let root = try makeTempRoot()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let cache = WarmSandboxSnapshotCache(rootPath: root)
@@ -142,9 +142,9 @@ struct WarmSandboxSnapshotCacheTests {
         // for.
         #expect(!networkless.directoryName.contains("nic"))
 
-        _ = try publishEntry(cache, key: networkless)
-        #expect(cache.lookup(networked) == nil, "a no-NIC template cannot warm-start a networked sandbox")
-        #expect(cache.lookup(networkless) != nil)
+        _ = try await publishEntry(cache, key: networkless)
+        #expect(await cache.lookup(networked) == nil, "a no-NIC template cannot warm-start a networked sandbox")
+        #expect(await cache.lookup(networkless) != nil)
     }
 
     @Test("sanitizing two different digests cannot alias them")
@@ -159,15 +159,15 @@ struct WarmSandboxSnapshotCacheTests {
     // MARK: - Lifecycle
 
     @Test("lookup misses an empty cache and hits a published entry")
-    func lookupMissThenHit() throws {
+    func lookupMissThenHit() async throws {
         let root = try makeTempRoot()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let cache = WarmSandboxSnapshotCache(rootPath: root)
         let key = makeKey()
 
-        #expect(cache.lookup(key) == nil)
-        let published = try publishEntry(cache, key: key)
-        let found = try #require(cache.lookup(key))
+        #expect(await cache.lookup(key) == nil)
+        let published = try await publishEntry(cache, key: key)
+        let found = try #require(await cache.lookup(key))
         #expect(found == published)
         #expect(FileManager.default.fileExists(atPath: found.memoryPath))
         #expect(FileManager.default.fileExists(atPath: found.vmstatePath))
@@ -175,48 +175,48 @@ struct WarmSandboxSnapshotCacheTests {
     }
 
     @Test("an incomplete entry is a miss, not a hit")
-    func incompleteEntryMisses() throws {
+    func incompleteEntryMisses() async throws {
         let root = try makeTempRoot()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let cache = WarmSandboxSnapshotCache(rootPath: root)
         let key = makeKey()
 
-        _ = try publishEntry(cache, key: key)
-        let entry = try #require(cache.lookup(key))
+        _ = try await publishEntry(cache, key: key)
+        let entry = try #require(await cache.lookup(key))
         try FileManager.default.removeItem(atPath: entry.rootfsPath)
-        #expect(cache.lookup(key) == nil, "a partially deleted entry must not be restorable")
+        #expect(await cache.lookup(key) == nil, "a partially deleted entry must not be restorable")
     }
 
     @Test("a rootfs truncated after publication is invalidated on lookup")
-    func truncatedRootfsMisses() throws {
+    func truncatedRootfsMisses() async throws {
         let root = try makeTempRoot()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let cache = WarmSandboxSnapshotCache(rootPath: root)
         let key = makeKey()
 
-        let entry = try publishEntry(cache, key: key, fill: "complete")
+        let entry = try await publishEntry(cache, key: key, fill: "complete")
         try Data("bad".utf8).write(to: URL(fileURLWithPath: entry.rootfsPath))
 
-        #expect(cache.lookup(key) == nil)
+        #expect(await cache.lookup(key) == nil)
         #expect(!FileManager.default.fileExists(atPath: entry.directory))
     }
 
     @Test("a same-size rootfs overwrite is invalidated on lookup")
-    func sameSizeRootfsDamageMisses() throws {
+    func sameSizeRootfsDamageMisses() async throws {
         let root = try makeTempRoot()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let cache = WarmSandboxSnapshotCache(rootPath: root)
         let key = makeKey()
 
-        let entry = try publishEntry(cache, key: key, fill: "complete")
+        let entry = try await publishEntry(cache, key: key, fill: "complete")
         try Data("damaged!".utf8).write(to: URL(fileURLWithPath: entry.rootfsPath))
 
-        #expect(cache.lookup(key) == nil)
+        #expect(await cache.lookup(key) == nil)
         #expect(!FileManager.default.fileExists(atPath: entry.directory))
     }
 
     @Test("a pre-durability entry without artifact integrity is never served")
-    func entryWithoutArtifactIntegrityMisses() throws {
+    func entryWithoutArtifactIntegrityMisses() async throws {
         let root = try makeTempRoot()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let cache = WarmSandboxSnapshotCache(rootPath: root)
@@ -237,21 +237,21 @@ struct WarmSandboxSnapshotCacheTests {
         try JSONEncoder().encode(oldMeta).write(
             to: URL(fileURLWithPath: entryDirectory + "/" + WarmSandboxSnapshotCache.metaFile))
 
-        #expect(cache.lookup(key) == nil)
+        #expect(await cache.lookup(key) == nil)
         #expect(!FileManager.default.fileExists(atPath: entryDirectory))
     }
 
     @Test("publish is atomic-rename and losing the race is success")
-    func publishToleratesExistingEntry() throws {
+    func publishToleratesExistingEntry() async throws {
         let root = try makeTempRoot()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let cache = WarmSandboxSnapshotCache(rootPath: root)
         let key = makeKey()
 
-        _ = try publishEntry(cache, key: key, fill: "first")
+        _ = try await publishEntry(cache, key: key, fill: "first")
         // A second publish for the same key (raced build) must succeed and
         // leave the winner's artifacts in place.
-        let second = try publishEntry(cache, key: key, fill: "second")
+        let second = try await publishEntry(cache, key: key, fill: "second")
         let contents = try String(
             contentsOfFile: second.memoryPath, encoding: .utf8)
         #expect(contents == "first", "the first publish wins; the loser's staging is discarded")
@@ -262,14 +262,14 @@ struct WarmSandboxSnapshotCacheTests {
     }
 
     @Test("loadMeta round-trips the template identity binding")
-    func loadMetaRoundTrips() throws {
+    func loadMetaRoundTrips() async throws {
         let root = try makeTempRoot()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let cache = WarmSandboxSnapshotCache(rootPath: root)
         let key = makeKey()
 
         #expect(cache.loadMeta(key) == nil, "no entry, no meta")
-        _ = try publishEntry(cache, key: key, templateNonce: "n-tpl")
+        _ = try await publishEntry(cache, key: key, templateNonce: "n-tpl")
         let meta = try #require(cache.loadMeta(key))
         #expect(meta.templateId == "warm-template-test")
         #expect(meta.templateNonce == "n-tpl")
@@ -282,38 +282,38 @@ struct WarmSandboxSnapshotCacheTests {
     }
 
     @Test("an entry without its meta sidecar is a miss")
-    func entryWithoutMetaMisses() throws {
+    func entryWithoutMetaMisses() async throws {
         let root = try makeTempRoot()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let cache = WarmSandboxSnapshotCache(rootPath: root)
         let key = makeKey()
 
-        _ = try publishEntry(cache, key: key)
+        _ = try await publishEntry(cache, key: key)
         try FileManager.default.removeItem(
             atPath: cache.entryDirectory(for: key) + "/" + WarmSandboxSnapshotCache.metaFile)
-        #expect(cache.lookup(key) == nil, "the identity binding requires the meta sidecar")
+        #expect(await cache.lookup(key) == nil, "the identity binding requires the meta sidecar")
     }
 
     @Test("invalidate removes the entry and is idempotent")
-    func invalidateRemoves() throws {
+    func invalidateRemoves() async throws {
         let root = try makeTempRoot()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let cache = WarmSandboxSnapshotCache(rootPath: root)
         let key = makeKey()
 
-        _ = try publishEntry(cache, key: key)
-        cache.invalidate(key)
-        #expect(cache.lookup(key) == nil)
-        cache.invalidate(key)  // second invalidate: no throw, no effect
+        let entry = try await publishEntry(cache, key: key)
+        await cache.invalidate(entry)
+        #expect(await cache.lookup(key) == nil)
+        await cache.invalidate(entry)  // second invalidate: no effect
     }
 
     @Test("staging directories are excluded from entry listings")
-    func stagingExcludedFromEntries() throws {
+    func stagingExcludedFromEntries() async throws {
         let root = try makeTempRoot()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let cache = WarmSandboxSnapshotCache(rootPath: root)
 
-        _ = try publishEntry(cache, key: makeKey())
+        _ = try await publishEntry(cache, key: makeKey())
         _ = try cache.makeStagingDirectory()  // deliberately left behind
         let entries = cache.entryDirectories()
         #expect(entries.count == 1)
@@ -369,25 +369,25 @@ struct WarmSandboxSnapshotCacheTests {
     // MARK: - Eviction
 
     @Test("sweep evicts the least-recently-used entry past the budget")
-    func sweepEvictsLRU() throws {
+    func sweepEvictsLRU() async throws {
         let root = try makeTempRoot()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let cache = WarmSandboxSnapshotCache(rootPath: root)
         let oldKey = makeKey(digest: "sha256:old")
         let newKey = makeKey(digest: "sha256:new")
 
-        _ = try publishEntry(cache, key: oldKey, fill: String(repeating: "a", count: 4096))
-        _ = try publishEntry(cache, key: newKey, fill: String(repeating: "b", count: 4096))
+        _ = try await publishEntry(cache, key: oldKey, fill: String(repeating: "a", count: 4096))
+        _ = try await publishEntry(cache, key: newKey, fill: String(repeating: "b", count: 4096))
         // Age the old entry out of the recent-use grace window; refresh the new.
         let old = Date().addingTimeInterval(-3600)
         try FileManager.default.setAttributes(
             [.modificationDate: old], ofItemAtPath: cache.entryDirectory(for: oldKey))
         DiskCacheLRU.touch(entryDirectory: cache.entryDirectory(for: newKey))
 
-        let result = cache.sweep(budgetBytes: 8192, logger: logger)
+        let result = await cache.sweep(budgetBytes: 8192, logger: logger)
         #expect(result.evicted.count == 1)
-        #expect(cache.lookup(oldKey) == nil)
-        #expect(cache.lookup(newKey) != nil)
+        #expect(await cache.lookup(oldKey) == nil)
+        #expect(await cache.lookup(newKey) != nil)
     }
 
     @Test("sweep cannot evict an entry while lookup verifies its checksum")
@@ -396,7 +396,7 @@ struct WarmSandboxSnapshotCacheTests {
         defer { try? FileManager.default.removeItem(atPath: root) }
         let key = makeKey()
         let publishingCache = WarmSandboxSnapshotCache(rootPath: root)
-        let entry = try publishEntry(
+        let entry = try await publishEntry(
             publishingCache, key: key, fill: String(repeating: "a", count: 4096))
         try FileManager.default.setAttributes(
             [.modificationDate: Date().addingTimeInterval(-3600)], ofItemAtPath: entry.directory)
@@ -412,32 +412,16 @@ struct WarmSandboxSnapshotCacheTests {
                 return try FileHashing.sha256Hex(ofFileAt: path)
             })
 
-        // These operations deliberately block on a semaphore/file lock. A
-        // detached Task still uses the cooperative pool and can prevent the
-        // test that releases the lock from ever running on a small CI runner.
-        let lookup = Task {
-            await withCheckedContinuation { continuation in
-                DispatchQueue.global().async {
-                    continuation.resume(returning: cache.lookup(key))
-                }
-            }
-        }
+        let lookup = Task { await cache.lookup(key) }
         while !hashingStarted.withLock({ $0 }) { await Task.yield() }
 
-        let sweepStarted = Mutex(false)
         let sweepFinished = Mutex(false)
         let sweepLogger = logger
         let sweep = Task {
-            await withCheckedContinuation { continuation in
-                DispatchQueue.global().async {
-                    sweepStarted.withLock { $0 = true }
-                    let result = cache.sweep(budgetBytes: 0, logger: sweepLogger)
-                    sweepFinished.withLock { $0 = true }
-                    continuation.resume(returning: result)
-                }
-            }
+            let result = await cache.sweep(budgetBytes: 0, logger: sweepLogger)
+            sweepFinished.withLock { $0 = true }
+            return result
         }
-        while !sweepStarted.withLock({ $0 }) { await Task.yield() }
 
         try await Task.sleep(for: .milliseconds(50))
         #expect(!sweepFinished.withLock { $0 })
@@ -448,5 +432,91 @@ struct WarmSandboxSnapshotCacheTests {
         let sweepResult = await sweep.value
         #expect(sweepResult.evicted.isEmpty)
         #expect(FileManager.default.fileExists(atPath: entry.rootfsPath))
+    }
+
+    // MARK: - Verification off the caller's executor (STR-335)
+
+    /// Stands in for the sandbox runtime: one actor doing both creates, which
+    /// look entries up, and unrelated lifecycle work.
+    private actor RuntimeStandIn {
+        let cache: WarmSandboxSnapshotCache
+        init(cache: WarmSandboxSnapshotCache) { self.cache = cache }
+        func create(_ key: WarmSnapshotKey) async -> WarmSnapshotEntry? { await cache.lookup(key) }
+        func status() -> String { "running" }
+    }
+
+    @Test("a slow verification leaves the calling actor free, and overlapping lookups share it")
+    func slowVerificationIsIsolatedAndShared() async throws {
+        let root = try makeTempRoot()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let key = makeKey()
+        _ = try await publishEntry(WarmSandboxSnapshotCache(rootPath: root), key: key)
+
+        let hashes = Mutex(0)
+        let finishHashing = DispatchSemaphore(value: 0)
+        defer { finishHashing.signal() }
+        let runtime = RuntimeStandIn(
+            cache: WarmSandboxSnapshotCache(
+                rootPath: root,
+                rootfsHasher: { path in
+                    hashes.withLock { $0 += 1 }
+                    finishHashing.wait()
+                    return try FileHashing.sha256Hex(ofFileAt: path)
+                }))
+
+        let creates = (0..<8).map { _ in Task { await runtime.create(key) } }
+        while hashes.withLock({ $0 }) == 0 { await Task.yield() }
+        // Returns only because no lookup is holding the actor.
+        #expect(await runtime.status() == "running")
+        // Let every create reach the lookup in progress before it finishes.
+        try await Task.sleep(for: .milliseconds(100))
+        finishHashing.signal()
+
+        for create in creates { #expect(await create.value != nil) }
+        #expect(hashes.withLock { $0 } == 1)
+
+        // The proof is not remembered: the next lookup reads the bytes again.
+        finishHashing.signal()
+        #expect(await runtime.create(key) != nil)
+        #expect(hashes.withLock { $0 } == 2)
+    }
+
+    @Test("damage is still rejected for every lookup sharing a verification")
+    func concurrentLookupsRejectDamage() async throws {
+        let root = try makeTempRoot()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let cache = WarmSandboxSnapshotCache(rootPath: root)
+        let key = makeKey()
+        let entry = try await publishEntry(cache, key: key, fill: "complete")
+        try Data("damaged!".utf8).write(to: URL(fileURLWithPath: entry.rootfsPath))
+
+        await withTaskGroup(of: Bool.self) { group in
+            for _ in 0..<8 { group.addTask { await cache.lookup(key) == nil } }
+            for await missed in group { #expect(missed) }
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root).isEmpty)
+    }
+
+    @Test("a replaced entry is detected, and its late invalidation spares the successor")
+    func replacementIsDetected() async throws {
+        let root = try makeTempRoot()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let cache = WarmSandboxSnapshotCache(rootPath: root)
+        let key = makeKey()
+
+        _ = try await publishEntry(cache, key: key, templateNonce: "first")
+        let first = try #require(await cache.lookup(key))
+        #expect(cache.isCurrent(first))
+
+        await cache.invalidate(first)
+        #expect(!cache.isCurrent(first))
+
+        let second = try await publishEntry(cache, key: key, templateNonce: "second")
+        #expect(!cache.isCurrent(first))
+        #expect(cache.isCurrent(second))
+
+        // Another sandbox that was restoring the first build fails only now.
+        await cache.invalidate(first)
+        #expect(await cache.lookup(key) == second)
     }
 }

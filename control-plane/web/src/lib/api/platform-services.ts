@@ -18,6 +18,7 @@ export type CreateDNSRecordRequest = Schema<"CreateDNSRecordRequest">;
 export type UpdateDNSRecordRequest = Schema<"UpdateDNSRecordRequest">;
 export type RegistryPullSecret = Schema<"RegistryPullSecret">;
 export type CreateRegistryPullSecretRequest = Schema<"CreateRegistryPullSecretRequest">;
+export type UpdateRegistryPullSecretRequest = Schema<"UpdateRegistryPullSecretRequest">;
 export type ServiceAccount = Schema<"ServiceAccount">;
 export type WorkloadRegistration = Schema<"WorkloadRegistration">;
 export type HierarchyValidationReport = Schema<"HierarchyValidationReport">;
@@ -28,6 +29,7 @@ export type IAMDecisionSummaryBucket = Schema<"IAMDecisionSummaryBucket">;
 export type IAMPolicySetVersion = Schema<"IAMPolicySetVersionResponse">;
 export type IAMGuardrailListResponse = Schema<"IAMGuardrailListResponse">;
 export type IAMGuardrailCreateRequest = Schema<"IAMGuardrailCreateRequest">;
+export type IAMGuardrailUpdateRequest = Schema<"IAMGuardrailUpdateRequest">;
 export type IAMGuardrailWriteResponse = Schema<"IAMGuardrailWriteResponse">;
 export type IAMWhoCanRequest = Schema<"IAMWhoCanRequest">;
 export type IAMWhoCanResponse = Schema<"IAMWhoCanResponse">;
@@ -124,6 +126,9 @@ export const registryCredentialsApi = {
     api.get<RegistryPullSecret[]>(`/api/projects/${projectId}/registry-credentials`, undefined, signal),
   create: (projectId: string, data: CreateRegistryPullSecretRequest) =>
     api.post<RegistryPullSecret>(`/api/projects/${projectId}/registry-credentials`, data),
+  /** Omitted fields keep their stored value. */
+  update: (projectId: string, id: string, data: UpdateRegistryPullSecretRequest) =>
+    api.put<RegistryPullSecret>(`/api/projects/${projectId}/registry-credentials/${id}`, data),
   delete: (projectId: string, id: string) =>
     api.delete<void>(`/api/projects/${projectId}/registry-credentials/${id}`),
 };
@@ -133,6 +138,8 @@ export const serviceAccountsApi = {
     api.get<ServiceAccount[]>(`/api/projects/${projectId}/service-accounts`, undefined, signal),
   create: (projectId: string, data: { name: string; description?: string }) =>
     api.post<ServiceAccount>(`/api/projects/${projectId}/service-accounts`, data),
+  update: (id: string, data: { description: string }) =>
+    api.patch<ServiceAccount>(`/api/service-accounts/${id}`, data),
   delete: (id: string) => api.delete<void>(`/api/service-accounts/${id}`),
   setProjectRole: (id: string, role: "viewer" | "operator" | "editor" | "admin") =>
     api.put(`/api/service-accounts/${id}/project-role`, { role }),
@@ -165,14 +172,20 @@ export const platformOperationsApi = {
     }, signal),
   policySetVersion: (signal?: AbortSignal) =>
     api.get<IAMPolicySetVersion>("/api/iam/policy-set/version", undefined, signal),
-  listGuardrails: (nodeType: string, nodeId: string, signal?: AbortSignal) =>
+  /** The guardrails in force on a node: its own and those it inherits. */
+  effectiveGuardrails: (nodeType: string, nodeId: string, signal?: AbortSignal) =>
     api.get<IAMGuardrailListResponse>("/api/iam/guardrails", {
       nodeType,
       nodeId,
       effective: "true",
     }, signal),
+  /** The guardrails set on a node itself, disabled ones included. */
+  attachedGuardrails: (nodeType: string, nodeId: string, signal?: AbortSignal) =>
+    api.get<IAMGuardrailListResponse>("/api/iam/guardrails", { nodeType, nodeId }, signal),
   createGuardrail: (data: IAMGuardrailCreateRequest) =>
     api.post<IAMGuardrailWriteResponse>("/api/iam/guardrails", data),
+  updateGuardrail: (id: string, data: IAMGuardrailUpdateRequest) =>
+    api.patch<IAMGuardrailWriteResponse>(`/api/iam/guardrails/${id}`, data),
   deleteGuardrail: (id: string) => api.delete<void>(`/api/iam/guardrails/${id}`),
   whoCan: (data: IAMWhoCanRequest) =>
     api.post<IAMWhoCanResponse>("/api/authorization/who-can", data),
