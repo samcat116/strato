@@ -522,6 +522,7 @@ package struct TestDataBuilder {
         ],
         networkCapability: NetworkCapability? = .overlay,
         protocolMajor: Int = Int(AgentProtocolCompatibility.major),
+        protocolCapabilities: [String] = [],
         sandboxCapable: Bool? = nil,
         sandboxNetworkingCapable: Bool? = nil,
         tpmCapable: Bool? = nil,
@@ -552,7 +553,10 @@ package struct TestDataBuilder {
             architecture: architecture ?? .x86_64,
             hypervisors: hypervisors ?? [],
             networkCapability: networkCapability,
-            protocolOffer: .with { $0.major = UInt32(protocolMajor) },
+            protocolOffer: .with {
+                $0.major = UInt32(protocolMajor)
+                $0.capabilities = protocolCapabilities
+            },
             sandboxCapable: sandboxCapable ?? false,
             sandboxNetworkingCapable: sandboxNetworkingCapable ?? false,
             tpmCapable: tpmCapable ?? false,

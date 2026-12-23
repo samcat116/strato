@@ -1214,6 +1214,9 @@ single network within a site** (Phase 2).
   - The range must be free on the provider network, and `external_cidr` itself is
     no longer used by a router. The range may lie inside a floating IP pool:
     neither side assigns what the other has.
+  - An agent from before STR-425 ignores the address. While such an agent is the
+    site's network controller, networks report `uplinkWarning` and no
+    `uplinkAddress`. Update the agent before you point routes at the addresses.
   - Without a range nothing changes. Networks then report `uplinkWarning` once a
     second project at the site has external access.
   - Set the IPv6 range too when the uplink has `external_cidr6`. Without it the

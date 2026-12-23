@@ -7424,11 +7424,11 @@ export interface components {
             primaryDnsZoneId?: string;
             /** @description Why this network's guests will not resolve the DNS zones attached to it, with the remedy, or absent when they will — the network's resolver is off, its site cannot run one, or it has no address yet. Absent for a network with no attached zone, which has nothing to fail to deliver. */
             zoneResolutionWarning?: string;
-            /** @description The IPv4 address the project's router holds on the site's uplink, which is the next hop for a static route to this network. Absent without external access, and at a site that has no range of uplink addresses. */
+            /** @description The IPv4 address the project's router holds on the site's uplink, which is the next hop for a static route to this network. Absent without external access, at a site that has no range of uplink addresses, and while the agent of the site's network controller is too old to use one. */
             uplinkAddress?: string;
             /** @description The IPv6 counterpart of `uplinkAddress`. */
             uplinkAddress6?: string;
-            /** @description Set when the router shares its uplink address with other projects, because the site has no range. Outbound replies can then get lost, and only one of the projects can be reached from outside. */
+            /** @description Set when the router shares its uplink address with other projects, because the site has no range or the agent of its network controller is too old to use one. Outbound replies can then get lost, and only one of the projects can be reached from outside. */
             uplinkWarning?: string;
             conditions: components["schemas"]["ResourceConditions"];
             /** Format: date-time */
@@ -9890,7 +9890,7 @@ export interface components {
                 address: string;
                 address6?: string;
             }[];
-            /** @description Set when the site has no range and more than one project with external access. */
+            /** @description Set when the site has no range and more than one project with external access, or when the agent of its network controller is too old to use the range. */
             warning?: string;
         };
         /** @description Full-replace (PUT) semantics for descriptive fields: omitting one clears it (labels omitted → empty map). `status` is the exception — an omitted status leaves the current lifecycle unchanged. */

@@ -1,4 +1,5 @@
 import Fluent
+import SQLKit
 import StratoShared
 import Vapor
 
@@ -18,6 +19,11 @@ enum SiteUplinkAddressService {
         "This site has no range of uplink addresses, so its projects with external access share one address. "
         + "Outbound replies can get lost, and only one project can be reached from outside. "
         + "A site administrator can give the site a range of uplink addresses."
+
+    static func outdatedControllerWarning(_ controller: String) -> String {
+        "The site's network controller '\(controller)' runs an agent that does not support uplink addresses "
+            + "for each project, so projects with external access still share one address. Update that agent."
+    }
 
     // MARK: - Assignment
 
@@ -84,12 +90,7 @@ enum SiteUplinkAddressService {
         // Network rows before the site's lock, the order network updates use.
         // Agents drop a sync that is older than one they applied, so a network
         // whose router moves to another address needs a new generation.
-        let networks = try await LogicalNetwork.query(on: db)
-            .filter(\.$site.$id == siteID).filter(\.$externalAccess == true).sort(\.$id).all()
-        for network in networks {
-            try await DesiredStateGenerationWriter.advanceOrThrow(
-                schema: LogicalNetwork.schema, id: network.requireID(), resource: "Network", on: db)
-        }
+        let advanced = try await advanceExternalNetworks(siteID: siteID, except: [], on: db)
         try await AdvisoryLock.acquireTransactionLock(.object(.floatingIPSiteAdmission, id: siteID), on: db)
         guard let site = try await Site.find(siteID, on: db) else {
             throw Abort(.notFound, reason: "Site no longer exists")
@@ -97,7 +98,26 @@ enum SiteUplinkAddressService {
         site.uplinkCIDR = range.cidr
         site.uplinkCIDR6 = range.cidr6
         try await site.save(on: db)
+        // Networks that got external access while this waited for the lock. From
+        // here on others wait for it before they are assigned an address. An
+        // update of one of these rows can deadlock with this, which the caller's
+        // transaction retry handles.
+        _ = try await advanceExternalNetworks(siteID: siteID, except: advanced, on: db)
         try await refresh(siteID: siteID, on: db)
+    }
+
+    /// Give the site's networks with external access a new generation, and
+    /// return their IDs.
+    private static func advanceExternalNetworks(
+        siteID: UUID, except done: Set<UUID>, on db: any Database
+    ) async throws -> Set<UUID> {
+        let networkIDs = try await LogicalNetwork.query(on: db)
+            .filter(\.$site.$id == siteID).filter(\.$externalAccess == true).sort(\.$id).all(\.$id)
+        for networkID in networkIDs where !done.contains(networkID) {
+            _ = try await DesiredStateGenerationWriter.advanceOrThrow(
+                schema: LogicalNetwork.schema, id: networkID, resource: "Network", on: db)
+        }
+        return done.union(networkIDs)
     }
 
     /// Canonical forms of a requested range.
@@ -179,32 +199,69 @@ enum SiteUplinkAddressService {
         }
         private var rows: [Key: SiteUplinkAddress] = [:]
         private var sharingSites: Set<UUID> = []
+        private var outdatedControllers: [UUID: String] = [:]
 
-        fileprivate init(rows: [SiteUplinkAddress], sharingSites: Set<UUID>) {
+        fileprivate init(
+            rows: [SiteUplinkAddress], sharingSites: Set<UUID>, outdatedControllers: [UUID: String]
+        ) {
             self.rows = Dictionary(
                 uniqueKeysWithValues: rows.map { (Key(siteID: $0.$site.id, projectID: $0.$project.id), $0) })
             self.sharingSites = sharingSites
+            self.outdatedControllers = outdatedControllers
         }
 
-        /// Nil for a network without external access: its router has no uplink.
+        /// Nil for a network without external access, whose router has no uplink,
+        /// and while the site's network controller cannot apply the address.
         func assignment(for network: LogicalNetwork) -> SiteUplinkAddress? {
-            guard network.externalAccess else { return nil }
+            guard network.externalAccess, outdatedControllers[network.$site.id] == nil else { return nil }
             return rows[Key(siteID: network.$site.id, projectID: network.$project.id)]
         }
 
         func warning(for network: LogicalNetwork) -> String? {
-            network.externalAccess && sharingSites.contains(network.$site.id) ? sharedAddressWarning : nil
+            guard network.externalAccess else { return nil }
+            if let controller = outdatedControllers[network.$site.id] {
+                return outdatedControllerWarning(controller)
+            }
+            return sharingSites.contains(network.$site.id) ? sharedAddressWarning : nil
         }
     }
 
     static func index(for networks: [LogicalNetwork], on db: any Database) async throws -> Index {
         let siteIDs = Array(Set(networks.filter(\.externalAccess).map { $0.$site.id }))
-        guard !siteIDs.isEmpty else { return Index(rows: [], sharingSites: []) }
+        guard !siteIDs.isEmpty else { return Index(rows: [], sharingSites: [], outdatedControllers: [:]) }
         let rows = try await assignments(for: networks, on: db)
         let sharing = try await Site.query(on: db)
             .filter(\.$id ~~ siteIDs).filter(\.$uplinkCIDR == nil).all(\.$id)
         let projects = sharing.isEmpty ? [:] : try await projectsWithExternalAccess(siteIDs: sharing, on: db)
-        return Index(rows: rows, sharingSites: Set(projects.filter { $0.value.count > 1 }.keys))
+        return Index(
+            rows: rows, sharingSites: Set(projects.filter { $0.value.count > 1 }.keys),
+            outdatedControllers: try await outdatedControllers(siteIDs: siteIDs, on: db))
+    }
+
+    /// The names of network controllers that would ignore the addresses, by site.
+    ///
+    /// Only the controller matters, because it writes all routers of its site. A
+    /// sync is still sent to one that is outdated: requiring the capability there
+    /// would also stop the VMs on that host from converging.
+    private static func outdatedControllers(
+        siteIDs: [UUID], on db: any Database
+    ) async throws -> [UUID: String] {
+        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        struct Row: Decodable {
+            let id: UUID
+            let name: String
+        }
+        // Null capabilities: the agent has not registered, so it runs no routers.
+        let rows = try await sql.raw(
+            """
+            SELECT sites.id, agents.name FROM sites
+            JOIN agents ON agents.id = sites.network_controller_agent_id
+            WHERE sites.id = ANY(\(bind: siteIDs)) AND sites.uplink_cidr IS NOT NULL
+                AND NOT agents.protocol_capabilities::jsonb
+                    @> to_jsonb(\(bind: AgentProtocolCompatibility.uplinkAddresses)::text)
+            """
+        ).all(decoding: Row.self)
+        return Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.name) })
     }
 
     /// The rows that apply to `networks`, for desired state.
@@ -222,6 +279,7 @@ enum SiteUplinkAddressService {
         let rows = try await SiteUplinkAddress.query(on: db)
             .filter(\.$site.$id == siteID).with(\.$project).all()
         let projects = try await projectsWithExternalAccess(siteIDs: [siteID], on: db)[siteID] ?? []
+        let outdated = try await outdatedControllers(siteIDs: [siteID], on: db)[siteID]
         return SiteUplinkAddressesResponse(
             cidr: site.uplinkCIDR, cidr6: site.uplinkCIDR6,
             addresses: rows.map {
@@ -229,7 +287,8 @@ enum SiteUplinkAddressService {
                     projectId: $0.$project.id, projectName: $0.project.name, address: $0.address,
                     address6: $0.address6)
             }.sorted { ($0.projectName, $0.projectId.uuidString) < ($1.projectName, $1.projectId.uuidString) },
-            warning: site.uplinkCIDR == nil && projects.count > 1 ? sharedAddressWarning : nil)
+            warning: outdated.map(outdatedControllerWarning)
+                ?? (site.uplinkCIDR == nil && projects.count > 1 ? sharedAddressWarning : nil))
     }
 
     private static func projectsWithExternalAccess(

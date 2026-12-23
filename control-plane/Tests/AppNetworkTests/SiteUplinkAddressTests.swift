@@ -1,5 +1,6 @@
 import AppTestSupport
 import Fluent
+import SQLKit
 import StratoShared
 import Testing
 import Vapor
@@ -176,6 +177,43 @@ struct SiteUplinkAddressTests {
         }
     }
 
+    @Test("A network created while a range change waits gets a new generation too")
+    func rangeChangeSeesConcurrentNetwork() async throws {
+        try await withFixture { fixture in
+            #expect(try await fixture.setRange("192.0.2.16/28").status == .ok)
+            let siteID = try fixture.site.requireID()
+            let sql = try #require(fixture.app.db as? any SQLDatabase)
+            async let response: TestingHTTPResponse = {
+                // The request lists the site's networks, then waits for its lock.
+                try await Task.sleep(for: .milliseconds(200))
+                return try await fixture.setRange("192.0.2.32/28")
+            }()
+            let created = try await fixture.app.db.transaction { db in
+                // What creating a network does, held open before its commit.
+                let network = try await TestDataBuilder(db: db).createNetwork(
+                    name: "raced", project: fixture.projects[0], site: fixture.site)
+                try await SiteUplinkAddressService.refresh(siteID: siteID, on: db)
+                for _ in 0..<200 {
+                    let waiting = try await sql.raw(
+                        """
+                        SELECT COUNT(*) AS count FROM pg_stat_activity
+                        WHERE datname = current_database() AND wait_event_type = 'Lock'
+                          AND query ILIKE '%advisory%'
+                        """
+                    ).first(decodingColumn: "count", as: Int.self)
+                    if waiting ?? 0 > 0 { return network }
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                Issue.record("The request never waited for the site's lock")
+                return network
+            }
+            #expect(try await response.status == .ok)
+            #expect(try await fixture.addresses() == ["A": "192.0.2.33"])
+            let stored = try #require(try await LogicalNetwork.find(created.requireID(), on: fixture.app.db))
+            #expect(stored.generation == created.generation + 1)
+        }
+    }
+
     @Test("A project that finds no free address is refused, with the reason")
     func exhausted() async throws {
         try await withFixture { fixture in
@@ -233,6 +271,36 @@ struct SiteUplinkAddressTests {
             #expect(networks["open"]?.optionalUplinkAddress == "192.0.2.17")
             #expect(networks["open"]?.optionalUplinkAddress6 == "2001:db8::41")
             #expect(networks["closed"] != nil && networks["closed"]?.optionalUplinkAddress == nil)
+        }
+    }
+
+    @Test("An address is not reported while the site's network controller would ignore it")
+    func outdatedController() async throws {
+        try await withFixture { fixture in
+            #expect(try await fixture.setRange("192.0.2.16/28").status == .ok)
+            let created = try await fixture.createNetwork("a", 1, project: 0).content.decode(NetworkResponse.self)
+            #expect(created.uplinkAddress == "192.0.2.17" && created.uplinkWarning == nil)
+            func read() async throws -> NetworkResponse {
+                try await fixture.send(
+                    .GET, "/api/networks/\(#require(created.id))", body: String?.none
+                ).content.decode(NetworkResponse.self)
+            }
+
+            let builder = TestDataBuilder(db: fixture.app.db)
+            _ = try await builder.registerAgent(
+                on: fixture.app, named: "old-agent", siteID: fixture.site.requireID())
+            let warning = SiteUplinkAddressService.outdatedControllerWarning("old-agent")
+            let outdated = try await read()
+            #expect(outdated.uplinkAddress == nil && outdated.uplinkWarning == warning)
+            #expect(try await fixture.current().warning == warning)
+
+            _ = try await builder.registerAgent(
+                on: fixture.app, named: "old-agent",
+                protocolCapabilities: [AgentProtocolCompatibility.uplinkAddresses],
+                siteID: fixture.site.requireID())
+            let updated = try await read()
+            #expect(updated.uplinkAddress == "192.0.2.17" && updated.uplinkWarning == nil)
+            #expect(try await fixture.current().warning == nil)
         }
     }
 

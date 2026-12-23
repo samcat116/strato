@@ -13011,8 +13011,9 @@ components:
           description: >-
             The IPv4 address the project's router holds on the site's uplink,
             which is the next hop for a static route to this network. Absent
-            without external access, and at a site that has no range of uplink
-            addresses.
+            without external access, at a site that has no range of uplink
+            addresses, and while the agent of the site's network controller is too
+            old to use one.
         uplinkAddress6:
           type: string
           description: The IPv6 counterpart of `uplinkAddress`.
@@ -13020,7 +13021,8 @@ components:
           type: string
           description: >-
             Set when the router shares its uplink address with other projects,
-            because the site has no range. Outbound replies can then get lost,
+            because the site has no range or the agent of its network controller
+            is too old to use one. Outbound replies can then get lost,
             and only one of the projects can be reached from outside.
         conditions:
           $ref: "#/components/schemas/ResourceConditions"
@@ -17850,7 +17852,8 @@ components:
           type: string
           description: >-
             Set when the site has no range and more than one project with
-            external access.
+            external access, or when the agent of its network controller is too
+            old to use the range.
     UpdateSiteRequest:
       type: object
       description: >-
