@@ -160,8 +160,8 @@ struct WebhookSubscriptionAPITests {
         }
     }
 
-    @Test("Mutations require organization admin; members can read")
-    func mutationsRequireAdmin() async throws {
+    @Test("A bare member can neither read nor change webhooks")
+    func bareMemberIsRefused() async throws {
         try await withTestApp { app in
             let fixture = try await makeFixture(app, role: "member")
             let base = "/api/organizations/\(fixture.organization.id!.uuidString)/webhooks"
@@ -176,14 +176,16 @@ struct WebhookSubscriptionAPITests {
                 #expect(res.status == .forbidden)
             }
 
+            // Reading needs `webhook:read`, which only the admin role carries:
+            // a delivery URL often embeds the receiver's token (STR-410).
             try await app.test(.GET, base) { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: fixture.apiToken)
             } afterResponse: { res in
-                #expect(res.status == .ok)
+                #expect(res.status == .forbidden)
             }
 
-            // Delivery history is admin-only: payloads carry operational
-            // detail from any project in the organization.
+            // Delivery history needs the same action: payloads carry
+            // operational detail from any project in the organization.
             let subscription = try await makeSubscription(app, fixture: fixture)
             try await app.test(
                 .GET, "\(base)/\(subscription.id!.uuidString)/deliveries"
