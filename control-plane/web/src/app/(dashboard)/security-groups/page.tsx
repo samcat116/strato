@@ -74,7 +74,7 @@ export default function SecurityGroupsPage() {
             <ProjectRequiredState resource="Security groups" />
           ) : (
             <>
-              <ResourceListControls label="security groups" query={list.query} onQueryChange={list.setQuery} page={list.page} onPageChange={list.setPage} totalPages={list.totalPages} filteredCount={list.filteredCount} totalCount={list.totalCount} pageSize={list.pageSize} />
+              <ResourceListControls label="security groups" {...list.controls} />
               <SecurityGroupTable
                 groups={list.pageItems}
                 isLoading={isLoading || projectsLoading}

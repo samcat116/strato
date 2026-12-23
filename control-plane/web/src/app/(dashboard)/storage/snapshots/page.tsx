@@ -84,7 +84,7 @@ export default function SnapshotsPage() {
             <ProjectRequiredState resource="Snapshots" />
           ) : (
             <>
-              <ResourceListControls label="snapshots" query={list.query} onQueryChange={list.setQuery} page={list.page} onPageChange={list.setPage} totalPages={list.totalPages} filteredCount={list.filteredCount} totalCount={list.totalCount} pageSize={list.pageSize} />
+              <ResourceListControls label="snapshots" {...list.controls} />
               <SnapshotTable
                 snapshots={list.pageItems}
                 volumes={volumes}

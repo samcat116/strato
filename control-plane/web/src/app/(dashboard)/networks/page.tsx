@@ -78,7 +78,7 @@ export default function NetworksPage() {
             <ProjectRequiredState resource="Networks" />
           ) : (
             <>
-              <ResourceListControls label="networks" query={list.query} onQueryChange={list.setQuery} page={list.page} onPageChange={list.setPage} totalPages={list.totalPages} filteredCount={list.filteredCount} totalCount={list.totalCount} pageSize={list.pageSize} />
+              <ResourceListControls label="networks" {...list.controls} />
               <NetworkTable
                 networks={list.pageItems}
                 isLoading={isLoading || projectsLoading}

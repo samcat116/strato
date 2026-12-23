@@ -95,7 +95,7 @@ export default function AgentsPage() {
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <ResourceListControls label="agents" query={list.query} onQueryChange={list.setQuery} page={list.page} onPageChange={list.setPage} totalPages={list.totalPages} filteredCount={list.filteredCount} totalCount={list.totalCount} pageSize={list.pageSize} />
+          <ResourceListControls label="agents" {...list.controls} />
           <AgentTable agents={list.pageItems} isLoading={isLoading} />
         </CardContent>
       </Card>

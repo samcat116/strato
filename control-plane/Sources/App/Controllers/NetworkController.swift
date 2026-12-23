@@ -479,6 +479,11 @@ struct NetworkController: RouteCollection {
                 let oldResolverEnabled = current.resolverEnabled
                 let oldResolverIndex = current.resolverIndex
                 let oldPrimaryDNSZoneID = current.$primaryDNSZone.id
+                if let expected = request.expectedPrimaryDnsZoneId, expected != oldPrimaryDNSZoneID {
+                    throw Abort(
+                        .conflict,
+                        reason: "The network's primary DNS zone has changed; reload and try again")
+                }
 
                 let currentInterfaceCount = try await attachedInterfaceCount(for: current, on: db)
                 let changesSubnet = request.subnet != nil && prepared.subnet != current.subnet

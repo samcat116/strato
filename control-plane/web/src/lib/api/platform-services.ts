@@ -6,12 +6,16 @@ type Schema<Name extends keyof components["schemas"]> = components["schemas"][Na
 
 export type FloatingIPPool = Schema<"FloatingIPPool">;
 export type CreateFloatingIPPoolRequest = Schema<"CreateFloatingIPPoolRequest">;
+export type UpdateFloatingIPPoolRequest = Schema<"UpdateFloatingIPPoolRequest">;
 export type FloatingIP = Schema<"FloatingIP">;
 export type CreateFloatingIPRequest = Schema<"CreateFloatingIPRequest">;
 export type DNSZone = Schema<"DNSZone">;
 export type CreateDNSZoneRequest = Schema<"CreateDNSZoneRequest">;
+export type UpdateDNSZoneRequest = Schema<"UpdateDNSZoneRequest">;
+export type AssembledDNSZone = Schema<"AssembledDNSZone">;
 export type DNSRecord = Schema<"DNSRecord">;
 export type CreateDNSRecordRequest = Schema<"CreateDNSRecordRequest">;
+export type UpdateDNSRecordRequest = Schema<"UpdateDNSRecordRequest">;
 export type RegistryPullSecret = Schema<"RegistryPullSecret">;
 export type CreateRegistryPullSecretRequest = Schema<"CreateRegistryPullSecretRequest">;
 export type ServiceAccount = Schema<"ServiceAccount">;
@@ -29,6 +33,9 @@ export type IAMWhoCanRequest = Schema<"IAMWhoCanRequest">;
 export type IAMWhoCanResponse = Schema<"IAMWhoCanResponse">;
 export type LoadBalancer = Schema<"LoadBalancer">;
 export type CreateLoadBalancerRequest = Schema<"CreateLoadBalancerRequest">;
+export type UpdateLoadBalancerRequest = Schema<"UpdateLoadBalancerRequest">;
+export type LoadBalancerHealthCheck = Schema<"LoadBalancerHealthCheck">;
+export type LoadBalancerListener = Schema<"LoadBalancerListener">;
 export type CreateLoadBalancerBackendRequest = Schema<"CreateLoadBalancerBackendRequest">;
 
 export const loadBalancersApi = {
@@ -36,10 +43,22 @@ export const loadBalancersApi = {
     listAllPages<LoadBalancer>("/api/load-balancers", { project_id: projectId }, signal),
   create: (data: CreateLoadBalancerRequest) =>
     api.post<LoadBalancer>("/api/load-balancers", data),
+  update: (id: string, data: UpdateLoadBalancerRequest) =>
+    api.put<LoadBalancer>(`/api/load-balancers/${id}`, data),
   delete: (id: string) => api.delete<void>(`/api/load-balancers/${id}`),
   addListener: (id: string, port: number, backendPort: number) =>
-    api.post<{ id: string; port: number; backendPort: number }>(
-      `/api/load-balancers/${id}/listeners`,
+    api.post<LoadBalancerListener>(`/api/load-balancers/${id}/listeners`, {
+      port,
+      backendPort,
+    }),
+  updateListener: (
+    id: string,
+    listenerId: string,
+    port: number,
+    backendPort: number
+  ) =>
+    api.put<LoadBalancerListener>(
+      `/api/load-balancers/${id}/listeners/${listenerId}`,
       { port, backendPort }
     ),
   deleteListener: (id: string, listenerId: string) =>
@@ -56,6 +75,9 @@ export const floatingIPsApi = {
   listPools: (signal?: AbortSignal) => listAllPages<FloatingIPPool>("/api/floating-ip-pools", {}, signal),
   createPool: (data: CreateFloatingIPPoolRequest) =>
     api.post<FloatingIPPool>("/api/floating-ip-pools", data),
+  updatePool: (id: string, data: UpdateFloatingIPPoolRequest) =>
+    api.put<FloatingIPPool>(`/api/floating-ip-pools/${id}`, data),
+  deletePool: (id: string) => api.delete<void>(`/api/floating-ip-pools/${id}`),
   list: (projectId: string, signal?: AbortSignal) =>
     listAllPages<FloatingIP>("/api/floating-ips", { project_id: projectId }, signal),
   allocate: (data: CreateFloatingIPRequest) =>
@@ -72,15 +94,25 @@ export const floatingIPsApi = {
 export const dnsApi = {
   listZones: (projectId: string, signal?: AbortSignal) =>
     listAllPages<DNSZone>("/api/dns-zones", { project_id: projectId }, signal),
+  getZone: (id: string, signal?: AbortSignal) =>
+    api.get<DNSZone>(`/api/dns-zones/${id}`, undefined, signal),
   createZone: (data: CreateDNSZoneRequest) =>
     api.post<DNSZone>("/api/dns-zones", data),
+  updateZone: (id: string, data: UpdateDNSZoneRequest) =>
+    api.put<DNSZone>(`/api/dns-zones/${id}`, data),
+  /** The records resolvers actually serve: authored plus VM-derived. */
+  recordSet: (id: string, signal?: AbortSignal) =>
+    api.get<AssembledDNSZone>(`/api/dns-zones/${id}/recordset`, undefined, signal),
   deleteZone: (id: string) => api.delete<void>(`/api/dns-zones/${id}`),
   listRecords: (zoneId: string, signal?: AbortSignal) =>
     listAllPages<DNSRecord>(`/api/dns-zones/${zoneId}/records`, {}, signal),
   createRecord: (zoneId: string, data: CreateDNSRecordRequest) =>
     api.post<DNSRecord>(`/api/dns-zones/${zoneId}/records`, data),
+  updateRecord: (zoneId: string, id: string, data: UpdateDNSRecordRequest) =>
+    api.put<DNSRecord>(`/api/dns-zones/${zoneId}/records/${id}`, data),
   deleteRecord: (zoneId: string, id: string) =>
     api.delete<void>(`/api/dns-zones/${zoneId}/records/${id}`),
+  /** With `primary`, also promotes a network that is already attached. */
   attachNetwork: (zoneId: string, networkId: string, primary: boolean) =>
     api.post<DNSZone>(`/api/dns-zones/${zoneId}/networks`, { networkId, primary }),
   detachNetwork: (zoneId: string, networkId: string) =>

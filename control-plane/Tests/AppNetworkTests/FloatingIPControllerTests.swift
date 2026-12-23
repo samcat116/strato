@@ -943,6 +943,52 @@ final class FloatingIPControllerTests {
         }
     }
 
+    @Test("Moving a pool between sites is refused while an address fronts a load balancer")
+    func poolSiteMoveGuardForLoadBalancers() async throws {
+        try await withFloatingIPTestApp { app, _, org, project, token in
+            let pool = try await self.createPool(app: app, org: org, token: token)
+            let network = LogicalNetwork(
+                name: "lb-move-net", subnet: "10.71.0.0/24", gateway: "10.71.0.1",
+                projectID: try project.requireID(), externalAccess: true)
+            try await network.save(on: app.db)
+            let loadBalancer = LoadBalancer(
+                name: "web", projectID: try project.requireID(), logicalNetworkID: try network.requireID(),
+                vip: "10.71.0.10", protocolName: .tcp)
+            try await loadBalancer.save(on: app.db)
+
+            var fipId: UUID?
+            try await app.test(.POST, "/api/floating-ips") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                try req.content.encode(["poolId": pool.id.uuidString, "projectId": project.id!.uuidString])
+            } afterResponse: { res in
+                fipId = try res.content.decode(FloatingIPResponse.self).id
+            }
+            // Attached in the database: the attach route also needs a live
+            // network controller, which this guard doesn't depend on.
+            let floatingIP = try #require(try await FloatingIP.find(try #require(fipId), on: app.db))
+            floatingIP.$loadBalancer.id = try loadBalancer.requireID()
+            try await floatingIP.save(on: app.db)
+
+            let site = Site(name: "lb-move-target", organizationScope: .organization(org.id!))
+            try await site.save(on: app.db)
+            let movePool = { (expected: HTTPStatus) in
+                try await app.test(.PUT, "/api/floating-ip-pools/\(pool.id)") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(["siteId": site.id!.uuidString])
+                } afterResponse: { res in
+                    #expect(res.status == expected)
+                }
+            }
+
+            try await movePool(.conflict)
+            #expect(try await FloatingIPPool.find(pool.id, on: app.db)?.$site.id == Self.fixtureSiteID)
+
+            floatingIP.$loadBalancer.id = nil
+            try await floatingIP.save(on: app.db)
+            try await movePool(.ok)
+        }
+    }
+
     @Test("Pool deletion is refused while addresses are allocated")
     func poolDeleteGuard() async throws {
         try await withFloatingIPTestApp { app, _, org, project, token in

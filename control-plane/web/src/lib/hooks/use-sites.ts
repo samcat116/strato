@@ -12,3 +12,11 @@ export function useSites() {
     enabled: !orgLoading,
   });
 }
+
+/** Every site the user can read, whichever organization owns it. */
+export function useVisibleSites() {
+  return useQuery({
+    queryKey: ["sites", { orgId: null }],
+    queryFn: ({ signal }) => sitesApi.list(undefined, signal),
+  });
+}

@@ -7164,6 +7164,11 @@ export interface components {
             primaryDnsZoneId?: string;
             /** @description Unset the primary zone. A JSON `null` is indistinguishable from an omitted field, so the clear is its own flag. */
             clearPrimaryDnsZone?: boolean;
+            /**
+             * Format: uuid
+             * @description Apply the update only if this zone is still the network's primary zone; otherwise nothing changes and the request returns 409.
+             */
+            expectedPrimaryDnsZoneId?: string;
         };
         Network: {
             /** Format: uuid */

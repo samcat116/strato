@@ -20,6 +20,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import type { useResourceList } from "@/components/ui/resource-list-controls";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
@@ -39,16 +40,6 @@ import {
   type StatusFilter,
 } from "./site-model";
 
-interface SiteListState {
-  query: string;
-  setQuery: (query: string) => void;
-  pageItems: Site[];
-  totalPages: number;
-  page: number;
-  setPage: (page: number) => void;
-  filteredCount: number;
-}
-
 interface SitesTableProps {
   sites: Site[];
   isLoading: boolean;
@@ -56,7 +47,7 @@ interface SitesTableProps {
   vms: VM[];
   agentsKnown: boolean;
   vmsKnown: boolean;
-  list: SiteListState;
+  list: ReturnType<typeof useResourceList<Site>>;
   statusFilter: StatusFilter;
   setStatusFilter: Dispatch<SetStateAction<StatusFilter>>;
   canCreate: boolean;
@@ -76,7 +67,7 @@ export function SitesTable({
   vms,
   agentsKnown,
   vmsKnown,
-  list,
+  list: { controls, pageItems },
   statusFilter,
   setStatusFilter,
   canCreate,
@@ -104,8 +95,8 @@ export function SitesTable({
             type="search"
             aria-label="Search sites"
             placeholder="Search sites…"
-            value={list.query}
-            onChange={(event) => list.setQuery(event.target.value)}
+            value={controls.query}
+            onChange={(event) => controls.onQueryChange(event.target.value)}
             className="h-8 pl-8 text-[12px]"
           />
         </div>
@@ -146,7 +137,7 @@ export function SitesTable({
             </Button>
           )}
         </div>
-      ) : list.pageItems.length === 0 ? (
+      ) : pageItems.length === 0 ? (
         <div className="px-4 py-10 text-center text-[12.5px] text-muted-foreground">
           No sites match the current search and filter.
         </div>
@@ -166,7 +157,7 @@ export function SitesTable({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {list.pageItems.map((site) => {
+            {pageItems.map((site) => {
               const members = siteMembers(site.id, agents);
               const instances = siteInstances(site.id, agents, vms);
               const capacity = siteCapacity(members);
@@ -242,12 +233,12 @@ export function SitesTable({
         </Table>
       )}
     
-      {list.totalPages > 1 && (
+      {controls.totalPages > 1 && (
         <div className="flex items-center justify-between border-t border-border px-4 py-3 font-mono text-[11.5px] text-muted-foreground">
-          <span>Page {list.page} of {list.totalPages} · {list.filteredCount} results</span>
+          <span>Page {controls.page} of {controls.totalPages} · {controls.filteredCount} results</span>
           <div className="flex gap-1">
-            <Button variant="outline" size="icon-sm" aria-label="Previous page" disabled={list.page <= 1} onClick={() => list.setPage(list.page - 1)}><ChevronLeft className="h-4 w-4" /></Button>
-            <Button variant="outline" size="icon-sm" aria-label="Next page" disabled={list.page >= list.totalPages} onClick={() => list.setPage(list.page + 1)}><ChevronRight className="h-4 w-4" /></Button>
+            <Button variant="outline" size="icon-sm" aria-label="Previous page" disabled={controls.page <= 1} onClick={() => controls.onPageChange(controls.page - 1)}><ChevronLeft className="h-4 w-4" /></Button>
+            <Button variant="outline" size="icon-sm" aria-label="Next page" disabled={controls.page >= controls.totalPages} onClick={() => controls.onPageChange(controls.page + 1)}><ChevronRight className="h-4 w-4" /></Button>
           </div>
         </div>
       )}

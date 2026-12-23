@@ -66,7 +66,7 @@ export default function SandboxesPage() {
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <ResourceListControls label="sandboxes" query={list.query} onQueryChange={list.setQuery} page={list.page} onPageChange={list.setPage} totalPages={list.totalPages} filteredCount={list.filteredCount} totalCount={list.totalCount} pageSize={list.pageSize} />
+          <ResourceListControls label="sandboxes" {...list.controls} />
           <SandboxTable
             sandboxes={list.pageItems}
             isLoading={isLoading}

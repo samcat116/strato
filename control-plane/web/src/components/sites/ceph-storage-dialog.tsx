@@ -535,6 +535,7 @@ function CephStorageDialogEditor({
                 <Label htmlFor="ceph-monitors">Monitor endpoints</Label>
                 <Textarea
                   id="ceph-monitors"
+                  className="font-mono text-xs md:text-xs"
                   value={clusterForm.monEndpoints}
                   placeholder={"v2:10.0.0.10:3300\nv2:[2001:db8::10]:3300"}
                   onChange={(event) =>
@@ -558,6 +559,7 @@ function CephStorageDialogEditor({
                 </Label>
                 <Textarea
                   id="ceph-observer-keyring"
+                  className="font-mono text-xs md:text-xs"
                   value={clusterForm.keyring}
                   placeholder="[client.strato-observer]"
                   onChange={(event) =>
@@ -721,6 +723,7 @@ function CephStorageDialogEditor({
                       </Label>
                       <Textarea
                         id="ceph-project-keyring"
+                        className="font-mono text-xs md:text-xs"
                         value={accessForm.keyring}
                         placeholder={`[${accessForm.clientName || "client.strato-project"}]\nkey = …\ncaps mon = "profile rbd"\ncaps mgr = "profile rbd pool=${accessForm.cephPoolName || "rbd"} namespace=${accessForm.namespace || "project"}"\ncaps osd = "profile rbd pool=${accessForm.cephPoolName || "rbd"} namespace=${accessForm.namespace || "project"}"`}
                         onChange={(event) =>

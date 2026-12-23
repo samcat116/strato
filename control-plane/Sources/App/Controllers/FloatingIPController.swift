@@ -244,10 +244,12 @@ struct FloatingIPController: RouteCollection {
                 throw Abort(.notFound, reason: "Floating IP pool no longer exists")
             }
             if siteId != current.$site.id {
+                // A load balancer pins its address to its network's site just
+                // as a VM interface does, so either attachment blocks the move.
                 let attached = try await FloatingIP.query(on: db)
                     .filter(\.$pool.$id == poolID)
                     .all()
-                    .filter { $0.$interface.id != nil }
+                    .filter { $0.$interface.id != nil || $0.$loadBalancer.id != nil }
                     .count
                 guard attached == 0 else {
                     throw Abort(
