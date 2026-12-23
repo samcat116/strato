@@ -188,12 +188,15 @@ describe("WhoCanSection", () => {
     expect(within(group).getByText("Grant to members")).toBeTruthy();
   });
 
-  it("still takes the id of a resource that can't be listed", async () => {
+  it.each([
+    ["dns_record", "DNS record ID"],
+    ["vm_snapshot", "VM checkpoint ID"],
+  ])("still takes the id of a %s, which can't be listed", async (type, label) => {
     renderSection();
     fireEvent.change(screen.getByLabelText("Resource type"), {
-      target: { value: "dns_record" },
+      target: { value: type },
     });
-    fireEvent.change(screen.getByLabelText("DNS record ID"), {
+    fireEvent.change(screen.getByLabelText(label), {
       target: { value: ` ${STRANGER} ` },
     });
     fireEvent.click(screen.getByRole("button", { name: "Look Up" }));
@@ -201,7 +204,7 @@ describe("WhoCanSection", () => {
     await screen.findByText("Ada");
     expect(whoCan).toHaveBeenCalledWith({
       action: "vm:read",
-      node: { type: "dns_record", id: STRANGER },
+      node: { type, id: STRANGER },
     });
   });
 

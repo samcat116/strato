@@ -11,16 +11,24 @@ import {
 import { sandboxesApi } from "@/lib/api/sandboxes";
 import { securityGroupsApi } from "@/lib/api/security-groups";
 import { sitesApi } from "@/lib/api/sites";
+import { usersApi } from "@/lib/api/users";
 import { vmsApi } from "@/lib/api/vms";
 import { volumesApi } from "@/lib/api/volumes";
 import type { IAMNodeType, OrganizationNode } from "@/types/api";
 
+/**
+ * Every type the control plane can look access up on. It accepts two more than
+ * its API schema lists.
+ */
+type LookupNodeType = IAMNodeType | "vm_snapshot" | "user";
+
 /** What the UI calls each kind of resource an IAM policy can refer to. */
-export const NODE_TYPE_LABELS: Record<IAMNodeType, string> = {
+export const NODE_TYPE_LABELS: Record<LookupNodeType, string> = {
   organization: "Organization",
   organizational_unit: "Folder",
   project: "Project",
   virtual_machine: "Virtual machine",
+  vm_snapshot: "VM checkpoint",
   sandbox: "Sandbox",
   image: "Image",
   network: "Network",
@@ -35,10 +43,11 @@ export const NODE_TYPE_LABELS: Record<IAMNodeType, string> = {
   site: "Site",
   agent: "Agent",
   service_account: "Service account",
+  user: "User",
 };
 
 export function nodeTypeLabel(type: string): string {
-  return NODE_TYPE_LABELS[type as IAMNodeType] ?? type;
+  return NODE_TYPE_LABELS[type as LookupNodeType] ?? type;
 }
 
 export interface NodeOption {
@@ -95,13 +104,18 @@ export function hierarchyOptions(
   };
 }
 
-const organizationListers: Partial<Record<IAMNodeType, NodeLister>> = {
+const organizationListers: Partial<Record<LookupNodeType, NodeLister>> = {
   virtual_machine: ({ organizationId }, signal) =>
     vmsApi.list(organizationId, signal),
   sandbox: ({ organizationId }, signal) =>
     sandboxesApi.list(organizationId, signal),
   site: ({ organizationId }, signal) => sitesApi.list(organizationId, signal),
   agent: ({ organizationId }, signal) => agentsApi.list(organizationId, signal),
+  user: async (_scope, signal) =>
+    (await usersApi.list(signal)).map(({ id, displayName, username }) => ({
+      id,
+      name: displayName || username,
+    })),
 };
 
 const projectListers: Partial<Record<IAMNodeType, NodeLister>> = {
