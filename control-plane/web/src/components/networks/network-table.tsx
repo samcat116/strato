@@ -163,8 +163,8 @@ export function NetworkTable({
                   </div>
                 )}
                 {network.uplinkWarning && (
-                  <div className="text-xs text-warning max-w-xs text-pretty">
-                    {network.uplinkWarning}
+                  <div className="text-xs text-warning" title={network.uplinkWarning}>
+                    Shares its uplink address
                   </div>
                 )}
               </div>
