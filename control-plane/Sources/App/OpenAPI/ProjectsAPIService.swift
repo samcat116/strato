@@ -25,26 +25,20 @@ struct ProjectsAPIService: APIProtocol {
 
     func listProjects(_ input: Operations.ListProjects.Input) async throws -> Operations.ListProjects.Output {
         let req = try OpenAPIRequestContext.require()
-        guard let user = req.auth.get(User.self) else {
-            throw Abort(.unauthorized)
-        }
+        try Self.requireAuthenticated(req)
 
-        // Every organization the caller belongs to.
-        try await user.$organizations.load(on: req.db)
-        let organizationIDs = user.organizations.compactMap { $0.id }
-        if organizationIDs.isEmpty {
+        // The candidates come from the caller's grants, never from their
+        // membership rows: a binding can reach a project in an organization
+        // the caller is not a member of, and the item route allows that read
+        // (STR-410). `readableSummaries` still decides every row.
+        let visibility = try await ProjectVisibility.resolve(on: req)
+        if visibility.reachesNoProject {
             return .ok(.init(body: .json([])))
         }
+        let candidates = try await Project.all(ids: visibility.candidateProjectIDs, on: req.db)
 
-        // Projects nested under folders (OUs) within those organizations.
-        let ous = try await OrganizationalUnit.query(on: req.db)
-            .filter(\.$organization.$id ~~ organizationIDs)
-            .all()
-        let ouIDs = ous.compactMap { $0.id }
-        let allProjects = try await Project.all(
-            inOrganizations: organizationIDs, folders: ouIDs, on: req.db)
-
-        return .ok(.init(body: .json(try await readableSummaries(for: allProjects, on: req))))
+        return .ok(
+            .init(body: .json(try await readableSummaries(for: candidates, visibility: visibility, on: req))))
     }
 
     func getProject(_ input: Operations.GetProject.Input) async throws -> Operations.GetProject.Output {
@@ -651,7 +645,13 @@ struct ProjectsAPIService: APIProtocol {
     private func readableSummaries(for projects: [Project], on req: Request) async throws
         -> [Components.Schemas.ProjectSummary]
     {
-        let visibility = try await ProjectVisibility.resolve(on: req)
+        try await readableSummaries(
+            for: projects, visibility: try await ProjectVisibility.resolve(on: req), on: req)
+    }
+
+    private func readableSummaries(
+        for projects: [Project], visibility: ProjectVisibility, on req: Request
+    ) async throws -> [Components.Schemas.ProjectSummary] {
         if visibility.reachesNoProject { return [] }
 
         // Bound the candidates to the SQL-narrowed set before deciding, when

@@ -51,7 +51,14 @@ struct ProjectVisibility: Sendable {
         }
         containers.formUnion(authored)
 
-        return ProjectVisibility(candidateProjectIDs: try await projects(under: containers, on: req.db))
+        let candidateIDs = try await projects(under: containers, on: req.db)
+        if candidateIDs.isEmpty {
+            // No grant reaches any project, so callers return an empty list
+            // without asking the evaluator. That is still a scoping decision,
+            // and the default-deny middleware's assertion must see it.
+            req.iamAuthState.decisionEvaluated.withLockedValue { $0 = true }
+        }
+        return ProjectVisibility(candidateProjectIDs: candidateIDs)
     }
 
     /// The containers a project can sit under, and the ones a binding on which

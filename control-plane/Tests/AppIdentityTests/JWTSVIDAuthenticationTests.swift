@@ -466,6 +466,47 @@ struct JWTSVIDAuthenticationTests {
         }
     }
 
+    /// A handler that needs a user record used to answer the bare `401` of
+    /// `req.auth.require(User.self)`, which tells a client its accepted token
+    /// is bad (STR-410). `/api/projects` is served by the generated OpenAPI
+    /// transport and the other two by hand-written controllers, so both error
+    /// paths are covered.
+    @Test(
+        "A workload credential is told an endpoint needs a user, not that its token is bad",
+        arguments: ["/api/projects", "/api/networks", "/api/volumes"])
+    func userOnlyHandlersAnswerForbidden(path: String) async throws {
+        try await withApp { app, signer in
+            let builder = TestDataBuilder(db: app.db)
+            let org = try await builder.createOrganization(name: "User Only Org")
+            let project = try await builder.createProject(
+                name: "User Only Project", description: "d", organization: org)
+            let account = ServiceAccount(name: "ci", description: "", projectID: try project.requireID())
+            try await account.save(on: app.db)
+            try await WorkloadRegistration(
+                spiffeID: "spiffe://strato.local/ci/builder",
+                kind: .serviceAccount,
+                serviceAccountID: try account.requireID()
+            ).save(on: app.db)
+            let token = try await signer.sign(
+                subject: "spiffe://strato.local/ci/builder", audience: [Self.audience])
+
+            try await app.testing().test(
+                .GET, path,
+                beforeRequest: { $0.headers.bearerAuthorization = BearerAuthorization(token: token) },
+                afterResponse: { response in
+                    #expect(response.status == .forbidden, "\(response.status): \(response.body.string)")
+                    #expect(response.body.string.contains("only available to user principals"))
+                })
+
+            // No credential at all is still a 401: there, a token would help.
+            try await app.testing().test(
+                .GET, path,
+                afterResponse: { response in
+                    #expect(response.status == .unauthorized)
+                })
+        }
+    }
+
     @Test("An unverifiable token is not accepted as a credential")
     func rejectsUnverifiableToken() async throws {
         try await withApp { app, signer in

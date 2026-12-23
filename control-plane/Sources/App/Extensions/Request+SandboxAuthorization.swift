@@ -15,4 +15,18 @@ extension Request {
     func authorizedSandbox(_ sandboxID: UUID, action: String) async throws -> Sandbox {
         try await authorizedResource(sandboxID, as: Sandbox.self, nodeType: .sandbox, action: action)
     }
+
+    /// Resolve a sandbox id supplied in another resource's request body. The
+    /// twin of `reachableVM(_:action:)`, for the same reason: `404` for both a
+    /// missing and an unauthorized sandbox, so the endpoint cannot be swept to
+    /// learn which ids exist in another project (STR-410). Use
+    /// `authorizedSandbox(_:action:)` when the sandbox is the route's subject.
+    func reachableSandbox(_ sandboxID: UUID, action: String) async throws -> Sandbox {
+        guard let sandbox = try await Sandbox.find(sandboxID, on: db),
+            try await can(action, on: IAMNode(type: .sandbox, id: sandboxID))
+        else {
+            throw Abort(.notFound, reason: "Sandbox \(sandboxID) not found")
+        }
+        return sandbox
+    }
 }

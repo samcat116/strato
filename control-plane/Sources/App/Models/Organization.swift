@@ -197,7 +197,21 @@ extension Project {
                 }
             }
             .all()
-        return projects.sorted {
+        return inListOrder(projects)
+    }
+
+    /// The projects named by `ids`, or every project when `ids` is nil, in the
+    /// name order promised by the list APIs.
+    static func all(ids: [UUID]?, on db: Database) async throws -> [Project] {
+        let query = Project.query(on: db)
+        if let ids {
+            query.filter(\.$id ~~ ids)
+        }
+        return inListOrder(try await query.all())
+    }
+
+    private static func inListOrder(_ projects: [Project]) -> [Project] {
+        projects.sorted {
             if $0.name != $1.name { return $0.name < $1.name }
             return ($0.id?.uuidString ?? "") < ($1.id?.uuidString ?? "")
         }

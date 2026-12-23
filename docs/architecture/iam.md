@@ -459,8 +459,7 @@ list is consulted for GET as well as POST, and an `/actions/<verb>` subpath is
 read one segment deeper. Without the first, an exec WebSocket would be gated on
 `vm:read` — a *viewer* permission; without the second, on `vm:update`. Neither
 backstop would have complained: the verb list never fired on a GET, and the
-`assertHandlerEvaluated` check returns early for GET and for
-`.switchingProtocols`. A GET whose subpath is not a registered verb (`/status`,
+`assertHandlerEvaluated` check returns early for `.switchingProtocols`. A GET whose subpath is not a registered verb (`/status`,
 `/operations`, `/console`, snapshot listing) still reads.
 
 ### Roles are rows, defaults included (shipped with #604/#605)
@@ -891,8 +890,14 @@ and `req.can` / `req.authorize` / `req.canFilter` and the default-deny
 middleware all ask for it rather than for a `User`. The evaluator itself
 needed no change — it has taken a typed `IAMPrincipal` since #491.
 
-Two surfaces stay user-only, and say so with a 403 rather than a confusing
-401: the **self-scoped identity plane** (`/api/api-keys`, `/api/users/me`,
+A handler that needs a user record refuses a workload credential with a 403
+that names the reason, never a 401: the credential was accepted, and a client
+that answers 401 by minting a fresh token would retry forever.
+`AuthorizationMiddleware` enforces this for every route it classifies, by
+translating a handler's 401 for a request that carries a verified JWT-SVID
+(STR-410).
+
+Two surfaces stay user-only by design: the **self-scoped identity plane** (`/api/api-keys`, `/api/users/me`,
 `/api/oauth` — "my keys" has no referent for a service account) and
 **`requireSystemAdmin()`**, since system administrator is a property of a user
 record. A machine principal's organization scope, for the collection-level
@@ -1382,12 +1387,13 @@ a route is registered without one, in every environment — adding an endpoint
 forces a classification decision, and the whole test suite enforces it.
 
 For handler-checked routes the middleware also asserts, after the handler
-runs, that a successful **mutating** request actually evaluated a decision
-(`req.can`, the evaluator, or an explicit `req.requireSystemAdmin()` /
-`req.markRowScopedAuthorization()` declaration) — a hard 500 under
-`.testing`, an error log in production. Reads are not asserted: list
-endpoints legitimately evaluate nothing when their row scoping matches no
-rows.
+runs, that a successful request actually evaluated a decision (`req.can`, the
+evaluator, or an explicit `req.requireSystemAdmin()` /
+`req.markRowScopedAuthorization()` / `req.markUndecidedRead()` declaration) — a
+hard 500 under `.testing`, an error log in production. Reads are asserted like
+mutations (STR-410). A list scoped through `canFilter` or `ProjectVisibility` counts as
+decided when it matches no rows, so an empty page is not mistaken for a
+forgotten check.
 
 The system-admin bypass is re-expressed as the `platform-system-admin` tier-1
 policy, so it flows through the evaluator and appears in decision logs
@@ -1412,14 +1418,16 @@ Two enforcement details worth naming:
 - **Unmatched paths return 403, not 404**: a request outside every route
   class is denied by the middleware before Vapor's router can 404 it. A
   deliberate default-deny consequence (and mild enumeration hardening).
-- **A VM named in a request *body* answers 404 for both "absent" and
-  "forbidden"** (issue #881). The subject of a route (`/api/vms/{id}`) keeps
+- **A VM or sandbox named in a request *body* answers 404 for both "absent"
+  and "forbidden"** (issue #881, STR-410). The subject of a route (`/api/vms/{id}`) keeps
   the ordinary split — the caller was handed that id, and a `403` there tells
   them nothing the route did not. But an id a caller may put in *any* body —
   volume attach, security-group attach *and detach*, and floating-IP attach
   all take a `vmId` — is sweepable, and the lookup necessarily precedes the
   check, so `404` vs `403` would be an existence oracle over another project's
-  VMs. Those four sites go through `Request.reachableVM(_:action:)`; the
+  VMs. Those four sites go through `Request.reachableVM(_:action:)`, and the
+  `sandboxId` that security-group attach and detach also accept goes through
+  its twin, `Request.reachableSandbox(_:action:)`; the
   same reasoning already governs `LogicalNetworkService.resolveForWorkloadCreate`
   and VM create's `securityGroupIds`, which scope the lookup to the caller's
   project and report plain not-found. The cost is that a caller who can *see*
@@ -1428,13 +1436,6 @@ Two enforcement details worth naming:
   distinction for operators. Refusals *behind* the check may still be specific
   — see the ordering rule in `ProjectContainment`. Pinned by
   `VMAttachTargetDisclosureTests`.
-  - **The rule is not yet general.** Security-group attach/detach also accepts
-    a `sandboxId`, and that branch still resolves through
-    `Request.authorizedSandbox` — `404` absent, `403` forbidden, the same
-    oracle one body field over. The threat model does not differ; only the
-    scope of #881 did, which was written against VMs. A reader applying the
-    bullet above to `attachSecurityGroup` should expect the VM half only until
-    sandbox parity lands.
 - **A project named in a create body is checked for existence *after* the
   permission check** (issue #1049). All seven project-scoped creates — VM,
   sandbox, volume, network, security group, floating IP, DNS zone — resolve

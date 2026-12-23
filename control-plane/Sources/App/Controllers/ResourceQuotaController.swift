@@ -88,6 +88,8 @@ struct ResourceQuotaController: RouteCollection {
         switch level {
         case "organization":
             if organizationIDs.isEmpty {
+                // No membership bounds any row in, so there is nothing to decide.
+                req.markUndecidedRead()
                 return []
             }
             query = query.filter(\.$organization.$id ~~ organizationIDs)
@@ -103,6 +105,8 @@ struct ResourceQuotaController: RouteCollection {
             }
         case "organizational_unit":
             if ouIDs.isEmpty {
+                // No membership bounds any row in, so there is nothing to decide.
+                req.markUndecidedRead()
                 return []
             }
             query = query.filter(\.$organizationalUnit.$id ~~ ouIDs)

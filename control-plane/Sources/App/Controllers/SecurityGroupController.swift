@@ -597,7 +597,7 @@ struct SecurityGroupController: RouteCollection {
     private func resolveSandboxNIC(
         req: Request, sandboxId: UUID, request: AttachSecurityGroupRequest, group: SecurityGroup
     ) async throws -> NICTarget {
-        let sandbox = try await req.authorizedSandbox(sandboxId, action: "sandbox:update")
+        let sandbox = try await req.reachableSandbox(sandboxId, action: "sandbox:update")
         try ProjectContainment.require(
             "Sandbox", in: sandbox.$project.id,
             sameProjectAs: "the security group", in: group.$project.id)

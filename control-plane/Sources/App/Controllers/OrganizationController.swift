@@ -38,6 +38,9 @@ struct OrganizationController: RouteCollection {
 
     func index(req: Request) async throws -> [OrganizationResponse] {
         let user = try req.auth.require(User.self)
+        // The caller's own membership rows, which is also what grants
+        // `org:read` on each organization returned.
+        req.markUndecidedRead()
 
         // Get all organizations the user belongs to
         try await user.$organizations.load(on: req.db)

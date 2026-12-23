@@ -198,9 +198,14 @@ never joined. Nothing covered the route.
 | Endpoint | Leaks | Notes |
 | -- | -- | -- |
 | `GET /api/organizations/:id/webhooks` | every subscription in the org, **including delivery URLs** | no `webhook:*` actions in the registry, so there is nothing to decide on yet — registering them comes first |
-| `GET /api/projects` candidate set | nothing — an under-grant | bounded by membership rows, so a binding reaching a project in an org the caller holds no membership row in is hidden from the list while the item route allows it. A bound must come from grants, not membership, or it decides silently |
 
-Fixed since: `GET /api/organizations/:id/groups` and the group item and member
+Fixed since: `GET /api/projects` took its candidates from membership rows, so a
+binding reaching a project in an organization the caller is not a member of was
+hidden from the list while the item route allowed it. The candidates now come
+from the caller's grants (`ProjectVisibility`), and a system admin's list covers
+every project, as their other lists already did (STR-410).
+
+Also fixed: `GET /api/organizations/:id/groups` and the group item and member
 routes listed every group, with member emails, to any organization member. The
 group routes now decide `group:read` for reads and `group:manage` for
 mutations, on the organization (groups are not IAM nodes). Bare membership
@@ -255,14 +260,12 @@ no action to intersect against.
 ## What still isn't structurally prevented
 
 `AuthorizationMiddleware` already fails boot on an unclassified route and fails
-the test suite on a *mutating* handler that served without evaluating any
-decision. It does **not** catch a handler that evaluates the *wrong* action, nor
-a *list* (GET) handler that filters on membership instead of the evaluator —
-`assertHandlerEvaluated` deliberately skips reads. The two guards this audit adds
-(privilege-tier table; credential-denial attribution) close the first-point and
-third-point acceptance items; a fully structural list-coverage guard — asserting
-every collection GET routes through `ProjectVisibility`/`canFilter` — remains the
-strongest available follow-up and is noted here so it is not forgotten.
+the test suite on a handler, reading or mutating, that served without evaluating
+any decision (reads since STR-410). It does **not** catch a handler that
+evaluates the *wrong* action, nor a list that decides its container and then
+returns the rows inside it without deciding each one. The two guards this audit
+adds (privilege-tier table; credential-denial attribution) close the first-point
+and third-point acceptance items.
 
 STR-115 leaves one residual of its own: an action-list restriction with no node
 scope can still reach admin *reads* through `requireSystemAdmin`, because those

@@ -3440,7 +3440,7 @@ export interface paths {
         };
         /**
          * List the caller's projects
-         * @description Every project in the organizations the caller belongs to, including projects nested under folders (organizational units), sorted by name.
+         * @description Every project the caller can read, including projects nested under folders (organizational units), sorted by name. A role on a project, or on a folder or organization above it, is what makes it readable.
          */
         get: operations["listProjects"];
         put?: never;
