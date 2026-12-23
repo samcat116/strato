@@ -1,8 +1,8 @@
 # Small helper image: the two SPIRE binaries on a shell base.
 #
 # The official ghcr.io/spiffe/spire-{server,agent} images are distroless (no
-# shell), so they can't run the bootstrap orchestration (mint a join token,
-# create the control-plane workload entry, export the trust bundle) or a
+# shell), so they can't run the bootstrap orchestration (create the
+# control-plane workload entry, export the trust bundle) or a
 # config-generating entrypoint. This image layers both static binaries onto a
 # slim Debian base with bash + curl so one image serves the server, the
 # one-shot bootstrap, and the control-plane-side agent.

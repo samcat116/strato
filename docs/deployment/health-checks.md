@@ -151,9 +151,13 @@ bounds a slow boot, not `livenessProbe.initialDelaySeconds`.
 ### Docker Compose
 
 The `control-plane` service ships a `healthcheck` that polls `/health/ready`
-(with a 120s `start_period` covering migrations) and a `stop_grace_period` of
+(with a 300s `start_period` covering migrations) and a `stop_grace_period` of
 60s, replacing Docker's 10s default so a drain is not `SIGKILL`ed halfway
 through.
+
+`/health/ready` says nothing about agents, which connect through Envoy. The
+`envoy` service has its own health check for that path; see
+[Restarts and health](./docker-compose.md#restarts-and-health).
 
 ## Blue/green cutover
 

@@ -140,7 +140,7 @@ enum Validate {
     // MARK: - SSH public keys
 
     /// Key types an `authorized_keys` entry may name — the plain keys, plus the
-    /// `-cert-v01@openssh.com` certificate form of each, which is what a
+    /// certificate form of each (see `certificateType(for:)`), which is what a
     /// CA-based fleet actually installs. A certificate blob opens with its own
     /// algorithm name, so the embedded-name cross-check below works unchanged.
     ///
@@ -156,7 +156,12 @@ enum Validate {
         "ecdsa-sha2-nistp521",
         "sk-ssh-ed25519@openssh.com",
         "sk-ecdsa-sha2-nistp256@openssh.com",
+        postQuantumSSHKeyType,
     ]
+
+    /// OpenSSH's hybrid of ML-DSA-44 and Ed25519, on by default since 10.5.
+    /// The 10.4 preview's `@openssh.com` name is absent: 10.5 dropped it.
+    private static let postQuantumSSHKeyType = "ssh-mldsa44-ed25519"
 
     private static let sshKeyTypes = Set(
         sshBaseKeyTypes + sshBaseKeyTypes.map(certificateType(for:)))
@@ -164,7 +169,9 @@ enum Validate {
     /// OpenSSH's certificate spelling of a key type: the `@openssh.com` suffix
     /// moves to the end, so `sk-ssh-ed25519@openssh.com` becomes
     /// `sk-ssh-ed25519-cert-v01@openssh.com`, not `…@openssh.com-cert-v01`.
+    /// The post-quantum type has neither the version nor the domain.
     private static func certificateType(for keyType: String) -> String {
+        if keyType == postQuantumSSHKeyType { return keyType + "-cert" }
         let domain = "@openssh.com"
         guard keyType.hasSuffix(domain) else { return keyType + "-cert-v01" + domain }
         return String(keyType.dropLast(domain.count)) + "-cert-v01" + domain
@@ -214,7 +221,8 @@ enum Validate {
                 .badRequest,
                 reason: "'\(field)' has unsupported key type '\(type)'; expected one of "
                     + sshBaseKeyTypes.sorted().joined(separator: ", ")
-                    + ", or the matching '-cert-v01@openssh.com' certificate form")
+                    + ", or the matching certificate form ('-cert-v01@openssh.com', "
+                    + "or '-cert' for \(postQuantumSSHKeyType))")
         }
         guard let blob = Data(base64Encoded: String(fields[1])), embeddedSSHKeyType(blob) == type else {
             throw Abort(

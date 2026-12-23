@@ -351,6 +351,17 @@ prometheus.io/path: {{ .path | default "/metrics" | quote }}
 {{- end }}
 {{- end }}
 
+{{/*
+TLS parameters for the Envoy sidecar's outbound connections. Envoy's client side
+stops at TLS 1.2 unless told otherwise, and X25519MLKEM768 needs TLS 1.3.
+*/}}
+{{- define "strato-control-plane.envoyUpstreamTLSParams" -}}
+tls_params:
+  tls_maximum_protocol_version: TLSv1_3
+  ecdh_curves:
+    {{- toYaml .Values.spire.envoy.tlsParams.ecdhCurves | nindent 4 }}
+{{- end }}
+
 {{/* Configurable HTTP probes shared by the control plane and frontend. */}}
 {{- define "strato-control-plane.probe" -}}
 {{- if .probe.enabled }}

@@ -81,6 +81,11 @@ spec:
             - name: envoy-health
               containerPort: {{ .Values.spire.envoy.healthPort }}
               protocol: TCP
+            {{- if include "strato-control-plane.metricsExposed" . }}
+            - name: envoy-stats
+              containerPort: {{ .Values.spire.envoy.statsPort }}
+              protocol: TCP
+            {{- end }}
           volumeMounts:
             - name: envoy-config
               mountPath: /etc/envoy

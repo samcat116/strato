@@ -69,7 +69,7 @@ coverage. The workflows below do not repeat them.
 ### PR Validation (`build.yaml`)
 Runs on pull requests, for what Dagger does not cover:
 - Shell scripts (`deploy/agent/**`, `deploy/compose/**/*.sh`): syntax, shellcheck
-  and behavioral tests
+  and behavioral tests, including a real handshake with the Compose Envoy config
 - Homebrew formula: render the template, then install the last stable release's
   formula on macOS
 - `Package.resolved` macOS drift check (`macos-15`, ~90s, compiles nothing) —

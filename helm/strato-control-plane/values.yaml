@@ -630,8 +630,9 @@ opentelemetry:
   # chart without also running `opentelemetry.prometheus`.
   #
   # Exposes: the collector's `prometheus` exporter (application metrics), the
-  # collector's own internal telemetry, and SPIRE server telemetry (the
-  # SVID-signing counters behind the Workload Identity "Issuance" panel).
+  # collector's own internal telemetry, SPIRE server telemetry (the
+  # SVID-signing counters behind the Workload Identity "Issuance" panel), and
+  # the Envoy sidecar's metrics (agent connections and their key exchange).
   prometheusExport:
     enabled: true
 
@@ -655,8 +656,8 @@ opentelemetry:
       # queue depth, refused spans) alongside the application metrics.
       collectorTelemetry: true
 
-    # prometheus.io/{scrape,port,path} annotations on the collector and SPIRE
-    # metrics pods, for annotation-based discovery (plain Prometheus
+    # prometheus.io/{scrape,port,path} annotations on the collector, SPIRE and
+    # Envoy metrics Services, for annotation-based discovery (plain Prometheus
     # kubernetes_sd, Grafana Alloy, DataDog) instead of the operator.
     podAnnotations: false
 
@@ -951,9 +952,10 @@ spire:
       # v1.39.0+ required: earlier releases vendor a BoringSSL without the
       # X25519MLKEM768 group used for hybrid post-quantum key exchange in
       # templates/envoy-sidecar-configmap.yaml.
-      tag: "v1.39.0"
+      tag: "v1.40.2"
       pullPolicy: IfNotPresent
-    # TLS parameters for the agent mTLS listener.
+    # TLS parameters for the agent mTLS listener. The sidecar's own HTTPS
+    # connections (an external Prometheus or Loki) use the same ecdhCurves.
     #
     # ecdh_curves leads with X25519MLKEM768 so the control channel negotiates
     # hybrid post-quantum key exchange: the ML-KEM-768 half defeats "harvest
@@ -980,6 +982,9 @@ spire:
     healthPort: 8444
     # Port for Envoy admin interface (localhost only)
     adminPort: 9901
+    # Port for Envoy metrics (GET /stats/prometheus only), scraped by
+    # Prometheus. Present only when opentelemetry exposes scrape endpoints.
+    statsPort: 9902
     # Directory containing SPIRE Agent socket
     spireAgentSocketDir: /var/run/spire/sockets
     # Full path to SPIRE Agent socket

@@ -6147,10 +6147,19 @@ paths:
             application/vnd.strato.agent-bootstrap.v1:
               schema: { type: string }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: >-
+            The token is for a credential renewal, and the agent has started
+            hosting another organization's workloads since it was requested.
+            The bearer is not consumed. Request the renewal again.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "502":
           description: >-
             SPIRE could not mint a node-attestation token. The bootstrap bearer
-            remains consumed; revoke and recreate the enrollment.
+            remains consumed; revoke and recreate the enrollment, or renew
+            the credentials again for a registered agent.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -6334,6 +6343,59 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/agents/{agentId}/actions/renew-credentials:
+    parameters:
+      - $ref: "#/components/parameters/AgentID"
+    post:
+      operationId: renewAgentCredentials
+      summary: Renew an agent's node credentials
+      description: >-
+        Lets a registered node attest to SPIRE again. A node that was offline
+        for longer than its SPIRE certificate lasts cannot rejoin by itself,
+        because its join token works only once. Returns a `bootstrapCommand` to
+        run on that node within an hour. It replaces the node's SPIRE identity
+        and restarts its agents, and changes nothing else on the host.
+
+
+        The agent record and its workload placements are kept. Nothing changes
+        in SPIRE until the command runs, at which point the node's previous
+        identity stops working. Calling this again invalidates a command that
+        has not been run. Requires `agent:renewCredentials`, which only system
+        admins have unless a custom role grants it, and system admin while the
+        agent hosts foreign-organization workloads.
+      tags: [Agents]
+      responses:
+        "200":
+          description: The command to run on the node.
+          headers:
+            Cache-Control:
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentEnrollmentDetail"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: Another operation on this agent's enrollment is in progress.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "502":
+          description: SPIRE could not prepare the agent's identity.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: The agent's SPIRE instance is not configured or not available.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /api/agents/{agentId}/actions/update:
     parameters:
       - $ref: "#/components/parameters/AgentID"
@@ -17246,8 +17308,9 @@ components:
     AgentEnrollmentDetail:
       type: object
       description: >-
-        A newly created enrollment. Returned only from the create endpoint,
-        because it carries the one-time bootstrap bearer.
+        A newly created enrollment, or one re-armed to renew a registered
+        node's credentials. Returned only from those two endpoints, because it
+        carries the one-time bootstrap bearer.
       required:
         - id
         - agentName
@@ -17286,6 +17349,9 @@ components:
             Copy-paste one-liner that installs strato-agent and spire-agent,
             redeems the bootstrap token, attests the node with the resulting
             join token, and points it at this control plane's mTLS listener.
+            For a credential renewal it passes `--renew-credentials` with the
+            node's SPIFFE ID, which only replaces that node's SPIRE identity
+            and refuses to run on another.
 
     AgentEnrollmentListItem:
       type: object
@@ -17309,7 +17375,7 @@ components:
           description: Whether the named agent has registered.
         isValid:
           type: boolean
-          description: Has a bootstrap credential, unused and not yet expired.
+          description: Has a bootstrap credential that is unclaimed and not yet expired.
         organizationId:
           type: string
           format: uuid

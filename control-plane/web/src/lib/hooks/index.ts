@@ -47,6 +47,7 @@ export {
   isAgentsForbidden,
   useAgentEnrollments,
   useRemoveAgent,
+  useRenewAgentCredentials,
   useResumeAgent,
 } from "./use-agents";
 export {
