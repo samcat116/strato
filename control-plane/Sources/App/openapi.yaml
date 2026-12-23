@@ -6122,6 +6122,16 @@ paths:
       parameters:
         - $ref: "#/components/parameters/SkipSpireDeprovisionQuery"
       responses:
+        "202":
+          description: >-
+            The agent is deregistered, but the agent's disconnect could not be
+            confirmed: it was already unreachable, or the replica holding its
+            socket did not acknowledge. The change stands, so there is
+            nothing to retry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentDisconnectUnconfirmed"
         "204": { $ref: "#/components/responses/NoContent" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
@@ -6137,8 +6147,7 @@ paths:
         "503":
           description: >-
             SPIRE entries for this agent cannot be revoked because the SPIRE
-            server API is not configured, or the durable deregistration completed
-            but the owning replica did not acknowledge socket teardown.
+            server API is not configured; the agent was not deregistered.
           content:
             application/json:
               schema:
@@ -6157,17 +6166,21 @@ paths:
         workloads.
       tags: [Agents]
       responses:
+        "202":
+          description: >-
+            The offline hold is saved, but the agent's disconnect could not be
+            confirmed: it was already unreachable, or the replica holding its
+            socket did not acknowledge. The change stands, so there is
+            nothing to retry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentDisconnectUnconfirmed"
         "204": { $ref: "#/components/responses/NoContent" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "503":
-          description: The offline hold is durable but socket teardown was not acknowledged.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
   /api/agents/{agentId}/actions/resume:
     parameters:
       - $ref: "#/components/parameters/AgentID"
@@ -16760,6 +16773,15 @@ components:
           type: boolean
           description: Enroll in (or withdraw from) declarative auto-update.
 
+    AgentDisconnectUnconfirmed:
+      type: object
+      description: >-
+        The requested change is saved, but the agent may still hold a connection
+        until it next checks in or its certificate expires.
+      required: [disconnectConfirmed, message]
+      properties:
+        disconnectConfirmed: { type: boolean, enum: [false] }
+        message: { type: string }
     AgentUpdateRequest:
       type: object
       description: >-

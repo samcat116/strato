@@ -5,6 +5,7 @@ import { listAllPages } from "./pagination";
 import type {
   AdoptWorkloadsResult,
   Agent,
+  AgentDisconnectUnconfirmed,
   AgentEnrollment,
   AgentEnrollmentListItem,
   AgentUpdateResult,
@@ -41,8 +42,8 @@ export const agentsApi = {
     return api.patch<Agent>(`/api/agents/${id}`, data);
   },
 
-  forceOffline(id: string): Promise<Agent> {
-    return api.post<Agent>(`/api/agents/${id}/actions/force-offline`);
+  forceOffline(id: string): Promise<AgentDisconnectUnconfirmed | undefined> {
+    return api.post<AgentDisconnectUnconfirmed | undefined>(`/api/agents/${id}/actions/force-offline`);
   },
 
   // Releases the hold force-offline leaves behind. The agent shows as online
@@ -53,8 +54,11 @@ export const agentsApi = {
 
   // Fails closed with a 503 while the node's SPIRE identity can't be revoked;
   // `skipSpireDeprovision` acknowledges it was removed by hand.
-  deregister(id: string, skipSpireDeprovision = false): Promise<void> {
-    return api.delete<void>(
+  deregister(
+    id: string,
+    skipSpireDeprovision = false
+  ): Promise<AgentDisconnectUnconfirmed | undefined> {
+    return api.delete<AgentDisconnectUnconfirmed | undefined>(
       `/api/agents/${id}${skipSpireDeprovision ? "?skipSpireDeprovision=true" : ""}`
     );
   },

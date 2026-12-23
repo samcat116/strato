@@ -128,6 +128,8 @@ export type HeldWorkload = OpenAPISchemas["HeldWorkload"];
 export type AdoptWorkloadsResult = OpenAPISchemas["AdoptWorkloadsResult"];
 export type AgentUpdateResult = OpenAPISchemas["AgentUpdateResult"];
 
+export type AgentDisconnectUnconfirmed =
+  OpenAPISchemas["AgentDisconnectUnconfirmed"];
 export type AgentEnrollment = OpenAPISchemas["AgentEnrollmentDetail"];
 
 export type AgentEnrollmentListItem = OpenAPISchemas["AgentEnrollmentListItem"];

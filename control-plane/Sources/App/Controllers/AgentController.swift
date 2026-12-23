@@ -959,7 +959,7 @@ struct AgentController: RouteCollection {
         return counts
     }
 
-    func deregisterAgent(req: Request) async throws -> HTTPStatus {
+    func deregisterAgent(req: Request) async throws -> Response {
         let agentId = try req.requireUUIDParameter("agentId", reason: "Invalid agent ID")
 
         guard let agent = try await Agent.find(agentId, on: req.db) else {
@@ -1064,7 +1064,7 @@ struct AgentController: RouteCollection {
         }
 
         // Remove from the live registry only once durable state committed.
-        try await req.agentService.forceUnregisterAgent(agent.identity)
+        let outcome = await req.agentService.forceUnregisterAgent(agent.identity)
 
         req.logger.info(
             "Deregistered agent",
@@ -1073,10 +1073,10 @@ struct AgentController: RouteCollection {
                 "strato.agent.name": .string(agent.name),
             ])
 
-        return .noContent
+        return try await revocationResponse(outcome, for: req)
     }
 
-    func forceAgentOffline(req: Request) async throws -> HTTPStatus {
+    func forceAgentOffline(req: Request) async throws -> Response {
         let agentId = try req.requireUUIDParameter("agentId", reason: "Invalid agent ID")
 
         guard let agent = try await Agent.find(agentId, on: req.db) else {
@@ -1090,7 +1090,7 @@ struct AgentController: RouteCollection {
         try await Agent.query(on: req.db).filter(\.$id == agentId)
             .set(\.$administrativelyOffline, to: true)
             .set(\.$status, to: .offline).update()
-        try await req.agentService.forceUnregisterAgent(agent.identity)
+        let outcome = await req.agentService.forceUnregisterAgent(agent.identity)
 
         req.logger.info(
             "Forced agent offline",
@@ -1099,7 +1099,33 @@ struct AgentController: RouteCollection {
                 "strato.agent.name": .string(agent.name),
             ])
 
-        return .noContent
+        return try await revocationResponse(outcome, for: req)
+    }
+
+    /// Body of the 202 an operator gets when the change is saved but the
+    /// agent's disconnect could not be confirmed.
+    struct AgentDisconnectUnconfirmed: Content {
+        let disconnectConfirmed: Bool
+        let message: String
+    }
+
+    /// 204 when the agent is known to be disconnected; 202 when the change is
+    /// just as durable but a socket may outlive it for a while. Never an error
+    /// status: a caller that retried a removal would then get a 404.
+    private func revocationResponse(
+        _ outcome: AgentDisconnectOutcome, for req: Request
+    ) async throws -> Response {
+        switch outcome {
+        case .confirmed:
+            return Response(status: .noContent)
+        case .unconfirmed:
+            return try await AgentDisconnectUnconfirmed(
+                disconnectConfirmed: false,
+                message:
+                    "The change is saved, but Strato could not confirm that the agent disconnected. "
+                    + "If the host is still running, stop the agent there."
+            ).encodeResponse(status: .accepted, for: req)
+        }
     }
 
     /// Explicitly release the hold. The next authenticated registration or
