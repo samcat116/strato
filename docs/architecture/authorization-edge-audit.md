@@ -250,8 +250,7 @@ filter, which can only ever subtract rows a per-row check has already decided.
 
 The `scope_denied` row this audit added became `credential_restricted`, and now
 covers only the surfaces that authorize by row scoping rather than by deciding
-(the identity plane, and the three handler helpers that satisfy the
-default-deny assertion without a Cedar decision) — the one credential-denial
+(the identity plane, and handlers that declare row scoping) — the one credential-denial
 class still outside the evaluator, and deliberately so, since those routes name
 no action to intersect against.
 
@@ -269,8 +268,8 @@ third-point acceptance items; a fully structural list-coverage guard — asserti
 every collection GET routes through `ProjectVisibility`/`canFilter` — remains the
 strongest available follow-up and is noted here so it is not forgotten.
 
-STR-115 leaves one residual of its own: an action-list restriction with no node
-scope can still reach admin *reads* through `requireSystemAdmin`, because those
-node-less platform surfaces have no action to check a restriction against. The
-honest fix is registering `platform:*` actions for them, which belongs with the
-`require*`-helper audit rather than with the credential model.
+STR-115 left one residual, closed by STR-410: an action-list restriction with no
+node scope could still reach admin *reads*, because those surfaces had no action
+to check it against. They ask `platform:*` actions on the platform node now, and
+write a decision row like everything else. See
+[`iam.md`](./iam.md#the-deployment-is-a-resource-type).

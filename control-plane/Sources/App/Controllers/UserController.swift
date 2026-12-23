@@ -185,11 +185,11 @@ struct UserController: RouteCollection {
     /// enrollment themselves via the returned claim link (`/auth/claim/*`).
     ///
     /// Unlike the rest of `user:*`, this has no record to name as its
-    /// resource — the user does not exist yet, and a user has no container to
-    /// check instead — so it stays on the decision-marking admin gate with the
-    /// other node-less platform surfaces, rather than on the evaluator.
+    /// resource: the user does not exist yet, and a user has no container to
+    /// check instead. So it is decided on the platform node.
     func create(req: Request) async throws -> AdminCreateUserResponse {
-        let currentUser = try await req.requireSystemAdmin("System admin access required")
+        let currentUser = try await req.requirePlatformAction(
+            "platform:inviteUser", "System admin access required")
 
         let body = try req.content.decodeValidated(AdminCreateUserRequest.self)
         let username = body.username

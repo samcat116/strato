@@ -718,7 +718,11 @@ final class RoleEndpointTests {
                     #expect(res.status == .ok)
                     let catalog = try res.content.decode(RoleController.ActionCatalogResponse.self)
                     let all = catalog.services.flatMap(\.actions)
-                    #expect(Set(all.map(\.action)) == IAMRoleRegistry.allActions)
+                    // A role cannot carry a platform action, so the catalog that
+                    // role editors pick from leaves them out.
+                    #expect(
+                        Set(all.map(\.action))
+                            == IAMRoleRegistry.allActions.subtracting(IAMRoleRegistry.platformActions))
                     #expect(catalog.services.map(\.service) == catalog.services.map(\.service).sorted())
 
                     let vmRead = all.first { $0.action == "vm:read" }

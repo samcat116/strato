@@ -32,6 +32,7 @@ enum CedarRoleTextError: Error, AbortError, Equatable {
     case unenumerableActionScope
     case noActions
     case unknownAction(String)
+    case platformAction
     case foreignGrantsFields([String])
     case grantsShapeMismatch
     case rejectedByCedar(String)
@@ -57,6 +58,8 @@ enum CedarRoleTextError: Error, AbortError, Equatable {
             return IAMRoleRegistry.retiredActionReason(action)
         case .unknownAction(let action):
             return "Unknown action '\(action)'. Use an action from the catalog (GET /api/iam/actions)."
+        case .platformAction:
+            return IAMRoleRegistry.platformActionReason
         case .foreignGrantsFields(let fields):
             return
                 "The role's text reads another role's grants (\(fields.joined(separator: ", "))). A role may only be conditioned on its own bindings."
@@ -109,6 +112,9 @@ enum CedarPolicyInspector {
         if actions.isEmpty { throw CedarRoleTextError.unknownAction(named[0]) }
         for action in actions where !IAMRoleRegistry.allActions.contains(action) {
             throw CedarRoleTextError.unknownAction(action)
+        }
+        guard IAMRoleRegistry.platformActions.isDisjoint(with: actions) else {
+            throw CedarRoleTextError.platformAction
         }
 
         try checkGrantsGate(est, roleID: roleID)

@@ -89,9 +89,7 @@ struct CredentialRestriction: Hashable, Sendable {
         return chain.contains(node)
     }
 
-    /// The action half on its own, for the node-less platform surfaces
-    /// (`Request.allowsScopelessPlatformRow`) where there is no resource to
-    /// scope against.
+    /// The action half on its own.
     func permits(action: String) -> Bool {
         if actions.contains(Self.readPattern), IAMRoleRegistry.readActions.contains(action) { return true }
         return GuardrailRendering.patternsCover(actions, action: action)
@@ -158,7 +156,7 @@ struct CredentialRestriction: Hashable, Sendable {
         case (nil, nil):
             node = nil
         case (let type?, let id?):
-            guard let parsed = IAMNodeType(rawValue: type) else {
+            guard let parsed = IAMNodeType(wireName: type) else {
                 throw Abort(.badRequest, reason: "Unknown resource type '\(type)' in credential restriction")
             }
             node = IAMNode(type: parsed, id: id)

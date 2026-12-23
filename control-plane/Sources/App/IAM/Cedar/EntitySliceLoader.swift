@@ -455,6 +455,8 @@ enum EntitySliceLoader {
         if !chainComplete, node.type == .user {
             chainComplete = chain.count == 1
         }
+        // The platform singleton is the third.
+        if node == .platform { chainComplete = true }
 
         var entities: [CedarEntity] = []
 

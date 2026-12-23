@@ -112,8 +112,8 @@ enum IAMDecisionEngine {
     ///   structural denial is diagnosis, not disruption. It binds system
     ///   admins too (letting them through would evade the very ceilings the
     ///   guard protects); repair goes through the admin-only hierarchy
-    ///   validate/repair surface, which gates on `requireSystemAdmin` rather
-    ///   than a per-object check.
+    ///   validate/repair surface, which is decided on the platform node
+    ///   rather than on the broken object.
     static func decide(
         principal: IAMPrincipal,
         action: String,

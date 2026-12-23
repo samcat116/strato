@@ -20,7 +20,7 @@ struct WorkloadIdentityController: RouteCollection {
     }
 
     func overview(req: Request) async throws -> WorkloadIdentityResponse {
-        _ = try await req.requireSystemAdmin()
+        try await req.requirePlatformAction("platform:readWorkloadIdentities")
 
         let spireService = req.application.spireService
         let registration = req.application.spireRegistrationService
