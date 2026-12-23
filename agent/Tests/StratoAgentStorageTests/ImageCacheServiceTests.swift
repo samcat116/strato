@@ -377,6 +377,101 @@ struct ImageCacheServiceTests {
         #expect(total == 2)
     }
 
+    @Test("A source that keeps failing is asked three times, and the last reason is reported")
+    func transientFailuresAreExhausted() async throws {
+        let cachePath = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(atPath: cachePath) }
+
+        let attempts = Counter()
+        let service = ImageCacheService(
+            logger: Logger(label: "test"),
+            cachePath: cachePath,
+            controlPlaneURL: "https://control-plane.example",
+            fetch: { _ in
+                throw ImageCacheService.TransientDownloadFailure(reason: "failure \(await attempts.increment())")
+            },
+            retry: TransferRetry(baseDelay: .milliseconds(1))
+        )
+
+        let error = await #expect(throws: ImageCacheError.self) {
+            _ = try await service.getArtifactPath(imageInfo: makeImageInfo(), kind: .diskImage)
+        }
+        guard case .downloadFailed(let reason) = error else {
+            Issue.record("expected downloadFailed, got \(String(describing: error))")
+            return
+        }
+        #expect(reason == "failure 3")
+        let total = await attempts.value
+        #expect(total == 3)
+    }
+
+    @Test("An error the fetcher calls terminal is not retried, and surfaces unchanged")
+    func terminalFailureIsNotRetried() async throws {
+        struct Terminal: Error {}
+        let cachePath = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(atPath: cachePath) }
+
+        let attempts = Counter()
+        let service = ImageCacheService(
+            logger: Logger(label: "test"),
+            cachePath: cachePath,
+            controlPlaneURL: "https://control-plane.example",
+            fetch: { _ in
+                _ = await attempts.increment()
+                throw Terminal()
+            }
+        )
+
+        await #expect(throws: Terminal.self) {
+            _ = try await service.getArtifactPath(imageInfo: makeImageInfo(), kind: .diskImage)
+        }
+        let total = await attempts.value
+        #expect(total == 1)
+    }
+
+    /// Downloads are shared between creates, so a create that is cancelled
+    /// stops waiting at once but leaves the retries running for the others.
+    @Test("A caller cancelled during a retry delay leaves while the shared download carries on")
+    func cancelledCallerLeavesSharedDownloadRunning() async throws {
+        let cachePath = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(atPath: cachePath) }
+
+        let (delays, delayStarted) = AsyncStream.makeStream(of: Void.self)
+        let (resume, resumeDelay) = AsyncStream.makeStream(of: Void.self)
+        var retry = TransferRetry()
+        retry.sleep = { _ in
+            delayStarted.yield()
+            for await _ in resume { break }
+        }
+        let attempts = Counter()
+        let service = ImageCacheService(
+            logger: Logger(label: "test"),
+            cachePath: cachePath,
+            controlPlaneURL: "https://control-plane.example",
+            fetch: { _ in
+                if await attempts.increment() == 1 {
+                    throw ImageCacheService.TransientDownloadFailure(reason: "HTTP 503")
+                }
+                let tempURL = URL(fileURLWithPath: NSTemporaryDirectory() + "/download-" + UUID().uuidString)
+                try Self.imageBytes.write(to: tempURL)
+                return tempURL
+            },
+            retry: retry
+        )
+        let imageInfo = makeImageInfo()
+
+        let cancelled = Task { _ = try await service.getArtifactPath(imageInfo: imageInfo, kind: .diskImage) }
+        for await _ in delays { break }
+        cancelled.cancel()
+        await #expect(throws: CancellationError.self) { try await cancelled.value }
+
+        resumeDelay.yield()
+        let path = try await service.getArtifactPath(imageInfo: imageInfo, kind: .diskImage)
+        #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == Self.imageBytes)
+        let total = await attempts.value
+        #expect(total == 2)
+    }
+
     private actor Counter {
         private(set) var value = 0
         func increment() -> Int {
