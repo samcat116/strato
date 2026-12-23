@@ -103,6 +103,10 @@ export default defineConfig({
             text: 'ADR 0012: Refuse Checkpoints on Non-qcow2 Disks',
             link: '/adr/0012-refuse-checkpoints-on-non-qcow2-disks',
           },
+          {
+            text: 'ADR 0013: SPIFFE for the Valkey Hop',
+            link: '/adr/0013-spiffe-for-the-valkey-hop',
+          },
           { text: 'Authorization Edge Audit (July 2026)', link: '/architecture/authorization-edge-audit' }
         ]
       },
