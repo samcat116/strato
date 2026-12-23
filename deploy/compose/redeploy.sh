@@ -1,21 +1,14 @@
 #!/usr/bin/env bash
 #
-# Redeploy services of the Strato compose stack without leaving it subtly
-# broken.
+# Redeploy services of the Strato compose stack.
 #
-# Recreating control-plane on its own (e.g. `docker compose up -d --no-deps
-# control-plane`) breaks the stack in a way that produces misleading errors:
-# envoy and spire-api-bridge run with network_mode: "service:control-plane",
-# so recreating the control plane orphans them into the old container's dead
-# network namespace. The visible symptom is e.g. registration-token creation
-# failing with "SPIRE server unreachable: 127.0.0.1:8081" — which reads like a
-# SPIRE problem, not a container-lifecycle one. This script encodes the
-# correct sequence: the namespace owner and everything inside its namespace
-# are always recreated together.
+# Pulls (or builds) the images, stops the old control plane before starting the
+# new one, and leaves everything else running. control-plane, envoy and
+# spire-api-bridge share the network namespace of control-plane-netns, so agents
+# reconnect through the same Envoy once the new control plane is up.
 #
 # Usage:
-#   ./redeploy.sh                  # pull + redeploy control-plane (and its
-#                                  # network-namespace sidecars)
+#   ./redeploy.sh                  # pull + redeploy control-plane
 #   ./redeploy.sh frontend         # pull + redeploy the frontend
 #   ./redeploy.sh all              # both
 #   ./redeploy.sh --build [...]    # build from source instead of pulling
@@ -35,7 +28,7 @@ while [[ $# -gt 0 ]]; do
     --no-pull) MODE="none"; shift ;;
     control-plane|frontend|all) TARGET="$1"; shift ;;
     -h|--help)
-      sed -n '3,24p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '3,20p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -45,34 +38,25 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# Services to fetch/build vs. services to recreate. envoy and spire-api-bridge
-# ship third-party images that never change with a Strato release, but they
-# must be recreated whenever control-plane is, because they live inside its
-# network namespace.
-FETCH=()
-RECREATE=()
 case "$TARGET" in
-  control-plane)
-    FETCH=(control-plane)
-    RECREATE=(control-plane spire-api-bridge envoy)
-    ;;
-  frontend)
-    FETCH=(frontend)
-    RECREATE=(frontend)
-    ;;
-  all)
-    FETCH=(control-plane frontend)
-    RECREATE=(control-plane spire-api-bridge envoy frontend)
-    ;;
+  all) SERVICES=(control-plane frontend) ;;
+  *) SERVICES=("$TARGET") ;;
 esac
 
 case "$MODE" in
-  pull) docker compose pull "${FETCH[@]}" ;;
-  build) docker compose build "${FETCH[@]}" ;;
+  pull) docker compose pull "${SERVICES[@]}" ;;
+  build) docker compose build "${SERVICES[@]}" ;;
   none) ;;
 esac
 
-docker compose up -d --force-recreate "${RECREATE[@]}"
+docker compose up -d --force-recreate "${SERVICES[@]}"
+
+# Recreates these two only if their own configuration changed. That includes a
+# stack from before control-plane-netns existed, where they still sit in the
+# old control-plane container's namespace.
+if [[ "$TARGET" != frontend ]]; then
+  docker compose up -d spire-api-bridge envoy
+fi
 
 # The proxy re-resolves upstream IPs via Docker's embedded DNS (nginx.conf
 # uses a request-time resolver), so it converges on the new containers within
@@ -81,5 +65,5 @@ docker compose up -d --force-recreate "${RECREATE[@]}"
 docker compose restart proxy
 
 echo
-echo "Redeployed: ${RECREATE[*]}"
-docker compose ps "${RECREATE[@]}"
+echo "Redeployed: ${SERVICES[*]}"
+docker compose ps "${SERVICES[@]}"

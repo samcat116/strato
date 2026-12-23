@@ -729,6 +729,12 @@ deregistered, adopted from or moved to another site.
   and never query live models in a migration — snapshot the columns in a
   private model instead. Migration ordering in `configure.swift` matters when
   models select newly added columns.
+- **Startup waits for Postgres** (`DatabaseStartupWait.swift`) for up to
+  `STRATO_DATABASE_STARTUP_TIMEOUT_SECONDS`, default 30, before the migration
+  phase. Docker ignores `depends_on` after a reboot, so the control plane often
+  starts first. Only failures that waiting can fix are retried: a wrong password
+  or a missing database still stops startup at once. This wait and the migration
+  lock's timeout below share the Helm chart's startup-probe budget.
 - **The migration phase is `SchemaMigrator`, not `app.autoMigrate()`**
   (`SchemaMigrator.swift`, STR-183). Fluent's own migrator takes no lock and
   wraps no transaction around a migration and the `_fluent_migrations` row that

@@ -145,12 +145,12 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       - name: Check syntax
-        run: bash -n deploy/agent/install.sh deploy/compose/*.sh deploy/*/tests/*.sh
+        run: bash -n deploy/agent/install.sh deploy/compose/*.sh deploy/compose/spiffe/*.sh deploy/*/tests/*.sh
 
       - name: Lint with shellcheck
         # Warnings only: install.sh predates this job, and style findings should
         # not gate a node-provisioning fix.
-        run: shellcheck --severity=warning deploy/agent/install.sh deploy/compose/*.sh deploy/*/tests/*.sh
+        run: shellcheck --severity=warning deploy/agent/install.sh deploy/compose/*.sh deploy/compose/spiffe/*.sh deploy/*/tests/*.sh
 
       - name: Test script helpers
         # A glob, not a list: these suites exist because the helpers they cover
