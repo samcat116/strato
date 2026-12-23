@@ -32,6 +32,11 @@ spec:
           port: {{ .Values.spire.envoy.agentPort }}
         - protocol: TCP
           port: {{ .Values.spire.envoy.healthPort }}
+        {{- if include "strato-control-plane.metricsExposed" . }}
+        # Read-only metrics for Prometheus.
+        - protocol: TCP
+          port: {{ .Values.spire.envoy.statsPort }}
+        {{- end }}
     {{- end }}
   egress:
     {{- with .Values.networkPolicy.egress }}

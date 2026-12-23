@@ -257,6 +257,38 @@ static_resources:
                     typed_config:
                       "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
 
+    # Read-only metrics for Prometheus. The admin interface can also stop Envoy
+    # and dump its config, so it stays on loopback and only this path is exposed.
+    - name: stats_listener
+      address:
+        socket_address:
+          address: 0.0.0.0
+          port_value: 9902
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: stats
+                route_config:
+                  name: stats_route
+                  virtual_hosts:
+                    - name: stats
+                      domains: ["*"]
+                      routes:
+                        - match:
+                            path: "/stats/prometheus"
+                            headers:
+                              - name: ":method"
+                                string_match:
+                                  exact: GET
+                          route:
+                            cluster: envoy_admin
+                http_filters:
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+
   clusters:
     # Envoy runs as a sidecar sharing the control-plane container's network
     # namespace (network_mode: service:control-plane), so the upstream is
@@ -307,6 +339,20 @@ static_resources:
                     socket_address:
                       address: loki
                       port_value: 3100
+
+    # Envoy's own admin interface, for the stats listener.
+    - name: envoy_admin
+      connect_timeout: 1s
+      type: STATIC
+      load_assignment:
+        cluster_name: envoy_admin
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address:
+                      address: 127.0.0.1
+                      port_value: 9901
 
     - name: spire_agent
       connect_timeout: 5s
