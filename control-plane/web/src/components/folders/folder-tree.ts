@@ -48,7 +48,10 @@ function count(amount: number, noun: string): string {
   return `${amount} ${noun}${amount === 1 ? "" : "s"}`;
 }
 
-/** What is directly inside a folder, or null when nothing is. */
+/**
+ * What the viewer can see directly inside a folder, or null when that is
+ * nothing. The tree leaves out what they can't read, so null doesn't mean empty.
+ */
 export function folderContents(folder: FolderNode): string | null {
   const parts = [
     folder.childOUs.length > 0 && count(folder.childOUs.length, "folder"),

@@ -21,11 +21,12 @@ import { formatDate } from "@/lib/format-time";
 import { warnAboutGrantCeilings } from "@/lib/grant-ceilings";
 import {
   useBindableRoles,
+  useLeaveOrganization,
   useOrganizationMembers,
   useRemoveOrganizationMember,
   useUpdateOrganizationMemberRole,
 } from "@/lib/hooks";
-import { useAuth } from "@/providers";
+import { useAuth, useOrganization } from "@/providers";
 import { confirmAction } from "@/providers/confirmation-provider";
 import type { OrganizationMember } from "@/types/api";
 import { AddOrganizationMemberDialog } from "./add-organization-member-dialog";
@@ -47,6 +48,7 @@ export function OrganizationMembersSection({
   canManage: boolean;
 }) {
   const { user } = useAuth();
+  const { refresh, switchOrg } = useOrganization();
   const query = useOrganizationMembers(orgId);
   const members = query.data ?? [];
   // Only offered to admins, so nobody else needs the list.
@@ -56,6 +58,7 @@ export function OrganizationMembersSection({
   );
   const updateRole = useUpdateOrganizationMemberRole(orgId);
   const removeMember = useRemoveOrganizationMember(orgId);
+  const leaveOrganization = useLeaveOrganization(orgId);
   const list = useResourceList(members, searchText);
   const [addOpen, setAddOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -96,11 +99,43 @@ export function OrganizationMembersSection({
     }
   };
 
+  const leave = async (member: OrganizationMember) => {
+    if (
+      !(await confirmAction(
+        "Leave this organization? You lose your groups and every role you hold in it."
+      ))
+    ) {
+      return;
+    }
+    setBusyId(member.id);
+    try {
+      await leaveOrganization.mutateAsync(member.id);
+      toast.success("You left the organization");
+    } catch (error) {
+      toast.error(errorMessage(error, "Failed to leave the organization"));
+      setBusyId(null);
+      return;
+    }
+    // The server still has the organization they left as their current one, and
+    // refuses new resources elsewhere until that changes.
+    const next = (await refresh()).find((item) => item.id !== orgId);
+    try {
+      if (next) await switchOrg(next.id);
+    } catch (error) {
+      toast.error(errorMessage(error, "Failed to switch organizations"));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const remove = async (member: OrganizationMember) => {
-    const question = isSelf(member)
-      ? "Leave this organization? You lose your groups and every role you hold in it."
-      : `Remove ${memberName(member)} from this organization? They lose their groups and every role they hold in it.`;
-    if (!(await confirmAction(question))) return;
+    if (
+      !(await confirmAction(
+        `Remove ${memberName(member)} from this organization? They lose their groups and every role they hold in it.`
+      ))
+    ) {
+      return;
+    }
     setBusyId(member.id);
     try {
       await removeMember.mutateAsync(member.id);
@@ -205,7 +240,9 @@ export function OrganizationMembersSection({
                       }
                       destructive
                       busy={busyId === member.id}
-                      onClick={() => void remove(member)}
+                      onClick={() =>
+                        void (isSelf(member) ? leave(member) : remove(member))
+                      }
                     />
                   </TableCell>
                 )}

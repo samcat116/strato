@@ -43,7 +43,7 @@ export function FolderContentsCard({ folder }: { folder: FolderNode }) {
           columns={["Name", "Type"]}
           isLoading={false}
           isEmpty={entries.length === 0}
-          emptyMessage="This folder is empty. Create a project or move one here from the Projects page."
+          emptyMessage="Nothing here that you can see. Create a project or move one here from the Projects page."
           hasActions={false}
         >
           {entries.map(({ icon: Icon, ...entry }) => (

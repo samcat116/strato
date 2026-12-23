@@ -26,6 +26,14 @@ export function useUpdateOrganizationMemberRole(orgId: string) {
   );
 }
 
+/** For the viewer's own membership: afterwards they can't reload the members. */
+export function useLeaveOrganization(orgId: string) {
+  return useInvalidatingMutation(
+    (userId: string) => organizationsApi.removeMember(orgId, userId),
+    () => [["permissions"]]
+  );
+}
+
 export function useRemoveOrganizationMember(orgId: string) {
   return useInvalidatingMutation(
     (userId: string) => organizationsApi.removeMember(orgId, userId),

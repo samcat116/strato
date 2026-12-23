@@ -6,7 +6,11 @@ import { organizationsApi } from "@/lib/api/organizations";
 import { confirmAction } from "@/providers/confirmation-provider";
 import { OrganizationMembersSection } from "./organization-members-section";
 
-vi.mock("@/providers", () => ({ useAuth: () => ({ user: { id: "me" } }) }));
+const organization = vi.hoisted(() => ({ refresh: vi.fn(), switchOrg: vi.fn() }));
+vi.mock("@/providers", () => ({
+  useAuth: () => ({ user: { id: "me" } }),
+  useOrganization: () => organization,
+}));
 vi.mock("@/providers/confirmation-provider", () => ({ confirmAction: vi.fn() }));
 
 const confirm = vi.mocked(confirmAction);
@@ -64,6 +68,32 @@ describe("OrganizationMembersSection", () => {
 
     await waitFor(() => expect(confirm).toHaveBeenCalled());
     expect(update).not.toHaveBeenCalled();
+  });
+
+  it("moves the viewer to an organization they are still in when they leave", async () => {
+    const removeMember = vi.spyOn(organizationsApi, "removeMember").mockResolvedValue(undefined);
+    organization.refresh.mockReset().mockResolvedValue([{ id: "other", name: "Other" }]);
+    organization.switchOrg.mockReset().mockResolvedValue(undefined);
+    renderSection();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Me" }));
+
+    await waitFor(() => expect(organization.switchOrg).toHaveBeenCalledWith("other"));
+    expect(removeMember).toHaveBeenCalledWith("org", "me");
+    // The member list is off limits once they have left.
+    expect(organizationsApi.listMembers).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays put when someone else is removed", async () => {
+    const removeMember = vi.spyOn(organizationsApi, "removeMember").mockResolvedValue(undefined);
+    organization.switchOrg.mockReset();
+    renderSection();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Ana" }));
+
+    await waitFor(() => expect(removeMember).toHaveBeenCalledWith("org", "ana"));
+    await waitFor(() => expect(organizationsApi.listMembers).toHaveBeenCalledTimes(2));
+    expect(organization.switchOrg).not.toHaveBeenCalled();
   });
 
   it("is read-only for a viewer who can't manage the organization", async () => {

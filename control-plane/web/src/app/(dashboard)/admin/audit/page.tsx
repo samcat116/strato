@@ -50,7 +50,10 @@ function InstallationAudit() {
           )
         }
       />
-      <AuditLogCard key={organizationId ?? "all"} scope={{ organizationId }} />
+      <AuditLogCard
+        key={organizationId ?? "all"}
+        scope={{ trail: "installation", organizationId }}
+      />
     </PageShell>
   );
 }
@@ -63,7 +66,10 @@ function OrganizationAudit() {
     >
       {({ orgId, canManage }) =>
         canManage ? (
-          <AuditLogCard key={orgId} scope={{ organizationId: orgId }} />
+          <AuditLogCard
+            key={orgId}
+            scope={{ trail: "organization", organizationId: orgId }}
+          />
         ) : (
           <p className="py-8 text-center text-muted-foreground">
             You need the organization admin role to view its audit log.

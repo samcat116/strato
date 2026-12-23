@@ -130,6 +130,7 @@ export {
   useAddOrganizationMember,
   useUpdateOrganizationMemberRole,
   useRemoveOrganizationMember,
+  useLeaveOrganization,
 } from "./use-organization-members";
 export {
   useGroups,

@@ -46,7 +46,7 @@ export function FolderTable({
   const remove = async (folder: FolderNode) => {
     if (
       !(await confirmAction(
-        `Delete folder "${folder.name}"? Roles granted on it are removed too.`
+        `Delete folder "${folder.name}"? Roles granted on it are removed too. It can't be deleted while it holds folders or projects, including any you can't see.`
       ))
     ) {
       return;
@@ -113,7 +113,7 @@ export function FolderTable({
               </div>
             </TableCell>
             <TableCell className="text-muted-foreground">
-              {contents ?? "Empty"}
+              {contents ?? "Nothing you can see"}
             </TableCell>
             {hasActions && (
               <TableCell className="text-right whitespace-nowrap">

@@ -42,6 +42,19 @@ export function FolderAccessSection({
 
   const scope: GrantScope = { type: "folder", id: folderId, organizationId };
 
+  const userButton = (
+    <Button size="sm" onClick={() => setAdding("user")}>
+      <Plus />
+      Add Member
+    </Button>
+  );
+  const groupButton = (
+    <Button size="sm" onClick={() => setAdding("group")}>
+      <Plus />
+      Grant Group
+    </Button>
+  );
+
   return (
     <Card>
       <CardHeader>
@@ -57,9 +70,18 @@ export function FolderAccessSection({
       </CardHeader>
       <CardContent>
         {!permissionsLoading && !permissions.read_policy ? (
-          <p className="py-8 text-center text-muted-foreground">
-            You do not have permission to see who has access to this folder.
-          </p>
+          <div className="space-y-4 py-8 text-center">
+            <p className="text-muted-foreground">
+              You do not have permission to see who has access to this folder.
+            </p>
+            {/* Granting is its own permission, so it can be held without this one. */}
+            {canManage && (
+              <div className="flex justify-center gap-2">
+                {userButton}
+                {groupButton}
+              </div>
+            )}
+          </div>
         ) : (
           <>
             <QueryErrorNotice
@@ -81,12 +103,7 @@ export function FolderAccessSection({
               </TabsList>
               <TabsContent value="users">
                 {canManage && (
-                  <div className="mb-3 flex justify-end">
-                    <Button size="sm" onClick={() => setAdding("user")}>
-                      <Plus />
-                      Add Member
-                    </Button>
-                  </div>
+                  <div className="mb-3 flex justify-end">{userButton}</div>
                 )}
                 <MembersTable
                   scope={scope}
@@ -97,12 +114,7 @@ export function FolderAccessSection({
               </TabsContent>
               <TabsContent value="groups">
                 {canManage && (
-                  <div className="mb-3 flex justify-end">
-                    <Button size="sm" onClick={() => setAdding("group")}>
-                      <Plus />
-                      Grant Group
-                    </Button>
-                  </div>
+                  <div className="mb-3 flex justify-end">{groupButton}</div>
                 )}
                 <GroupGrantsTable
                   scope={scope}
