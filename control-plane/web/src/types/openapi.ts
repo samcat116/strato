@@ -6180,6 +6180,7 @@ export interface components {
              * @description Ceiling for online memory growth in bytes. Defaults to `memory`.
              */
             maxMemory?: number;
+            /** @description Kernel command line for a VM that boots its kernel directly, which is every Firecracker VM. Replaces the image's `defaultCmdline`, and the hypervisor's own default after that. A VM that boots from its disk ignores it. At most 4096 bytes, without control characters. */
             cmdline?: string;
             /**
              * Format: uuid
@@ -6284,6 +6285,8 @@ export interface components {
             imageId?: string;
             /** Format: uuid */
             projectId?: string;
+            /** @description Which of the project's environments the VM is charged to. Volumes attach only within the same one. */
+            environment?: string;
             status: components["schemas"]["VMStatus"];
             hypervisorType?: components["schemas"]["HypervisorType"];
             hypervisorId?: string;

@@ -24,6 +24,7 @@ import { VolumeSize, VolumeStatusBadge } from "@/components/volumes";
 import {
   DEFAULT_ATTACHMENT,
   VolumeAttachmentFields,
+  sharesEnvironment,
   attachmentOptions,
   isBootOrderError,
 } from "@/components/volumes/volume-attachment-fields";
@@ -52,8 +53,8 @@ export function VMVolumesCard({ vm }: { vm: VM }) {
   // STR-148): a volume still converging is a valid attach target, because the
   // agent sequences the create and the attach itself.
   const availableVolumes = useMemo(
-    () => volumes.filter((v) => v.id && !v.vmId),
-    [volumes]
+    () => volumes.filter((v) => v.id && !v.vmId && sharesEnvironment(v, vm)),
+    [volumes, vm]
   );
   const handleAttach = async () => {
     setBootOrderError(null);
@@ -207,7 +208,11 @@ export function VMVolumesCard({ vm }: { vm: VM }) {
         open={attachOpen}
         onOpenChange={setAttachOpen}
         title={`Attach Volume to ${vm.name}`}
-        description="Select an available volume from this VM's project."
+        description={
+          vm.environment
+            ? `Select an available volume from this VM's project and its ${vm.environment} environment.`
+            : "Select an available volume from this VM's project."
+        }
         submitLabel="Attach"
         pendingLabel="Attaching…"
         isPending={isAttaching}

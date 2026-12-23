@@ -29,6 +29,16 @@ const images = [
     compatibleHypervisors: ["qemu"],
     artifacts: [{ kind: "disk-image", status: "ready" }],
   },
+  {
+    id: "image-2",
+    name: "microvm",
+    status: "ready",
+    architecture: "x86_64",
+    compatibleHypervisors: ["firecracker"],
+    defaultMemory: 2 * 1024 ** 3,
+    defaultCmdline: "console=ttyS0 image=1",
+    artifacts: [{ kind: "kernel", status: "ready" }, { kind: "rootfs", status: "ready" }],
+  },
 ];
 const organization = { id: "e2e-org", name: "Dialog tests", description: "", userRole: "admin" };
 
@@ -166,6 +176,39 @@ test("a VM's maximum size can't be below the size it starts with", async ({ page
   const request = page.waitForRequest((candidate) => candidate.method() === "POST" && candidate.url().endsWith("/api/vms"));
   await dialog.getByRole("button", { name: "Create VM" }).click();
   expect((await request).postDataJSON()).toMatchObject({ cpu: 2, maxCpu: 8, memory: 4 * 1024 ** 3, maxMemory: 16 * 1024 ** 3 });
+});
+
+test("a VM is created in the chosen environment", async ({ page }) => {
+  await fixture(page);
+  const dialog = await openDialog(page, "/vms", "Create VM");
+  await expect(dialog.getByLabel("Environment")).toHaveValue("development");
+  await dialog.getByLabel("Environment").selectOption("production");
+  await dialog.getByLabel("Name", { exact: true }).fill("web-1");
+  await dialog.getByLabel("Disk Image").selectOption("image-1");
+  await dialog.getByLabel("Network", { exact: true }).selectOption("net-1");
+  await dialog.getByRole("tab", { name: "Compute & Storage" }).click();
+  await expect(dialog.getByLabel("Kernel command line (optional)")).toHaveCount(0);
+  const request = page.waitForRequest((candidate) => candidate.method() === "POST" && candidate.url().endsWith("/api/vms"));
+  await dialog.getByRole("button", { name: "Create VM" }).click();
+  const body = (await request).postDataJSON();
+  expect(body).toMatchObject({ environment: "production" });
+  expect(body).not.toHaveProperty("cmdline");
+});
+
+test("a Firecracker VM can replace its image's kernel command line", async ({ page }) => {
+  await fixture(page);
+  const dialog = await openDialog(page, "/vms", "Create VM");
+  await dialog.getByLabel("Name", { exact: true }).fill("micro-1");
+  await dialog.getByLabel("Disk Image").selectOption("image-2");
+  await expect(dialog.getByLabel("Memory (GiB)")).toHaveValue("2");
+  await dialog.getByLabel("Network", { exact: true }).selectOption("net-1");
+  await dialog.getByRole("tab", { name: "Compute & Storage" }).click();
+  const cmdline = dialog.getByLabel("Kernel command line (optional)");
+  await expect(cmdline).toHaveAttribute("placeholder", "console=ttyS0 image=1");
+  await cmdline.fill("console=ttyS0 quiet");
+  const request = page.waitForRequest((candidate) => candidate.method() === "POST" && candidate.url().endsWith("/api/vms"));
+  await dialog.getByRole("button", { name: "Create VM" }).click();
+  expect((await request).postDataJSON()).toMatchObject({ cmdline: "console=ttyS0 quiet", memory: 2 * 1024 ** 3 });
 });
 
 test("a volume is created with its environment and I/O limits", async ({ page }) => {

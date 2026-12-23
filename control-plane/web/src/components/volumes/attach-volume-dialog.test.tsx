@@ -8,12 +8,21 @@ import { AttachVolumeDialog } from "./attach-volume-dialog";
 
 vi.mock("@/lib/hooks/use-vms", () => ({
   useVMs: () => ({
-    data: [{ id: "vm-1", name: "web", status: "Running", projectId: "project-1" }],
+    data: [
+      { id: "vm-1", name: "web", status: "Running", projectId: "project-1", environment: "production" },
+      { id: "vm-2", name: "test", status: "Running", projectId: "project-1", environment: "development" },
+      { id: "vm-3", name: "other", status: "Running", projectId: "project-2", environment: "production" },
+    ],
     isLoading: false,
   }),
 }));
 
-const volume = { id: "volume-1", name: "data", projectId: "project-1" } as Volume;
+const volume = {
+  id: "volume-1",
+  name: "data",
+  projectId: "project-1",
+  environment: "production",
+} as Volume;
 
 function renderDialog() {
   const onOpenChange = vi.fn();
@@ -34,6 +43,14 @@ describe("AttachVolumeDialog", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it("offers only the VMs in the volume's project and environment", () => {
+    renderDialog();
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "Select a VM",
+      "web (Running)",
+    ]);
   });
 
   it("leaves out the options that weren't chosen", async () => {

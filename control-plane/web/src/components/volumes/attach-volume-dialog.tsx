@@ -12,6 +12,7 @@ import type { Volume } from "@/types/api";
 import {
   DEFAULT_ATTACHMENT,
   VolumeAttachmentFields,
+  sharesEnvironment,
   attachmentOptions,
   isBootOrderError,
 } from "./volume-attachment-fields";
@@ -41,13 +42,15 @@ export function AttachVolumeDialog({
   const [bootOrderError, setBootOrderError] = useState<string | null>(null);
   const { data: vms, isLoading: vmsLoading } = useVMs();
 
-  // Volumes can only attach to VMs in the same project
+  // Volumes can only attach to VMs in the same project and environment
   const candidateVMs = useMemo(
     () =>
       (vms ?? []).filter(
-        (vm) => !volume.projectId || vm.projectId === volume.projectId
+        (vm) =>
+          (!volume.projectId || vm.projectId === volume.projectId) &&
+          sharesEnvironment(volume, vm)
       ),
-    [vms, volume.projectId]
+    [vms, volume]
   );
   const noVMs = !vmsLoading && candidateVMs.length === 0;
 
@@ -101,7 +104,13 @@ export function AttachVolumeDialog({
       <Field
         id="attachVm"
         label="Virtual Machine"
-        hint={noVMs ? "This volume's project has no VMs." : undefined}
+        hint={
+          noVMs
+            ? volume.environment
+              ? `This volume's project has no VMs in ${volume.environment}, the volume's environment.`
+              : "This volume's project has no VMs."
+            : undefined
+        }
       >
         <NativeSelect
           id="attachVm"
