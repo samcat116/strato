@@ -268,7 +268,7 @@ struct DNSController: RouteCollection {
     func setInbound(req: Request) async throws -> DNSZoneResponse {
         let admin = try await req.requirePlatformAction("platform:manageInboundDNS")
         let zoneID = try req.requireUUIDParameter("zoneId", reason: "Invalid DNS zone ID")
-        let enabled = try req.content.decode(SetDNSZoneInboundRequest.self).enabled
+        let enabled = try req.content.decodeValidated(SetDNSZoneInboundRequest.self).enabled
 
         let (zone, changed) = try await req.db.transaction { db in
             try await AdvisoryLock.acquireTransactionLock(.singleton(.dnsZone), on: db)
