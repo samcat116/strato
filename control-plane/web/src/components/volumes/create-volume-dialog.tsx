@@ -13,6 +13,10 @@ import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
+import {
+  EnvironmentField,
+  selectedEnvironment,
+} from "@/components/projects/environment-field";
 import { volumesApi } from "@/lib/api/volumes";
 import { useAcceptedMutation } from "@/lib/hooks/use-accepted-mutation";
 import { useImages } from "@/lib/hooks/use-images";
@@ -21,6 +25,11 @@ import { useProjectContext, NO_PROJECT_DESCRIPTION } from "@/providers";
 import { toast } from "sonner";
 
 import type { VolumeBlockMode, VolumeFormat, VolumeType } from "@/types/api";
+import {
+  NO_IO_LIMITS,
+  VolumeIOLimitFields,
+  ioLimitsFromDraft,
+} from "./volume-io-limit-fields";
 
 interface CreateVolumeDialogProps {
   open: boolean;
@@ -44,7 +53,9 @@ export function CreateVolumeDialog({
     sourceImageId: "",
     poolId: "",
     poolProjectId: "",
+    environment: "",
   });
+  const [ioLimits, setIOLimits] = useState(NO_IO_LIMITS);
 
   // The volume is created in the project selected in the header switcher.
   const { currentProject } = useProjectContext();
@@ -91,7 +102,9 @@ export function CreateVolumeDialog({
       sourceImageId: "",
       poolId: "",
       poolProjectId: "",
+      environment: "",
     });
+    setIOLimits(NO_IO_LIMITS);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -132,12 +145,14 @@ export function CreateVolumeDialog({
       name,
       description: formData.description.trim() || undefined,
       projectId,
+      environment: selectedEnvironment(currentProject, formData.environment),
       sizeGB,
       format: formData.format,
       volumeType: formData.volumeType,
       blockMode: formData.blockMode,
       sourceImageId: formData.sourceImageId || undefined,
       poolId: selectedPoolId || undefined,
+      ...ioLimitsFromDraft(ioLimits),
     };
     await run({
       intentKey: JSON.stringify(["POST", "/api/volumes", payload]),
@@ -243,30 +258,41 @@ export function CreateVolumeDialog({
               </NativeSelect>
             </Field>
           </div>
-          <Field
-            id="volumeSourceImage"
-            label="Source Image (optional)"
-            hint="Populate the volume from a disk image instead of starting empty."
-          >
-            <NativeSelect
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field
               id="volumeSourceImage"
-              value={formData.sourceImageId}
-              onChange={(e) =>
-                setFormData({ ...formData, sourceImageId: e.target.value })
-              }
-              disabled={imagesLoading}
+              label="Source Image (optional)"
+              hint="Populate the volume from a disk image instead of starting empty."
             >
-              <option value="">
-                {imagesLoading ? "Loading images..." : "None (empty volume)"}
-              </option>
-              {readyImages.map((image) => (
-                <option key={image.id} value={image.id!}>
-                  {image.name}
-                  {image.sizeFormatted ? ` (${image.sizeFormatted})` : ""}
+              <NativeSelect
+                id="volumeSourceImage"
+                value={formData.sourceImageId}
+                onChange={(e) =>
+                  setFormData({ ...formData, sourceImageId: e.target.value })
+                }
+                disabled={imagesLoading}
+              >
+                <option value="">
+                  {imagesLoading ? "Loading images..." : "None (empty volume)"}
                 </option>
-              ))}
-            </NativeSelect>
-          </Field>
+                {readyImages.map((image) => (
+                  <option key={image.id} value={image.id!}>
+                    {image.name}
+                    {image.sizeFormatted ? ` (${image.sizeFormatted})` : ""}
+                  </option>
+                ))}
+              </NativeSelect>
+            </Field>
+            <EnvironmentField
+              id="volumeEnvironment"
+              project={currentProject}
+              value={formData.environment}
+              onChange={(environment) =>
+                setFormData({ ...formData, environment })
+              }
+              hint="Attaches only to VMs in this environment, and counts toward its quota."
+            />
+          </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field
               id="volumeStoragePool"
@@ -330,6 +356,9 @@ export function CreateVolumeDialog({
                 <option value="cachedShared">Cached shared base</option>
               </NativeSelect>
             </Field>
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <VolumeIOLimitFields value={ioLimits} onChange={setIOLimits} />
           </div>
           {selectedPool?.clusterCapacity?.acceptsNewStorage === false && (
             <p role="alert" className="text-xs text-destructive">

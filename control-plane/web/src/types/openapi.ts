@@ -6243,6 +6243,11 @@ export interface components {
              * @description Target memory in bytes. On a running VM it must not exceed `maxMemory`.
              */
             memory?: number;
+            /**
+             * Format: int64
+             * @description Memory in bytes to hold a running guest to, reclaiming the rest for the host. It must not exceed `memory`, and quota still charges for all of `memory`. Send `null` to clear the target and give the guest its memory back; omit the field to leave the target alone. Rejected for Apple Virtualization VMs.
+             */
+            balloonTarget?: number | null;
             /** @description Apple Virtualization always disables this service and rejects true. Whether the instance metadata service answers this VM. Editable on a running VM and applied without a restart. Switching it *off* is refused with `409` when the VM sits on an agent too old to honour it, rather than reported as applied while the guest keeps reading its metadata. */
             metadataEnabled?: boolean;
         };
