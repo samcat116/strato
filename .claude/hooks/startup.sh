@@ -21,6 +21,11 @@ SWIFT_VERSION="6.4.0"
 # toolchain can't build the packages, so fall through and install ours.
 if command -v swift &> /dev/null; then
     INSTALLED_VERSION=$(swift --version | sed -n 's/.*Swift version \([0-9][0-9.]*\).*/\1/p' | head -n 1)
+    # Swift prints a .0 release as "6.4", which would sort before 6.4.0.
+    case "$INSTALLED_VERSION" in
+        *.*.*) ;;
+        *.*) INSTALLED_VERSION="${INSTALLED_VERSION}.0" ;;
+    esac
     if [ -n "$INSTALLED_VERSION" ] \
         && [ "$(printf '%s\n%s\n' "$SWIFT_VERSION" "$INSTALLED_VERSION" | sort -V | head -n 1)" = "$SWIFT_VERSION" ]; then
         echo "Swift already installed: $INSTALLED_VERSION (>= $SWIFT_VERSION)"
