@@ -67,7 +67,7 @@ restore() {
     for package in "$@"; do
         if [ -e "$package/.build" ]; then
             echo "$package/.build already exists; leaving it alone. Remove it first to restore." >&2
-        else
+        elif [[ " ${wanted[*]} " != *" $package "* ]]; then
             wanted+=("$package")
         fi
     done
@@ -93,7 +93,7 @@ restore() {
         for part in $parts; do fetch "$part"; done
         (cd "$work" && sha256sum --quiet --ignore-missing -c SHA256SUMS)
         (cd "$work" && for part in $parts; do cat "$part"; rm "$part"; done) | zstd -qdc | tar -C "$staging" -xf -
-        mv "$staging/$package/.build" "$package/.build"
+        mv -T "$staging/$package/.build" "$package/.build"
         echo "Restored $package/.build"
     done
     python3 - "$work/inputs" <<'PY'
