@@ -81,7 +81,8 @@
   /* A category rather than a status, such as an administrator. */
   --highlight: oklch(0.558 0.288 302.321);
   /* The background of consoles and code, which stays dark in both themes. Give
-     the element the `dark` class so the text on it uses the dark palette. */
+     the element the `dark` class so the text on it uses the dark palette. The
+     xterm canvas repeats this value in `terminal/terminal-theme.ts`. */
   --terminal: #111827;
   --border: oklch(0.9431 0 0);
   --input: oklch(0.9219 0 0);

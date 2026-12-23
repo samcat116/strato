@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useGuestExec } from "@/lib/hooks/use-guest-exec";
 import { ConnectionStatus } from "./connection-status";
+import { TERMINAL_THEME } from "./terminal-theme";
 import "@xterm/xterm/css/xterm.css";
 
 export interface GuestTerminalProps {
@@ -78,13 +79,7 @@ export function GuestTerminal({
     if (!terminalRef.current || termInstance.current) return;
 
     const term = new Terminal({
-      theme: {
-        background: "#111827",
-        foreground: "#f3f4f6",
-        cursor: "#60a5fa",
-        cursorAccent: "#1f2937",
-        selectionBackground: "#374151",
-      },
+      theme: TERMINAL_THEME,
       fontFamily: "ui-monospace, monospace",
       fontSize: 14,
       cursorBlink: true,
