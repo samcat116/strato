@@ -33,6 +33,7 @@ export function useServiceAccounts(projectId: string) {
   return useQuery({
     queryKey: ["service-accounts", { projectId }],
     queryFn: ({ signal }) => serviceAccountsApi.list(projectId, signal),
+    enabled: !!projectId,
   });
 }
 

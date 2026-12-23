@@ -11,6 +11,8 @@ const GROUP = "aaaaaaaa-0000-0000-0000-000000000005";
 const ROLE = "aaaaaaaa-0000-0000-0000-000000000006";
 const STRANGER = "aaaaaaaa-0000-0000-0000-000000000007";
 const GUARDRAIL = "aaaaaaaa-0000-0000-0000-000000000008";
+const ACCOUNT = "aaaaaaaa-0000-0000-0000-000000000009";
+const WORKLOAD = "aaaaaaaa-0000-0000-0000-00000000000a";
 
 const organization = {
   id: ORG,
@@ -35,8 +37,13 @@ vi.mock("@/lib/api/platform-services", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   platformOperationsApi: { whoCan },
 }));
-vi.mock("@/lib/api/hierarchy", () => ({
-  hierarchyApi: { get: async () => ({ organization }) },
+vi.mock("@/lib/hooks/use-project-integrations", () => ({
+  useServiceAccounts: () => ({ data: [{ id: ACCOUNT, name: "deploy-bot" }] }),
+}));
+vi.mock("@/lib/hooks/use-workload-registrations", () => ({
+  useWorkloadRegistrations: () => ({
+    data: [{ id: WORKLOAD, spiffeId: "spiffe://acme.test/billing" }],
+  }),
 }));
 vi.mock("@/lib/hooks", () => ({
   useActionCatalog: () => catalog,
@@ -145,6 +152,40 @@ describe("WhoCanSection", () => {
     expect(within(row).getByText("System administrator")).toBeTruthy();
     expect(within(row).getByText("Account disabled")).toBeTruthy();
     expect(within(row).getByText("Outside the organization")).toBeTruthy();
+  });
+
+  it("tells machine identities from people, and claims nothing for a group", async () => {
+    const grant = {
+      source: "binding",
+      role: ROLE,
+      grantedOn: { type: "project", id: PROJECT },
+      principalDisabled: false,
+      principalExternalToOrg: false,
+    };
+    whoCan.mockResolvedValue({
+      ...answer,
+      principals: [
+        { ...grant, principal: { type: "service_account", id: ACCOUNT } },
+        { ...grant, principal: { type: "workload", id: WORKLOAD } },
+        { ...grant, principal: { type: "group", id: GROUP } },
+      ],
+    });
+    renderSection();
+    fireEvent.change(screen.getByLabelText("Project"), {
+      target: { value: PROJECT },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Look Up" }));
+
+    const account = (await screen.findByText("deploy-bot")).closest("tr")!;
+    expect(within(account).getByText("Service account")).toBeTruthy();
+    const workload = screen
+      .getByText("spiffe://acme.test/billing")
+      .closest("tr")!;
+    expect(within(workload).getByText("Workload")).toBeTruthy();
+    // The server doesn't check groups against the ceilings.
+    const group = screen.getByText("Operators").closest("tr")!;
+    expect(within(group).queryByText("Has access")).toBeNull();
+    expect(within(group).getByText("Grant to members")).toBeTruthy();
   });
 
   it("still takes the id of a resource that can't be listed", async () => {

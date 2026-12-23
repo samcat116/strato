@@ -1,6 +1,5 @@
 import { flattenFolders } from "@/components/folders/folder-tree";
 import { agentsApi } from "@/lib/api/agents";
-import { hierarchyApi } from "@/lib/api/hierarchy";
 import { imagesApi } from "@/lib/api/images";
 import { networksApi } from "@/lib/api/networks";
 import {
@@ -57,12 +56,26 @@ type NodeLister = (
   signal?: AbortSignal
 ) => Promise<{ id?: string; name?: string; address?: string }[]>;
 
+/** The types whose resources are the organization tree itself. */
+export type HierarchyNodeType =
+  | "organization"
+  | "organizational_unit"
+  | "project";
+
+export function isHierarchyNodeType(
+  type: IAMNodeType
+): type is HierarchyNodeType {
+  return (
+    type === "organization" ||
+    type === "organizational_unit" ||
+    type === "project"
+  );
+}
+
 /** The organization's folders and projects, named by their place in the tree. */
-export function hierarchyOptions(organization: OrganizationNode): {
-  organization: NodeOption[];
-  organizational_unit: NodeOption[];
-  project: NodeOption[];
-} {
+export function hierarchyOptions(
+  organization: OrganizationNode
+): Record<HierarchyNodeType, NodeOption[]> {
   const folders = flattenFolders(organization);
   return {
     organization: [{ id: organization.id, name: organization.name }],
@@ -82,17 +95,7 @@ export function hierarchyOptions(organization: OrganizationNode): {
   };
 }
 
-const fromHierarchy =
-  (type: "organization" | "organizational_unit" | "project"): NodeLister =>
-  async ({ organizationId }, signal) =>
-    hierarchyOptions(
-      (await hierarchyApi.get(organizationId, signal)).organization
-    )[type];
-
 const organizationListers: Partial<Record<IAMNodeType, NodeLister>> = {
-  organization: fromHierarchy("organization"),
-  organizational_unit: fromHierarchy("organizational_unit"),
-  project: fromHierarchy("project"),
   virtual_machine: ({ organizationId }, signal) =>
     vmsApi.list(organizationId, signal),
   sandbox: ({ organizationId }, signal) =>
@@ -119,7 +122,8 @@ const projectListers: Partial<Record<IAMNodeType, NodeLister>> = {
 
 /**
  * A request for the resources of one type in the current organization or
- * project, or null when they can't be listed there.
+ * project, or null when they can't be listed there. The types of the tree
+ * itself aren't here: `hierarchyOptions` reads those from the loaded tree.
  */
 export function nodeOptionsRequest(
   type: IAMNodeType,

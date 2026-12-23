@@ -5,9 +5,15 @@ import { useQuery } from "@tanstack/react-query";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
+import { useHierarchy } from "@/lib/hooks";
 import { useOrganization, useProjectContext } from "@/providers";
 import type { IAMNode, IAMNodeType } from "@/types/api";
-import { NODE_TYPE_LABELS, nodeOptionsRequest } from "./iam-nodes";
+import {
+  NODE_TYPE_LABELS,
+  hierarchyOptions,
+  isHierarchyNodeType,
+  nodeOptionsRequest,
+} from "./iam-nodes";
 
 const ENTER_ID = "enter-id";
 
@@ -31,13 +37,21 @@ export function NodePicker({
     projectId: currentProject?.id,
   };
   const request = nodeOptionsRequest(node.type, scope);
-  const query = useQuery({
+  const listQuery = useQuery({
     queryKey: ["iam-node-options", node.type, scope],
     queryFn: ({ signal }) => request!(signal),
     enabled: !!request,
   });
-  const options = query.data ?? [];
-  const typesId = enterId || !request || query.isError;
+  const hierarchyQuery = useHierarchy(currentOrg?.id);
+  const hierarchyType = isHierarchyNodeType(node.type) ? node.type : null;
+  const { isLoading, isError } = hierarchyType ? hierarchyQuery : listQuery;
+  const listed = hierarchyType
+    ? hierarchyQuery.data &&
+      hierarchyOptions(hierarchyQuery.data.organization)[hierarchyType]
+    : listQuery.data;
+  const options = listed ?? [];
+  const canList = hierarchyType ? !!currentOrg : !!request;
+  const typesId = enterId || !canList || isError;
 
   return (
     <>
@@ -90,7 +104,7 @@ export function NodePicker({
             required
           >
             <option value="" disabled>
-              {query.isLoading
+              {isLoading
                 ? "Loading…"
                 : options.length === 0
                   ? "None found"
