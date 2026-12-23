@@ -171,7 +171,8 @@ enum MissingInventoryHostProbe {
         // The running agent always holds its own ownership lock here, so the
         // lock file says nothing about workloads.
         let bookkeeping: Set<String> = [
-            "vm-manifest.json", "snapshot-records.json", "instance-metadata.json", AgentStateDirectoryLock.fileName,
+            "vm-manifest.json", "snapshot-records.json", "instance-metadata.json",
+            LiveMigrationJournal.fileName, AgentStateDirectoryLock.fileName,
         ]
         for name in try children(vmStoragePath) where !bookkeeping.contains(name) {
             let path = (vmStoragePath as NSString).appendingPathComponent(name)

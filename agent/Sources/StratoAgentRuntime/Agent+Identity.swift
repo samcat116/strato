@@ -253,6 +253,8 @@ extension Agent {
             let versioned = HypervisorProbe.stampingFirecrackerVersion(
                 probed,
                 version: await HypervisorProbe.firecrackerVersion(binaryPath: configuration.firecrackerBinaryPath))
+            let liveMigrationEndpoint = await refreshLiveMigrationEndpoint(
+                qemuAvailable: versioned.contains { $0.type == .qemu && $0.available })
             hypervisors = versioned.map { support in
                 guard support.type == .qemu else { return support }
                 return HypervisorSupport(
@@ -264,7 +266,9 @@ extension Agent {
                     supportsVsock: preflight.vhostVsockAvailable,
                     supportsGuestExec: preflight.vhostVsockAvailable,
                     supportsVolumeIOLimits: true,
-                    version: support.version
+                    version: support.version,
+                    supportsLiveMigration: liveMigrationEndpoint != nil,
+                    liveMigrationEndpoint: liveMigrationEndpoint
                 )
             }
         }

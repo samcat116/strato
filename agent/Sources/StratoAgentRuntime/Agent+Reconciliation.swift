@@ -28,8 +28,13 @@ extension Agent: ReconcileActuator {
     /// has no memory of what it was running, not because the host is idle
     /// (STR-138).
     func presenceIsComplete() async -> Bool {
-        manifestReadFailure == nil
+        guard manifestReadFailure == nil else { return false }
+        // Without the journal there is no telling which of the VMs here have
+        // been handed to another host and must not be started (STR-13).
+        return await liveMigrations?.journalUnreadable != true
     }
+
+    func liveMigrationFreeze() async -> LiveMigrationFreeze { await liveMigrations?.freeze ?? .none }
 
     func observedPresence() async -> [String: VMPresence] {
         var presence: [String: VMPresence] = [:]

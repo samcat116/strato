@@ -42,6 +42,9 @@ public actor SerialTaskQueue {
         }
     }
 
+    /// Wait for everything submitted for `key` so far, without joining the queue.
+    public func waitForQueuedWork(key: String) async { await tails[key]?.value }
+
     /// Refuse new work and prevent queued operations from starting.
     public func close() { isClosed = true }
 

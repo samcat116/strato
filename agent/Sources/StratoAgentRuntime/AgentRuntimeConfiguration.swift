@@ -1,5 +1,6 @@
 import Foundation
 import StratoAgentCore
+import StratoAgentSPIFFE
 import StratoShared
 
 /// Immutable settings after TOML, CLI overrides, and platform defaults are resolved.
@@ -78,4 +79,8 @@ struct AgentRuntimeConfiguration: Sendable {
     let desiredStateFullRefetchInterval: Duration
     let metadataServiceEnabled: Bool
     let metadataHopLimit: Int
+    // Live migration (STR-13): whether this host takes part, and where it
+    // receives guests when the tunnel address is not the right one.
+    var liveMigrationEnabled = true
+    var liveMigrationEndpoint: PeerEndpoint?
 }

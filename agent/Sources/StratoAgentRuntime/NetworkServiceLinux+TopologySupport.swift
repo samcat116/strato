@@ -233,7 +233,7 @@ extension NetworkServiceLinux {
     /// The chassis `system-id` of the local OVS — the name `ovn-controller`
     /// registers in the southbound `Chassis` table (set or verified by
     /// `ensureChassisConfiguration` at connect time).
-    fileprivate func localChassisSystemID() async throws -> String {
+    func localChassisSystemID() async throws -> String {
         let result = try await runProcess(
             "ovs-vsctl",
             ["--timeout=\(Self.ovsCommandTimeoutSeconds)", "get", "open_vswitch", ".", "external_ids"])
@@ -246,7 +246,7 @@ extension NetworkServiceLinux {
             !systemID.isEmpty
         else {
             throw NetworkError.invalidConfiguration(
-                "the local OVS has no external_ids:system-id, so the SNAT gateway cannot be "
+                "the local OVS has no external_ids:system-id, so nothing can be "
                     + "bound to this chassis. Enable ovn_bootstrap_chassis in the agent "
                     + "configuration or set external_ids:system-id on the OVS.")
         }

@@ -209,6 +209,52 @@ struct NetworkOrchestrator: Sendable {
             placement: placement)
     }
 
+    // MARK: - Live migration (STR-13)
+
+    /// Realizes the NICs of a VM that is still running on `sourceChassis`.
+    ///
+    /// There is no rollback here, unlike `prepareAttachments`: that one deletes
+    /// logical ports, and these are carrying the guest's traffic on the other
+    /// host. `releaseLocalPorts` is the undo.
+    func prepareIncomingAttachments(
+        vmId: String, networks: [NetworkSpec], metadataDenied: Bool, from sourceChassis: String?
+    ) async throws -> [ResolvedNetworkAttachment] {
+        guard !networks.isEmpty else { return [] }
+        guard let networkService, let sourceChassis else {
+            throw LiveMigrationError.notEligible("both hosts need OVN networking to move a VM with network interfaces")
+        }
+        var resolved: [ResolvedNetworkAttachment] = []
+        for (index, spec) in networks.enumerated() {
+            try await networkService.beginPortHandoff(
+                vmId: vmId, nicIndex: nicSlot(for: spec, fallbackIndex: index), from: sourceChassis)
+            resolved.append(
+                try await prepareAttachment(
+                    vmId: vmId, spec: spec, fallbackIndex: index, metadataDenied: metadataDenied))
+        }
+        return resolved
+    }
+
+    func completePortHandoff(vmId: String, networks: [NetworkSpec]) async throws {
+        try await forEachPort(networks) { try await $0.completePortHandoff(vmId: vmId, nicIndex: $1) }
+    }
+
+    func clearPortHandoff(vmId: String, networks: [NetworkSpec], as role: LiveMigrationRecord.Role) async throws {
+        try await forEachPort(networks) { try await $0.clearPortHandoff(vmId: vmId, nicIndex: $1, as: role) }
+    }
+
+    func releaseLocalPorts(vmId: String, networks: [NetworkSpec]) async throws {
+        try await forEachPort(networks) { try await $0.releaseLocalPort(vmId: vmId, nicIndex: $1) }
+    }
+
+    private func forEachPort(
+        _ networks: [NetworkSpec], _ body: (any NetworkServiceProtocol, Int) async throws -> Void
+    ) async throws {
+        guard let networkService else { return }
+        for (index, spec) in networks.enumerated() {
+            try await body(networkService, nicSlot(for: spec, fallbackIndex: index))
+        }
+    }
+
     private func nicSlot(for spec: NetworkSpec, fallbackIndex: Int) -> Int {
         spec.hasOrderIndex ? Int(spec.orderIndex) : fallbackIndex
     }

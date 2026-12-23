@@ -161,6 +161,16 @@ struct DomainXMLNode: Equatable {
         }
     }
 
+    mutating func editChild(at index: Int, _ edit: (inout DomainXMLNode) -> Void) {
+        edit(&children[index])
+    }
+
+    /// Replaces the first child of that name, in place.
+    mutating func replaceChild(named name: String, with replacement: DomainXMLNode) {
+        guard let index = firstIndex(ofChildNamed: name) else { return }
+        children[index] = replacement
+    }
+
     mutating func removeChildren(named name: String) {
         children.removeAll { $0.name == name }
     }

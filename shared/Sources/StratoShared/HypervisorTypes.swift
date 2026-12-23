@@ -126,7 +126,9 @@ extension Strato_Agent_V1_HypervisorSupport: Codable {
         supportsVolumeIOLimits: Bool? = nil,
         version: String? = nil,
         minimumMemoryBytes: Int64? = nil,
-        maximumMemoryBytes: Int64? = nil
+        maximumMemoryBytes: Int64? = nil,
+        supportsLiveMigration: Bool? = nil,
+        liveMigrationEndpoint: String? = nil
     ) {
         self.init()
         self._jsonType = type
@@ -140,10 +142,13 @@ extension Strato_Agent_V1_HypervisorSupport: Codable {
         self._jsonVersion = version
         self._jsonMinimumMemoryBytes = minimumMemoryBytes
         self._jsonMaximumMemoryBytes = maximumMemoryBytes
+        self._jsonSupportsLiveMigration = supportsLiveMigration
+        self._jsonLiveMigrationEndpoint = liveMigrationEndpoint
     }
     private enum CodingKeys: String, CodingKey {
         case type, available, accelerated, unavailabilityReason, supportsSnapshots
         case supportsVsock, supportsGuestExec, supportsVolumeIOLimits, version, minimumMemoryBytes, maximumMemoryBytes
+        case supportsLiveMigration, liveMigrationEndpoint
     }
 
     public init(from decoder: Swift.Decoder) throws {
@@ -162,6 +167,8 @@ extension Strato_Agent_V1_HypervisorSupport: Codable {
         _jsonVersion = try container.decodeIfPresent(String.self, forKey: .version)
         _jsonMinimumMemoryBytes = try container.decodeIfPresent(Int64.self, forKey: .minimumMemoryBytes)
         _jsonMaximumMemoryBytes = try container.decodeIfPresent(Int64.self, forKey: .maximumMemoryBytes)
+        _jsonSupportsLiveMigration = try container.decodeIfPresent(Bool.self, forKey: .supportsLiveMigration)
+        _jsonLiveMigrationEndpoint = try container.decodeIfPresent(String.self, forKey: .liveMigrationEndpoint)
     }
 
     public func encode(to encoder: any Swift.Encoder) throws {
@@ -178,6 +185,8 @@ extension Strato_Agent_V1_HypervisorSupport: Codable {
         try container.encodeIfPresent(_jsonVersion, forKey: .version)
         try container.encodeIfPresent(_jsonMinimumMemoryBytes, forKey: .minimumMemoryBytes)
         try container.encodeIfPresent(_jsonMaximumMemoryBytes, forKey: .maximumMemoryBytes)
+        try container.encodeIfPresent(_jsonSupportsLiveMigration, forKey: .supportsLiveMigration)
+        try container.encodeIfPresent(_jsonLiveMigrationEndpoint, forKey: .liveMigrationEndpoint)
     }
 
 }

@@ -1790,6 +1790,16 @@ extension Strato_Agent_V1_DesiredStateMessage {
             }
         }
     }
+    var _jsonMigrations: [Strato_Agent_V1_DesiredVMMigration]? {
+        get { hasMigrations ? (migrations.values) : nil }
+        set {
+            if let value = newValue {
+                self.migrations = Strato_Agent_V1_DesiredStateMessageMigrationsSection.with { $0.values = value }
+            } else {
+                clearMigrations()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredVMState {
@@ -3514,6 +3524,26 @@ extension Strato_Agent_V1_HypervisorSupport {
             }
         }
     }
+    var _jsonSupportsLiveMigration: Bool? {
+        get { hasSupportsLiveMigration ? (supportsLiveMigration) : nil }
+        set {
+            if let value = newValue {
+                self.supportsLiveMigration = value
+            } else {
+                clearSupportsLiveMigration()
+            }
+        }
+    }
+    var _jsonLiveMigrationEndpoint: String? {
+        get { hasLiveMigrationEndpoint ? (liveMigrationEndpoint) : nil }
+        set {
+            if let value = newValue {
+                self.liveMigrationEndpoint = value
+            } else {
+                clearLiveMigrationEndpoint()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_IdentityPolicy {
@@ -4981,6 +5011,16 @@ extension Strato_Agent_V1_ObservedStateReport {
                 self.confirmedAbsences = Strato_Agent_V1_ObservedStateReportConfirmedAbsencesSection.with { $0.values = value }
             } else {
                 clearConfirmedAbsences()
+            }
+        }
+    }
+    var _jsonMigrations: [Strato_Agent_V1_ObservedVMMigration]? {
+        get { hasMigrations ? (migrations.values) : nil }
+        set {
+            if let value = newValue {
+                self.migrations = Strato_Agent_V1_ObservedStateReportMigrationsSection.with { $0.values = value }
+            } else {
+                clearMigrations()
             }
         }
     }

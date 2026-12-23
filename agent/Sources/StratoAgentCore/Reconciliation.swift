@@ -562,6 +562,19 @@ public actor Reconciler {
         plan.items =
             volumeData + vmPlan.items + volumeAttachment + requiredCaptures + sandboxPlan.items + remainingSnapshots
 
+        // A VM on its way to or from another host belongs to the live migration
+        // (STR-13), whatever this sync says about it: the two may have been
+        // assembled on either side of the moment ownership moved, and creating,
+        // booting or deleting the guest here in between could start it twice.
+        // Filtered after planning, so population and the other workloads' plans
+        // are what they would have been.
+        let frozen = await actuator.liveMigrationFreeze()
+        if frozen != .none {
+            plan.items.removeAll { frozen.covers($0) }
+            plan.unrecognized.removeAll { frozen.covers(kind: $0.kind, id: $0.workloadID) }
+            absent = absent.filter { !frozen.covers(kind: $0.key.kind, id: $0.key.id) }
+        }
+
         var population: [WorkloadKind: Int] = [
             .vm: presentVMs.count,
             .sandbox: presentSandboxes.count,

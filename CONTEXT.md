@@ -175,6 +175,16 @@ use in code, tests, docs, and review. Architecture-level maps live in
   sync is what is wrong, never the workload; the claim stays as evidence an
   operator or the re-point endpoint acts on), or `tombstoned` when none does.
 
+- **Live migration** — moving a *running* VM from its **source** agent to a
+  **target** agent of the same site, recorded as one `vm_migrations` row. It is
+  not a resource mutation of the VM: ownership moves, desired state and
+  generation do not. Say **move** in the UI. Never just "migration" where a
+  database migration could be meant.
+
+- **Hand-over** — the moment in a live migration when the source has paused the
+  guest and sent all of it. From then until the target answers, only the target
+  can say where the guest runs, and the source keeps its copy paused.
+
 - **Tombstone** — the explicit teardown authorization for a workload the
   control plane has no row for: a `tombstoned` claim becomes a
   `DesiredWorkloadTombstone` in the next sync, carrying a generation that

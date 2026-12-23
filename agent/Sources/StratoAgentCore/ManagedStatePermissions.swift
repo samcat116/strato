@@ -58,7 +58,11 @@ public enum ManagedStatePermissions {
             let isStaging =
                 name == "vm-manifest.json.tmp" || OwnedFileCleanup.isStagingName(name, for: "vm-manifest.json")
             guard
-                isStaging || ["vm-manifest.json", "snapshot-records.json", "instance-metadata.json"].contains(name)
+                isStaging
+                    || [
+                        "vm-manifest.json", "snapshot-records.json", "instance-metadata.json",
+                        LiveMigrationJournal.fileName,
+                    ].contains(name)
                     || name.hasPrefix("vm-manifest.json.corrupt-")
             else { continue }
             try restrictFile(name, in: descriptor, path: root + "/" + name, ownedBy: isStaging ? effectiveUID : nil)
