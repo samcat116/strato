@@ -1,8 +1,10 @@
 "use client";
 
 import { PageLoading, SystemAdminRequired } from "@/components/ui/page-states";
-import { WorkloadIdentityView } from "@/components/workload-identity";
-import { WorkloadRegistrationManager } from "@/components/workload-identity/workload-registration-manager";
+import {
+  WorkloadIdentityView,
+  WorkloadRegistrationsSection,
+} from "@/components/workload-identity";
 import {
   useWorkloadIdentity,
   workloadIdentityErrorMessage,
@@ -18,17 +20,16 @@ export default function WorkloadIdentityPage() {
   if (!isSystemAdmin) return <SystemAdminRequired task="view workload identity" />;
 
   return (
-    <div className="space-y-6">
-      <WorkloadIdentityView
-        data={data}
-        isLoading={isLoading}
-        errorMessage={
-          error
-            ? workloadIdentityErrorMessage(error, "Failed to load workload identity data")
-            : undefined
-        }
-      />
-      <div className="mx-auto max-w-7xl"><WorkloadRegistrationManager /></div>
-    </div>
+    <WorkloadIdentityView
+      data={data}
+      isLoading={isLoading}
+      errorMessage={
+        error
+          ? workloadIdentityErrorMessage(error, "Failed to load workload identity data")
+          : undefined
+      }
+    >
+      <WorkloadRegistrationsSection />
+    </WorkloadIdentityView>
   );
 }
