@@ -68,6 +68,36 @@ public struct ControlPlaneReconnectState: Sendable {
     }
 }
 
+/// The delay between attempts to reach the control plane.
+///
+/// Only the arithmetic is shared by the first connection and the reconnect
+/// loop. When each one sleeps, grows its delay and starts over differs on
+/// purpose, and stays with the loop.
+public struct ControlPlaneReconnectBackoff: Sendable {
+    /// Seconds to wait before jitter: 1, 2, 4, 8, 16, then 30.
+    private(set) var baseSeconds = 1.0
+    private static let maximumBaseSeconds = 30.0
+    /// Jitter only adds, so the longest wait is 39 seconds rather than 30.
+    private static let maximumJitterFraction = 0.3
+
+    public init() {}
+
+    /// The next wait, with fresh jitter so that a fleet which lost its control
+    /// plane together doesn't return together.
+    public func delay() -> Duration {
+        delay(jitter: .random(in: 0...1))
+    }
+
+    /// `jitter` picks a point in the jitter range, from 0 for none to 1 for all.
+    func delay(jitter: Double) -> Duration {
+        .seconds(baseSeconds + baseSeconds * Self.maximumJitterFraction * jitter)
+    }
+
+    public mutating func recordFailure() {
+        baseSeconds = min(baseSeconds * 2, Self.maximumBaseSeconds)
+    }
+}
+
 /// Fences frontend-bound frames to the registered socket that activated them.
 /// A frame can sit in a per-session serial lane while its socket closes; the
 /// generation check keeps that stale work from starting after a successor has
