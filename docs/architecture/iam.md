@@ -389,7 +389,7 @@ viewer   ⊂  operator  ⊂  editor  ⊂  admin
 | Role | Contains (illustrative) |
 |---|---|
 | `viewer` | `*:read` except the integration reads below, `floatingip:list`, `serviceaccount:list`, `image:download` |
-| `operator` | viewer + `vm:start/stop/restart/pause/resume`, `sandbox:exec` |
+| `operator` | viewer + `vm:start/stop/restart/pause/resume/migrate`, `sandbox:exec` |
 | `editor` | operator + `*:create/update/delete`, `volume:attach/snapshot/…`, `vm:viewConsole` |
 | `admin` | editor + `iam:setPolicy`, `project:transfer`, `quota:manage`, `group:manage`, `folder:create`, `agent:manage`, `webhook:*`, `ssf:*`, `scim:*`, `registrycredential:manage` |
 

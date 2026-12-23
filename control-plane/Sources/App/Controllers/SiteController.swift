@@ -392,6 +392,7 @@ struct SiteController: RouteCollection {
                     reason:
                         "Agent hosts \(hostedSandboxes) sandbox(es); delete them before changing its site")
             }
+            try await VMMigration.requireNoneActive(on: agent, before: "changing its site", db: req.db)
         }
 
         agent.$site.id = targetSiteId

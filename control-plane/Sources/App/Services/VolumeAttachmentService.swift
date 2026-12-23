@@ -65,6 +65,7 @@ enum VolumeAttachmentService {
         guard try await vm.lockAndRefresh(on: db) else {
             throw Abort(.conflict, reason: "VM no longer exists")
         }
+        try await VMMigrationFreeze.requireSettled(vmID: vmID, on: db)
 
         // Asked again, and this time of the row as it is: the caller's
         // `canAttach` was answered against the snapshot the request loaded,

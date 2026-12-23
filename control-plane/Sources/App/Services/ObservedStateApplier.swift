@@ -153,6 +153,8 @@ struct ObservedStateApplier {
         /// Applying an observation normalized desired state, so the reporting
         /// agent needs a fresh sync instead of waiting for the periodic one.
         var desiredStateChanged = false
+        /// Other agents whose desired state changed with it (STR-13).
+        var peersToSync: Set<String> = []
         /// Held claims bucketed by reason, for a gauge recorded on every
         /// report. Both buckets are always present, including at zero, so the
         /// series falls back to 0 when the condition clears instead of going
@@ -266,6 +268,19 @@ struct ObservedStateApplier {
             return UnrecognizedOutcome()
         }
 
+        // First of all, because an arrived guest changes who owns the VM and
+        // its volumes (STR-13). What is left over from a move, or on its way,
+        // must not be read as lost, stopped or stray by anything below.
+        let migrationOutcome = try await applyObservedMigrations(report, at: instant, on: db)
+        let migrating = try await VMMigrationFreeze.forAgent(report.agentID, on: db)
+        var strays = report
+        if !migrating.expectedLeftovers.isEmpty {
+            strays.unrecognized.values.removeAll { entry in
+                entry.kind == .vm
+                    && UUID(uuidString: entry.workloadID).map(migrating.expectedLeftovers.contains) == true
+            }
+        }
+
         let reported = Dictionary(
             try report.vms.values.map { (try UUID(protocolString: $0.vmID), $0) },
             uniquingKeysWith: { first, _ in first }
@@ -276,11 +291,14 @@ struct ObservedStateApplier {
         // here is what authorizes — or permanently withholds — a teardown, and
         // the loud path below reads whether the same report also observed the
         // workload.
-        var unrecognizedOutcome = try await applyUnrecognizedWorkloads(report, on: db)
+        var unrecognizedOutcome = try await applyUnrecognizedWorkloads(strays, on: db)
+        unrecognizedOutcome.desiredStateChanged = migrationOutcome.changed
+        unrecognizedOutcome.peersToSync = migrationOutcome.peers
 
         let dbVMs = try await VM.query(on: db)
             .filter(\.$hypervisorId == report.agentID)
             .all()
+            .filter { !migrating.covers($0) }
 
         // Sandboxes apply with the same shape as VMs: settled observations
         // update the row and resolve pending operations; absence either
@@ -364,6 +382,7 @@ struct ObservedStateApplier {
                 uniquingKeysWith: { first, _ in first }
             )
             let dbVolumes = try await VolumeService.volumes(onAgent: report.agentID, on: db)
+                .filter { !migrating.covers($0) }
             let accountedVolumeReservationIDs = dbVolumes.compactMap { volume -> String? in
                 guard let id = volume.id, volume.observedGeneration == 0,
                     let observed = reportedVolumes[id]

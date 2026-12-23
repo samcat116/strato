@@ -17,6 +17,7 @@ import type {
   VMLogsQueryParams,
   VMSnapshot,
   CreateVMSnapshotRequest,
+  VMMigration,
   VNCSession,
   CreateVMNetworkInterfaceRequest,
 } from "@/types/api";
@@ -145,6 +146,21 @@ export const vmsApi = {
     return api.post<AcceptedMutation<VM>>(
       `/api/vms/${id}/resume`, undefined, undefined, idempotencyKey
     );
+  },
+
+  // Moving a running VM to another host (STR-13). A move changes where the VM
+  // runs, not what is asked of it, so it has its own record to poll instead of
+  // a generation to converge on.
+  listMigrations(id: string, signal?: AbortSignal): Promise<VMMigration[]> {
+    return listAllPages<VMMigration>(`/api/vms/${id}/migrations`, {}, signal);
+  },
+
+  migrate(id: string, targetAgentId?: string): Promise<VMMigration> {
+    return api.post<VMMigration>(`/api/vms/${id}/migrate`, { targetAgentId });
+  },
+
+  cancelMigration(id: string, migrationId: string): Promise<VMMigration> {
+    return api.post<VMMigration>(`/api/vms/${id}/migrations/${migrationId}/cancel`, {});
   },
 
   // Full-VM checkpoints (issue #564): memory + device state + disks captured

@@ -80,7 +80,10 @@ struct CurrentSchemaBaselineTests {
             #expect(baselineMD5 == Self.expectedCatalogMD5)
             // Keep reviewed historical catalogs independent of later protocol
             // metadata, image storage durability, the STR-378 controller epoch,
-            // STR-166 sandbox registrations and the STR-382 credential expiry.
+            // STR-166 sandbox registrations, the STR-382 credential expiry and the
+            // STR-13 live migrations.
+            let vmMigrations = CreateVMMigrations()
+            try await vmMigrations.revert(on: app.db)
             let credentialExpiry = AddSandboxSnapshotGuestCredentialExpiry()
             try await credentialExpiry.revert(on: app.db)
             let sandboxRegistrations = AddSandboxWorkloadRegistrations()
@@ -100,6 +103,7 @@ struct CurrentSchemaBaselineTests {
             try await controllerEpoch.prepare(on: app.db)
             try await sandboxRegistrations.prepare(on: app.db)
             try await credentialExpiry.prepare(on: app.db)
+            try await vmMigrations.prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
             // due index) and three image_artifacts columns with a partial index.
@@ -107,10 +111,12 @@ struct CurrentSchemaBaselineTests {
             // STR-166 adds workload_registrations.sandbox_id with its foreign
             // key, a single-guest check and a partial unique index.
             // STR-382 adds one nullable sandbox_snapshots column.
-            #expect(upgradedCounts.tables == 86)
-            #expect(upgradedCounts.columns == 1116)
-            #expect(upgradedCounts.constraints == 396)
-            #expect(upgradedCounts.indexes == 260)
+            // STR-13 adds the vm_migrations table with its primary key, two
+            // foreign keys, two checks and four further indexes.
+            #expect(upgradedCounts.tables == 87)
+            #expect(upgradedCounts.columns == 1134)
+            #expect(upgradedCounts.constraints == 401)
+            #expect(upgradedCounts.indexes == 265)
             #expect(upgradedCounts.enums == baselineCounts.enums)
             #expect(upgradedCounts.triggers == baselineCounts.triggers + 4)
             #expect(upgradedCounts.functions == baselineCounts.functions + 3)
@@ -128,6 +134,7 @@ struct CurrentSchemaBaselineTests {
     @Test("The Apple backend constraint is the only change from the reviewed pre-Apple catalog")
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
+            try await CreateVMMigrations().revert(on: app.db)
             try await AddSandboxSnapshotGuestCredentialExpiry().revert(on: app.db)
             try await AddSandboxWorkloadRegistrations().revert(on: app.db)
             try await AddSiteNetworkControllerEpoch().revert(on: app.db)
@@ -149,6 +156,7 @@ struct CurrentSchemaBaselineTests {
             // This historical fixture predates image storage durability, protocol
             // metadata, pool cleanup, and the Apple backend constraint; and the
             // STR-166 sandbox registration column, which it never reads.
+            try await CreateVMMigrations().revert(on: app.db)
             try await AddSandboxSnapshotGuestCredentialExpiry().revert(on: app.db)
             try await AddSandboxWorkloadRegistrations().revert(on: app.db)
             try await AddImageImportLeasesAndObjectDeletions().revert(on: app.db)
