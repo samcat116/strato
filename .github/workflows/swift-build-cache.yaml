@@ -43,11 +43,22 @@ jobs:
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
           df -h /
 
-      # Remote setup installs the same Swift release to the same place.
+      # Remote setup installs the same Swift release to the same place. The
+      # hosted image ships a newer Swift, which startup.sh would accept and every
+      # cloud session's `restore` would then refuse, so it goes first.
       - name: Install Swift and build dependencies
         run: |
+          sudo rm -rf /usr/share/swift /usr/local/bin/swift /usr/local/bin/swiftc \
+            /usr/local/lib/libsourcekitdInProc.so
           sudo CLAUDE_CODE_REMOTE=true "$CHECKOUT/.claude/hooks/startup.sh"
           sudo apt-get install -y libjemalloc-dev libxml2-dev liblzma-dev zlib1g-dev pkg-config zstd
+          version="$(sed -n 's/^SWIFT_VERSION="\(.*\)"$/\1/p' "$CHECKOUT/.claude/hooks/startup.sh")"
+          expected="/opt/swift-$version-RELEASE-ubuntu24.04/usr/bin/swift-driver"
+          actual="$(readlink -f "$(command -v swift)")"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::swift is $actual; cloud sessions use $expected"
+            exit 1
+          fi
 
       - name: Build agent
         working-directory: /home/user/strato/agent

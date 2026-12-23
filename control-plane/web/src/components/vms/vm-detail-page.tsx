@@ -363,6 +363,12 @@ export function VMDetailPage({ id }: { id: string }) {
                   ) : "Unassigned"}
                 </dd>
               </div>
+              {vm.environment && (
+                <div>
+                  <dt className="text-xs text-muted-foreground">Environment</dt>
+                  <dd className="mt-1">{vm.environment}</dd>
+                </div>
+              )}
               <div>
                 <dt className="text-xs text-muted-foreground">Firmware</dt>
                 <dd className="mt-1">

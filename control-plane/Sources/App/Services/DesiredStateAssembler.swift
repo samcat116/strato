@@ -330,6 +330,15 @@ struct DesiredStateAssembler {
                     snapshot.id.map { ($0, snapshot) }
                 })
         }
+        // Registry material first, for all of them at once: digest pinning
+        // mutates the in-memory models that buildSpec() reads. A fork already
+        // has its rootfs in the checkpoint archive and must not depend on
+        // registry access.
+        let registryCredentials = await sandboxRegistryMaterial(
+            sandboxes.filter { sandbox in
+                sandbox.restoredFromSnapshotId.map { restoreSnapshots[$0] == nil } ?? true
+            },
+            secretsByProject: pullSecretsByProject)
         for sandbox in sandboxes {
             guard let sandboxId = sandbox.id else { continue }
             let restoreFrom = sandbox.restoredFromSnapshotId.flatMap { snapshotID -> SandboxSnapshotRef? in
@@ -355,18 +364,6 @@ struct DesiredStateAssembler {
                 }
                 return SandboxSnapshotRef(
                     snapshotId: snapshotID, sourceSandboxId: snapshot.$sandbox.id, artifacts: artifacts)
-            }
-            // Registry material first: digest pinning mutates the in-memory
-            // model that buildSpec() reads. A fork already has its rootfs in
-            // the checkpoint archive and must not depend on registry access.
-            let registryCredential: RegistryCredential?
-            if restoreFrom == nil {
-                registryCredential = await sandboxRegistryMaterial(
-                    sandbox,
-                    secrets: pullSecretsByProject[sandbox.$project.id] ?? [],
-                    on: db)
-            } else {
-                registryCredential = nil
             }
             // The sandbox's single NIC spec (issue #416), built from its
             // eager-loaded interface + the interface's logical network (for
@@ -440,7 +437,7 @@ struct DesiredStateAssembler {
                     spec: sandbox.buildSpec(network: networkSpec, restoreFrom: restoreFrom),
                     desiredStatus: sandbox.desiredStatus,
                     generation: sandbox.generation,
-                    registryCredential: registryCredential,
+                    registryCredential: registryCredentials[sandboxId],
                     restore: restore,
                     suspensionStorageBudgetBytes: sandbox.suspensionStorageBytes,
                     suspensionAfterSnapshotId: sandbox.suspensionAfterSnapshotId,

@@ -861,6 +861,23 @@ final class VMResizeTests {
         }
     }
 
+    @Test("A VM reports the environment and the headroom it was created with")
+    func detailReportsEnvironmentAndCeilings() async throws {
+        try await withResizeTestApp { app, _, vm, _, token in
+            vm.environment = "staging"
+            try await vm.save(on: app.db)
+
+            try await app.test(.GET, "/api/vms/\(try vm.requireID())") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                let detail = try res.content.decode(VMDetailResponse.self)
+                #expect(detail.environment == "staging")
+                #expect(detail.maxCpu == vm.maxCpu)
+                #expect(detail.maxMemory == vm.maxMemory)
+            }
+        }
+    }
+
     @Test("A balloon target on a stopped VM is a plain edit the next boot applies")
     func balloonTargetOnStoppedVM() async throws {
         try await withResizeTestApp { app, _, vm, _, token in

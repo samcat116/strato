@@ -119,4 +119,56 @@ describe("EditVMDialog", () => {
       screen.getByLabelText<HTMLInputElement>("Memory (GiB)").checkValidity()
     ).toBe(true);
   });
+
+  it("sets a limit on the running VM's memory", async () => {
+    renderDialog();
+
+    fireEvent.change(screen.getByLabelText("Memory limit (GiB, optional)"), {
+      target: { value: "1.5" },
+    });
+    fireEvent.click(save());
+
+    await waitFor(() =>
+      expect(vmsApi.update).toHaveBeenCalledWith(
+        "vm-1",
+        { balloonTarget: 1.5 * GIB },
+        expect.any(String)
+      )
+    );
+  });
+
+  it("clears the memory limit with an explicit null", async () => {
+    renderDialog({ balloonTarget: GIB });
+
+    const limit = screen.getByLabelText<HTMLInputElement>("Memory limit (GiB, optional)");
+    expect(limit.value).toBe("1");
+    fireEvent.change(limit, { target: { value: "" } });
+    fireEvent.click(save());
+
+    await waitFor(() =>
+      expect(vmsApi.update).toHaveBeenCalledWith(
+        "vm-1",
+        { balloonTarget: null },
+        expect.any(String)
+      )
+    );
+  });
+
+  it("keeps the memory limit within the VM's memory", () => {
+    renderDialog();
+
+    const limit = screen.getByLabelText<HTMLInputElement>("Memory limit (GiB, optional)");
+    fireEvent.change(limit, { target: { value: "3" } });
+    expect(limit.checkValidity()).toBe(false);
+    fireEvent.change(screen.getByLabelText("Memory (GiB)"), { target: { value: "4" } });
+    expect(limit.checkValidity()).toBe(true);
+  });
+
+  it.each(["firecracker", "apple_virtualization"] as const)(
+    "offers no memory limit on %s",
+    (hypervisorType) => {
+      renderDialog({ hypervisorType });
+      expect(screen.queryByLabelText("Memory limit (GiB, optional)")).toBeNull();
+    }
+  );
 });

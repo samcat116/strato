@@ -12,6 +12,11 @@ import {
 } from "@/components/ui/dialog";
 import { DialogForm } from "@/components/ui/dialog-form";
 import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
+import {
+  EnvironmentField,
+  selectedEnvironment,
+  type EnvironmentChoice,
+} from "@/components/projects/environment-field";
 import { WorkloadResourceClassField, GUARANTEED_RESOURCE_CLASS_ID } from "@/components/ui/workload-resource-class-field";
 import { Input } from "@/components/ui/input";
 import { Field } from "@/components/ui/field";
@@ -37,11 +42,28 @@ import { toast } from "sonner";
 
 type VMFormTab = "general" | "compute" | "networking" | "guest";
 
+const GIB = 1024 ** 3;
+
 const SIZE_FIELDS = [
   { field: "cpu", label: "CPU cores", min: 1 },
   { field: "memory", label: "Memory", min: 1 },
   { field: "disk", label: "Disk", min: 10 },
 ] as const;
+
+/** How far a running VM can grow. The limits are the API's own. */
+const MAXIMUM_FIELDS = [
+  { field: "maxCpu", startField: "cpu", label: "Maximum CPU", limit: 512 },
+  {
+    field: "maxMemory",
+    startField: "memory",
+    label: "Maximum memory",
+    limit: 64 * 1024,
+  },
+] as const;
+
+/** What Firecracker boots with when neither the VM nor its image says. */
+const FIRECRACKER_CMDLINE = "console=ttyS0 reboot=k panic=1 pci=off";
+const MAX_CMDLINE_BYTES = 4096;
 
 const TAB_PANEL = "space-y-4 sm:min-h-[24rem]";
 
@@ -68,6 +90,11 @@ export function CreateVMDialog({
     cpu: "2",
     memory: "4",
     disk: "50",
+    // Blank means no headroom: the maximum is the starting size.
+    maxCpu: "",
+    maxMemory: "",
+    environment: null as EnvironmentChoice | null,
+    cmdline: "",
     blockMode: "conservative" as VolumeBlockMode,
     poolId: "",
     poolProjectId: "",
@@ -167,8 +194,13 @@ export function CreateVMDialog({
           ...prev,
           imageId,
           cpu: nextImage.defaultCpu?.toString() || prev.cpu,
-          memory: nextImage.defaultMemory?.toString() || prev.memory,
-          disk: nextImage.defaultDisk?.toString() || prev.disk,
+          // The image's defaults are in bytes, the fields in GiB.
+          memory: nextImage.defaultMemory
+            ? String(nextImage.defaultMemory / GIB)
+            : prev.memory,
+          disk: nextImage.defaultDisk
+            ? String(nextImage.defaultDisk / GIB)
+            : prev.disk,
         }));
       } else {
         setFormData((prev) => ({ ...prev, imageId }));
@@ -235,6 +267,33 @@ export function CreateVMDialog({
         return;
       }
     }
+    if (isQEMU) {
+      for (const { field, startField, label, limit } of MAXIMUM_FIELDS) {
+        if (!formData[field]) continue;
+        const value = Number(formData[field]);
+        const start = Number(formData[startField]);
+        if (!Number.isInteger(value) || value < start || value > limit) {
+          reject(
+            "compute",
+            field,
+            `${label} must be a whole number from ${start} to ${limit}`
+          );
+          return;
+        }
+      }
+    }
+    if (
+      isFirecracker &&
+      new TextEncoder().encode(formData.cmdline.trim()).length >
+        MAX_CMDLINE_BYTES
+    ) {
+      reject(
+        "compute",
+        "cmdline",
+        `The kernel command line can be at most ${MAX_CMDLINE_BYTES} bytes`
+      );
+      return;
+    }
     const invalidMTU = networkInterfaces.find((nic) => {
       if (!nic.mtu) return false;
       const mtu = Number(nic.mtu);
@@ -273,17 +332,24 @@ export function CreateVMDialog({
     }
 
     setQuotaError(null);
-    const GB = 1024 * 1024 * 1024; // 1 GiB in bytes; the API fields are named `memory`/`disk`
     const payload = {
       ...(formData.resourceClassSiteID ? { resourceClass: { siteID: formData.resourceClassSiteID, classID: GUARANTEED_RESOURCE_CLASS_ID } } : {}),
       name: formData.name,
       description: formData.description || undefined,
       projectId,
+      environment: selectedEnvironment(currentProject, formData.environment),
       imageId: formData.imageId,
       hypervisorType: hypervisor || undefined,
       cpu: Number(formData.cpu),
-      memory: Number(formData.memory) * GB,
-      disk: Number(formData.disk) * GB,
+      memory: Number(formData.memory) * GIB,
+      disk: Number(formData.disk) * GIB,
+      maxCpu:
+        isQEMU && formData.maxCpu ? Number(formData.maxCpu) : undefined,
+      maxMemory:
+        isQEMU && formData.maxMemory
+          ? Number(formData.maxMemory) * GIB
+          : undefined,
+      cmdline: (isFirecracker && formData.cmdline.trim()) || undefined,
       blockMode: isQEMU ? formData.blockMode : undefined,
       poolId: selectedPoolId || undefined,
       networkInterfaces: networkInterfaces.map((nic) => ({
@@ -326,12 +392,16 @@ export function CreateVMDialog({
         // Reset form
         setFormData({
           name: "",
-      resourceClassSiteID: "",
+          resourceClassSiteID: "",
           description: "",
           imageId: "",
           cpu: "2",
           memory: "4",
           disk: "50",
+          maxCpu: "",
+          maxMemory: "",
+          environment: null,
+          cmdline: "",
           blockMode: "conservative",
           poolId: "",
           poolProjectId: "",
@@ -496,7 +566,7 @@ export function CreateVMDialog({
                   </NativeSelect>
                 </Field>
               </div>
-              <div className="grid grid-cols-3 items-end gap-4">
+              <div className="grid grid-cols-2 items-end gap-4 sm:grid-cols-4">
                 <Field id="cpu" label="CPU Cores">
                   <Input
                     id="cpu"
@@ -530,6 +600,14 @@ export function CreateVMDialog({
                     }
                   />
                 </Field>
+                <EnvironmentField
+                  id="environment"
+                  project={currentProject}
+                  value={formData.environment}
+                  onChange={(environment) =>
+                    setFormData({ ...formData, environment })
+                  }
+                />
               </div>
               <Field
                 id="sshPublicKey"
@@ -595,7 +673,7 @@ export function CreateVMDialog({
                   label="Boot storage pool"
                   hint={
                     selectedPool?.mode === "ceph"
-                      ? "The boot disk is an RBD image that can start on any configured Ceph client in this site."
+                      ? "An RBD image that any Ceph client in this site can start."
                       : "The boot disk stays pinned to the local agent that creates it."
                   }
                 >
@@ -631,7 +709,7 @@ export function CreateVMDialog({
                   label="Boot-disk QEMU I/O mode"
                   hint={
                     isQEMU
-                      ? "Direct I/O is probed on the selected storage first, and falls back without failing creation."
+                      ? "Direct I/O is used only where the storage supports it."
                       : "Block-device policy is available only for QEMU."
                   }
                 >
@@ -652,6 +730,75 @@ export function CreateVMDialog({
                   </NativeSelect>
                 </Field>
               </div>
+              {isFirecracker ? (
+                <Field
+                  id="cmdline"
+                  label="Kernel command line (optional)"
+                  hint={
+                    selectedImage?.defaultCmdline
+                      ? "Replaces the image's own command line, shown here until you type."
+                      : "Replaces the default, shown here until you type."
+                  }
+                >
+                  <Input
+                    id="cmdline"
+                    placeholder={
+                      selectedImage?.defaultCmdline || FIRECRACKER_CMDLINE
+                    }
+                    value={formData.cmdline}
+                    onChange={(e) =>
+                      setFormData({ ...formData, cmdline: e.target.value })
+                    }
+                    className="font-mono text-xs md:text-xs"
+                    spellCheck={false}
+                  />
+                </Field>
+              ) : (
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field
+                    id="maxCpu"
+                    label="Maximum CPU (optional)"
+                    hint={
+                      isQEMU
+                        ? "How far the VM can grow without stopping."
+                        : "Only QEMU VMs can grow without stopping."
+                    }
+                  >
+                    <Input
+                      id="maxCpu"
+                      type="number"
+                      min={formData.cpu}
+                      placeholder={`${formData.cpu} (no room to grow)`}
+                      value={isQEMU ? formData.maxCpu : ""}
+                      onChange={(e) =>
+                        setFormData({ ...formData, maxCpu: e.target.value })
+                      }
+                      disabled={!isQEMU}
+                    />
+                  </Field>
+                  <Field
+                    id="maxMemory"
+                    label="Maximum memory (GiB, optional)"
+                    hint={
+                      isQEMU
+                        ? "The same for memory. The host sets all of it aside."
+                        : "Only QEMU VMs can grow without stopping."
+                    }
+                  >
+                    <Input
+                      id="maxMemory"
+                      type="number"
+                      min={formData.memory}
+                      placeholder={`${formData.memory} (no room to grow)`}
+                      value={isQEMU ? formData.maxMemory : ""}
+                      onChange={(e) =>
+                        setFormData({ ...formData, maxMemory: e.target.value })
+                      }
+                      disabled={!isQEMU}
+                    />
+                  </Field>
+                </div>
+              )}
               <VMHardwareFields
                 isLoading={isLoading}
                 isQEMU={isQEMU}

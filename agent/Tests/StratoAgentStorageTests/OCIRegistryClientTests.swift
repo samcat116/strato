@@ -256,6 +256,44 @@ struct OCIRegistryClientTests {
         #expect(missingCount == 1)
     }
 
+    @Test("a registry that keeps failing is asked three times, and the last status is reported")
+    func retriesAreExhausted() async throws {
+        let transport = MockOCITransport()
+        await transport.script(
+            manifestURL, .init(status: 500), .init(status: 429), .init(status: 503), .init(status: 200))
+
+        let client = makeClient(transport)
+        let error = await expectOCIError {
+            _ = try await client.resolveManifest(for: ref)
+        }
+        guard case .transferFailed(let detail) = error else {
+            Issue.record("expected transferFailed, got \(String(describing: error))")
+            return
+        }
+        #expect(detail == "HTTP 503 from \(manifestURL)")
+        #expect(error?.failureClassification == .transient)
+        let requestCount = await transport.requests(to: manifestURL).count
+        #expect(requestCount == 3)
+    }
+
+    @Test("cancelling a pull ends its retry delay, and no further request is sent")
+    func cancellationEndsRetryDelay() async throws {
+        let transport = MockOCITransport()
+        await transport.script(manifestURL, .init(status: 500), .init(status: 500), .init(status: 500))
+        var configuration = OCIRegistryClient.Configuration()
+        configuration.retryBaseDelay = .seconds(3600)
+        let client = OCIRegistryClient(
+            transport: transport, logger: Logger(label: "test"), configuration: configuration)
+
+        let pull = Task { [ref] in _ = try await client.resolveManifest(for: ref) }
+        while await transport.requests(to: manifestURL).isEmpty { await Task.yield() }
+        pull.cancel()
+
+        await #expect(throws: CancellationError.self) { try await pull.value }
+        let requestCount = await transport.requests(to: manifestURL).count
+        #expect(requestCount == 1)
+    }
+
     @Test("an expired credential fails fast without touching the network")
     func expiredCredential() async throws {
         let transport = MockOCITransport()

@@ -6205,6 +6205,7 @@ export interface components {
              * @description Ceiling for online memory growth in bytes. Defaults to `memory`.
              */
             maxMemory?: number;
+            /** @description Kernel command line for a VM that boots its kernel directly, which is every Firecracker VM. Replaces the image's `defaultCmdline`, and the hypervisor's own default after that. A VM that boots from its disk ignores it. At most 4096 bytes, without control characters. */
             cmdline?: string;
             /**
              * Format: uuid
@@ -6268,6 +6269,11 @@ export interface components {
              * @description Target memory in bytes. On a running VM it must not exceed `maxMemory`.
              */
             memory?: number;
+            /**
+             * Format: int64
+             * @description Memory in bytes to hold a running guest to, reclaiming the rest for the host. It must not exceed `memory`, and quota still charges for all of `memory`. Send `null` to clear the target and give the guest its memory back; omit the field to leave the target alone. Rejected for Apple Virtualization VMs.
+             */
+            balloonTarget?: number | null;
             /** @description Apple Virtualization always disables this service and rejects true. Whether the instance metadata service answers this VM. Editable on a running VM and applied without a restart. Switching it *off* is refused with `409` when the VM sits on an agent too old to honour it, rather than reported as applied while the guest keeps reading its metadata. */
             metadataEnabled?: boolean;
         };
@@ -6304,6 +6310,8 @@ export interface components {
             imageId?: string;
             /** Format: uuid */
             projectId?: string;
+            /** @description Which of the project's environments the VM is charged to. Volumes attach only within the same one. */
+            environment?: string;
             status: components["schemas"]["VMStatus"];
             hypervisorType?: components["schemas"]["HypervisorType"];
             hypervisorId?: string;
@@ -7169,13 +7177,12 @@ export interface components {
             /** @description DHCP search domain for the network's guests. A sequence of RFC 1123 labels — `corp.example.com` or a bare `internal` — stored lowercased and without a trailing dot. An empty string clears it. */
             domainName?: string;
             leaseTime?: number;
+            /** @description Whether guests can reach addresses outside the project's networks through the site's uplink. Defaults true. */
             externalAccess?: boolean;
             /** @description Whether the network publishes the link-local instance metadata service to its guests. Defaults true; this is an opt-out. */
             metadataEnabled?: boolean;
             /** @description Whether the network gives its guests a DNS resolver at its own link-local address, serving the zones attached to the network in full — including the CNAME, TXT and SRV records the datapath cannot express — and forwarding everything else to `dnsServers` through the hypervisor's own egress. Defaults true. Enabling it allocates the network a resolver address pair, which is kept if it is later disabled. */
             resolverEnabled?: boolean;
-            /** @description The addresses this network's guests resolve through, IPv4 first. Distinct per network, and absent until the resolver is first enabled. */
-            resolverAddresses?: string[];
             /** Format: uuid */
             siteId: string;
         };
@@ -7192,6 +7199,7 @@ export interface components {
             /** @description DHCP search domain for the network's guests. A sequence of RFC 1123 labels — `corp.example.com` or a bare `internal` — stored lowercased and without a trailing dot. An empty string clears it. */
             domainName?: string;
             leaseTime?: number;
+            /** @description Whether guests can reach addresses outside the project's networks through the site's uplink. Turning it off is refused with `409` while a floating IP is attached to the network. */
             externalAccess?: boolean;
             /** @description Whether the network publishes the link-local instance metadata service to its guests. Defaults true; this is an opt-out. */
             metadataEnabled?: boolean;
@@ -7228,11 +7236,14 @@ export interface components {
             dnsServers: string[];
             domainName?: string;
             leaseTime?: number;
+            /** @description Whether guests can reach addresses outside the project's networks through the site's uplink. */
             externalAccess: boolean;
             /** @description Whether the network publishes the link-local instance metadata service to its guests. Defaults true; this is an opt-out. */
             metadataEnabled: boolean;
             /** @description Whether the network gives its guests a DNS resolver at its own link-local address, serving the zones attached to the network in full — including the CNAME, TXT and SRV records the datapath cannot express — and forwarding everything else to `dnsServers` through the hypervisor's own egress. Defaults true. Enabling it allocates the network a resolver address pair, which is kept if it is later disabled. */
             resolverEnabled: boolean;
+            /** @description The addresses this network's guests resolve through, IPv4 first. Distinct per network, and absent until the resolver is first enabled. Kept, but not served, while the resolver is off. */
+            resolverAddresses?: string[];
             /** Format: uuid */
             siteId: string;
             /**
@@ -8446,7 +8457,7 @@ export interface components {
              */
             id: string;
             /** @enum {string} */
-            type: "circular_reference" | "broken_path" | "orphaned_resource" | "quota_violation";
+            type: "circular_reference" | "broken_path" | "orphaned_resource" | "quota_violation" | "over_depth";
             /** @enum {string} */
             severity: "critical" | "warning" | "info";
             /** @enum {string} */
@@ -9357,6 +9368,12 @@ export interface components {
         UpdateAgentRequest: {
             /** @description Enroll in (or withdraw from) declarative auto-update. */
             autoUpdate?: boolean;
+        };
+        /** @description The requested change is saved, but the agent may still hold a connection until it next checks in or its certificate expires. */
+        AgentDisconnectUnconfirmed: {
+            /** @enum {boolean} */
+            disconnectConfirmed: false;
+            message: string;
         };
         /** @description Optional overrides for an operator-triggered agent self-update. With no body at all, the agent updates to the configured target version along the release path. */
         AgentUpdateRequest: {
@@ -18459,6 +18476,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The agent is deregistered, but the agent's disconnect could not be confirmed: it was already unreachable, or the replica holding its socket did not acknowledge. The change stands, so there is nothing to retry. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentDisconnectUnconfirmed"];
+                };
+            };
             204: components["responses"]["NoContent"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
@@ -18474,7 +18500,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description SPIRE entries for this agent cannot be revoked because the SPIRE server API is not configured, or the durable deregistration completed but the owning replica did not acknowledge socket teardown. */
+            /** @description SPIRE entries for this agent cannot be revoked because the SPIRE server API is not configured; the agent was not deregistered. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -18528,20 +18554,20 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The offline hold is saved, but the agent's disconnect could not be confirmed: it was already unreachable, or the replica holding its socket did not acknowledge. The change stands, so there is nothing to retry. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentDisconnectUnconfirmed"];
+                };
+            };
             204: components["responses"]["NoContent"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description The offline hold is durable but socket teardown was not acknowledged. */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
         };
     };
     resumeAgent: {

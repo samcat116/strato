@@ -544,8 +544,7 @@ extension Agent {
     /// Establishes the first registered socket without treating a transient
     /// control-plane outage as a fatal agent startup error.
     func establishInitialControlPlaneConnection(_ client: WebSocketClient) async throws -> Bool {
-        var delaySeconds = 1.0
-        let maxDelaySeconds = 30.0
+        var backoff = ControlPlaneReconnectBackoff()
 
         while !shutdownRequested {
             _ = reconnectState.consumeStartupConnectionLoss()
@@ -569,13 +568,12 @@ extension Agent {
                     "Initial control-plane registration failed; retrying with backoff: \(error)")
                 await client.disconnect()
                 _ = reconnectState.consumeStartupConnectionLoss()
-                let jitter = Double.random(in: 0...(delaySeconds * 0.3))
                 do {
-                    try await Task.sleep(for: .seconds(delaySeconds + jitter))
+                    try await Task.sleep(for: backoff.delay())
                 } catch {
                     return false
                 }
-                delaySeconds = min(delaySeconds * 2, maxDelaySeconds)
+                backoff.recordFailure()
             }
         }
         return false

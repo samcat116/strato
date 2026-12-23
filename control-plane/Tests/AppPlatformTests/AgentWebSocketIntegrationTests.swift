@@ -95,7 +95,7 @@ struct AgentWebSocketIntegrationTests {
                 // Match the endpoint's order: durable deletion precedes teardown.
                 try await agent.delete(on: holder.db)
                 try await WorkloadRegistry.deregisterAgent(identity: identity, on: holder.db)
-                try await requester.agentService.forceUnregisterAgent(identity)
+                #expect(await requester.agentService.forceUnregisterAgent(identity) == .confirmed)
                 #expect(try await client.waitForClose() == .policyViolation)
                 #expect(holder.websocketManager.getConnection(agentKey: identity.key) == nil)
                 #expect(await requester.coordination.isAgentPresent(agentKey: identity.key) == false)
@@ -129,7 +129,7 @@ struct AgentWebSocketIntegrationTests {
                 #expect(try await client.nextEnvelope().type == .agentRegisterResponse)
                 try await Agent.query(on: holder.db).filter(\.$id == agent.id!)
                     .set(\.$administrativelyOffline, to: true).set(\.$status, to: .offline).update()
-                try await requester.agentService.forceUnregisterAgent(agent.identity)
+                #expect(await requester.agentService.forceUnregisterAgent(agent.identity) == .confirmed)
                 #expect(try await client.waitForClose() == .policyViolation)
                 let reconnect = try await AgentTestClient.connect(
                     app: holder, port: port, name: agent.name,
@@ -167,12 +167,7 @@ struct AgentWebSocketIntegrationTests {
                     .set(\.$administrativelyOffline, to: true).set(\.$status, to: .offline).update()
                 await requester.coordination.clearAgentRoute(agentKey: agent.identity.key, replicaId: holder.replicaID)
                 #expect(await requester.coordination.agentRoute(agentKey: agent.identity.key) == nil)
-                do {
-                    try await requester.agentService.forceUnregisterAgent(agent.identity)
-                    Issue.record("An unknown remote socket owner cannot acknowledge teardown")
-                } catch let error as Abort {
-                    #expect(error.status == .serviceUnavailable)
-                }
+                #expect(await requester.agentService.forceUnregisterAgent(agent.identity) == .unconfirmed)
                 #expect(holder.websocketManager.getConnection(agentKey: agent.identity.key) != nil)
                 #expect(try await Agent.find(agent.id, on: holder.db)?.administrativelyOffline == true)
                 #expect(await requester.coordination.isAgentPresent(agentKey: agent.identity.key) == false)
@@ -199,7 +194,7 @@ struct AgentWebSocketIntegrationTests {
             await app.coordination.clearAgentRoute(agentKey: agent.identity.key, replicaId: app.replicaID)
             #expect(await app.coordination.agentRoute(agentKey: agent.identity.key) == nil)
             #expect(app.websocketManager.getConnection(agentKey: agent.identity.key) != nil)
-            try await app.agentService.forceUnregisterAgent(agent.identity)
+            #expect(await app.agentService.forceUnregisterAgent(agent.identity) == .confirmed)
             #expect(try await client.waitForClose() == .policyViolation)
             #expect(app.websocketManager.getConnection(agentKey: agent.identity.key) == nil)
             #expect(await app.coordination.isAgentPresent(agentKey: agent.identity.key) == false)

@@ -1,27 +1,15 @@
 "use client";
 
-import {
-  DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
-
-import { useMemo,
-  useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
-import { Loader2,
-  Plus,
-  Unlink } from "lucide-react";
+import { Loader2, Plus, Unlink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card,
   CardContent,
   CardHeader,
   CardTitle } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
+import { Field } from "@/components/ui/field";
+import { FormDialogFrame } from "@/components/ui/form-dialog";
 import {
   Table,
   TableBody,
@@ -33,11 +21,17 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { NativeSelect } from "@/components/ui/native-select";
 import { VolumeSize, VolumeStatusBadge } from "@/components/volumes";
+import {
+  DEFAULT_ATTACHMENT,
+  VolumeAttachmentFields,
+  sharesEnvironment,
+  attachmentOptions,
+  isBootOrderError,
+} from "@/components/volumes/volume-attachment-fields";
 import { volumesApi } from "@/lib/api/volumes";
 import { useAcceptedMutation } from "@/lib/hooks/use-accepted-mutation";
 import { useVolumes, useInvalidateVolumes } from "@/lib/hooks/use-volumes";
-import { toast } from "sonner";
-import type { VM, VolumeBlockMode } from "@/types/api";
+import type { VM, Volume, VolumeBlockMode } from "@/types/api";
 
 export function VMVolumesCard({ vm }: { vm: VM }) {
   const { data: volumes = [], isLoading } = useVolumes(vm.projectId);
@@ -46,6 +40,8 @@ export function VMVolumesCard({ vm }: { vm: VM }) {
   const [attachOpen, setAttachOpen] = useState(false);
   const [attachVolumeId, setAttachVolumeId] = useState("");
   const [attachBlockMode, setAttachBlockMode] = useState<VolumeBlockMode | "">("");
+  const [attachment, setAttachment] = useState(DEFAULT_ATTACHMENT);
+  const [bootOrderError, setBootOrderError] = useState<string | null>(null);
   const { isLoading: isAttaching, run: runAttach } = useAcceptedMutation();
   const { busyKey: busyVolumeId, run: runDetach } = useAcceptedMutation();
 
@@ -57,19 +53,16 @@ export function VMVolumesCard({ vm }: { vm: VM }) {
   // STR-148): a volume still converging is a valid attach target, because the
   // agent sequences the create and the attach itself.
   const availableVolumes = useMemo(
-    () => volumes.filter((v) => v.id && !v.vmId),
-    [volumes]
+    () => volumes.filter((v) => v.id && !v.vmId && sharesEnvironment(v, vm)),
+    [volumes, vm]
   );
-  const handleAttach = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!attachVolumeId) {
-      toast.error("Please select a volume");
-      return;
-    }
+  const handleAttach = async () => {
+    setBootOrderError(null);
     const attaching = volumes.find((v) => v.id === attachVolumeId);
     const payload = {
       vmId: vm.id,
       blockMode: attachBlockMode || undefined,
+      ...attachmentOptions(attachment),
     };
     await runAttach({
       intentKey: JSON.stringify(["POST", `/api/volumes/${attachVolumeId}/attach`, payload]),
@@ -86,7 +79,13 @@ export function VMVolumesCard({ vm }: { vm: VM }) {
         setAttachOpen(false);
         setAttachVolumeId("");
         setAttachBlockMode("");
+        setAttachment(DEFAULT_ATTACHMENT);
         invalidateVolumes();
+      },
+      onError: (message) => {
+        if (!isBootOrderError(message)) return false;
+        setBootOrderError(message);
+        return true;
       },
     });
   };
@@ -170,6 +169,7 @@ export function VMVolumesCard({ vm }: { vm: VM }) {
                     >
                       {volume.name}
                     </Link>
+                    <AttachmentSummary volume={volume} />
                   </TableCell>
                   <TableCell className="text-foreground/80">
                     <VolumeSize volume={volume} />
@@ -204,85 +204,92 @@ export function VMVolumesCard({ vm }: { vm: VM }) {
         )}
       </CardContent>
 
-      {/* Attach dialog */}
-      <Dialog open={attachOpen} onOpenChange={setAttachOpen}>
-        <DialogContent className="bg-card border-border text-foreground">
-          <DialogHeader>
-            <DialogTitle>Attach Volume to {vm.name}</DialogTitle>
-            <DialogDescription className="text-muted-foreground">
-              Select an available volume from this VM&apos;s project.
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={handleAttach}>
-            <div className="space-y-4 py-4">
-              <div className="space-y-2">
-                <Label htmlFor="vmAttachVolume" className="text-foreground">
-                  Volume
-                </Label>
-                {availableVolumes.length === 0 ? (
-                  <div className="text-sm text-muted-foreground py-2">
-                    No available volumes.{" "}
-                    <Link
-                      href="/storage/volumes"
-                      className="text-info hover:underline"
-                    >
-                      Create a volume
-                    </Link>{" "}
-                    first.
-                  </div>
-                ) : (
-                  <NativeSelect
-                    id="vmAttachVolume"
-                    value={attachVolumeId}
-                    onChange={(e) => setAttachVolumeId(e.target.value)}
-                    disabled={isAttaching}
-                  >
-                    <option value="" disabled>
-                      Select a volume
-                    </option>
-                    {availableVolumes.map((volume) => (
-                      <option key={volume.id} value={volume.id!}>
-                        {volume.name} ({volume.sizeFormatted})
-                      </option>
-                    ))}
-                  </NativeSelect>
-                )}
-              </div>
-              {vm.hypervisorType !== "firecracker" && (
-                <div className="space-y-2">
-                  <Label htmlFor="vmAttachBlockMode" className="text-foreground">
-                    QEMU block I/O mode
-                  </Label>
-                  <NativeSelect
-                    id="vmAttachBlockMode"
-                    value={attachBlockMode}
-                    onChange={(event) =>
-                      setAttachBlockMode(event.target.value as VolumeBlockMode | "")
-                    }
-                    disabled={isAttaching}
-                  >
-                    <option value="">Use volume setting</option>
-                    <option value="conservative">Conservative</option>
-                    <option value="direct">Direct I/O when supported</option>
-                    <option value="cachedShared">Cached shared base</option>
-                  </NativeSelect>
-                  <p className="text-xs text-muted-foreground">
-                    Direct I/O falls back safely when the concrete attachment
-                    does not pass the host capability probe.
-                  </p>
-                </div>
-              )}
-            </div>
-            <DialogSubmitFooter
-              submitLabel="Attach"
-              pendingLabel="Attaching..."
-              isPending={isAttaching}
-              disabled={availableVolumes.length === 0}
-              onCancel={() => setAttachOpen(false)}
-            />
-          </form>
-        </DialogContent>
-      </Dialog>
+      <FormDialogFrame
+        open={attachOpen}
+        onOpenChange={setAttachOpen}
+        title={`Attach Volume to ${vm.name}`}
+        description={
+          vm.environment
+            ? `Select an available volume from this VM's project and its ${vm.environment} environment.`
+            : "Select an available volume from this VM's project."
+        }
+        submitLabel="Attach"
+        pendingLabel="Attaching…"
+        isPending={isAttaching}
+        disabled={availableVolumes.length === 0}
+        onSubmit={() => void handleAttach()}
+      >
+        <Field
+          id="vmAttachVolume"
+          label="Volume"
+          hint={
+            availableVolumes.length === 0 ? (
+              <>
+                No available volumes.{" "}
+                <Link href="/storage/volumes" className="text-info hover:underline">
+                  Create a volume
+                </Link>{" "}
+                first.
+              </>
+            ) : undefined
+          }
+        >
+          <NativeSelect
+            id="vmAttachVolume"
+            value={attachVolumeId}
+            onChange={(e) => setAttachVolumeId(e.target.value)}
+            disabled={availableVolumes.length === 0}
+            required
+          >
+            <option value="" disabled>
+              Select a volume
+            </option>
+            {availableVolumes.map((volume) => (
+              <option key={volume.id} value={volume.id!}>
+                {volume.name} ({volume.sizeFormatted})
+              </option>
+            ))}
+          </NativeSelect>
+        </Field>
+        {vm.hypervisorType !== "firecracker" && (
+          <Field
+            id="vmAttachBlockMode"
+            label="QEMU block I/O mode"
+            hint="Direct I/O falls back safely when the concrete attachment does not pass the host capability probe."
+          >
+            <NativeSelect
+              id="vmAttachBlockMode"
+              value={attachBlockMode}
+              onChange={(event) =>
+                setAttachBlockMode(event.target.value as VolumeBlockMode | "")
+              }
+            >
+              <option value="">Use volume setting</option>
+              <option value="conservative">Conservative</option>
+              <option value="direct">Direct I/O when supported</option>
+              <option value="cachedShared">Cached shared base</option>
+            </NativeSelect>
+          </Field>
+        )}
+        <VolumeAttachmentFields
+          value={attachment}
+          onChange={(value) => {
+            setAttachment(value);
+            setBootOrderError(null);
+          }}
+          bootOrderError={bootOrderError}
+        />
+      </FormDialogFrame>
     </Card>
   );
+}
+
+/** What the attachment sets beyond the defaults, if anything. */
+function AttachmentSummary({ volume }: { volume: Volume }) {
+  const parts = [
+    volume.bootOrder != null ? `Boot order ${volume.bootOrder}` : null,
+    volume.readonly ? "Read-only" : null,
+  ].filter(Boolean);
+  if (parts.length === 0) return null;
+  return <p className="text-xs text-muted-foreground">{parts.join(" · ")}</p>;
 }
