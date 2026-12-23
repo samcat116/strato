@@ -343,7 +343,8 @@ struct ProjectsAPIService: APIProtocol {
                 reason: "Cannot specify organizationalUnitId when creating project directly in organization")
         }
 
-        try await OrganizationAccessService.requireMember(organizationID: organizationID, on: req)
+        try await Self.requireProjectCreate(
+            in: IAMNode(type: .organization, id: organizationID), on: req)
 
         let name = try Validate.name(create.name)
         try await Self.validateNameUniqueness(
@@ -402,7 +403,12 @@ struct ProjectsAPIService: APIProtocol {
             case .json(let payload): payload
             }
 
-        try await OrganizationAccessService.requireMember(organizationID: organizationID, on: req)
+        // The organization in the path only says which tree the folder is in;
+        // the act is decided on the folder below. So membership is probed
+        // without the credential's ceiling (STR-203): a key confined to this
+        // folder is not refused for an `org:read` it was never going to use.
+        try await OrganizationAccessService.requireMembershipForNarrowing(
+            organizationID: organizationID, on: req)
 
         guard let ou = try await OrganizationalUnit.find(ouID, on: req.db) else {
             throw Abort(.notFound, reason: "Folder not found")
@@ -410,6 +416,9 @@ struct ProjectsAPIService: APIProtocol {
         if ou.$organization.id != organizationID {
             throw Abort(.badRequest, reason: "Folder does not belong to the specified organization")
         }
+
+        try await Self.requireProjectCreate(
+            in: IAMNode(type: .organizationalUnit, id: ouID), on: req)
 
         let name = try Validate.name(create.name)
         try await Self.validateNameUniqueness(
@@ -879,6 +888,19 @@ struct ProjectsAPIService: APIProtocol {
 
         if try await query.first() != nil {
             throw Abort(.conflict, reason: "Project name already exists in this scope")
+        }
+    }
+
+    /// Throws `.forbidden` unless the caller may create a project in
+    /// `container`, an organization or a folder.
+    ///
+    /// Both create routes used to ask `org:read`. Membership grants that and
+    /// `project:create` together, so the answer was the same until something
+    /// told them apart: a guardrail forbidding `project:create`, or a
+    /// credential restricted to reads, was never asked about the create.
+    private static func requireProjectCreate(in container: IAMNode, on req: Request) async throws {
+        guard try await req.can("project:create", on: container) else {
+            throw Abort(.forbidden, reason: "Not permitted to create projects here")
         }
     }
 

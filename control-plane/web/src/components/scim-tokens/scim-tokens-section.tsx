@@ -32,7 +32,7 @@ function isExpired(token: SCIMToken): boolean {
 
 export function SCIMTokensSection({ orgId, canManage }: SCIMTokensSectionProps) {
   const [createOpen, setCreateOpen] = useState(false);
-  const { data: tokens = [], isLoading } = useSCIMTokens(orgId, canManage);
+  const { data: tokens = [], isLoading } = useSCIMTokens(orgId);
   const updateToken = useUpdateSCIMToken(orgId);
   const deleteToken = useDeleteSCIMToken(orgId);
   const [togglePendingId, setTogglePendingId] = useState<string | null>(null);
@@ -93,54 +93,55 @@ export function SCIMTokensSection({ orgId, canManage }: SCIMTokensSectionProps) 
           provision and deprovision users in this organization via SCIM.
         </p>
 
-        {!canManage ? (
-          <p className="text-sm text-muted-foreground">
-            You need admin rights to manage SCIM tokens.
-          </p>
-        ) : (
-          <ResourceTable
-            columns={["Name", "Token", "Status", "Expires", "Last Used"]}
-            isLoading={isLoading}
-            isEmpty={tokens.length === 0}
-            emptyMessage="No SCIM tokens yet. Create one to connect your identity provider."
-          >
-            {tokens.map((token) => {
-              const expired = isExpired(token);
-              return (
-                <TableRow key={token.id}>
-                  <TableCell>
-                    <span className="font-medium text-foreground">
-                      {token.name}
-                    </span>
-                  </TableCell>
-                  <TableCell className="text-foreground/80 font-mono text-sm">
-                    {token.tokenPrefix}…
-                  </TableCell>
-                  <TableCell>
-                    {expired ? (
-                      <Badge className="bg-warning/10 text-warning border-transparent">
-                        Expired
-                      </Badge>
-                    ) : token.isActive ? (
-                      <Badge className="bg-success/10 text-success border-transparent">
-                        Active
-                      </Badge>
-                    ) : (
-                      <Badge className="bg-muted text-foreground/80 border-transparent">
-                        Inactive
-                      </Badge>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-muted-foreground text-sm">
-                    {token.expiresAt
-                      ? formatDate(token.expiresAt)
-                      : "Never"}
-                  </TableCell>
-                  <TableCell className="text-muted-foreground text-sm">
-                    {token.lastUsedAt
-                      ? formatDateTime(token.lastUsedAt)
-                      : "Never"}
-                  </TableCell>
+        <ResourceTable
+          columns={["Name", "Token", "Status", "Expires", "Last Used"]}
+          isLoading={isLoading}
+          isEmpty={tokens.length === 0}
+          emptyMessage={
+            canManage
+              ? "No SCIM tokens yet. Create one to connect your identity provider."
+              : "No SCIM tokens yet."
+          }
+          hasActions={canManage}
+        >
+          {tokens.map((token) => {
+            const expired = isExpired(token);
+            return (
+              <TableRow key={token.id}>
+                <TableCell>
+                  <span className="font-medium text-foreground">
+                    {token.name}
+                  </span>
+                </TableCell>
+                <TableCell className="text-foreground/80 font-mono text-sm">
+                  {token.tokenPrefix}…
+                </TableCell>
+                <TableCell>
+                  {expired ? (
+                    <Badge className="bg-warning/10 text-warning border-transparent">
+                      Expired
+                    </Badge>
+                  ) : token.isActive ? (
+                    <Badge className="bg-success/10 text-success border-transparent">
+                      Active
+                    </Badge>
+                  ) : (
+                    <Badge className="bg-muted text-foreground/80 border-transparent">
+                      Inactive
+                    </Badge>
+                  )}
+                </TableCell>
+                <TableCell className="text-muted-foreground text-sm">
+                  {token.expiresAt
+                    ? formatDate(token.expiresAt)
+                    : "Never"}
+                </TableCell>
+                <TableCell className="text-muted-foreground text-sm">
+                  {token.lastUsedAt
+                    ? formatDateTime(token.lastUsedAt)
+                    : "Never"}
+                </TableCell>
+                {canManage && (
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-1">
                       <RowAction
@@ -164,11 +165,11 @@ export function SCIMTokensSection({ orgId, canManage }: SCIMTokensSectionProps) 
                       />
                     </div>
                   </TableCell>
-                </TableRow>
-              );
-            })}
-          </ResourceTable>
-        )}
+                )}
+              </TableRow>
+            );
+          })}
+        </ResourceTable>
       </CardContent>
 
       {canManage && (

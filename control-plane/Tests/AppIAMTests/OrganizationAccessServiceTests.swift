@@ -88,7 +88,7 @@ final class OrganizationAccessServiceTests {
 
             let member = try await builder.createUser(username: "user-a2", email: "a2@example.com")
             try await builder.addUserToOrganization(user: member, organization: org, role: "member")
-            await self.expectAbort(.forbidden, reason: "Admin access required") {
+            await self.expectAbort(.forbidden, reason: "Requires 'org:update' on this organization") {
                 try await OrganizationAccessService.requireAdmin(
                     organizationID: org.id!, on: self.authedRequest(app, user: member))
             }
@@ -128,7 +128,7 @@ final class OrganizationAccessServiceTests {
 
             // A user with no binding anywhere — the check must fail.
             let outsider = try await builder.createUser(username: "user-m3", email: "m3@example.com")
-            await self.expectAbort(.forbidden, reason: "Not a member of this organization") {
+            await self.expectAbort(.forbidden, reason: "Requires 'project:read' on this project") {
                 try await OrganizationAccessService.requireProjectMember(
                     project: project, on: self.authedRequest(app, user: outsider))
             }
@@ -156,7 +156,7 @@ final class OrganizationAccessServiceTests {
             let editorRequest = self.authedRequest(app, user: editor)
             try await OrganizationAccessService.requireProjectAction(
                 "project:update", project: project, on: editorRequest)
-            await self.expectAbort(.forbidden, reason: "Admin access required") {
+            await self.expectAbort(.forbidden, reason: "Requires 'iam:setPolicy' on this project") {
                 try await OrganizationAccessService.requireProjectPolicyAdmin(project: project, on: editorRequest)
             }
 
@@ -165,7 +165,7 @@ final class OrganizationAccessServiceTests {
             try await RoleBindingService.grant(
                 principalType: .user, principalID: viewer.id!, role: .viewer,
                 nodeType: .project, nodeID: project.id!, createdBy: nil, on: app.db)
-            await self.expectAbort(.forbidden, reason: "Admin access required") {
+            await self.expectAbort(.forbidden, reason: "Requires 'iam:setPolicy' on this project") {
                 try await OrganizationAccessService.requireProjectPolicyAdmin(
                     project: project, on: self.authedRequest(app, user: viewer))
             }

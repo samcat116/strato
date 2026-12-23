@@ -388,10 +388,38 @@ viewer   ⊂  operator  ⊂  editor  ⊂  admin
 
 | Role | Contains (illustrative) |
 |---|---|
-| `viewer` | all `*:read`, `*:list`, `image:download` |
+| `viewer` | `*:read` except the integration reads below, `floatingip:list`, `serviceaccount:list`, `image:download` |
 | `operator` | viewer + `vm:start/stop/restart/pause/resume`, `sandbox:exec` |
 | `editor` | operator + `*:create/update/delete`, `volume:attach/snapshot/…`, `vm:viewConsole` |
-| `admin` | editor + `iam:setPolicy`, `project:transfer`, `quota:manage`, `group:manage`, `folder:create`, `agent:manage` |
+| `admin` | editor + `iam:setPolicy`, `project:transfer`, `quota:manage`, `group:manage`, `folder:create`, `agent:manage`, `webhook:*`, `ssf:*`, `scim:*`, `registrycredential:manage` |
+
+**An organization's integrations have actions of their own (STR-410).**
+Webhooks, SSF streams, and SCIM tokens are not IAM nodes, so each decides
+`<service>:read` or `<service>:manage` on the organization. Their reads are in
+`admin`, not `viewer`: a webhook URL often embeds the receiver's token,
+delivery history carries payloads from every project, and the other two
+describe how accounts are provisioned and revoked. Registry pull secrets decide
+`registrycredential:read` (`viewer`, since only the host and username come
+back) and `registrycredential:manage` (`admin`) on the project. None of these
+is implied by `org:read`, `org:update`, or `iam:setPolicy`, so a custom role or
+restricted credential that relied on those needs the new action added.
+
+**Every action in the vocabulary is one something checks (STR-410).** Ten that
+nothing asked are **retired**: `vm:list`, `sandbox:list`, `volume:list`,
+`image:list`, `network:list`, `loadbalancer:list`, `securitygroup:list`,
+`dns:list`, `volume:restore`, and `serviceaccount:impersonate`. A guardrail on
+one looked like protection and did nothing. The lists were retired rather than
+enforced because each already decides `:read` on every row; also asking `:list`
+would refuse the list to a credential that may read everything on it (STR-203).
+
+Retired actions are gone from the seeded roles, the catalog, and `can-i`. A new
+guardrail that names one is refused with the reason. A role or credential
+written with one alongside live actions sheds it, so existing automation and
+edits of older roles keep working; hand-written role text may keep the name, which
+grants nothing and is left out of the role's action list. They stay declared in the Cedar schema, in
+`IAMRoleRegistry.retiredActions`, and **must not be deleted from it**: a stored
+row that names an undeclared action fails validation, and the policy-set cache
+drops the whole row, which for a guardrail means every ceiling in it.
 
 A few actions are deliberately in **no** seeded role: `project:create` (bare
 org membership grants it), the identity-plane `user:*` set and
@@ -583,7 +611,10 @@ the Cedar a ceiling compiles to.
 - **Bare org membership grants `org:read` and `project:create` — nothing
   else.** Org members do not implicitly see any project; all project access is
   via explicit bindings. (This deliberately reverses the pre-Cedar
-  behavior.)
+  behavior.) The create routes decide `project:create` itself, on the
+  organization or the folder the project goes in, so a guardrail forbidding
+  it or a credential without it stops a member. Membership does not carry
+  `group:read`: listing groups and their members needs `viewer` or above.
 - **Creating a resource writes an ordinary binding for the creator** in the
   same transaction — visible, listable, revocable. There is no implicit,
   un-revocable `owner` relation living on the resource. This also fixes
@@ -810,8 +841,7 @@ never parsed for claims — to what it names:
   trust-domain/path rules and then registered; a URI registered to a
   different principal is rejected even with a valid agent path.
 - **`service_account`** — a workload authenticating as a `ServiceAccount`, a
-  project-scoped resource (`serviceaccount:*` actions, including
-  `serviceaccount:impersonate` in the admin role) that is also a Cedar
+  project-scoped resource (`serviceaccount:*` actions) that is also a Cedar
   principal. Its project role is an ordinary guardrail-checked binding
   (`PUT /api/service-accounts/{id}/project-role`).
 - **`workload`** — a directly registered customer workload; the registration
@@ -928,8 +958,8 @@ file-based SVID source refuses all three rather than pretending an empty
 answer is a valid one.
 
 Still future: per-org trust domains for JWT-SVID auth, and the impersonation
-*flow* (minting short-lived credentials) behind the already-modeled
-`serviceaccount:impersonate` permission.
+flow (minting short-lived credentials as a service account), which brings an
+action of its own when it ships.
 
 ### Guest identities (issue #496)
 

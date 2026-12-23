@@ -4617,7 +4617,9 @@ paths:
     get:
       operationId: listGroups
       summary: List groups
-      description: Returns every group in the organization, sorted by name, with member counts.
+      description: >-
+        Requires `group:read` on the organization. Returns every group, sorted
+        by name, with member counts.
       tags: [Groups]
       responses:
         "200":
@@ -4634,7 +4636,7 @@ paths:
     post:
       operationId: createGroup
       summary: Create a group
-      description: Organization admins only. Group names must be unique within the organization.
+      description: Requires `group:manage` on the organization. Group names must be unique within the organization.
       tags: [Groups]
       requestBody:
         required: true
@@ -4660,6 +4662,7 @@ paths:
     get:
       operationId: getGroup
       summary: Get a group
+      description: Requires `group:read` on the organization.
       tags: [Groups]
       responses:
         "200":
@@ -4675,7 +4678,7 @@ paths:
     put:
       operationId: updateGroup
       summary: Update a group
-      description: Organization admins only. Only `name` and `description` are mutable.
+      description: Requires `group:manage` on the organization. Only `name` and `description` are mutable.
       tags: [Groups]
       requestBody:
         required: true
@@ -4698,7 +4701,7 @@ paths:
     delete:
       operationId: deleteGroup
       summary: Delete a group
-      description: Organization admins only. Memberships are removed along with the group.
+      description: Requires `group:manage` on the organization. Memberships are removed along with the group.
       tags: [Groups]
       responses:
         "204": { $ref: "#/components/responses/NoContent" }
@@ -4713,6 +4716,7 @@ paths:
     get:
       operationId: listGroupMembers
       summary: List group members
+      description: Requires `group:read` on the organization.
       tags: [Groups]
       responses:
         "200":
@@ -4731,7 +4735,7 @@ paths:
       operationId: addGroupMembers
       summary: Add members to a group
       description: >-
-        Organization admins only. Users that are not members of the owning
+        Requires `group:manage` on the organization. Users that are not members of the owning
         organization are skipped rather than failing the request, so a 200 does
         not guarantee every id in `userIds` was added.
       tags: [Groups]
@@ -4751,7 +4755,7 @@ paths:
     delete:
       operationId: removeGroupMembers
       summary: Remove members from a group
-      description: Organization admins only. Removals are idempotent — ids that are not members are ignored.
+      description: Requires `group:manage` on the organization. Removals are idempotent — ids that are not members are ignored.
       tags: [Groups]
       requestBody:
         required: true
@@ -4774,7 +4778,7 @@ paths:
     delete:
       operationId: removeGroupMember
       summary: Remove one member from a group
-      description: Organization admins only. Idempotent — removing a non-member still returns 200.
+      description: Requires `group:manage` on the organization. Idempotent — removing a non-member still returns 200.
       tags: [Groups]
       responses:
         "200":
@@ -5458,7 +5462,9 @@ paths:
     get:
       operationId: listRegistryPullSecrets
       summary: List a project's registry pull secrets
-      description: Metadata only — the secret value is never returned.
+      description: >-
+        Requires `registrycredential:read` on the project. Metadata only — the
+        secret value is never returned.
       tags: [Projects]
       responses:
         "200":
@@ -5477,7 +5483,7 @@ paths:
       operationId: createRegistryPullSecret
       summary: Add a registry pull secret to a project
       description: >-
-        Requires project admin. The registry host is normalized the same way
+        Requires `registrycredential:manage` on the project. The registry host is normalized the same way
         image references are (scheme and path stripped, Docker Hub aliases
         collapsed to `docker.io`); a project may hold only one credential per
         normalized host.
@@ -5508,7 +5514,7 @@ paths:
       operationId: updateRegistryPullSecret
       summary: Rotate a registry pull secret
       description: >-
-        Requires project admin. The registry host is immutable; omitting
+        Requires `registrycredential:manage` on the project. The registry host is immutable; omitting
         `secret` keeps the stored value.
       tags: [Projects]
       requestBody:
@@ -5531,7 +5537,7 @@ paths:
     delete:
       operationId: deleteRegistryPullSecret
       summary: Delete a registry pull secret
-      description: Requires project admin. Subsequent pulls for that registry become anonymous.
+      description: Requires `registrycredential:manage` on the project. Subsequent pulls for that registry become anonymous.
       tags: [Projects]
       responses:
         "204": { $ref: "#/components/responses/NoContent" }
@@ -7910,7 +7916,7 @@ paths:
       operationId: listSCIMTokens
       summary: List an organization's SCIM tokens
       description: >-
-        Requires organization admin (or system admin). Only the token prefix is
+        Requires `scim:read` on the organization. Only the token prefix is
         returned; the secret is shown once at creation.
       tags: [SCIM]
       responses:
@@ -7929,7 +7935,7 @@ paths:
       operationId: createSCIMToken
       summary: Create a SCIM token
       description: >-
-        Requires organization admin. The response is the only time the full
+        Requires `scim:manage` on the organization. The response is the only time the full
         `scim_`-prefixed token value is returned.
       tags: [SCIM]
       requestBody:
@@ -7959,6 +7965,7 @@ paths:
     get:
       operationId: getSCIMToken
       summary: Get a SCIM token
+      description: Requires `scim:read` on the organization.
       tags: [SCIM]
       responses:
         "200":
@@ -7974,7 +7981,7 @@ paths:
     patch:
       operationId: updateSCIMToken
       summary: Update a SCIM token
-      description: Only `name` and `isActive` are mutable. Requires organization admin.
+      description: Only `name` and `isActive` are mutable. Requires `scim:manage` on the organization.
       tags: [SCIM]
       requestBody:
         required: true
@@ -7996,7 +8003,7 @@ paths:
     delete:
       operationId: deleteSCIMToken
       summary: Delete a SCIM token
-      description: Requires organization admin. Revokes the token immediately.
+      description: Requires `scim:manage` on the organization. Revokes the token immediately.
       tags: [SCIM]
       responses:
         "204": { $ref: "#/components/responses/NoContent" }
@@ -8612,7 +8619,7 @@ paths:
     get:
       operationId: listSSFStreams
       summary: List an organization's Shared Signals streams
-      description: Requires organization membership.
+      description: Requires `ssf:read` on the organization.
       tags: [Shared Signals]
       responses:
         "200":
@@ -8630,7 +8637,7 @@ paths:
       operationId: createSSFStream
       summary: Create a Shared Signals stream
       description: >-
-        Requires organization admin. Records the transmitter configuration only;
+        Requires `ssf:manage` on the organization. Records the transmitter configuration only;
         the stream is created at the transmitter by the separate `register`
         call.
       tags: [Shared Signals]
@@ -8661,6 +8668,7 @@ paths:
     get:
       operationId: getSSFStream
       summary: Get a Shared Signals stream
+      description: Requires `ssf:read` on the organization.
       tags: [Shared Signals]
       responses:
         "200":
@@ -8677,7 +8685,7 @@ paths:
       operationId: updateSSFStream
       summary: Update a Shared Signals stream
       description: >-
-        Requires organization admin. Omitted fields are left unchanged. The
+        Requires `ssf:manage` on the organization. Omitted fields are left unchanged. The
         transmitter URL and delivery method are immutable.
       tags: [Shared Signals]
       requestBody:
@@ -8701,7 +8709,7 @@ paths:
       operationId: deleteSSFStream
       summary: Delete a Shared Signals stream
       description: >-
-        Requires organization admin. Best-effort deletes the stream at the
+        Requires `ssf:manage` on the organization. Best-effort deletes the stream at the
         transmitter before removing the local record.
       tags: [Shared Signals]
       responses:
@@ -8722,7 +8730,7 @@ paths:
       operationId: registerSSFStream
       summary: Register a stream at the transmitter
       description: >-
-        Requires organization admin. Creates the stream at the transmitter. For
+        Requires `ssf:manage` on the organization. Creates the stream at the transmitter. For
         push streams the response carries the inbound bearer token — it is
         stored hashed and shown only once.
       tags: [Shared Signals]
@@ -8750,7 +8758,7 @@ paths:
       operationId: verifySSFStream
       summary: Request a verification event
       description: >-
-        Requires organization admin. Asks the transmitter to emit a
+        Requires `ssf:manage` on the organization. Asks the transmitter to emit a
         verification SET; arrival is observed asynchronously via `verifiedAt`.
       tags: [Shared Signals]
       responses:
@@ -8770,7 +8778,7 @@ paths:
     get:
       operationId: getSSFStreamStatus
       summary: Get transmitter-side stream status
-      description: Requires organization membership. Proxied live from the transmitter.
+      description: Requires `ssf:read` on the organization. Proxied live from the transmitter.
       tags: [Shared Signals]
       responses:
         "200":
@@ -8795,7 +8803,7 @@ paths:
       operationId: pollSSFStream
       summary: Drain a poll-delivery stream now
       description: >-
-        Requires organization admin. Performs an immediate RFC 8936 poll and
+        Requires `ssf:manage` on the organization. Performs an immediate RFC 8936 poll and
         reports how many security events were processed.
       tags: [Shared Signals]
       responses:
@@ -8863,7 +8871,7 @@ paths:
     get:
       operationId: listWebhooks
       summary: List an organization's webhook subscriptions
-      description: Requires organization membership.
+      description: Requires `webhook:read` on the organization.
       tags: [Webhooks]
       responses:
         "200":
@@ -8881,7 +8889,7 @@ paths:
       operationId: createWebhook
       summary: Create a webhook subscription
       description: >-
-        Requires organization admin. The target URL is validated against the
+        Requires `webhook:manage` on the organization. The target URL is validated against the
         SSRF guard. The response carries the generated signing secret — it is
         stored encrypted and this is the only time it is shown.
       tags: [Webhooks]
@@ -8912,6 +8920,7 @@ paths:
     get:
       operationId: getWebhook
       summary: Get a webhook subscription
+      description: Requires `webhook:read` on the organization.
       tags: [Webhooks]
       responses:
         "200":
@@ -8928,7 +8937,7 @@ paths:
       operationId: updateWebhook
       summary: Update a webhook subscription
       description: >-
-        Requires organization admin. Omitted fields are left unchanged.
+        Requires `webhook:manage` on the organization. Omitted fields are left unchanged.
         Re-activating a subscription clears its failure bookkeeping (and any
         auto-disable reason).
       tags: [Webhooks]
@@ -8952,7 +8961,7 @@ paths:
     delete:
       operationId: deleteWebhook
       summary: Delete a webhook subscription
-      description: Requires organization admin. Also removes its delivery history.
+      description: Requires `webhook:manage` on the organization. Also removes its delivery history.
       tags: [Webhooks]
       responses:
         "204": { $ref: "#/components/responses/NoContent" }
@@ -8972,7 +8981,7 @@ paths:
       operationId: rotateWebhookSecret
       summary: Rotate a webhook's signing secret
       description: >-
-        Requires organization admin. Replaces the signing secret immediately;
+        Requires `webhook:manage` on the organization. Replaces the signing secret immediately;
         the response is the only time the new secret is shown.
       tags: [Webhooks]
       responses:
@@ -8998,7 +9007,7 @@ paths:
       operationId: sendWebhookTestEvent
       summary: Enqueue a test event
       description: >-
-        Requires organization admin. Enqueues a `webhook.test` delivery for
+        Requires `webhook:manage` on the organization. Enqueues a `webhook.test` delivery for
         this subscription (bypassing its event-type selection); the delivery
         sweep posts it like any other event.
       tags: [Webhooks]
@@ -9031,7 +9040,7 @@ paths:
       operationId: listWebhookDeliveries
       summary: List a webhook's recent deliveries
       description: >-
-        Requires organization admin — delivery payloads carry operational
+        Requires `webhook:read` on the organization: delivery payloads carry operational
         detail from any project in the organization. Most recently updated
         first. Terminal deliveries are pruned after the history retention
         window.
@@ -9062,7 +9071,7 @@ paths:
       operationId: redeliverWebhookDelivery
       summary: Re-enqueue a delivery
       description: >-
-        Requires organization admin. Resets a terminal (succeeded, dead, or
+        Requires `webhook:manage` on the organization. Resets a terminal (succeeded, dead, or
         dropped) delivery to pending with a fresh attempt budget; the delivery
         sweep posts it again.
       tags: [Webhooks]

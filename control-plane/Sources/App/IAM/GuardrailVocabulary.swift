@@ -200,6 +200,8 @@ enum GuardrailError: Error, AbortError, Equatable {
         case .unattachableNode(let type):
             return
                 "Guardrails attach to organizations, folders, and projects; '\(type)' is not one of those. Ceilings inherit downward from a container."
+        case .unknownAction(let action) where IAMRoleRegistry.retiredActions.contains(action):
+            return IAMRoleRegistry.retiredActionReason(action)
         case .unknownAction(let action):
             return "Unknown action '\(action)'. Use an action from the role registry, 'service:*', or '*'."
         case .unknownActionService(let service):

@@ -32,8 +32,7 @@ struct GroupController: RouteCollection {
 
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization ID")
 
-        // Verify user has access to organization
-        try await OrganizationAccessService.requireMember(organizationID: organizationID, on: req)
+        try await Self.requireGroupAction("group:read", organizationID: organizationID, on: req)
 
         // Get all groups in the organization
         let groups = try await Group.query(on: req.db)
@@ -56,8 +55,7 @@ struct GroupController: RouteCollection {
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization or group ID")
         let groupID = try req.requireUUIDParameter("groupID", reason: "Invalid organization or group ID")
 
-        // Verify user has access to organization
-        try await OrganizationAccessService.requireMember(organizationID: organizationID, on: req)
+        try await Self.requireGroupAction("group:read", organizationID: organizationID, on: req)
 
         guard let group = try await Group.find(groupID, on: req.db) else {
             throw Abort(.notFound, reason: "Group not found")
@@ -79,8 +77,7 @@ struct GroupController: RouteCollection {
 
         let createRequest = try req.content.decodeValidated(CreateGroupRequest.self)
 
-        // Verify user has admin access to organization
-        try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+        try await Self.requireGroupAction("group:manage", organizationID: organizationID, on: req)
 
         // Check for name uniqueness within organization
         let existingGroup = try await Group.query(on: req.db)
@@ -112,8 +109,7 @@ struct GroupController: RouteCollection {
 
         let updateRequest = try req.content.decodeValidated(UpdateGroupRequest.self)
 
-        // Verify user has admin access
-        try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+        try await Self.requireGroupAction("group:manage", organizationID: organizationID, on: req)
 
         guard let group = try await Group.find(groupID, on: req.db) else {
             throw Abort(.notFound, reason: "Group not found")
@@ -156,8 +152,7 @@ struct GroupController: RouteCollection {
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization or group ID")
         let groupID = try req.requireUUIDParameter("groupID", reason: "Invalid organization or group ID")
 
-        // Verify user has admin access
-        try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+        try await Self.requireGroupAction("group:manage", organizationID: organizationID, on: req)
 
         guard let group = try await Group.find(groupID, on: req.db) else {
             throw Abort(.notFound, reason: "Group not found")
@@ -187,8 +182,7 @@ struct GroupController: RouteCollection {
         let organizationID = try req.requireUUIDParameter("organizationID", reason: "Invalid organization or group ID")
         let groupID = try req.requireUUIDParameter("groupID", reason: "Invalid organization or group ID")
 
-        // Verify user has access to organization
-        try await OrganizationAccessService.requireMember(organizationID: organizationID, on: req)
+        try await Self.requireGroupAction("group:read", organizationID: organizationID, on: req)
 
         guard let group = try await Group.find(groupID, on: req.db) else {
             throw Abort(.notFound, reason: "Group not found")
@@ -210,8 +204,7 @@ struct GroupController: RouteCollection {
 
         let addRequest = try req.content.decode(AddGroupMemberRequest.self)
 
-        // Verify user has admin access
-        try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+        try await Self.requireGroupAction("group:manage", organizationID: organizationID, on: req)
 
         guard let group = try await Group.find(groupID, on: req.db) else {
             throw Abort(.notFound, reason: "Group not found")
@@ -250,8 +243,7 @@ struct GroupController: RouteCollection {
 
         let removeRequest = try req.content.decode(RemoveGroupMemberRequest.self)
 
-        // Verify user has admin access
-        try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+        try await Self.requireGroupAction("group:manage", organizationID: organizationID, on: req)
 
         guard let group = try await Group.find(groupID, on: req.db) else {
             throw Abort(.notFound, reason: "Group not found")
@@ -278,8 +270,7 @@ struct GroupController: RouteCollection {
         let groupID = try req.requireUUIDParameter("groupID", reason: "Invalid organization, group, or user ID")
         let userID = try req.requireUUIDParameter("userID", reason: "Invalid organization, group, or user ID")
 
-        // Verify user has admin access
-        try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
+        try await Self.requireGroupAction("group:manage", organizationID: organizationID, on: req)
 
         guard let group = try await Group.find(groupID, on: req.db) else {
             throw Abort(.notFound, reason: "Group not found")
@@ -297,4 +288,19 @@ struct GroupController: RouteCollection {
 
     // MARK: - Helper Methods
 
+    /// Enforces a `group:*` action on the organization that owns the groups.
+    ///
+    /// Groups are not nodes in the IAM tree, so the organization is the
+    /// resource every `group:*` decision is made on. These routes used to ask
+    /// `org:read` and `org:update` instead, which left `group:read` and
+    /// `group:manage` in the vocabulary with nothing consulting them: any
+    /// member could list groups and their members' emails, and a guardrail or
+    /// custom role naming either action bound nothing.
+    private static func requireGroupAction(
+        _ action: String, organizationID: UUID, on req: Request
+    ) async throws {
+        guard try await req.can(action, on: IAMNode(type: .organization, id: organizationID)) else {
+            throw Abort(.forbidden, reason: "Group access required")
+        }
+    }
 }

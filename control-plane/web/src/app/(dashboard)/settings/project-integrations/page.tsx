@@ -16,6 +16,11 @@ export default function ProjectIntegrationsPage() {
     projectId
       ? [
           {
+            key: "manageRegistrySecrets",
+            action: "registrycredential:manage",
+            node: { type: "project", id: projectId },
+          },
+          {
             key: "setPolicy",
             action: "iam:setPolicy",
             node: { type: "project", id: projectId },
@@ -43,7 +48,7 @@ export default function ProjectIntegrationsPage() {
       <RegistryCredentialsSection
         key={`registry:${projectId}`}
         projectId={projectId}
-        canManage={permissions.setPolicy}
+        canManage={permissions.manageRegistrySecrets}
       />
       <ServiceAccountsSection
         key={`accounts:${projectId}`}

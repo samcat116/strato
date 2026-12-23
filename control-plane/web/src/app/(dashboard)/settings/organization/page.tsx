@@ -17,6 +17,7 @@ import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { NoOrganizationSelected, PageLoading } from "@/components/ui/page-states";
 import { organizationsApi } from "@/lib/api/organizations";
 import { usePermissions } from "@/lib/hooks";
+import { OrgIntegrationAccess } from "@/components/layout/org-integration-access";
 import { SCIMTokensSection } from "@/components/scim-tokens";
 import { OIDCProvidersSection } from "@/components/oidc-providers";
 import { SSFStreamsSection } from "@/components/ssf-streams";
@@ -215,12 +216,24 @@ function OrganizationSettingsContent() {
 
         {/* SCIM Tab */}
         <TabsContent value="scim">
-          <SCIMTokensSection orgId={id} canManage={canManageMembers} />
+          <OrgIntegrationAccess orgId={id} service="scim" resource="SCIM tokens">
+            {({ canManage }) => (
+              <SCIMTokensSection orgId={id} canManage={canManage} />
+            )}
+          </OrgIntegrationAccess>
         </TabsContent>
 
         {/* SSF Tab */}
         <TabsContent value="ssf">
-          <SSFStreamsSection orgId={id} canManage={canManageMembers} />
+          <OrgIntegrationAccess
+            orgId={id}
+            service="ssf"
+            resource="Shared Signals streams"
+          >
+            {({ canManage }) => (
+              <SSFStreamsSection orgId={id} canManage={canManage} />
+            )}
+          </OrgIntegrationAccess>
         </TabsContent>
       </Tabs>
     </PageShell>
