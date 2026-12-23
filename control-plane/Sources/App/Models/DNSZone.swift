@@ -155,8 +155,10 @@ struct AttachDNSZoneRequest: Content {
     }
 }
 
-struct SetDNSZoneInboundRequest: Content {
+struct SetDNSZoneInboundRequest: Content, ValidatedRequestBody {
     let enabled: Bool
+
+    mutating func validate() throws {}
 }
 
 /// One network a zone is attached to, as the zone's API reports it.
