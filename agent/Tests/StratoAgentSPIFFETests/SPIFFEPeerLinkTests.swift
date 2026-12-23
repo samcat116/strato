@@ -21,14 +21,14 @@ struct SPIFFEPeerLinkTests {
     /// Runs a listener as `rogueSVID`, which is simply "the other agent" here.
     @discardableResult
     private func withListener<T: Sendable>(
-        _ pki: PinningTestPKI, expecting peers: Set<String>,
+        _ pki: PinningTestPKI, expecting peers: Set<String>, handshakeTimeout: Duration = .seconds(15),
         handler: @escaping @Sendable (SPIFFEPeerStream) async -> Void,
         _ body: @Sendable (PeerEndpoint) async throws -> T
     ) async throws -> T {
         let svid = pki.rogueSVID
         let listener = SPIFFEPeerListener(
             endpoint: PeerEndpoint(host: "127.0.0.1", port: 0), on: Self.group, logger: Self.logger,
-            identity: { svid }, expectedPeers: { peers })
+            handshakeTimeout: handshakeTimeout, identity: { svid }, expectedPeers: { peers })
         let (ports, port) = AsyncStream.makeStream(of: Int.self)
         let task = Task { try await listener.run(onBound: { port.yield($0) }, handler: handler) }
         var iterator = ports.makeAsyncIterator()
@@ -159,6 +159,32 @@ struct SPIFFEPeerLinkTests {
         }
     }
 
+    @Test("A client that never authenticates is hung up on, and one that has may take its time")
+    func handshakeDeadline() async throws {
+        let pki = try PinningTestPKI()
+        try await withListener(
+            pki, expecting: [Self.agentID], handshakeTimeout: .milliseconds(300),
+            handler: { stream in
+                if let message = try? await stream.receive() { try? await stream.send(message) }
+            }
+        ) { endpoint in
+            let silent = try await ClientBootstrap(group: Self.group)
+                .connect(host: endpoint.host, port: endpoint.port).get()
+            let clock = ContinuousClock()
+            let waited = try await clock.measure { try await silent.closeFuture.get() }
+            #expect(waited < .seconds(10))
+
+            let answer = try await SPIFFEPeerLink.dial(
+                endpoint, expectedPeer: Self.rogueID, svid: pki.agentSVID, on: Self.group, logger: Self.logger
+            ) { stream in
+                try await Task.sleep(for: .milliseconds(600))
+                try await stream.send(Data("late".utf8))
+                return try await stream.receive()
+            }
+            #expect(answer == Data("late".utf8))
+        }
+    }
+
     @Test("Connections that arrive as a listener closes are closed with it, and do not take the agent down")
     func connectionsRacingTheClose() async throws {
         let pki = try PinningTestPKI()
@@ -170,6 +196,10 @@ struct SPIFFEPeerLinkTests {
                         started.yield()
                         let channel = try? await ClientBootstrap(group: Self.group)
                             .connect(host: endpoint.host, port: endpoint.port).get()
+                        // The kernel can forget a connection it had not handed over
+                        // yet. Only a client that speaks, as every dialer does,
+                        // is told.
+                        try? await channel?.writeAndFlush(ByteBuffer(string: "hello")).get()
                         try? await channel?.closeFuture.get()
                     }
                 }
@@ -252,6 +282,9 @@ struct SPIFFEPeerLinkTests {
                     at: source, peer: stream, on: Self.group, listening: { ready.yield() })
                 try await writing.value
             }
+            // The listener closes with this body, and would cut short what it
+            // is still passing on.
+            _ = await reading.result
         }
         return try await reading.value
     }

@@ -4,6 +4,7 @@ import NIOConcurrencyHelpers
 import NIOCore
 import NIOPosix
 import NIOSSL
+import NIOTLS
 import Synchronization
 import SPIFFEVerification
 import X509
@@ -227,7 +228,7 @@ public final class AcceptedConnection: Sendable {
 }
 
 public enum SPIFFEPeerLink {
-    static let handshakeTimeout: Duration = .seconds(15)
+    public static let handshakeTimeout: Duration = .seconds(15)
 
     /// Dials `endpoint`, requires the peer to be exactly `expectedPeer`, and
     /// runs `body` with the connection. The connection closes when `body`
@@ -344,6 +345,7 @@ public final class SPIFFEPeerListener: Sendable {
     private let identity: @Sendable () async throws -> X509SVID
     private let expectedPeers: @Sendable () async -> Set<String>
     private let logger: Logger
+    private let handshakeTimeout: Duration
 
     /// - Parameters:
     ///   - identity: Asked for every connection, so a rotated SVID needs no
@@ -352,12 +354,14 @@ public final class SPIFFEPeerListener: Sendable {
     ///     fails the TLS handshake.
     public init(
         endpoint: PeerEndpoint, on group: any EventLoopGroup, logger: Logger,
+        handshakeTimeout: Duration = SPIFFEPeerLink.handshakeTimeout,
         identity: @escaping @Sendable () async throws -> X509SVID,
         expectedPeers: @escaping @Sendable () async -> Set<String>
     ) {
         self.endpoint = endpoint
         self.group = group
         self.logger = logger
+        self.handshakeTimeout = handshakeTimeout
         self.identity = identity
         self.expectedPeers = expectedPeers
     }
@@ -371,6 +375,7 @@ public final class SPIFFEPeerListener: Sendable {
         let logger = logger
         let identity = identity
         let expectedPeers = expectedPeers
+        let deadline = TimeAmount(handshakeTimeout)
         let server = try await ServerBootstrap(group: group)
             .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
             .childChannelOption(ChannelOptions.socket(SocketOptionLevel(IPPROTO_TCP), TCP_NODELAY), value: 1)
@@ -386,7 +391,7 @@ public final class SPIFFEPeerListener: Sendable {
                                 certificates, rootsByExpectedSPIFFEID: material.roots,
                                 peerDescription: "peer agent", logger: logger, promise: promise)
                         })
-                    try channel.pipeline.syncOperations.addHandler(handler)
+                    try channel.pipeline.syncOperations.addHandlers([handler, HandshakeDeadline(deadline)])
                     return try AcceptedConnection(wrapping: channel)
                 }
             }
@@ -444,6 +449,29 @@ public final class SPIFFEPeerListener: Sendable {
         configuration.trustRoots = .certificates(
             try svid.trustBundle.map { try NIOSSLCertificate(bytes: [UInt8]($0.utf8), format: .pem) })
         return ServerMaterial(context: try NIOSSLContext(configuration: configuration), roots: roots)
+    }
+}
+
+/// Hangs up on a client that connects and never proves who it is.
+private final class HandshakeDeadline: ChannelInboundHandler {
+    typealias InboundIn = ByteBuffer
+
+    private let limit: TimeAmount
+    private var closing: Scheduled<Void>?
+
+    init(_ limit: TimeAmount) { self.limit = limit }
+
+    func handlerAdded(context: ChannelHandlerContext) {
+        closing = context.eventLoop.scheduleTask(in: limit) { [channel = context.channel] in
+            channel.close(promise: nil)
+        }
+    }
+
+    func handlerRemoved(context: ChannelHandlerContext) { closing?.cancel() }
+
+    func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
+        if case .handshakeCompleted = event as? TLSUserEvent { closing?.cancel() }
+        context.fireUserInboundEventTriggered(event)
     }
 }
 

@@ -238,8 +238,8 @@ struct NetworkOrchestrator: Sendable {
         try await forEachPort(networks) { try await $0.completePortHandoff(vmId: vmId, nicIndex: $1) }
     }
 
-    func clearPortHandoff(vmId: String, networks: [NetworkSpec]) async throws {
-        try await forEachPort(networks) { try await $0.clearPortHandoff(vmId: vmId, nicIndex: $1) }
+    func clearPortHandoff(vmId: String, networks: [NetworkSpec], as role: LiveMigrationRecord.Role) async throws {
+        try await forEachPort(networks) { try await $0.clearPortHandoff(vmId: vmId, nicIndex: $1, as: role) }
     }
 
     func releaseLocalPorts(vmId: String, networks: [NetworkSpec]) async throws {

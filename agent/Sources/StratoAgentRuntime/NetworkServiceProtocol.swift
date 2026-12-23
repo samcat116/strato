@@ -106,7 +106,7 @@ protocol NetworkServiceProtocol: Sendable {
     func completePortHandoff(vmId: String, nicIndex: Int) async throws
     /// Returns the port to an ordinary one. Does nothing to a port that is part
     /// of a migration between other hosts, or that no longer exists.
-    func clearPortHandoff(vmId: String, nicIndex: Int) async throws
+    func clearPortHandoff(vmId: String, nicIndex: Int, as role: LiveMigrationRecord.Role) async throws
     /// Removes this host's device for the NIC and leaves the logical port.
     func releaseLocalPort(vmId: String, nicIndex: Int) async throws
 }
@@ -122,7 +122,9 @@ extension NetworkServiceProtocol {
         throw Self.noLiveMigration
     }
     func completePortHandoff(vmId: String, nicIndex: Int) async throws { throw Self.noLiveMigration }
-    func clearPortHandoff(vmId: String, nicIndex: Int) async throws { throw Self.noLiveMigration }
+    func clearPortHandoff(vmId: String, nicIndex: Int, as role: LiveMigrationRecord.Role) async throws {
+        throw Self.noLiveMigration
+    }
     func releaseLocalPort(vmId: String, nicIndex: Int) async throws { throw Self.noLiveMigration }
 
     private static var noLiveMigration: NetworkError {

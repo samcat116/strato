@@ -737,7 +737,7 @@ extension Agent {
         let teardownRefusal = await reconciler.lastTeardownRefusal()
         let volumes = await observedVolumeStates(reconciler: reconciler)
         let snapshots = await observedSnapshotStates(reconciler: reconciler)
-        let manifestStatus = self.manifestStatus()
+        let manifestStatus = await self.manifestStatus()
         // Read after the lists above, then stripped of anything they contain.
         let confirmedAbsences =
             manifestStatus?.inventoryComplete == false
@@ -824,7 +824,7 @@ extension Agent {
     /// This is the operator's signal. The failure it describes used to be one
     /// `logger.error` line on a node that had already started accepting new
     /// placements; on the row it becomes something the agents UI shows.
-    func manifestStatus() -> ObservedManifestStatus? {
+    func manifestStatus() async -> ObservedManifestStatus? {
         if let failure = manifestReadFailure {
             var reason = "Workload manifest at \(failure.path) \(failure.reason)."
             reason +=
@@ -837,6 +837,17 @@ extension Agent {
                 inventoryComplete: false,
                 quarantinedEntries: quarantinedWorkloads.count,
                 reason: reason
+            )
+        }
+
+        if let failure = await liveMigrations?.journalFailure {
+            return ObservedManifestStatus(
+                inventoryComplete: false,
+                quarantinedEntries: quarantinedWorkloads.count,
+                reason:
+                    "The live-migration journal \(LiveMigrationJournal.fileName) cannot be read: \(failure). A VM on "
+                    + "this host may have moved to another one, so it is advertising no capacity and converging "
+                    + "nothing until the file is restored."
             )
         }
 
