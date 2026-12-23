@@ -197,9 +197,16 @@ never joined. Nothing covered the route.
 
 | Endpoint | Leaks | Notes |
 | -- | -- | -- |
-| `GET /api/organizations/:id/groups` | every group in the org, and `getMembers` discloses emails | `group:read` exists, so this is fixable the same way; identity-plane inventory rather than the project one |
 | `GET /api/organizations/:id/webhooks` | every subscription in the org, **including delivery URLs** | no `webhook:*` actions in the registry, so there is nothing to decide on yet — registering them comes first |
 | `GET /api/projects` candidate set | nothing — an under-grant | bounded by membership rows, so a binding reaching a project in an org the caller holds no membership row in is hidden from the list while the item route allows it. A bound must come from grants, not membership, or it decides silently |
+
+Fixed since: `GET /api/organizations/:id/groups` and the group item and member
+routes listed every group, with member emails, to any organization member. The
+group routes now decide `group:read` for reads and `group:manage` for
+mutations, on the organization (groups are not IAM nodes). Bare membership
+carries neither, so a member needs at least `viewer` to see groups. The two
+project create routes moved the same way, from `org:read` to `project:create`
+on the organization or folder the project goes in.
 
 Weaker container gates worth revisiting (SUSPECT, not confirmed leaks):
 `GET /api/projects/:id/images` (`view_project` where `image` is its own node
