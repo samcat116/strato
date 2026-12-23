@@ -31,6 +31,11 @@ export const organizationsApi = {
     return api.put<Organization>(`/api/organizations/${id}`, data);
   },
 
+  /** Refused while its projects hold VMs, sandboxes or Ceph storage access. */
+  delete(id: string): Promise<void> {
+    return api.delete(`/api/organizations/${id}`);
+  },
+
   switch(id: string): Promise<void> {
     return api.post(`/api/organizations/${id}/switch`);
   },

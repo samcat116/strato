@@ -39,11 +39,12 @@ export function useHierarchyValidation() {
   });
 }
 
-export function useRebuildHierarchyPaths() {
+/** Rebuilding a path is the only repair the server knows. */
+export function useRepairHierarchyIssues() {
   return useInvalidatingMutation(
-    () =>
+    (issueIds: string[]) =>
       platformOperationsApi.repairHierarchy({
-        repairAll: true,
+        specificIssues: issueIds,
         repairOptions: { rebuildPaths: true },
       }),
     () => [["hierarchy-validation"], ["hierarchy"]]
