@@ -82,6 +82,40 @@ struct SPIFFEPeerLinkTests {
         #expect(echoed == [peer, Data(), peer, Data("hello".utf8), peer, large])
     }
 
+    #if os(Linux)
+    /// The hang this prevents needs a peer that loses power, so this only
+    /// checks that the kernel was told, on both ends.
+    @Test("Neither end waits minutes for a peer that has gone silent")
+    func limitsSilence() async throws {
+        let pki = try PinningTestPKI()
+        @Sendable func limit(of stream: SPIFFEPeerStream) async throws -> Int {
+            Int(
+                try await stream.channel.getOption(
+                    ChannelOptions.socket(
+                        SocketOptionLevel(IPPROTO_TCP), SocketOptionName(TCP_USER_TIMEOUT))
+                ).get())
+        }
+        let limits = try await withListener(
+            pki, expecting: [Self.agentID],
+            handler: { stream in
+                _ = try? await stream.receive()
+                let limit = (try? await limit(of: stream)) ?? -1
+                try? await stream.send(Data(String(limit).utf8))
+            }
+        ) { endpoint in
+            try await SPIFFEPeerLink.dial(
+                endpoint, expectedPeer: Self.rogueID, svid: pki.agentSVID, on: Self.group, logger: Self.logger
+            ) { stream in
+                try await stream.send(Data())
+                return [
+                    String(try await limit(of: stream)), String(decoding: try await stream.receive(), as: UTF8.self),
+                ]
+            }
+        }
+        #expect(limits == ["15000", "15000"])
+    }
+    #endif
+
     @Test("A listener refuses a trust-domain member it was not told to expect", arguments: [[], ["other"]])
     func refusesUnexpectedClient(others: [String]) async throws {
         let pki = try PinningTestPKI()

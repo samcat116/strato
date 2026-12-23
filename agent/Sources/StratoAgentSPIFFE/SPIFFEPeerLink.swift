@@ -81,7 +81,7 @@ public final class SPIFFEPeerStream: @unchecked Sendable {
     /// A bootstrap seed ISO is the largest thing sent as a message.
     public static let maximumMessageBytes = 32 * 1024 * 1024
 
-    private let channel: any Channel
+    let channel: any Channel
     private var inbound: ByteChunkReader
     private let outbound: NIOAsyncChannelOutboundWriter<ByteBuffer>
     private var buffered = ByteBuffer()
@@ -235,6 +235,32 @@ public final class AcceptedConnection: Sendable {
 public enum SPIFFEPeerLink {
     public static let handshakeTimeout: Duration = .seconds(15)
 
+    /// How long a peer may acknowledge nothing before the connection is dead.
+    ///
+    /// By default TCP takes about 15 minutes to notice a host that lost power.
+    /// A QEMU that cannot send its guest stops serving that guest's I/O, and
+    /// does not react to a cancel either, until its socket closes.
+    static let silenceLimitSeconds = 15
+
+    /// Call on the channel's event loop.
+    static func setSocketOptions(on channel: any Channel) throws {
+        guard let options = channel.syncOptions else { return }
+        func set(_ option: CInt, _ value: Int) throws {
+            try options.setOption(
+                ChannelOptions.socket(SocketOptionLevel(IPPROTO_TCP), SocketOptionName(option)),
+                value: SocketOptionValue(value))
+        }
+        try set(TCP_NODELAY, 1)
+        try options.setOption(ChannelOptions.socketOption(.so_keepalive), value: 1)
+        #if os(Linux)
+        try set(TCP_USER_TIMEOUT, silenceLimitSeconds * 1000)
+        // The same limit for a side that only waits for data.
+        try set(TCP_KEEPIDLE, silenceLimitSeconds / 3)
+        try set(TCP_KEEPINTVL, silenceLimitSeconds / 3)
+        try set(TCP_KEEPCNT, 2)
+        #endif
+    }
+
     /// Dials `endpoint`, requires the peer to be exactly `expectedPeer`, and
     /// runs `body` with the connection. The connection closes when `body`
     /// returns or throws.
@@ -249,10 +275,9 @@ public enum SPIFFEPeerLink {
         let context = try NIOSSLContext(configuration: configuration)
         let connection = try await ClientBootstrap(group: group)
             .connectTimeout(.seconds(10))
-            .channelOption(ChannelOptions.socket(SocketOptionLevel(IPPROTO_TCP), TCP_NODELAY), value: 1)
-            .channelOption(ChannelOptions.socketOption(.so_keepalive), value: 1)
             .connect(host: endpoint.host, port: endpoint.port) { channel in
                 channel.eventLoop.makeCompletedFuture {
+                    try setSocketOptions(on: channel)
                     let handler = try NIOSSLClientHandler(
                         context: context, serverHostname: nil,
                         customVerificationCallbackWithMetadata: { certificates, promise in
@@ -383,12 +408,11 @@ public final class SPIFFEPeerListener: Sendable {
         let deadline = TimeAmount(handshakeTimeout)
         let server = try await ServerBootstrap(group: group)
             .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
-            .childChannelOption(ChannelOptions.socket(SocketOptionLevel(IPPROTO_TCP), TCP_NODELAY), value: 1)
-            .childChannelOption(ChannelOptions.socketOption(.so_keepalive), value: 1)
             .bind(host: endpoint.host, port: endpoint.port) { channel in
                 channel.eventLoop.makeFutureWithTask {
                     try await Self.serverMaterial(svid: identity(), peers: expectedPeers())
                 }.flatMapThrowing { material in
+                    try SPIFFEPeerLink.setSocketOptions(on: channel)
                     let handler = NIOSSLServerHandler(
                         context: material.context,
                         customVerificationCallbackWithMetadata: { certificates, promise in
