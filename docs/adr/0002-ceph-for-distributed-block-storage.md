@@ -221,4 +221,5 @@ neither survives this decision.
 - **macOS agents stay on the `local` pool.** Ceph clients are Linux-only in
   practice, and macOS agents are already dev/test-only for networking.
 - Object storage as a product (RGW, CephFS) is enabled by this decision but
-  not part of it.
+  not part of it. [ADR 0014](./0014-ceph-rgw-for-object-storage.md) later chose
+  RGW for S3 buckets.

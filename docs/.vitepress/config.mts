@@ -103,6 +103,10 @@ export default defineConfig({
             text: 'ADR 0012: Refuse Checkpoints on Non-qcow2 Disks',
             link: '/adr/0012-refuse-checkpoints-on-non-qcow2-disks',
           },
+          {
+            text: 'ADR 0014: Ceph RGW for Object Storage',
+            link: '/adr/0014-ceph-rgw-for-object-storage',
+          },
           { text: 'Authorization Edge Audit (July 2026)', link: '/architecture/authorization-edge-audit' }
         ]
       },
