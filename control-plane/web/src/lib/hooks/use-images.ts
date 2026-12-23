@@ -70,6 +70,33 @@ export function useUploadImage(projectId: string) {
   });
 }
 
+/** Adds an artifact to an image, from a file or from a URL the server fetches. */
+export function useAddArtifact(projectId: string, imageId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (
+      artifact: { kind: ArtifactKind } & (
+        | { file: File; onProgress?: (progress: number) => void }
+        | { sourceURL: string; checksum?: string }
+      )
+    ) =>
+      "file" in artifact
+        ? imagesApi.uploadArtifact(
+            projectId,
+            imageId,
+            artifact.kind,
+            artifact.file,
+            artifact.onProgress
+          )
+        : imagesApi.fetchArtifact(projectId, imageId, artifact),
+    onSuccess: () => {
+      // Covers the image itself too, whose key starts the same way.
+      queryClient.invalidateQueries({ queryKey: ["images", projectId] });
+    },
+  });
+}
+
 export function useDeleteArtifact(projectId: string) {
   const queryClient = useQueryClient();
 

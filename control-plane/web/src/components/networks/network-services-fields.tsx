@@ -64,6 +64,8 @@ interface NetworkServicesFieldsProps {
   onResolverEnabledChange: (value: boolean) => void;
   metadataEnabled: boolean;
   onMetadataEnabledChange: (value: boolean) => void;
+  /** Where an existing network's resolver answers, once it has been enabled. */
+  resolverAddresses?: string[];
 }
 
 /**
@@ -96,6 +98,7 @@ export function NetworkServicesFields({
   onResolverEnabledChange,
   metadataEnabled,
   onMetadataEnabledChange,
+  resolverAddresses = [],
 }: NetworkServicesFieldsProps) {
   return (
     <div className="space-y-4 rounded-md border border-border p-4">
@@ -112,7 +115,21 @@ export function NetworkServicesFields({
         <CheckboxField
           id="networkResolver"
           label="Built-in DNS resolver"
-          hint="Serves the DNS zones attached to this network, and forwards other names through the hypervisor, so guests without external access can still resolve them."
+          hint={
+            <>
+              Serves the DNS zones attached to this network, and forwards other
+              names through the hypervisor, so guests without external access can
+              still resolve them.
+              {resolverEnabled && resolverAddresses.length > 0 && (
+                <span className="mt-1 block">
+                  Answers at{" "}
+                  <span className="font-mono text-foreground">
+                    {resolverAddresses.join(", ")}
+                  </span>
+                </span>
+              )}
+            </>
+          }
           checked={resolverEnabled}
           onCheckedChange={onResolverEnabledChange}
         />

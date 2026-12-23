@@ -30,6 +30,14 @@ export function useProject(projectId: string | undefined) {
   });
 }
 
+/** How many VMs a project has, and what they add up to. */
+export function useProjectStats(projectId: string) {
+  return useQuery({
+    queryKey: ["projects", projectId, "stats"],
+    queryFn: ({ signal }) => projectsApi.stats(projectId, signal),
+  });
+}
+
 /**
  * Invalidate every projects query. Project lists are keyed both globally
  * (["projects"]) and per-organization (["projects", "organization", orgId]),

@@ -12508,6 +12508,9 @@ components:
           type: integer
         externalAccess:
           type: boolean
+          description: >-
+            Whether guests can reach addresses outside the project's networks
+            through the site's uplink. Defaults true.
         metadataEnabled:
           type: boolean
           description: >-
@@ -12523,13 +12526,6 @@ components:
             hypervisor's own egress. Defaults true. Enabling it allocates the
             network a resolver address pair, which is kept if it is later
             disabled.
-        resolverAddresses:
-          type: array
-          items:
-            type: string
-          description: >-
-            The addresses this network's guests resolve through, IPv4 first.
-            Distinct per network, and absent until the resolver is first enabled.
         siteId:
           type: string
           format: uuid
@@ -12570,6 +12566,10 @@ components:
           type: integer
         externalAccess:
           type: boolean
+          description: >-
+            Whether guests can reach addresses outside the project's networks
+            through the site's uplink. Turning it off is refused with `409`
+            while a floating IP is attached to the network.
         metadataEnabled:
           type: boolean
           description: >-
@@ -12654,6 +12654,9 @@ components:
           type: integer
         externalAccess:
           type: boolean
+          description: >-
+            Whether guests can reach addresses outside the project's networks
+            through the site's uplink.
         metadataEnabled:
           type: boolean
           description: >-
@@ -12669,6 +12672,14 @@ components:
             hypervisor's own egress. Defaults true. Enabling it allocates the
             network a resolver address pair, which is kept if it is later
             disabled.
+        resolverAddresses:
+          type: array
+          items:
+            type: string
+          description: >-
+            The addresses this network's guests resolve through, IPv4 first.
+            Distinct per network, and absent until the resolver is first enabled.
+            Kept, but not served, while the resolver is off.
         siteId:
           type: string
           format: uuid

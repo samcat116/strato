@@ -6,6 +6,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { DetailPageHeader, DetailPageShell } from "@/components/ui/detail-page-shell";
 import { ProjectMembersSection } from "@/components/project-members";
+import { ProjectUsageCard } from "@/components/projects/project-usage-card";
 import { RolesSection, PoliciesSection } from "@/components/iam";
 import { useProject, usePermissions } from "@/lib/hooks";
 import { useOrganization } from "@/providers";
@@ -68,6 +69,7 @@ export default function ProjectDetailPage() {
         </Card>
       ) : project ? (
         <>
+          <ProjectUsageCard projectId={projectId} />
           <ProjectMembersSection
             projectId={projectId}
             organizationId={organizationId}

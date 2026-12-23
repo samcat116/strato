@@ -104,6 +104,12 @@ export function QuotaCard({
           limit={limits.maxVMs}
           percent={utilization.vmPercent}
         />
+        <UsageBar
+          label="Sandboxes"
+          used={usage.sandboxCount}
+          limit={limits.maxSandboxes}
+          percent={utilization.sandboxPercent}
+        />
         {maxVolumes !== null && (
           <UsageBar
             label="Volumes"

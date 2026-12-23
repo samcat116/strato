@@ -34,6 +34,8 @@ type QuotaForm = {
   maxMemoryGB: string;
   maxStorageGB: string;
   maxVMs: string;
+  /** Blank on a new quota means the same as the VM limit. */
+  maxSandboxes: string;
   /** Blank means no volume count limit. */
   maxVolumes: string;
   maxNetworks: string;
@@ -47,6 +49,7 @@ const emptyForm: QuotaForm = {
   maxMemoryGB: "16",
   maxStorageGB: "100",
   maxVMs: "10",
+  maxSandboxes: "",
   maxVolumes: "",
   maxNetworks: "5",
   environment: "",
@@ -65,6 +68,7 @@ function formFromQuota(quota: HierarchyQuota | undefined): QuotaForm {
     maxMemoryGB: String(quota.limits.maxMemoryGB),
     maxStorageGB: String(quota.limits.maxStorageGB),
     maxVMs: String(quota.limits.maxVMs),
+    maxSandboxes: String(quota.limits.maxSandboxes),
     maxVolumes: maxVolumes === null ? "" : String(maxVolumes),
     maxNetworks: String(quota.limits.maxNetworks),
     environment: quota.environment ?? "",
@@ -73,7 +77,7 @@ function formFromQuota(quota: HierarchyQuota | undefined): QuotaForm {
 }
 
 /** The limits as the API takes them. Throws with what to fix if one is invalid. */
-function validateQuota(form: QuotaForm, withNetworks: boolean) {
+function validateQuota(form: QuotaForm, withNetworks: boolean, isEdit: boolean) {
   const name = form.name.trim();
   if (!name) throw new Error("Please enter a quota name");
 
@@ -93,6 +97,16 @@ function validateQuota(form: QuotaForm, withNetworks: boolean) {
     throw new Error("All limits must be positive numbers");
   }
 
+  const sandboxes = form.maxSandboxes.trim();
+  const maxSandboxes = sandboxes === "" ? undefined : parseInt(sandboxes, 10);
+  if (maxSandboxes === undefined ? isEdit : !(maxSandboxes >= 1)) {
+    throw new Error(
+      isEdit
+        ? "The sandbox limit must be a positive number"
+        : "The sandbox limit must be a positive number, or blank to match the VM limit"
+    );
+  }
+
   const volumes = form.maxVolumes.trim();
   const maxVolumes = volumes === "" ? undefined : parseInt(volumes, 10);
   if (maxVolumes !== undefined && !(maxVolumes >= 1)) {
@@ -107,6 +121,7 @@ function validateQuota(form: QuotaForm, withNetworks: boolean) {
     maxMemoryGB,
     maxStorageGB,
     maxVMs,
+    maxSandboxes,
     maxVolumes,
     isEnabled: form.isEnabled,
     ...(maxNetworks !== undefined && { maxNetworks }),
@@ -138,7 +153,7 @@ export function QuotaDialog({
     : showEnvironment && form.environment !== "";
 
   const save = async () => {
-    const data = validateQuota(form, !isEnvironmentScoped);
+    const data = validateQuota(form, !isEnvironmentScoped, isEdit);
     if (isEdit) {
       if (!quota?.id) throw new Error("This quota can't be edited");
       const changed = changedFields(initial, form);
@@ -170,7 +185,7 @@ export function QuotaDialog({
     : "Failed to create quota";
 
   const numberField = (
-    key: "maxVCPUs" | "maxVMs" | "maxMemoryGB" | "maxStorageGB" | "maxVolumes" | "maxNetworks",
+    key: "maxVCPUs" | "maxVMs" | "maxSandboxes" | "maxMemoryGB" | "maxStorageGB" | "maxVolumes" | "maxNetworks",
     label: string,
     options: { step?: string; placeholder?: string } = {}
   ) => (
@@ -236,6 +251,9 @@ export function QuotaDialog({
       <div className="grid grid-cols-2 gap-4">
         {numberField("maxVCPUs", "Max vCPUs")}
         {numberField("maxVMs", "Max VMs")}
+        {numberField("maxSandboxes", isEdit ? "Max Sandboxes" : "Max Sandboxes (optional)", {
+          placeholder: isEdit ? undefined : `${form.maxVMs} (the VM limit)`,
+        })}
         {numberField("maxMemoryGB", "Max Memory (GiB)", { step: "0.5" })}
         {numberField("maxStorageGB", "Max Storage (GiB)", { step: "0.5" })}
         {numberField("maxVolumes", "Max Volumes (optional)", {
