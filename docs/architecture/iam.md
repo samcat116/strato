@@ -1384,8 +1384,8 @@ and that is structural:
 - Nothing can be bound, attached, or scoped to it. A request that names
   `platform` as a node type is refused, and an authored policy that pins it is
   outside every owner's subtree.
-- A role or guardrail that names a `platform:*` action is refused, and the
-  action catalog leaves them out. A role grants on its node and beneath, and a
+- A role, guardrail or authored policy that lists a `platform:*` action is
+  refused, and the action catalog leaves them out. A role grants on its node and beneath, and a
   guardrail forbids there; the platform is beneath nothing. As with `user:*`,
   **guardrails cannot ceiling these**. A credential restriction can.
 

@@ -20,7 +20,9 @@ import Vapor
 ///     policy, but the target is the attach node, not an owner);
 ///   - **not self-locking** — an *unconditional* forbid that could reach
 ///     `iam:setPolicy` for everyone would outlaw its own removal, the same rule
-///     the matcher path enforces structurally.
+///     the matcher path enforces structurally;
+///   - **reachable** — it names no action that a ceiling can never forbid, the
+///     platform's own or a retired one.
 ///
 /// The candidate is compiled against the live schema so Cedar's own errors are a
 /// `400` at write time rather than a row the compiled-set cache silently drops
@@ -52,11 +54,25 @@ enum GuardrailText {
         guard shape.effect == .forbid else {
             throw GuardrailError.authoredMustForbid(shape.effect.rawValue)
         }
+        try validateReachable(shape)
         try await requireContained(shape, attachNode: attachNode, on: db)
         try validateNotSelfLocking(shape)
         try await compileCandidate(policyID: id, cedarText: trimmed, engine: engine, on: db)
 
         return Prepared(cedarText: trimmed)
+    }
+
+    /// Refuse an action list that names something the forbid cannot stop: the
+    /// platform's own actions, or a retired action nothing asks. Listed beside
+    /// a live action it would compile and still read as protection.
+    private static func validateReachable(_ shape: AuthoredPolicyShape) throws {
+        guard case .explicit(let actions) = shape.actionScope else { return }
+        guard actions.isDisjoint(with: IAMRoleRegistry.platformActions) else {
+            throw GuardrailError.platformAction
+        }
+        if let retired = actions.intersection(IAMRoleRegistry.retiredActions).min() {
+            throw GuardrailError.unknownAction(retired)
+        }
     }
 
     /// Prove the forbid's resource scope names the attach node or a resource

@@ -61,14 +61,37 @@ struct PlatformActionTests {
                 }
             }
 
-            // Hand-written text that pins the platform itself is outside every
-            // owner's subtree.
-            let platform = IAMNode.platform.cedarUID.cedarLiteral
-            await #expect(throws: (any Error).self) {
-                try await GuardrailStore.createAuthored(
+            func author(_ actions: String, on resource: String) async throws {
+                _ = try await GuardrailStore.createAuthored(
                     name: "authored", description: nil, node: node,
-                    cedarText: "forbid (principal, action == Action::\"agent:read\", resource == \(platform));",
+                    cedarText: "forbid (principal, action in [\(actions)], resource \(resource));",
                     createdBy: nil, engine: SwiftCedarEngine(), on: app.db)
+            }
+            let inside = "in \(node.cedarUID.cedarLiteral)"
+
+            // Beside an action that does apply there, Cedar itself accepts the
+            // text, so the store has to refuse the part that never fires.
+            let mixed = #"Action::"vm:read", Action::"platform:readAuditEvents""#
+            await #expect(throws: GuardrailError.platformAction) { try await author(mixed, on: inside) }
+            await #expect(throws: GuardrailError.unknownAction("vm:list")) {
+                try await author(#"Action::"vm:read", Action::"vm:list""#, on: inside)
+            }
+            await #expect(throws: PolicyError.platformAction) {
+                try await PolicyStore.prepare(
+                    id: UUID(), cedarText: "permit (principal, action in [\(mixed)], resource \(inside));",
+                    ownerType: .organization, ownerID: organizationID,
+                    engine: SwiftCedarEngine(), on: app.db)
+            }
+
+            // Text that pins the platform itself is outside every owner's
+            // subtree.
+            let platform = IAMNode.platform
+            await #expect(
+                throws: GuardrailError.authoredOutOfScope(
+                    attach: "organization/\(organizationID)",
+                    resource: "\(platform.cedarUID.type)/\(platform.id)")
+            ) {
+                try await author(#"Action::"agent:read""#, on: "== \(platform.cedarUID.cedarLiteral)")
             }
         }
     }

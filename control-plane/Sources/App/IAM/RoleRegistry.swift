@@ -387,9 +387,10 @@ enum IAMRoleRegistry {
     /// The service of `platformActions`, as a `service:*` pattern names it.
     static let platformService = "platform"
 
-    /// Why a role or guardrail that names a platform action is refused.
+    /// Why a role, guardrail or authored policy that names a platform action is
+    /// refused.
     static let platformActionReason =
-        "Platform actions ('platform:*') belong to system administrators only: no role can grant one and no guardrail can forbid one."
+        "Platform actions ('platform:*') belong to system administrators only: no role or policy can grant one, and no guardrail or policy can forbid one."
 
     /// Every action whose name says it reads — the symbolic `read` credential
     /// restriction (STR-115).

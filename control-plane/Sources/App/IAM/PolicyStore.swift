@@ -57,6 +57,13 @@ enum PolicyStore {
         let policyID = PolicyDescriptor.policyID(id)
         let shape = try CedarAuthoredPolicyInspector.describe(cedarText: cedarText, policyID: policyID)
 
+        // An owner's subtree never holds the platform, so listing a platform
+        // action beside a live one would compile and do nothing.
+        if case .explicit(let actions) = shape.actionScope,
+            !actions.isDisjoint(with: IAMRoleRegistry.platformActions)
+        {
+            throw PolicyError.platformAction
+        }
         try await requireContained(shape, ownerType: ownerType, ownerID: ownerID, on: db)
         try await compileCandidate(policyID: policyID, cedarText: cedarText, engine: engine, on: db)
 
@@ -243,13 +250,14 @@ enum PolicyError: Error, AbortError, Equatable {
     case unscopedResource
     case principalResourceScope(String)
     case outOfScope(owner: String, resource: String)
+    case platformAction
     case duplicateName(String)
     case rejectedByCedar(String)
 
     var status: HTTPResponseStatus {
         switch self {
         case .emptyCedarText, .uncreatableOwnerType, .unscopedResource, .principalResourceScope,
-            .outOfScope, .rejectedByCedar:
+            .outOfScope, .platformAction, .rejectedByCedar:
             return .badRequest
         case .unknownOwner:
             return .notFound
@@ -278,6 +286,8 @@ enum PolicyError: Error, AbortError, Equatable {
                 "The policy's resource scope (\(resource)) is not inside its owner (\(owner)). An org or project admin can only author policies that reach their own subtree."
         case .duplicateName(let name):
             return "A policy named '\(name)' already exists for this owner."
+        case .platformAction:
+            return IAMRoleRegistry.platformActionReason
         case .rejectedByCedar(let detail):
             return "Cedar rejected the policy: \(detail)"
         }

@@ -707,14 +707,12 @@ struct AgentController: RouteCollection {
                 guard agent.organizationScope != nil, let id = agent.id else { return nil }
                 return IAMNode(type: .agent, id: id)
             })
-        var visible: [Agent] = []
-        for agent in agents {
-            guard let agentId = agent.id else { continue }
-            guard agent.organizationScope != nil else {
-                if try await req.can("agent:read", on: .platform) { visible.append(agent) }
-                continue
-            }
-            if readable.contains(IAMNode(type: .agent, id: agentId)) { visible.append(agent) }
+        let hasScopeless = agents.contains { $0.organizationScope == nil }
+        let scopelessReadable = hasScopeless ? try await req.can("agent:read", on: .platform) : false
+        let visible = agents.filter { agent in
+            guard let id = agent.id else { return false }
+            guard agent.organizationScope != nil else { return scopelessReadable }
+            return readable.contains(IAMNode(type: .agent, id: id))
         }
 
         let targetVersion = AgentVersionTarget.version(
