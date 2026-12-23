@@ -427,6 +427,9 @@ record its VMs are placed on.
 - The command refuses to run on any other node, before it changes anything there
   or uses up the token. If it can't tell which agent the host runs, it says which
   file to write the name to.
+- If another organization's workload lands on the node before you run the command,
+  the control plane refuses it. Request it again. A system admin has to do that,
+  as for any other management of a node that hosts another organization's workloads.
 - The SPIRE server's CA rotates within a week. If the node was off for longer and
   was installed with `--trust-bundle`, its copy may be out of date. Add
   `--trust-bundle PATH` with a current one to the end of the command.

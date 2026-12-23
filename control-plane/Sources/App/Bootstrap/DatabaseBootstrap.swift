@@ -276,5 +276,8 @@ extension Application {
 
         // STR-382: how long a checkpoint's memory may hold a live credential.
         migrations.add(AddSandboxSnapshotGuestCredentialExpiry())
+
+        // STR-424: what an outstanding credential renewal was authorized for.
+        migrations.add(AddAgentEnrollmentRenewalScope())
     }
 }

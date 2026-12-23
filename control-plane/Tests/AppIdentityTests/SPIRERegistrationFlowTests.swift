@@ -925,6 +925,33 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
         }
     }
 
+    @Test("A renewal stops working when another organization's workload lands on the node")
+    func renewalRefusedAfterForeignPlacement() async throws {
+        try await withTestApp { app in
+            let adminToken = try await makeAdmin(on: app.db)
+            let fake = installFakeSPIRE(on: app, fake: FakeSPIREServerAPI())
+            let agentID = try await makeAgent(named: "node-a", on: app).requireID()
+            let early = try await Self.renewCredentials(agentID, adminToken: adminToken, on: app)
+
+            let builder = TestDataBuilder(db: app.db)
+            let foreignOrg = try await builder.createOrganization(name: "Foreign Org")
+            let foreignProject = try await builder.createProject(
+                name: "Foreign Project", description: "d", organization: foreignOrg)
+            let vm = try await builder.createVM(name: "foreign-vm", project: foreignProject)
+            vm.hypervisorId = agentID.uuidString
+            try await vm.save(on: app.db)
+
+            #expect(try await Self.redeemBootstrap(early.bootstrapToken, on: app) == .forbidden)
+            #expect(await fake.deletedSPIFFEIDs.isEmpty)
+            #expect(await fake.joinTokenRequests.isEmpty)
+
+            // Asking again is allowed only for someone who may manage a node
+            // that hosts these workloads, such as this system admin.
+            let late = try await Self.renewCredentials(agentID, adminToken: adminToken, on: app)
+            #expect(try await Self.redeemBootstrap(late.bootstrapToken, on: app) == .ok)
+        }
+    }
+
     @Test("Deregistering an agent cancels its unused renewal")
     func deregisterCancelsRenewal() async throws {
         try await withTestApp { app in

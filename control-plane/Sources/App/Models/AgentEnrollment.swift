@@ -73,6 +73,12 @@ final class AgentEnrollment: Model, Content, @unchecked Sendable {
     @Timestamp(key: "expires_at", on: .none)
     var expiresAt: Date?
 
+    /// Whether the outstanding credential renewal was authorized while the node
+    /// hosted another organization's workloads, which an organization's own
+    /// admin may not do. Redemption is refused if such workloads arrived later.
+    @OptionalField(key: "renewal_covers_foreign_workloads")
+    var renewalCoversForeignWorkloads: Bool?
+
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
 
@@ -124,8 +130,11 @@ final class AgentEnrollment: Model, Content, @unchecked Sendable {
 
     /// Issue a bootstrap bearer for a node that is already registered, so it
     /// can attest to SPIRE again (STR-424). Replaces any unclaimed one.
-    func armCredentialRenewal(validFor lifetime: TimeInterval = 3600) -> String {
+    func armCredentialRenewal(
+        coversForeignWorkloads: Bool, validFor lifetime: TimeInterval = 3600
+    ) -> String {
         if !isUsed { markAsUsed() }
+        renewalCoversForeignWorkloads = coversForeignWorkloads
         let token = Self.generateBootstrapToken()
         bootstrapTokenHash = Self.hashBootstrapToken(token)
         expiresAt = Date().addingTimeInterval(lifetime)

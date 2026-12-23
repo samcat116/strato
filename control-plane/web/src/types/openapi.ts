@@ -18374,6 +18374,15 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            /** @description The token is for a credential renewal, and the agent has started hosting another organization's workloads since it was requested. The bearer is not consumed. Request the renewal again. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description SPIRE could not mint a node-attestation token. The bootstrap bearer remains consumed; revoke and recreate the enrollment, or renew the credentials again for a registered agent. */
             502: {
                 headers: {

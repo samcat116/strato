@@ -259,6 +259,10 @@ struct AgentController: RouteCollection {
                     reason: "The SPIRE instance for this enrollment is no longer available")
             }
 
+            if lockedEnrollment.isUsed {
+                try await Self.requireRenewalStillAuthorized(lockedEnrollment, on: db)
+            }
+
             guard try await AgentEnrollment.claimBootstrapToken(bearer.token, on: db) else {
                 throw Abort(
                     .unauthorized, reason: "Enrollment token is invalid, expired, or already used")
@@ -1171,6 +1175,9 @@ struct AgentController: RouteCollection {
         guard let agent = try await Agent.find(agentID, on: req.db) else {
             throw Abort(.notFound, reason: "Agent not found")
         }
+        // Read before the check, so workloads that arrive in between aren't
+        // counted as authorized.
+        let coversForeignWorkloads = try await agent.hostsForeignWorkloads(on: req.db)
         try await req.requireAgentAction("agent:manage", on: agent)
 
         guard let registry = OrgSPIREClientRegistry.fromApplication(req.application) else {
@@ -1216,7 +1223,8 @@ struct AgentController: RouteCollection {
             }
 
             let enrollment = try await Self.enrollmentForRenewal(of: agent, on: db)
-            let bootstrapToken = enrollment.armCredentialRenewal()
+            let bootstrapToken = enrollment.armCredentialRenewal(
+                coversForeignWorkloads: coversForeignWorkloads)
             try await enrollment.save(on: db)
 
             return try AgentEnrollmentResponse(
@@ -1240,6 +1248,30 @@ struct AgentController: RouteCollection {
         try result.content.encode(response)
         result.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
         return result
+    }
+
+    /// A renewal is authorized when it is requested, but redeemed up to an hour
+    /// later. The `platform-agent-foreign-workloads` forbid has to hold then
+    /// too: the node's identity gives access to every workload placed on it.
+    private static func requireRenewalStillAuthorized(
+        _ enrollment: AgentEnrollment, on db: any Database
+    ) async throws {
+        guard
+            let agent = try await Agent.query(on: db)
+                .filter(\.$trustDomain == enrollment.trustDomain)
+                .filter(\.$name == enrollment.agentName)
+                .first()
+        else {
+            throw Abort(.unauthorized, reason: "Enrollment token is invalid, expired, or already used")
+        }
+        if enrollment.renewalCoversForeignWorkloads == true { return }
+        guard try await !agent.hostsForeignWorkloads(on: db) else {
+            throw Abort(
+                .forbidden,
+                reason:
+                    "This agent has started hosting another organization's workloads since the renewal was requested. Request it again."
+            )
+        }
     }
 
     /// The enrollment that carries a registered agent's renewal token. Revoking

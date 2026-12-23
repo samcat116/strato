@@ -6011,6 +6011,14 @@ paths:
             application/vnd.strato.agent-bootstrap.v1:
               schema: { type: string }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: >-
+            The token is for a credential renewal, and the agent has started
+            hosting another organization's workloads since it was requested.
+            The bearer is not consumed. Request the renewal again.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "502":
           description: >-
             SPIRE could not mint a node-attestation token. The bootstrap bearer
