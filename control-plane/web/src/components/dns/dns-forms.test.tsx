@@ -128,7 +128,7 @@ describe("DNSRecordFormDialog", () => {
     );
   });
 
-  it("edits only the value and TTL of an existing record", async () => {
+  it("sends only what was edited, because a TTL is shared with other records", async () => {
     const record = {
       id: "record-1",
       name: "web",
@@ -147,7 +147,6 @@ describe("DNSRecordFormDialog", () => {
     await waitFor(() =>
       expect(dnsApi.updateRecord).toHaveBeenCalledWith("zone-1", "record-1", {
         value: "10.0.0.6",
-        ttl: 60,
       })
     );
   });

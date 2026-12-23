@@ -11,6 +11,7 @@ import {
   type DNSRecord,
   type DNSZone,
 } from "@/lib/api/platform-services";
+import { changedFields } from "@/lib/changed-fields";
 
 const VALUE_HINTS: Record<DNSRecord["type"], { example: string; hint?: string }> =
   {
@@ -44,8 +45,12 @@ export function DNSRecordFormDialog({
 }: DNSRecordFormDialogProps) {
   const [name, setName] = useState(record?.name ?? "@");
   const [type, setType] = useState<DNSRecord["type"]>(record?.type ?? "A");
-  const [value, setValue] = useState(record?.value ?? "");
-  const [ttl, setTTL] = useState(String(record?.ttl ?? 300));
+  const [initial] = useState({
+    value: record?.value ?? "",
+    ttl: record?.ttl ?? 300,
+  });
+  const [value, setValue] = useState(initial.value);
+  const [ttl, setTTL] = useState(String(initial.ttl));
 
   return (
     <FormDialog
@@ -63,7 +68,13 @@ export function DNSRecordFormDialog({
       onSubmit={async () => {
         const data = { value: value.trim(), ttl: Number(ttl) };
         if (record) {
-          await dnsApi.updateRecord(zone.id, record.id, data);
+          // A TTL applies to every record with this name and type, so sending
+          // an untouched one could undo a change made to any of them.
+          await dnsApi.updateRecord(
+            zone.id,
+            record.id,
+            changedFields(initial, data)
+          );
         } else {
           await dnsApi.createRecord(zone.id, {
             ...data,
