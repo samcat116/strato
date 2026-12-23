@@ -207,6 +207,8 @@ enum IAMRoleRegistry {
             "securitygroup:read", "securitygroup:list",
             "dns:read", "dns:list",
             "serviceaccount:read", "serviceaccount:list",
+            // Registry host and username only; the secret is write-only.
+            "registrycredential:read",
             "project:read",
             "folder:read",
             "org:read",
@@ -261,6 +263,16 @@ enum IAMRoleRegistry {
             "project:transfer", "project:delete",
             "quota:manage",
             "group:manage",
+            // An organization's outbound and identity integrations (STR-410).
+            // Their reads sit here rather than in viewer: a webhook delivery
+            // URL often embeds the receiver's token, delivery history carries
+            // payloads from every project, and SCIM tokens and SSF streams
+            // describe how accounts are provisioned and revoked. A custom role
+            // can grant a read on its own.
+            "webhook:read", "webhook:manage",
+            "ssf:read", "ssf:manage",
+            "scim:read", "scim:manage",
+            "registrycredential:manage",
             "folder:create", "folder:update", "folder:delete",
             "org:update", "org:delete",
             "agent:manage",

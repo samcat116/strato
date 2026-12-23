@@ -41,6 +41,11 @@ export default function ProjectIntegrationsPage() {
       ? [
           {
             key: "manage_credentials",
+            action: "registrycredential:manage",
+            node: { type: "project", id: projectId },
+          },
+          {
+            key: "manage_service_account_access",
             action: "iam:setPolicy",
             node: { type: "project", id: projectId },
           },
@@ -199,7 +204,7 @@ export default function ProjectIntegrationsPage() {
             ))}
             {accountsQuery.data?.length === 0 && <p className="p-4 text-sm text-muted-foreground">No service accounts.</p>}
           </div>
-          {selectedAccountId && permissions.manage_credentials && (
+          {selectedAccountId && permissions.manage_service_account_access && (
             <div className="space-y-4 rounded-lg border p-4">
               <h3 className="font-medium">Role and SPIFFE identities</h3>
               <div className="flex flex-col gap-2 sm:flex-row">

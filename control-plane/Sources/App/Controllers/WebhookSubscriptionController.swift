@@ -4,7 +4,8 @@ import Vapor
 
 /// User-managed webhook subscriptions (issue #559).
 ///
-/// Org-scoped subscription management (org members read, org admins mutate):
+/// Org-scoped subscription management. Reads decide `webhook:read` and mutations
+/// `webhook:manage`, both on the organization (STR-410):
 /// - `GET/POST  /api/organizations/:organizationID/webhooks`
 /// - `GET/PUT/DELETE /api/organizations/:organizationID/webhooks/:webhookID`
 /// - `POST .../:webhookID/rotate-secret` — new signing secret, shown once.
@@ -30,8 +31,7 @@ struct WebhookSubscriptionController: RouteCollection {
     // MARK: - CRUD
 
     func list(req: Request) async throws -> [WebhookSubscriptionResponse] {
-        let organizationID = try requireOrganizationID(req)
-        try await OrganizationAccessService.requireMember(organizationID: organizationID, on: req)
+        let organizationID = try await authorizedOrganizationID("webhook:read", on: req)
 
         let subscriptions = try await WebhookSubscription.query(on: req.db)
             .filter(\.$organization.$id == organizationID)
@@ -41,9 +41,8 @@ struct WebhookSubscriptionController: RouteCollection {
     }
 
     func create(req: Request) async throws -> Response {
-        let organizationID = try requireOrganizationID(req)
-        try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
-        let user = try req.auth.require(User.self)
+        let organizationID = try await authorizedOrganizationID("webhook:manage", on: req)
+        let user = try req.requireActingUser("Creating a webhook subscription")
 
         let request = try req.content.decodeValidated(CreateWebhookSubscriptionRequest.self)
         try await validateTargetURL(request.url, on: req)
@@ -73,16 +72,12 @@ struct WebhookSubscriptionController: RouteCollection {
     }
 
     func get(req: Request) async throws -> WebhookSubscriptionResponse {
-        let subscription = try await requireSubscription(req)
-        try await OrganizationAccessService.requireMember(
-            organizationID: subscription.$organization.id, on: req)
+        let subscription = try await authorizedSubscription("webhook:read", on: req)
         return WebhookSubscriptionResponse(from: subscription)
     }
 
     func update(req: Request) async throws -> WebhookSubscriptionResponse {
-        let subscription = try await requireSubscription(req)
-        try await OrganizationAccessService.requireAdmin(
-            organizationID: subscription.$organization.id, on: req)
+        let subscription = try await authorizedSubscription("webhook:manage", on: req)
 
         let request = try req.content.decodeValidated(UpdateWebhookSubscriptionRequest.self)
         if let name = request.name {
@@ -109,9 +104,7 @@ struct WebhookSubscriptionController: RouteCollection {
     }
 
     func delete(req: Request) async throws -> HTTPStatus {
-        let subscription = try await requireSubscription(req)
-        try await OrganizationAccessService.requireAdmin(
-            organizationID: subscription.$organization.id, on: req)
+        let subscription = try await authorizedSubscription("webhook:manage", on: req)
 
         try await subscription.delete(on: req.db)
         return .noContent
@@ -120,9 +113,7 @@ struct WebhookSubscriptionController: RouteCollection {
     // MARK: - Secret rotation
 
     func rotateSecret(req: Request) async throws -> WebhookSubscriptionWithSecretResponse {
-        let subscription = try await requireSubscription(req)
-        try await OrganizationAccessService.requireAdmin(
-            organizationID: subscription.$organization.id, on: req)
+        let subscription = try await authorizedSubscription("webhook:manage", on: req)
 
         let secret = WebhookSubscription.generateSigningSecret()
         subscription.signingSecret = try req.secretsEncryption.encrypt(secret)
@@ -139,9 +130,7 @@ struct WebhookSubscriptionController: RouteCollection {
     /// bypassing its event-type selection — the point is proving the endpoint
     /// plus signature verification end to end.
     func sendTestEvent(req: Request) async throws -> WebhookDeliveryResponse {
-        let subscription = try await requireSubscription(req)
-        try await OrganizationAccessService.requireAdmin(
-            organizationID: subscription.$organization.id, on: req)
+        let subscription = try await authorizedSubscription("webhook:manage", on: req)
         guard subscription.isActive else {
             throw Abort(.conflict, reason: "Subscription is disabled")
         }
@@ -172,14 +161,11 @@ struct WebhookSubscriptionController: RouteCollection {
 
     // MARK: - Delivery history
 
-    /// Admin-only, unlike the subscription list: delivery rows carry frozen
-    /// event payloads (resource names, error strings, quota numbers) from
-    /// *any* project in the organization, which bare org membership does not
-    /// otherwise grant a view of (PR #668 review).
+    /// Delivery rows carry frozen event payloads (resource names, error
+    /// strings, quota numbers) from *any* project in the organization (PR #668
+    /// review), which is one of the reasons `webhook:read` is an admin action.
     func listDeliveries(req: Request) async throws -> [WebhookDeliveryResponse] {
-        let subscription = try await requireSubscription(req)
-        try await OrganizationAccessService.requireAdmin(
-            organizationID: subscription.$organization.id, on: req)
+        let subscription = try await authorizedSubscription("webhook:read", on: req)
 
         let limit = try req.intQuery("limit", default: 50, in: 1...200)
         let deliveries = try await WebhookDelivery.query(on: req.db)
@@ -195,9 +181,7 @@ struct WebhookSubscriptionController: RouteCollection {
     }
 
     func redeliver(req: Request) async throws -> WebhookDeliveryResponse {
-        let subscription = try await requireSubscription(req)
-        try await OrganizationAccessService.requireAdmin(
-            organizationID: subscription.$organization.id, on: req)
+        let subscription = try await authorizedSubscription("webhook:manage", on: req)
         guard subscription.isActive else {
             throw Abort(.conflict, reason: "Subscription is disabled")
         }
@@ -262,8 +246,19 @@ struct WebhookSubscriptionController: RouteCollection {
         return id
     }
 
-    private func requireSubscription(_ req: Request) async throws -> WebhookSubscription {
+    /// The path's organization, once the caller may `action` on it.
+    private func authorizedOrganizationID(_ action: String, on req: Request) async throws -> UUID {
         let organizationID = try requireOrganizationID(req)
+        try await OrganizationAccessService.requireOrganizationAction(
+            action, organizationID: organizationID, on: req)
+        return organizationID
+    }
+
+    /// The path's subscription, once the caller may `action` on its
+    /// organization. Authorizing first keeps a refused caller from telling a
+    /// real subscription id from a made-up one.
+    private func authorizedSubscription(_ action: String, on req: Request) async throws -> WebhookSubscription {
+        let organizationID = try await authorizedOrganizationID(action, on: req)
         guard let raw = req.parameters.get("webhookID"), let id = UUID(uuidString: raw) else {
             throw Abort(.badRequest, reason: "Invalid webhook ID")
         }

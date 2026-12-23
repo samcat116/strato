@@ -195,9 +195,8 @@ never joined. Nothing covered the route.
 
 ### Open findings (documented, not fixed)
 
-| Endpoint | Leaks | Notes |
-| -- | -- | -- |
-| `GET /api/organizations/:id/webhooks` | every subscription in the org, **including delivery URLs** | no `webhook:*` actions in the registry, so there is nothing to decide on yet — registering them comes first |
+No row is left in this table; the last two are described below as fixed. The
+weaker container gates at the end of this section are still worth revisiting.
 
 Fixed since: `GET /api/projects` took its candidates from membership rows, so a
 binding reaching a project in an organization the caller is not a member of was
@@ -214,6 +213,12 @@ mutations, on the organization (groups are not IAM nodes). Bare membership
 carries neither, so a member needs at least `viewer` to see groups. The two
 project create routes moved the same way, from `org:read` to `project:create`
 on the organization or folder the project goes in.
+
+`GET /api/organizations/:id/webhooks` returned every subscription, including
+delivery URLs, to any organization member. Webhooks, SSF streams, SCIM tokens,
+and registry pull secrets borrowed `org:read`, `org:update`, or
+`iam:setPolicy`; each now decides a `read` and a `manage` action of its own
+(STR-410).
 
 Weaker container gates worth revisiting (SUSPECT, not confirmed leaks):
 `GET /api/projects/:id/images` (`view_project` where `image` is its own node

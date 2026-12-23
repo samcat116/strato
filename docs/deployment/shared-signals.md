@@ -29,7 +29,7 @@ Purge events never delete data — deletion stays a human decision. Every receiv
 
 ## API
 
-All management endpoints are organization-scoped (`/api/organizations/:orgID/ssf-streams`); reads require membership, mutations require org admin.
+All management endpoints are organization-scoped (`/api/organizations/:orgID/ssf-streams`); reads decide `ssf:read` and mutations `ssf:manage` on the organization. The `admin` role carries both; a custom role can grant either.
 
 ```
 GET/POST           /api/organizations/:orgID/ssf-streams

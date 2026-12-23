@@ -46,7 +46,7 @@ function isExpired(token: SCIMToken): boolean {
 export function SCIMTokensSection({ orgId, canManage }: SCIMTokensSectionProps) {
   const [createOpen, setCreateOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<SCIMToken | null>(null);
-  const { data: tokens = [], isLoading } = useSCIMTokens(orgId, canManage);
+  const { data: tokens = [], isLoading } = useSCIMTokens(orgId);
   const updateToken = useUpdateSCIMToken(orgId);
   const deleteToken = useDeleteSCIMToken(orgId);
   const [togglePendingId, setTogglePendingId] = useState<string | null>(null);
@@ -102,11 +102,7 @@ export function SCIMTokensSection({ orgId, canManage }: SCIMTokensSectionProps) 
           provision and deprovision users in this organization via SCIM.
         </p>
 
-        {!canManage ? (
-          <p className="text-sm text-muted-foreground">
-            You need admin rights to manage SCIM tokens.
-          </p>
-        ) : isLoading ? (
+        {isLoading ? (
           <div className="space-y-2">
             {[...Array(2)].map((_, i) => (
               <Skeleton key={i} className="h-12 w-full bg-muted" />
@@ -114,7 +110,8 @@ export function SCIMTokensSection({ orgId, canManage }: SCIMTokensSectionProps) 
           </div>
         ) : tokens.length === 0 ? (
           <div className="text-center py-8 text-muted-foreground">
-            No SCIM tokens yet. Create one to connect your identity provider.
+            No SCIM tokens yet.
+            {canManage && " Create one to connect your identity provider."}
           </div>
         ) : (
           <Table>
@@ -135,9 +132,11 @@ export function SCIMTokensSection({ orgId, canManage }: SCIMTokensSectionProps) 
                 <TableHead className="text-muted-foreground font-medium">
                   Last Used
                 </TableHead>
-                <TableHead className="text-muted-foreground font-medium text-right">
-                  Actions
-                </TableHead>
+                {canManage && (
+                  <TableHead className="text-muted-foreground font-medium text-right">
+                    Actions
+                  </TableHead>
+                )}
               </TableRow>
             </TableHeader>
             <TableBody className="divide-y divide-border">
@@ -181,38 +180,40 @@ export function SCIMTokensSection({ orgId, canManage }: SCIMTokensSectionProps) 
                         ? formatDateTime(token.lastUsedAt)
                         : "Never"}
                     </TableCell>
-                    <TableCell className="text-right">
-                      <div className="flex items-center justify-end gap-1">
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          className="text-muted-foreground hover:text-foreground"
-                          onClick={() => handleToggleActive(token)}
-                          disabled={togglePendingId === token.id}
-                          aria-label={
-                            token.isActive
-                              ? `Deactivate ${token.name}`
-                              : `Activate ${token.name}`
-                          }
-                          title={token.isActive ? "Deactivate" : "Activate"}
-                        >
-                          {togglePendingId === token.id ? (
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                          ) : (
-                            <Power className="h-4 w-4" />
-                          )}
-                        </Button>
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-                          onClick={() => setDeleteTarget(token)}
-                          aria-label={`Delete ${token.name}`}
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
-                    </TableCell>
+                    {canManage && (
+                      <TableCell className="text-right">
+                        <div className="flex items-center justify-end gap-1">
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            className="text-muted-foreground hover:text-foreground"
+                            onClick={() => handleToggleActive(token)}
+                            disabled={togglePendingId === token.id}
+                            aria-label={
+                              token.isActive
+                                ? `Deactivate ${token.name}`
+                                : `Activate ${token.name}`
+                            }
+                            title={token.isActive ? "Deactivate" : "Activate"}
+                          >
+                            {togglePendingId === token.id ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                              <Power className="h-4 w-4" />
+                            )}
+                          </Button>
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                            onClick={() => setDeleteTarget(token)}
+                            aria-label={`Delete ${token.name}`}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      </TableCell>
+                    )}
                   </TableRow>
                 );
               })}

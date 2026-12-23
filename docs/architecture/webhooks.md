@@ -45,11 +45,12 @@ moment (image import finished, snapshot completed, floating IP attached, …).
 `WebhookSubscription` rows are org-scoped configuration (managed under
 **Settings → Webhooks** in the UI, or `/api/organizations/:orgID/webhooks`):
 target URL, selected event types (empty = all), an optional project scope
-filter, an active flag, and a per-subscription signing secret. Org members can
-read subscription configuration; org admins mutate, and delivery history is
-admin-only too — delivery rows carry frozen event payloads (resource names,
-error strings) from any project in the organization (the same
-`OrganizationAccessService` Cedar gates as SSF streams).
+filter, an active flag, and a per-subscription signing secret. Reads, delivery
+history included, decide `webhook:read` on the organization and everything else
+decides `webhook:manage`. Both sit in the `admin` role: a target URL often
+embeds the receiver's token, and delivery rows carry frozen event payloads
+(resource names, error strings) from any project in the organization. A custom
+role can grant `webhook:read` on its own.
 
 - **Secrets** are generated server-side (`whsec_…`), stored encrypted at rest
   by `SecretsEncryptionService`, and shown exactly once — in the create and

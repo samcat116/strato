@@ -3143,13 +3143,13 @@ export interface paths {
         };
         /**
          * List groups
-         * @description Returns every group in the organization, sorted by name, with member counts.
+         * @description Requires `group:read` on the organization. Returns every group, sorted by name, with member counts.
          */
         get: operations["listGroups"];
         put?: never;
         /**
          * Create a group
-         * @description Organization admins only. Group names must be unique within the organization.
+         * @description Requires `group:manage` on the organization. Group names must be unique within the organization.
          */
         post: operations["createGroup"];
         delete?: never;
@@ -3170,17 +3170,20 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Get a group */
+        /**
+         * Get a group
+         * @description Requires `group:read` on the organization.
+         */
         get: operations["getGroup"];
         /**
          * Update a group
-         * @description Organization admins only. Only `name` and `description` are mutable.
+         * @description Requires `group:manage` on the organization. Only `name` and `description` are mutable.
          */
         put: operations["updateGroup"];
         post?: never;
         /**
          * Delete a group
-         * @description Organization admins only. Memberships are removed along with the group.
+         * @description Requires `group:manage` on the organization. Memberships are removed along with the group.
          */
         delete: operations["deleteGroup"];
         options?: never;
@@ -3200,17 +3203,20 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** List group members */
+        /**
+         * List group members
+         * @description Requires `group:read` on the organization.
+         */
         get: operations["listGroupMembers"];
         put?: never;
         /**
          * Add members to a group
-         * @description Organization admins only. Users that are not members of the owning organization are skipped rather than failing the request, so a 200 does not guarantee every id in `userIds` was added.
+         * @description Requires `group:manage` on the organization. Users that are not members of the owning organization are skipped rather than failing the request, so a 200 does not guarantee every id in `userIds` was added.
          */
         post: operations["addGroupMembers"];
         /**
          * Remove members from a group
-         * @description Organization admins only. Removals are idempotent — ids that are not members are ignored.
+         * @description Requires `group:manage` on the organization. Removals are idempotent — ids that are not members are ignored.
          */
         delete: operations["removeGroupMembers"];
         options?: never;
@@ -3237,7 +3243,7 @@ export interface paths {
         post?: never;
         /**
          * Remove one member from a group
-         * @description Organization admins only. Idempotent — removing a non-member still returns 200.
+         * @description Requires `group:manage` on the organization. Idempotent — removing a non-member still returns 200.
          */
         delete: operations["removeGroupMember"];
         options?: never;
@@ -3785,13 +3791,13 @@ export interface paths {
         };
         /**
          * List a project's registry pull secrets
-         * @description Metadata only — the secret value is never returned.
+         * @description Requires `registrycredential:read` on the project. Metadata only — the secret value is never returned.
          */
         get: operations["listRegistryPullSecrets"];
         put?: never;
         /**
          * Add a registry pull secret to a project
-         * @description Requires project admin. The registry host is normalized the same way image references are (scheme and path stripped, Docker Hub aliases collapsed to `docker.io`); a project may hold only one credential per normalized host.
+         * @description Requires `registrycredential:manage` on the project. The registry host is normalized the same way image references are (scheme and path stripped, Docker Hub aliases collapsed to `docker.io`); a project may hold only one credential per normalized host.
          */
         post: operations["createRegistryPullSecret"];
         delete?: never;
@@ -3815,13 +3821,13 @@ export interface paths {
         get?: never;
         /**
          * Rotate a registry pull secret
-         * @description Requires project admin. The registry host is immutable; omitting `secret` keeps the stored value.
+         * @description Requires `registrycredential:manage` on the project. The registry host is immutable; omitting `secret` keeps the stored value.
          */
         put: operations["updateRegistryPullSecret"];
         post?: never;
         /**
          * Delete a registry pull secret
-         * @description Requires project admin. Subsequent pulls for that registry become anonymous.
+         * @description Requires `registrycredential:manage` on the project. Subsequent pulls for that registry become anonymous.
          */
         delete: operations["deleteRegistryPullSecret"];
         options?: never;
@@ -5225,13 +5231,13 @@ export interface paths {
         };
         /**
          * List an organization's SCIM tokens
-         * @description Requires organization admin (or system admin). Only the token prefix is returned; the secret is shown once at creation.
+         * @description Requires `scim:read` on the organization. Only the token prefix is returned; the secret is shown once at creation.
          */
         get: operations["listSCIMTokens"];
         put?: never;
         /**
          * Create a SCIM token
-         * @description Requires organization admin. The response is the only time the full `scim_`-prefixed token value is returned.
+         * @description Requires `scim:manage` on the organization. The response is the only time the full `scim_`-prefixed token value is returned.
          */
         post: operations["createSCIMToken"];
         delete?: never;
@@ -5252,20 +5258,23 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Get a SCIM token */
+        /**
+         * Get a SCIM token
+         * @description Requires `scim:read` on the organization.
+         */
         get: operations["getSCIMToken"];
         put?: never;
         post?: never;
         /**
          * Delete a SCIM token
-         * @description Requires organization admin. Revokes the token immediately.
+         * @description Requires `scim:manage` on the organization. Revokes the token immediately.
          */
         delete: operations["deleteSCIMToken"];
         options?: never;
         head?: never;
         /**
          * Update a SCIM token
-         * @description Only `name` and `isActive` are mutable. Requires organization admin.
+         * @description Only `name` and `isActive` are mutable. Requires `scim:manage` on the organization.
          */
         patch: operations["updateSCIMToken"];
         trace?: never;
@@ -5493,13 +5502,13 @@ export interface paths {
         };
         /**
          * List an organization's Shared Signals streams
-         * @description Requires organization membership.
+         * @description Requires `ssf:read` on the organization.
          */
         get: operations["listSSFStreams"];
         put?: never;
         /**
          * Create a Shared Signals stream
-         * @description Requires organization admin. Records the transmitter configuration only; the stream is created at the transmitter by the separate `register` call.
+         * @description Requires `ssf:manage` on the organization. Records the transmitter configuration only; the stream is created at the transmitter by the separate `register` call.
          */
         post: operations["createSSFStream"];
         delete?: never;
@@ -5520,17 +5529,20 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Get a Shared Signals stream */
+        /**
+         * Get a Shared Signals stream
+         * @description Requires `ssf:read` on the organization.
+         */
         get: operations["getSSFStream"];
         /**
          * Update a Shared Signals stream
-         * @description Requires organization admin. Omitted fields are left unchanged. The transmitter URL and delivery method are immutable.
+         * @description Requires `ssf:manage` on the organization. Omitted fields are left unchanged. The transmitter URL and delivery method are immutable.
          */
         put: operations["updateSSFStream"];
         post?: never;
         /**
          * Delete a Shared Signals stream
-         * @description Requires organization admin. Best-effort deletes the stream at the transmitter before removing the local record.
+         * @description Requires `ssf:manage` on the organization. Best-effort deletes the stream at the transmitter before removing the local record.
          */
         delete: operations["deleteSSFStream"];
         options?: never;
@@ -5554,7 +5566,7 @@ export interface paths {
         put?: never;
         /**
          * Register a stream at the transmitter
-         * @description Requires organization admin. Creates the stream at the transmitter. For push streams the response carries the inbound bearer token — it is stored hashed and shown only once.
+         * @description Requires `ssf:manage` on the organization. Creates the stream at the transmitter. For push streams the response carries the inbound bearer token — it is stored hashed and shown only once.
          */
         post: operations["registerSSFStream"];
         delete?: never;
@@ -5579,7 +5591,7 @@ export interface paths {
         put?: never;
         /**
          * Request a verification event
-         * @description Requires organization admin. Asks the transmitter to emit a verification SET; arrival is observed asynchronously via `verifiedAt`.
+         * @description Requires `ssf:manage` on the organization. Asks the transmitter to emit a verification SET; arrival is observed asynchronously via `verifiedAt`.
          */
         post: operations["verifySSFStream"];
         delete?: never;
@@ -5602,7 +5614,7 @@ export interface paths {
         };
         /**
          * Get transmitter-side stream status
-         * @description Requires organization membership. Proxied live from the transmitter.
+         * @description Requires `ssf:read` on the organization. Proxied live from the transmitter.
          */
         get: operations["getSSFStreamStatus"];
         put?: never;
@@ -5629,7 +5641,7 @@ export interface paths {
         put?: never;
         /**
          * Drain a poll-delivery stream now
-         * @description Requires organization admin. Performs an immediate RFC 8936 poll and reports how many security events were processed.
+         * @description Requires `ssf:manage` on the organization. Performs an immediate RFC 8936 poll and reports how many security events were processed.
          */
         post: operations["pollSSFStream"];
         delete?: never;
@@ -5673,13 +5685,13 @@ export interface paths {
         };
         /**
          * List an organization's webhook subscriptions
-         * @description Requires organization membership.
+         * @description Requires `webhook:read` on the organization.
          */
         get: operations["listWebhooks"];
         put?: never;
         /**
          * Create a webhook subscription
-         * @description Requires organization admin. The target URL is validated against the SSRF guard. The response carries the generated signing secret — it is stored encrypted and this is the only time it is shown.
+         * @description Requires `webhook:manage` on the organization. The target URL is validated against the SSRF guard. The response carries the generated signing secret — it is stored encrypted and this is the only time it is shown.
          */
         post: operations["createWebhook"];
         delete?: never;
@@ -5700,17 +5712,20 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Get a webhook subscription */
+        /**
+         * Get a webhook subscription
+         * @description Requires `webhook:read` on the organization.
+         */
         get: operations["getWebhook"];
         /**
          * Update a webhook subscription
-         * @description Requires organization admin. Omitted fields are left unchanged. Re-activating a subscription clears its failure bookkeeping (and any auto-disable reason).
+         * @description Requires `webhook:manage` on the organization. Omitted fields are left unchanged. Re-activating a subscription clears its failure bookkeeping (and any auto-disable reason).
          */
         put: operations["updateWebhook"];
         post?: never;
         /**
          * Delete a webhook subscription
-         * @description Requires organization admin. Also removes its delivery history.
+         * @description Requires `webhook:manage` on the organization. Also removes its delivery history.
          */
         delete: operations["deleteWebhook"];
         options?: never;
@@ -5734,7 +5749,7 @@ export interface paths {
         put?: never;
         /**
          * Rotate a webhook's signing secret
-         * @description Requires organization admin. Replaces the signing secret immediately; the response is the only time the new secret is shown.
+         * @description Requires `webhook:manage` on the organization. Replaces the signing secret immediately; the response is the only time the new secret is shown.
          */
         post: operations["rotateWebhookSecret"];
         delete?: never;
@@ -5759,7 +5774,7 @@ export interface paths {
         put?: never;
         /**
          * Enqueue a test event
-         * @description Requires organization admin. Enqueues a `webhook.test` delivery for this subscription (bypassing its event-type selection); the delivery sweep posts it like any other event.
+         * @description Requires `webhook:manage` on the organization. Enqueues a `webhook.test` delivery for this subscription (bypassing its event-type selection); the delivery sweep posts it like any other event.
          */
         post: operations["sendWebhookTestEvent"];
         delete?: never;
@@ -5785,7 +5800,7 @@ export interface paths {
         };
         /**
          * List a webhook's recent deliveries
-         * @description Requires organization admin — delivery payloads carry operational detail from any project in the organization. Most recently updated first. Terminal deliveries are pruned after the history retention window.
+         * @description Requires `webhook:read` on the organization: delivery payloads carry operational detail from any project in the organization. Most recently updated first. Terminal deliveries are pruned after the history retention window.
          */
         get: operations["listWebhookDeliveries"];
         put?: never;
@@ -5814,7 +5829,7 @@ export interface paths {
         put?: never;
         /**
          * Re-enqueue a delivery
-         * @description Requires organization admin. Resets a terminal (succeeded, dead, or dropped) delivery to pending with a fresh attempt budget; the delivery sweep posts it again.
+         * @description Requires `webhook:manage` on the organization. Resets a terminal (succeeded, dead, or dropped) delivery to pending with a fresh attempt budget; the delivery sweep posts it again.
          */
         post: operations["redeliverWebhookDelivery"];
         delete?: never;
