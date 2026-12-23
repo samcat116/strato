@@ -665,9 +665,14 @@ plane's own binary, started without a database or Valkey connection. With
   files come from `DNSZoneFileRenderer`, which the hypervisors' resolvers use too.
 - **Serials.** `dns_zone_serials` keeps each zone's serial and a hash of its
   contents. A changed hash sets the serial to the larger of the old one plus one
-  and the current time, so it stays above what secondaries have seen even after
-  the database is restored from a backup. Rows outlive a zone that is turned off,
-  for the same reason. An advisory lock makes replicas take turns.
+  and the current time. Rows outlive a zone that is turned off, so turning it on
+  again does not start lower. An advisory lock makes replicas take turns.
+- **Restoring the database** brings back older serials, and DNS servers ignore a
+  zone whose serial went down. The exporter compares each zone with the file it
+  has already written. When one went back, it requests the zones again with
+  `?serialsAbove=<serial>`, and the control plane moves them past it. An exporter
+  that starts with an empty directory has nothing to compare. If its secondaries
+  have seen later serials, change any record in the zone after the restore.
 - **When the control plane is down** the files stay as they are and CoreDNS keeps
   answering. `strato_dns_export_last_success_timestamp_seconds` shows how old they
   may be.

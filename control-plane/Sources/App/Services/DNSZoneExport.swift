@@ -37,7 +37,15 @@ struct DNSZoneExport: Content, Equatable {
     /// The whole read runs under one deployment-wide lock. Replicas would
     /// otherwise race, and the one that read older rows could publish them under
     /// the newer serial.
-    static func current(on db: any Database, logger: Logger) async throws -> Self {
+    ///
+    /// Unchanged zones get a new serial too when theirs is not above
+    /// `serialsAbove`, which an exporter sends after a database restore. The
+    /// stored serial and hash then both date from the backup, so they agree with
+    /// each other, while CoreDNS and its secondaries hold a later serial and
+    /// would ignore the restored one.
+    static func current(
+        on db: any Database, serialsAbove floor: UInt32? = nil, logger: Logger
+    ) async throws -> Self {
         try await db.transaction { tx in
             guard let sql = tx as? any SQLDatabase else { preconditionFailure("SQL required") }
             try await AdvisoryLock.acquireTransactionLock(.singleton(.dnsExport), on: tx)
@@ -59,10 +67,13 @@ struct DNSZoneExport: Content, Equatable {
                 let hash = SHA256.hash(data: Data(unnumbered.contents.utf8))
                     .map { String(format: "%02x", $0) }.joined()
                 let serial: Int64
-                if let current = storedByName[zone.origin], current.contentHash == hash {
+                if let current = storedByName[zone.origin], current.contentHash == hash,
+                    current.serial > Int64(floor ?? 0)
+                {
                     serial = current.serial
                 } else {
-                    serial = try await advanceSerial(of: zone.origin, contentHash: hash, on: sql)
+                    serial = try await advanceSerial(
+                        of: zone.origin, contentHash: hash, above: floor ?? 0, on: sql)
                     changed.append(.string(zone.origin))
                     diagnostics.append(contentsOf: unnumbered.diagnostics)
                 }
@@ -94,15 +105,19 @@ struct DNSZoneExport: Content, Equatable {
         }
     }
 
-    /// At least the current time, so a database restored from a backup does not
-    /// resume below serials that secondaries have already seen.
+    /// At least the current time, so a zone that changes after its database was
+    /// restored from a backup does not resume below serials already served.
+    ///
+    /// A `floor` more than a day ahead of the clock counts as a day ahead: a
+    /// wrong one must not use up the 32 bits a serial has.
     private static func advanceSerial(
-        of name: String, contentHash: String, on sql: any SQLDatabase
+        of name: String, contentHash: String, above floor: UInt32, on sql: any SQLDatabase
     ) async throws -> Int64 {
         let row = try await sql.raw(
             """
             INSERT INTO dns_zone_serials (name, serial, content_hash)
-            VALUES (\(bind: name), extract(epoch FROM clock_timestamp())::bigint, \(bind: contentHash))
+            SELECT \(bind: name), GREATEST(now, LEAST(\(bind: Int64(floor))::bigint, now + 86400) + 1), \(bind: contentHash)
+            FROM (SELECT extract(epoch FROM clock_timestamp())::bigint AS now) AS clock
             ON CONFLICT (name) DO UPDATE SET
                 serial = GREATEST(dns_zone_serials.serial + 1, EXCLUDED.serial),
                 content_hash = EXCLUDED.content_hash
