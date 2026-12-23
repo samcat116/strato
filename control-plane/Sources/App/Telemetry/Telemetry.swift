@@ -1277,6 +1277,14 @@ enum Telemetry {
         ).increment()
     }
 
+    /// When the DNS zone exporter last confirmed that its files match the
+    /// control plane. Changed or not: a stale value means it cannot reach it.
+    static func recordDNSExportSuccess(at date: Date = Date(), factory: (any MetricsFactory)? = nil) {
+        recordGauge(
+            label: "strato_dns_export_last_success_timestamp_seconds", value: date.timeIntervalSince1970,
+            factory: factory)
+    }
+
     // MARK: - Metric construction
 
     private static func recordGauge(

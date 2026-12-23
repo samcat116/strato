@@ -38,6 +38,9 @@ enum AdvisoryLockNamespace: Int32, CaseIterable, Sendable {
     // Serializes folder creates and moves within one organization, so the
     // ancestry and depth each one validated are still true when it commits.
     case folderTree = 15
+    // Deployment-wide, so replicas agree on each exported zone's serial.
+    // The export acquires no other advisory lock while holding it.
+    case dnsExport = 16
 
     /// Stable, bounded label used in logs, metrics, and operator tooling.
     var name: String {
@@ -58,6 +61,7 @@ enum AdvisoryLockNamespace: Int32, CaseIterable, Sendable {
         case .floatingIPSiteAdmission: "floating_ip_site_admission"
         case .vmPlacement: "vm_placement"
         case .folderTree: "folder_tree"
+        case .dnsExport: "dns_export"
         }
     }
 }

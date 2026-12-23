@@ -17,8 +17,8 @@ which is the control plane's own binary, keeps CoreDNS's zone files current. It
 learns of changes from the control plane as they happen and does not poll the
 database. Clients are given the VMs' private addresses.
 
-Only the zone setting, its API and its CLI commands exist so far. The exporter
-and its deployment follow in STR-427 and STR-428.
+The zone setting, its API, its CLI commands and the exporter exist. The Compose
+and Helm deployment follows in STR-428.
 
 ## Context
 
@@ -43,20 +43,26 @@ only one of them can be reached. That is a routing defect of its own, STR-425.
    plane, which answers when a zone changes. This is how agents already learn
    of desired state. The exporter has no database access, and if the control
    plane is down CoreDNS keeps serving the last files.
-4. **A zone is private until a system administrator turns it on.** The setting
+4. **The exporter signs in with a deployment secret.** `DNS_EXPORT_TOKEN` is
+   set on the control plane and the exporter, and opens the export endpoint and
+   nothing else. Without it the endpoint does not exist.
+5. **The control plane decides serials.** Each exported zone has a stored serial
+   that goes up when its contents change and never goes down, so secondaries and
+   CoreDNS notice every change whichever replica rendered it.
+6. **A zone is private until a system administrator turns it on.** The setting
    is `inboundEnabled` on the zone, changed through
    `PUT /api/dns-zones/{id}/inbound` with the platform action
    `platform:manageInboundDNS`.
-5. **A name has one owner outside.** Two projects may both have
+7. **A name has one owner outside.** Two projects may both have
    `corp.example.com`, but only one can be on. A zone also cannot be on beneath
    or above another project's zone that is on, because the more specific zone
    would take names from the other.
-6. **A zone that is on cannot be renamed.** The administrator approved a name,
+8. **A zone that is on cannot be renamed.** The administrator approved a name,
    and a rename would let someone who can edit the zone claim a different one.
-7. **Record views apply.** A record in the `external` view is left out, because
+9. **Record views apply.** A record in the `external` view is left out, because
    these clients are on the operator's own network and see the internal side.
-8. **Nothing listens by default.** A deployment that turns this on must name
-   the addresses to listen on and the client ranges to answer.
+10. **Nothing listens by default.** A deployment that turns this on must name
+    the addresses to listen on and the client ranges to answer.
 
 ## Consequences
 
@@ -85,6 +91,10 @@ only one of them can be reached. That is a routing defect of its own, STR-425.
 - **An exporter that polls the database.** Simpler, but slower to notice a
   change, a constant load when nothing changes, and another holder of database
   credentials.
+- **A service account for the exporter.** Service accounts sign in with a SPIFFE
+  JWT-SVID, which a deployment may not have, and no role grants reading zones
+  across every organization. Adding one would be a wider permission than the one
+  endpoint the exporter needs.
 - **Write to an external DNS provider.** That is publication of public names,
   which is phase 6 of the DNS roadmap and serves a different need.
 - **Leave the setting to project administrators.** Outside clients share one

@@ -672,6 +672,8 @@ final class IAMAuthorizerBackstopTests {
         #expect(M.classify(path: "/api/projects/\(id)/images/\(id)/download") == .isPublic)
         #expect(M.classify(path: "/api/sandboxes/\(id)/snapshots/\(id)/artifacts/rootfs") == .isPublic)
         #expect(M.classify(path: "/agent/desired-state") == .isPublic)
+        #expect(M.classify(path: "/dns-export/zones") == .isPublic)
+        #expect(M.classify(path: "/dns-export/zones-other") == nil)
         #expect(M.classify(path: "/api/agent-enrollments/install") == .isPublic)
         #expect(M.classify(path: "/api/agent-enrollments/bootstrap") == .isPublic)
         // Matched exactly, not by prefix: neither a sibling under `/agent/` nor

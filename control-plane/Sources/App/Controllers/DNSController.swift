@@ -247,6 +247,10 @@ struct DNSController: RouteCollection {
         req.logger.info(
             "DNS zone deleted",
             metadata: ["dnsZoneId": .string(zoneID.uuidString), "name": .string(zone.name)])
+        // No agent has an unattached zone, but the outside exporter may.
+        if zone.inboundEnabled {
+            await req.application.agentService.syncDesiredStateToFleet()
+        }
         return .noContent
     }
 
@@ -280,6 +284,7 @@ struct DNSController: RouteCollection {
         }
 
         if changed {
+            await req.application.agentService.syncDesiredStateToFleet()
             let event: AuditEventType = enabled ? .dnsInboundEnabled : .dnsInboundDisabled
             await req.audit.record(
                 AuditRecord(

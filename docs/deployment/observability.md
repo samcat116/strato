@@ -328,6 +328,7 @@ freshness decisions must use that receipt time, not the agent's wall clock.
 | `strato_scheduler_placement_duration_seconds` | timer | `strategy` | Placement selection latency |
 | `strato_agent_poll_total` | counter | `mode` = `conditional` \| `unconditional`, `outcome` = `served` \| `not_modified` \| `assembly_budget_exhausted` \| `park_refused` | A desired-state poll resolved. `served` is a full `200` payload; the other outcomes are conditional polls that finish with `304` |
 | `strato_agent_desired_state_last_full_refetch_timestamp_seconds` | gauge | `agent` = agent name | Unix timestamp of the last full `200` payload served for a request without `If-None-Match`. Conditional requests and failed response assembly do not update it |
+| `strato_dns_export_last_success_timestamp_seconds` | gauge | — | Emitted by the `App dns-export` process, not the control plane. Unix timestamp of its last successful answer from the control plane, changed or not. The exporter asks again within about a minute, so alert when it is more than 5 minutes old: outside DNS clients are being answered from old zone files |
 
 ### Interactive sessions (console and exec)
 

@@ -283,5 +283,7 @@ extension Application {
         // STR-426: a system administrator may publish a zone to clients
         // outside the overlay. Existing zones stay private.
         migrations.add(AddInboundToDNSZone())
+        // STR-427: serials for the exported zone files.
+        migrations.add(CreateDNSZoneSerials())
     }
 }

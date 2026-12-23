@@ -124,6 +124,11 @@ info:
       contacts the guest, which may be paused for checkpoint validation.
     - `POST /agent/vms/{vmID}/jwt-svid` — placement-checked guest JWT-SVID
       issuance for the hosting agent (SPIFFE mTLS).
+    - `GET /dns-export/zones` — the zone files for outside DNS clients, read by
+      the DNS exporter. Authenticated by the deployment's `DNS_EXPORT_TOKEN` as
+      a bearer token, `404` when none is set. A long-poll like
+      `GET /agent/desired-state`: `200` with an `ETag`, or `304`. See
+      `docs/architecture/dns.md`.
     - `GET /api/vms/{vmID}/console` — VM serial console (WebSocket).
     - `POST /api/vms/{vmID}/console/vnc` + `GET
       /api/vms/{vmID}/console/vnc/{sessionID}/attach` — VM graphics console
