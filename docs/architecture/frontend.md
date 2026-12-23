@@ -194,7 +194,11 @@ The most involved pieces:
   health charts — there is deliberately no chart library dependency.
 - **Workload identity** (`components/workload-identity/`): the SPIFFE/SPIRE
   view, built as a presentational component over data from
-  `lib/api/workload-identity.ts`.
+  `lib/api/workload-identity.ts`, with the workload registry below it.
+- **Project integrations and governance** (`components/project-integrations/`,
+  `components/governance/`): one component per section, over the query hooks in
+  `use-project-integrations.ts` and `use-governance.ts`. "Who can?" gets its
+  resource names from the lists the viewer can read and falls back to IDs.
 
 ## Authentication flow
 
