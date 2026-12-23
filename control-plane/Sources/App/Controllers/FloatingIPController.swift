@@ -240,6 +240,9 @@ struct FloatingIPController: RouteCollection {
         let poolID = try pool.requireID()
         let preparedGateway = canonicalGateway
         let committed = try await req.db.transaction { db -> FloatingIPPool in
+            // No address may be allocated while the pool changes, because the
+            // site decides which ones are free.
+            try await IPAMService.lockFloatingIPPoolAllocation(poolID, on: db)
             // Lock the destination admission scope before the row: requests
             // entering that site must see each other's committed CIDRs.
             try await AdvisoryLock.acquireTransactionLock(.object(.floatingIPSiteAdmission, id: siteId), on: db)

@@ -251,6 +251,18 @@ struct SiteUplinkAddressTests {
             let network = try await fixture.createNetwork("a", 1, project: 0).content.decode(NetworkResponse.self)
             #expect(network.uplinkAddress == "192.0.2.3")
             #expect(try await allocate() == "192.0.2.8")
+
+            // The pool moved after the request read it: its new site's range counts.
+            let elsewhere = try await TestDataBuilder(db: fixture.app.db).createSite(
+                name: "Elsewhere", organizationScope: .organization(fixture.organization.requireID()))
+            elsewhere.uplinkCIDR = "192.0.2.8/29"
+            try await elsewhere.save(on: fixture.app.db)
+            let moved = try #require(try await FloatingIPPool.find(pool.requireID(), on: fixture.app.db))
+            moved.$site.id = try elsewhere.requireID()
+            try await moved.save(on: fixture.app.db)
+            #expect(try await allocate() == "192.0.2.3")
+            for expected in 4...7 { #expect(try await allocate() == "192.0.2.\(expected)") }
+            #expect(try await allocate() == "192.0.2.16")
         }
     }
 
