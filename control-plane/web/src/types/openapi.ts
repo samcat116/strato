@@ -4327,6 +4327,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agents/{agentId}/actions/renew-credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The agent's id. */
+                agentId: components["parameters"]["AgentID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Renew an agent's node credentials
+         * @description Lets a registered node attest to SPIRE again. A node that was offline for longer than its SPIRE certificate lasts cannot rejoin by itself, because its join token works only once. Returns a `bootstrapCommand` to run on that node within an hour. It replaces the node's SPIRE identity and restarts its agents, and changes nothing else on the host.
+         *
+         *     The agent record and its workload placements are kept. Nothing changes in SPIRE until the command runs, at which point the node's previous identity stops working. Calling this again invalidates a command that has not been run. Requires `agent:renewCredentials`, which only system admins have unless a custom role grants it, and system admin while the agent hosts foreign-organization workloads.
+         */
+        post: operations["renewAgentCredentials"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agents/{agentId}/actions/update": {
         parameters: {
             query?: never;
@@ -9578,7 +9603,7 @@ export interface components {
             /** Format: uuid */
             organizationalUnitId?: string | null;
         };
-        /** @description A newly created enrollment. Returned only from the create endpoint, because it carries the one-time bootstrap bearer. */
+        /** @description A newly created enrollment, or one re-armed to renew a registered node's credentials. Returned only from those two endpoints, because it carries the one-time bootstrap bearer. */
         AgentEnrollmentDetail: {
             /** Format: uuid */
             id: string;
@@ -9592,7 +9617,7 @@ export interface components {
             spireServerAddress: string;
             /** @description Short-lived bearer shown once and stored only as a hash. It carries no configuration; the installer exchanges it for the bootstrap bundle. */
             bootstrapToken: string;
-            /** @description Copy-paste one-liner that installs strato-agent and spire-agent, redeems the bootstrap token, attests the node with the resulting join token, and points it at this control plane's mTLS listener. */
+            /** @description Copy-paste one-liner that installs strato-agent and spire-agent, redeems the bootstrap token, attests the node with the resulting join token, and points it at this control plane's mTLS listener. For a credential renewal it passes `--renew-credentials` with the node's SPIFFE ID, which only replaces that node's SPIRE identity and refuses to run on another. */
             bootstrapCommand: string;
         };
         /** @description List-safe view of an enrollment. Deliberately omits the bootstrap token, which is shown exactly once at creation time. */
@@ -9605,7 +9630,7 @@ export interface components {
             expiresAt: string;
             /** @description Whether the named agent has registered. */
             isUsed: boolean;
-            /** @description Has a bootstrap credential, unused and not yet expired. */
+            /** @description Has a bootstrap credential that is unclaimed and not yet expired. */
             isValid: boolean;
             /** Format: uuid */
             organizationId?: string | null;
@@ -18691,7 +18716,16 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description SPIRE could not mint a node-attestation token. The bootstrap bearer remains consumed; revoke and recreate the enrollment. */
+            /** @description The token is for a credential renewal, and the agent has started hosting another organization's workloads since it was requested. The bearer is not consumed. Request the renewal again. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description SPIRE could not mint a node-attestation token. The bootstrap bearer remains consumed; revoke and recreate the enrollment, or renew the credentials again for a registered agent. */
             502: {
                 headers: {
                     [name: string]: unknown;
@@ -18904,6 +18938,61 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    renewAgentCredentials: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The agent's id. */
+                agentId: components["parameters"]["AgentID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The command to run on the node. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentEnrollmentDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Another operation on this agent's enrollment is in progress. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description SPIRE could not prepare the agent's identity. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The agent's SPIRE instance is not configured or not available. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     updateAgentBinary: {

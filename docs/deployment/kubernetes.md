@@ -268,6 +268,34 @@ default from 2.37.1, and older agents fall back to X25519 automatically, so
 control plane and agents can be upgraded in either order.
 :::
 
+### Post-quantum key exchange at the Gateway
+
+Agent and SPIRE traffic passes through the Gateway untouched, but the web host's
+TLS ends there, so the Gateway decides its key exchange. Envoy Gateway 1.10
+ships Envoy 1.40, which uses `X25519MLKEM768` by default. Envoy Gateway 1.9
+ships Envoy 1.39, which knows the group but does not use it until you name it:
+
+```yaml
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: ClientTrafficPolicy
+metadata:
+  name: strato-web-tls
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: strato-strato-control-plane   # your Gateway's name
+      sectionName: web-https              # gateway.listeners.web
+  tls:
+    ecdhCurves: [X25519MLKEM768, X25519, P-256]
+```
+
+SPIRE's own port is still classical: SPIRE 1.9.6 does not support the group.
+
+For an external Postgres, and for a command that checks any endpoint, see
+[Docker Compose](/deployment/docker-compose#post-quantum-key-exchange-on-the-other-connections).
+The Postgres advice is the same on Kubernetes.
+
 Two pieces make the control plane a first-class member of its own trust
 domain:
 

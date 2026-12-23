@@ -326,6 +326,41 @@ data:
                         typed_config:
                           "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
 
+        {{- if include "strato-control-plane.metricsExposed" . }}
+
+        # Read-only metrics for Prometheus. The admin interface can also stop Envoy
+        # and dump its config, so it stays on loopback and only this path is exposed.
+        - name: stats_listener
+          address:
+            socket_address:
+              address: 0.0.0.0
+              port_value: {{ .Values.spire.envoy.statsPort }}
+          filter_chains:
+            - filters:
+                - name: envoy.filters.network.http_connection_manager
+                  typed_config:
+                    "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                    stat_prefix: stats
+                    route_config:
+                      name: stats_route
+                      virtual_hosts:
+                        - name: stats
+                          domains: ["*"]
+                          routes:
+                            - match:
+                                path: "/stats/prometheus"
+                                headers:
+                                  - name: ":method"
+                                    string_match:
+                                      exact: GET
+                              route:
+                                cluster: envoy_admin
+                    http_filters:
+                      - name: envoy.filters.http.router
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+        {{- end }}
+
       clusters:
         # Local control plane (upstream)
         - name: control_plane_local
@@ -368,6 +403,8 @@ data:
             typed_config:
               "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
               sni: {{ $prometheusHost | quote }}
+              common_tls_context:
+                {{- include "strato-control-plane.envoyUpstreamTLSParams" . | nindent 16 }}
           {{- end }}
         {{- end }}
 
@@ -397,7 +434,25 @@ data:
             typed_config:
               "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
               sni: {{ $lokiHost | quote }}
+              common_tls_context:
+                {{- include "strato-control-plane.envoyUpstreamTLSParams" . | nindent 16 }}
           {{- end }}
+        {{- end }}
+
+        {{- if include "strato-control-plane.metricsExposed" . }}
+        # Envoy's own admin interface, for the stats listener.
+        - name: envoy_admin
+          connect_timeout: 1s
+          type: STATIC
+          load_assignment:
+            cluster_name: envoy_admin
+            endpoints:
+              - lb_endpoints:
+                  - endpoint:
+                      address:
+                        socket_address:
+                          address: 127.0.0.1
+                          port_value: {{ .Values.spire.envoy.adminPort }}
         {{- end }}
 
         # SPIRE Agent for SDS (Secret Discovery Service)

@@ -81,12 +81,14 @@ struct CurrentSchemaBaselineTests {
             // Keep reviewed historical catalogs independent of later protocol
             // metadata, image storage durability, the STR-378 controller epoch,
             // STR-166 sandbox registrations, the STR-382 credential expiry, the
-            // STR-13 live migrations, the STR-426 inbound DNS setting and the
-            // STR-427 zone serials.
+            // STR-13 live migrations, the STR-424 renewal scope, the STR-426
+            // inbound DNS setting and the STR-427 zone serials.
             let zoneSerials = CreateDNSZoneSerials()
             try await zoneSerials.revert(on: app.db)
             let inboundDNS = AddInboundToDNSZone()
             try await inboundDNS.revert(on: app.db)
+            let renewalScope = AddAgentEnrollmentRenewalScope()
+            try await renewalScope.revert(on: app.db)
             let vmMigrations = CreateVMMigrations()
             try await vmMigrations.revert(on: app.db)
             let credentialExpiry = AddSandboxSnapshotGuestCredentialExpiry()
@@ -109,6 +111,7 @@ struct CurrentSchemaBaselineTests {
             try await sandboxRegistrations.prepare(on: app.db)
             try await credentialExpiry.prepare(on: app.db)
             try await vmMigrations.prepare(on: app.db)
+            try await renewalScope.prepare(on: app.db)
             try await inboundDNS.prepare(on: app.db)
             try await zoneSerials.prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
@@ -120,10 +123,11 @@ struct CurrentSchemaBaselineTests {
             // STR-382 adds one nullable sandbox_snapshots column.
             // STR-13 adds the vm_migrations table with its primary key, two
             // foreign keys, two checks and four further indexes.
+            // STR-424 adds one nullable agent_enrollments column.
             // STR-426 adds one dns_zones column with a partial unique index.
             // STR-427 adds one table (three columns, primary key, serial check).
             #expect(upgradedCounts.tables == 88)
-            #expect(upgradedCounts.columns == 1138)
+            #expect(upgradedCounts.columns == 1139)
             #expect(upgradedCounts.constraints == 403)
             #expect(upgradedCounts.indexes == 267)
             #expect(upgradedCounts.enums == baselineCounts.enums)
@@ -145,6 +149,7 @@ struct CurrentSchemaBaselineTests {
         try await withTestApp { app in
             try await CreateDNSZoneSerials().revert(on: app.db)
             try await AddInboundToDNSZone().revert(on: app.db)
+            try await AddAgentEnrollmentRenewalScope().revert(on: app.db)
             try await CreateVMMigrations().revert(on: app.db)
             try await AddSandboxSnapshotGuestCredentialExpiry().revert(on: app.db)
             try await AddSandboxWorkloadRegistrations().revert(on: app.db)
@@ -169,6 +174,7 @@ struct CurrentSchemaBaselineTests {
             // STR-166 sandbox registration column, which it never reads.
             try await CreateDNSZoneSerials().revert(on: app.db)
             try await AddInboundToDNSZone().revert(on: app.db)
+            try await AddAgentEnrollmentRenewalScope().revert(on: app.db)
             try await CreateVMMigrations().revert(on: app.db)
             try await AddSandboxSnapshotGuestCredentialExpiry().revert(on: app.db)
             try await AddSandboxWorkloadRegistrations().revert(on: app.db)

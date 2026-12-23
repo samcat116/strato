@@ -68,8 +68,8 @@ enum AdvisoryLockNamespace: Int32, CaseIterable, Sendable {
 
 /// A typed key in PostgreSQL's documented two-`int4` advisory-lock space.
 ///
-/// UUID keys use the first four SHA-256 bytes, interpreted as a big-endian
-/// signed `Int32`. Singleton namespaces use zero. The original UUID is retained
+/// UUID and string keys use the first four SHA-256 bytes, interpreted as a
+/// big-endian signed `Int32`. Singleton namespaces use zero. The original UUID is retained
 /// only for diagnostics; it never becomes a metric dimension.
 struct AdvisoryLockKey: Hashable, Sendable {
     let namespace: AdvisoryLockNamespace
@@ -80,12 +80,17 @@ struct AdvisoryLockKey: Hashable, Sendable {
         Self(namespace: namespace, objectDigest: digest(id), objectID: id)
     }
 
+    /// For objects whose stable identity is not a row ID.
+    static func object(_ namespace: AdvisoryLockNamespace, name: String) -> Self {
+        Self(namespace: namespace, objectDigest: digest(Data(name.utf8)), objectID: nil)
+    }
+
     static func singleton(_ namespace: AdvisoryLockNamespace) -> Self {
         Self(namespace: namespace, objectDigest: 0, objectID: nil)
     }
 
     /// Internal seam for collision/isolation tests. Production callers create
-    /// keys from UUIDs or `singleton(_:)` instead of supplying a digest.
+    /// keys from UUIDs, names or `singleton(_:)` instead of supplying a digest.
     static func digest(_ namespace: AdvisoryLockNamespace, _ objectDigest: Int32) -> Self {
         Self(namespace: namespace, objectDigest: objectDigest, objectID: nil)
     }
@@ -96,7 +101,11 @@ struct AdvisoryLockKey: Hashable, Sendable {
             uuid.0, uuid.1, uuid.2, uuid.3, uuid.4, uuid.5, uuid.6, uuid.7,
             uuid.8, uuid.9, uuid.10, uuid.11, uuid.12, uuid.13, uuid.14, uuid.15,
         ]
-        let hash = SHA256.hash(data: Data(bytes))
+        return digest(Data(bytes))
+    }
+
+    private static func digest(_ data: Data) -> Int32 {
+        let hash = SHA256.hash(data: data)
         let unsigned = hash.prefix(4).reduce(UInt32.zero) { partial, byte in
             (partial << 8) | UInt32(byte)
         }

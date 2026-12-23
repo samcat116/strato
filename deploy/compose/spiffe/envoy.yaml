@@ -1,6 +1,6 @@
 # Envoy mTLS front for the Strato control plane (compose SPIFFE deployment).
 #
-# Containerized topology: Envoy shares the control-plane service's network
+# Containerized topology: Envoy shares the control plane's network
 # namespace, so the upstream is loopback; SDS is served by the control-plane-side
 # SPIRE agent over the shared workload socket. Terminates
 # agent mTLS on :8443, re-forwards the client cert as XFCC so the control plane
@@ -257,9 +257,41 @@ static_resources:
                     typed_config:
                       "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
 
+    # Read-only metrics for Prometheus. The admin interface can also stop Envoy
+    # and dump its config, so it stays on loopback and only this path is exposed.
+    - name: stats_listener
+      address:
+        socket_address:
+          address: 0.0.0.0
+          port_value: 9902
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: stats
+                route_config:
+                  name: stats_route
+                  virtual_hosts:
+                    - name: stats
+                      domains: ["*"]
+                      routes:
+                        - match:
+                            path: "/stats/prometheus"
+                            headers:
+                              - name: ":method"
+                                string_match:
+                                  exact: GET
+                          route:
+                            cluster: envoy_admin
+                http_filters:
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+
   clusters:
-    # Envoy runs as a sidecar sharing the control-plane container's network
-    # namespace (network_mode: service:control-plane), so the upstream is
+    # Envoy runs as a sidecar sharing the control plane's network
+    # namespace (network_mode: service:control-plane-netns), so the upstream is
     # loopback. The control plane only trusts the forwarded client-cert (XFCC)
     # header from a loopback peer — proof the request passed through Envoy's
     # mTLS verification rather than being spoofed by a direct caller.
@@ -277,7 +309,7 @@ static_resources:
                       address: 127.0.0.1
                       port_value: 8080
 
-    # Telemetry ingest upstreams. Envoy shares the control-plane container's
+    # Telemetry ingest upstreams. Envoy shares the control plane's
     # network namespace, which still resolves compose service names through
     # Docker's embedded DNS — hence STRICT_DNS rather than STATIC.
     - name: prometheus
@@ -308,6 +340,20 @@ static_resources:
                       address: loki
                       port_value: 3100
 
+    # Envoy's own admin interface, for the stats listener.
+    - name: envoy_admin
+      connect_timeout: 1s
+      type: STATIC
+      load_assignment:
+        cluster_name: envoy_admin
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address:
+                      address: 127.0.0.1
+                      port_value: 9901
+
     - name: spire_agent
       connect_timeout: 5s
       type: STATIC
@@ -326,9 +372,9 @@ static_resources:
                     pipe:
                       path: /run/spire/agent/sockets/workload.sock
 
-# Admin binds loopback only. Envoy runs in the control-plane container's network
-# namespace (network_mode: service:control-plane), so 0.0.0.0 here would expose
-# admin on that container's compose-network interface to every other container.
+# Admin binds loopback only. Envoy runs in the control plane's network
+# namespace (network_mode: service:control-plane-netns), so 0.0.0.0 here would expose
+# admin on the compose network to every other container.
 admin:
   address:
     socket_address:
