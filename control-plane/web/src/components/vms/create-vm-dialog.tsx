@@ -375,6 +375,7 @@ export function CreateVMDialog({
         </DialogHeader>
         <DialogForm
           onSubmit={handleSubmit}
+          disabled={isLoading}
           // Only the open tab is rendered, so the browser could check no more
           // than that one. `handleSubmit` checks them all.
           noValidate

@@ -20,6 +20,16 @@ const networks = [
     conditions: { generation: 1, observedGeneration: 1, converged: true },
   },
 ];
+const images = [
+  {
+    id: "image-1",
+    name: "ubuntu",
+    status: "ready",
+    architecture: "x86_64",
+    compatibleHypervisors: ["qemu"],
+    artifacts: [{ kind: "disk-image", status: "ready" }],
+  },
+];
 const organization = { id: "e2e-org", name: "Dialog tests", description: "", userRole: "admin" };
 
 async function fixture(page: Page) {
@@ -51,6 +61,7 @@ async function fixture(page: Page) {
     else if (url.pathname.endsWith("/projects")) {
       items = [{ id: "e2e-project", name: "platform", organizationId: "e2e-org", environments: ["development"], defaultEnvironment: "development" }];
     } else if (url.pathname.endsWith("/networks")) items = networks;
+    else if (url.pathname.endsWith("/images")) items = images;
     else if (url.pathname.endsWith("/security-groups")) items = securityGroups;
     const paged = url.searchParams.has("limit") || url.searchParams.has("cursor");
     await route.fulfill({ json: paged ? { items, total: items.length, limit: 500, offset: 0 } : items });
@@ -129,6 +140,38 @@ test("the network chosen on General is the VM's first interface", async ({ page 
   await dialog.getByLabel("Network", { exact: true }).selectOption("net-1");
   await dialog.getByRole("tab", { name: "Networking" }).click();
   await expect(dialog.getByRole("combobox").first()).toHaveValue("net-1");
+});
+
+test("Create VM locks its fields while the request is in flight", async ({ page }) => {
+  await fixture(page);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let body: Record<string, unknown> = {};
+  await page.route("**/api/vms", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    body = route.request().postDataJSON();
+    await held;
+    await route.fulfill({ status: 403, json: { reason: "Not today" } });
+  });
+  const dialog = await openDialog(page, "/vms", "Create VM");
+  const name = dialog.getByLabel("Name", { exact: true });
+  await name.fill("web-1");
+  await dialog.getByLabel("Disk Image").selectOption("image-1");
+  await dialog.getByLabel("Network", { exact: true }).selectOption("net-1");
+  await dialog.getByRole("button", { name: "Create VM" }).click();
+
+  await expect(name).toBeDisabled();
+  release();
+  await expect(name).toBeEnabled();
+  await expect(name).toHaveValue("web-1");
+  expect(body).toMatchObject({
+    name: "web-1",
+    imageId: "image-1",
+    cpu: 2,
+    memory: 4 * 1024 ** 3,
+    disk: 50 * 1024 ** 3,
+    networkInterfaces: [{ networkId: "net-1" }],
+  });
 });
 
 test("a short window scrolls the fields and keeps the buttons in view", async ({ page }) => {
