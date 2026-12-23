@@ -130,7 +130,10 @@ actor LiveMigrationCoordinator {
 
     /// Guests that are on their way here but are not this host's to report.
     var unarrivedVMs: Set<String> {
-        Set(records.values.filter { $0.role == .target && $0.phase != .arrived }.map(\.vmId))
+        Set(
+            records.values.filter {
+                $0.role == .target && $0.phase != .arrived && !($0.phase.isSettled && $0.supersededBy != nil)
+            }.map(\.vmId))
     }
 
     var observed: [ObservedVMMigration] {
@@ -151,6 +154,9 @@ actor LiveMigrationCoordinator {
             listed.insert(record.id)
             desired[record.id] = entry
             if records[record.id] == nil {
+                for earlier in records.values where earlier.vmId == record.vmId {
+                    records[earlier.id]?.supersededBy = record.id
+                }
                 records[record.id] = record
                 logger.info("Taking part in a live migration", metadata: metadata(record))
             } else if let endpoint = record.peerEndpoint {
@@ -165,7 +171,10 @@ actor LiveMigrationCoordinator {
             if record.phase.isSettled {
                 // A later migration of the same VM owns its ports by now. What
                 // this one left on them is cleaned up once that one is over.
-                if records.values.contains(where: { $0.vmId == record.vmId && listed.contains($0.id) }) { continue }
+                let isShared = records.values.contains {
+                    $0.vmId == record.vmId && $0.id != record.id && (listed.contains($0.id) || !$0.phase.isSettled)
+                }
+                if isShared { continue }
                 do {
                     try await host.migrationClosed(record)
                     records[record.id] = nil

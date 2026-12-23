@@ -150,9 +150,35 @@ struct LiveMigrationCoordinatorTests {
 
             // The new one may never have touched the ports, so both are closed.
             await pair.target.apply([], volumeIds: { _ in [] })
+            #expect(pair.targetHost.closed == 0, "the new migration is still being undone")
             try await pair.wait("the new migration to end") {
                 await pair.target.observed.allSatisfy(\.phase.isSettled)
             }
+            await pair.target.apply([], volumeIds: { _ in [] })
+            #expect(await pair.target.observed.isEmpty)
+            #expect(pair.targetHost.closed == 2)
+        }
+    }
+
+    @Test("A guest that arrives at the second attempt is not hidden by the first")
+    func arrivalAfterFailedAttempt() async throws {
+        try await withPair { pair in
+            await pair.applyTarget(.cancel)
+            try await pair.wait("the first attempt to end") { await pair.target.observed.first?.phase == .absent }
+            #expect(await pair.target.unarrivedVMs == [pair.vmId.uuidString])
+
+            pair.migrationId = UUID()
+            try await pair.assign()
+            try await pair.wait("the guest to arrive") {
+                await pair.target.observed.contains { $0.phase == .arrived }
+            }
+            #expect(await pair.target.observed.count == 2)
+            #expect(await pair.target.unarrivedVMs.isEmpty)
+
+            // The first one's cleanup fails, and the guest is still not hidden.
+            pair.targetHost.failClosing(once: true)
+            await pair.target.apply([], volumeIds: { _ in [] })
+            #expect(await pair.target.observed.count == 1)
             await pair.target.apply([], volumeIds: { _ in [] })
             #expect(await pair.target.observed.isEmpty)
             #expect(pair.targetHost.closed == 2)
@@ -405,7 +431,8 @@ struct LiveMigrationCoordinatorTests {
         let world = FakeWorld()
         let vmId = UUID()
         let volumeId = UUID().uuidString
-        let migrationId = UUID()
+        /// Replaced only by the test body, between awaits.
+        var migrationId = UUID()
         let sourceHost: FakeHost
         let targetHost: FakeHost
         /// Replaced only by the test body, between awaits.
