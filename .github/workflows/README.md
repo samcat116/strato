@@ -124,6 +124,12 @@ Builds release binaries and Docker images when code is pushed to the main branch
   image publication succeed, retaining the existing `agent-manifest.json` updater
   contract and stable `latest`. See [agent updates](../../docs/architecture/agent-updates.md#main-branch-bare-host-artifacts).
 
+### Swift Build Cache (`swift-build-cache.yaml`)
+Daily, and on demand. Builds the agent and control plane with their test targets
+on a GitHub-hosted runner and replaces the assets of the `swift-build-cache`
+prerelease. Claude cloud sessions restore them with `scripts/swift-build-cache.sh`
+to skip the cold build. It is not a check, and nothing depends on it.
+
 ### Release (`release.yaml`)
 Triggered when a new tag is pushed (e.g., `v1.0.0`):
 - Creates GitHub release with changelog
