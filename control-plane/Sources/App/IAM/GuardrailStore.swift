@@ -75,6 +75,7 @@ enum GuardrailStore {
             throw GuardrailError.unattachableNode(node.type.rawValue)
         }
         let canonicalActions = try GuardrailActions.canonicalize(actions)
+        try validateReachable(actions: canonicalActions)
         try validateNotSelfLocking(
             actions: canonicalActions, principalMatch: principalMatch, resourceMatch: resourceMatch)
 
@@ -150,6 +151,15 @@ enum GuardrailStore {
     /// ceiling that can outlaw its own removal.
     static let policyWriteAction = "iam:setPolicy"
 
+    /// Refuse a ceiling on the platform's own actions. A guardrail reaches
+    /// only what sits beneath its organization, folder, or project, and the
+    /// platform node sits beneath none, so the forbid could never fire.
+    private static func validateReachable(actions: [String]) throws {
+        let servicePattern = "\(IAMRoleRegistry.platformService):*"
+        guard !actions.contains(where: { $0 == servicePattern || IAMRoleRegistry.platformActions.contains($0) })
+        else { throw GuardrailError.platformAction }
+    }
+
     /// Refuse the ceilings nobody can climb back out of.
     ///
     /// A guardrail that applies to **every** principal on **every** resource
@@ -217,7 +227,11 @@ enum GuardrailStore {
                     "This guardrail is assembled from matchers; edit its matchers, or delete it and create an authored guardrail to write Cedar directly."
                 )
             }
-            if let actions { guardrail.actions = try GuardrailActions.canonicalize(actions) }
+            if let actions {
+                let canonicalActions = try GuardrailActions.canonicalize(actions)
+                try validateReachable(actions: canonicalActions)
+                guardrail.actions = canonicalActions
+            }
             if let principalMatch {
                 guardrail.principalMatchKind = principalMatch.kind.rawValue
                 guardrail.principalMatchID = principalMatch.subjectID

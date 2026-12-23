@@ -32,7 +32,7 @@ struct AuditEventController: RouteCollection {
     }
 
     func listAll(req: Request) async throws -> AuditEventListResponse {
-        _ = try await req.requireSystemAdmin()
+        try await req.requirePlatformAction("platform:readAuditEvents")
         let query = try req.query.decode(ListQuery.self)
         return try await list(query: query, organizationID: query.organizationID, on: req)
     }

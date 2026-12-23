@@ -124,14 +124,15 @@ struct OperationController: RouteCollection {
             }
         }
 
-        // The resource is gone, so there is no node left to evaluate against.
-        // Two things can still make the record visible, and neither is a check
-        // skipped: the initiator sees their own mutation by row scoping, and
-        // an admin sees it through the same scopeless-row gate the other
-        // node-less surfaces use — which flags the read for the admin audit
-        // trail rather than reading `isSystemAdmin` inline.
-        try await req.markRowScopedAuthorization()
-        guard isInitiator || req.allowsScopelessPlatformRow(action: "operation:read") else {
+        // The resource is gone, so there is no node of its own left to evaluate
+        // against. Two things can still make the record visible: the initiator
+        // sees their own mutation by row scoping, and an admin sees it through
+        // the platform node, which stands in for a resource with no owner.
+        if isInitiator {
+            try await req.markRowScopedAuthorization()
+            return
+        }
+        guard try await req.can("operation:read", on: .platform) else {
             throw Abort(.notFound)
         }
     }

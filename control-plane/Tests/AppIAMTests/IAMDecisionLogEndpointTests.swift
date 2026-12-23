@@ -13,7 +13,7 @@ import AppTestSupport
 /// touched — so the system-admin gate is the only thing between a normal user
 /// and a cross-tenant record of who checked what. `/api/iam` is not one of
 /// `AuthorizationMiddleware`'s guarded prefixes, which makes the controller's
-/// own `requireSystemAdmin` the sole gate and worth pinning here.
+/// own `platform:readDecisions` check the sole gate and worth pinning here.
 @Suite("IAM Decision Log Endpoint Tests", .serialized, .postgresFixture)
 final class IAMDecisionLogEndpointTests {
 

@@ -42,8 +42,8 @@ enum QuotaVisibility {
     ///
     /// A scopeless row measures nothing — `QuotaUsageAggregator` resolves it to
     /// `.none` — and belongs to no organization, so it is nobody's to read here.
-    /// The item routes keep it system-admin-only
-    /// (`requireSystemAdminForScopelessQuota`); in a list it simply drops out,
+    /// The item routes decide it on the platform node, which only system
+    /// admins reach; in a list it simply drops out,
     /// which is why a corrupt row can appear in an admin's quota list and not in
     /// their compliance figures.
     static func measuredNode(of quota: ResourceQuota) -> IAMNode? {

@@ -579,7 +579,7 @@ struct ResourceQuotaController: RouteCollection {
     private func verifyQuotaAccess(quota: ResourceQuota, on req: Request) async throws {
         guard QuotaVisibility.measuredNode(of: quota) != nil else {
             // A scopeless row measures nothing and belongs to no organization.
-            try await requireSystemAdminForScopelessQuota(on: req)
+            try await req.requirePlatformAction("quota:read", Self.scopelessQuotaReason)
             return
         }
         guard try await QuotaVisibility.canRead(quota, on: req) else {
@@ -599,7 +599,7 @@ struct ResourceQuotaController: RouteCollection {
             let project = try await req.requireProject(id: projectID)
             try await OrganizationAccessService.requireProjectQuotaAdmin(project: project, on: req)
         } else {
-            try await requireSystemAdminForScopelessQuota(on: req)
+            try await req.requirePlatformAction("quota:manage", Self.scopelessQuotaReason)
         }
     }
 
@@ -608,10 +608,9 @@ struct ResourceQuotaController: RouteCollection {
     /// `if/else if` chains above fell through and *allowed*, so any
     /// authenticated user could read and mutate such a row (issue #482
     /// pre-cutover audit). Only system admins may touch it — enough to
-    /// inspect and delete a corrupt row without widening access.
-    private func requireSystemAdminForScopelessQuota(on req: Request) async throws {
-        _ = try await req.requireSystemAdmin("Quota has no scope")
-    }
+    /// inspect and delete a corrupt row without widening access. So it is
+    /// decided on the platform node, and refused with this reason.
+    private static let scopelessQuotaReason = "Quota has no scope"
 
     private func validateQuotaNameUniqueness(
         name: String,

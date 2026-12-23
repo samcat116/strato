@@ -111,13 +111,13 @@ struct AuthorizationMiddleware: AsyncMiddleware {
 
     /// Route prefixes whose handlers authorize through the evaluator
     /// (`req.can` / `req.authorize` with a canonical action and IAM node, or
-    /// `req.requireSystemAdmin()` for the deliberately admin-only surfaces).
+    /// `req.requirePlatformAction()` for the deployment's own surfaces).
     private static let handlerCheckedPrefixes = [
         // Identity plane. A user record is a Cedar resource (`IAMNodeType.user`),
         // so reading, updating and deleting one is an ordinary evaluator check:
         // `platform-user-self` for your own record, `platform-system-admin` for
-        // anyone else's. Only `POST /api/users` (invite) stays on the admin gate,
-        // having no record yet to name. `/api/users/register` is public and is
+        // anyone else's. `POST /api/users` (invite) has no record yet to name, so
+        // it is decided on the platform node. `/api/users/register` is public and is
         // matched earlier.
         "/api/users",
         "/api/organizations",

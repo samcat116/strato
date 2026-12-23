@@ -28,7 +28,7 @@ struct OrganizationController: RouteCollection {
     /// isn't necessarily a member of the target. `index` stays membership-scoped
     /// for the normal org switcher.
     func listAll(req: Request) async throws -> [OrganizationResponse] {
-        _ = try await req.requireSystemAdmin("System admin access required")
+        try await req.requirePlatformAction("platform:readOrganizations", "System admin access required")
 
         let organizations = try await Organization.query(on: req.db)
             .sort(\.$name)

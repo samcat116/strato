@@ -43,13 +43,6 @@ struct AgentController: RouteCollection {
     // is (`manage_agents`), and system admins retain unconditional access.
     // Defense in depth — do not rely on route-level middleware.
 
-    private func requireSystemAdmin(_ req: Request) async throws {
-        // The decision-marking gate, so admin-only mutations (scopeless
-        // enrollments, org reassignment) satisfy the middleware's
-        // handler-evaluated assertion.
-        _ = try await req.requireSystemAdmin()
-    }
-
     /// `agent:manage` on the given org/OU scope (system admins pass through
     /// the evaluator's tier-1 policy).
     private func requireManageAgents(_ req: Request, scope: OrganizationScope) async throws {
@@ -531,10 +524,10 @@ struct AgentController: RouteCollection {
         // `manage_agents` check on its org/OU, which the tier-1
         // `platform-system-admin` policy answers for admins — so their
         // fleet-wide view is an evaluator decision, logged and guardrail-bound,
-        // not a skipped check. A scopeless row has no node to check and stays
-        // system-admin only, matching the item endpoints' `requireSystemAdmin`.
-        // The scoped rows are decided in one batch (#687); a scopeless row has
-        // no node to batch and is answered without the evaluator.
+        // not a skipped check. A scopeless row is decided on the platform
+        // node, matching the item endpoints.
+        // The scoped rows are decided in one batch (#687); the scopeless
+        // rows share a single decision on the platform node.
         //
         // `manage_agents` translates to `agent:manage` whichever kind of scope
         // owns the row, so org and folder nodes share one batch. Asking in the
@@ -553,10 +546,12 @@ struct AgentController: RouteCollection {
         // question and not this issue's to answer.
         let manageable = try await req.canFilter(
             "agent:manage", on: enrollments.compactMap { $0.organizationScope?.checkNode })
+        // A scopeless enrollment belongs to no organization, so it is decided
+        // on the platform, once, and only when there is one to decide.
+        let hasScopeless = enrollments.contains { $0.organizationScope == nil }
+        let managesScopeless = hasScopeless ? try await req.can("agent:manage", on: .platform) : false
         let visible = enrollments.filter { enrollment in
-            guard let scope = enrollment.organizationScope else {
-                return req.allowsScopelessPlatformRow(action: "agent:manage")
-            }
+            guard let scope = enrollment.organizationScope else { return managesScopeless }
             return manageable.contains(scope.checkNode)
         }
 
@@ -576,7 +571,7 @@ struct AgentController: RouteCollection {
             try await requireManageAgents(req, scope: scope)
         } else {
             // Scopeless rows have no org to delegate revocation to.
-            try await requireSystemAdmin(req)
+            try await req.requirePlatformAction("agent:manage")
         }
 
         return try await AgentEnrollment.withOperationLock(
@@ -701,11 +696,11 @@ struct AgentController: RouteCollection {
         // through agent#parent (their orgs'/OUs' capacity). An admin's
         // fleet-wide view comes from the tier-1 `platform-system-admin` policy
         // inside the evaluator, so it is logged and a guardrail can narrow it.
-        // A pre-scoping agent has no ancestor chain to evaluate against and
-        // stays system-admin only, as in `requireAgentAction`. An
+        // A pre-scoping agent belongs to no organization and is decided on the
+        // platform node instead, as in `requireAgentAction`. An
         // organization_id filter narrows the query first — see listSites.
-        // The scoped rows are decided in one batch (#687); a scopeless row has
-        // no node to batch and is answered without the evaluator.
+        // The scoped rows are decided in one batch (#687); the scopeless
+        // rows share a single decision on the platform node.
         let readable = try await req.canFilter(
             "agent:read",
             on: agents.compactMap { agent in
@@ -716,7 +711,7 @@ struct AgentController: RouteCollection {
         for agent in agents {
             guard let agentId = agent.id else { continue }
             guard agent.organizationScope != nil else {
-                if req.allowsScopelessPlatformRow(action: "agent:read") { visible.append(agent) }
+                if try await req.can("agent:read", on: .platform) { visible.append(agent) }
                 continue
             }
             if readable.contains(IAMNode(type: .agent, id: agentId)) { visible.append(agent) }

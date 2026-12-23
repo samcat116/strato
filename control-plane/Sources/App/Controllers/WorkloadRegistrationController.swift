@@ -58,7 +58,7 @@ struct WorkloadRegistrationController: RouteCollection {
     func list(req: Request) async throws -> PagedResponse<
         ServiceAccountController.WorkloadRegistrationResponse
     > {
-        _ = try await req.requireSystemAdmin()
+        try await req.requirePlatformAction("platform:readWorkloadIdentities")
         let paging = try ListPaging.decode(from: req)
 
         var query = WorkloadRegistration.query(on: req.db)
@@ -110,7 +110,7 @@ struct WorkloadRegistrationController: RouteCollection {
     /// SPIFFE identity as a principal in its own right. The registration row
     /// *is* the principal (`principal_type = workload`, id = row id).
     func create(req: Request) async throws -> Response {
-        let admin = try await req.requireSystemAdmin()
+        let admin = try await req.requirePlatformAction("platform:manageWorkloadIdentities")
         let body = try req.content.decodeValidated(CreateWorkloadRegistrationRequest.self)
 
         // Same reserved-namespace rule as the service-account endpoint: even
@@ -151,7 +151,7 @@ struct WorkloadRegistrationController: RouteCollection {
     /// silently. Nothing re-creates the row on the next sync: a self-heal would
     /// undo the only revocation lever on a delay nobody can predict.
     func delete(req: Request) async throws -> HTTPStatus {
-        _ = try await req.requireSystemAdmin()
+        try await req.requirePlatformAction("platform:manageWorkloadIdentities")
         let registrationID = try req.requireUUIDParameter("registrationID", reason: "Invalid registration ID")
         guard let registration = try await WorkloadRegistration.find(registrationID, on: req.db) else {
             throw Abort(.notFound, reason: "Registration not found")
