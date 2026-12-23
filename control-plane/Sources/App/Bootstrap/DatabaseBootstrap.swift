@@ -12,6 +12,7 @@ extension Application {
         // fixtures already register .psql, but normal startup must do so first.
         databases.middleware.use(UserIdentityMiddleware(), on: .psql)
         registerMigrations()
+        try await waitForDatabase()
 
         // Not `app.autoMigrate()` (STR-183). Fluent's migrator takes no lock and
         // wraps no transaction around a migration and the `_fluent_migrations` row

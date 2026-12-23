@@ -151,21 +151,52 @@ services:
         condition: service_healthy
     restart: "no"
 
+  # Owns the network namespace that control-plane, envoy and spire-api-bridge
+  # share, and does nothing else (the role of a Kubernetes pause container).
+  # Docker gives a container a new namespace each time it starts, and containers
+  # that joined the old one stay behind in it. While control-plane owned the
+  # namespace, one crash of it cut every agent off until someone restarted envoy
+  # by hand, with the web UI still working. Nothing in here can crash, so the
+  # three can restart in any order. It answers to the name `control-plane` on the
+  # compose network, and it publishes the ports of everything inside.
+  control-plane-netns:
+    image: alpine
+    command: ["sleep", "infinity"]
+    # Forwards SIGTERM, which `sleep` ignores as PID 1.
+    init: true
+    networks:
+      default:
+        aliases:
+          - control-plane
+    ports:
+      # Envoy: agents dial wss://<host>:<AGENT_MTLS_PORT>/agent/ws. The control
+      # plane's own :8080 is not published: it stays on the internal network
+      # behind the proxy. Nor is Envoy's admin, which binds loopback in here
+      # (docker compose exec envoy to reach it).
+      - "${AGENT_MTLS_PORT:-8443}:8443"
+    restart: unless-stopped
+
   # Bridges the SPIRE server admin socket to TCP so the control plane (a
   # different container, non-root uid) can reach the registration API without
   # Unix-socket permission juggling. The registration API is unauthenticated, so
-  # this runs in the control-plane's network namespace and binds loopback only —
+  # this runs in the control plane's network namespace and binds loopback only —
   # reachable by the control plane (and its Envoy sidecar), never by other
   # containers on the compose network.
   spire-api-bridge:
     image: alpine/socat
     command: ["TCP-LISTEN:8081,fork,reuseaddr,bind=127.0.0.1", "UNIX-CONNECT:/tmp/spire-server/private/api.sock"]
-    network_mode: "service:control-plane"
+    network_mode: "service:control-plane-netns"
     volumes:
       - spire_server_api:/tmp/spire-server/private
     depends_on:
       spire-server:
         condition: service_healthy
+    healthcheck:
+      # Opens the listener and, through it, the SPIRE server's admin socket.
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8081 && socat -u OPEN:/dev/null UNIX-CONNECT:/tmp/spire-server/private/api.sock"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
     restart: unless-stopped
 
   # Keeps the exported trust bundle fresh. SPIRE rotates its CA within ca_ttl,
@@ -182,14 +213,25 @@ services:
       - -c
       - |
         while true; do
-          spire-server bundle show -socketPath /tmp/spire-server/private/api.sock -format pem \
-            > /handoff/bundle.pem.tmp 2>/dev/null \
-            && mv /handoff/bundle.pem.tmp /handoff/bundle.pem
-          sleep 3600
+          if spire-server bundle show -socketPath /tmp/spire-server/private/api.sock -format pem \
+              > /handoff/bundle.pem.tmp 2>/dev/null \
+              && mv /handoff/bundle.pem.tmp /handoff/bundle.pem; then
+            sleep 3600
+          else
+            # The server is not up yet, which is normal just after a reboot.
+            sleep 5
+          fi
         done
     volumes:
       - spire_server_api:/tmp/spire-server/private
       - spire_handoff:/handoff
+    healthcheck:
+      # The exported bundle is no more than one missed refresh old.
+      test: ["CMD-SHELL", "find /handoff/bundle.pem -mmin -130 | grep -q ."]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     depends_on:
       spire-bootstrap:
         condition: service_completed_successfully
@@ -215,6 +257,12 @@ services:
       - spire_handoff:/handoff:ro
       - spire_agent_cp_data:/var/lib/spire/agent
       - spire_cp_sockets:/run/spire/agent/sockets
+    healthcheck:
+      test: ["CMD", "spire-agent", "healthcheck", "-socketPath", "/run/spire/agent/sockets/workload.sock"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     depends_on:
       spire-bootstrap:
         condition: service_completed_successfully
@@ -223,25 +271,32 @@ services:
   # mTLS front for agent connections. Terminates agent mTLS on :8443, validates
   # client SVIDs against the SPIRE trust bundle, and forwards the client cert
   # (XFCC) so the control plane re-verifies the SPIFFE identity.
-  # Envoy runs as a sidecar in the control-plane container's network namespace
-  # so it reaches the control plane over loopback — the control plane only
-  # trusts the forwarded client-cert (XFCC) header from a loopback peer. Because
-  # it shares that namespace, its agent port (8443) is published on the
-  # control-plane service, not here. Prometheus reads its metrics from
-  # control-plane:9902; the admin interface (9901) stays on loopback.
+  # Envoy runs as a sidecar in the control plane's network namespace so it
+  # reaches the control plane over loopback — the control plane only trusts the
+  # forwarded client-cert (XFCC) header from a loopback peer. The namespace
+  # belongs to control-plane-netns, so the agent port (8443) is published there.
+  # Prometheus reads Envoy's metrics from control-plane:9902; the admin
+  # interface (9901) stays on loopback.
   envoy:
     # v1.39.0+ required: earlier releases vendor a BoringSSL without the
     # X25519MLKEM768 group used for hybrid post-quantum key exchange in
     # spiffe/envoy.yaml. tests/envoy-key-exchange-test.sh checks the handshake.
     image: envoyproxy/envoy:v1.40.2
     command: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "info"]
-    network_mode: "service:control-plane"
+    network_mode: "service:control-plane-netns"
     volumes:
       - ./spiffe/envoy.yaml:/etc/envoy/envoy.yaml:ro
+      - ./spiffe/envoy-healthcheck.sh:/envoy-healthcheck.sh:ro
       - spire_cp_sockets:/run/spire/agent/sockets
-    # No healthcheck: the distroless Envoy image ships no HTTP client to probe
-    # its own /ready listener, and nothing gates on its health. Readiness is
-    # observable via the admin interface on 127.0.0.1:9901.
+    healthcheck:
+      # Whether an agent could connect: Envoy is up, holds its certificate, and
+      # reaches the control plane.
+      test: ["CMD", "bash", "/envoy-healthcheck.sh"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      # The control plane can spend this long on migrations.
+      start_period: 300s
     depends_on:
       - spire-agent-cp
       - control-plane
@@ -255,6 +310,7 @@ services:
     # `main` is the moving tag CI publishes on every main-branch build; no
     # `latest` tag exists on GHCR until a versioned release is published.
     image: ghcr.io/samcat116/strato-control-plane:${STRATO_VERSION:-main}
+    network_mode: "service:control-plane-netns"
     # Match the non-root UID/GID baked into the control-plane image.
     user: "999:999"
     environment: &control-plane-env
@@ -411,13 +467,6 @@ services:
       # counters and can be overridden with SPIRE_METRICS_X509_SVID_METRIC /
       # SPIRE_METRICS_JWT_SVID_METRIC if a SPIRE version renames them.
       SPIRE_METRICS_PROMETHEUS_URL: http://prometheus:9090
-    ports:
-      # Published on behalf of the Envoy sidecar (network_mode: service:
-      # control-plane): agents dial wss://<host>:<AGENT_MTLS_PORT>/agent/ws. The
-      # control plane's own :8080 is not published — it stays on the internal
-      # network behind the proxy. Envoy's admin is not published either; it binds
-      # loopback inside this namespace (docker exec to reach it).
-      - "${AGENT_MTLS_PORT:-8443}:8443"
     volumes:
       - image_storage:/app/images
       - spire_handoff:/handoff:ro
@@ -498,6 +547,14 @@ services:
       # to gravatar.com; set STRATO_GRAVATAR_ENABLED=false in .env to keep the UI
       # free of third-party requests and show initials instead.
       STRATO_GRAVATAR_ENABLED: ${STRATO_GRAVATAR_ENABLED:-true}
+    healthcheck:
+      # A static file: pages also need the control plane, which has its own check.
+      # Next.js listens on the container's hostname, not on loopback.
+      test: ["CMD-SHELL", "wget -q --spider http://$$HOSTNAME:3000/favicon.ico"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     depends_on:
       - control-plane
     restart: unless-stopped
@@ -511,6 +568,14 @@ services:
       - "${HTTP_PORT:-80}:80"
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    healthcheck:
+      # Whether a browser could reach the control plane.
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      # The control plane can spend this long on migrations.
+      start_period: 300s
     depends_on:
       - control-plane
       - frontend

@@ -159,9 +159,7 @@ in front. The generated `.env` sets
 
 `setup.sh` is idempotent — it never overwrites an existing `.env`. To change
 non-secret settings later (hostname, version pin, log level), edit `.env`
-directly and run `./redeploy.sh` — a bare `docker compose up -d` recreates
-the control plane on a config change without recreating the containers that
-share its network namespace (see [Operations](#operations)).
+directly and run `docker compose up -d`.
 
 ## What runs
 
@@ -172,8 +170,9 @@ share its network namespace (see [Operations](#operations)).
 | `control-plane` | API + core | Runs DB migrations automatically at startup |
 | `frontend` | Web UI | Next.js |
 | `proxy` | nginx | Browser-facing entry point |
-| `envoy` | Agent mTLS front | Terminates agent mTLS on `:8443`; shares the control-plane container's network namespace |
-| `spire-server`, `spire-bootstrap`, `spire-agent-cp`, `spire-api-bridge`, `spire-bundle-refresher` | SPIRE stack | Issues the X.509 SVIDs agents authenticate with; `spire-bootstrap` is one-shot, `spire-agent-cp` attests again on every start, `spire-api-bridge` shares the control-plane namespace |
+| `envoy` | Agent mTLS front | Terminates agent mTLS on `:8443`; reaches the control plane over loopback |
+| `control-plane-netns` | Shared network namespace | Runs nothing but `sleep`; `control-plane`, `envoy` and `spire-api-bridge` live in its network namespace (see [Restarts and health](#restarts-and-health)) |
+| `spire-server`, `spire-bootstrap`, `spire-agent-cp`, `spire-api-bridge`, `spire-bundle-refresher` | SPIRE stack | Issues the X.509 SVIDs agents authenticate with; `spire-bootstrap` is one-shot, `spire-agent-cp` attests again on every start, `spire-api-bridge` shares the control plane's network namespace |
 | `prometheus`, `loki` | Host telemetry + VM logs | Reached only through Envoy's `/ingest/*` routes (and, for Loki, the control plane); no published ports |
 | `image-storage-init` | One-shot volume chown | Makes the image volume writable by the control plane's non-root user; runs on every `up` |
 | `bootstrap` | First-administrator seeding | Profile-gated; never started by `docker compose up` — see [above](#seeding-the-first-administrator-from-the-command-line) |
@@ -183,7 +182,7 @@ expected.
 
 Three host ports are published: the proxy on `${HTTP_PORT:-80}`, the Envoy
 agent-mTLS listener on `${AGENT_MTLS_PORT:-8443}` (published on the
-`control-plane` service, whose network namespace Envoy shares), and the
+`control-plane-netns` service, whose network namespace Envoy shares), and the
 SPIRE node API on `${SPIRE_NODE_PORT:-8085}`. `setup.sh` also writes the matching
 `SPIRE_SERVER_PUBLIC_ADDRESS`; if you edit one later, update both. `:8443` and `:8085` must be
 reachable from your hypervisor nodes, and TLS must **not** be terminated in
@@ -364,24 +363,15 @@ published-image defaults in the tracked Compose file unchanged.
 ```bash
 docker compose ps                  # status
 docker compose logs -f control-plane
-./redeploy.sh                      # pull + redeploy control-plane (+ sidecars)
+./redeploy.sh                      # pull + redeploy control-plane
 ./redeploy.sh frontend             # just the frontend; `all` for both
 ./smoke-test.sh --api-key sk_...   # verify the assembled stack via the proxy
 docker compose down                # stop (data persists)
 docker compose down -v             # stop and WIPE all data
 ```
 
-To pick up a new image, use `redeploy.sh` rather than
-`docker compose up -d --no-deps control-plane`: `envoy` and
-`spire-api-bridge` run inside the control-plane container's network
-namespace, so recreating the control plane alone orphans them into the old
-container's dead namespace. The symptom is misleading — agent enrollment
-fails with "SPIRE server unreachable: 127.0.0.1:8081", which reads like a
-SPIRE problem rather than a container-lifecycle one. The helper always
-recreates the namespace owner and its tenants together.
-
-The same stop-then-recreate behavior is a correctness requirement when crossing
-STR-275. Old one-argument and current two-argument advisory locks occupy
+`redeploy.sh` stops the old control plane before it starts the new one. That
+order is a correctness requirement when crossing STR-275. Old one-argument and current two-argument advisory locks occupy
 disjoint PostgreSQL keyspaces, so never run a second blue/green Compose project
 against the same database during that upgrade. `redeploy.sh` stops the old
 control-plane process and closes its database sessions before starting the new
@@ -412,12 +402,37 @@ shows how to see which connections use it, and
 covers the parts of a deployment you run yourself.
 :::
 
-`docker compose ps` reports the control plane healthy only once
-`/health/ready` passes — that is, once Postgres and migrations are both
-good, not merely once the process started. On `down` and on `up -d` upgrades the
-control plane drains in-flight requests and agent WebSockets within
-`stop_grace_period` (60s). See
+### Restarts and health
+
+The stack recovers by itself from a crash of any one service and from a host
+reboot. Docker ignores `depends_on` in both cases and starts everything at once,
+so services wait for what they need. The control plane, for example, waits up to
+30 seconds for Postgres (`STRATO_DATABASE_STARTUP_TIMEOUT_SECONDS`).
+
+`docker compose ps` shows the health of each path separately:
+
+- `control-plane` is healthy once `/health/ready` passes, which needs Postgres
+  and finished migrations.
+- `envoy` is healthy when an agent could connect: it holds its SPIRE certificate
+  and reaches the control plane. The web UI can work while this one fails.
+- `proxy` is healthy when a browser could reach the control plane.
+
+If one is unhealthy, `docker inspect --format '{{json .State.Health.Log}}'` on
+its container shows the reason.
+
+On `down` and on `up -d` upgrades the control plane drains in-flight requests
+and agent WebSockets within `stop_grace_period` (60s). See
 [Health checks & controlled deploys](/deployment/health-checks).
+
+::: warning Upgrading a stack without `control-plane-netns`
+The agent port moved from `control-plane` to `control-plane-netns`. If your
+`docker-compose.override.yml` sets `ports:` or `networks:` on `control-plane`,
+move them to `control-plane-netns`, or Compose refuses to start. Then run
+`docker compose up -d` or `./redeploy.sh`; agents reconnect on their own.
+
+To go back to an older compose file, add `--remove-orphans` to
+`docker compose up -d`. Otherwise `control-plane-netns` keeps the agent port.
+:::
 
 ## Post-quantum key exchange on the other connections
 
