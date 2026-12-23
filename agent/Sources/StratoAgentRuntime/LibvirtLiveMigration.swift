@@ -138,7 +138,7 @@ final class LibvirtOutgoingMigration: OutgoingMigration {
     }
 
     /// libvirt counts the job as current until `confirm`, also once the last
-    /// byte is sent; it only then has the downtime.
+    /// byte is sent.
     func progress() async -> LiveMigrationProgress? {
         guard
             let stats = try? await client.domainGetJobStats(

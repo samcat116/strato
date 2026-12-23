@@ -96,7 +96,10 @@ struct LiveMigrationCoordinatorTests {
         try await withPair { pair in
             pair.sourceHost.stallSend()
             try await pair.assign()
-            try await pair.wait("the transfer to start") { pair.world.guest(on: .source) == .sending }
+            try await pair.wait("a first progress report") {
+                await pair.source.observed.first?.transferredBytes == 1
+            }
+            #expect(await pair.source.observed.first?.optionalDowntimeMs == nil)
             await pair.applySource(.cancel)
             await pair.applyTarget(.cancel)
             #expect(try await pair.settled() == .init(source: .retained, target: .absent))
@@ -771,7 +774,7 @@ private struct FakeOutgoing: OutgoingMigration {
     }
     func progress() async -> LiveMigrationProgress? {
         switch host.world.guest(on: host.side) {
-        case .sending: LiveMigrationProgress(transferredBytes: 1, remainingBytes: 2)
+        case .sending: LiveMigrationProgress(transferredBytes: 1, remainingBytes: 2, downtimeMs: 300)
         case .suspended: LiveMigrationProgress(transferredBytes: 3, remainingBytes: 0, downtimeMs: 22)
         default: nil
         }

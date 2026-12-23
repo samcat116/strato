@@ -20,7 +20,7 @@ enum MigratingGuestPresence: Sendable, Equatable {
 struct LiveMigrationProgress: Sendable, Equatable {
     var transferredBytes: Int64
     var remainingBytes: Int64
-    /// How long the guest stood still, once it has.
+    /// How long the guest stood still. Only an estimate while it is being sent.
     var downtimeMs: Int64?
 }
 
