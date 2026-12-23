@@ -16,6 +16,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import {
   EnvironmentField,
   selectedEnvironment,
+  type EnvironmentChoice,
 } from "@/components/projects/environment-field";
 import { volumesApi } from "@/lib/api/volumes";
 import { useAcceptedMutation } from "@/lib/hooks/use-accepted-mutation";
@@ -53,7 +54,7 @@ export function CreateVolumeDialog({
     sourceImageId: "",
     poolId: "",
     poolProjectId: "",
-    environment: "",
+    environment: null as EnvironmentChoice | null,
   });
   const [ioLimits, setIOLimits] = useState(NO_IO_LIMITS);
 
@@ -102,7 +103,7 @@ export function CreateVolumeDialog({
       sourceImageId: "",
       poolId: "",
       poolProjectId: "",
-      environment: "",
+      environment: null,
     });
     setIOLimits(NO_IO_LIMITS);
   };
