@@ -1063,6 +1063,10 @@ them out: `Agent+LiveMigration.swift` for the agent's own records,
   answers `ABSENT`. A source that restarts aborts a transfer libvirt may still
   be running, since dropping the libvirt connection does not, and then asks the
   target where the guest is.
+- **Silence.** A peer that acknowledges nothing for 15 seconds counts as gone.
+  Until its socket closes, a QEMU that cannot send its guest stops serving that
+  guest's disks and does not react to a cancel, so waiting for TCP's own limit
+  would hang the VM for about 15 minutes.
 - **Closing.** The record goes away only once the control plane has stopped
   listing the migration *and* the host has cleaned up. Until then it is retried
   on each sync.
