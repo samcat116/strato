@@ -194,6 +194,51 @@ struct NetworkReconcilerTests {
         #expect(plan.routers[0].snatSubnets == ["10.3.0.0/24"])
     }
 
+    // MARK: - Uplink addresses
+
+    @Test("A project's router carries the uplink addresses its networks were assigned")
+    func routersCarryUplinkAddresses() {
+        var a1 = network(name: "a1", subnet: "10.1.0.0/24", gateway: "10.1.0.1", routerKey: "a")
+        let a2 = network(name: "a2", subnet: "10.2.0.0/24", gateway: "10.2.0.1", routerKey: "a")
+        let b = network(name: "b", subnet: "10.1.0.0/24", gateway: "10.1.0.1", routerKey: "b")
+        a1.optionalUplinkAddress = "203.0.113.18"
+        a1.optionalUplinkAddress6 = "2001:db8::12"
+
+        let routers = NetworkReconciler.plan(networks: [a2, b, a1]).routers
+        #expect(routers.map(\.uplinkAddress) == ["203.0.113.18", nil])
+        #expect(routers.map(\.uplinkAddress6) == ["2001:db8::12", nil])
+    }
+
+    @Test("An assigned address replaces only the address of the configured uplink")
+    func uplinkAddressedForRouter() throws {
+        func router(_ address: String?, _ address6: String? = nil) -> DesiredRouter {
+            DesiredRouter(
+                name: "lr", routerKey: "k", ports: [], snatSubnets: [], uplinkAddress: address,
+                uplinkAddress6: address6)
+        }
+        let dual = OVNUplinkConfig(
+            externalCIDR: "203.0.113.2/24", gateway: "203.0.113.1", bridge: "br-x", physnet: "p",
+            externalCIDR6: "2001:db8::2/64", gateway6: "2001:db8:0::1")
+        #expect(try dual.addressed(for: router(nil)) == dual)
+
+        let assigned = try dual.addressed(for: router("203.0.113.18", "2001:db8::12"))
+        #expect(assigned.externalCIDR == "203.0.113.18/24")
+        #expect(assigned.externalCIDR6 == "2001:db8::12/64")
+        #expect(assigned.externalIP == "203.0.113.18")
+        #expect(assigned.gateway == dual.gateway && assigned.gateway6 == dual.gateway6)
+        #expect(assigned.bridge == "br-x" && assigned.physnet == "p")
+
+        // This host has no IPv6 uplink, whatever the site's range says.
+        let v4 = OVNUplinkConfig(externalCIDR: "203.0.113.2/24")
+        #expect(try v4.addressed(for: router("203.0.113.18", "2001:db8::12")).externalCIDR6 == nil)
+
+        for unusable in [
+            router("198.51.100.4"), router("203.0.113.1"), router(nil, "2001:db8:1::4"), router(nil, "2001:db8::1"),
+        ] {
+            #expect(throws: OVNUplinkAddressError.self) { try dual.addressed(for: unusable) }
+        }
+    }
+
     @Test("Unparsable IPv6 config degrades the port to v4-only, never drops it")
     func invalidIPv6DegradesToV4() {
         for (subnet6, gateway6) in [
@@ -1097,8 +1142,8 @@ private actor RecordingNetworkActuator: NetworkActuator {
     func removeUplinkRoutes(for router: DesiredRouter) async throws {
         calls.append("removeUplinkRoutes(\(router.name))")
     }
-    func ensureSNAT(router routerName: String, logicalIP: String) async throws {
-        calls.append("ensureSNAT(\(routerName),\(logicalIP))")
+    func ensureSNAT(router: DesiredRouter, logicalIP: String) async throws {
+        calls.append("ensureSNAT(\(router.name),\(logicalIP))")
     }
     func removeSNAT(router routerName: String, logicalIP: String) async throws {
         calls.append("removeSNAT(\(routerName),\(logicalIP))")

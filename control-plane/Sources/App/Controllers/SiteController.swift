@@ -13,6 +13,8 @@ struct SiteController: RouteCollection {
         sites.get(":siteId", use: getSite)
         sites.put(":siteId", use: updateSite)
         sites.delete(":siteId", use: deleteSite)
+        sites.get(":siteId", "uplink-addresses", use: getUplinkAddresses)
+        sites.put(":siteId", "uplink-addresses", use: updateUplinkAddresses)
         // Membership for agents that already exist; new nodes join via the
         // registration token's `siteId` instead.
         sites.post(":siteId", "agents", ":agentId", use: assignAgent)
@@ -329,6 +331,26 @@ struct SiteController: RouteCollection {
 
         try await site.delete(on: req.db)
         return .noContent
+    }
+
+    /// GET /api/sites/:siteId/uplink-addresses. `site:manage`, because the list
+    /// names every project at the site.
+    func getUplinkAddresses(req: Request) async throws -> SiteUplinkAddressesResponse {
+        let site = try await req.authorizedSite(action: "site:manage")
+        return try await SiteUplinkAddressService.response(for: site.requireID(), on: req.db)
+    }
+
+    /// PUT /api/sites/:siteId/uplink-addresses
+    func updateUplinkAddresses(req: Request) async throws -> SiteUplinkAddressesResponse {
+        let site = try await req.authorizedSite(action: "site:manage")
+        let siteID = try site.requireID()
+        let range = try SiteUplinkAddressService.validated(
+            req.content.decode(UpdateSiteUplinkAddressesRequest.self))
+        try await DatabaseTransactionRetry.run(on: req.db) { db in
+            try await SiteUplinkAddressService.setRange(range, siteID: siteID, on: db)
+        }
+        await req.application.agentService.syncDesiredStateToFleet()
+        return try await SiteUplinkAddressService.response(for: siteID, on: req.db)
     }
 
     func assignAgent(req: Request) async throws -> AgentResponse {

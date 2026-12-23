@@ -1,0 +1,256 @@
+import AppTestSupport
+import Fluent
+import StratoShared
+import Testing
+import Vapor
+import VaporTesting
+
+@testable import App
+
+/// An uplink address of its own for each project's router at a site (STR-425).
+@Suite("Site uplink addresses", .serialized, .postgresFixture)
+struct SiteUplinkAddressTests {
+    private struct Fixture {
+        let app: Application
+        let organization: Organization
+        let projects: [Project]
+        let site: Site
+        let token: String
+        let memberToken: String
+
+        func send<Body: Content>(
+            _ method: HTTPMethod, _ path: String, token: String? = nil, body: Body?
+        ) async throws -> TestingHTTPResponse {
+            var response: TestingHTTPResponse?
+            try await app.test(method, path) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token ?? self.token)
+                if let body { try req.content.encode(body) }
+            } afterResponse: {
+                response = $0
+            }
+            return try #require(response)
+        }
+
+        var path: String { get throws { "/api/sites/\(try site.requireID())/uplink-addresses" } }
+
+        func setRange(_ cidr: String?, _ cidr6: String? = nil, token: String? = nil) async throws
+            -> TestingHTTPResponse
+        {
+            try await send(
+                .PUT, path, token: token, body: UpdateSiteUplinkAddressesRequest(cidr: cidr, cidr6: cidr6))
+        }
+
+        func current() async throws -> SiteUplinkAddressesResponse {
+            try await SiteUplinkAddressService.response(for: site.requireID(), on: app.db)
+        }
+
+        func addresses() async throws -> [String: String] {
+            Dictionary(uniqueKeysWithValues: try await current().addresses.map { ($0.projectName, $0.address) })
+        }
+
+        func createNetwork(
+            _ name: String, _ octet: Int, project: Int, externalAccess: Bool = true
+        ) async throws -> TestingHTTPResponse {
+            struct Body: Content {
+                let name: String
+                let subnet: String
+                let projectId: UUID
+                let siteId: UUID
+                let externalAccess: Bool
+            }
+            return try await send(
+                .POST, "/api/networks",
+                body: Body(
+                    name: name, subnet: "10.\(octet).0.0/24", projectId: projects[project].requireID(),
+                    siteId: site.requireID(), externalAccess: externalAccess))
+        }
+    }
+
+    private struct ErrorBody: Content { let reason: String }
+
+    private func withFixture(_ test: (Fixture) async throws -> Void) async throws {
+        try await withTestApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let admin = try await builder.createUser(
+                username: "uplink-admin", email: "uplink@example.com", isSystemAdmin: true)
+            let member = try await builder.createUser(username: "uplink-member", email: "member@example.com")
+            let organization = try await builder.createOrganization(name: "Uplink")
+            try await builder.addUserToOrganization(user: member, organization: organization, role: "member")
+            var projects: [Project] = []
+            for name in ["A", "B", "C"] {
+                projects.append(
+                    try await builder.createProject(name: name, description: "", organization: organization))
+            }
+            let site = try await builder.createSite(
+                name: "Uplink site", organizationScope: .organization(organization.requireID()))
+            try await test(
+                Fixture(
+                    app: app, organization: organization, projects: projects, site: site,
+                    token: try await admin.generateAPIKey(on: app.db),
+                    memberToken: try await member.generateAPIKey(on: app.db)))
+        }
+    }
+
+    @Test("Without a range nothing is assigned, and a second project is warned about")
+    func noRange() async throws {
+        try await withFixture { fixture in
+            let first = try await fixture.createNetwork("a", 1, project: 0).content.decode(NetworkResponse.self)
+            #expect(first.uplinkAddress == nil && first.uplinkWarning == nil)
+            let sibling = try await fixture.createNetwork("a2", 2, project: 0).content.decode(NetworkResponse.self)
+            #expect(sibling.uplinkWarning == nil)
+            let isolated = try await fixture.createNetwork("b-internal", 3, project: 1, externalAccess: false)
+                .content.decode(NetworkResponse.self)
+            #expect(isolated.uplinkWarning == nil)
+            #expect(try await fixture.current().warning == nil)
+
+            let second = try await fixture.createNetwork("b", 4, project: 1).content.decode(NetworkResponse.self)
+            #expect(second.uplinkWarning == SiteUplinkAddressService.sharedAddressWarning)
+            #expect(try await fixture.current().warning != nil)
+            #expect(try await fixture.current().addresses.isEmpty)
+        }
+    }
+
+    @Test("Each project with external access gets one address, kept until its last such network goes")
+    func followsNetworks() async throws {
+        try await withFixture { fixture in
+            #expect(try await fixture.setRange("192.0.2.18/28", "2001:db8::40/122").status == .ok)
+            let range = try await fixture.current()
+            #expect(range.cidr == "192.0.2.16/28" && range.cidr6 == "2001:db8::40/122")
+
+            let a = try await fixture.createNetwork("a", 1, project: 0).content.decode(NetworkResponse.self)
+            #expect(a.uplinkAddress == "192.0.2.17" && a.uplinkAddress6 == "2001:db8::41")
+            let a2 = try await fixture.createNetwork("a2", 2, project: 0).content.decode(NetworkResponse.self)
+            #expect(a2.uplinkAddress == a.uplinkAddress)
+            let internalB = try await fixture.createNetwork("b", 3, project: 1, externalAccess: false)
+                .content.decode(NetworkResponse.self)
+            #expect(internalB.uplinkAddress == nil)
+
+            // Turning external access on assigns, and the assignment survives
+            // the loss of a sibling network.
+            let opened = try await fixture.send(
+                .PUT, "/api/networks/\(#require(internalB.id))", body: ["externalAccess": true])
+            #expect(try opened.content.decode(NetworkResponse.self).uplinkAddress == "192.0.2.18")
+            #expect(
+                try await fixture.send(.DELETE, "/api/networks/\(#require(a.id))", body: String?.none).status
+                    == .noContent)
+            #expect(try await fixture.addresses() == ["A": "192.0.2.17", "B": "192.0.2.18"])
+
+            #expect(
+                try await fixture.send(.DELETE, "/api/networks/\(#require(a2.id))", body: String?.none).status
+                    == .noContent)
+            #expect(try await fixture.addresses() == ["B": "192.0.2.18"])
+            let closed = try await fixture.send(
+                .PUT, "/api/networks/\(#require(internalB.id))", body: ["externalAccess": false])
+            #expect(try closed.content.decode(NetworkResponse.self).uplinkAddress == nil)
+            #expect(try await fixture.addresses().isEmpty)
+        }
+    }
+
+    @Test("Changing the range keeps addresses that still fit and gives networks a new generation")
+    func changingRange() async throws {
+        try await withFixture { fixture in
+            for index in 0..<3 {
+                #expect(try await fixture.createNetwork("n\(index)", index + 1, project: index).status == .ok)
+            }
+            func generations() async throws -> [Int64] {
+                try await LogicalNetwork.query(on: fixture.app.db).sort(\.$name).all().map(\.generation)
+            }
+            let before = try await generations()
+            #expect(try await fixture.setRange("192.0.2.0/29").status == .ok)
+            #expect(try await generations() == before.map { $0 + 1 })
+            #expect(Set(try await fixture.addresses().values) == ["192.0.2.1", "192.0.2.2", "192.0.2.3"])
+            let assigned = try await fixture.addresses()
+
+            #expect(try await fixture.setRange("192.0.2.0/28", "2001:db8::/120").status == .ok)
+            #expect(try await fixture.addresses() == assigned)
+            #expect(try await fixture.current().addresses.allSatisfy { $0.address6 != nil })
+
+            // Too small for three projects: refused as a whole.
+            let refused = try await fixture.setRange("192.0.2.0/30")
+            #expect(refused.status == .conflict)
+            #expect(try await fixture.current().cidr == "192.0.2.0/28")
+            #expect(try await fixture.addresses() == assigned)
+
+            #expect(try await fixture.setRange(nil).status == .ok)
+            #expect(try await fixture.addresses().isEmpty)
+        }
+    }
+
+    @Test("A project that finds no free address is refused, with the reason")
+    func exhausted() async throws {
+        try await withFixture { fixture in
+            #expect(try await fixture.setRange("192.0.2.0/30").status == .ok)
+            for index in 0..<2 {
+                #expect(try await fixture.createNetwork("n\(index)", index + 1, project: index).status == .ok)
+            }
+            let refused = try await fixture.createNetwork("c", 3, project: 2)
+            #expect(refused.status == .conflict)
+            #expect(try refused.content.decode(ErrorBody.self).reason.contains("no free uplink address"))
+            #expect(try await LogicalNetwork.query(on: fixture.app.db).count() == 2)
+            #expect(try await fixture.createNetwork("c", 3, project: 2, externalAccess: false).status == .ok)
+        }
+    }
+
+    @Test("Uplink addresses and floating IPs never collide, even in one subnet")
+    func sharesSubnetWithFloatingIPs() async throws {
+        try await withFixture { fixture in
+            let pool = FloatingIPPool(
+                name: "lan", cidr: "192.0.2.0/24", gateway: "192.0.2.1", siteID: try fixture.site.requireID(),
+                organizationScope: .organization(try fixture.organization.requireID()))
+            try await pool.save(on: fixture.app.db)
+            func allocate() async throws -> String {
+                try await fixture.app.db.transaction { db in
+                    let address = try await IPAMService.allocateFloatingIP(for: pool, on: db)
+                    try await FloatingIP(
+                        poolID: pool.requireID(), address: address, projectID: fixture.projects[0].requireID()
+                    ).save(on: db)
+                    return address
+                }
+            }
+            #expect(try await allocate() == "192.0.2.2")
+
+            #expect(try await fixture.setRange("192.0.2.0/29").status == .ok)
+            let network = try await fixture.createNetwork("a", 1, project: 0).content.decode(NetworkResponse.self)
+            #expect(network.uplinkAddress == "192.0.2.3")
+            #expect(try await allocate() == "192.0.2.8")
+        }
+    }
+
+    @Test("Desired state carries the address to every network with external access")
+    func reachesDesiredState() async throws {
+        try await withFixture { fixture in
+            #expect(try await fixture.setRange("192.0.2.16/28", "2001:db8::40/122").status == .ok)
+            #expect(try await fixture.createNetwork("open", 1, project: 0).status == .ok)
+            #expect(try await fixture.createNetwork("closed", 2, project: 0, externalAccess: false).status == .ok)
+            let agentID = try await TestDataBuilder(db: fixture.app.db).registerAgent(
+                on: fixture.app, named: "uplink-agent", siteID: fixture.site.requireID())
+            fixture.site.$networkControllerAgent.id = UUID(uuidString: agentID)
+            try await fixture.site.save(on: fixture.app.db)
+
+            let state = try await DesiredStateAssembler(app: fixture.app)
+                .assemble(agentId: agentID)
+            let networks = Dictionary(uniqueKeysWithValues: state.networks.values.map { ($0.name, $0) })
+            #expect(networks["open"]?.optionalUplinkAddress == "192.0.2.17")
+            #expect(networks["open"]?.optionalUplinkAddress6 == "2001:db8::41")
+            #expect(networks["closed"] != nil && networks["closed"]?.optionalUplinkAddress == nil)
+        }
+    }
+
+    @Test("Bad ranges are refused, and only a site's managers see or set one")
+    func validationAndAccess() async throws {
+        try await withFixture { fixture in
+            for (cidr, cidr6) in [
+                ("192.0.2.0/31", nil), ("10.0.0.0/8", nil), ("nonsense", nil), (nil, "2001:db8::/120"),
+                ("192.0.2.0/28", "2001:db8::/64"),
+            ] as [(String?, String?)] {
+                let response = try await fixture.setRange(cidr, cidr6)
+                #expect(response.status == .badRequest)
+            }
+            let set = try await fixture.setRange("192.0.2.0/28", token: fixture.memberToken)
+            let read = try await fixture.send(
+                .GET, fixture.path, token: fixture.memberToken, body: String?.none)
+            let managerRead = try await fixture.send(.GET, fixture.path, body: String?.none)
+            #expect([set.status, read.status, managerRead.status] == [.forbidden, .forbidden, .ok])
+        }
+    }
+}

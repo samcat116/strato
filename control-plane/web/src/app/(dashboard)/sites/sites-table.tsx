@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Database,
   MoreHorizontal,
+  Network,
   Pencil,
   Plus,
   Search,
@@ -57,6 +58,7 @@ interface SitesTableProps {
   onCreate: () => void;
   onEdit: (site: Site) => void;
   onCephStorage: (site: Site) => void;
+  onUplinkAddresses: (site: Site) => void;
   onDelete: (site: Site) => void;
 }
 
@@ -77,6 +79,7 @@ export function SitesTable({
   onCreate,
   onEdit,
   onCephStorage,
+  onUplinkAddresses,
   onDelete,
 }: SitesTableProps) {
   return (
@@ -217,6 +220,9 @@ export function SitesTable({
                           </DropdownMenuItem>
                           <DropdownMenuItem onClick={() => onCephStorage(site)}>
                             <Database className="h-4 w-4" />Ceph storage
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => onUplinkAddresses(site)}>
+                            <Network className="h-4 w-4" />Uplink addresses
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
                           <DropdownMenuItem variant="destructive" onClick={() => onDelete(site)}>

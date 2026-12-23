@@ -73,6 +73,16 @@ struct NetworkCommand: AsyncParsableCommand {
                     if let warning = network.zoneResolutionWarning {
                         table.addRow(["zone resolution", warning])
                     }
+                    if let address = network.uplinkAddress {
+                        table.addRow(
+                            [
+                                "uplink address",
+                                [address, network.uplinkAddress6].compactMap { $0 }.joined(separator: ", "),
+                            ])
+                    }
+                    if let warning = network.uplinkWarning {
+                        table.addRow(["uplink", warning])
+                    }
                     table.addRow(["attached NICs", String(network.attachedInterfaceCount)])
                     table.addRow(["created", formatDate(network.createdAt)])
                     return table

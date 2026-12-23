@@ -285,5 +285,7 @@ extension Application {
         migrations.add(AddInboundToDNSZone())
         // STR-427: serials for the exported zone files.
         migrations.add(CreateDNSZoneSerials())
+        // STR-425: an uplink address for each project router at a site.
+        migrations.add(CreateSiteUplinkAddresses())
     }
 }

@@ -263,6 +263,10 @@ struct DesiredStateAssembler {
             networkIDs: scope.networkIDs, on: db)
         let networkACLsByNetwork = try await desiredNetworkACLs(
             networkIDs: scope.networkIDs, on: db)
+        let uplinkAddresses = Dictionary(
+            uniqueKeysWithValues: try await SiteUplinkAddressService.assignments(
+                for: scope.networkIDs.compactMap { networksByID[$0] }, on: db
+            ).map { ([$0.$site.id, $0.$project.id], $0) })
         // Sorted by id: names are no longer unique, so only the id gives the
         // topology list a stable, total order.
         let networkStates =
@@ -270,6 +274,8 @@ struct DesiredStateAssembler {
             .sorted { $0.uuidString < $1.uuidString }
             .compactMap { networkId -> DesiredNetworkState? in
                 guard let network = networksByID[networkId] else { return nil }
+                let uplink =
+                    network.externalAccess ? uplinkAddresses[[network.$site.id, network.$project.id]] : nil
                 return DesiredNetworkState(
                     networkId: networkId,
                     name: network.name,
@@ -293,7 +299,9 @@ struct DesiredStateAssembler {
                     // The current lockstep wire always carries an
                     // authoritative opinion: [] tears down managed switch
                     // ACLs, while the schema limits this list to one entry.
-                    networkACLs: networkACLsByNetwork[networkId].map { [$0] } ?? []
+                    networkACLs: networkACLsByNetwork[networkId].map { [$0] } ?? [],
+                    uplinkAddress: uplink?.address,
+                    uplinkAddress6: uplink?.address6
                 )
             }
 

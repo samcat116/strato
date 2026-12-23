@@ -156,6 +156,17 @@ export function NetworkTable({
                     {network.zoneResolutionWarning}
                   </div>
                 )}
+                {network.uplinkAddress && (
+                  <div className="text-xs text-muted-foreground font-mono">
+                    uplink{" "}
+                    {[network.uplinkAddress, network.uplinkAddress6].filter(Boolean).join(", ")}
+                  </div>
+                )}
+                {network.uplinkWarning && (
+                  <div className="text-xs text-warning max-w-xs text-pretty">
+                    {network.uplinkWarning}
+                  </div>
+                )}
               </div>
             </TableCell>
             <TableCell className="text-foreground/80">

@@ -1326,6 +1326,26 @@ extension Strato_Agent_V1_DesiredNetworkState {
             }
         }
     }
+    var _jsonUplinkAddress: String? {
+        get { hasUplinkAddress ? (uplinkAddress) : nil }
+        set {
+            if let value = newValue {
+                self.uplinkAddress = value
+            } else {
+                clearUplinkAddress()
+            }
+        }
+    }
+    var _jsonUplinkAddress6: String? {
+        get { hasUplinkAddress6 ? (uplinkAddress6) : nil }
+        set {
+            if let value = newValue {
+                self.uplinkAddress6 = value
+            } else {
+                clearUplinkAddress6()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredRestore {

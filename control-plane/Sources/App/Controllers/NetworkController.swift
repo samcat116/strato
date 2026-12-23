@@ -93,6 +93,7 @@ struct NetworkController: RouteCollection {
             zoneCounts.isEmpty
             ? ResolverCapability.Index(incapable: [])
             : try await ResolverCapability.index(on: req.db)
+        let uplink = try await SiteUplinkAddressService.index(for: visible, on: req.db)
         return visible.map { network in
             let id = network.id
             let attached = (id.map { vmCounts[$0] ?? 0 } ?? 0) + (id.map { sandboxCounts[$0] ?? 0 } ?? 0)
@@ -101,7 +102,8 @@ struct NetworkController: RouteCollection {
                 zoneResolutionWarning: ResolverCapability.zoneResolutionWarning(
                     network: network,
                     attachedZoneCount: id.map { zoneCounts[$0] ?? 0 } ?? 0,
-                    incapableAgentNames: capability.incapableAgentNames(forSite: network.$site.id)))
+                    incapableAgentNames: capability.incapableAgentNames(forSite: network.$site.id)),
+                uplink: uplink)
         }
     }
 
@@ -238,6 +240,7 @@ struct NetworkController: RouteCollection {
                     createdBy: creatorID,
                     on: db
                 )
+                try await SiteUplinkAddressService.refresh(siteID: siteId, on: db)
             }
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "A network named '\(name)' already exists")
@@ -254,7 +257,9 @@ struct NetworkController: RouteCollection {
 
         // Nil rather than computed: a network created a moment ago has no zone
         // attached to it, so there is nothing it can be failing to resolve.
-        return NetworkResponse(from: network, attachedInterfaceCount: 0, zoneResolutionWarning: nil)
+        return NetworkResponse(
+            from: network, attachedInterfaceCount: 0, zoneResolutionWarning: nil,
+            uplink: try await SiteUplinkAddressService.index(for: [network], on: req.db))
     }
 
     // MARK: - Get Network
@@ -268,7 +273,8 @@ struct NetworkController: RouteCollection {
         let count = try await attachedInterfaceCount(for: network, on: req.db)
         return NetworkResponse(
             from: network, attachedInterfaceCount: count,
-            zoneResolutionWarning: try await zoneResolutionWarning(for: network, on: req.db))
+            zoneResolutionWarning: try await zoneResolutionWarning(for: network, on: req.db),
+            uplink: try await SiteUplinkAddressService.index(for: [network], on: req.db))
     }
 
     // MARK: - Update Network
@@ -656,6 +662,9 @@ struct NetworkController: RouteCollection {
                     }
                 }
                 try await current.save(on: db)
+                if current.externalAccess != oldExternalAccess {
+                    try await SiteUplinkAddressService.refresh(siteID: current.$site.id, on: db)
+                }
                 return (current, currentInterfaceCount)
             }
             network = committed.0
@@ -680,7 +689,8 @@ struct NetworkController: RouteCollection {
 
         return NetworkResponse(
             from: network, attachedInterfaceCount: interfaceCount,
-            zoneResolutionWarning: try await zoneResolutionWarning(for: network, on: req.db))
+            zoneResolutionWarning: try await zoneResolutionWarning(for: network, on: req.db),
+            uplink: try await SiteUplinkAddressService.index(for: [network], on: req.db))
     }
 
     // MARK: - Delete Network
@@ -724,6 +734,7 @@ struct NetworkController: RouteCollection {
             // them with the node.
             try await RoleBindingService.revokeAll(
                 nodeType: .network, nodeID: network.id!, on: db)
+            try await SiteUplinkAddressService.refresh(siteID: current.$site.id, on: db)
         }
 
         req.logger.info(
