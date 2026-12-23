@@ -436,6 +436,12 @@ struct CephRBDStorageBackendTests {
             try FileManager.default.attributesOfItem(atPath: keyringPath)[.posixPermissions]
             as? NSNumber
         #expect(permissions?.intValue == 0o600)
+
+        // Ceph 20 refuses either file without a newline at its end.
+        #expect(config.hasSuffix("\n"))
+        let keyring = try String(contentsOfFile: keyringPath, encoding: .utf8)
+        #expect(keyring.hasSuffix("\n"))
+        #expect(!keyring.hasSuffix("\n\n"))
     }
 
     @Test("Client preparation reclaims interrupted secret staging but retains active reader inputs")

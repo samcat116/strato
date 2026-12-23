@@ -431,8 +431,11 @@ public actor CephRBDStorageBackend: CephStorageBackend {
             root: clientRoot, clusterId: validatedProtocolUUID(configuration.clusterID),
             credentialId: validatedProtocolUUID(configuration.credentialID))
         let writer = DurableFileWriter()
-        try writer.write(Data(renderConfig().utf8), to: configPath, permissions: 0o600)
-        try writer.write(Data(configuration.keyring.utf8), to: keyringPath, permissions: 0o600)
+        // Ceph rejects a client file whose last line has no newline.
+        for (contents, path) in [(renderConfig(), configPath), (configuration.keyring, keyringPath)] {
+            let terminated = contents.hasSuffix("\n") ? contents : contents + "\n"
+            try writer.write(Data(terminated.utf8), to: path, permissions: 0o600)
+        }
 
         // Per-call destinations will never be reused. Reclaim only interrupted
         // staging, not published inputs still needed by another pool's reader.
