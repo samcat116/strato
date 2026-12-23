@@ -278,6 +278,12 @@ struct DNSController: RouteCollection {
             }
             guard zone.inboundEnabled != enabled else { return (zone, false) }
             if enabled {
+                guard zone.name.utf8.count <= DNSZoneFileDirectory.longestZoneName else {
+                    throw Abort(
+                        .badRequest,
+                        reason: "A zone for outside clients can have a name of at most "
+                            + "\(DNSZoneFileDirectory.longestZoneName) characters")
+                }
                 try await DNSZoneService.assertInboundNameAvailable(zone: zone, on: db)
             }
             zone.inboundEnabled = enabled
