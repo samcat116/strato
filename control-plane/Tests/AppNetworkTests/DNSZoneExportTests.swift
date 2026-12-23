@@ -186,6 +186,25 @@ struct DNSZoneExportTests {
         }
     }
 
+    @Test("Unchanged zones move above a requested serial, but not far past the clock")
+    func serialsAboveFloor() async throws {
+        try await withFixture { fixture in
+            _ = try await fixture.zone("acme.internal")
+            let first = try #require(try await fixture.export()["acme.internal"]?.serial)
+            func serial(above floor: UInt32) async throws -> UInt32 {
+                let export = try await DNSZoneExport.current(
+                    on: fixture.app.db, serialsAbove: floor, logger: fixture.app.logger)
+                return try #require(export.zones.first?.serial)
+            }
+            #expect(try await serial(above: first - 1) == first)
+            #expect(try await serial(above: first + 5000) == first + 5001)
+            #expect(try await fixture.export()["acme.internal"]?.serial == first + 5001)
+
+            let capped = try await serial(above: .max)
+            #expect(capped > first + 86_000 && capped < first + 87_000)
+        }
+    }
+
     // MARK: - The endpoint
 
     @Test("The endpoint is off without a token, and refuses a missing or wrong one")
@@ -335,6 +354,46 @@ struct DNSZoneExportTests {
                     // already something to serve.
                     try await exporter.runOnce()
                     #expect(contents("acme.internal") != nil)
+                }
+            }
+        }
+    }
+
+    @Test("After a database restore, the exporter gets serials above those it served")
+    func exporterRecoversFromRestore() async throws {
+        try await withFixture { fixture in
+            let zone = try await fixture.zone("acme.internal")
+            let before = try #require(try await fixture.export()["acme.internal"]?.serial)
+            try await self.withDirectory { directory in
+                try await self.withServer(fixture) { url, _ in
+                    let exporter = DNSZoneExporter(
+                        client: fixture.app.client, controlPlaneURL: url, token: Self.token,
+                        directory: directory, logger: fixture.app.logger)
+                    func file() throws -> String {
+                        try String(
+                            contentsOf: directory.url.appending(path: "acme.internal.zone"), encoding: .utf8)
+                    }
+
+                    let record = try await fixture.record("late", .a, "10.0.0.1", in: zone)
+                    let sql = try #require(fixture.app.db as? any SQLDatabase)
+                    try await sql.raw("UPDATE dns_zone_serials SET serial = serial + 1000").run()
+                    let served = try await exporter.export(ifChangedFrom: nil)
+                    let later = try #require(try await fixture.export()["acme.internal"]?.serial)
+                    #expect(later > before + 1000)
+                    #expect(try file().contains("(\(later) "))
+
+                    // The backup has neither the record nor the later serial.
+                    try await record.delete(on: fixture.app.db)
+                    _ = try await fixture.export()
+                    try await sql.raw("UPDATE dns_zone_serials SET serial = \(bind: Int64(before))").run()
+
+                    let restored = try await exporter.export(ifChangedFrom: served)
+                    let contents = try file()
+                    #expect(contents.contains("(\(later + 1) "))
+                    #expect(!contents.contains("late.acme.internal."))
+                    // Nothing is ahead any more, so the serial stays.
+                    fixture.app.desiredStatePollHoldWindow = .milliseconds(50)
+                    #expect(try await exporter.export(ifChangedFrom: restored) == restored)
                 }
             }
         }

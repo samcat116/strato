@@ -76,25 +76,43 @@ struct DNSZoneExporter: Service {
     }
 
     /// One request, and the file changes it calls for.
+    ///
+    /// A zone whose serial is below the one in its file means the control plane's
+    /// database was restored from a backup. DNS servers ignore a lower serial, so
+    /// the zones are requested again with higher ones. Whatever the second answer
+    /// holds is written: restored zones matter more than the notice of them.
     func export(ifChangedFrom etag: String?) async throws -> String {
-        let response = try await client.get(URI(string: controlPlaneURL + DNSZoneExportController.path)) { request in
-            request.timeout = Self.requestTimeout
-            request.headers.bearerAuthorization = .init(token: token)
-            if let etag { request.headers.replaceOrAdd(name: .ifNoneMatch, value: etag) }
+        var answer = try await fetch(ifChangedFrom: etag)
+        if let served = directory.highestSerialAhead(of: answer.zones ?? []) {
+            logger.notice(
+                "The control plane's DNS serials went back; requesting higher ones",
+                metadata: ["servedSerial": .stringConvertible(served)])
+            answer = try await fetch(serialsAbove: served)
         }
-        if response.status == .notModified, let etag {
-            Telemetry.recordDNSExportSuccess()
-            return etag
-        }
-        guard response.status == .ok, let current = response.headers.first(name: .eTag) else {
-            throw ExportError.unexpectedStatus(response.status)
-        }
-        let changed = try directory.replace(with: response.content.decode(DNSZoneExport.self).zones)
+        let changed = try answer.zones.map(directory.replace(with:)) ?? []
         Telemetry.recordDNSExportSuccess()
         if !changed.isEmpty {
             logger.info("Updated DNS zone files", metadata: ["files": .array(changed.map { .string($0) })])
         }
-        return current
+        return answer.etag
+    }
+
+    /// `zones` is nil when they are still those of `etag`.
+    private func fetch(
+        ifChangedFrom etag: String? = nil, serialsAbove: UInt32? = nil
+    ) async throws -> (etag: String, zones: [DNSZoneExport.Zone]?) {
+        let query = serialsAbove.map { "?serialsAbove=\($0)" } ?? ""
+        let url = URI(string: controlPlaneURL + DNSZoneExportController.path + query)
+        let response = try await client.get(url) { request in
+            request.timeout = Self.requestTimeout
+            request.headers.bearerAuthorization = .init(token: token)
+            if let etag { request.headers.replaceOrAdd(name: .ifNoneMatch, value: etag) }
+        }
+        if response.status == .notModified, let etag { return (etag, nil) }
+        guard response.status == .ok, let current = response.headers.first(name: .eTag) else {
+            throw ExportError.unexpectedStatus(response.status)
+        }
+        return (current, try response.content.decode(DNSZoneExport.self).zones)
     }
 
     enum ExportError: Error, CustomStringConvertible {
@@ -147,6 +165,24 @@ struct DNSZoneFileDirectory: Sendable {
             changed.append(name)
         }
         return changed
+    }
+
+    /// The highest serial among the files that are ahead of their zone in
+    /// `zones`. Nil when none is.
+    func highestSerialAhead(of zones: [DNSZoneExport.Zone]) -> UInt32? {
+        zones.compactMap { zone in
+            serial(inFileOf: zone.name).flatMap { $0 > zone.serial ? $0 : nil }
+        }.max()
+    }
+
+    /// Reads what `DNSZoneFileRenderer` writes: `SOA <mname> <rname> (<serial> `.
+    private func serial(inFileOf zone: String) -> UInt32? {
+        guard DNSNameSyntax.isValidDomainName(zone),
+            let contents = try? String(contentsOf: url.appending(path: zone + Self.suffix), encoding: .utf8),
+            let start = contents.firstRange(of: "\tSOA\t")?.upperBound,
+            let parenthesis = contents[start...].firstIndex(of: "(")
+        else { return nil }
+        return UInt32(contents[contents.index(after: parenthesis)...].prefix(while: \.isNumber))
     }
 
     private func fileNames() throws -> Set<String> {
