@@ -40,6 +40,10 @@ HTTP APIs.
   to both. Removing the role's policy stopped a session that was already open.
 - `AssumeRoleWithWebIdentity` accepted a token whose `sub` was a VM SPIFFE ID
   and refused another VM's token, with tokens the spike signed itself.
+- With one Ceph tenant per organization, two organizations each had a bucket
+  called `assets`, and a second project in the same organization was refused
+  the name. Signed requests, presigned URLs and bucket hostnames all reached
+  the caller's own bucket. A caller from the other organization got `403`.
 - Versioning, object lock, lifecycle rules, conditional writes and presigned
   URLs were accepted. No lifecycle rule was left to run.
 
@@ -57,13 +61,13 @@ access from a real VM, or a token minted by Strato's SPIRE server.
 3. **Each project maps to one RGW account per site.** The account is the
    isolation boundary and carries the project's quota. RGW accounts arrived in
    Ceph 19.2, which is therefore the minimum version.
-4. **Bucket names are unique within a site.** Accounts are created without a
-   Ceph tenant, so two projects in one site cannot both have a bucket called
-   `assets`. Putting accounts in a Ceph tenant per organization would lift
-   that limit, but RGW cannot name a tenant in a bucket hostname, and public
-   objects would need a `tenant:bucket` prefix. A bucket cannot be moved to
-   the other scheme without changing its address, so this is settled before
-   the first bucket exists.
+4. **Bucket names are unique within an organization.** All of an
+   organization's accounts in a site share one Ceph tenant, which is RGW's
+   namespace for bucket names. Two organizations can each have a bucket called
+   `assets`; two projects in one organization cannot. The tenant name is an
+   identifier fixed when the organization first uses object storage, never its
+   display name, because it appears in public links and RGW policies. A bucket
+   cannot change scheme later without changing its address.
 5. **Cedar decides at grant time and RGW enforces at request time.** Strato
    renders a grant as an RGW IAM policy on a user or role, and removes the
    policy when the grant goes away. Strato is not on the S3 request path.
@@ -106,6 +110,18 @@ access from a real VM, or a token minted by Strato's SPIRE server.
 - **There are two policy languages.** Strato has to translate Cedar grants to
   RGW IAM policies. A grant whose conditions have no RGW equivalent must be
   refused, never widened.
+- **Public links carry the organization.** An anonymous request has no
+  organization of its own, so a public object is only reachable at
+  `/<tenant>:<bucket>/<key>`. A plain path or a bucket hostname returns `404`.
+  Signed requests and presigned URLs are not affected.
+- **Policies must name the tenant.** RGW matched `arn:aws:s3::<tenant>:assets/*`
+  and denied the usual `arn:aws:s3:::assets/*`, so a policy copied from AWS
+  documentation grants nothing. Strato renders its own policies, always with
+  the tenant.
+- **A project with buckets cannot move to another organization.** Its account
+  and buckets belong to the old organization's tenant. The transfer is refused
+  until the buckets are gone, as it already is for projects with Ceph volume
+  access.
 - **A revoked grant is live until the agent has applied it.** If a site is
   disconnected from the control plane, its RGW keeps enforcing the last
   policies it was given.
@@ -129,6 +145,10 @@ access from a real VM, or a token minted by Strato's SPIRE server.
   bucket versioning, bucket policies or object lock.
 - **Versity S3 Gateway.** It serves S3 from an ordinary filesystem, so
   durability is whatever that filesystem provides.
+- **Bucket names unique within a site.** With no Ceph tenant, public objects
+  get ordinary S3 addresses and policies use ordinary ARNs. Rejected because
+  one organization's names would block another's, and a "name is taken" error
+  would reveal that another organization has that bucket.
 - **A second, lighter backend for small sites.** Rejected because every
   permission, quota and credential feature would have to be built and tested
   twice.
