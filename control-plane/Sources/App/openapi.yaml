@@ -15008,7 +15008,7 @@ components:
             `HierarchyRepairRequest.specificIssues`.
         type:
           type: string
-          enum: [circular_reference, broken_path, orphaned_resource, quota_violation]
+          enum: [circular_reference, broken_path, orphaned_resource, quota_violation, over_depth]
         severity:
           type: string
           enum: [critical, warning, info]

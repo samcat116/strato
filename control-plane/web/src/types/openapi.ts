@@ -8432,7 +8432,7 @@ export interface components {
              */
             id: string;
             /** @enum {string} */
-            type: "circular_reference" | "broken_path" | "orphaned_resource" | "quota_violation";
+            type: "circular_reference" | "broken_path" | "orphaned_resource" | "quota_violation" | "over_depth";
             /** @enum {string} */
             severity: "critical" | "warning" | "info";
             /** @enum {string} */
