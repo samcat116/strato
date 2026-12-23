@@ -1,20 +1,13 @@
 "use client";
 
+import { RowAction } from "@/components/ui/row-action";
+import { ResourceTable } from "@/components/ui/resource-table";
 import { confirmAction } from "@/providers/confirmation-provider";
 
 import { useState } from "react";
-import { Loader2, Pencil, Trash2 } from "lucide-react";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { Pencil, Trash2 } from "lucide-react";
+import { TableCell, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
   useDeletePolicy,
   useUpdatePolicy,
@@ -80,120 +73,82 @@ export function PoliciesTable({
     }
   };
 
-  if (isLoading) {
-    return (
-      <div className="space-y-2">
-        {[...Array(3)].map((_, i) => (
-          <Skeleton key={i} className="h-12 w-full bg-muted" />
-        ))}
-      </div>
-    );
-  }
-
-  if (policies.length === 0) {
-    return (
-      <div className="text-center py-8 text-muted-foreground">
-        No authored policies yet.
-      </div>
-    );
-  }
-
   return (
-    <Table>
-      <TableHeader className="bg-background">
-        <TableRow className="border-border hover:bg-transparent">
-          <TableHead className="text-muted-foreground font-medium">Name</TableHead>
-          <TableHead className="text-muted-foreground font-medium">Effect</TableHead>
-          <TableHead className="text-muted-foreground font-medium">Enabled</TableHead>
-          <TableHead className="text-muted-foreground font-medium text-right">
-            Manage
-          </TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody className="divide-y divide-border">
-        {policies.map((policy) => {
-          const isPending = pendingId === policy.id;
-          return (
-            <TableRow
-              key={policy.id}
-              className="border-border hover:bg-accent/60"
-            >
-              <TableCell className="font-medium text-foreground">
-                <div className="flex flex-col">
-                  <span>{policy.name}</span>
-                  {policy.description && (
-                    <span className="text-xs text-muted-foreground">
-                      {policy.description}
-                    </span>
-                  )}
-                </div>
-              </TableCell>
-              <TableCell>
-                {policy.effect === "forbid" ? (
-                  <Badge
-                    variant="outline"
-                    className="border-destructive/60 bg-destructive/10 text-destructive"
-                  >
-                    Forbid
-                  </Badge>
-                ) : (
-                  <Badge
-                    variant="outline"
-                    className="border-success/60 bg-success/10 text-success"
-                  >
-                    Permit
-                  </Badge>
+    <ResourceTable
+      columns={["Name", "Effect", "Enabled"]}
+      isLoading={isLoading}
+      isEmpty={policies.length === 0}
+      emptyMessage="No authored policies yet."
+      hasActions={canManage}
+    >
+      {policies.map((policy) => {
+        const isPending = pendingId === policy.id;
+        return (
+          <TableRow key={policy.id}>
+            <TableCell className="font-medium text-foreground">
+              <div className="flex flex-col">
+                <span>{policy.name}</span>
+                {policy.description && (
+                  <span className="text-xs text-muted-foreground">
+                    {policy.description}
+                  </span>
                 )}
-              </TableCell>
-              <TableCell>
-                <label className="flex items-center gap-2 text-sm text-foreground">
-                  <input
-                    type="checkbox"
-                    checked={policy.enabled}
-                    onChange={(e) =>
-                      handleToggleEnabled(policy, e.target.checked)
-                    }
-                    disabled={!canManage || isPending}
-                    className="size-4 shrink-0 accent-primary disabled:opacity-50"
-                  />
-                  {policy.enabled ? "On" : "Off"}
-                </label>
-              </TableCell>
+              </div>
+            </TableCell>
+            <TableCell>
+              {policy.effect === "forbid" ? (
+                <Badge
+                  variant="outline"
+                  className="border-destructive/60 bg-destructive/10 text-destructive"
+                >
+                  Forbid
+                </Badge>
+              ) : (
+                <Badge
+                  variant="outline"
+                  className="border-success/60 bg-success/10 text-success"
+                >
+                  Permit
+                </Badge>
+              )}
+            </TableCell>
+            <TableCell>
+              <label className="flex items-center gap-2 text-sm text-foreground">
+                <input
+                  type="checkbox"
+                  checked={policy.enabled}
+                  onChange={(e) =>
+                    handleToggleEnabled(policy, e.target.checked)
+                  }
+                  disabled={!canManage || isPending}
+                  className="size-4 shrink-0 accent-primary disabled:opacity-50"
+                />
+                {policy.enabled ? "On" : "Off"}
+              </label>
+            </TableCell>
+            {canManage && (
               <TableCell className="text-right">
                 <div className="flex items-center justify-end gap-1">
-                  {canManage && (
-                    <>
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        className="text-muted-foreground hover:text-foreground hover:bg-accent"
-                        onClick={() => onEdit(policy)}
-                        aria-label={`Edit ${policy.name}`}
-                      >
-                        <Pencil className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-                        onClick={() => handleDelete(policy)}
-                        disabled={isPending}
-                        aria-label={`Delete ${policy.name}`}
-                      >
-                        {isPending ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : (
-                          <Trash2 className="h-4 w-4" />
-                        )}
-                      </Button>
-                    </>
-                  )}
+                  <RowAction
+                    icon={Pencil}
+                    label={`Edit ${policy.name}`}
+                    title="Edit"
+                    onClick={() => onEdit(policy)}
+                  />
+                  <RowAction
+                    icon={Trash2}
+                    label={`Delete ${policy.name}`}
+                    title="Delete"
+                    onClick={() => handleDelete(policy)}
+                    destructive
+                    busy={isPending}
+                  />
                 </div>
               </TableCell>
-            </TableRow>
-          );
-        })}
-      </TableBody>
-    </Table>
+            )}
+          </TableRow>
+        );
+      })}
+    </ResourceTable>
   );
 }

@@ -1,20 +1,13 @@
 "use client";
 
+import { RowAction } from "@/components/ui/row-action";
+import { ResourceTable } from "@/components/ui/resource-table";
 import { confirmAction } from "@/providers/confirmation-provider";
 
 import { useState } from "react";
-import { Loader2, Pencil, Trash2, Lock } from "lucide-react";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { Eye, Lock, Pencil, Trash2 } from "lucide-react";
+import { TableCell, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import { useDeleteRole, iamErrorMessage } from "@/lib/hooks";
 import { toast } from "sonner";
 import type { IAMRole, IAMRoleOwnerType } from "@/types/api";
@@ -60,118 +53,72 @@ export function RolesTable({
     }
   };
 
-  if (isLoading) {
-    return (
-      <div className="space-y-2">
-        {[...Array(3)].map((_, i) => (
-          <Skeleton key={i} className="h-12 w-full bg-muted" />
-        ))}
-      </div>
-    );
-  }
-
-  if (roles.length === 0) {
-    return (
-      <div className="text-center py-8 text-muted-foreground">
-        No custom roles defined yet. The seeded viewer, operator, editor, and
-        admin roles are always available to bind.
-      </div>
-    );
-  }
-
   return (
-    <Table>
-      <TableHeader className="bg-background">
-        <TableRow className="border-border hover:bg-transparent">
-          <TableHead className="text-muted-foreground font-medium">Name</TableHead>
-          <TableHead className="text-muted-foreground font-medium">
-            Description
-          </TableHead>
-          <TableHead className="text-muted-foreground font-medium">
-            Actions granted
-          </TableHead>
-          <TableHead className="text-muted-foreground font-medium text-right">
-            Manage
-          </TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody className="divide-y divide-border">
-        {roles.map((role) => {
-          const isPending = pendingId === role.id;
-          return (
-            <TableRow
-              key={role.id}
-              className="border-border hover:bg-accent/60"
-            >
-              <TableCell className="font-medium text-foreground">
-                <span className="flex items-center gap-2">
-                  {role.name}
-                  {role.managed && (
-                    <Badge
-                      variant="secondary"
-                      className="bg-muted text-muted-foreground gap-1"
-                      title="A seeded default role, immutable through the API"
-                    >
-                      <Lock className="h-3 w-3" />
-                      Managed
-                    </Badge>
-                  )}
-                </span>
-              </TableCell>
-              <TableCell className="text-muted-foreground text-sm max-w-xs truncate">
-                {role.description || "—"}
-              </TableCell>
-              <TableCell className="text-foreground/80 text-sm">
-                {role.actions.length}
-              </TableCell>
-              <TableCell className="text-right">
-                <div className="flex items-center justify-end gap-1">
-                  {role.managed ? (
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      className="text-muted-foreground hover:text-foreground hover:bg-accent"
-                      onClick={() => onEdit(role)}
-                      aria-label={`View ${role.name}`}
-                      title="View role"
-                    >
-                      <Pencil className="h-4 w-4" />
-                    </Button>
-                  ) : (
-                    canManage && (
-                      <>
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          className="text-muted-foreground hover:text-foreground hover:bg-accent"
-                          onClick={() => onEdit(role)}
-                          aria-label={`Edit ${role.name}`}
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-                          onClick={() => handleDelete(role)}
-                          disabled={isPending}
-                          aria-label={`Delete ${role.name}`}
-                        >
-                          {isPending ? (
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                          ) : (
-                            <Trash2 className="h-4 w-4" />
-                          )}
-                        </Button>
-                      </>
-                    )
-                  )}
-                </div>
-              </TableCell>
-            </TableRow>
-          );
-        })}
-      </TableBody>
-    </Table>
+    <ResourceTable
+      columns={["Name", "Description", "Actions granted"]}
+      isLoading={isLoading}
+      isEmpty={roles.length === 0}
+      emptyMessage="No custom roles defined yet. The seeded viewer, operator, editor, and admin roles are always available to bind."
+    >
+      {roles.map((role) => {
+        const isPending = pendingId === role.id;
+        return (
+          <TableRow key={role.id}>
+            <TableCell className="font-medium text-foreground">
+              <span className="flex items-center gap-2">
+                {role.name}
+                {role.managed && (
+                  <Badge
+                    variant="secondary"
+                    className="bg-muted text-muted-foreground gap-1"
+                    title="A seeded default role, immutable through the API"
+                  >
+                    <Lock className="h-3 w-3" />
+                    Managed
+                  </Badge>
+                )}
+              </span>
+            </TableCell>
+            <TableCell className="text-muted-foreground text-sm max-w-xs truncate">
+              {role.description || "—"}
+            </TableCell>
+            <TableCell className="text-foreground/80 text-sm">
+              {role.actions.length}
+            </TableCell>
+            <TableCell className="text-right">
+              <div className="flex items-center justify-end gap-1">
+                {role.managed ? (
+                  <RowAction
+                    icon={Eye}
+                    label={`View ${role.name}`}
+                    title="View role"
+                    onClick={() => onEdit(role)}
+                  />
+                ) : (
+                  canManage && (
+                    <>
+                      <RowAction
+                        icon={Pencil}
+                        label={`Edit ${role.name}`}
+                        title="Edit"
+                        onClick={() => onEdit(role)}
+                      />
+                      <RowAction
+                        icon={Trash2}
+                        label={`Delete ${role.name}`}
+                        title="Delete"
+                        onClick={() => handleDelete(role)}
+                        destructive
+                        busy={isPending}
+                      />
+                    </>
+                  )
+                )}
+              </div>
+            </TableCell>
+          </TableRow>
+        );
+      })}
+    </ResourceTable>
   );
 }

@@ -1,30 +1,16 @@
 "use client";
 
+import { RowAction } from "@/components/ui/row-action";
+import { ResourceTable } from "@/components/ui/resource-table";
 import { formatDate } from "@/lib/format-time";
 
 import { useState } from "react";
-import { Loader2, Pencil, Trash2 } from "lucide-react";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { Pencil, Trash2 } from "lucide-react";
+import { TableCell, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Skeleton } from "@/components/ui/skeleton";
 import { EditUserDialog } from "./edit-user-dialog";
 import { useDeleteUser, userErrorMessage } from "@/lib/hooks/use-users";
+import { confirmAction } from "@/providers/confirmation-provider";
 import { toast } from "sonner";
 import type { User, UserSource } from "@/types/api";
 
@@ -50,124 +36,101 @@ interface UserTableProps {
 export function UserTable({ users, isLoading, currentUserId }: UserTableProps) {
   const deleteUser = useDeleteUser();
   const [editTarget, setEditTarget] = useState<User | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
 
-  const handleDelete = async () => {
-    if (!deleteTarget) return;
+  const handleDelete = async (user: User) => {
+    const confirmed = await confirmAction({
+      title: `Delete ${user.username}?`,
+      description:
+        "This permanently deletes the user account and its passkeys, and can't be undone." +
+        (user.id === currentUserId
+          ? " This is your own account, so you will be signed out."
+          : ""),
+      confirmLabel: "Delete",
+    });
+    if (!confirmed) return;
 
     try {
-      await deleteUser.mutateAsync(deleteTarget.id);
-      toast.success(`User "${deleteTarget.username}" deleted`);
-      setDeleteTarget(null);
+      await deleteUser.mutateAsync(user.id);
+      toast.success(`User "${user.username}" deleted`);
     } catch (error) {
       toast.error(userErrorMessage(error, "Failed to delete user"));
     }
   };
 
-  if (isLoading) {
-    return (
-      <div className="space-y-2">
-        {[...Array(3)].map((_, i) => (
-          <Skeleton key={i} className="h-12 w-full bg-muted" />
-        ))}
-      </div>
-    );
-  }
-
-  if (users.length === 0) {
-    return (
-      <div className="text-center py-8 text-muted-foreground">No users found.</div>
-    );
-  }
-
   return (
     <>
-      <Table>
-        <TableHeader className="bg-background">
-          <TableRow className="border-border hover:bg-transparent">
-            <TableHead className="text-muted-foreground font-medium">
-              Username
-            </TableHead>
-            <TableHead className="text-muted-foreground font-medium">
-              Display Name
-            </TableHead>
-            <TableHead className="text-muted-foreground font-medium">Email</TableHead>
-            <TableHead className="text-muted-foreground font-medium">Role</TableHead>
-            <TableHead className="text-muted-foreground font-medium">Source</TableHead>
-            <TableHead className="text-muted-foreground font-medium">Created</TableHead>
-            <TableHead className="text-muted-foreground font-medium text-right">
-              Actions
-            </TableHead>
+      <ResourceTable
+        columns={[
+          "Username",
+          "Display Name",
+          "Email",
+          "Role",
+          "Source",
+          "Created",
+        ]}
+        isLoading={isLoading}
+        isEmpty={users.length === 0}
+        emptyMessage="No users found."
+      >
+        {users.map((user) => (
+          <TableRow key={user.id}>
+            <TableCell>
+              <span className="font-medium text-foreground">
+                {user.username}
+              </span>
+              {user.id === currentUserId && (
+                <Badge
+                  variant="secondary"
+                  className="ml-2 bg-muted text-foreground/80"
+                >
+                  You
+                </Badge>
+              )}
+            </TableCell>
+            <TableCell className="text-foreground/80">
+              {user.displayName}
+            </TableCell>
+            <TableCell className="text-foreground/80">{user.email}</TableCell>
+            <TableCell>
+              {user.isSystemAdmin ? (
+                <Badge className="bg-highlight/20 text-highlight border-transparent">
+                  System Admin
+                </Badge>
+              ) : (
+                <Badge className="bg-muted text-foreground/80 border-transparent">
+                  User
+                </Badge>
+              )}
+            </TableCell>
+            <TableCell>
+              <SourceBadge source={user.source} />
+            </TableCell>
+            <TableCell className="text-muted-foreground text-sm">
+              {user.createdAt
+                ? formatDate(user.createdAt)
+                : "—"}
+            </TableCell>
+            <TableCell className="text-right">
+              <div className="flex items-center justify-end gap-1">
+                <RowAction
+                  icon={Pencil}
+                  label={`Edit ${user.username}`}
+                  title="Edit"
+                  onClick={() => setEditTarget(user)}
+                />
+                <RowAction
+                  icon={Trash2}
+                  label={`Delete ${user.username}`}
+                  title="Delete"
+                  onClick={() => handleDelete(user)}
+                  busy={deleteUser.isPending && deleteUser.variables === user.id}
+                  destructive
+                />
+              </div>
+            </TableCell>
           </TableRow>
-        </TableHeader>
-        <TableBody className="divide-y divide-border">
-          {users.map((user) => (
-            <TableRow
-              key={user.id}
-              className="border-border hover:bg-accent/60"
-            >
-              <TableCell>
-                <span className="font-medium text-foreground">
-                  {user.username}
-                </span>
-                {user.id === currentUserId && (
-                  <Badge
-                    variant="secondary"
-                    className="ml-2 bg-muted text-foreground/80"
-                  >
-                    You
-                  </Badge>
-                )}
-              </TableCell>
-              <TableCell className="text-foreground/80">
-                {user.displayName}
-              </TableCell>
-              <TableCell className="text-foreground/80">{user.email}</TableCell>
-              <TableCell>
-                {user.isSystemAdmin ? (
-                  <Badge className="bg-highlight/20 text-highlight border-transparent">
-                    System Admin
-                  </Badge>
-                ) : (
-                  <Badge className="bg-muted text-foreground/80 border-transparent">
-                    User
-                  </Badge>
-                )}
-              </TableCell>
-              <TableCell>
-                <SourceBadge source={user.source} />
-              </TableCell>
-              <TableCell className="text-muted-foreground text-sm">
-                {user.createdAt
-                  ? formatDate(user.createdAt)
-                  : "—"}
-              </TableCell>
-              <TableCell className="text-right">
-                <div className="flex items-center justify-end gap-1">
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    className="text-muted-foreground hover:text-foreground"
-                    onClick={() => setEditTarget(user)}
-                    aria-label={`Edit ${user.username}`}
-                  >
-                    <Pencil className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-                    onClick={() => setDeleteTarget(user)}
-                    aria-label={`Delete ${user.username}`}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
-                </div>
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+        ))}
+      </ResourceTable>
 
       {editTarget && (
         <EditUserDialog
@@ -178,51 +141,6 @@ export function UserTable({ users, isLoading, currentUserId }: UserTableProps) {
           }}
         />
       )}
-
-      {/* Delete confirmation dialog */}
-      <Dialog
-        open={!!deleteTarget}
-        onOpenChange={(open) => {
-          if (!open) setDeleteTarget(null);
-        }}
-      >
-        <DialogContent className="bg-card border-border text-foreground">
-          <DialogHeader>
-            <DialogTitle>Delete {deleteTarget?.username}?</DialogTitle>
-            <DialogDescription className="text-muted-foreground">
-              This will permanently delete the user account and its passkeys.
-              This action cannot be undone.
-              {deleteTarget?.id === currentUserId && (
-                <span className="block mt-2 text-warning">
-                  Warning: this is your own account. You will be signed out.
-                </span>
-              )}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              className="border-input"
-              onClick={() => setDeleteTarget(null)}
-              disabled={deleteUser.isPending}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={handleDelete}
-              disabled={deleteUser.isPending}
-            >
-              {deleteUser.isPending ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Trash2 className="h-4 w-4" />
-              )}
-              Delete
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </>
   );
 }
