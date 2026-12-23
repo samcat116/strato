@@ -1,25 +1,20 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2, Plus, X } from "lucide-react";
+import { Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { DialogForm } from "@/components/ui/dialog-form";
+import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
+import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { NativeSelect } from "@/components/ui/native-select";
 import {
   useCreateProject,
   useUpdateProject,
@@ -187,112 +182,93 @@ export function ProjectFormDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="bg-card border-border text-foreground">
+      <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle>
             {isEdit ? "Edit Project" : "Create Project"}
           </DialogTitle>
-          <DialogDescription className="text-muted-foreground">
+          <DialogDescription>
             {isEdit
               ? "Update this project's details and environments."
               : "Projects organize VMs and images within an organization."}
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit}>
-          <div className="space-y-4 py-4">
-            <div className="space-y-2">
-              <Label htmlFor="projectName" className="text-foreground">
-                Name
-              </Label>
+        <DialogForm
+          onSubmit={handleSubmit}
+          disabled={isPending}
+          footer={
+            <DialogSubmitFooter
+              submitLabel={isEdit ? "Save Changes" : "Create Project"}
+              pendingLabel={isEdit ? "Saving..." : "Creating..."}
+              isPending={isPending}
+              onCancel={() => onOpenChange(false)}
+            />
+          }
+        >
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field
+              id="projectName"
+              label="Name"
+            >
               <Input
                 id="projectName"
+                autoFocus
+                placeholder="my-project"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="my-project"
-                className="bg-background border-border text-foreground"
-                disabled={isPending}
-                autoFocus
               />
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="projectDescription" className="text-foreground">
-                Description
-              </Label>
+            </Field>
+            <Field
+              id="projectDescription"
+              label="Description (optional)"
+            >
               <Input
                 id="projectDescription"
+                placeholder="A brief description of the project"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="A brief description of the project"
-                className="bg-background border-border text-foreground"
-                disabled={isPending}
               />
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="projectLocation" className="text-foreground">
-                Location
-              </Label>
-              <Select
-                value={location}
-                onValueChange={setLocation}
-                disabled={isPending || locationLocked}
-              >
-                <SelectTrigger
-                  id="projectLocation"
-                  className="bg-background border-border text-foreground"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className="bg-card border-border">
-                  <SelectItem
-                    value={ORGANIZATION_ROOT}
-                    className="text-foreground focus:bg-accent focus:text-accent-foreground"
-                  >
-                    {organizationName} (organization root)
-                  </SelectItem>
-                  {selectableFolders.map((folder) => (
-                    <SelectItem
-                      key={folder.id}
-                      value={folder.id}
-                      className="text-foreground focus:bg-accent focus:text-accent-foreground"
-                    >
-                      {organizationName} / {folder.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p className="text-xs text-muted-foreground">
-                {locationLocked
-                  ? "Project transfer and organization admin permissions are required to change location."
-                  : "Choose where this project belongs in the organization hierarchy."}
-              </p>
-            </div>
-
-            <div className="space-y-2">
-              <Label className="text-foreground">Environments</Label>
-              <div className="flex flex-wrap gap-2">
-                {environments.map((env) => (
-                  <span
-                    key={env}
-                    className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 text-sm text-foreground"
-                  >
-                    {env}
-                    <button
-                      type="button"
-                      onClick={() => removeEnvironment(env)}
-                      disabled={isPending || environments.length <= 1}
-                      className="text-muted-foreground hover:text-destructive disabled:opacity-40 disabled:hover:text-muted-foreground"
-                      aria-label={`Remove ${env}`}
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </span>
-                ))}
-              </div>
+            </Field>
+          </div>
+          <Field
+            id="projectLocation"
+            label="Location"
+            hint={
+              locationLocked
+                ? "Project transfer and organization admin permissions are required to change location."
+                : "Choose where this project belongs in the organization hierarchy."
+            }
+          >
+            <NativeSelect
+              id="projectLocation"
+              value={location}
+              onChange={(e) => setLocation(e.target.value)}
+              disabled={locationLocked}
+            >
+              <option value={ORGANIZATION_ROOT}>
+                {organizationName} (organization root)
+              </option>
+              {selectableFolders.map((folder) => (
+                <option key={folder.id} value={folder.id}>
+                  {organizationName} / {folder.label}
+                </option>
+              ))}
+            </NativeSelect>
+          </Field>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field
+              id="newEnvironment"
+              label="Environments"
+              hint={
+                isEdit
+                  ? "Environments in use by existing VMs cannot be removed."
+                  : undefined
+              }
+            >
               <div className="flex gap-2">
                 <Input
+                  id="newEnvironment"
                   value={newEnvironment}
                   onChange={(e) => setNewEnvironment(e.target.value)}
                   onKeyDown={(e) => {
@@ -302,84 +278,53 @@ export function ProjectFormDialog({
                     }
                   }}
                   placeholder="Add environment"
-                  className="bg-background border-border text-foreground"
-                  disabled={isPending}
                 />
                 <Button
                   type="button"
                   variant="outline"
+                  size="icon"
                   onClick={addEnvironment}
-                  className="border-input text-foreground/80 hover:bg-accent"
-                  disabled={isPending || !newEnvironment.trim()}
+                  disabled={!newEnvironment.trim()}
+                  aria-label="Add environment"
                 >
                   <Plus className="h-4 w-4" />
                 </Button>
               </div>
-              {isEdit && (
-                <p className="text-xs text-muted-foreground">
-                  Environments in use by existing VMs cannot be removed.
-                </p>
-              )}
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="defaultEnvironment" className="text-foreground">
-                Default Environment
-              </Label>
-              <Select
-                value={defaultEnvironment}
-                onValueChange={setDefaultEnvironment}
-                disabled={isPending}
-              >
-                <SelectTrigger
-                  id="defaultEnvironment"
-                  className="bg-background border-border text-foreground"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className="bg-card border-border">
-                  {environments.map((env) => (
-                    <SelectItem
-                      key={env}
-                      value={env}
-                      className="text-foreground focus:bg-accent focus:text-accent-foreground"
+              <div className="flex flex-wrap gap-2">
+                {environments.map((env) => (
+                  <span
+                    key={env}
+                    className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 text-sm"
+                  >
+                    {env}
+                    <button
+                      type="button"
+                      onClick={() => removeEnvironment(env)}
+                      disabled={environments.length <= 1}
+                      className="text-muted-foreground hover:text-destructive disabled:opacity-40 disabled:hover:text-muted-foreground"
+                      aria-label={`Remove ${env}`}
                     >
-                      {env}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            </Field>
+            <Field id="defaultEnvironment" label="Default Environment">
+              <NativeSelect
+                id="defaultEnvironment"
+                value={defaultEnvironment}
+                onChange={(e) => setDefaultEnvironment(e.target.value)}
+              >
+                {environments.map((env) => (
+                  <option key={env} value={env}>
+                    {env}
+                  </option>
+                ))}
+              </NativeSelect>
+            </Field>
           </div>
-
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              className="border-input text-foreground/80 hover:bg-accent"
-              onClick={() => onOpenChange(false)}
-              disabled={isPending}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              className="bg-primary hover:bg-primary/90"
-              disabled={isPending}
-            >
-              {isPending ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  {isEdit ? "Saving..." : "Creating..."}
-                </>
-              ) : isEdit ? (
-                "Save Changes"
-              ) : (
-                "Create Project"
-              )}
-            </Button>
-          </DialogFooter>
-        </form>
+        </DialogForm>
       </DialogContent>
     </Dialog>
   );

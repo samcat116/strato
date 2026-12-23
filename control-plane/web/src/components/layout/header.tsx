@@ -30,7 +30,7 @@ export function Header() {
         <Menu className="h-4 w-4" />
       </Button>
       <Dialog open={navigationOpen} onOpenChange={setNavigationOpen}>
-        <DialogContent className="left-0 top-0 h-screen w-[280px] max-w-[85vw] translate-x-0 translate-y-0 rounded-none p-0">
+        <DialogContent className="left-0 top-0 h-screen max-h-none w-[280px] max-w-[85vw] translate-x-0 translate-y-0 rounded-none p-0">
           <DialogTitle className="sr-only">Navigation</DialogTitle>
           <DialogDescription className="sr-only">
             Main application navigation

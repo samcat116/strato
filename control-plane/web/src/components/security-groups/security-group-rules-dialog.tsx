@@ -5,6 +5,7 @@ import { errorMessage } from "@/lib/errors";
 import { useState } from "react";
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { CheckboxField } from "@/components/ui/checkbox-field";
 import {
   Dialog,
   DialogContent,
@@ -75,7 +76,7 @@ export function SecurityGroupRulesDialog({
 }: SecurityGroupRulesDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="bg-card border-border text-foreground sm:max-w-2xl max-h-[85vh] overflow-y-auto">
+      <DialogContent size="xl">
         {group && (
           // Keyed on the group id so switching targets remounts with fresh
           // form state.
@@ -257,231 +258,212 @@ function SecurityGroupRules({
         </DialogDescription>
       </DialogHeader>
 
-      <div className="space-y-4 py-2">
-        {renderRuleList("Ingress", ingressRules)}
-        {renderRuleList("Egress", egressRules)}
-      </div>
-
-      <form onSubmit={handleAddRule}>
-        <div className="space-y-4 rounded-md border border-border p-3">
-          <p className="text-sm font-medium text-foreground">Add rule</p>
-          <div className="grid grid-cols-3 gap-4">
-            <div className="space-y-2">
-              <Label htmlFor="ruleDirection" className="text-foreground">
-                Direction
-              </Label>
-              <NativeSelect
-                id="ruleDirection"
-                value={form.direction}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    direction: e.target.value as SecurityGroupRuleDirection,
-                  })
-                }
-                disabled={isAdding}
-              >
-                <option value="ingress">Ingress</option>
-                <option value="egress">Egress</option>
-              </NativeSelect>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="ruleEthertype" className="text-foreground">
-                Ethertype
-              </Label>
-              <NativeSelect
-                id="ruleEthertype"
-                value={form.ethertype}
-                onChange={(e) =>
-                  setForm({ ...form, ethertype: e.target.value as Ethertype })
-                }
-                disabled={isAdding}
-              >
-                <option value="ipv4">IPv4</option>
-                <option value="ipv6">IPv6</option>
-              </NativeSelect>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="ruleProtocol" className="text-foreground">
-                Protocol
-              </Label>
-              <NativeSelect
-                id="ruleProtocol"
-                value={form.protocol}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    protocol: e.target.value as typeof form.protocol,
-                    portMin: "",
-                    portMax: "",
-                  })
-                }
-                disabled={isAdding}
-              >
-                <option value="">Any</option>
-                <option value="tcp">TCP</option>
-                <option value="udp">UDP</option>
-                <option value="icmp">ICMP</option>
-              </NativeSelect>
-            </div>
-          </div>
-
-          {hasPorts && (
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label htmlFor="rulePortMin" className="text-foreground">
-                  {isIcmp ? "Type" : "Port from"}
-                </Label>
-                <Input
-                  id="rulePortMin"
-                  type="number"
-                  min="0"
-                  max={isIcmp ? 255 : 65535}
-                  placeholder={isIcmp ? "8" : "443"}
-                  value={form.portMin}
-                  onChange={(e) => setForm({ ...form, portMin: e.target.value })}
-                  className="bg-background border-border text-foreground"
-                  disabled={isAdding}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="rulePortMax" className="text-foreground">
-                  {isIcmp ? "Code" : "Port to"}
-                </Label>
-                <Input
-                  id="rulePortMax"
-                  type="number"
-                  min="0"
-                  max={isIcmp ? 255 : 65535}
-                  placeholder={isIcmp ? "0" : "443"}
-                  value={form.portMax}
-                  onChange={(e) => setForm({ ...form, portMax: e.target.value })}
-                  className="bg-background border-border text-foreground"
-                  disabled={isAdding}
-                />
-              </div>
-              <p className="col-span-2 text-xs text-muted-foreground -mt-2">
-                {isIcmp
-                  ? "Leave empty to match all ICMP types."
-                  : "Leave empty to match all ports; a single value matches one port."}
-              </p>
-            </div>
-          )}
-
-          <div className="space-y-2">
-            <Label className="text-foreground">Peer</Label>
-            <div className="flex items-center gap-4">
-              {(
-                [
-                  ["any", "Any"],
-                  ["cidr", "CIDR"],
-                  ["group", "Security group"],
-                ] as const
-              ).map(([value, label]) => (
-                <label
-                  key={value}
-                  className="flex items-center gap-2 text-sm text-foreground"
-                >
-                  <input
-                    type="radio"
-                    name="rulePeerType"
-                    value={value}
-                    checked={form.peerType === value}
-                    onChange={() => setForm({ ...form, peerType: value })}
-                    disabled={isAdding}
-                    className="h-4 w-4 accent-primary"
-                  />
-                  {label}
-                </label>
-              ))}
-            </div>
-            {form.peerType === "cidr" && (
-              <Input
-                id="ruleCidr"
-                placeholder={form.ethertype === "ipv4" ? "0.0.0.0/0" : "::/0"}
-                value={form.cidr}
-                onChange={(e) => setForm({ ...form, cidr: e.target.value })}
-                className="bg-background border-border text-foreground font-mono"
-                disabled={isAdding}
-              />
-            )}
-            {form.peerType === "group" && (
-              <NativeSelect
-                id="ruleRemoteGroup"
-                value={form.remoteGroupId}
-                onChange={(e) =>
-                  setForm({ ...form, remoteGroupId: e.target.value })
-                }
-                disabled={isAdding}
-              >
-                <option value="" disabled>
-                  Select a security group
-                </option>
-                {groups.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name}
-                  </option>
-                ))}
-              </NativeSelect>
-            )}
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="ruleDescription" className="text-foreground">
-              Description (optional)
-            </Label>
-            <Input
-              id="ruleDescription"
-              placeholder="Allow HTTPS from anywhere"
-              value={form.description}
-              onChange={(e) => setForm({ ...form, description: e.target.value })}
-              className="bg-background border-border text-foreground"
-              disabled={isAdding}
-            />
-          </div>
-
-          <div className="flex items-start gap-2">
-            <input
-              id="ruleLog"
-              type="checkbox"
-              checked={form.log}
-              onChange={(e) => setForm({ ...form, log: e.target.checked })}
-              className="mt-1 h-4 w-4 rounded border-border"
-              disabled={isAdding}
-            />
-            <div className="space-y-1">
-              <Label htmlFor="ruleLog" className="text-foreground">
-                Log matching packets
-              </Label>
-              <p className="text-xs text-muted-foreground">
-                Records every flow this rule admits in the hypervisor&apos;s
-                firewall log. Useful while debugging a rule; expensive to leave
-                on for busy traffic. The rule is enforced either way, but hosts
-                running an agent older than the logging protocol emit no log
-                line — if nothing appears, check the agent&apos;s version.
-              </p>
-            </div>
-          </div>
-
-          <Button
-            type="submit"
-            className="bg-primary hover:bg-primary/90"
-            disabled={isAdding}
-          >
-            {isAdding ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Adding...
-              </>
-            ) : (
-              <>
-                <Plus className="h-4 w-4" />
-                Add Rule
-              </>
-            )}
-          </Button>
+      {/* A long rule list scrolls on its own, beside the form for adding one. */}
+      <div className="grid gap-6 sm:min-h-0 sm:grid-cols-2 sm:grid-rows-[minmax(0,1fr)]">
+        <div className="min-w-0 space-y-4 sm:overflow-y-auto">
+          {renderRuleList("Ingress", ingressRules)}
+          {renderRuleList("Egress", egressRules)}
         </div>
-      </form>
+
+        <form onSubmit={handleAddRule} className="sm:overflow-y-auto">
+          <fieldset
+            disabled={isAdding}
+            className="min-w-0 space-y-4 rounded-md border border-border p-4"
+          >
+            <p className="text-sm font-medium text-foreground">Add rule</p>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              <div className="space-y-2">
+                <Label htmlFor="ruleDirection" className="text-foreground">
+                  Direction
+                </Label>
+                <NativeSelect
+                  id="ruleDirection"
+                  value={form.direction}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      direction: e.target.value as SecurityGroupRuleDirection,
+                    })
+                  }
+                >
+                  <option value="ingress">Ingress</option>
+                  <option value="egress">Egress</option>
+                </NativeSelect>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="ruleEthertype" className="text-foreground">
+                  Ethertype
+                </Label>
+                <NativeSelect
+                  id="ruleEthertype"
+                  value={form.ethertype}
+                  onChange={(e) =>
+                    setForm({ ...form, ethertype: e.target.value as Ethertype })
+                  }
+                >
+                  <option value="ipv4">IPv4</option>
+                  <option value="ipv6">IPv6</option>
+                </NativeSelect>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="ruleProtocol" className="text-foreground">
+                  Protocol
+                </Label>
+                <NativeSelect
+                  id="ruleProtocol"
+                  value={form.protocol}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      protocol: e.target.value as typeof form.protocol,
+                      portMin: "",
+                      portMax: "",
+                    })
+                  }
+                >
+                  <option value="">Any</option>
+                  <option value="tcp">TCP</option>
+                  <option value="udp">UDP</option>
+                  <option value="icmp">ICMP</option>
+                </NativeSelect>
+              </div>
+            </div>
+
+            {hasPorts && (
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label htmlFor="rulePortMin" className="text-foreground">
+                    {isIcmp ? "Type" : "Port from"}
+                  </Label>
+                  <Input
+                    id="rulePortMin"
+                    type="number"
+                    min="0"
+                    max={isIcmp ? 255 : 65535}
+                    placeholder={isIcmp ? "8" : "443"}
+                    value={form.portMin}
+                    onChange={(e) => setForm({ ...form, portMin: e.target.value })}
+                    className="bg-background border-border text-foreground"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="rulePortMax" className="text-foreground">
+                    {isIcmp ? "Code" : "Port to"}
+                  </Label>
+                  <Input
+                    id="rulePortMax"
+                    type="number"
+                    min="0"
+                    max={isIcmp ? 255 : 65535}
+                    placeholder={isIcmp ? "0" : "443"}
+                    value={form.portMax}
+                    onChange={(e) => setForm({ ...form, portMax: e.target.value })}
+                    className="bg-background border-border text-foreground"
+                  />
+                </div>
+                <p className="col-span-2 text-xs text-muted-foreground -mt-2">
+                  {isIcmp
+                    ? "Leave empty to match all ICMP types."
+                    : "Leave empty to match all ports; a single value matches one port."}
+                </p>
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <Label className="text-foreground">Peer</Label>
+              <div className="flex items-center gap-4">
+                {(
+                  [
+                    ["any", "Any"],
+                    ["cidr", "CIDR"],
+                    ["group", "Security group"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <label
+                    key={value}
+                    className="flex items-center gap-2 text-sm text-foreground"
+                  >
+                    <input
+                      type="radio"
+                      name="rulePeerType"
+                      value={value}
+                      checked={form.peerType === value}
+                      onChange={() => setForm({ ...form, peerType: value })}
+                      className="h-4 w-4 accent-primary"
+                    />
+                    {label}
+                  </label>
+                ))}
+              </div>
+              {form.peerType === "cidr" && (
+                <Input
+                  id="ruleCidr"
+                  placeholder={form.ethertype === "ipv4" ? "0.0.0.0/0" : "::/0"}
+                  value={form.cidr}
+                  onChange={(e) => setForm({ ...form, cidr: e.target.value })}
+                  className="bg-background border-border text-foreground font-mono"
+                />
+              )}
+              {form.peerType === "group" && (
+                <NativeSelect
+                  id="ruleRemoteGroup"
+                  value={form.remoteGroupId}
+                  onChange={(e) =>
+                    setForm({ ...form, remoteGroupId: e.target.value })
+                  }
+                >
+                  <option value="" disabled>
+                    Select a security group
+                  </option>
+                  {groups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
+                    </option>
+                  ))}
+                </NativeSelect>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="ruleDescription" className="text-foreground">
+                Description (optional)
+              </Label>
+              <Input
+                id="ruleDescription"
+                placeholder="Allow HTTPS from anywhere"
+                value={form.description}
+                onChange={(e) => setForm({ ...form, description: e.target.value })}
+                className="bg-background border-border text-foreground"
+              />
+            </div>
+
+            <CheckboxField
+              id="ruleLog"
+              label="Log matching packets"
+              hint="Records every flow this rule admits in the hypervisor's firewall log, which is expensive to leave on for busy traffic. If nothing appears, the host's agent may be too old to log."
+              checked={form.log}
+              onCheckedChange={(log) => setForm({ ...form, log })}
+            />
+
+            <Button
+              type="submit"
+              className="bg-primary hover:bg-primary/90"
+            >
+              {isAdding ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Adding...
+                </>
+              ) : (
+                <>
+                  <Plus className="h-4 w-4" />
+                  Add Rule
+                </>
+              )}
+            </Button>
+          </fieldset>
+        </form>
+      </div>
     </>
   );
 }

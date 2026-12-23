@@ -1,12 +1,7 @@
 "use client";
 
-import {
-  DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
-
-import { errorMessage } from "@/lib/errors";
-
-import { useEffect,
-  useState } from "react";
+import { useEffect, useState } from "react";
+import { CheckboxField } from "@/components/ui/checkbox-field";
 import {
   Dialog,
   DialogContent,
@@ -14,27 +9,22 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { DialogForm } from "@/components/ui/dialog-form";
+import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
+import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { NativeSelect } from "@/components/ui/native-select";
+import { errorMessage } from "@/lib/errors";
 import { networksApi } from "@/lib/api/networks";
 import { useSites } from "@/lib/hooks/use-sites";
 import { useProjectContext, NO_PROJECT_DESCRIPTION } from "@/providers";
 import { toast } from "sonner";
 import {
-  DHCPFields,
+  NetworkServicesFields,
   emptyDhcpForm,
   parseDhcpForm,
   type DhcpFormState,
-} from "./dhcp-fields";
-import { MetadataField } from "./metadata-field";
-import { ResolverField } from "./resolver-field";
+} from "./network-services-fields";
 
 interface CreateNetworkDialogProps {
   open: boolean;
@@ -147,21 +137,30 @@ export function CreateNetworkDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="bg-card border-border text-foreground">
+      <DialogContent size="xl">
         <DialogHeader>
           <DialogTitle>Create Network</DialogTitle>
-          <DialogDescription className="text-muted-foreground">
+          <DialogDescription>
             {currentProject
               ? `Create a new network in ${currentProject.name}`
               : NO_PROJECT_DESCRIPTION}
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={handleSubmit}>
-          <div className="space-y-4 py-4">
-            <div className="space-y-2">
-              <Label htmlFor="networkName" className="text-foreground">
-                Name
-              </Label>
+        <DialogForm
+          onSubmit={handleSubmit}
+          disabled={isLoading}
+          footer={
+            <DialogSubmitFooter
+              submitLabel="Create Network"
+              pendingLabel="Creating..."
+              isPending={isLoading}
+              disabled={sitesLoading || !projectId || !siteId}
+              onCancel={() => onOpenChange(false)}
+            />
+          }
+        >
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field id="networkName" label="Name">
               <Input
                 id="networkName"
                 placeholder="app-net"
@@ -169,39 +168,33 @@ export function CreateNetworkDialog({
                 onChange={(e) =>
                   setFormData({ ...formData, name: e.target.value })
                 }
-                className="bg-background border-border text-foreground"
-                disabled={isLoading}
                 autoFocus
               />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="networkSite" className="text-foreground">
-                Site
-              </Label>
-              <Select
+            </Field>
+            <Field id="networkSite" label="Site">
+              <NativeSelect
+                id="networkSite"
                 value={siteId}
-                onValueChange={setSiteId}
-                disabled={isLoading || sitesLoading}
+                onChange={(e) => setSiteId(e.target.value)}
+                disabled={sitesLoading}
               >
-                <SelectTrigger
-                  id="networkSite"
-                  className="bg-background border-border text-foreground"
-                >
-                  <SelectValue placeholder={sitesLoading ? "Loading sites…" : "Select a site"} />
-                </SelectTrigger>
-                <SelectContent className="bg-card border-border">
-                  {sites?.map((site) => (
-                    <SelectItem key={site.id} value={site.id}>
-                      {site.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="networkSubnet" className="text-foreground">
-                Subnet (CIDR)
-              </Label>
+                <option value="" disabled>
+                  {sitesLoading ? "Loading sites…" : "Select a site"}
+                </option>
+                {sites?.map((site) => (
+                  <option key={site.id} value={site.id}>
+                    {site.name}
+                  </option>
+                ))}
+              </NativeSelect>
+            </Field>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <Field
+              id="networkSubnet"
+              label="Subnet (CIDR)"
+              hint="Prefix must be between /8 and /30."
+            >
               <Input
                 id="networkSubnet"
                 placeholder="10.0.0.0/24"
@@ -209,17 +202,14 @@ export function CreateNetworkDialog({
                 onChange={(e) =>
                   setFormData({ ...formData, subnet: e.target.value })
                 }
-                className="bg-background border-border text-foreground font-mono"
-                disabled={isLoading}
+                className="font-mono"
               />
-              <p className="text-xs text-muted-foreground">
-                Prefix must be between /8 and /30.
-              </p>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="networkGateway" className="text-foreground">
-                Gateway (optional)
-              </Label>
+            </Field>
+            <Field
+              id="networkGateway"
+              label="Gateway (optional)"
+              hint="Defaults to the first host address. Changing it later only affects new VMs."
+            >
               <Input
                 id="networkGateway"
                 placeholder="10.0.0.1"
@@ -227,73 +217,42 @@ export function CreateNetworkDialog({
                 onChange={(e) =>
                   setFormData({ ...formData, gateway: e.target.value })
                 }
-                className="bg-background border-border text-foreground font-mono"
-                disabled={isLoading}
+                className="font-mono"
+              />
+            </Field>
+            <div className="space-y-2">
+              <CheckboxField
+                id="networkIpv6Enabled"
+                label="IPv6 (dual-stack)"
+                checked={ipv6Enabled}
+                onCheckedChange={setIpv6Enabled}
+                className="h-3.5 items-center"
+              />
+              <Input
+                id="networkSubnet6"
+                aria-label="IPv6 prefix"
+                placeholder={ipv6Enabled ? "Auto-generate a ULA /64" : "Off"}
+                value={ipv6Enabled ? formData.subnet6 : ""}
+                onChange={(e) =>
+                  setFormData({ ...formData, subnet6: e.target.value })
+                }
+                className="font-mono"
+                disabled={!ipv6Enabled}
               />
               <p className="text-xs text-muted-foreground">
-                Defaults to the subnet&apos;s first host address. Changing it
-                later only affects VMs created afterward.
+                Or enter your own /64. The gateway is ::1 in the prefix.
               </p>
             </div>
-            <div className="space-y-2">
-              <div className="flex items-center gap-2">
-                <input
-                  id="networkIpv6Enabled"
-                  type="checkbox"
-                  checked={ipv6Enabled}
-                  onChange={(e) => setIpv6Enabled(e.target.checked)}
-                  disabled={isLoading}
-                  className="h-4 w-4 accent-primary"
-                />
-                <Label htmlFor="networkIpv6Enabled" className="text-foreground">
-                  IPv6 (dual-stack)
-                </Label>
-              </div>
-              {ipv6Enabled && (
-                <>
-                  <Input
-                    id="networkSubnet6"
-                    placeholder="Auto-generate a unique local (ULA) /64"
-                    value={formData.subnet6}
-                    onChange={(e) =>
-                      setFormData({ ...formData, subnet6: e.target.value })
-                    }
-                    className="bg-background border-border text-foreground font-mono"
-                    disabled={isLoading}
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    Leave empty to auto-generate a unique local /64, or enter
-                    an explicit /64 prefix. The gateway defaults to ::1 in the
-                    prefix.
-                  </p>
-                </>
-              )}
-            </div>
-            <DHCPFields
-              value={dhcp}
-              onChange={setDhcp}
-              disabled={isLoading}
-              resolverEnabled={resolverEnabled}
-            />
-            <ResolverField
-              value={resolverEnabled}
-              onChange={setResolverEnabled}
-              disabled={isLoading}
-            />
-            <MetadataField
-              value={metadataEnabled}
-              onChange={setMetadataEnabled}
-              disabled={isLoading}
-            />
           </div>
-          <DialogSubmitFooter
-            submitLabel="Create Network"
-            pendingLabel="Creating..."
-            isPending={isLoading}
-            disabled={sitesLoading || !projectId || !siteId}
-            onCancel={() => onOpenChange(false)}
+          <NetworkServicesFields
+            dhcp={dhcp}
+            onDhcpChange={setDhcp}
+            resolverEnabled={resolverEnabled}
+            onResolverEnabledChange={setResolverEnabled}
+            metadataEnabled={metadataEnabled}
+            onMetadataEnabledChange={setMetadataEnabled}
           />
-        </form>
+        </DialogForm>
       </DialogContent>
     </Dialog>
   );

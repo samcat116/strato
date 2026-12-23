@@ -7,10 +7,8 @@ function fields(isFirecracker = false, isAppleVirtualization = false) {
   render(<VMGuestOptionsFields
     isLoading={false} isFirecracker={isFirecracker} isAppleVirtualization={isAppleVirtualization}
     metadataEnabled metadataSource="iso" metadataSourceForcedToISO={false}
-    allSelectedNetworksDisableMetadata={false} secureBoot={false} tpm={false}
-    graphicsConsole={false} guestAgentEnabled={false}
+    allSelectedNetworksDisableMetadata={false} guestAgentEnabled={false}
     setMetadataEnabled={vi.fn()} setMetadataSource={vi.fn()}
-    setSecureBoot={vi.fn()} setTpm={vi.fn()} setGraphicsConsole={vi.fn()}
     setGuestAgentEnabled={setGuestAgentEnabled}
     userData={"#!/bin/sh\necho tenant"} onUserDataChange={vi.fn()}
   />);

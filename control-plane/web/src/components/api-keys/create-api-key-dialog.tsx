@@ -1,12 +1,5 @@
 "use client";
 
-import {
-  DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
-
-import { formatDateTime } from "@/lib/format-time";
-
-import { errorMessage } from "@/lib/errors";
-
 import { useState } from "react";
 import { Copy, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -18,9 +11,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { DialogForm } from "@/components/ui/dialog-form";
+import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
+import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useCreateAPIKey } from "@/lib/hooks";
+import { errorMessage } from "@/lib/errors";
+import { formatDateTime } from "@/lib/format-time";
 import { toast } from "sonner";
 import type { CreateAPIKeyResponse, CredentialRestriction } from "@/types/api";
 
@@ -160,7 +158,7 @@ export function CreateAPIKeyDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleClose}>
-      <DialogContent className="bg-card border-border text-foreground sm:max-w-2xl max-h-[85vh] overflow-y-auto">
+      <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle>
             {createdKey ? "API Key Created" : "Create API Key"}
@@ -218,91 +216,28 @@ export function CreateAPIKeyDialog({
             </DialogFooter>
           </div>
         ) : (
-          <form onSubmit={handleSubmit}>
-            <div className="space-y-4 py-4">
-              <div className="space-y-2">
-                <Label htmlFor="keyName" className="text-foreground">
-                  Name
-                </Label>
+          <DialogForm
+            onSubmit={handleSubmit}
+            disabled={createKey.isPending}
+            footer={
+              <DialogSubmitFooter
+                submitLabel="Create Key"
+                pendingLabel="Creating..."
+                isPending={createKey.isPending}
+                onCancel={handleClose}
+              />
+            }
+          >
+            <div className="grid gap-4 sm:grid-cols-[2fr_1fr]">
+              <Field id="keyName" label="Name">
                 <Input
                   id="keyName"
                   placeholder="e.g. CI pipeline"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className="bg-background border-border text-foreground"
-                  disabled={createKey.isPending}
                 />
-              </div>
-
-              <div className="space-y-2">
-                <Label className="text-foreground">Access</Label>
-                <div className="space-y-2">
-                  {ACCESS_MODES.map((mode) => (
-                    <label
-                      key={mode.value}
-                      className="flex items-start gap-3 p-2 rounded-md hover:bg-accent/60 cursor-pointer"
-                    >
-                      <input
-                        type="radio"
-                        name="accessMode"
-                        checked={accessMode === mode.value}
-                        onChange={() => setAccessMode(mode.value)}
-                        disabled={createKey.isPending}
-                        className="mt-0.5 h-4 w-4 border-input bg-background accent-blue-600"
-                      />
-                      <span>
-                        <span className="block text-sm text-foreground">
-                          {mode.label}
-                        </span>
-                        <span className="block text-xs text-muted-foreground">
-                          {mode.description}
-                        </span>
-                      </span>
-                    </label>
-                  ))}
-                </div>
-                {accessMode === "custom" && (
-                  <Input
-                    id="customActions"
-                    placeholder="vm:read, vm:start, volume:*"
-                    value={customActions}
-                    onChange={(e) => setCustomActions(e.target.value)}
-                    className="bg-background border-border text-foreground font-mono text-sm"
-                    disabled={createKey.isPending}
-                  />
-                )}
-              </div>
-
-              <div className="space-y-2">
-                <Label className="text-foreground">Limit to one resource (optional)</Label>
-                <div className="flex gap-2">
-                  <Input
-                    id="nodeType"
-                    placeholder="project"
-                    value={nodeType}
-                    onChange={(e) => setNodeType(e.target.value)}
-                    className="bg-background border-border text-foreground font-mono text-sm"
-                    disabled={createKey.isPending}
-                  />
-                  <Input
-                    id="nodeId"
-                    placeholder="resource id"
-                    value={nodeId}
-                    onChange={(e) => setNodeId(e.target.value)}
-                    className="bg-background border-border text-foreground font-mono text-sm flex-1"
-                    disabled={createKey.isPending}
-                  />
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  The key can only act on this resource and everything beneath
-                  it — a CI token for one project, say.
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="expiresInDays" className="text-foreground">
-                  Expiration (days)
-                </Label>
+              </Field>
+              <Field id="expiresInDays" label="Expiration (days)">
                 <Input
                   id="expiresInDays"
                   type="number"
@@ -311,22 +246,72 @@ export function CreateAPIKeyDialog({
                   placeholder="Never expires"
                   value={expiresInDays}
                   onChange={(e) => setExpiresInDays(e.target.value)}
-                  className="bg-background border-border text-foreground"
-                  disabled={createKey.isPending}
                 />
-                <p className="text-xs text-muted-foreground">
-                  Leave blank for a key that never expires (max 365 days).
-                </p>
-              </div>
+              </Field>
             </div>
 
-            <DialogSubmitFooter
-              submitLabel="Create Key"
-              pendingLabel="Creating..."
-              isPending={createKey.isPending}
-              onCancel={handleClose}
-            />
-          </form>
+            <fieldset className="space-y-0.5">
+              <legend className="text-sm font-medium">Access</legend>
+              {ACCESS_MODES.map((mode) => (
+                <label
+                  key={mode.value}
+                  className="flex cursor-pointer items-start gap-3 rounded-md p-2 hover:bg-accent/60"
+                >
+                  <input
+                    type="radio"
+                    name="accessMode"
+                    checked={accessMode === mode.value}
+                    onChange={() => setAccessMode(mode.value)}
+                    className="mt-0.5 size-4 shrink-0 accent-primary"
+                  />
+                  <span>
+                    <span className="block text-sm">{mode.label}</span>
+                    <span className="block text-xs text-muted-foreground">
+                      {mode.description}
+                    </span>
+                  </span>
+                </label>
+              ))}
+              {accessMode === "custom" && (
+                <Input
+                  id="customActions"
+                  aria-label="Allowed actions"
+                  placeholder="vm:read, vm:start, volume:*"
+                  value={customActions}
+                  onChange={(e) => setCustomActions(e.target.value)}
+                  className="font-mono"
+                />
+              )}
+            </fieldset>
+
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium">
+                Limit to one resource (optional)
+              </legend>
+              <div className="grid grid-cols-[1fr_2fr] gap-2">
+                <Input
+                  id="nodeType"
+                  aria-label="Resource type"
+                  placeholder="project"
+                  value={nodeType}
+                  onChange={(e) => setNodeType(e.target.value)}
+                  className="font-mono"
+                />
+                <Input
+                  id="nodeId"
+                  aria-label="Resource ID"
+                  placeholder="resource id"
+                  value={nodeId}
+                  onChange={(e) => setNodeId(e.target.value)}
+                  className="font-mono"
+                />
+              </div>
+              <p className="text-xs text-muted-foreground">
+                The key can only act on this resource and everything beneath it
+                — a CI token for one project, say.
+              </p>
+            </fieldset>
+          </DialogForm>
         )}
       </DialogContent>
     </Dialog>

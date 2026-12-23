@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import {
@@ -10,9 +10,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { DialogForm } from "@/components/ui/dialog-form";
 import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
 import { errorMessage } from "@/lib/errors";
-import { cn } from "@/lib/utils";
 
 interface FormDialogProps {
   open: boolean;
@@ -28,6 +28,8 @@ interface FormDialogProps {
   onSubmit: () => Promise<unknown>;
   successMessage: string;
   errorFallback: string;
+  /** Use a wider size, with fields in columns, for more than about six fields. */
+  size?: ComponentProps<typeof DialogContent>["size"];
   className?: string;
   children: ReactNode;
 }
@@ -51,6 +53,7 @@ export function FormDialog({
   onSubmit,
   successMessage,
   errorFallback,
+  size,
   className,
   children,
 }: FormDialogProps) {
@@ -75,26 +78,29 @@ export function FormDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !isPending && onOpenChange(next)}>
-      <DialogContent className={cn("max-h-[90vh] overflow-y-auto", className)}>
+      <DialogContent size={size} className={className}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           {description != null && (
             <DialogDescription>{description}</DialogDescription>
           )}
         </DialogHeader>
-        <form onSubmit={handleSubmit}>
-          <fieldset disabled={isPending} className="min-w-0 space-y-4 py-4">
-            {children}
-          </fieldset>
-          <DialogSubmitFooter
-            submitLabel={submitLabel}
-            pendingLabel={pendingLabel}
-            isPending={isPending}
-            disabled={disabled}
-            destructive={destructive}
-            onCancel={() => onOpenChange(false)}
-          />
-        </form>
+        <DialogForm
+          onSubmit={handleSubmit}
+          disabled={isPending}
+          footer={
+            <DialogSubmitFooter
+              submitLabel={submitLabel}
+              pendingLabel={pendingLabel}
+              isPending={isPending}
+              disabled={disabled}
+              destructive={destructive}
+              onCancel={() => onOpenChange(false)}
+            />
+          }
+        >
+          {children}
+        </DialogForm>
       </DialogContent>
     </Dialog>
   );

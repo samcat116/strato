@@ -141,6 +141,16 @@ Conventions that keep pages looking like one application:
   someone else's change to another field. Hide actions the user lacks
   permission for; disable an action the resource's state rules out, and let its
   `title` say what to do first.
+- **Dialog layout.** A dialog should fit a 1280×720 window without scrolling.
+  Give a form with more than about six fields a wider dialog (`size="lg"` or
+  `"xl"` on `FormDialog` or `DialogContent`) and lay its fields out in columns
+  that collapse on phones (`grid gap-4 sm:grid-cols-2`). When that isn't enough,
+  use tabs, as `create-vm-dialog.tsx` does: everything required goes on the
+  first tab, and a rejected submit switches to the tab with the problem and
+  focuses the field. Forms built on `DialogForm` (`FormDialog` is one) keep
+  the title and buttons in view and scroll only the fields when the window is
+  too short. Keep hints to a sentence or two, and use `CheckboxField` for a
+  checkbox with a hint. `e2e/create-dialogs.spec.ts` checks the larger forms.
 - **Form controls.** Use `Input`, `Textarea`, and `NativeSelect`. Reach for the
   Radix `Select` only when an option needs more than text.
 - **Buttons.** `Button` already spaces its icon, so icons take no margin.

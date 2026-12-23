@@ -4,6 +4,7 @@ import { errorMessage } from "@/lib/errors";
 
 import { useState } from "react";
 import { AlertTriangle, Loader2, Plus, Shield, Trash2 } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -70,7 +71,7 @@ export function NetworkACLDialog({
 }: NetworkACLDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="bg-card border-border text-foreground sm:max-w-3xl max-h-[90vh] overflow-y-auto">
+      <DialogContent size={network?.id && canManage ? "xl" : "lg"}>
         {network?.id && (
           <NetworkACLManager
             key={network.id}
@@ -421,229 +422,239 @@ function NetworkACLManager({
         </DialogDescription>
       </DialogHeader>
 
-      <div className="space-y-4 py-1">
-        {!canManage && (
-          <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
-            Read-only access: rule and ACL mutations are unavailable.
-          </p>
+      <div
+        className={cn(
+          "grid gap-6 sm:min-h-0 sm:grid-rows-[minmax(0,1fr)]",
+          canManage && "sm:grid-cols-2"
         )}
-        <div className="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-muted-foreground">
-          New flows are evaluated against the applicable rule in each
-          direction. Return traffic already tracked by a security group&apos;s
-          stateful connection is not re-evaluated by this network ACL.
-        </div>
-        {renderRuleList("Ingress", ingressRules)}
-        {renderRuleList("Egress", egressRules)}
-      </div>
-
-      {canManage && <form onSubmit={handleAddRule}>
-        <div className="space-y-4 rounded-md border border-border p-3">
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-sm font-medium text-foreground">Add rule</p>
-            <p className="text-xs text-muted-foreground">
-              {acl.rules.length}/{MAX_NETWORK_ACL_RULES} rules
+      >
+        <div className="min-w-0 space-y-4 sm:overflow-y-auto">
+          {!canManage && (
+            <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+              Read-only access: rule and ACL mutations are unavailable.
             </p>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-4">
-            <div className="space-y-2">
-              <Label htmlFor="naclRuleNumber">Rule number</Label>
-              <Input
-                id="naclRuleNumber"
-                type="number"
-                min="1"
-                max="32766"
-                step="1"
-                value={form.ruleNumber}
-                onChange={(event) =>
-                  setForm({ ...form, ruleNumber: event.target.value })
-                }
-                disabled={isMutating}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="naclDirection">Direction</Label>
-              <NativeSelect
-                id="naclDirection"
-                value={form.direction}
-                onChange={(event) =>
-                  setForm({
-                    ...form,
-                    direction: event.target.value as NetworkACLRuleDirection,
-                  })
-                }
-                disabled={isMutating}
-              >
-                <option value="ingress">Ingress</option>
-                <option value="egress">Egress</option>
-              </NativeSelect>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="naclAction">Action</Label>
-              <NativeSelect
-                id="naclAction"
-                value={form.action}
-                onChange={(event) =>
-                  setForm({
-                    ...form,
-                    action: event.target.value as NetworkACLRuleAction,
-                  })
-                }
-                disabled={isMutating}
-              >
-                <option value="allow">Allow</option>
-                <option value="deny">Deny</option>
-              </NativeSelect>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="naclEthertype">Ethertype</Label>
-              <NativeSelect
-                id="naclEthertype"
-                value={form.ethertype}
-                onChange={(event) =>
-                  setForm({
-                    ...form,
-                    ethertype: event.target.value as NetworkACLRuleEthertype,
-                    remoteCIDR: "",
-                  })
-                }
-                disabled={isMutating}
-              >
-                <option value="ipv4">IPv4</option>
-                <option value="ipv6">IPv6</option>
-              </NativeSelect>
-            </div>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-2">
-              <Label htmlFor="naclProtocol">Protocol</Label>
-              <NativeSelect
-                id="naclProtocol"
-                value={form.protocol}
-                onChange={(event) =>
-                  setForm({
-                    ...form,
-                    protocol: event.target.value as typeof form.protocol,
-                    portMin: "",
-                    portMax: "",
-                  })
-                }
-                disabled={isMutating}
-              >
-                <option value="">Any</option>
-                <option value="tcp">TCP</option>
-                <option value="udp">UDP</option>
-                <option value="icmp">ICMP</option>
-              </NativeSelect>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="naclRemoteCIDR">
-                {form.direction === "ingress" ? "Source" : "Destination"} CIDR
-              </Label>
-              <Input
-                id="naclRemoteCIDR"
-                required
-                placeholder={form.ethertype === "ipv4" ? "0.0.0.0/0" : "::/0"}
-                value={form.remoteCIDR}
-                onChange={(event) =>
-                  setForm({ ...form, remoteCIDR: event.target.value })
-                }
-                className="font-mono"
-                disabled={isMutating}
-              />
-            </div>
-          </div>
-
-          {hasPorts && (
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-2">
-                <Label htmlFor="naclPortMin">
-                  {isIcmp ? "ICMP type" : "Port from"}
-                </Label>
-                <Input
-                  id="naclPortMin"
-                  type="number"
-                  min="0"
-                  max={isIcmp ? "255" : "65535"}
-                  placeholder={isIcmp ? "8" : "443"}
-                  value={form.portMin}
-                  onChange={(event) =>
-                    setForm({ ...form, portMin: event.target.value })
-                  }
-                  disabled={isMutating}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="naclPortMax">
-                  {isIcmp ? "ICMP code" : "Port to"}
-                </Label>
-                <Input
-                  id="naclPortMax"
-                  type="number"
-                  min="0"
-                  max={isIcmp ? "255" : "65535"}
-                  placeholder={isIcmp ? "0" : "443"}
-                  value={form.portMax}
-                  onChange={(event) =>
-                    setForm({ ...form, portMax: event.target.value })
-                  }
-                  disabled={isMutating}
-                />
-              </div>
-              <p className="-mt-2 text-xs text-muted-foreground sm:col-span-2">
-                {isIcmp
-                  ? "Leave both empty for all ICMP; a type may be supplied without a code."
-                  : "Leave both empty for all ports; one value matches a single port."}
-              </p>
-            </div>
           )}
-
-          <div className="space-y-2">
-            <Label htmlFor="naclDescription">Description (optional)</Label>
-            <Input
-              id="naclDescription"
-              maxLength={4096}
-              placeholder="Allow HTTPS from the office"
-              value={form.description}
-              onChange={(event) =>
-                setForm({ ...form, description: event.target.value })
-              }
-              disabled={isMutating}
-            />
+          <div className="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-muted-foreground">
+            New flows are evaluated against the applicable rule in each
+            direction. Return traffic already tracked by a security group&apos;s
+            stateful connection is not re-evaluated by this network ACL.
           </div>
-
-          <Button
-            type="submit"
-            className="bg-primary hover:bg-primary/90"
-            disabled={isMutating || acl.rules.length >= MAX_NETWORK_ACL_RULES}
-          >
-            {createRule.isPending ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Plus className="h-4 w-4" />
-            )}
-            Add Rule
-          </Button>
+          {renderRuleList("Ingress", ingressRules)}
+          {renderRuleList("Egress", egressRules)}
         </div>
-      </form>}
 
-      {canManage && <div className="flex justify-end border-t border-border pt-4">
-        <Button
-          type="button"
-          variant="outline"
-          className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
-          onClick={() => void handleDeleteACL()}
-          disabled={isMutating}
-        >
-          {deleteACL.isPending ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <Trash2 className="h-4 w-4" />
-          )}
-          Delete ACL
-        </Button>
-      </div>}
+        {canManage && (
+          <div className="min-w-0 space-y-4 sm:overflow-y-auto">
+            <form onSubmit={handleAddRule}>
+              <div className="space-y-4 rounded-md border border-border p-4">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-sm font-medium text-foreground">Add rule</p>
+                  <p className="text-xs text-muted-foreground">
+                    {acl.rules.length}/{MAX_NETWORK_ACL_RULES} rules
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-2">
+                    <Label htmlFor="naclRuleNumber">Rule number</Label>
+                    <Input
+                      id="naclRuleNumber"
+                      type="number"
+                      min="1"
+                      max="32766"
+                      step="1"
+                      value={form.ruleNumber}
+                      onChange={(event) =>
+                        setForm({ ...form, ruleNumber: event.target.value })
+                      }
+                      disabled={isMutating}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="naclDirection">Direction</Label>
+                    <NativeSelect
+                      id="naclDirection"
+                      value={form.direction}
+                      onChange={(event) =>
+                        setForm({
+                          ...form,
+                          direction: event.target.value as NetworkACLRuleDirection,
+                        })
+                      }
+                      disabled={isMutating}
+                    >
+                      <option value="ingress">Ingress</option>
+                      <option value="egress">Egress</option>
+                    </NativeSelect>
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="naclAction">Action</Label>
+                    <NativeSelect
+                      id="naclAction"
+                      value={form.action}
+                      onChange={(event) =>
+                        setForm({
+                          ...form,
+                          action: event.target.value as NetworkACLRuleAction,
+                        })
+                      }
+                      disabled={isMutating}
+                    >
+                      <option value="allow">Allow</option>
+                      <option value="deny">Deny</option>
+                    </NativeSelect>
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="naclEthertype">Ethertype</Label>
+                    <NativeSelect
+                      id="naclEthertype"
+                      value={form.ethertype}
+                      onChange={(event) =>
+                        setForm({
+                          ...form,
+                          ethertype: event.target.value as NetworkACLRuleEthertype,
+                          remoteCIDR: "",
+                        })
+                      }
+                      disabled={isMutating}
+                    >
+                      <option value="ipv4">IPv4</option>
+                      <option value="ipv6">IPv6</option>
+                    </NativeSelect>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-2">
+                    <Label htmlFor="naclProtocol">Protocol</Label>
+                    <NativeSelect
+                      id="naclProtocol"
+                      value={form.protocol}
+                      onChange={(event) =>
+                        setForm({
+                          ...form,
+                          protocol: event.target.value as typeof form.protocol,
+                          portMin: "",
+                          portMax: "",
+                        })
+                      }
+                      disabled={isMutating}
+                    >
+                      <option value="">Any</option>
+                      <option value="tcp">TCP</option>
+                      <option value="udp">UDP</option>
+                      <option value="icmp">ICMP</option>
+                    </NativeSelect>
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="naclRemoteCIDR">
+                      {form.direction === "ingress" ? "Source" : "Destination"} CIDR
+                    </Label>
+                    <Input
+                      id="naclRemoteCIDR"
+                      required
+                      placeholder={form.ethertype === "ipv4" ? "0.0.0.0/0" : "::/0"}
+                      value={form.remoteCIDR}
+                      onChange={(event) =>
+                        setForm({ ...form, remoteCIDR: event.target.value })
+                      }
+                      className="font-mono"
+                      disabled={isMutating}
+                    />
+                  </div>
+                </div>
+
+                {hasPorts && (
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-2">
+                      <Label htmlFor="naclPortMin">
+                        {isIcmp ? "ICMP type" : "Port from"}
+                      </Label>
+                      <Input
+                        id="naclPortMin"
+                        type="number"
+                        min="0"
+                        max={isIcmp ? "255" : "65535"}
+                        placeholder={isIcmp ? "8" : "443"}
+                        value={form.portMin}
+                        onChange={(event) =>
+                          setForm({ ...form, portMin: event.target.value })
+                        }
+                        disabled={isMutating}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="naclPortMax">
+                        {isIcmp ? "ICMP code" : "Port to"}
+                      </Label>
+                      <Input
+                        id="naclPortMax"
+                        type="number"
+                        min="0"
+                        max={isIcmp ? "255" : "65535"}
+                        placeholder={isIcmp ? "0" : "443"}
+                        value={form.portMax}
+                        onChange={(event) =>
+                          setForm({ ...form, portMax: event.target.value })
+                        }
+                        disabled={isMutating}
+                      />
+                    </div>
+                    <p className="-mt-2 text-xs text-muted-foreground col-span-2">
+                      {isIcmp
+                        ? "Leave both empty for all ICMP; a type may be supplied without a code."
+                        : "Leave both empty for all ports; one value matches a single port."}
+                    </p>
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  <Label htmlFor="naclDescription">Description (optional)</Label>
+                  <Input
+                    id="naclDescription"
+                    maxLength={4096}
+                    placeholder="Allow HTTPS from the office"
+                    value={form.description}
+                    onChange={(event) =>
+                      setForm({ ...form, description: event.target.value })
+                    }
+                    disabled={isMutating}
+                  />
+                </div>
+
+                <Button
+                  type="submit"
+                  className="bg-primary hover:bg-primary/90"
+                  disabled={isMutating || acl.rules.length >= MAX_NETWORK_ACL_RULES}
+                >
+                  {createRule.isPending ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Plus className="h-4 w-4" />
+                  )}
+                  Add Rule
+                </Button>
+              </div>
+            </form>
+            <div className="flex justify-end">
+              <Button
+                type="button"
+                variant="outline"
+                className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                onClick={() => void handleDeleteACL()}
+                disabled={isMutating}
+              >
+                {deleteACL.isPending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Trash2 className="h-4 w-4" />
+                )}
+                Delete ACL
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
     </>
   );
 }
