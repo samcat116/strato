@@ -53,10 +53,15 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
   const { isLoading, run } = useAcceptedMutation();
 
   const isRunning = vm.status === "Running";
+  const isApple = vm.hypervisorType === "apple_virtualization";
   // The control plane resizes a VM that is running or at rest, nothing between.
-  const canResize =
-    isRunning || ["Created", "Shutdown", "Error"].includes(vm.status);
-  const supportsMetadata = vm.hypervisorType !== "apple_virtualization";
+  // Apple Virtualization can't resize one that is running.
+  const resizableStatuses = isApple
+    ? ["Created", "Shutdown"]
+    : ["Running", "Created", "Shutdown", "Error"];
+  const canResize = resizableStatuses.includes(vm.status);
+  const resizesLive = isRunning && canResize;
+  const supportsMetadata = !isApple;
 
   // Send only what changed: each field has its own preconditions, so echoing an
   // untouched one could fail an edit that has nothing to do with it.
@@ -144,7 +149,7 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
                 id="edit-vm-cpu"
                 label="CPU cores"
                 hint={
-                  isRunning
+                  resizesLive
                     ? `Up to ${vm.maxCpu} while running. Stop the VM to go lower or higher.`
                     : undefined
                 }
@@ -164,7 +169,7 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
                 id="edit-vm-memory"
                 label="Memory (GiB)"
                 hint={
-                  isRunning
+                  resizesLive
                     ? `Up to ${vm.maxMemory / GIB} GiB while running. Stop the VM to go higher.`
                     : undefined
                 }
@@ -184,8 +189,9 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
             </div>
             {!canResize && (
               <p className="text-xs text-muted-foreground">
-                CPU and memory can be changed while the VM is running or
-                stopped.
+                {isApple
+                  ? "Shut the VM down to change its CPU or memory."
+                  : "CPU and memory can be changed while the VM is running or stopped."}
               </p>
             )}
             {supportsMetadata && (

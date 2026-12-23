@@ -94,7 +94,9 @@ export function VolumeIOLimitsDialog({
                 id="io-limit-throughput"
                 type="number"
                 step="any"
-                min={0.001}
+                // The API's minimum of one byte, so a tiny cap set elsewhere
+                // doesn't block editing the other field.
+                min={1 / MIB}
                 value={throughput}
                 onChange={(event) => setThroughput(event.target.value)}
                 placeholder="No limit"

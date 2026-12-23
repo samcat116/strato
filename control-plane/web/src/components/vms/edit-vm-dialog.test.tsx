@@ -79,6 +79,20 @@ describe("EditVMDialog", () => {
     expect(screen.getByLabelText<HTMLInputElement>("Name").disabled).toBe(false);
   });
 
+  it("offers to resize an Apple Virtualization VM only when it is shut down", () => {
+    const apple = { hypervisorType: "apple_virtualization" } as const;
+    renderDialog(apple);
+
+    expect(screen.getByLabelText("Memory (GiB)")).toBeDisabled();
+    expect(
+      screen.getByText("Shut the VM down to change its CPU or memory.")
+    ).toBeInTheDocument();
+
+    cleanup();
+    renderDialog({ ...apple, status: "Shutdown" });
+    expect(screen.getByLabelText("Memory (GiB)")).toBeEnabled();
+  });
+
   it("doesn't undo a resize made while the dialog is open", async () => {
     const dialog = (current: VM) => (
       <EditVMDialog vm={current} onClose={vi.fn()} onSaved={vi.fn()} />
