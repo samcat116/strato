@@ -77,7 +77,21 @@ restore() {
     # interrupted restore never leaves a partial .build.
     staging="$(mktemp -d "$root/.swift-build-cache.XXXXXX")"
     trap 'rm -rf "$work" "$staging"' EXIT
-    fetch() { curl -fsSL --retry 3 -o "$work/$1" "$base_url/$1"; }
+    # `--retry` covers server errors but not a connection dropped mid-transfer,
+    # which is likely enough over a gigabyte. Continue from what already arrived.
+    fetch() {
+        local attempt status
+        for attempt in 1 2 3 4 5; do
+            status=0
+            curl -fsSL --retry 3 -C - -o "$work/$1" "$base_url/$1" || status=$?
+            # 22 is an HTTP error that `--retry` has already given up on.
+            case "$status" in 0) return 0 ;; 22) break ;; esac
+            echo "Download of $1 stopped (curl exit $status, attempt $attempt of 5)." >&2
+            sleep "$attempt"
+        done
+        return "$status"
+    }
+    parts_of() { sed -n "s|^[0-9a-f]*  \($1\.tar\.zst\.[0-9]*\)\$|\1|p" "$work/SHA256SUMS" | sort; }
     fetch SHA256SUMS
     fetch fingerprint
     fetch inputs
@@ -86,12 +100,17 @@ restore() {
         echo "The published cache was built for another path, machine or Swift version; build normally." >&2
         exit 1
     fi
+    # Download and check everything before unpacking anything, so a failure
+    # leaves the checkout as it was rather than with some packages restored.
+    local parts part
     for package in "${wanted[@]}"; do
-        local parts part
-        parts="$(sed -n "s|^[0-9a-f]*  \($package\.tar\.zst\.[0-9]*\)\$|\1|p" "$work/SHA256SUMS" | sort)"
+        parts="$(parts_of "$package")"
         [ -n "$parts" ] || { echo "The published cache has no $package build." >&2; exit 1; }
         for part in $parts; do fetch "$part"; done
-        (cd "$work" && sha256sum --quiet --ignore-missing -c SHA256SUMS)
+    done
+    (cd "$work" && sha256sum --quiet --ignore-missing -c SHA256SUMS)
+    for package in "${wanted[@]}"; do
+        parts="$(parts_of "$package")"
         (cd "$work" && for part in $parts; do cat "$part"; rm "$part"; done) | zstd -qdc | tar -C "$staging" -xf -
         mv -T "$staging/$package/.build" "$package/.build"
         echo "Restored $package/.build"

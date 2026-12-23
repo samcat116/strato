@@ -1662,6 +1662,131 @@ extension Strato_Agent_V1_DesiredStateMessage {
             if let newValue { networkControllerEpoch = newValue } else { clearNetworkControllerEpoch() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalMigrations: Strato_Agent_V1_DesiredStateMessageMigrationsSection? {
+        get { hasMigrations ? migrations : nil }
+        set {
+            if let newValue { migrations = newValue } else { clearMigrations() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_DesiredVMMigration {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalMigrationID: String? {
+        get { hasMigrationID ? migrationID : nil }
+        set {
+            if let newValue { migrationID = newValue } else { clearMigrationID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalVmID: String? {
+        get { hasVmID ? vmID : nil }
+        set {
+            if let newValue { vmID = newValue } else { clearVmID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalRole: Strato_Agent_V1_VMMigrationRole? {
+        get { hasRole ? role : nil }
+        set {
+            if let newValue { role = newValue } else { clearRole() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalDirective: Strato_Agent_V1_VMMigrationDirective? {
+        get { hasDirective ? directive : nil }
+        set {
+            if let newValue { directive = newValue } else { clearDirective() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalPeerSpiffeID: String? {
+        get { hasPeerSpiffeID ? peerSpiffeID : nil }
+        set {
+            if let newValue { peerSpiffeID = newValue } else { clearPeerSpiffeID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalPeerEndpoint: String? {
+        get { hasPeerEndpoint ? peerEndpoint : nil }
+        set {
+            if let newValue { peerEndpoint = newValue } else { clearPeerEndpoint() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalVm: Strato_Agent_V1_DesiredVMState? {
+        get { hasVm ? vm : nil }
+        set {
+            if let newValue { vm = newValue } else { clearVm() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalVolumes: Strato_Agent_V1_DesiredVMMigrationVolumesSection? {
+        get { hasVolumes ? volumes : nil }
+        set {
+            if let newValue { volumes = newValue } else { clearVolumes() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_ObservedVMMigration {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalMigrationID: String? {
+        get { hasMigrationID ? migrationID : nil }
+        set {
+            if let newValue { migrationID = newValue } else { clearMigrationID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalVmID: String? {
+        get { hasVmID ? vmID : nil }
+        set {
+            if let newValue { vmID = newValue } else { clearVmID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalRole: Strato_Agent_V1_VMMigrationRole? {
+        get { hasRole ? role : nil }
+        set {
+            if let newValue { role = newValue } else { clearRole() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalPhase: Strato_Agent_V1_VMMigrationPhase? {
+        get { hasPhase ? phase : nil }
+        set {
+            if let newValue { phase = newValue } else { clearPhase() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalLastError: String? {
+        get { hasLastError ? lastError : nil }
+        set {
+            if let newValue { lastError = newValue } else { clearLastError() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalTransferredBytes: Int64? {
+        get { hasTransferredBytes ? transferredBytes : nil }
+        set {
+            if let newValue { transferredBytes = newValue } else { clearTransferredBytes() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalRemainingBytes: Int64? {
+        get { hasRemainingBytes ? remainingBytes : nil }
+        set {
+            if let newValue { remainingBytes = newValue } else { clearRemainingBytes() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalDowntimeMs: Int64? {
+        get { hasDowntimeMs ? downtimeMs : nil }
+        set {
+            if let newValue { downtimeMs = newValue } else { clearDowntimeMs() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredVMState {
@@ -3187,6 +3312,20 @@ extension Strato_Agent_V1_HypervisorSupport {
             if let newValue { maximumMemoryBytes = newValue } else { clearMaximumMemoryBytes() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalSupportsLiveMigration: Bool? {
+        get { hasSupportsLiveMigration ? supportsLiveMigration : nil }
+        set {
+            if let newValue { supportsLiveMigration = newValue } else { clearSupportsLiveMigration() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalLiveMigrationEndpoint: String? {
+        get { hasLiveMigrationEndpoint ? liveMigrationEndpoint : nil }
+        set {
+            if let newValue { liveMigrationEndpoint = newValue } else { clearLiveMigrationEndpoint() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_IdentityPolicy {
@@ -4421,6 +4560,13 @@ extension Strato_Agent_V1_ObservedStateReport {
         get { hasConfirmedAbsences ? confirmedAbsences : nil }
         set {
             if let newValue { confirmedAbsences = newValue } else { clearConfirmedAbsences() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalMigrations: Strato_Agent_V1_ObservedStateReportMigrationsSection? {
+        get { hasMigrations ? migrations : nil }
+        set {
+            if let newValue { migrations = newValue } else { clearMigrations() }
         }
     }
 }

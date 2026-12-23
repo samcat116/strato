@@ -268,6 +268,11 @@ and both place against it (oversubscription):
    data; the now-full agent drops out in the resource filter and the create
    either lands elsewhere or fails with a clean `insufficientResources` error.
 
+A live migration (STR-13) uses the same step for its target. Its reservation
+lasts as long as the move may take, because the target reports nothing for the
+VM until it arrives. The candidates are narrowed first to the agents that can
+take the VM: same site, same CPU model, live migration and Ceph support.
+
 Reservations are released when the create fails to dispatch or when the owning
 agent first reports the VM or volume, at which point the agent's committed
 resource report accounts for it; a ~120s TTL

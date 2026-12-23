@@ -925,8 +925,10 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
         }
     }
 
-    @Test("A renewal stops working when another organization's workload lands on the node")
-    func renewalRefusedAfterForeignPlacement() async throws {
+    @Test(
+        "A renewal stops working when another organization's workload lands on the node",
+        arguments: [false, true])
+    func renewalRefusedAfterForeignPlacement(stillOnItsWay: Bool) async throws {
         try await withTestApp { app in
             let adminToken = try await makeAdmin(on: app.db)
             let fake = installFakeSPIRE(on: app, fake: FakeSPIREServerAPI())
@@ -938,8 +940,15 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
             let foreignProject = try await builder.createProject(
                 name: "Foreign Project", description: "d", organization: foreignOrg)
             let vm = try await builder.createVM(name: "foreign-vm", project: foreignProject)
-            vm.hypervisorId = agentID.uuidString
-            try await vm.save(on: app.db)
+            if stillOnItsWay {
+                try await VMMigration(
+                    vmID: vm.requireID(), sourceAgentID: UUID(), targetAgentID: agentID, requestedByID: nil,
+                    deadline: Date().addingTimeInterval(600)
+                ).save(on: app.db)
+            } else {
+                vm.hypervisorId = agentID.uuidString
+                try await vm.save(on: app.db)
+            }
 
             #expect(try await Self.redeemBootstrap(early.bootstrapToken, on: app) == .forbidden)
             #expect(await fake.deletedSPIFFEIDs.isEmpty)

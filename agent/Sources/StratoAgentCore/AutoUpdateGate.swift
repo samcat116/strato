@@ -30,12 +30,18 @@ public enum AutoUpdateGate {
         /// waits for a later sync.
         public let inFlightReconcileItems: Int
 
+        /// Live migrations this host is part of (STR-13). A restart would not
+        /// lose the VM, but it would end the transfer.
+        public let liveMigrations: Int
+
         public init(
             installMode: AgentInstallMode,
-            inFlightReconcileItems: Int
+            inFlightReconcileItems: Int,
+            liveMigrations: Int = 0
         ) {
             self.installMode = installMode
             self.inFlightReconcileItems = inFlightReconcileItems
+            self.liveMigrations = liveMigrations
         }
     }
 
@@ -51,6 +57,9 @@ public enum AutoUpdateGate {
         if conditions.inFlightReconcileItems > 0 {
             return
                 "\(conditions.inFlightReconcileItems) reconcile work item(s) are in flight; the update waits for the lanes to drain"
+        }
+        if conditions.liveMigrations > 0 {
+            return "\(conditions.liveMigrations) live migration(s) are under way; the update waits for them to end"
         }
         return nil
     }

@@ -45,6 +45,11 @@ extension Agent {
         }
         await applyManifestLoad(manifestLoad)
         applySnapshotInventory(snapshotRecordStore.load())
+        // Before anything can be converged: a VM here may be one this host has
+        // already handed over (STR-13).
+        let liveMigrations = makeLiveMigrationCoordinator()
+        await liveMigrations.loadJournal()
+        self.liveMigrations = liveMigrations
 
         // Simulation mode drives no real network backend. `NetworkOrchestrator`
         // already degrades to a no-op when `networkService` is nil, so
@@ -504,6 +509,9 @@ extension Agent {
         startResourceTelemetryObservation()
         try await startDependencyObservation()
 
+        // Needs an identity to talk to the other host with, and the drivers.
+        await self.liveMigrations?.resume()
+
         // Begin draining inbound frames before the connection opens so the registration
         // response (and any early frames) are processed in order.
         startMessageConsumer()
@@ -605,6 +613,8 @@ extension Agent {
         await messageQueue.closeAndDrain()
         await desiredStatePoller?.stop()
         desiredStatePoller = nil
+        // Its journal carries whatever was under way into the next process.
+        await liveMigrations?.stop()
 
         // Before anything else that can block: the listeners are separate
         // processes, and one left running would keep answering guests with

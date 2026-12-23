@@ -650,6 +650,19 @@ extension Agent {
         }
     }
 
+    /// The address at which this agent receives live migrations, or nil when it
+    /// takes part in none (STR-13). An agent without an endpoint cannot be a
+    /// target, and advertising is what makes it able to be a source.
+    var liveMigrationEndpoint: String? {
+        liveMigrationHypervisor.flatMap(\.optionalLiveMigrationEndpoint)
+    }
+
+    var supportsLiveMigration: Bool { liveMigrationHypervisor != nil }
+
+    private var liveMigrationHypervisor: HypervisorSupport? {
+        hypervisors.first { $0.type == .qemu && $0.available && $0.supportsLiveMigration == true }
+    }
+
     /// Whether the agent explicitly advertised a node-agent guest-exec bridge
     /// for the requested VM backend. Vsock support is necessary but not
     /// sufficient: until STR-82 lands, current agents attach the device but
@@ -746,8 +759,9 @@ extension Agent {
         try await organizationScope?.rootOrganizationID(on: db)
     }
 
-    /// Whether this agent hosts a VM, sandbox, or volume whose project belongs
-    /// to a different organization than the agent itself.
+    /// Whether this agent hosts, or is about to receive, a VM, sandbox, or
+    /// volume whose project belongs to a different organization than the agent
+    /// itself.
     ///
     /// Until the scheduler and volume placement enforce org-scoped placement
     /// (phase 2 of the hierarchy overhaul), an agent may host workloads from
@@ -768,6 +782,14 @@ extension Agent {
             try await VM.query(on: db).filter(\.$hypervisorId == agentIDString).all().map { $0.$project.id })
         projectIDs.formUnion(
             try await Sandbox.query(on: db).filter(\.$hypervisorId == agentIDString).all().map { $0.$project.id })
+        // A VM on its way here still belongs to the source, but this agent is
+        // already told how to run it.
+        projectIDs.formUnion(
+            try await VM.query(on: db)
+                .join(VMMigration.self, on: \VMMigration.$vm.$id == \VM.$id)
+                .filter(VMMigration.self, \.$targetAgentID == requireID())
+                .filter(VMMigration.self, \.$status ~~ VMMigrationStatus.active)
+                .all().map { $0.$project.id })
         let volumeIDs = try await VolumeReplica.query(on: db)
             .filter(\.$agentId == agentIDString)
             .filter(\.$state ~~ VolumeService.authoritativeReplicaStates)

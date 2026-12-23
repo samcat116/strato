@@ -1367,6 +1367,129 @@ message DesiredStateMessage {
   // before.
   // Optional:
   optional uint64 network_controller_epoch = 15;
+  // The live migrations this agent takes part in (STR-13, ADR 0015), as the
+  // full set. A VM named here is excluded from ordinary reconciliation on this
+  // agent for as long as it is listed, whatever `vms` says about it. An agent
+  // drops its record of a migration once it is no longer listed.
+  //
+  // Absence means the same as an empty list: this agent takes part in none.
+  // Optional:
+  DesiredStateMessageMigrationsSection migrations = 16;
+}
+
+// Which side of a live migration the receiving agent is.
+enum VMMigrationRole {
+  VM_MIGRATION_ROLE_UNSPECIFIED = 0;
+  VM_MIGRATION_ROLE_SOURCE = 1;
+  VM_MIGRATION_ROLE_TARGET = 2;
+}
+
+// What the control plane wants from one side of a live migration. A directive
+// only ever moves forward for a given migration: `RUN`, then at most one
+// `CANCEL`, then at most one of the two source-only verdicts.
+enum VMMigrationDirective {
+  VM_MIGRATION_DIRECTIVE_UNSPECIFIED = 0;
+  // Carry the migration out.
+  VM_MIGRATION_DIRECTIVE_RUN = 1;
+  // Stop. The target discards anything it holds for the migration and promises
+  // never to start the guest under this migration id. The source aborts the
+  // transfer, but a source that has already handed the guest over must keep it
+  // paused: the target may have started it.
+  VM_MIGRATION_DIRECTIVE_CANCEL = 2;
+  // Source only. The target has confirmed it does not and will not run the
+  // guest, so a source holding it paused may resume it.
+  VM_MIGRATION_DIRECTIVE_KEEP_SOURCE = 3;
+  // Source only. The guest runs on the target and the control plane has moved
+  // ownership there. Whatever is left of it here must be removed, without
+  // touching the disks or the shared logical ports the target now uses.
+  VM_MIGRATION_DIRECTIVE_RELEASE_SOURCE = 4;
+}
+
+message DesiredVMMigration {
+  // Required:
+  // Format: uuid.
+  optional string migration_id = 1;
+  // Required:
+  // Format: uuid.
+  optional string vm_id = 2;
+  // Required:
+  optional VMMigrationRole role = 3;
+  // Required:
+  optional VMMigrationDirective directive = 4;
+  // The exact SPIFFE id the other agent must prove over mTLS.
+  // Required:
+  optional string peer_spiffe_id = 5;
+  // The target's `HypervisorSupport.live_migration_endpoint`. Sent to the
+  // source, which is the side that dials.
+  // Optional:
+  optional string peer_endpoint = 6;
+  // The VM as the target will own it. Sent to the target only; the VM is not
+  // in the target's `vms` until ownership has moved.
+  // Optional:
+  DesiredVMState vm = 7;
+  // The volumes `vm` references, so the target can prepare its access to them.
+  // Sent to the target only.
+  // Optional:
+  DesiredVMMigrationVolumesSection volumes = 8;
+}
+
+message DesiredVMMigrationVolumesSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated DesiredVolumeState values = 1;
+}
+
+message DesiredStateMessageMigrationsSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated DesiredVMMigration values = 1;
+}
+
+// How far one side of a live migration has got.
+enum VMMigrationPhase {
+  VM_MIGRATION_PHASE_UNSPECIFIED = 0;
+  // Not started, or setting up. The guest runs on the source.
+  VM_MIGRATION_PHASE_PREPARING = 1;
+  // Guest memory is being copied. The guest runs on the source.
+  VM_MIGRATION_PHASE_TRANSFERRING = 2;
+  // Source only. The source has handed the guest over and holds it paused, but
+  // does not know whether the target started it.
+  VM_MIGRATION_PHASE_HANDED_OVER = 3;
+  // Target only. The guest runs here.
+  VM_MIGRATION_PHASE_ARRIVED = 4;
+  // Target only. No guest runs here and none ever will under this migration id.
+  VM_MIGRATION_PHASE_ABSENT = 5;
+  // Source only. The guest still belongs here and the transfer is over.
+  VM_MIGRATION_PHASE_RETAINED = 6;
+  // Source only. Nothing of the guest is left here.
+  VM_MIGRATION_PHASE_RELEASED = 7;
+}
+
+message ObservedVMMigration {
+  // Required:
+  // Format: uuid.
+  optional string migration_id = 1;
+  // Required:
+  // Format: uuid.
+  optional string vm_id = 2;
+  // Required:
+  optional VMMigrationRole role = 3;
+  // Required:
+  optional VMMigrationPhase phase = 4;
+  // Why the migration did not succeed, on the side that knows.
+  // Optional:
+  optional string last_error = 5;
+  // Transfer progress, from the source.
+  // Optional:
+  optional int64 transferred_bytes = 6;
+  // Optional:
+  optional int64 remaining_bytes = 7;
+  // How long the guest was paused, from the source, once known.
+  // Optional:
+  optional int64 downtime_ms = 8;
+}
+
+message ObservedStateReportMigrationsSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated ObservedVMMigration values = 1;
 }
 
 // One VM's authoritative desired state, as assembled by the control plane.
@@ -2348,6 +2471,15 @@ message HypervisorSupport {
   optional int64 minimum_memory_bytes = 10;
   // Optional:
   optional int64 maximum_memory_bytes = 11;
+  // Whether this host can send and receive running guests of this
+  // hypervisor (STR-13). Absence must be treated as not capable: the control
+  // plane never names such a host in a `DesiredVMMigration`.
+  // Optional:
+  optional bool supports_live_migration = 12;
+  // Where a migration source dials this host, as `host:port` with an IPv6
+  // host in brackets. The port is only open while a migration is expected.
+  // Optional:
+  optional string live_migration_endpoint = 13;
 }
 
 // Identity of a VM backend *driver*, not of the accelerator behind it.
@@ -3496,6 +3628,11 @@ message ObservedStateReport {
   // Absence means this agent vouches for nothing.
   // Optional:
   ObservedStateReportConfirmedAbsencesSection confirmed_absences = 20;
+  // Where this agent's live migrations stand (STR-13), one entry per
+  // `DesiredVMMigration` it holds a record of. Absence means it takes part in
+  // none, never that an earlier phase no longer holds.
+  // Optional:
+  ObservedStateReportMigrationsSection migrations = 21;
 }
 
 message ObservedStorageDevice {

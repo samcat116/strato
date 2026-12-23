@@ -149,6 +149,12 @@ public struct AgentConfig {
     /// which Strato's does not.
     public let metadataResponseHopLimit: Int?
 
+    /// Whether this host sends and receives running VMs (STR-13). Nil means on.
+    public let liveMigration: Bool?
+    /// `host:port` where other hypervisors of the site reach this one for a
+    /// live migration. Nil means the OVN tunnel address and the default port.
+    public let liveMigrationEndpoint: String?
+
     /// Whether this host answers guests' metadata requests.
     public var servesInstanceMetadata: Bool { metadataService ?? true }
 
@@ -230,7 +236,9 @@ public struct AgentConfig {
         allowBulkTeardown: Bool? = nil,
         desiredStateFullRefetchSeconds: Int? = nil,
         metadataService: Bool? = nil,
-        metadataResponseHopLimit: Int? = nil
+        metadataResponseHopLimit: Int? = nil,
+        liveMigration: Bool? = nil,
+        liveMigrationEndpoint: String? = nil
     ) {
         self.controlPlaneURL = controlPlaneURL
         self.logLevel = logLevel
@@ -282,6 +290,8 @@ public struct AgentConfig {
         self.desiredStateFullRefetchSeconds = desiredStateFullRefetchSeconds
         self.metadataService = metadataService
         self.metadataResponseHopLimit = metadataResponseHopLimit
+        self.liveMigration = liveMigration
+        self.liveMigrationEndpoint = liveMigrationEndpoint
     }
 
     /// The VM image cache budget in bytes (config stores whole GB).

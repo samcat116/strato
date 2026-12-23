@@ -327,6 +327,22 @@ A nil `snapshots` on the report has v31's two causes and the same response:
 a peer withholding inventory or an agent that cannot read its snapshot
 record file omits the section rather than claiming an empty inventory.
 
+### Live migrations (STR-13)
+
+`DesiredStateMessage.migrations` lists the live migrations an agent takes part
+in, as the full set, and `ObservedStateReport.migrations` says how far each has
+got on that side. Both are additive: an agent that does not know them never
+advertises `supports_live_migration`, and is never named in one.
+
+The entry carries a role, the exact SPIFFE id of the other agent and a
+directive. The target's entry also carries the VM and its volumes as the target
+will own them, because neither is in its `vms` or `volumes` until ownership has
+moved. A VM that is listed here is out of reach of ordinary reconciliation on
+that agent, so the two lists may disagree for a moment without harm.
+[ADR 0015](../adr/0015-agents-migrate-vms-directly.md) defines what each phase
+promises. The messages the two agents exchange with each other are theirs alone
+(`LiveMigrationMessages.swift`), with their own version number.
+
 ### Generations
 
 Each desired record carries a monotonic per-resource `generation`, bumped by

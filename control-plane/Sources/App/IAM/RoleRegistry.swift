@@ -238,6 +238,9 @@ enum IAMRoleRegistry {
         ],
         .operator: [
             "vm:start", "vm:stop", "vm:restart", "vm:pause", "vm:resume",
+            // Live migration (STR-13). It interrupts the guest less than a
+            // restart does. Naming a host also takes `agent:read` on it.
+            "vm:migrate",
             "sandbox:start", "sandbox:stop", "sandbox:restart", "sandbox:exec",
         ],
         .editor: [

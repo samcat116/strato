@@ -55,8 +55,17 @@ struct DesiredStateAssembler {
             throw Abort(.notFound, reason: "Agent not found")
         }
         let site = try await agent.$site.get(on: db)
+        // Live migrations this agent takes part in (STR-13). A VM on its way
+        // here is projected like the agent's own, but travels in the migration
+        // instead of `vms`: it is not this agent's to converge yet.
+        let migrations = try await VMMigration.involving(agentID: agentUUID, on: db)
+        let incomingVMIDs = migrations.filter { $0.targetAgentID == agentUUID && $0.targetDirective != nil }
+            .map(\.$vm.id)
         let vms = try await VM.query(on: db)
-            .filter(\.$hypervisorId == agentId)
+            .group(.or) { placed in
+                placed.filter(\.$hypervisorId == agentId)
+                if !incomingVMIDs.isEmpty { placed.filter(\.$id ~~ incomingVMIDs) }
+            }
             .with(\.$volumes)
             .with(\.$networkInterfaces) { $0.with(\.$addresses) }
             // Artifacts are required so buildImageInfo can emit the explicit
@@ -135,6 +144,7 @@ struct DesiredStateAssembler {
             for: vms.flatMap(\.volumes), accessibleFrom: agentId, on: db)
 
         var entries: [DesiredVMState] = []
+        var incomingEntries: [UUID: DesiredVMState] = [:]
         for vm in vms {
             guard let vmId = vm.id else { continue }
             let image = vm.sourceImage
@@ -219,20 +229,21 @@ struct DesiredStateAssembler {
                 restore = DesiredRestore(generation: vm.restoreGeneration, snapshotId: snapshotID)
             }
 
-            entries.append(
-                DesiredVMState(
-                    vmId: vmId,
-                    hypervisorType: vm.hypervisorType,
-                    spec: spec,
-                    desiredStatus: vm.desiredStatus,
-                    generation: vm.generation,
-                    imageInfo: imageInfo,
-                    metadata: metadata,
-                    rebootGeneration: rebootGeneration,
-                    restore: restore,
-                    guestConfig: vm.guestConfig,
-                    guestConfigFailedGeneration: vm.guestConfigFailedGeneration
-                ))
+            let entry = DesiredVMState(
+                vmId: vmId,
+                hypervisorType: vm.hypervisorType,
+                spec: spec,
+                desiredStatus: vm.desiredStatus,
+                generation: vm.generation,
+                imageInfo: imageInfo,
+                metadata: metadata,
+                rebootGeneration: rebootGeneration,
+                restore: restore,
+                guestConfig: vm.guestConfig,
+                guestConfigFailedGeneration: vm.guestConfigFailedGeneration
+            )
+            if vm.hypervisorId == agentId { entries.append(entry) }
+            if incomingVMIDs.contains(vmId) { incomingEntries[vmId] = entry }
         }
 
         // First-class network desired state (issue #342): the logical networks
@@ -469,6 +480,8 @@ struct DesiredStateAssembler {
         // set (STR-150).
         let volumes = try await desiredVolumes(agentId: agentId, on: db, imageGrants: &imageGrants)
         let snapshots = try await desiredSnapshots(agentId: agentId, on: db)
+        let liveMigrations = try await desiredMigrations(
+            migrations, agentID: agentUUID, incoming: incomingEntries, imageGrants: &imageGrants, on: db)
         // Credential revocations are scoped to the site's lifetime, not its
         // current cluster registration. Replay every row forever so an agent
         // that was offline, re-enrolled, or newly added still removes stale
@@ -518,7 +531,7 @@ struct DesiredStateAssembler {
             scope.authoritative ? site.networkControllerEpoch.flatMap { UInt64(exactly: $0) } : nil
 
         await app.coordination.grantImageDownloads(agentId: agentId, imageIds: imageGrants)
-        return DesiredStateMessage(
+        var message = DesiredStateMessage(
             vms: entries, sandboxes: sandboxEntries, networks: networkStates,
             networksAuthoritative: scope.authoritative,
             networkControllerEpoch: networkControllerEpoch,
@@ -529,6 +542,8 @@ struct DesiredStateAssembler {
             snapshots: snapshots,
             cephCredentialRevocations: cephCredentialRevocations,
             dnsZones: dnsZones)
+        message.migrations.values = liveMigrations
+        return message
     }
 
     /// Omit one bad VM while making the omission visible on that VM. The

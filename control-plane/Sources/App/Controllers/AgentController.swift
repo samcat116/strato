@@ -860,6 +860,8 @@ struct AgentController: RouteCollection {
                     + "\(sourceAgent.name) and \(agent.name) belong to different organizations")
         }
 
+        try await VMMigration.requireNoneActive(on: sourceAgent, before: "adopting its workloads", db: req.db)
+
         // Only claims that name this source: the operator is confirming one
         // specific re-identification, not every stray the host holds.
         let claims = try await AgentWorkloadClaim.query(on: req.db)
@@ -1007,6 +1009,8 @@ struct AgentController: RouteCollection {
                 )
             }
         }
+
+        try await VMMigration.requireNoneActive(on: agent, before: "deregistering it", db: req.db)
 
         // Under the node's enrollment lock, so a credential renewal or a
         // redemption in progress can't add a SPIRE identity after this

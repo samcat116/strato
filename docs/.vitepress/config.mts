@@ -111,6 +111,10 @@ export default defineConfig({
             text: 'ADR 0014: Ceph RGW for Object Storage',
             link: '/adr/0014-ceph-rgw-for-object-storage',
           },
+          {
+            text: 'ADR 0015: Agents Move Running VMs Directly',
+            link: '/adr/0015-agents-migrate-vms-directly',
+          },
           { text: 'Authorization Edge Audit (July 2026)', link: '/architecture/authorization-edge-audit' }
         ]
       },

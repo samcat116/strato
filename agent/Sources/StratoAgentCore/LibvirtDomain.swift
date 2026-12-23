@@ -320,6 +320,9 @@ public enum LibvirtDomain {
     /// widening is about what the next boot will read. Every other dumpxml here
     /// passes `0` on purpose — see `domainXML`.
     public static let xmlInactive: UInt32 = 1 << 1
+    /// `VIR_DOMAIN_XML_MIGRATABLE`: a document another host's libvirt can read,
+    /// without the runtime details only this one understands.
+    public static let xmlMigratable: UInt32 = 1 << 3
 
     /// `VIR_DOMAIN_VCPU_MAXIMUM` / `VIR_DOMAIN_MEM_MAXIMUM`. Both enums put the
     /// bit in the same place; it selects the domain's *ceiling* rather than its

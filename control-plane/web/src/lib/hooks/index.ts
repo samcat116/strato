@@ -2,6 +2,10 @@ export {
   useVMs,
   useVM,
   useVMSnapshots,
+  useVMMigrations,
+  useMigrateVM,
+  useCancelVMMigration,
+  isMoveActive,
   useInvalidateVMs,
 } from "./use-vms";
 export { useSites, useVisibleSites } from "./use-sites";

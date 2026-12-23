@@ -151,6 +151,9 @@ extension Agent {
                 // copy of user data (STR-148). Snapshots carry the same nil
                 // contract.
                 await verifyMissingInventories(using: message)
+                // Before the reconciler, which must already know which VMs a
+                // live migration owns (STR-13).
+                await applyLiveMigrations(message)
                 await reconciler?.apply(message)
                 // Revocations are durable tombstones. Apply them after this
                 // sync's ordinary storage work has been enqueued.
@@ -745,7 +748,8 @@ extension Agent {
         }
         let conditions = AutoUpdateGate.Conditions(
             installMode: configuration.installMode,
-            inFlightReconcileItems: inFlightReconcileItems
+            inFlightReconcileItems: inFlightReconcileItems,
+            liveMigrations: await liveMigrations?.observed.count ?? 0
         )
         if let reason = AutoUpdateGate.blockedReason(conditions) {
             let changed = autoUpdateStatus?.reason != reason

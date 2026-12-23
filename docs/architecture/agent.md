@@ -1041,6 +1041,41 @@ deletes — the ones someone asked for through the API, with an operation row
 and an audit trail — are deliberately not counted, so normal bulk deletes are
 unaffected.
 
+### VMs that move to another host (STR-13)
+
+[ADR 0015](../adr/0015-agents-migrate-vms-directly.md) has the reasoning. On the
+agent, live migration is one actor, `LiveMigrationCoordinator`, that takes every
+decision about who may run the guest, and a `LiveMigrationHost` that carries
+them out: `Agent+LiveMigration.swift` for the agent's own records,
+`LibvirtLiveMigration.swift` for libvirt and
+`NetworkServiceLinux+LiveMigration.swift` for the port.
+
+- **Freeze.** A VM named in `DesiredStateMessage.migrations`, and its volumes,
+  are filtered out of the reconcile plan for as long as this host holds a record
+  of the migration. A target also leaves the VM out of its report until the
+  guest has arrived.
+- **Journal.** `live-migrations.json`, beside the VM manifest, is written before
+  each step a restart could misread. The important case is a source that handed
+  its guest over: it finds a paused VM that the control plane may still want
+  running, and only the journal says that resuming it could start a second copy.
+  An unreadable journal stops VM convergence just as an unreadable manifest does.
+- **Restart.** A target that restarts mid-transfer discards what it had and
+  answers `ABSENT`. A source that restarts aborts a transfer libvirt may still
+  be running, since dropping the libvirt connection does not, and then asks the
+  target where the guest is.
+- **Silence.** A peer that acknowledges nothing for 15 seconds counts as gone.
+  Until its socket closes, a QEMU that cannot send its guest stops serving that
+  guest's disks and does not react to a cancel, so waiting for TCP's own limit
+  would hang the VM for about 15 minutes.
+- **Closing.** The record goes away only once the control plane has stopped
+  listing the migration *and* the host has cleaned up. Until then it is retried
+  on each sync.
+- **Self-update** waits while a migration is under way.
+
+The peer link uses the agent's SVID in both directions. `live_migration = false`
+takes the host out of consideration, and `live_migration_endpoint` sets the
+address peers dial; it defaults to the OVN encap IP and port 16510.
+
 ### Deleting a VM with no live session
 
 A delete normally converges through the driver's `deleteVM`, which tears the

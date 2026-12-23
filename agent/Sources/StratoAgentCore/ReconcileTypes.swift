@@ -615,6 +615,9 @@ public protocol ReconcileActuator: Sendable {
     /// all in that state: creating a workload it cannot rule out already
     /// running would point a second hypervisor process at a live disk image.
     func presenceIsComplete() async -> Bool
+    /// The workloads a live migration owns right now (STR-13). The reconciler
+    /// plans nothing for them and does not report them as unrecognized.
+    func liveMigrationFreeze() async -> LiveMigrationFreeze
     /// Snapshot of every VM present on this host (managed + orphaned).
     func observedPresence() async -> [String: VMPresence]
     /// The sizing each managed VM is actually running with, so the planner
@@ -732,6 +735,8 @@ extension ReconcileActuator {
     ) async {}
 
     public func observedFirecrackerMMDSInterfaces() async -> [String: [String]] { [:] }
+
+    public func liveMigrationFreeze() async -> LiveMigrationFreeze { .none }
 }
 
 /// A reboot or restore was not attempted because the host could not durably

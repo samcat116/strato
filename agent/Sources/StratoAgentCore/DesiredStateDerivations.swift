@@ -8,7 +8,13 @@ public struct DesiredStateDerivations: Sendable {
     public let resolverNetworks: [ResolverNetworkConfig]?
 
     public init(message: DesiredStateMessage) throws {
-        var memberships = try VMPortMembershipPlanner.memberships(for: message.vms.values)
+        // A VM about to arrive by live migration (STR-13) finds its networks'
+        // metadata and resolver addresses answering here from its first packet.
+        let listed = Set(message.vms.values.map(\.vmID))
+        let vms =
+            message.vms.values
+            + message.migrations.values.compactMap { $0.hasVm && !listed.contains($0.vmID) ? $0.vm : nil }
+        var memberships = try VMPortMembershipPlanner.memberships(for: vms)
         memberships += try message.sandboxes.values.compactMap { sandbox in
             guard sandbox.spec.hasNetwork else { return nil }
             let spec = sandbox.spec.network
@@ -21,7 +27,7 @@ public struct DesiredStateDerivations: Sendable {
         portMemberships = memberships
 
         let specs =
-            message.vms.values.flatMap { $0.spec.networks.values }
+            vms.flatMap { $0.spec.networks.values }
             + message.sandboxes.values.compactMap { $0.spec.optionalNetwork }
         metadataNetworkIDs = Set(try specs.filter(\.metadataEnabled).map { try UUID(protocolString: $0.networkID) })
             .sorted { $0.uuidString < $1.uuidString }

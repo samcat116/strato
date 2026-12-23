@@ -101,6 +101,7 @@ extension AgentService {
                 if outcome.authorizedTeardown || outcome.desiredStateChanged {
                     await syncDesiredState(agentId: report.agentID)
                 }
+                for peer in outcome.peersToSync { await syncDesiredState(agentId: peer) }
             }
         } catch {
             app.logger.error("Observed inventory session validation failed; report refused: \(error)")

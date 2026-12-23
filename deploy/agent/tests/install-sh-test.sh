@@ -46,6 +46,7 @@ HARNESS="$WORK_DIR/harness.sh"
   extract_function decode_bootstrap_value
   extract_function redeem_enrollment
   extract_function set_qemu_conf_key
+  extract_function allow_ceph_conf_in_apparmor
   extract_function version_ge
   extract_function render_spire_guest_identity_config
   extract_function apt_packages
@@ -288,6 +289,24 @@ write_keys() {
   if set_qemu_conf_key dynamic_ownership 1; then changed=1; fi
   [ "$changed" -eq 1 ] && echo changed || echo unchanged
 }
+
+echo "allow_ceph_conf_in_apparmor: QEMU may read the agent's ceph.conf"
+LIBVIRT_APPARMOR_DIR="$WORK_DIR/apparmor.d"
+STRATO_STATE_DIR=/var/lib/strato
+LOCAL_PROFILE="$LIBVIRT_APPARMOR_DIR/local/abstractions/libvirt-qemu"
+CEPH_RULE='/var/lib/strato/ceph/*/*/ceph.conf r,'
+CONFIGURE_LIBVIRT=1 allow_ceph_conf_in_apparmor
+check "a host without the profile is left alone" no "$([ -e "$LOCAL_PROFILE" ] && echo yes || echo no)"
+mkdir -p "$LIBVIRT_APPARMOR_DIR/abstractions"
+touch "$LIBVIRT_APPARMOR_DIR/abstractions/libvirt-qemu"
+CONFIGURE_LIBVIRT=0 allow_ceph_conf_in_apparmor
+check "--no-libvirt-config leaves the profile alone" no "$([ -e "$LOCAL_PROFILE" ] && echo yes || echo no)"
+mkdir -p "$(dirname "$LOCAL_PROFILE")"
+printf '/srv/isos/** r,' > "$LOCAL_PROFILE"
+CONFIGURE_LIBVIRT=1 allow_ceph_conf_in_apparmor
+CONFIGURE_LIBVIRT=1 allow_ceph_conf_in_apparmor
+check "the rule is added once, after the site's own" \
+  "$(printf '/srv/isos/** r,\n%s' "$CEPH_RULE")" "$(cat "$LOCAL_PROFILE")"
 
 echo "set_qemu_conf_key: a stock libvirt qemu.conf"
 STOCK="$WORK_DIR/stock.conf"

@@ -1024,6 +1024,103 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
         "429": { description: VM session cap or project command rate limit reached. }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/vms/{vmID}/migrate:
+    parameters:
+      - $ref: "#/components/parameters/VMID"
+    post:
+      operationId: migrateVM
+      summary: Move a running virtual machine to another host
+      description: >-
+        Live-migrates a running QEMU VM to another agent of its site. The guest
+        keeps running and pauses only for the final hand-over. No disk is
+        copied, so every volume of the VM must be in a Ceph pool, and both
+        agents must support live migration and have the same CPU model. Without
+        a request body the scheduler chooses the agent. A VM that cannot move,
+        or an agent that cannot take it, is refused with `409` and the reason.
+        Asynchronous: poll the returned migration until its `status` is
+        `succeeded`, `failed` or `cancelled`. Until then other changes to the
+        VM and its volumes are refused with `409`.
+      tags: [Virtual Machines]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MigrateVMRequest"
+      responses:
+        "202": { $ref: "#/components/responses/AcceptedVMMigration" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/vms/{vmID}/migrations:
+    parameters:
+      - $ref: "#/components/parameters/VMID"
+    get:
+      operationId: listVMMigrations
+      summary: List a virtual machine's moves between hosts
+      description: Newest first.
+      tags: [Virtual Machines]
+      parameters:
+        - $ref: "#/components/parameters/ListLimitQuery"
+        - $ref: "#/components/parameters/ListOffsetQuery"
+      responses:
+        "200":
+          description: A page of the VM's migrations.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VMMigrationListPage"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/vms/{vmID}/migrations/{migrationID}:
+    parameters:
+      - $ref: "#/components/parameters/VMID"
+      - $ref: "#/components/parameters/VMMigrationID"
+    get:
+      operationId: getVMMigration
+      summary: Show one of a virtual machine's moves
+      tags: [Virtual Machines]
+      responses:
+        "200":
+          description: The migration.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VMMigration"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/vms/{vmID}/migrations/{migrationID}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/VMID"
+      - $ref: "#/components/parameters/VMMigrationID"
+    post:
+      operationId: cancelVMMigration
+      summary: Cancel a virtual machine's move
+      description: >-
+        Asks both hosts to stop. A cancel can come too late: a guest that is
+        already running on the target stays there and the migration ends as
+        `succeeded`. Cancelling one that has already moved is refused with
+        `409`.
+      tags: [Virtual Machines]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CancelVMMigrationRequest"
+      responses:
+        "202": { $ref: "#/components/responses/AcceptedVMMigration" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/vms/{vmID}/snapshots:
     parameters:
       - $ref: "#/components/parameters/VMID"
@@ -9317,6 +9414,14 @@ components:
       schema:
         type: string
         format: uuid
+    VMMigrationID:
+      name: migrationID
+      in: path
+      required: true
+      description: The migration's id.
+      schema:
+        type: string
+        format: uuid
     OperationID:
       name: operationID
       in: path
@@ -10137,6 +10242,12 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/AcceptedVolumeMutation"
+    AcceptedVMMigration:
+      description: The migration, which goes on in the background.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/VMMigration"
     AcceptedVMSnapshotMutation:
       description: >-
         The mutation was accepted. Refetch the checkpoint until its `conditions`
@@ -11769,6 +11880,78 @@ components:
       description: A component of an exported sandbox snapshot.
       enum: [memory, vmstate, rootfs, config]
 
+    MigrateVMRequest:
+      type: object
+      properties:
+        targetAgentId:
+          type: string
+          format: uuid
+          description: The agent to move to. Omitted, the scheduler chooses one.
+    CancelVMMigrationRequest:
+      type: object
+      properties:
+        targetIsGone:
+          type: boolean
+          default: false
+          description: >-
+            Your word that the target host is powered off for good. A source
+            that has handed the guest over resumes it only once it is certain
+            that the target does not run it, so it waits for an offline target
+            to come back. This ends the wait. It needs `agent:manage` on the
+            target, which must be offline. If the target is in fact still
+            running the guest, two copies write to the same disks and corrupt
+            them.
+    VMMigrationStatus:
+      type: string
+      description: >-
+        `running`: the guest's memory is on its way. `cancelling`: both hosts
+        are asked to stop. `completing`: the guest runs on the target, and the
+        source is cleaning up. `reverting`: the guest stays on the source, and
+        the target is cleaning up. `succeeded`, `failed` and `cancelled` are
+        final.
+      enum: [running, cancelling, completing, reverting, succeeded, failed, cancelled]
+    VMMigration:
+      type: object
+      required: [id, vmId, sourceAgentId, targetAgentId, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        vmId:
+          type: string
+          format: uuid
+        sourceAgentId:
+          type: string
+          format: uuid
+        targetAgentId:
+          type: string
+          format: uuid
+        status:
+          $ref: "#/components/schemas/VMMigrationStatus"
+        error:
+          type: string
+          description: Why the move failed or is being abandoned.
+        requestedById:
+          type: string
+          format: uuid
+          description: The user who asked for the move.
+        transferredBytes:
+          type: integer
+          format: int64
+          description: Memory sent so far, repeated pages included.
+        remainingBytes:
+          type: integer
+          format: int64
+        downtimeMs:
+          type: integer
+          format: int64
+          description: How long the guest was paused, as measured by the source.
+        createdAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
     CreateVMSnapshotRequest:
       type: object
       properties:
@@ -16815,6 +16998,16 @@ components:
           description: >-
             Whether this backend can enforce and read back per-volume total
             IOPS and bytes-per-second ceilings; null is treated as unsupported.
+        supportsLiveMigration:
+          type: boolean
+          nullable: true
+          description: >-
+            Whether running VMs can be moved to and from this host; null is
+            treated as unsupported.
+        liveMigrationEndpoint:
+          type: string
+          nullable: true
+          description: The `host:port` other agents dial to move a VM to this host.
         version:
           type: string
           nullable: true
@@ -18919,6 +19112,21 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/SandboxSnapshot"
+        total:
+          type: integer
+          description: Total visible items, ignoring `limit`/`offset`.
+        limit:
+          type: integer
+        offset:
+          type: integer
+    VMMigrationListPage:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/VMMigration"
         total:
           type: integer
           description: Total visible items, ignoring `limit`/`offset`.

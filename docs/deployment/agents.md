@@ -71,9 +71,18 @@ dynamic_ownership = 1
 ```
 
 AppArmor stays **enabled**. If a denial ever appears, fix the profile rather
-than disabling the security driver. Pass `--no-libvirt-config` to leave this
-file to your configuration management — the flag governs the file only; the
-socket unit is still enabled and the agent's account still gets its access.
+than disabling the security driver. The installer adds one rule of its own to
+`/etc/apparmor.d/local/abstractions/libvirt-qemu`, without which no VM can start
+from a Ceph volume. On a host set up before that, run the installer again or add
+the line yourself:
+
+```
+/var/lib/strato/ceph/*/*/ceph.conf r,
+```
+
+Pass `--no-libvirt-config` to leave both files to your configuration management
+— the flag governs the files only; the socket unit is still enabled and the
+agent's account still gets its access.
 
 **libvirt's `default` network is turned off.** `libvirt-daemon-system` defines
 and autostarts a NAT network on Debian/Ubuntu: `virbr0`, a dnsmasq bound to
@@ -634,6 +643,42 @@ build lives somewhere the agent does not look for it falls back to
 autoselection and says so in its log; point `firmware_code_path` and
 `firmware_vars_template` at the right files to take the fallback out of play.
 
+### Live migration between hosts
+
+A running QEMU VM can be moved to another host of its site when all its volumes
+are in a Ceph pool. The two agents talk to each other directly:
+
+- Allow **TCP 16510** between the hypervisors of a site, on the network that
+  carries the overlay. An agent listens there only while a VM is on its way to
+  it, and accepts only the one agent the control plane named, over mTLS.
+- `live_migration_endpoint = "host:port"` sets the address other agents dial.
+  It defaults to the OVN encapsulation IP and port 16510.
+- `live_migration = false` takes a host out of consideration. It is on by
+  default.
+- Both hosts need the same CPU model, because VMs run with the host's own.
+
+Move a VM from its page, or with `strato vm migrate <vm> [--to <agent>]`. The
+role `operator` allows it (`vm:migrate`); naming a target also takes
+`agent:read` on it. `strato vm migrations <vm>` lists the moves of a VM.
+
+If the target host dies while the VM's memory is still being copied, the move
+fails after about 15 seconds and the VM continues on its host. Its disks can
+stall for that long.
+
+**If the target host dies during the hand-over**, the guest stays paused on the
+source, and the move stays in `cancelling`, until the target answers. Bring the
+target's agent back if you can. If the host is powered off for good, someone
+with `agent:manage` on it can end the wait:
+
+```bash
+strato vm cancel-migration <vm> <migration> --target-is-gone
+```
+
+::: danger
+Only do this when you are certain that the host is off. If it still runs the
+guest, two copies write to the same disks and corrupt them.
+:::
+
 ## mTLS (SPIFFE/SPIRE)
 
 Agents authenticate with X.509 SVIDs issued by SPIRE, presented as the mTLS
@@ -718,9 +763,11 @@ Control-plane environment reference:
 
 ### Connectivity (remote nodes)
 
-Agents only ever dial **out**, so a hypervisor behind a home/ISP network needs
-no inbound ports — but the control plane must be reachable. How that reachability
-is exposed depends on the deployment:
+Agents only ever dial **out** to the control plane, so a hypervisor behind a
+home/ISP network needs no inbound ports — but the control plane must be
+reachable. The one exception is between the hypervisors of a site: see
+[Live migration](#live-migration-between-hosts). How the control plane's
+reachability is exposed depends on the deployment:
 
 - **Compose** (`deploy/compose`) publishes distinct ports on the host: the web
   UI/API, the Envoy mTLS listener (`:8443`), and the SPIRE node API (`:8085`).

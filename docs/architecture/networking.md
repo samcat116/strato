@@ -544,6 +544,26 @@ that **multi-PoP anycast is a genuine CDN build**, not a single-edge feature.
   L3; build L2 stretch only for a concrete same-tenant need (legacy same-subnet
   app, cross-site live migration).
 
+## Ports of a VM that moves
+
+A VM that live-migrates (STR-13) keeps its logical switch port. For the length
+of the move the target agent sets two of the port's `options`:
+
+- `requested-chassis=<source>,<target>`: both chassis may bind it, the source as
+  the main one.
+- `activation-strategy=rarp`: OVN drops traffic from and to the port on the
+  target until it sees the RARP that QEMU sends when the guest starts there.
+
+When the guest has arrived the port requests the target alone, and when the
+migration closes both options are removed. An agent only clears them while the
+list names its own chassis, so a late cleanup cannot disturb the next move.
+Releasing the VM on the source removes its TAP device and OVS port, never the
+logical port.
+
+On a switch with a localnet port, OVN tunnels all traffic of a port that requests
+several chassis. The tunnel network's MTU therefore has to be large enough for
+the encapsulated frames, or large packets are lost during the move.
+
 ## Sandbox NICs
 
 A VM's VMM runs in the host network namespace, so its NIC is a host TAP plugged
