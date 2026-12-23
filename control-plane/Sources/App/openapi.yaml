@@ -10653,6 +10653,12 @@ components:
           maximum: 70368744177664
         cmdline:
           type: string
+          maxLength: 4096
+          description: >-
+            Kernel command line for a VM that boots its kernel directly, which
+            is every Firecracker VM. Replaces the image's `defaultCmdline`, and
+            the hypervisor's own default after that. A VM that boots from its
+            disk ignores it. At most 4096 bytes, without control characters.
         networkId:
           type: string
           format: uuid
@@ -10907,6 +10913,11 @@ components:
         projectId:
           type: string
           format: uuid
+        environment:
+          type: string
+          description: >-
+            Which of the project's environments the VM is charged to. Volumes
+            attach only within the same one.
         status:
           $ref: "#/components/schemas/VMStatus"
         hypervisorType:
