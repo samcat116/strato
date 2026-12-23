@@ -17,6 +17,7 @@ import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { NoOrganizationSelected, PageLoading } from "@/components/ui/page-states";
 import { organizationsApi } from "@/lib/api/organizations";
 import { usePermissions } from "@/lib/hooks";
+import { OrgIntegrationAccess } from "@/components/layout/org-integration-access";
 import { SCIMTokensSection } from "@/components/scim-tokens";
 import { OIDCProvidersSection } from "@/components/oidc-providers";
 import { SSFStreamsSection } from "@/components/ssf-streams";
@@ -62,21 +63,6 @@ function OrganizationSettingsContent() {
           {
             key: "update_org",
             action: "org:update",
-            node: { type: "organization", id },
-          },
-          {
-            key: "manage_scim",
-            action: "scim:manage",
-            node: { type: "organization", id },
-          },
-          {
-            key: "read_ssf",
-            action: "ssf:read",
-            node: { type: "organization", id },
-          },
-          {
-            key: "manage_ssf",
-            action: "ssf:manage",
             node: { type: "organization", id },
           },
         ]
@@ -230,18 +216,24 @@ function OrganizationSettingsContent() {
 
         {/* SCIM Tab */}
         <TabsContent value="scim">
-          <SCIMTokensSection orgId={id} canManage={permissions.manage_scim} />
+          <OrgIntegrationAccess orgId={id} service="scim" resource="SCIM tokens">
+            {({ canManage }) => (
+              <SCIMTokensSection orgId={id} canManage={canManage} />
+            )}
+          </OrgIntegrationAccess>
         </TabsContent>
 
         {/* SSF Tab */}
         <TabsContent value="ssf">
-          {permissions.read_ssf ? (
-            <SSFStreamsSection orgId={id} canManage={permissions.manage_ssf} />
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              You need admin rights to view Shared Signals streams.
-            </p>
-          )}
+          <OrgIntegrationAccess
+            orgId={id}
+            service="ssf"
+            resource="Shared Signals streams"
+          >
+            {({ canManage }) => (
+              <SSFStreamsSection orgId={id} canManage={canManage} />
+            )}
+          </OrgIntegrationAccess>
         </TabsContent>
       </Tabs>
     </PageShell>
