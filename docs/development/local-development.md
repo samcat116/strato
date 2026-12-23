@@ -88,10 +88,11 @@ After checks pass, repeat or broaden them only for new changes, failures, or
 unresolved risks. An explicit request for full validation still means full
 validation.
 
-Swift PR CI compiles production targets and runs the focused Agent Protocol
-Contract compatibility checks. Broad Swift package suites remain opt-in. The manual `.github/workflows/main-tests.yaml` runs the full Swift
-suite. Frontend and other checks have their own workflow coverage; see
-`.github/workflows/README.md`. Report the actual package,
+[Dagger CI](./dagger-ci.md) compiles the Swift production targets, runs the
+focused agent protocol compatibility tests, and checks the frontend, OpenAPI and
+docs on every trail. Broad Swift package suites remain opt-in; the manual
+`.github/workflows/main-tests.yaml` runs all of them. For the remaining GitHub
+Actions checks, see `.github/workflows/README.md`. Report the actual package,
 platform, and test scope; a build or a macOS run cannot prove Linux VM behavior.
 
 To compare rootfs-cache verification under concurrent readers, run

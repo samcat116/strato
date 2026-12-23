@@ -18,8 +18,8 @@ Strato contains independent Swift packages and a Next.js frontend. Start with
 The generated Swift API client lives in `clients/swift/`; `SwiftFirecracker/`
 is a vendored package. Package checks are independent. Use the
 [validation scope](./local-development.md#validation-scope) to choose the
-checks for your change and report what actually ran. Swift PR CI compiles
-production targets; it does not substitute for Swift test evidence.
+checks for your change and report what actually ran. Automatic checks compile
+Swift production targets; it does not substitute for Swift test evidence.
 
 ## Read the contract before changing behavior
 

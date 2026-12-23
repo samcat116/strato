@@ -1,17 +1,16 @@
 # GitHub Actions Workflows
 
-This directory contains GitHub Actions workflows for the Strato project. Workflows use a **hybrid runner strategy**: the heavy Swift compile and release binary jobs run on the `swift-runners-strato` runner scale set (self-hosted, managed by [actions-runner-controller](https://github.com/actions/actions-runner-controller)); everything else — Docker image assembly from prebuilt binaries, release-asset tarballs, frontend lint/build, Helm tests, ARM64/macOS builds, release housekeeping — runs on GitHub-hosted runners so it doesn't queue behind Swift work. PR and main-branch workflows also use `concurrency` groups to cancel superseded runs on new pushes.
+This directory contains GitHub Actions workflows for the Strato project. Workflows use a **hybrid runner strategy**: the heavy Swift test and release binary jobs run on the `swift-runners-strato` runner scale set (self-hosted, managed by [actions-runner-controller](https://github.com/actions/actions-runner-controller)); everything else — Docker image assembly from prebuilt binaries, release-asset tarballs, shell and packaging checks, Helm tests, ARM64/macOS builds, release housekeeping — runs on GitHub-hosted runners so it doesn't queue behind Swift work. PR and main-branch workflows also use `concurrency` groups to cancel superseded runs on new pushes.
 
 ## No Swift tests run automatically (read this first)
 
-**CI runs no broad `swift test` on a push or a pull request.** PR validation
-is a *compile check*: the **Compile Swift Packages (tests not built)** and
-**Compile Control Plane (tests not built)** jobs build each package without
+**CI runs no broad `swift test` on a push or a pull request.** The Swift checks
+are *compile checks*: Dagger's `*-build` checks build each package without
 `--build-tests`, so the test targets are not even type-checked. A green check
-there means "compiles", never "tested". The one exception is the **Agent
-Protocol Contract** job, which runs the protocol peer tests and the shared
-`AgentProtocolCompatibilityTests`/`AgentProtobuf` suites on every PR. This was a
-deliberate trade — the project has no customers or deployments yet, and the
+there means "compiles", never "tested". The one exception is Dagger's
+`agent-protocol` check, which runs the protocol peer tests and the shared
+`AgentProtocolCompatibilityTests`/`AgentProtobuf` suites on every trail. This was
+a deliberate trade — the project has no customers or deployments yet, and the
 control-plane suite alone was 342s of an 8-minute PR run. [ADR
 0011](../../docs/adr/0011-keep-swift-tests-manual-in-pr-ci.md) records the
 decision (STR-380), what each automatic check covers, and when to revisit it.
@@ -31,10 +30,10 @@ Consequences worth internalizing:
   it from the Actions tab or with `gh workflow run main-tests.yaml --ref
   <branch>` to run everything on the ARC runners.
 
-Two non-Swift test gates do still run on PRs, because both are cheap and
-hosted: the Helm chart lint/template/security jobs (`helm-test.yml`, on
-`helm/**`) and the Rust `cargo fmt`/`test`/`clippy` gate for the sandbox init and
-VM guest agent (`sandbox-guest.yaml`, on `sandbox-guest/**`).
+Two non-Swift test gates run here on PRs, because both are cheap and hosted:
+the Helm chart lint/template/security jobs (`helm-test.yml`, on `helm/**`) and
+the Rust `cargo fmt`/`test`/`clippy` gate for the sandbox init and VM guest
+agent (`sandbox-guest.yaml`, on `sandbox-guest/**`).
 
 ## Dependency updates
 
@@ -57,39 +56,35 @@ PR CI build does not verify the hosted Dependabot image.
 
 ## Workflows
 
-### Local Dagger Checks
+### Dagger checks (not in this directory)
 
-`dagger.toml` installs the portable checks in `.dagger/modules/strato-ci/`.
-Run `dagger check` locally with Docker; no Dagger Cloud account is required.
-Dagger Cloud runs the same checks for Entire Trails and reports them as Entire
-Gates. See [Dagger CI](../../docs/development/dagger-ci.md) for local engine
-setup, filtering, caching, coverage, the Cloud connection, and the boundary with
-the existing Actions workflows below. GitHub pull request checks remain in
-GitHub Actions.
+Dagger runs the checks every change needs: Swift compilation and formatting, the
+agent protocol contract, frontend lint, tests and build, OpenAPI, and docs. They
+live in `.dagger/modules/strato-ci/`, run on Dagger Cloud for Entire Trails, and
+report as Entire Gates. `dagger check` runs the same ones locally with Docker; no
+Dagger Cloud account is required. See [Dagger
+CI](../../docs/development/dagger-ci.md) for setup, filtering, caching and
+coverage. The workflows below do not repeat them.
 
 ### PR Validation (`build.yaml`)
-Runs on pull requests. Broad Swift suites remain opt-in:
-- Agent Protocol Contract: pinned generation, schema compatibility, independent peer fixtures, and focused wire tests (always reported; configure this job as a required branch check).
-- Swift format lint, OpenAPI spec lint, frontend lint & build (GitHub-hosted)
-- Swift compile check, production targets only — agent, CLI, generated API
-  client (**Compile Swift Packages (tests not built)**) and control plane
-  (**Compile Control Plane (tests not built)**), on the `swift-runners-strato`
-  ARC scale set. `shared/` and `SwiftFirecracker/`
-  have no standalone step: both are path dependencies the agent and control
-  plane already compile.
-- `Package.resolved` macOS drift check (`macos-14`, ~90s, compiles nothing) —
+Runs on pull requests, for what Dagger does not cover:
+- Shell scripts (`deploy/agent/**`, `deploy/compose/**/*.sh`): syntax, shellcheck
+  and behavioral tests
+- Homebrew formula: render the template, then install the last stable release's
+  formula on macOS
+- `Package.resolved` macOS drift check (`macos-15`, ~90s, compiles nothing) —
   the one gating step of the deleted macOS agent job. The manifest gates
   Linux-only products with `.when(platforms:)` rather than `#if os(Linux)`, so
   resolving on macOS must produce identical pins; Linux cannot catch a
   regression here by construction.
-- Frontend Docker image build check, gated on `control-plane/web/Dockerfile`
+- Frontend Docker image build check, gated on `control-plane/web/Dockerfile` and
+  the web package manifest and lockfile
 
 A `changes` job (via `dorny/paths-filter`) detects which parts of the repo
-changed and gates each job with `if:`, so docs-only PRs skip the Swift build,
-frontend-only PRs skip Swift, etc. Because the jobs are skipped via `if:`
-(not workflow-level `on.paths`), a skipped job still reports as a passing
-check and remains safe to use as a required status check. In-progress runs are
-cancelled when a new commit is pushed to the same PR.
+changed and gates each job with `if:`, so most PRs run none of the others.
+Because the jobs are skipped via `if:` (not workflow-level `on.paths`), a skipped
+job still reports as a passing check and remains safe to use as a required status
+check. In-progress runs are cancelled when a new commit is pushed to the same PR.
 
 #### The Swift Dockerfiles' source path is not covered here — or anywhere on push
 
@@ -113,10 +108,8 @@ Its only coverage is the opt-in `docker_source_build` input on
 nothing until someone starts it. Runs the full Swift suite for every package
 (shared, agent, CLI, API client, SwiftFirecracker) plus the control-plane suite
 against a throwaway Postgres 15 container with cvc5 installed, all on the ARC
-scale set. It claims its own scratch-slot pools (`packages-tests`,
-`control-plane-tests`) rather than sharing build.yaml's: these jobs build with
-`--build-tests` and the compile jobs without, so a shared slot would have each
-churning the other's incremental state.
+scale set. Its two jobs claim separate scratch-slot pools (`packages-tests`,
+`control-plane-tests`) because they build disjoint component sets.
 
 One input, `docker_source_build` (default off): builds the control-plane and
 agent images from source, the only coverage the Dockerfiles' compile-in-image
@@ -160,7 +153,6 @@ scale set for Swift work, and GitHub-hosted runners for everything else.
 
 ### ARC Runner Scale Set: `swift-runners-strato` (x64)
 Used for:
-- PR validation — Swift compile check (build.yaml)
 - The manually dispatched full test suite (main-tests.yaml)
 - Main branch x64 Swift release binaries (main-build.yaml)
 - Release x64 Swift image binaries (release.yaml — the jemalloc-linked binaries
@@ -213,7 +205,7 @@ When bumping the Swift toolchain, rebuild the runner image with the new
 toolchain and update the remaining `swift:x.y.z-noble` container tags
 (the main-build arm64 leg and the release Swift binary/tarball legs) together
 with the Dockerfiles, the version/install scripts in `.github/scripts/`, and
-the `vapor/swiftly-action` pin in the swift-format lint job.
+the `swift:x.y.z-noble` image in `.dagger/modules/strato-ci/main.dang`.
 
 ### Static Self-Hosted Runner (x64/AMD64)
 No workflow uses this machine anymore. The last job on it — the Linux x86_64
@@ -225,9 +217,9 @@ already-installed toolchain). The runner can be decommissioned.
 
 ### GitHub-Hosted Runners
 Used for:
-- PR validation — swift-format lint, frontend lint/build, OpenAPI lint, the
-  frontend image build check (`ubuntu-latest`); the `Package.resolved` macOS
-  drift check (`macos-15`)
+- PR validation — shell scripts, the Homebrew formula template and the frontend
+  image build check (`ubuntu-latest`); the Homebrew formula install
+  (`macos-latest`) and the `Package.resolved` macOS drift check (`macos-15`)
 - The opt-in Docker source build in `main-tests.yaml` (`ubuntu-latest`)
 - All Helm chart tests (`ubuntu-latest`)
 - Claude Code workflows (`ubuntu-latest`)

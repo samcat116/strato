@@ -238,7 +238,7 @@ review as a security review. `/security-review` covers this in depth.
   is checked — including `agent/`, `cli/`, `clients/swift/`, and the frontend.
 - **Wire-protocol contract.** Update the Protobuf schema and regenerate Swift
   together. Additive changes retain the protocol major. Reserve removed names and
-  field numbers, and run the Agent Protocol Contract checks against the target
+  field numbers, and run `scripts/check-agent-protocol.sh` against the target
   branch and frozen baseline. Required new behavior needs a capability gate and
   behavioral tests; being decodable does not mean being safely executable.
   Preserve collection presence and existing storage/public/guest JSON codecs.
