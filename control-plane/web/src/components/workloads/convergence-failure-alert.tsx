@@ -1,8 +1,11 @@
 import { AlertTriangle } from "lucide-react";
+import type { ReactNode } from "react";
 import type { ResourceConditions } from "@/types/api";
 
 interface ConvergenceFailureAlertProps {
   conditions: ResourceConditions;
+  /** What the viewer can do about it, if anything. */
+  action?: ReactNode;
 }
 
 function formatErrorTime(value: string): string {
@@ -14,6 +17,7 @@ function formatErrorTime(value: string): string {
 /** Pure presentation over the workload detail response; it performs no fetch. */
 export function ConvergenceFailureAlert({
   conditions,
+  action,
 }: ConvergenceFailureAlertProps) {
   const degraded = conditions.degraded;
   if (!degraded) return null;
@@ -26,7 +30,7 @@ export function ConvergenceFailureAlert({
       className="flex gap-3 rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-sm"
     >
       <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-destructive" />
-      <div className="min-w-0 space-y-1">
+      <div className="min-w-0 flex-1 space-y-1">
         <p className="font-medium text-foreground">
           {isCurrent ? "Convergence failed" : "Previous convergence failure"}
         </p>
@@ -38,6 +42,7 @@ export function ConvergenceFailureAlert({
             : ""}
         </p>
       </div>
+      {action}
     </div>
   );
 }

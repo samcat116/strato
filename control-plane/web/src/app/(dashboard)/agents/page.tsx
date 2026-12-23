@@ -7,7 +7,11 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { ResourceListControls, useResourceList } from "@/components/ui/resource-list-controls";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
-import { AgentTable, CreateEnrollmentDialog } from "@/components/agents";
+import {
+  AgentEnrollmentsCard,
+  AgentTable,
+  CreateEnrollmentDialog,
+} from "@/components/agents";
 import { useAgents, useInvalidateAgents, usePermissions } from "@/lib/hooks";
 import { useOrganization } from "@/providers";
 
@@ -99,6 +103,11 @@ export default function AgentsPage() {
           <AgentTable agents={list.pageItems} isLoading={isLoading} />
         </CardContent>
       </Card>
+
+      {/* Not gated on `create`: a folder's manager sees that folder's rows. */}
+      {currentOrg && (
+        <AgentEnrollmentsCard organizationId={currentOrg.id} />
+      )}
 
       {/* Create Enrollment Dialog */}
       <CreateEnrollmentDialog

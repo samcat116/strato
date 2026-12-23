@@ -37,3 +37,29 @@ const pendingMutationLabels: Record<OperationKind, string> = {
 export function pendingMutationLabel(kind: OperationKind): string {
   return pendingMutationLabels[kind] ?? "Working";
 }
+
+// The same kinds as entries in a history, where the status is separate.
+const operationLabels: Record<OperationKind, string> = {
+  create: "Create",
+  boot: "Start",
+  shutdown: "Stop",
+  reboot: "Restart",
+  pause: "Pause",
+  resume: "Resume",
+  delete: "Delete",
+  resize: "Resize",
+  snapshot: "Snapshot",
+  snapshot_delete: "Delete snapshot",
+  restore: "Restore",
+  snapshot_export: "Export snapshot",
+  attach: "Attach",
+  detach: "Detach",
+  throttle: "Set I/O limits",
+  guest_config: "Configure guest",
+  run: "Run command",
+};
+
+/** Names a finished or running operation; falls back to the server's own word. */
+export function operationLabel(kind: OperationKind): string {
+  return operationLabels[kind] ?? kind;
+}

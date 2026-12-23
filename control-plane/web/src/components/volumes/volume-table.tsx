@@ -13,6 +13,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { VolumeStatusBadge } from "./volume-status-badge";
 import { VolumeSize } from "./volume-size";
+import { VolumeIOLimitsSummary } from "./volume-io-limits-summary";
 import { VolumeActions } from "./volume-actions";
 import { usePermissions } from "@/lib/hooks/use-permissions";
 import type { ActionCheckItem, VM, Volume } from "@/types/api";
@@ -133,6 +134,7 @@ export function VolumeTable({
               </TableCell>
               <TableCell className="text-foreground/80">
                 <VolumeSize volume={volume} />
+                <VolumeIOLimitsSummary volume={volume} />
               </TableCell>
               <TableCell>
                 {attachedVM ? (

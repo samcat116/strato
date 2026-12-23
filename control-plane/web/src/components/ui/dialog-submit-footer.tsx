@@ -8,6 +8,7 @@ interface DialogSubmitFooterProps {
   pendingLabel: string;
   isPending: boolean;
   disabled?: boolean;
+  destructive?: boolean;
   onCancel: () => void;
 }
 
@@ -16,6 +17,7 @@ export function DialogSubmitFooter({
   pendingLabel,
   isPending,
   disabled = false,
+  destructive = false,
   onCancel,
 }: DialogSubmitFooterProps) {
   return (
@@ -31,7 +33,7 @@ export function DialogSubmitFooter({
       </Button>
       <Button
         type="submit"
-        className="bg-primary hover:bg-primary/90"
+        variant={destructive ? "destructive" : "default"}
         disabled={isPending || disabled}
       >
         {isPending ? (

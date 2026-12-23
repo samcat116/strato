@@ -11,6 +11,7 @@ import type {
   GuestExecSession,
   CreateVMRequest,
   PatchVMMetadataRequest,
+  UpdateVMRequest,
   AcceptedMutation,
   VMLogEntry,
   VMLogsQueryParams,
@@ -53,6 +54,22 @@ export const vmsApi = {
 
   create(data: CreateVMRequest, idempotencyKey?: string): Promise<AcceptedMutation<VM>> {
     return api.post<AcceptedMutation<VM>>("/api/vms", data, undefined, idempotencyKey);
+  },
+
+  // Answers 202 only when a running VM has to converge on a new size; every
+  // other edit is applied synchronously and answers with the VM itself.
+  update(
+    id: string, data: UpdateVMRequest, idempotencyKey?: string
+  ): Promise<VM | AcceptedMutation<VM>> {
+    return api.put(`/api/vms/${id}`, data, undefined, idempotencyKey);
+  },
+
+  // For a create that failed before any agent took it; reuses the VM's NICs,
+  // addresses, and boot volume.
+  retryPlacement(id: string, idempotencyKey?: string): Promise<AcceptedMutation<VM>> {
+    return api.post<AcceptedMutation<VM>>(
+      `/api/vms/${id}/retry-placement`, undefined, undefined, idempotencyKey
+    );
   },
 
   patchMetadata(id: string, data: PatchVMMetadataRequest): Promise<VM> {
