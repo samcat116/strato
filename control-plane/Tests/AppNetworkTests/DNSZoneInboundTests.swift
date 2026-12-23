@@ -1,5 +1,6 @@
 import AppTestSupport
 import Fluent
+import SQLKit
 import Testing
 import Vapor
 import VaporTesting
@@ -176,6 +177,46 @@ struct DNSZoneInboundTests {
             let renamed = try await fixture.send(
                 .PUT, path, token: fixture.ownerToken, body: UpdateDNSZoneRequest(name: "corp.example.com"))
             #expect(renamed.status == .ok)
+        }
+    }
+
+    @Test("Repeating a zone's old name doesn't undo a rename that is being committed")
+    func staleNameIsNotWrittenBack() async throws {
+        try await withFixture { fixture in
+            let zone = try await fixture.zone("acme.internal")
+            let zoneID = try zone.requireID()
+            let sql = try #require(fixture.app.db as? any SQLDatabase)
+            async let response: TestingHTTPResponse = {
+                // The request reads the old name, then waits for the row.
+                try await Task.sleep(for: .milliseconds(200))
+                return try await fixture.send(
+                    .PUT, "\(zoneID)", token: fixture.ownerToken,
+                    body: UpdateDNSZoneRequest(name: "acme.internal", description: "edited"))
+            }()
+            try await fixture.app.db.transaction { db in
+                try await (db as! any SQLDatabase).raw(
+                    """
+                    UPDATE dns_zones SET name = 'corp.example.com', inbound_enabled = true
+                    WHERE id = \(bind: zoneID)
+                    """
+                ).run()
+                for _ in 0..<200 {
+                    let waiting = try await sql.raw(
+                        """
+                        SELECT COUNT(*) AS count FROM pg_stat_activity
+                        WHERE datname = current_database() AND wait_event_type = 'Lock'
+                          AND query ILIKE '%dns_zones%'
+                        """
+                    ).first(decodingColumn: "count", as: Int.self)
+                    if waiting ?? 0 > 0 { return }
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                Issue.record("The request never waited for the zone's row")
+            }
+            #expect(try await response.status == .ok)
+            let stored = try #require(try await DNSZone.find(zoneID, on: fixture.app.db))
+            #expect(stored.name == "corp.example.com")
+            #expect(stored.zoneDescription == "edited")
         }
     }
 
