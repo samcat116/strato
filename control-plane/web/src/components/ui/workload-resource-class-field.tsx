@@ -14,14 +14,14 @@ export function WorkloadResourceClassField({ siteID, onChange, disabled }: {
     <div className="space-y-2">
       <Label htmlFor="workload-resource-class">Resource class</Label>
       <Select value={siteID || "default"} onValueChange={(value) => onChange(value === "default" ? "" : value)} disabled={disabled}>
-        <SelectTrigger id="workload-resource-class"><SelectValue /></SelectTrigger>
+        <SelectTrigger id="workload-resource-class" className="w-full"><SelectValue /></SelectTrigger>
         <SelectContent>
           <SelectItem value="default">Guaranteed · default</SelectItem>
           {(sites ?? []).map((site) => <SelectItem key={site.id} value={site.id}>Guaranteed · {site.name}</SelectItem>)}
           <SelectItem value="burstable" disabled>Burstable · unavailable</SelectItem>
         </SelectContent>
       </Select>
-      <p className="text-xs text-muted-foreground">Guaranteed uses 1:1 CPU and memory accounting. Choosing a site pins placement there. Burstable requires verified runtime enforcement.</p>
+      <p className="text-xs text-muted-foreground">Guaranteed reserves CPU and memory 1:1. Choosing a site pins placement there.</p>
     </div>
   );
 }

@@ -272,8 +272,9 @@ export function UploadImageDialog({
       </DialogTrigger>
 
       <DialogContent
+        size="xl"
         showCloseButton={false}
-        className="flex max-h-[calc(100vh-64px)] flex-col gap-0 overflow-hidden rounded-2xl border-border bg-card p-0 text-foreground sm:max-w-[672px]"
+        className="flex max-h-[calc(100vh-64px)] flex-col gap-0 overflow-hidden rounded-2xl border-border bg-card p-0 text-foreground"
       >
         {/* header */}
         <DialogHeader className="flex-row items-start gap-3.5 space-y-0 px-[22px] pt-5 text-left">
@@ -318,14 +319,14 @@ export function UploadImageDialog({
           className="min-h-0 flex-1 gap-0"
         >
           {/* tabs */}
-          <TabsList className="h-auto w-full justify-start gap-0.5 rounded-none border-b border-border bg-transparent p-0 px-[22px] pt-4">
+          <TabsList className="h-auto w-full justify-start gap-0.5 rounded-none border-b border-border bg-transparent p-0 px-2.5 pt-4 sm:px-[22px]">
             {tabDefs.map(({ key, label, icon: Icon }) => (
               <TabsTrigger
                 key={key}
                 value={key}
-                className="relative h-auto flex-none gap-2 rounded-none border-0 bg-transparent px-3 pb-[13px] pt-2 text-[13px] font-semibold text-muted-foreground shadow-none transition data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none dark:data-[state=active]:bg-transparent dark:data-[state=active]:border-0"
+                className="relative h-auto flex-none gap-2 rounded-none border-0 bg-transparent px-2 pb-[13px] pt-2 text-[13px] font-semibold text-muted-foreground shadow-none transition data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none dark:data-[state=active]:bg-transparent dark:data-[state=active]:border-0 sm:px-3"
               >
-                <Icon className="h-4 w-4" />
+                <Icon className="hidden h-4 w-4 sm:block" />
                 {label}
                 {tab === key && (
                   <span className="absolute inset-x-1.5 -bottom-px h-0.5 rounded-sm bg-foreground" />
@@ -583,7 +584,7 @@ export function UploadImageDialog({
                 {archToggle}
               </div>
 
-              <div className="flex flex-col gap-[9px]">
+              <div className="grid grid-cols-1 gap-[9px] sm:grid-cols-2">
                 {CLOUD_IMAGE_DISTROS.map((distro) => {
                   const version = versionFor(distro);
                   const on = selectedDistroId === distro.id;
@@ -619,11 +620,11 @@ export function UploadImageDialog({
                       </div>
 
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                           <span className="text-[13.5px] font-bold">
                             {distro.name}
                           </span>
-                          <span className="rounded-[5px] bg-muted px-1.5 py-px font-mono text-[10.5px] font-semibold text-muted-foreground">
+                          <span className="flex-none rounded-[5px] bg-muted px-1.5 py-px font-mono text-[10.5px] font-semibold text-muted-foreground">
                             {available ? version.size : `no ${architecture}`}
                           </span>
                         </div>

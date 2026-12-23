@@ -10,10 +10,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { DialogForm } from "@/components/ui/dialog-form";
 import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
 import { WorkloadResourceClassField, GUARANTEED_RESOURCE_CLASS_ID } from "@/components/ui/workload-resource-class-field";
+import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { sandboxesApi } from "@/lib/api/sandboxes";
@@ -172,291 +173,251 @@ export function CreateSandboxDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="bg-card border-border text-foreground max-h-[90vh] overflow-y-auto">
+      <DialogContent size="xl">
         <DialogHeader>
           <DialogTitle>Create Sandbox</DialogTitle>
-          <DialogDescription className="text-muted-foreground">
+          <DialogDescription>
             {currentProject
               ? `Boot a microVM from an OCI image in ${currentProject.name}`
               : NO_PROJECT_DESCRIPTION}
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={handleSubmit}>
-          <div className="space-y-4 py-4">
-            <WorkloadResourceClassField siteID={formData.resourceClassSiteID} onChange={(siteID) => setFormData((current) => ({ ...current, resourceClassSiteID: siteID }))} disabled={isLoading} />
-            {quotaError && (
-              <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
-                <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
-                <div className="space-y-1">
-                  <p>{quotaError}</p>
-                  <Link
-                    href="/quotas"
-                    className="inline-block font-medium text-destructive underline hover:text-destructive"
-                  >
-                    Review resource quotas
-                  </Link>
-                </div>
-              </div>
-            )}
-            <div className="space-y-2">
-              <Label htmlFor="name" className="text-foreground">
-                Sandbox Name
-              </Label>
-              <Input
-                id="name"
-                placeholder="my-sandbox"
-                value={formData.name}
-                onChange={(e) =>
-                  setFormData({ ...formData, name: e.target.value })
-                }
-                className="bg-background border-border text-foreground"
-                disabled={isLoading}
-              />
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="image" className="text-foreground">
-                OCI Image
-              </Label>
-              <Input
-                id="image"
-                placeholder="ghcr.io/acme/worker:v3"
-                value={formData.image}
-                onChange={(e) =>
-                  setFormData({ ...formData, image: e.target.value })
-                }
-                className="bg-background border-border text-foreground font-mono text-xs"
-                disabled={isLoading}
-              />
-              <p className="text-xs text-muted-foreground">
-                A container image reference. Private registries use the pull
-                credentials configured for the project.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label htmlFor="cpus" className="text-foreground">
-                  vCPUs
-                </Label>
-                <Input
-                  id="cpus"
-                  type="number"
-                  min="1"
-                  value={formData.cpus}
-                  onChange={(e) =>
-                    setFormData({ ...formData, cpus: e.target.value })
-                  }
-                  className="bg-background border-border text-foreground"
-                  disabled={isLoading}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="memory" className="text-foreground">
-                  Memory (GiB)
-                </Label>
-                <Input
-                  id="memory"
-                  type="number"
-                  min="1"
-                  value={formData.memory}
-                  onChange={(e) =>
-                    setFormData({ ...formData, memory: e.target.value })
-                  }
-                  className="bg-background border-border text-foreground"
-                  disabled={isLoading}
-                />
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="entrypoint" className="text-foreground">
-                Entrypoint{" "}
-                <span className="text-muted-foreground">(optional)</span>
-              </Label>
-              <Input
-                id="entrypoint"
-                placeholder="/usr/bin/app"
-                value={formData.entrypoint}
-                onChange={(e) =>
-                  setFormData({ ...formData, entrypoint: e.target.value })
-                }
-                className="bg-background border-border text-foreground font-mono text-xs"
-                disabled={isLoading}
-              />
-              <p className="text-xs text-muted-foreground">
-                Overrides the image entrypoint. Leave blank to use the image
-                default.
-              </p>
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="cmd" className="text-foreground">
-                Command{" "}
-                <span className="text-muted-foreground">(optional)</span>
-              </Label>
-              <Input
-                id="cmd"
-                placeholder="--flag value"
-                value={formData.cmd}
-                onChange={(e) =>
-                  setFormData({ ...formData, cmd: e.target.value })
-                }
-                className="bg-background border-border text-foreground font-mono text-xs"
-                disabled={isLoading}
-              />
-              <p className="text-xs text-muted-foreground">
-                Arguments passed to the entrypoint, split on spaces.
-              </p>
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="env" className="text-foreground">
-                Environment{" "}
-                <span className="text-muted-foreground">(optional)</span>
-              </Label>
-              <Textarea
-                id="env"
-                placeholder={"KEY=value\nOTHER=value"}
-                value={formData.env}
-                onChange={(e) =>
-                  setFormData({ ...formData, env: e.target.value })
-                }
-                disabled={isLoading}
-                rows={3} className="font-mono text-xs"
-              />
-              <p className="text-xs text-muted-foreground">
-                One <code>KEY=value</code> per line. Merged over the image&apos;s
-                environment.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label htmlFor="workingDir" className="text-foreground">
-                  Working Dir{" "}
-                  <span className="text-muted-foreground">(optional)</span>
-                </Label>
-                <Input
-                  id="workingDir"
-                  placeholder="/app"
-                  value={formData.workingDir}
-                  onChange={(e) =>
-                    setFormData({ ...formData, workingDir: e.target.value })
-                  }
-                  className="bg-background border-border text-foreground font-mono text-xs"
-                  disabled={isLoading}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="ttlSeconds" className="text-foreground">
-                  Idle TTL (seconds){" "}
-                  <span className="text-muted-foreground">(optional)</span>
-                </Label>
-                <Input
-                  id="ttlSeconds"
-                  type="number"
-                  min="1"
-                  placeholder="3600"
-                  value={formData.ttlSeconds}
-                  onChange={(e) =>
-                    setFormData({ ...formData, ttlSeconds: e.target.value })
-                  }
-                  className="bg-background border-border text-foreground"
-                  disabled={isLoading}
-                />
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="network" className="text-foreground">
-                Network
-              </Label>
-              <NativeSelect
-                id="network"
-                value={formData.networkId}
-                onChange={(e) =>
-                  setFormData({ ...formData, networkId: e.target.value })
-                }
-                disabled={isLoading || networks.length === 0}
-              >
-                {/* Not `disabled`, unlike VM create: a sandbox with no
-                    interface is a supported outcome, not an unfilled field. */}
-                <option value="">No network</option>
-                {networks
-                  .filter((network) => network.id)
-                  .map((network) => (
-                    <option key={network.id} value={network.id!}>
-                      {network.name} ({network.subnet})
-                    </option>
-                  ))}
-              </NativeSelect>
-              <p className="text-xs text-muted-foreground">
-                {networks.length === 0
-                  ? "This project has no networks yet. The sandbox will be created without an interface."
-                  : "Optional. With a network, the sandbox's IP is allocated automatically; without one it has no interface."}
-              </p>
-            </div>
-
-            {formData.networkId && securityGroups.length > 0 && (
-              <div className="space-y-2">
-                <Label className="text-foreground">Security Groups</Label>
-                <div className="space-y-1 rounded-md border border-border p-3 max-h-36 overflow-y-auto">
-                  {securityGroups.map((group) => {
-                    const checked = securityGroupIds.includes(group.id);
-                    // Block checking one past the server-enforced per-NIC cap.
-                    const atLimit =
-                      !checked &&
-                      securityGroupIds.length >= MAX_SECURITY_GROUPS_PER_NIC;
-                    return (
-                      <label
-                        key={group.id}
-                        className="flex items-center gap-2 text-sm text-foreground"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => toggleSecurityGroup(group.id)}
-                          disabled={isLoading || atLimit}
-                          className="h-4 w-4 rounded border-input bg-background accent-blue-600"
-                        />
-                        {group.name}
-                        {group.description && (
-                          <span className="text-xs text-muted-foreground truncate">
-                            {group.description}
-                          </span>
-                        )}
-                      </label>
-                    );
-                  })}
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  Default group is used when none selected. An interface can
-                  attach up to {MAX_SECURITY_GROUPS_PER_NIC} groups.
-                </p>
-              </div>
-            )}
-            {formData.networkId && securityGroupsFailed && (
-              // A failed fetch must not read as "this project has no groups":
-              // the sandbox would silently land on the default group only.
-              <p className="text-xs text-destructive">
-                Failed to load security groups — the sandbox will use the
-                project&apos;s default group. Retry from the Security Groups
-                page.
-              </p>
-            )}
-          </div>
-          <DialogSubmitFooter
-            submitLabel="Create Sandbox"
-            pendingLabel="Creating..."
-            isPending={isLoading}
-            disabled={!projectId}
-            onCancel={() => {
+        <DialogForm
+          onSubmit={handleSubmit}
+          disabled={isLoading}
+          footer={
+            <DialogSubmitFooter
+              submitLabel="Create Sandbox"
+              pendingLabel="Creating..."
+              isPending={isLoading}
+              disabled={!projectId}
+              onCancel={() => {
                 setQuotaError(null);
                 onOpenChange(false);
-            }}
-          />
-        </form>
+              }}
+            />
+          }
+        >
+          {quotaError && (
+            <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <p>
+                {quotaError}{" "}
+                <Link href="/quotas" className="font-medium underline">
+                  Review resource quotas
+                </Link>
+              </p>
+            </div>
+          )}
+          {/* The sandbox itself on the left; what runs inside it on the right. */}
+          <div className="grid gap-x-6 gap-y-4 sm:grid-cols-2">
+            <div className="space-y-4">
+              <Field id="name" label="Name">
+                <Input
+                  id="name"
+                  autoFocus
+                  placeholder="my-sandbox"
+                  value={formData.name}
+                  onChange={(e) =>
+                    setFormData({ ...formData, name: e.target.value })
+                  }
+                />
+              </Field>
+              <div className="grid grid-cols-3 gap-3">
+                <Field id="cpus" label="vCPUs">
+                  <Input
+                    id="cpus"
+                    type="number"
+                    min="1"
+                    placeholder="1"
+                    value={formData.cpus}
+                    onChange={(e) =>
+                      setFormData({ ...formData, cpus: e.target.value })
+                    }
+                  />
+                </Field>
+                <Field id="memory" label="Memory (GiB)">
+                  <Input
+                    id="memory"
+                    type="number"
+                    min="1"
+                    placeholder="1"
+                    value={formData.memory}
+                    onChange={(e) =>
+                      setFormData({ ...formData, memory: e.target.value })
+                    }
+                  />
+                </Field>
+                <Field id="ttlSeconds" label="Idle TTL (sec)">
+                  <Input
+                    id="ttlSeconds"
+                    type="number"
+                    min="1"
+                    placeholder="None"
+                    value={formData.ttlSeconds}
+                    onChange={(e) =>
+                      setFormData({ ...formData, ttlSeconds: e.target.value })
+                    }
+                  />
+                </Field>
+              </div>
+              <Field
+                id="network"
+                label="Network (optional)"
+                hint={
+                  networks.length === 0
+                    ? "This project has no networks yet. The sandbox will be created without an interface."
+                    : "With a network, an IP is allocated automatically. Without one, there is no interface."
+                }
+              >
+                <NativeSelect
+                  id="network"
+                  value={formData.networkId}
+                  onChange={(e) =>
+                    setFormData({ ...formData, networkId: e.target.value })
+                  }
+                  disabled={networks.length === 0}
+                >
+                  {/* Not `disabled`, unlike VM create: a sandbox with no
+                      interface is a supported outcome, not an unfilled field. */}
+                  <option value="">No network</option>
+                  {networks
+                    .filter((network) => network.id)
+                    .map((network) => (
+                      <option key={network.id} value={network.id!}>
+                        {network.name} ({network.subnet})
+                      </option>
+                    ))}
+                </NativeSelect>
+              </Field>
+              {formData.networkId && securityGroups.length > 0 && (
+                <fieldset className="space-y-2">
+                  <legend className="text-sm font-medium">
+                    Security Groups
+                  </legend>
+                  <div className="grid max-h-24 gap-x-3 gap-y-1.5 overflow-y-auto sm:grid-cols-2">
+                    {securityGroups.map((group) => {
+                      const checked = securityGroupIds.includes(group.id);
+                      // Block checking one past the server-enforced per-NIC cap.
+                      const atLimit =
+                        !checked &&
+                        securityGroupIds.length >= MAX_SECURITY_GROUPS_PER_NIC;
+                      return (
+                        <label
+                          key={group.id}
+                          title={group.description || undefined}
+                          className="flex min-w-0 items-center gap-2 text-sm"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleSecurityGroup(group.id)}
+                            disabled={atLimit}
+                            className="size-4 shrink-0 accent-primary"
+                          />
+                          <span className="truncate">{group.name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Default group is used when none selected. Up to{" "}
+                    {MAX_SECURITY_GROUPS_PER_NIC} groups.
+                  </p>
+                </fieldset>
+              )}
+              {formData.networkId && securityGroupsFailed && (
+                // A failed fetch must not read as "this project has no groups":
+                // the sandbox would silently land on the default group only.
+                <p className="text-xs text-destructive">
+                  Failed to load security groups — the sandbox will use the
+                  project&apos;s default group. Retry from the Security Groups
+                  page.
+                </p>
+              )}
+              <WorkloadResourceClassField
+                siteID={formData.resourceClassSiteID}
+                onChange={(siteID) =>
+                  setFormData((current) => ({
+                    ...current,
+                    resourceClassSiteID: siteID,
+                  }))
+                }
+                disabled={isLoading}
+              />
+            </div>
+
+            <div className="space-y-4">
+              <Field id="image" label="OCI Image" hint="Private registries use the pull credentials configured for the project.">
+                <Input
+                  id="image"
+                  placeholder="ghcr.io/acme/worker:v3"
+                  value={formData.image}
+                  onChange={(e) =>
+                    setFormData({ ...formData, image: e.target.value })
+                  }
+                  className="font-mono text-xs md:text-xs"
+                />
+              </Field>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field id="entrypoint" label="Entrypoint (optional)">
+                  <Input
+                    id="entrypoint"
+                    placeholder="Image default"
+                    value={formData.entrypoint}
+                    onChange={(e) =>
+                      setFormData({ ...formData, entrypoint: e.target.value })
+                    }
+                    className="font-mono text-xs md:text-xs"
+                  />
+                </Field>
+                <Field id="workingDir" label="Working Dir (optional)">
+                  <Input
+                    id="workingDir"
+                    placeholder="/app"
+                    value={formData.workingDir}
+                    onChange={(e) =>
+                      setFormData({ ...formData, workingDir: e.target.value })
+                    }
+                    className="font-mono text-xs md:text-xs"
+                  />
+                </Field>
+              </div>
+              <Field id="cmd" label="Command (optional)" hint="Arguments passed to the entrypoint, split on spaces.">
+                <Input
+                  id="cmd"
+                  placeholder="--flag value"
+                  value={formData.cmd}
+                  onChange={(e) =>
+                    setFormData({ ...formData, cmd: e.target.value })
+                  }
+                  className="font-mono text-xs md:text-xs"
+                />
+              </Field>
+              <Field
+                id="env"
+                label="Environment (optional)"
+                hint={
+                  <>
+                    One <code>KEY=value</code> per line. Merged over the
+                    image&apos;s environment.
+                  </>
+                }
+              >
+                <Textarea
+                  id="env"
+                  placeholder={"KEY=value\nOTHER=value"}
+                  value={formData.env}
+                  onChange={(e) =>
+                    setFormData({ ...formData, env: e.target.value })
+                  }
+                  rows={4}
+                  className="resize-none font-mono text-xs md:text-xs"
+                />
+              </Field>
+            </div>
+          </div>
+        </DialogForm>
       </DialogContent>
     </Dialog>
   );

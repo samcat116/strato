@@ -1,7 +1,6 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Loader2 } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -9,9 +8,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { DialogForm } from "@/components/ui/dialog-form";
 import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
+import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { volumesApi } from "@/lib/api/volumes";
 import { useAcceptedMutation } from "@/lib/hooks/use-accepted-mutation";
@@ -154,21 +154,30 @@ export function CreateVolumeDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="bg-card border-border text-foreground">
+      <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle>Create Volume</DialogTitle>
-          <DialogDescription className="text-muted-foreground">
+          <DialogDescription>
             {currentProject
               ? `Create a new volume in ${currentProject.name}`
               : NO_PROJECT_DESCRIPTION}
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={handleSubmit}>
-          <div className="space-y-4 py-4">
-            <div className="space-y-2">
-              <Label htmlFor="volumeName" className="text-foreground">
-                Name
-              </Label>
+        <DialogForm
+          onSubmit={handleSubmit}
+          disabled={isLoading}
+          footer={
+            <DialogSubmitFooter
+              submitLabel="Create Volume"
+              pendingLabel="Creating..."
+              isPending={isLoading}
+              disabled={!projectId || poolsQuery.isLoading || !!poolsQuery.error}
+              onCancel={() => onOpenChange(false)}
+            />
+          }
+        >
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field id="volumeName" label="Name">
               <Input
                 id="volumeName"
                 placeholder="my-volume"
@@ -176,15 +185,10 @@ export function CreateVolumeDialog({
                 onChange={(e) =>
                   setFormData({ ...formData, name: e.target.value })
                 }
-                className="bg-background border-border text-foreground"
-                disabled={isLoading}
                 autoFocus
               />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="volumeDescription" className="text-foreground">
-                Description
-              </Label>
+            </Field>
+            <Field id="volumeDescription" label="Description (optional)">
               <Input
                 id="volumeDescription"
                 placeholder="Data disk for my-vm"
@@ -192,122 +196,125 @@ export function CreateVolumeDialog({
                 onChange={(e) =>
                   setFormData({ ...formData, description: e.target.value })
                 }
-                className="bg-background border-border text-foreground"
-                disabled={isLoading}
               />
-            </div>
-            <div className="grid grid-cols-3 gap-4">
-              <div className="space-y-2">
-                <Label htmlFor="volumeSize" className="text-foreground">
-                  Size (GiB)
-                </Label>
-                <Input
-                  id="volumeSize"
-                  type="number"
-                  min="1"
-                  value={formData.sizeGB}
-                  onChange={(e) =>
-                    setFormData({ ...formData, sizeGB: e.target.value })
-                  }
-                  className="bg-background border-border text-foreground"
-                  disabled={isLoading}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="volumeFormat" className="text-foreground">
-                  Format
-                </Label>
-                <NativeSelect
-                  id="volumeFormat"
-                  value={formData.format}
-                  onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      format: e.target.value as VolumeFormat,
-                    })
-                  }
-                  disabled={isLoading || selectedPool?.mode === "ceph"}
-                >
-                  <option value="qcow2">qcow2</option>
-                  <option value="raw">raw</option>
-                </NativeSelect>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="volumeType" className="text-foreground">
-                  Type
-                </Label>
-                <NativeSelect
-                  id="volumeType"
-                  value={formData.volumeType}
-                  onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      volumeType: e.target.value as VolumeType,
-                    })
-                  }
-                  disabled={isLoading}
-                >
-                  <option value="data">Data</option>
-                  <option value="boot">Boot</option>
-                </NativeSelect>
-              </div>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="volumeStoragePool" className="text-foreground">
-                Storage pool
-              </Label>
-              {poolsQuery.isLoading ? (
-                <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Loading storage pools...
-                </div>
-              ) : (
-                <NativeSelect
-                  id="volumeStoragePool"
-                  value={selectedPoolId}
-                  onChange={(event) => {
-                    const pool = selectablePools.find(
-                      (item) => item.id === event.target.value
-                    );
-                    setFormData((current) => ({
-                      ...current,
-                      poolId: event.target.value,
-                      poolProjectId: projectId ?? "",
-                      format: pool?.mode === "ceph" ? "raw" : current.format,
-                    }));
-                  }}
-                  disabled={isLoading || !!poolsQuery.error}
-                >
-                  <option value="">Default local pool</option>
-                  {selectablePools.map((pool) => (
-                    <option key={pool.id} value={pool.id}>
-                      {pool.name}
-                      {pool.mode === "ceph"
-                        ? ` · Ceph ${pool.cephPoolName}/${pool.cephNamespace}`
-                        : ""}
-                    </option>
-                  ))}
-                </NativeSelect>
-              )}
-              <p className="text-xs text-muted-foreground">
-                {poolsQuery.error
+            </Field>
+          </div>
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+            <Field id="volumeSize" label="Size (GiB)">
+              <Input
+                id="volumeSize"
+                type="number"
+                min="1"
+                value={formData.sizeGB}
+                onChange={(e) =>
+                  setFormData({ ...formData, sizeGB: e.target.value })
+                }
+              />
+            </Field>
+            <Field id="volumeFormat" label="Format">
+              <NativeSelect
+                id="volumeFormat"
+                value={formData.format}
+                onChange={(e) =>
+                  setFormData({
+                    ...formData,
+                    format: e.target.value as VolumeFormat,
+                  })
+                }
+                disabled={selectedPool?.mode === "ceph"}
+              >
+                <option value="qcow2">qcow2</option>
+                <option value="raw">raw</option>
+              </NativeSelect>
+            </Field>
+            <Field id="volumeType" label="Type">
+              <NativeSelect
+                id="volumeType"
+                value={formData.volumeType}
+                onChange={(e) =>
+                  setFormData({
+                    ...formData,
+                    volumeType: e.target.value as VolumeType,
+                  })
+                }
+              >
+                <option value="data">Data</option>
+                <option value="boot">Boot</option>
+              </NativeSelect>
+            </Field>
+          </div>
+          <Field
+            id="volumeSourceImage"
+            label="Source Image (optional)"
+            hint="Populate the volume from a disk image instead of starting empty."
+          >
+            <NativeSelect
+              id="volumeSourceImage"
+              value={formData.sourceImageId}
+              onChange={(e) =>
+                setFormData({ ...formData, sourceImageId: e.target.value })
+              }
+              disabled={imagesLoading}
+            >
+              <option value="">
+                {imagesLoading ? "Loading images..." : "None (empty volume)"}
+              </option>
+              {readyImages.map((image) => (
+                <option key={image.id} value={image.id!}>
+                  {image.name}
+                  {image.sizeFormatted ? ` (${image.sizeFormatted})` : ""}
+                </option>
+              ))}
+            </NativeSelect>
+          </Field>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field
+              id="volumeStoragePool"
+              label="Storage pool"
+              hint={
+                poolsQuery.error
                   ? "Storage pools could not be loaded; volume creation is disabled."
                   : selectedPool?.mode === "ceph"
                     ? "RBD volumes use raw format and can attach from any configured agent in the site."
-                    : "Local volumes remain pinned to the agent that creates them."}
-              </p>
-              {selectedPool?.clusterCapacity?.acceptsNewStorage === false && (
-                <p role="alert" className="text-xs text-destructive">
-                  This pool&apos;s Ceph cluster is nearly full and is not
-                  accepting new volumes, whatever your quota allows. Ask an
-                  operator to add capacity.
-                </p>
-              )}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="volumeBlockMode" className="text-foreground">
-                QEMU block I/O mode
-              </Label>
+                    : "Local volumes remain pinned to the agent that creates them."
+              }
+            >
+              <NativeSelect
+                id="volumeStoragePool"
+                value={selectedPoolId}
+                onChange={(event) => {
+                  const pool = selectablePools.find(
+                    (item) => item.id === event.target.value
+                  );
+                  setFormData((current) => ({
+                    ...current,
+                    poolId: event.target.value,
+                    poolProjectId: projectId ?? "",
+                    format: pool?.mode === "ceph" ? "raw" : current.format,
+                  }));
+                }}
+                disabled={poolsQuery.isLoading || !!poolsQuery.error}
+              >
+                <option value="">
+                  {poolsQuery.isLoading
+                    ? "Loading storage pools..."
+                    : "Default local pool"}
+                </option>
+                {selectablePools.map((pool) => (
+                  <option key={pool.id} value={pool.id}>
+                    {pool.name}
+                    {pool.mode === "ceph"
+                      ? ` · Ceph ${pool.cephPoolName}/${pool.cephNamespace}`
+                      : ""}
+                  </option>
+                ))}
+              </NativeSelect>
+            </Field>
+            <Field
+              id="volumeBlockMode"
+              label="QEMU block I/O mode"
+              hint="Direct I/O turns on only after the agent probes the volume. Otherwise it stays conservative and reports why."
+            >
               <NativeSelect
                 id="volumeBlockMode"
                 value={formData.blockMode}
@@ -317,59 +324,21 @@ export function CreateVolumeDialog({
                     blockMode: event.target.value as VolumeBlockMode,
                   })
                 }
-                disabled={isLoading}
               >
                 <option value="conservative">Conservative (default)</option>
                 <option value="direct">Direct I/O when supported</option>
                 <option value="cachedShared">Cached shared base</option>
               </NativeSelect>
-              <p className="text-xs text-muted-foreground">
-                Direct I/O is enabled only after the agent probes the actual
-                QEMU, kernel, filesystem, and volume. Unsupported combinations
-                stay conservative and report why.
-              </p>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="volumeSourceImage" className="text-foreground">
-                Source Image (optional)
-              </Label>
-              {imagesLoading ? (
-                <div className="flex items-center gap-2 text-muted-foreground text-sm">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Loading images...
-                </div>
-              ) : (
-                <NativeSelect
-                  id="volumeSourceImage"
-                  value={formData.sourceImageId}
-                  onChange={(e) =>
-                    setFormData({ ...formData, sourceImageId: e.target.value })
-                  }
-                  disabled={isLoading}
-                >
-                  <option value="">None (empty volume)</option>
-                  {readyImages.map((image) => (
-                    <option key={image.id} value={image.id!}>
-                      {image.name}
-                      {image.sizeFormatted ? ` (${image.sizeFormatted})` : ""}
-                    </option>
-                  ))}
-                </NativeSelect>
-              )}
-              <p className="text-xs text-muted-foreground">
-                Populate the volume from a disk image instead of starting
-                empty.
-              </p>
-            </div>
+            </Field>
           </div>
-          <DialogSubmitFooter
-            submitLabel="Create Volume"
-            pendingLabel="Creating..."
-            isPending={isLoading}
-            disabled={!projectId || poolsQuery.isLoading || !!poolsQuery.error}
-            onCancel={() => onOpenChange(false)}
-          />
-        </form>
+          {selectedPool?.clusterCapacity?.acceptsNewStorage === false && (
+            <p role="alert" className="text-xs text-destructive">
+              This pool&apos;s Ceph cluster is nearly full and is not accepting
+              new volumes, whatever your quota allows. Ask an operator to add
+              capacity.
+            </p>
+          )}
+        </DialogForm>
       </DialogContent>
     </Dialog>
   );

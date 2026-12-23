@@ -46,12 +46,29 @@ function DialogOverlay({
   )
 }
 
+/**
+ * Widths for dialogs. A form with more than about six fields should take a
+ * wider one and lay its fields out in columns rather than grow taller.
+ */
+const dialogSizes = {
+  default: "sm:max-w-lg",
+  lg: "sm:max-w-[min(42rem,calc(100%-2rem))]",
+  xl: "sm:max-w-[min(56rem,calc(100%-2rem))]",
+}
+
+/**
+ * Never taller than the window: content that doesn't fit scrolls, so its
+ * buttons always stay reachable. Put forms in a `DialogForm`, which keeps the
+ * buttons in view while only the fields scroll.
+ */
 function DialogContent({
   className,
   children,
+  size = "default",
   showCloseButton = true,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
+  size?: keyof typeof dialogSizes
   showCloseButton?: boolean
 }) {
   return (
@@ -60,7 +77,8 @@ function DialogContent({
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
-          "bg-background data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border p-6 shadow-lg duration-200 outline-none sm:max-w-lg",
+          "bg-background data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 fixed top-[50%] left-[50%] z-50 flex max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] flex-col gap-4 overflow-y-auto rounded-lg border p-6 shadow-lg duration-200 outline-none",
+          dialogSizes[size],
           className
         )}
         {...props}
