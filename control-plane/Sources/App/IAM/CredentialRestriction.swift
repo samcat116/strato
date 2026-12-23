@@ -139,8 +139,14 @@ struct CredentialRestriction: Hashable, Sendable {
         // action — and merged after. Canonicalizing an empty remainder would
         // hand back `["*"]` (the broadest *ceiling*), so a `read`-only list
         // skips the call entirely.
-        let concrete = trimmed.filter { $0 != readPattern }
         let symbolic = trimmed.contains(readPattern) ? [readPattern] : []
+        // A retired action permits nothing, so it is dropped rather than
+        // refused: automation that mints `["vm:read", "vm:list"]` keeps
+        // getting the same credential. A list of nothing else is refused by
+        // `canonicalize`, since dropping it all would leave no restriction.
+        let named = trimmed.filter { $0 != readPattern }
+        let live = named.filter { !IAMRoleRegistry.retiredActions.contains($0) }
+        let concrete = live.isEmpty && symbolic.isEmpty ? named : live
         let canonicalConcrete = concrete.isEmpty ? [] : try GuardrailActions.canonicalize(concrete)
         let canonical =
             canonicalConcrete.contains(GuardrailActions.wildcard)

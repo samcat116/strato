@@ -66,7 +66,7 @@ export function WebhooksTable({
           ? "No webhooks configured. Create one to receive event notifications over HTTP."
           : "No webhooks configured."
       }
-      hasActions={canManage}
+      hasActions
     >
       {webhooks.map((webhook) => {
         const scope = scopeLabel(webhook, projects);
@@ -160,9 +160,9 @@ export function WebhooksTable({
                 )}
               </div>
             </TableCell>
-            {canManage && (
-              <TableCell className="text-right">
-                <div className="flex items-center justify-end gap-1">
+            <TableCell className="text-right">
+              <div className="flex items-center justify-end gap-1">
+                {canManage && (
                   <RowAction
                     icon={Send}
                     label={`Send a test event to ${webhook.name}`}
@@ -175,36 +175,40 @@ export function WebhooksTable({
                     disabled={!webhook.isActive}
                     busy={testingId === webhook.id}
                   />
-                  {/* Delivery history is admin-only server-side: payloads
-                      carry operational detail from any project in the org. */}
-                  <RowAction
-                    icon={History}
-                    label={`View deliveries for ${webhook.name}`}
-                    title="View deliveries"
-                    onClick={() => onViewDeliveries(webhook)}
-                  />
-                  <RowAction
-                    icon={Pencil}
-                    label={`Edit ${webhook.name}`}
-                    title="Edit"
-                    onClick={() => onEdit(webhook)}
-                  />
-                  <RowAction
-                    icon={KeyRound}
-                    label={`Rotate signing secret for ${webhook.name}`}
-                    title="Rotate signing secret"
-                    onClick={() => onRotateSecret(webhook)}
-                  />
-                  <RowAction
-                    icon={Trash2}
-                    label={`Delete ${webhook.name}`}
-                    title="Delete"
-                    onClick={() => onDelete(webhook)}
-                    destructive
-                  />
-                </div>
-              </TableCell>
-            )}
+                )}
+                {/* Reading the history needs only `webhook:read`, which
+                    showing this table already required. */}
+                <RowAction
+                  icon={History}
+                  label={`View deliveries for ${webhook.name}`}
+                  title="View deliveries"
+                  onClick={() => onViewDeliveries(webhook)}
+                />
+                {canManage && (
+                  <>
+                    <RowAction
+                      icon={Pencil}
+                      label={`Edit ${webhook.name}`}
+                      title="Edit"
+                      onClick={() => onEdit(webhook)}
+                    />
+                    <RowAction
+                      icon={KeyRound}
+                      label={`Rotate signing secret for ${webhook.name}`}
+                      title="Rotate signing secret"
+                      onClick={() => onRotateSecret(webhook)}
+                    />
+                    <RowAction
+                      icon={Trash2}
+                      label={`Delete ${webhook.name}`}
+                      title="Delete"
+                      onClick={() => onDelete(webhook)}
+                      destructive
+                    />
+                  </>
+                )}
+              </div>
+            </TableCell>
           </TableRow>
         );
       })}

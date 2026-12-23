@@ -59,7 +59,8 @@ verified email); users deactivated via SCIM are denied OIDC login.
   `read` / `write` / `admin` scopes (`admin` implies `write` implies
   `read`). Safe HTTP methods need `read`, mutations `write`.
 - **SCIM tokens** — `scim_`-prefixed bearer tokens, created per
-  organization, for the SCIM provisioning endpoints.
+  organization, for the SCIM provisioning endpoints. Listing them needs
+  `scim:read` and managing them `scim:manage`; the `admin` role carries both.
 - **JWT-SVIDs** — with `SPIFFE_JWT_SVID_AUTH_ENABLED=true` (Helm:
   `spire.controlPlane.jwtSvidAuth.enabled`), registered workloads
   authenticate to the HTTP API with short-lived JWT-SVID bearer tokens

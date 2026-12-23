@@ -65,8 +65,9 @@ struct RoleController: RouteCollection {
             self.description = role.description
             self.ownerType = ownerType
             self.ownerId = role.ownerID
-            self.cedarText = role.cedarText
-            self.actions = role.actions
+            let presented = RoleStore.presented(role, id: id)
+            self.cedarText = presented.cedarText
+            self.actions = presented.actions
             self.managed = role.managed
             self.createdBy = role.createdBy
             self.createdAt = role.createdAt
@@ -159,7 +160,7 @@ struct RoleController: RouteCollection {
             self.description = role.description
             self.ownerType = ownerType
             self.ownerId = role.ownerID
-            self.actions = role.actions
+            self.actions = RoleStore.presented(role, id: id).actions
             self.managed = role.managed
         }
     }

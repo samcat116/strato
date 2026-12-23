@@ -5,7 +5,8 @@ import Vapor
 
 /// Shared Signals Framework receiver API (issue #38).
 ///
-/// Org-scoped stream management (org members read, org admins mutate):
+/// Org-scoped stream management. Reads decide `ssf:read` and mutations
+/// `ssf:manage`, both on the organization (STR-410):
 /// - `GET/POST  /api/organizations/:organizationID/ssf-streams`
 /// - `GET/PUT/DELETE /api/organizations/:organizationID/ssf-streams/:streamID`
 /// - `POST .../:streamID/register` — create the stream at the transmitter;
@@ -41,8 +42,7 @@ struct SSFStreamController: RouteCollection {
     // MARK: - CRUD
 
     func list(req: Request) async throws -> [SSFStreamResponse] {
-        let organizationID = try requireOrganizationID(req)
-        try await OrganizationAccessService.requireMember(organizationID: organizationID, on: req)
+        let organizationID = try await authorizedOrganizationID("ssf:read", on: req)
 
         let streams = try await SSFStream.query(on: req.db)
             .filter(\.$organization.$id == organizationID)
@@ -52,9 +52,8 @@ struct SSFStreamController: RouteCollection {
     }
 
     func create(req: Request) async throws -> Response {
-        let organizationID = try requireOrganizationID(req)
-        try await OrganizationAccessService.requireAdmin(organizationID: organizationID, on: req)
-        let user = try req.auth.require(User.self)
+        let organizationID = try await authorizedOrganizationID("ssf:manage", on: req)
+        let user = try req.requireActingUser("Creating an SSF stream")
 
         let request = try req.content.decodeValidated(CreateSSFStreamRequest.self)
         try SSFValidation.validateTransmitterURL(
@@ -81,16 +80,12 @@ struct SSFStreamController: RouteCollection {
     }
 
     func get(req: Request) async throws -> SSFStreamResponse {
-        let stream = try await requireStream(req)
-        try await OrganizationAccessService.requireMember(
-            organizationID: stream.$organization.id, on: req)
+        let stream = try await authorizedStream("ssf:read", on: req)
         return response(for: stream, on: req)
     }
 
     func update(req: Request) async throws -> SSFStreamResponse {
-        let stream = try await requireStream(req)
-        try await OrganizationAccessService.requireAdmin(
-            organizationID: stream.$organization.id, on: req)
+        let stream = try await authorizedStream("ssf:manage", on: req)
 
         let request = try req.content.decodeValidated(UpdateSSFStreamRequest.self)
         if let name = request.name { stream.name = name }
@@ -114,9 +109,7 @@ struct SSFStreamController: RouteCollection {
     }
 
     func delete(req: Request) async throws -> HTTPStatus {
-        let stream = try await requireStream(req)
-        try await OrganizationAccessService.requireAdmin(
-            organizationID: stream.$organization.id, on: req)
+        let stream = try await authorizedStream("ssf:manage", on: req)
 
         await req.application.ssf.deleteRemoteStream(stream)
         await req.application.ssf.invalidateReceiver(for: try stream.requireID())
@@ -127,9 +120,7 @@ struct SSFStreamController: RouteCollection {
     // MARK: - Transmitter actions
 
     func register(req: Request) async throws -> RegisterSSFStreamResponse {
-        let stream = try await requireStream(req)
-        try await OrganizationAccessService.requireAdmin(
-            organizationID: stream.$organization.id, on: req)
+        let stream = try await authorizedStream("ssf:manage", on: req)
         guard stream.enabled else {
             throw Abort(.conflict, reason: "Stream is disabled")
         }
@@ -139,17 +130,13 @@ struct SSFStreamController: RouteCollection {
     }
 
     func verify(req: Request) async throws -> HTTPStatus {
-        let stream = try await requireStream(req)
-        try await OrganizationAccessService.requireAdmin(
-            organizationID: stream.$organization.id, on: req)
+        let stream = try await authorizedStream("ssf:manage", on: req)
         try await req.application.ssf.requestVerification(of: stream)
         return .accepted
     }
 
     func status(req: Request) async throws -> SSFStreamStatusResponse {
-        let stream = try await requireStream(req)
-        try await OrganizationAccessService.requireMember(
-            organizationID: stream.$organization.id, on: req)
+        let stream = try await authorizedStream("ssf:read", on: req)
         let status = try await req.application.ssf.streamStatus(of: stream)
         return SSFStreamStatusResponse(
             remoteStreamID: status.stream_id,
@@ -159,9 +146,7 @@ struct SSFStreamController: RouteCollection {
     }
 
     func pollNow(req: Request) async throws -> SSFPollResultResponse {
-        let stream = try await requireStream(req)
-        try await OrganizationAccessService.requireAdmin(
-            organizationID: stream.$organization.id, on: req)
+        let stream = try await authorizedStream("ssf:manage", on: req)
         return try await req.application.ssf.pollStream(stream, on: req.db)
     }
 
@@ -237,8 +222,19 @@ struct SSFStreamController: RouteCollection {
         return id
     }
 
-    private func requireStream(_ req: Request) async throws -> SSFStream {
+    /// The path's organization, once the caller may `action` on it.
+    private func authorizedOrganizationID(_ action: String, on req: Request) async throws -> UUID {
         let organizationID = try requireOrganizationID(req)
+        try await OrganizationAccessService.requireOrganizationAction(
+            action, organizationID: organizationID, on: req)
+        return organizationID
+    }
+
+    /// The path's stream, once the caller may `action` on its organization.
+    /// Authorizing first keeps a refused caller from telling a real stream id
+    /// from a made-up one.
+    private func authorizedStream(_ action: String, on req: Request) async throws -> SSFStream {
+        let organizationID = try await authorizedOrganizationID(action, on: req)
         guard let raw = req.parameters.get("streamID"), let id = UUID(uuidString: raw) else {
             throw Abort(.badRequest, reason: "Invalid stream ID")
         }

@@ -42,7 +42,7 @@ must name to pass the gate.
 | -- | -- | -- | -- | -- |
 | `view_organization` / `view_project` / `view_ou` / `view` / `read` | `<svc>:read` | viewer+ | read | OK |
 | `download` | `image:download` | viewer+ | read | OK |
-| `list` | `<svc>:list` | viewer+ | read | OK (no call site) |
+| `list` | `<svc>:list` | viewer+ | read | retired where no call site asked it (STR-410); `floatingip:list` and `serviceaccount:list` remain |
 | `start` `stop` `restart` `pause` `resume` | `<svc>:<verb>` | operator+ | lifecycle | OK |
 | `exec` (sandbox) | `sandbox:exec` | operator+ | lifecycle | OK |
 | `create` `update` `delete` (resources) | `<svc>:<verb>` | editor+ | mutation | OK |
@@ -197,9 +197,21 @@ never joined. Nothing covered the route.
 
 | Endpoint | Leaks | Notes |
 | -- | -- | -- |
-| `GET /api/organizations/:id/groups` | every group in the org, and `getMembers` discloses emails | `group:read` exists, so this is fixable the same way; identity-plane inventory rather than the project one |
-| `GET /api/organizations/:id/webhooks` | every subscription in the org, **including delivery URLs** | no `webhook:*` actions in the registry, so there is nothing to decide on yet — registering them comes first |
 | `GET /api/projects` candidate set | nothing — an under-grant | bounded by membership rows, so a binding reaching a project in an org the caller holds no membership row in is hidden from the list while the item route allows it. A bound must come from grants, not membership, or it decides silently |
+
+Fixed since: `GET /api/organizations/:id/groups` and the group item and member
+routes listed every group, with member emails, to any organization member. The
+group routes now decide `group:read` for reads and `group:manage` for
+mutations, on the organization (groups are not IAM nodes). Bare membership
+carries neither, so a member needs at least `viewer` to see groups. The two
+project create routes moved the same way, from `org:read` to `project:create`
+on the organization or folder the project goes in.
+
+`GET /api/organizations/:id/webhooks` returned every subscription, including
+delivery URLs, to any organization member. Webhooks, SSF streams, SCIM tokens,
+and registry pull secrets borrowed `org:read`, `org:update`, or
+`iam:setPolicy`; each now decides a `read` and a `manage` action of its own
+(STR-410).
 
 Weaker container gates worth revisiting (SUSPECT, not confirmed leaks):
 `GET /api/projects/:id/images` (`view_project` where `image` is its own node

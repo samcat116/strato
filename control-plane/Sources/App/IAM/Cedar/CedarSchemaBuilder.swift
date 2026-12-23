@@ -33,7 +33,8 @@ enum CedarSchemaBuilder {
         let resourceTypes: [CedarEntityType]?
     }
 
-    /// The full action inventory: service groups, then every registry action,
+    /// The full action inventory: service groups, then every declared action
+    /// (the registry's, and the retired ones stored text may still name),
     /// sorted for a deterministic schema.
     static func actionDecls() -> [ActionDecl] {
         var decls: [ActionDecl] = []
@@ -42,7 +43,7 @@ enum CedarSchemaBuilder {
             decls.append(ActionDecl(name: serviceGroupName(service), memberOf: [], resourceTypes: nil))
         }
 
-        for action in IAMRoleRegistry.allActions.sorted() {
+        for action in IAMRoleRegistry.declaredActions.sorted() {
             var memberOf: [String] = []
             if let service = action.split(separator: ":", maxSplits: 1).first {
                 memberOf.append(serviceGroupName(String(service)))
@@ -86,6 +87,11 @@ enum CedarSchemaBuilder {
         case "folder": return [.folder, .organization]
         case "org": return [.organization]
         case "group": return [.organization]
+        // Organization integrations. None is a node of its own, so each is
+        // decided on the organization that owns it (STR-410).
+        case "webhook", "ssf", "scim": return [.organization]
+        // A project's registry pull secrets, decided on the project.
+        case "registrycredential": return projectContainers
         case "quota": return projectContainers
         case "site": return [.site, .folder, .organization]
         case "agent": return [.agent, .folder, .organization]
