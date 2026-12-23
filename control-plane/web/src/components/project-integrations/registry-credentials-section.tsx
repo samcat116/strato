@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { Plus, RotateCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -18,6 +18,7 @@ import {
 } from "@/lib/hooks/use-project-integrations";
 import { confirmAction } from "@/providers/confirmation-provider";
 import { CreateRegistryCredentialDialog } from "./create-registry-credential-dialog";
+import { RotateRegistryCredentialDialog } from "./rotate-registry-credential-dialog";
 
 export function RegistryCredentialsSection({
   projectId,
@@ -27,6 +28,7 @@ export function RegistryCredentialsSection({
   canManage: boolean;
 }) {
   const [createOpen, setCreateOpen] = useState(false);
+  const [rotating, setRotating] = useState<RegistryPullSecret | null>(null);
   const query = useRegistryCredentials(projectId);
   const remove = useDeleteRegistryCredential(projectId);
   const credentials = query.data ?? [];
@@ -91,6 +93,12 @@ export function RegistryCredentialsSection({
                 {canManage && (
                   <TableCell className="text-right">
                     <RowAction
+                      icon={RotateCw}
+                      label={`Rotate credential for ${credential.registry}`}
+                      title="Rotate"
+                      onClick={() => setRotating(credential)}
+                    />
+                    <RowAction
                       icon={Trash2}
                       label={`Delete credential for ${credential.registry}`}
                       title="Delete"
@@ -112,6 +120,14 @@ export function RegistryCredentialsSection({
         <CreateRegistryCredentialDialog
           projectId={projectId}
           onOpenChange={setCreateOpen}
+        />
+      )}
+      {rotating?.id && (
+        <RotateRegistryCredentialDialog
+          key={rotating.id}
+          projectId={projectId}
+          credential={{ ...rotating, id: rotating.id }}
+          onOpenChange={(open) => !open && setRotating(null)}
         />
       )}
     </Card>

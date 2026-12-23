@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,7 +10,6 @@ import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { ResourceTable } from "@/components/ui/resource-table";
 import { RowAction } from "@/components/ui/row-action";
 import { TableCell, TableRow } from "@/components/ui/table";
-import type { IAMGuardrailListResponse } from "@/lib/api/platform-services";
 import { errorMessage } from "@/lib/errors";
 import {
   useDeleteGuardrail,
@@ -18,9 +17,9 @@ import {
 } from "@/lib/hooks/use-governance";
 import { confirmAction } from "@/providers/confirmation-provider";
 import { CreateGuardrailDialog } from "./create-guardrail-dialog";
+import { EditGuardrailDialog } from "./edit-guardrail-dialog";
+import type { Guardrail } from "./guardrail-match-fields";
 import { nodeTypeLabel } from "./iam-nodes";
-
-type Guardrail = IAMGuardrailListResponse["guardrails"][number];
 
 const SHAPE_LABELS: Record<string, string> = {
   unconditional: "Everyone",
@@ -37,6 +36,7 @@ export function GuardrailsSection({
   projectName: string;
 }) {
   const [createOpen, setCreateOpen] = useState(false);
+  const [editing, setEditing] = useState<Guardrail | null>(null);
   const query = useProjectGuardrails(projectId);
   const remove = useDeleteGuardrail();
   const guardrails = query.data ?? [];
@@ -67,7 +67,7 @@ export function GuardrailsSection({
         <div className="space-y-1.5">
           <CardTitle className="text-lg font-semibold">Guardrails</CardTitle>
           <p className="text-sm text-muted-foreground">
-            Limits in force on {projectName}, including the ones it inherits.
+            Limits set on {projectName}, including the ones it inherits.
           </p>
         </div>
         <Button size="sm" onClick={() => setCreateOpen(true)}>
@@ -125,6 +125,12 @@ export function GuardrailsSection({
                 </TableCell>
                 <TableCell className="text-right">
                   <RowAction
+                    icon={Pencil}
+                    label={`Edit ${guardrail.name}`}
+                    title="Edit"
+                    onClick={() => setEditing(guardrail)}
+                  />
+                  <RowAction
                     icon={Trash2}
                     label={`Delete ${guardrail.name}`}
                     title="Delete"
@@ -146,6 +152,13 @@ export function GuardrailsSection({
           projectId={projectId}
           projectName={projectName}
           onOpenChange={setCreateOpen}
+        />
+      )}
+      {editing && (
+        <EditGuardrailDialog
+          key={editing.id}
+          guardrail={editing}
+          onOpenChange={(open) => !open && setEditing(null)}
         />
       )}
     </Card>

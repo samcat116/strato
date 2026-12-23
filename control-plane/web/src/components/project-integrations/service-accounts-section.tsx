@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { KeyRound, Plus, Trash2 } from "lucide-react";
+import { KeyRound, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -19,6 +19,7 @@ import {
 import { selectedServiceAccountForProject } from "@/lib/service-account-selection";
 import { confirmAction } from "@/providers/confirmation-provider";
 import { CreateServiceAccountDialog } from "./create-service-account-dialog";
+import { EditServiceAccountDialog } from "./edit-service-account-dialog";
 import { ServiceAccountAccessDialog } from "./service-account-access-dialog";
 
 export function ServiceAccountsSection({
@@ -33,6 +34,7 @@ export function ServiceAccountsSection({
 }) {
   const [createOpen, setCreateOpen] = useState(false);
   const [accessAccountId, setAccessAccountId] = useState("");
+  const [editing, setEditing] = useState<ServiceAccount | null>(null);
   const query = useServiceAccounts(projectId);
   const remove = useDeleteServiceAccount();
   const accounts = query.data ?? [];
@@ -43,15 +45,20 @@ export function ServiceAccountsSection({
     projectId
   );
   const { permissions } = usePermissions(
-    accounts.map((account) => ({
-      key: `delete:${account.id}`,
-      action: "serviceaccount:delete",
-      node: { type: "service_account" as const, id: account.id },
-    }))
+    accounts.flatMap((account) =>
+      (["update", "delete"] as const).map((verb) => ({
+        key: `${verb}:${account.id}`,
+        action: `serviceaccount:${verb}`,
+        node: { type: "service_account" as const, id: account.id },
+      }))
+    )
   );
   const hasActions =
     canManageAccess ||
-    accounts.some((account) => permissions[`delete:${account.id}`]);
+    accounts.some(
+      (account) =>
+        permissions[`update:${account.id}`] || permissions[`delete:${account.id}`]
+    );
 
   const handleDelete = async (account: ServiceAccount) => {
     const confirmed = await confirmAction({
@@ -116,6 +123,14 @@ export function ServiceAccountsSection({
                           onClick={() => setAccessAccountId(account.id)}
                         />
                       )}
+                      {permissions[`update:${account.id}`] && (
+                        <RowAction
+                          icon={Pencil}
+                          label={`Edit ${account.name}`}
+                          title="Edit description"
+                          onClick={() => setEditing(account)}
+                        />
+                      )}
                       {permissions[`delete:${account.id}`] && (
                         <RowAction
                           icon={Trash2}
@@ -141,6 +156,13 @@ export function ServiceAccountsSection({
         <CreateServiceAccountDialog
           projectId={projectId}
           onOpenChange={setCreateOpen}
+        />
+      )}
+      {editing && (
+        <EditServiceAccountDialog
+          key={editing.id}
+          account={editing}
+          onOpenChange={(open) => !open && setEditing(null)}
         />
       )}
       {accessAccount && canManageAccess && (
