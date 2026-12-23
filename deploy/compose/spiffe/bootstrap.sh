@@ -2,11 +2,11 @@
 # One-shot SPIRE bootstrap for the control-plane side.
 #
 # Runs after spire-server is up and:
-#   1. creates the control-plane workload entry (Envoy's server SVID),
-#   2. mints a join token for the control-plane-side spire-agent, and
-#   3. exports the trust bundle,
-# handing (2) and (3) to spire-agent-cp / control-plane via the shared
-# handoff volume. Idempotent: safe to re-run on every `up`.
+#   1. creates the control-plane workload entry (Envoy's server SVID), and
+#   2. exports the trust bundle,
+# handing (2) to spire-agent-cp / control-plane via the shared handoff volume.
+# Idempotent: safe to re-run on every `up`. spire-agent-cp mints its own join
+# token, because this does not run again when the host reboots.
 set -euo pipefail
 
 SOCK=/tmp/spire-server/private/api.sock
@@ -69,21 +69,13 @@ else
     printf '%s\n' "$entry_out" | sed 's/^/    /'
 fi
 
-# 2. Single-use join token pinned to the control-plane node identity. The agent
-#    redeems it on first attestation and uses its own node SVID thereafter, so a
-#    fresh (unredeemed) token each `up` is harmless.
-log "Minting join token for ${CP_NODE}"
-TOKEN=$(spire-server token generate \
-    -socketPath "$SOCK" \
-    -spiffeID "$CP_NODE" \
-    -ttl 86400 2>/dev/null | awk '/Token:/{print $2}')
-[ -n "$TOKEN" ] || { echo "error: failed to mint join token" >&2; exit 1; }
-printf '%s' "$TOKEN" > "$HANDOFF/cp-agent-token"
-
-# 3. Trust bundle for spire-agent-cp bootstrap and for the control plane to
+# 2. Trust bundle for spire-agent-cp bootstrap and for the control plane to
 #    re-verify forwarded client certificates.
 log "Exporting trust bundle"
 spire-server bundle show -socketPath "$SOCK" -format pem > "$HANDOFF/bundle.pem"
+
+# Left by versions that minted the join token here.
+rm -f "$HANDOFF/cp-agent-token"
 
 touch "$HANDOFF/ready"
 log "Bootstrap complete"

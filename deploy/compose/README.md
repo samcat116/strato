@@ -19,8 +19,7 @@ it.
 
 For a scripted fresh deployment, `docker compose run --rm bootstrap` creates
 the first administrator, organization, project, and API key. To update an
-existing stack, use `./redeploy.sh`; it recreates the control plane together
-with the sidecars that share its network namespace.
+existing stack, use `./redeploy.sh`.
 
 Run `./smoke-test.sh --api-key sk_...` after deployment to verify the assembled
 proxy, API, image download, and agent-mTLS paths.

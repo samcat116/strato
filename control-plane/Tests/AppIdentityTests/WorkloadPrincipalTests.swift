@@ -5,6 +5,7 @@ import Vapor
 import VaporTesting
 
 import AppTestSupport
+import StratoShared
 @testable import App
 
 /// Workload principals (issue #491): service accounts and registered
@@ -103,6 +104,40 @@ final class WorkloadPrincipalTests {
                 try await authorize(
                     app, principal: .serviceAccount(accountID), action: "iam:setPolicy",
                     node: IAMNode(type: .project, id: tree.project.requireID())) == false)
+        }
+    }
+
+    @Test("A service account can't manage an agent that hosts another organization's workloads")
+    func foreignWorkloadForbidBindsServiceAccount() async throws {
+        try await withApp { app in
+            let tree = try await buildTree(app, prefix: "sa-agent")
+            let account = ServiceAccount(name: "fleet", projectID: try tree.project.requireID())
+            try await account.save(on: app.db)
+            try await RoleBindingService.grant(
+                principalType: .serviceAccount, principalID: account.requireID(), role: .admin,
+                nodeType: .organization, nodeID: tree.org.requireID(), createdBy: nil, on: app.db)
+            let agent = try await TestDataBuilder(db: app.db).createAgent(
+                named: "sa-agent-node",
+                hostname: "sa-agent-node.local",
+                version: "1.0.0",
+                status: .offline,
+                resources: AgentResources(
+                    totalCPU: 8, availableCPU: 8,
+                    totalMemory: 16_000_000_000, availableMemory: 16_000_000_000,
+                    totalDisk: 100_000_000_000, availableDisk: 100_000_000_000),
+                organizationScope: .organization(tree.org.requireID()))
+
+            func mayManage() async throws -> Bool {
+                try await authorize(
+                    app, principal: .serviceAccount(account.requireID()), action: "agent:manage",
+                    node: IAMNode(type: .agent, id: agent.requireID()))
+            }
+            #expect(try await mayManage())
+
+            let foreign = try await buildTree(app, prefix: "sa-agent-foreign")
+            foreign.vm.hypervisorId = try agent.requireID().uuidString
+            try await foreign.vm.save(on: app.db)
+            #expect(try await mayManage() == false)
         }
     }
 

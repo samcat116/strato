@@ -34,6 +34,7 @@ vi.mock("@/components/agents/agent-workload-safety", () => ({ AgentWorkloadSafet
 vi.mock("@/components/agents/agent-host-info-card", () => ({ AgentHostInfoCard: () => null }));
 vi.mock("@/components/agents/agent-force-offline-action", () => ({ AgentForceOfflineAction: () => null }));
 vi.mock("@/components/agents/agent-remove-action", () => ({ AgentRemoveAction: () => null }));
+vi.mock("@/components/agents/agent-renew-credentials-action", () => ({ AgentRenewCredentialsAction: () => null }));
 vi.mock("@/components/agents/agent-resume-notice", () => ({ AgentResumeNotice: () => null }));
 vi.mock("@/components/agents/agent-site-field", () => ({ AgentSiteField: () => null }));
 

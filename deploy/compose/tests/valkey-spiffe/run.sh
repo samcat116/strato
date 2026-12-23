@@ -68,6 +68,9 @@ echo '# Authorized caller'
 expect 'control plane is logged in as its SPIFFE ID' '^spiffe://strato.local/control-plane$' "$(via_envoy ACL WHOAMI)"
 expect 'it can use the data commands it needs' '^OK$' "$(via_envoy SET lab:key 1)"
 expect 'it cannot reconfigure Valkey' '^NOPERM' "$(via_envoy CONFIG GET port)"
+expect 'it cannot erase all data' '^NOPERM' "$(via_envoy FLUSHALL)"
+expect 'the key exchange is hybrid post-quantum' 'ssl.curves.X25519MLKEM768: [1-9]' \
+  "$(in_client wget -qO- 'http://127.0.0.1:9901/stats?filter=cluster.valkey.ssl.curves')"
 
 echo '# Rejected callers'
 expect 'no certificate' 'certificate required|closed|reset|EOF' \

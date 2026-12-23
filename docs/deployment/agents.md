@@ -407,6 +407,53 @@ the install script, or add the two lines by hand and
 `systemctl daemon-reload`; the change takes effect on the next stop, so do it
 before the next restart rather than after losing a node's VMs to one.
 
+## A node that was offline too long
+
+A node's SPIRE certificate lasts an hour and renews while `spire-agent` can
+reach the SPIRE server. If the node is off, or cut off from the server, for
+longer than that, the certificate expires. The node then can't rejoin by itself,
+because its join token worked only once. The agent stays offline, and
+`journalctl -u spire-agent` shows:
+
+```
+failed to attest: join token does not exist or has already been used
+```
+
+Renew the node's credentials with **Renew Credentials** on the agent's page,
+`strato agent renew-credentials <agent-id>`, or the API:
+
+```bash
+curl -X POST https://strato.example.com/api/agents/<agent-id>/actions/renew-credentials \
+  -H 'Authorization: Bearer <api-key>'
+```
+
+This needs the `agent:renewCredentials` permission. System admins have it, and
+other people only through a custom role that grants it, because the result gives
+access to the configuration of everything placed on the node.
+
+Run the returned `bootstrapCommand` on that node within an hour. It replaces the
+node's SPIRE identity and restarts `spire-agent` and `strato-agent`. It doesn't
+change anything else on the host. The agent keeps its record and everything
+placed on it. Don't deregister and enroll the node again: that deletes the
+record its VMs are placed on.
+
+- The command refuses to run on any other node, before it changes anything there
+  or uses up the token. If it can't tell which agent the host runs, it says which
+  file to write the name to.
+- If another organization's workload lands on the node before you run the command,
+  the control plane refuses it. Request it again. A system admin has to do that,
+  as for any other management of a node that hosts another organization's workloads.
+- The SPIRE server's CA rotates within a week. If the node was off for longer and
+  was installed with `--trust-bundle`, its copy may be out of date. Add
+  `--trust-bundle PATH` with a current one to the end of the command.
+- If another supervisor runs the agents instead of the installer's systemd units,
+  the command stops `spire-agent`, updates its configuration, and leaves the
+  restarts to you. A `spire-agent` that the
+  installer didn't set up needs the join token put in its own configuration.
+
+The control-plane host in the Compose deployment recovers from the same
+situation by itself.
+
 ## Updating agents
 
 The control plane compares each agent's reported build version against its
