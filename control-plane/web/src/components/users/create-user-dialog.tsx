@@ -1,5 +1,6 @@
 "use client";
 
+import { CopyableCode } from "@/components/ui/copyable-code";
 import {
   DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
 
@@ -7,7 +8,6 @@ import { formatDateTime } from "@/lib/format-time";
 
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Check, Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -262,8 +262,6 @@ function ClaimLinkView({
   result: AdminCreateUserResponse;
   onClose: () => void;
 }) {
-  const [copied, setCopied] = useState(false);
-
   // Prefer the current frontend origin — that's where /claim is served and
   // where the passkey ceremony must run — falling back to the server-built URL.
   const claimUrl =
@@ -274,17 +272,6 @@ function ClaimLinkView({
   const expires = result.claimExpiresAt
     ? formatDateTime(result.claimExpiresAt)
     : null;
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(claimUrl);
-      setCopied(true);
-      toast.success("Invitation link copied");
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      toast.error("Couldn't copy — select and copy the link manually");
-    }
-  };
 
   return (
     <>
@@ -297,31 +284,13 @@ function ClaimLinkView({
         </DialogDescription>
       </DialogHeader>
 
-      <div className="space-y-3 py-4">
-        <Label className="text-foreground">Invitation link</Label>
-        <div className="flex items-center gap-2">
-          <Input
-            readOnly
-            value={claimUrl}
-            onFocus={(e) => e.currentTarget.select()}
-            className="bg-background border-border text-foreground font-mono text-xs"
-          />
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            className="border-input shrink-0"
-            onClick={copy}
-            aria-label="Copy invitation link"
-          >
-            {copied ? (
-              <Check className="h-4 w-4 text-success" />
-            ) : (
-              <Copy className="h-4 w-4" />
-            )}
-          </Button>
-        </div>
-      </div>
+      <CopyableCode
+        label="Invitation link"
+        value={claimUrl}
+        copyLabel="Copy invitation link"
+        toastMessage="Invitation link copied"
+        wrap
+      />
 
       <DialogFooter>
         <Button

@@ -14,10 +14,9 @@ interface UsageBarProps {
 }
 
 function barColor(pct: number): string {
-  if (pct >= 100) return "bg-red-500";
-  if (pct >= 90) return "bg-orange-500";
-  if (pct >= 75) return "bg-yellow-500";
-  return "bg-blue-500";
+  if (pct >= 100) return "bg-destructive";
+  if (pct >= 75) return "bg-warning";
+  return "bg-info";
 }
 
 function format(value: number, decimals: number): string {

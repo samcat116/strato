@@ -154,7 +154,7 @@ export function PoliciesTable({
                       handleToggleEnabled(policy, e.target.checked)
                     }
                     disabled={!canManage || isPending}
-                    className="h-4 w-4 rounded border-input bg-background accent-blue-600 disabled:opacity-50"
+                    className="size-4 shrink-0 accent-primary disabled:opacity-50"
                   />
                   {policy.enabled ? "On" : "Off"}
                 </label>

@@ -1,12 +1,14 @@
 import type { AgentStatus, VMStatus } from "@/types/api";
 
-// Chart + status palette from the Strato redesign (Overview.dc.html).
+// Series colors for the capacity charts, which are the same in both themes.
 export const CHART_CPU = "#3c87dd";
 export const CHART_MEMORY = "#a06fd4";
-export const STATUS_GREEN = "#16a34a";
-export const STATUS_AMBER = "#d97706";
-export const STATUS_RED = "#dc2626";
-export const STATUS_GRAY = "#b8b8b8";
+
+// Status colors, for inline styles. Elsewhere use the utility classes.
+export const STATUS_GREEN = "var(--success)";
+export const STATUS_AMBER = "var(--warning)";
+export const STATUS_RED = "var(--destructive)";
+export const STATUS_GRAY = "var(--neutral)";
 
 export const agentStatusColors: Record<AgentStatus, string> = {
   online: STATUS_GREEN,
@@ -17,24 +19,13 @@ export const agentStatusColors: Record<AgentStatus, string> = {
 
 export const vmStatusDots: Record<VMStatus, string> = {
   Running: STATUS_GREEN,
-  Starting: CHART_CPU,
+  Starting: "var(--info)",
   Stopping: STATUS_AMBER,
   Paused: STATUS_AMBER,
   Shutdown: STATUS_GRAY,
   Created: STATUS_GRAY,
   Unknown: STATUS_GRAY,
   Error: STATUS_RED,
-};
-
-export const vmStatusBadges: Record<VMStatus, { label: string; bg: string; fg: string }> = {
-  Running: { label: "Running", bg: "#ecfdf3", fg: "#027a48" },
-  Starting: { label: "Starting", bg: "#eff6ff", fg: "#1d4ed8" },
-  Stopping: { label: "Stopping", bg: "#fef7e6", fg: "#b45309" },
-  Paused: { label: "Paused", bg: "#fef7e6", fg: "#b45309" },
-  Shutdown: { label: "Stopped", bg: "#f2f2f2", fg: "#525252" },
-  Created: { label: "Created", bg: "#f2f2f2", fg: "#525252" },
-  Unknown: { label: "Unknown", bg: "#f2f2f2", fg: "#525252" },
-  Error: { label: "Error", bg: "#fef1f1", fg: "#b42318" },
 };
 
 /** Compact age like "12d", "3h", "45m" from an ISO timestamp. */

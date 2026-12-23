@@ -36,7 +36,7 @@ const healthConfig: Record<HealthStatus, StatusBadgeConfig> = {
   },
   unknown: {
     label: "Not checked",
-    className: "bg-gray-500/20 text-muted-foreground border-gray-500/30",
+    className: "bg-neutral/20 text-neutral border-neutral/30",
   },
 };
 

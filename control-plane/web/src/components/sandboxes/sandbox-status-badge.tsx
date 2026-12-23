@@ -13,11 +13,11 @@ const statusConfig: Record<SandboxStatus, StatusBadgeConfig> = {
   },
   Stopped: {
     label: "Stopped",
-    className: "bg-gray-500/20 text-muted-foreground border-gray-500/30",
+    className: "bg-neutral/20 text-neutral border-neutral/30",
   },
   Suspended: {
     label: "Suspended",
-    className: "bg-gray-500/20 text-muted-foreground border-gray-500/30",
+    className: "bg-neutral/20 text-neutral border-neutral/30",
   },
   Exited: {
     label: "Exited",
@@ -30,7 +30,7 @@ const statusConfig: Record<SandboxStatus, StatusBadgeConfig> = {
   },
   Stopping: {
     label: "Stopping",
-    className: "bg-gray-500/20 text-muted-foreground border-gray-500/30 animate-pulse",
+    className: "bg-neutral/20 text-neutral border-neutral/30 animate-pulse",
   },
   Error: {
     label: "Error",
@@ -38,7 +38,7 @@ const statusConfig: Record<SandboxStatus, StatusBadgeConfig> = {
   },
   Unknown: {
     label: "Unknown",
-    className: "bg-gray-500/20 text-muted-foreground border-gray-500/30",
+    className: "bg-neutral/20 text-neutral border-neutral/30",
   },
 };
 

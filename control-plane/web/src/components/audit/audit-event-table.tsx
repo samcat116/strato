@@ -153,7 +153,7 @@ export function AuditEventTable({
                       {eventLabel ?? event.eventType}
                     </span>
                     {event.adminBypass && (
-                      <Badge className="bg-purple-500/20 text-purple-600 dark:text-purple-400 border-transparent gap-1">
+                      <Badge className="bg-highlight/20 text-highlight border-transparent gap-1">
                         <ShieldAlert className="h-3 w-3" />
                         Admin bypass
                       </Badge>

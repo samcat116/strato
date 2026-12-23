@@ -381,7 +381,7 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
                     setStopAfterSnapshot(event.target.checked)
                   }
                   disabled={isCreating}
-                  className="mt-0.5 h-4 w-4 rounded border-input bg-background accent-blue-600"
+                  className="mt-0.5 size-4 shrink-0 accent-primary"
                 />
                 <span>
                   <span className="font-medium">Stop after snapshot</span>

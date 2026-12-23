@@ -130,10 +130,16 @@ Conventions that keep pages looking like one application:
   `DetailPageHeader`. Loading, no-organization, and administrator-only states
   come from `components/ui/page-states.tsx`; pages about the current
   organization use `components/layout/org-access-page.tsx`.
-- **Status colors.** Use `text-success`, `text-warning`, `text-info`, and
-  `text-destructive` (and the matching `bg-*/20` and `border-*/30`) instead of
-  palette classes such as `text-red-600`. `globals.css` defines each for both
-  themes, so no `dark:` pair is needed.
+- **Colors.** Use `text-success`, `text-warning`, `text-info`, and
+  `text-destructive` (and the matching `bg-*/20` and `border-*/30`) for status,
+  `neutral` for a status with nothing to report, and `highlight` for a category
+  such as an administrator, instead of palette classes such as `text-red-600`.
+  `globals.css` defines each for both themes, so no `dark:` pair is needed.
+  Consoles and code keep a dark background in both themes: give the element
+  `dark bg-terminal`, and the text on it takes the dark theme's colors.
+- **Secrets and code.** Show a one-time secret, command, or address with
+  `CopyableCode`, and other code with `CodeBlock`
+  (`components/ui/copyable-code.tsx`).
 - **Lists and forms.** A resource list is a `ResourceTable` with `RowAction`
   icon buttons. Creating and editing happen in a `FormDialog`, which stays open
   with the entered values when the request fails. An edit sends only what the

@@ -1,12 +1,12 @@
 "use client";
 
+import { CopyableCode } from "@/components/ui/copyable-code";
 import {
   DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
 
 import { formatDateTime } from "@/lib/format-time";
 
 import { useState } from "react";
-import { Copy, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -41,7 +41,6 @@ export function CreateSCIMTokenDialog({
   const [expiresInDays, setExpiresInDays] = useState("");
   const [createdToken, setCreatedToken] =
     useState<CreateSCIMTokenResponse | null>(null);
-  const [copied, setCopied] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -68,14 +67,6 @@ export function CreateSCIMTokenDialog({
     }
   };
 
-  const handleCopy = async () => {
-    if (!createdToken) return;
-    await navigator.clipboard.writeText(createdToken.token);
-    setCopied(true);
-    toast.success("SCIM token copied to clipboard");
-    setTimeout(() => setCopied(false), 2000);
-  };
-
   const handleClose = () => {
     onOpenChange(false);
     // Reset state after close animation
@@ -83,7 +74,6 @@ export function CreateSCIMTokenDialog({
       setName("");
       setExpiresInDays("");
       setCreatedToken(null);
-      setCopied(false);
     }, 200);
   };
 
@@ -103,28 +93,12 @@ export function CreateSCIMTokenDialog({
 
         {createdToken ? (
           <div className="space-y-4 py-4">
-            <div className="p-4 bg-background rounded-lg border border-border">
-              <Label className="text-muted-foreground text-sm">
-                Your new SCIM token
-              </Label>
-              <div className="flex items-center gap-2 mt-2">
-                <code className="flex-1 min-w-0 p-2 bg-gray-950 rounded text-sm text-green-400 font-mono overflow-x-auto whitespace-nowrap">
-                  {createdToken.token}
-                </code>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="border-input shrink-0"
-                  onClick={handleCopy}
-                >
-                  {copied ? (
-                    <Check className="h-4 w-4 text-success" />
-                  ) : (
-                    <Copy className="h-4 w-4" />
-                  )}
-                </Button>
-              </div>
-            </div>
+            <CopyableCode
+              label="Your new SCIM token"
+              value={createdToken.token}
+              copyLabel="Copy SCIM token"
+              toastMessage="SCIM token copied to clipboard"
+            />
 
             <div className="p-4 bg-info/10 rounded-lg border border-info/30">
               <p className="text-sm text-info">

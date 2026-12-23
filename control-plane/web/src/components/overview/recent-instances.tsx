@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { Agent, VM } from "@/types/api";
-import { formatAge, vmStatusBadges, vmStatusDots } from "./constants";
+import { VMStatusBadge } from "@/components/vms/vm-status-badge";
+import { formatAge, vmStatusDots } from "./constants";
 
 interface RecentInstancesProps {
   vms: VM[];
@@ -31,7 +32,7 @@ export function RecentInstances({ vms, agents, showAgent = true }: RecentInstanc
         <div className="flex-1" />
         <Link
           href="/vms"
-          className="text-[12.5px] text-[#3c87dd] transition-colors hover:text-[#2a6bc0]"
+          className="text-[12.5px] text-info transition-colors hover:text-info/80"
         >
           View all {vms.length} →
         </Link>
@@ -55,7 +56,6 @@ export function RecentInstances({ vms, agents, showAgent = true }: RecentInstanc
             <span>Status</span>
           </div>
           {recent.map((vm) => {
-            const badge = vmStatusBadges[vm.status] ?? vmStatusBadges.Unknown;
             const agentName = vm.hypervisorId
               ? (agentNames.get(vm.hypervisorId.toLowerCase()) ?? "—")
               : "—";
@@ -86,12 +86,7 @@ export function RecentInstances({ vms, agents, showAgent = true }: RecentInstanc
                 <span className="font-mono text-[12.5px] text-muted-foreground">
                   {formatAge(vm.createdAt)}
                 </span>
-                <span
-                  className="justify-self-start rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold"
-                  style={{ background: badge.bg, color: badge.fg }}
-                >
-                  {badge.label}
-                </span>
+                <VMStatusBadge status={vm.status} vmId={vm.id} />
               </Link>
             );
           })}

@@ -31,7 +31,7 @@ const statusConfig: Record<ImageStatus, StatusBadgeConfig> = {
   pending: {
     label: "Pending",
     className:
-      "bg-gray-500/20 text-muted-foreground border-gray-500/30 border",
+      "bg-neutral/20 text-neutral border-neutral/30 border",
   },
   error: {
     label: "Error",

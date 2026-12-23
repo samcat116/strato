@@ -453,7 +453,7 @@ export function VMNetworkCard({ vm }: { vm: VM }) {
                                 : [...current, group.id]
                             )
                           }
-                          className="h-4 w-4 rounded border-input bg-background accent-blue-600"
+                          className="size-4 shrink-0 accent-primary"
                         />
                         {group.name}
                       </label>
