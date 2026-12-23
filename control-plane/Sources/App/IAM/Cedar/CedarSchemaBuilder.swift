@@ -86,6 +86,11 @@ enum CedarSchemaBuilder {
         case "folder": return [.folder, .organization]
         case "org": return [.organization]
         case "group": return [.organization]
+        // Organization integrations. None is a node of its own, so each is
+        // decided on the organization that owns it (STR-410).
+        case "webhook", "ssf", "scim": return [.organization]
+        // A project's registry pull secrets, decided on the project.
+        case "registrycredential": return projectContainers
         case "quota": return projectContainers
         case "site": return [.site, .folder, .organization]
         case "agent": return [.agent, .folder, .organization]

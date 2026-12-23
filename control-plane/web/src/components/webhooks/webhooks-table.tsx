@@ -218,20 +218,18 @@ export function WebhooksTable({
                       )}
                     </Button>
                   )}
-                  {/* Delivery history is admin-only server-side: payloads
-                      carry operational detail from any project in the org. */}
-                  {canManage && (
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      className="text-muted-foreground hover:text-foreground"
-                      onClick={() => onViewDeliveries(webhook)}
-                      aria-label={`View deliveries for ${webhook.name}`}
-                      title="View deliveries"
-                    >
-                      <History className="h-4 w-4" />
-                    </Button>
-                  )}
+                  {/* Reading the history needs only `webhook:read`, which
+                      showing this table already required. */}
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    className="text-muted-foreground hover:text-foreground"
+                    onClick={() => onViewDeliveries(webhook)}
+                    aria-label={`View deliveries for ${webhook.name}`}
+                    title="View deliveries"
+                  >
+                    <History className="h-4 w-4" />
+                  </Button>
                   {canManage && (
                     <>
                       <Button
