@@ -274,6 +274,38 @@ struct SiteUplinkAddressTests {
         }
     }
 
+    @Test("A sync never pairs a network's generation with another generation's address")
+    func generationMatchesAddress() async throws {
+        try await withFixture { fixture in
+            #expect(try await fixture.setRange("192.0.2.16/28").status == .ok)
+            #expect(try await fixture.createNetwork("open", 1, project: 0).status == .ok)
+            let agentID = try await TestDataBuilder(db: fixture.app.db).registerAgent(
+                on: fixture.app, named: "uplink-agent", siteID: fixture.site.requireID())
+            let siteID = try fixture.site.requireID()
+
+            async let changes: Void = {
+                for index in 0..<60 {
+                    let cidr = index.isMultiple(of: 2) ? "192.0.2.32/28" : "192.0.2.16/28"
+                    try await fixture.app.db.transaction { db in
+                        try await SiteUplinkAddressService.setRange((cidr, nil), siteID: siteID, on: db)
+                    }
+                }
+            }()
+            var addresses: [Int64: Set<String>] = [:]
+            for _ in 0..<60 {
+                let state = try await DesiredStateAssembler(app: fixture.app).assemble(agentId: agentID)
+                let network = try #require(state.networks.values.first { $0.name == "open" })
+                addresses[network.generation, default: []].insert(try #require(network.optionalUplinkAddress))
+            }
+            try await changes
+            // Each change moves the network, so odd and even generations differ.
+            let odd = Set(addresses.filter { !$0.key.isMultiple(of: 2) }.values.joined())
+            let even = Set(addresses.filter { $0.key.isMultiple(of: 2) }.values.joined())
+            #expect(odd.count <= 1 && even.count <= 1 && odd.isDisjoint(with: even), "\(addresses)")
+            #expect(addresses.count > 1)
+        }
+    }
+
     @Test("An address is not reported while the site's network controller would ignore it")
     func outdatedController() async throws {
         try await withFixture { fixture in

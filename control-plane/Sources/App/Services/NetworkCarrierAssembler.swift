@@ -110,6 +110,30 @@ extension DesiredStateAssembler {
                 .compactMap { network in network.id.map { ($0, network) } })
     }
 
+    /// The networks and their routers' uplink addresses, keyed by site and
+    /// project, read from one database snapshot.
+    ///
+    /// A new range moves routers and advances their networks' generations in one
+    /// transaction. Two separate reads could pair the new address with the old
+    /// generation, and agents would then not refuse an older sync that still has
+    /// the old address.
+    func networksAndUplinkAddresses(
+        ids: Set<UUID>, on db: any Database
+    ) async throws -> (networks: [UUID: LogicalNetwork], uplinkAddresses: [[UUID]: SiteUplinkAddress]) {
+        guard !ids.isEmpty else { return ([:], [:]) }
+        return try await db.transaction { db in
+            guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+            // A read-only snapshot is never refused, so this needs no retry.
+            try await sql.raw("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").run()
+            let networks = try await logicalNetworks(ids: ids, on: db)
+            let assigned = try await SiteUplinkAddressService.assignments(for: Array(networks.values), on: db)
+            return (
+                networks,
+                Dictionary(uniqueKeysWithValues: assigned.map { ([$0.$site.id, $0.$project.id], $0) })
+            )
+        }
+    }
+
     /// The optional ACL attached to each authoritative logical network. One
     /// bounded eager load avoids a rule query per switch, and both the outer
     /// index and each rule list are made deterministic before they reach the

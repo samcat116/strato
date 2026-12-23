@@ -92,7 +92,8 @@ struct DesiredStateAssembler {
             sandboxes.flatMap { $0.networkInterfaces.map(\.logicalNetworkID) })
         let requiredNetworkIDs =
             ownVMNetworkIDs.union(sandboxNetworkIDs).union(scope.networkIDs)
-        let networksByID = try await logicalNetworks(ids: requiredNetworkIDs, on: db)
+        let (networksByID, uplinkAddresses) = try await networksAndUplinkAddresses(
+            ids: requiredNetworkIDs, on: db)
 
         // Whether this agent can realize a sandbox NIC at all (STR-103), which
         // is what decides if `SandboxSpec.network` goes on the wire to it.
@@ -263,10 +264,6 @@ struct DesiredStateAssembler {
             networkIDs: scope.networkIDs, on: db)
         let networkACLsByNetwork = try await desiredNetworkACLs(
             networkIDs: scope.networkIDs, on: db)
-        let uplinkAddresses = Dictionary(
-            uniqueKeysWithValues: try await SiteUplinkAddressService.assignments(
-                for: scope.networkIDs.compactMap { networksByID[$0] }, on: db
-            ).map { ([$0.$site.id, $0.$project.id], $0) })
         // Sorted by id: names are no longer unique, so only the id gives the
         // topology list a stable, total order.
         let networkStates =
