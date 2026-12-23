@@ -230,6 +230,8 @@ struct RoleController: RouteCollection {
         // same content `bindable` and the catalog already hand out.
         if let owner = try owner(of: role) {
             try await owner.requirePolicyAdmin(write: false, req: req)
+        } else {
+            req.markUndecidedRead()
         }
         return try RoleDTO(role)
     }

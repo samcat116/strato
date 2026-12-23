@@ -612,14 +612,14 @@ extension Request {
     }
 
     /// Declare that this read has nothing for the evaluator to decide: it
-    /// returns only the caller's own rows (the organizations they belong to) or
-    /// reference data that describes the software (the action catalog).
+    /// returns reference data that describes the software (the action catalog,
+    /// the seeded platform roles).
     /// Satisfies the default-deny middleware's handler assertion.
     ///
     /// Unlike `markRowScopedAuthorization()` it serves any credential, however
     /// restricted: a read of this kind reveals nothing about a resource the
-    /// credential was scoped away from. Never use it for a list of anything
-    /// other people own; scope that with `canFilter`.
+    /// credential was scoped away from. Never use it for a list of resources,
+    /// even one that turned out empty; scope that with `canFilter`.
     func markUndecidedRead() {
         iamAuthState.decisionEvaluated.withLockedValue { $0 = true }
     }

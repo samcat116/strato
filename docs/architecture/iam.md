@@ -1391,9 +1391,9 @@ runs, that a successful request actually evaluated a decision (`req.can`, the
 evaluator, or an explicit `req.requireSystemAdmin()` /
 `req.markRowScopedAuthorization()` / `req.markUndecidedRead()` declaration) — a
 hard 500 under `.testing`, an error log in production. Reads are asserted like
-mutations (STR-410). A list scoped through `canFilter` or `ProjectVisibility` counts as
-decided when it matches no rows, so an empty page is not mistaken for a
-forgotten check.
+mutations (STR-410). An empty `canFilter` batch counts as decided, so a list
+that matched no rows is not mistaken for a forgotten check;
+`markUndecidedRead()` is only for reference data that describes the software.
 
 The system-admin bypass is re-expressed as the `platform-system-admin` tier-1
 policy, so it flows through the evaluator and appears in decision logs

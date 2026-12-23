@@ -189,24 +189,16 @@ struct HierarchyController: RouteCollection {
         try await user.$organizations.load(on: req.db)
         let organizationIDs = user.organizations.compactMap { $0.id }
 
-        if organizationIDs.isEmpty {
-            return HierarchySearchResponse(
-                query: query,
-                organizationId: nil,
-                results: [],
-                totalResults: 0
-            )
-        }
-
-        let results = try await HierarchySearchService.readable(
-            try await HierarchySearchService.globalSearch(
+        let matches =
+            organizationIDs.isEmpty
+            ? []
+            : try await HierarchySearchService.globalSearch(
                 organizationIDs: organizationIDs,
                 query: query,
                 entityType: entityType,
                 on: req.db
-            ),
-            on: req
-        )
+            )
+        let results = try await HierarchySearchService.readable(matches, on: req)
 
         return HierarchySearchResponse(
             query: query,

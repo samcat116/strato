@@ -32,7 +32,7 @@ struct ProjectsAPIService: APIProtocol {
         // the caller is not a member of, and the item route allows that read
         // (STR-410). `readableSummaries` still decides every row.
         let visibility = try await ProjectVisibility.resolve(on: req)
-        if visibility.reachesNoProject {
+        if try await visibility.listsNoRows(on: req) {
             return .ok(.init(body: .json([])))
         }
         let candidates = try await Project.all(ids: visibility.candidateProjectIDs, on: req.db)
@@ -652,7 +652,7 @@ struct ProjectsAPIService: APIProtocol {
     private func readableSummaries(
         for projects: [Project], visibility: ProjectVisibility, on req: Request
     ) async throws -> [Components.Schemas.ProjectSummary] {
-        if visibility.reachesNoProject { return [] }
+        if try await visibility.listsNoRows(on: req) { return [] }
 
         // Bound the candidates to the SQL-narrowed set before deciding, when
         // one exists (nil = no bound, e.g. a system admin).

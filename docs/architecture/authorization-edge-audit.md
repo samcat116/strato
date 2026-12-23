@@ -203,7 +203,9 @@ Fixed since: `GET /api/projects` took its candidates from membership rows, so a
 binding reaching a project in an organization the caller is not a member of was
 hidden from the list while the item route allowed it. The candidates now come
 from the caller's grants (`ProjectVisibility`), and a system admin's list covers
-every project, as their other lists already did (STR-410).
+every project, as their other lists already did (STR-410). `GET /api/organizations`
+still takes its candidates from membership but now decides `org:read` on each
+row, so a guardrail or a restricted credential narrows it like the item route.
 
 Also fixed: `GET /api/organizations/:id/groups` and the group item and member
 routes listed every group, with member emails, to any organization member. The

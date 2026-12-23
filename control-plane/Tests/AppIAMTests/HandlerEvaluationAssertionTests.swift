@@ -1,3 +1,5 @@
+import Fluent
+import Foundation
 import Testing
 import Vapor
 import VaporTesting
@@ -43,6 +45,64 @@ struct HandlerEvaluationAssertionTests {
                 try await status("/api/quotas/test-undecided", on: app, token: token) == .internalServerError)
             #expect(try await status("/api/quotas/test-empty-scope", on: app, token: token) == .ok)
             #expect(try await status("/api/quotas/test-declared", on: app, token: token) == .ok)
+        }
+    }
+
+    /// Every registered read, asked by callers whose scope is empty or nearly
+    /// so. That is where a handler returns early, or loops over no rows, before
+    /// it reaches the evaluator, and where the assertion would turn a correct
+    /// empty page into a 500.
+    @Test("No registered read trips the assertion for a caller with little to see")
+    func registeredReadsDecide() async throws {
+        try await withTestApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let organization = try await builder.createOrganization(name: "Assertion Scan Org")
+            let project = try await builder.createProject(
+                name: "Assertion Scan Project", description: "Scan", organization: organization)
+            let folder = try await builder.createOU(
+                name: "Assertion Scan Folder", description: "Scan", organization: organization)
+            let platformRole = try #require(
+                try await IAMRoleDefinition.query(on: app.db)
+                    .filter(\.$ownerType == IAMRoleOwnerType.platform.rawValue).first())
+
+            let outsider = try await builder.createUser(
+                username: "scan-outsider", email: "scan-outsider@example.com")
+            let member = try await builder.createUser(username: "scan-member", email: "scan-member@example.com")
+            try await builder.addUserToOrganization(user: member, organization: organization, role: "member")
+            let admin = try await builder.createUser(
+                username: "scan-admin", email: "scan-admin@example.com", isSystemAdmin: true)
+
+            let known: [String: UUID] = [
+                "organizationID": try organization.requireID(),
+                "projectID": try project.requireID(),
+                "ouID": try folder.requireID(),
+                "roleID": try platformRole.requireID(),
+            ]
+            var paths: [String] = []
+            for route in app.routes.all where route.method == .GET && route.path.first?.description == "api" {
+                let path =
+                    "/"
+                    + route.path.map { component -> String in
+                        guard case .parameter(let name) = component else { return component.description }
+                        return (known[name] ?? UUID()).uuidString
+                    }.joined(separator: "/")
+                paths.append(path)
+            }
+            #expect(paths.count > 100)
+            #expect(paths.contains("/api/iam/roles/\(try platformRole.requireID().uuidString)"))
+
+            for caller in [outsider, member, admin] {
+                let token = try await caller.generateAPIKey(on: app.db)
+                for path in paths {
+                    try await app.test(.GET, path + "?q=nothing") { req in
+                        req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    } afterResponse: { res in
+                        #expect(
+                            !res.body.string.contains("evaluated no authorization decision"),
+                            "\(caller.username): GET \(path)")
+                    }
+                }
+            }
         }
     }
 }

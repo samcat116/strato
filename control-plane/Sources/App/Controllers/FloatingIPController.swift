@@ -124,7 +124,9 @@ struct FloatingIPController: RouteCollection {
             let check = Self.poolScopeCheck(scope, manage: false)
             nodesByAction[check.action, default: []].append(check.node)
         }
-        var readable: Set<IAMNode> = []
+        // Seeded from an empty batch so a page with no scoped pool on it still
+        // counts as scoped by the evaluator.
+        var readable = try await req.canFilter("org:read", on: [])
         // Sorted so the decision log records the two batches in a stable order.
         for (action, nodes) in nodesByAction.sorted(by: { $0.key < $1.key }) {
             readable.formUnion(try await req.canFilter(action, on: nodes))
@@ -330,7 +332,7 @@ struct FloatingIPController: RouteCollection {
             // Narrow to the projects the caller could reach, then let the
             // evaluator decide the ones that carry rows (`ProjectVisibility`).
             let resolved = try await ProjectVisibility.resolve(on: req)
-            guard !resolved.reachesNoProject else { return [] }
+            guard try await !resolved.listsNoRows(on: req) else { return [] }
             if let candidates = resolved.candidateProjectIDs {
                 query = query.filter(\.$project.$id ~~ candidates)
             }

@@ -31,7 +31,6 @@ struct HierarchySearchService {
         var allowedByType: [String: Set<UUID>] = [:]
         for (type, check) in actions {
             let ids = results.filter { $0.type == type }.map(\.id)
-            guard !ids.isEmpty else { continue }
             let nodes = ids.map { IAMNode(type: check.nodeType, id: $0) }
             allowedByType[type] = Set(try await req.canFilter(check.action, on: nodes).map(\.id))
         }

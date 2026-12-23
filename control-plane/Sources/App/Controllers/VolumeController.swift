@@ -64,7 +64,7 @@ struct VolumeController: RouteCollection {
             // Narrow to the projects the caller could reach, then let the
             // evaluator decide the ones that carry rows (`ProjectVisibility`).
             let resolved = try await ProjectVisibility.resolve(on: req)
-            guard !resolved.reachesNoProject else {
+            guard try await !resolved.listsNoRows(on: req) else {
                 return PagedResponse(items: [], total: 0, limit: paging.limit, offset: paging.offset)
             }
             if let candidates = resolved.candidateProjectIDs {
