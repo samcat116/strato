@@ -15,8 +15,7 @@ struct VMMigrationService {
     func start(
         vmID: UUID, targetAgentID: UUID?, requestedByID: UUID?, on database: any Database
     ) async throws -> VMMigration {
-        // The placement lock also guards the reservation, which is keyed by VM:
-        // two attempts at once could release each other's.
+        // One placement attempt per VM at a time, as everywhere else.
         let migration = try await AdvisoryLock.withSessionLock(
             .object(.vmPlacement, id: vmID), on: database,
             timeout: .seconds(30), pollInterval: .milliseconds(25), logger: app.logger,
@@ -41,10 +40,13 @@ struct VMMigrationService {
         let requirements = SchedulerService.placementRequirements(
             for: vm, architecture: subject.source.cpuArchitecture,
             siteID: subject.hasInterfaces ? subject.source.$site.id : nil, diskBytes: 0)
+        // The reservation goes by the move rather than the VM, so that the end
+        // of one attempt never releases the room of the next.
+        let id = UUID()
         let selected: String
         do {
             selected = try await app.scheduler.selectAndReserveAgent(
-                requirements: requirements, vmId: vmID.uuidString, from: candidates,
+                requirements: requirements, vmId: id.uuidString, from: candidates,
                 coordination: app.coordination, vmName: vm.name,
                 // Nothing on the target accounts for the guest until it arrives.
                 reservationTTLSeconds: Int(budget + VMMigration.verdictBudget))
@@ -59,7 +61,11 @@ struct VMMigrationService {
                     throw Abort(.notFound, reason: "VM not found")
                 }
                 // Asked again of the rows as they are now that nothing can
-                // change the VM.
+                // change the VM, its volumes or the members of its site.
+                for volume in try await Volume.query(on: tx).filter(\.$vm.$id == vmID).sort(\.$id).all() {
+                    _ = try await volume.lockAndRefresh(on: tx)
+                }
+                try await Site.lockMembership(subject.source.$site.id, for: .share, on: tx)
                 let currentSubject = try await Subject.load(current, on: tx)
                 guard current.generation == subject.vm.generation,
                     currentSubject.sourceID == subject.sourceID,
@@ -74,13 +80,13 @@ struct VMMigrationService {
                 }
                 let now = try await ClusterClock.read(on: tx).date
                 let migration = VMMigration(
-                    vmID: vmID, sourceAgentID: subject.sourceID, targetAgentID: targetID,
+                    id: id, vmID: vmID, sourceAgentID: subject.sourceID, targetAgentID: targetID,
                     requestedByID: requestedByID, deadline: now.addingTimeInterval(budget))
                 try await migration.create(on: tx)
                 return migration
             }
         } catch {
-            await app.coordination.releaseReservation(agentId: selected, vmId: vmID.uuidString)
+            await app.coordination.releaseReservation(agentId: selected, vmId: id.uuidString)
             throw error
         }
     }
@@ -226,11 +232,11 @@ struct VMMigrationService {
     func cancel(_ id: UUID, targetIsGone: Bool = false, on db: any Database) async throws -> VMMigration {
         let cancelled = try await VMMigration.withLocked(id, on: db) { migration, vm, tx -> VMMigration in
             let instant = try await ClusterClock.read(on: tx)
-            guard migration.status == .running || migration.status == .cancelling else {
-                throw Abort(
-                    .conflict,
-                    reason: migration.status == .completing || migration.status == .succeeded
-                        ? "The VM has already moved." : "This move has already ended.")
+            switch migration.status {
+            case .running, .cancelling: break
+            case .completing, .succeeded: throw Abort(.conflict, reason: "The VM has already moved.")
+            case .reverting: throw Abort(.conflict, reason: "This move is already being undone.")
+            case .failed, .cancelled: throw Abort(.conflict, reason: "This move has already ended.")
             }
             if targetIsGone {
                 if let target = try await Agent.find(migration.targetAgentID, on: tx), target.isOnline(at: instant) {
@@ -284,9 +290,9 @@ struct VMMigrationService {
     /// The reservation stands in for a guest that no report accounts for. Once
     /// the guest is on the target, or never will be, it has to go.
     func settleReservation(_ migration: VMMigration) async {
-        guard migration.status != .running, migration.status != .cancelling else { return }
+        guard migration.status != .running, migration.status != .cancelling, let id = migration.id else { return }
         await app.coordination.releaseReservation(
-            agentId: migration.targetAgentID.uuidString, vmId: migration.$vm.id.uuidString)
+            agentId: migration.targetAgentID.uuidString, vmId: id.uuidString)
     }
 
     func ringDoorbells(_ migration: VMMigration) async {
@@ -308,12 +314,18 @@ struct VMMigrationService {
     /// Acts on deadlines. Each row is judged under its own lock, so replicas
     /// may run this at the same time.
     func sweep(at instant: ClusterInstant) async {
+        let overdue: [UUID]
         do {
-            let overdue = try await VMMigration.query(on: app.db)
+            overdue = try await VMMigration.query(on: app.db)
                 .filter(\.$status ~~ [.running, .completing, .reverting])
                 .filter(\.$deadline <= instant.date)
-                .all()
-            for id in overdue.compactMap(\.id) {
+                .all().compactMap(\.id)
+        } catch {
+            app.logger.error("Live migration sweep failed: \(error)")
+            return
+        }
+        for id in overdue {
+            do {
                 let outcome = try await VMMigration.withLocked(id, on: app.db) { migration, vm, tx -> VMMigration? in
                     guard migration.expire(at: instant.date) else { return nil }
                     try await apply(migration, vm: vm, at: instant, on: tx)
@@ -322,9 +334,12 @@ struct VMMigrationService {
                 guard let expired = outcome ?? nil else { continue }
                 await settleReservation(expired)
                 await ringDoorbells(expired)
+            } catch {
+                // The others have deadlines of their own.
+                app.logger.error(
+                    "Could not act on a live migration's deadline",
+                    metadata: ["migrationId": .string(id.uuidString), "error": .string("\(error)")])
             }
-        } catch {
-            app.logger.error("Live migration sweep failed: \(error)")
         }
     }
 }

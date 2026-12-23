@@ -32,14 +32,24 @@ extension Strato_Agent_V1_DesiredVMMigration {
         migrationId: UUID, directive: VMMigrationDirective, peerSPIFFEID: String, vm: DesiredVMState,
         volumes: [DesiredVolumeState]
     ) -> Self {
+        var entry = target(
+            migrationId: migrationId, vmId: vm.vmID, directive: directive, peerSPIFFEID: peerSPIFFEID)
+        entry.vm = vm
+        entry.volumes.values = volumes
+        return entry
+    }
+
+    /// The target's half without the VM's description. It cannot receive the
+    /// guest from this, but one that has received it can still say so.
+    public static func target(
+        migrationId: UUID, vmId: String, directive: VMMigrationDirective, peerSPIFFEID: String
+    ) -> Self {
         var entry = Self()
         entry.migrationID = migrationId.uuidString
-        entry.vmID = vm.vmID
+        entry.vmID = vmId
         entry.role = .target
         entry.directive = directive
         entry.peerSpiffeID = peerSPIFFEID
-        entry.vm = vm
-        entry.volumes.values = volumes
         return entry
     }
 }

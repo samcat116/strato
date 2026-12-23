@@ -93,8 +93,10 @@ final class VMMigration: Model, @unchecked Sendable {
 
     init() {}
 
-    init(vmID: UUID, sourceAgentID: UUID, targetAgentID: UUID, requestedByID: UUID?, deadline: Date) {
-        id = UUID()
+    init(
+        id: UUID = UUID(), vmID: UUID, sourceAgentID: UUID, targetAgentID: UUID, requestedByID: UUID?, deadline: Date
+    ) {
+        self.id = id
         $vm.id = vmID
         self.sourceAgentID = sourceAgentID
         self.targetAgentID = targetAgentID
@@ -242,9 +244,14 @@ extension VMMigration {
             .all()
     }
 
-    /// Refuses to take away an agent that still has to say where a guest is.
+    /// Refuses to take away an agent that still has to say where a guest is, or
+    /// that is about to clean up after one. A host that is gone for good never
+    /// will, and must not be kept for that.
     static func requireNoneActive(on agent: Agent, before action: String, db: any Database) async throws {
-        let count = try await involving(agentID: agent.requireID(), on: db).count { $0.status.isActive }
+        let agentID = try agent.requireID()
+        let isOnline = agent.isOnline(at: try await ClusterClock.read(on: db))
+        let count = try await involving(agentID: agentID, on: db)
+            .count { $0.status.isActive || (isOnline && $0.sourceAgentID == agentID) }
         guard count == 0 else {
             throw Abort(
                 .conflict,

@@ -36,13 +36,9 @@ extension DesiredStateAssembler {
             if migration.targetAgentID == agentID, let directive = migration.targetDirective {
                 let source = peers[migration.sourceAgentID]?.identity.key ?? ""
                 guard let vm = incoming[vmID] else {
-                    // Already reported on the VM. Without its description the
-                    // target refuses to receive it, and one that has received
-                    // it can still say so.
-                    var entry = DesiredVMMigration.source(
-                        migrationId: id, vmId: vmID, directive: directive, peerSPIFFEID: source, peerEndpoint: nil)
-                    entry.role = .target
-                    entries.append(entry)
+                    // Already reported on the VM.
+                    entries.append(
+                        .target(migrationId: id, vmId: vmID.uuidString, directive: directive, peerSPIFFEID: source))
                     continue
                 }
                 let volumeIDs = try await Volume.query(on: db).filter(\.$vm.$id == vmID).sort(\.$id).all()

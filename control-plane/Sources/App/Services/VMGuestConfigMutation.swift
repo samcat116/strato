@@ -73,6 +73,7 @@ struct VMGuestConfigMutation {
             guard try await vm.lockAndRefresh(on: db) else {
                 throw Abort(.notFound, reason: "VM no longer exists")
             }
+            try await VMMigrationFreeze.requireSettled(vmID: id, on: db)
             guard vm.desiredStatus != .absent else {
                 throw Abort(.conflict, reason: "Cannot configure a VM being deleted")
             }

@@ -1008,6 +1008,7 @@ struct VMController: RouteCollection {
                 nextTags != committed.tags
                 || nextAuthorizedKeys != committed.effectiveSSHAuthorizedKeys
             guard changed else { return (committed, false) }
+            try await VMMigrationFreeze.requireSettled(vmID: vmID, on: db)
 
             committed.tags = nextTags
             committed.setSSHAuthorizedKeys(nextAuthorizedKeys)

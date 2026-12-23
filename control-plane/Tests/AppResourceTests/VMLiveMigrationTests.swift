@@ -416,11 +416,12 @@ final class VMLiveMigrationTests {
             let vmPath = "/api/vms/\(try lab.vmID)"
             let requests: [(HTTPMethod, String)] = [
                 (.POST, "\(vmPath)/stop"), (.POST, "\(vmPath)/pause"), (.POST, "\(vmPath)/restart"),
-                (.DELETE, vmPath), (.POST, "\(vmPath)/migrate"),
+                (.DELETE, vmPath), (.POST, "\(vmPath)/migrate"), (.PATCH, vmPath),
             ]
             for (method, path) in requests {
                 try await lab.app.test(method, path) { req in
                     req.headers.bearerAuthorization = BearerAuthorization(token: lab.fixture.token)
+                    if method == .PATCH { try req.content.encode(["tags": ["tier": "gold"]]) }
                 } afterResponse: { response async throws in
                     #expect(response.status == .conflict, "\(method) \(path): \(response.body.string)")
                     #expect(response.body.string.contains("being moved"), "\(method) \(path)")
@@ -431,6 +432,59 @@ final class VMLiveMigrationTests {
                 try await VMMigration.requireNoneActive(on: agent, before: "deregistering it", db: lab.app.db)
             }
             #expect(try await lab.current(migration).status == .running)
+            await expectConflict("being moved") {
+                _ = try await VMGuestConfigMutation(dispatch: FakeAgentDispatch(), logger: lab.app.logger).replace(
+                    nil, on: lab.vm, actor: .user(lab.user.requireID()), context: nil, db: lab.app.db, app: lab.app)
+            }
+        }
+    }
+
+    @Test("A change to a volume that commits first is seen by the move that waited for it")
+    func volumeChangeBeforeStart() async throws {
+        try await withLab { lab in
+            let (locked, ready) = AsyncStream.makeStream(of: Void.self)
+            let volume = try await lab.currentVolume()
+            async let change: Void = lab.app.db.transaction { tx in
+                _ = try await volume.lockAndRefresh(on: tx)
+                ready.yield()
+                try await Task.sleep(for: .milliseconds(500))
+                volume.generation += 1
+                try await volume.save(on: tx)
+            }
+            for await _ in locked { break }
+            await expectConflict("has not been applied yet") { _ = try await lab.start() }
+            try await change
+            #expect(try await VMMigration.query(on: lab.app.db).count() == 0)
+            #expect(await lab.reservedOnTarget() == 0)
+        }
+    }
+
+    @Test("Cleaning up after one move leaves the next one's reservation alone")
+    func reservationsAreSeparate() async throws {
+        try await withLab { lab in
+            let first = try await lab.start()
+            try await lab.report(lab.source, first, .retained, vmStatus: .running, holdsVolume: true)
+            #expect(await lab.reservedOnTarget() == 0)
+            _ = try await lab.start()
+            await lab.service.settleReservation(try await lab.current(first))
+            #expect(await lab.reservedOnTarget() == 2)
+        }
+    }
+
+    @Test("A source that still has to clean up is kept while it is online, and no longer")
+    func unsettledSource() async throws {
+        try await withLab { lab in
+            let migration = try await lab.start()
+            try await lab.report(lab.target, migration, .arrived, vmStatus: .running, holdsVolume: true)
+            await lab.service.sweep(at: .testing(Date().addingTimeInterval(3_600)))
+            #expect(try await lab.current(migration).status == .succeeded)
+            let source = try #require(await Agent.find(UUID(uuidString: lab.source), on: lab.app.db))
+            await expectConflict("Wait for the moves") {
+                try await VMMigration.requireNoneActive(on: source, before: "deregistering it", db: lab.app.db)
+            }
+            source.lastHeartbeat = Date().addingTimeInterval(-3_600)
+            try await source.save(on: lab.app.db)
+            try await VMMigration.requireNoneActive(on: source, before: "deregistering it", db: lab.app.db)
         }
     }
 
