@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   platformOperationsApi,
   type IAMGuardrailCreateRequest,
+  type IAMGuardrailUpdateRequest,
 } from "@/lib/api/platform-services";
 import { useInvalidatingMutation } from "./use-invalidating-mutation";
 
@@ -50,13 +51,33 @@ export function useRebuildHierarchyPaths() {
   );
 }
 
-/** The guardrails in force on a project, inherited ones included. */
+/**
+ * The guardrails set on a project and on everything above it. Disabled ones are
+ * included so that they can be enabled again; only the lists for each node
+ * itself have those.
+ */
 export function useProjectGuardrails(projectId: string) {
   return useQuery({
     queryKey: ["iam-guardrails", { projectId }],
-    queryFn: ({ signal }) =>
-      platformOperationsApi.listGuardrails("project", projectId, signal),
-    select: (data) => data.guardrails,
+    queryFn: async ({ signal }) => {
+      const { ancestors = [], guardrails } =
+        await platformOperationsApi.effectiveGuardrails(
+          "project",
+          projectId,
+          signal
+        );
+      const attached = await Promise.all(
+        ancestors.map(({ type, id }) =>
+          platformOperationsApi.attachedGuardrails(type, id, signal)
+        )
+      );
+      const disabled = attached
+        .flatMap((list) => list.guardrails)
+        .filter((guardrail) => !guardrail.enabled);
+      return [...guardrails, ...disabled].sort((a, b) =>
+        a.name.localeCompare(b.name)
+      );
+    },
   });
 }
 
@@ -64,6 +85,14 @@ export function useCreateGuardrail() {
   return useInvalidatingMutation(
     (data: IAMGuardrailCreateRequest) =>
       platformOperationsApi.createGuardrail(data),
+    () => [["iam-guardrails"], ["iam-policy-version"]]
+  );
+}
+
+export function useUpdateGuardrail() {
+  return useInvalidatingMutation(
+    ({ id, data }: { id: string; data: IAMGuardrailUpdateRequest }) =>
+      platformOperationsApi.updateGuardrail(id, data),
     () => [["iam-guardrails"], ["iam-policy-version"]]
   );
 }

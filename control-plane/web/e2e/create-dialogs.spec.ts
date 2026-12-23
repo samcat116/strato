@@ -108,7 +108,6 @@ test.describe("in a 1280×720 window", () => {
     { path: "/sites", button: "Create Site" },
     { path: "/projects", button: "Create Project" },
     { path: "/settings/api-keys", button: "Create API Key", submit: "Create Key" },
-    { path: "/settings/organization", button: "Create Provider", tab: "OIDC" },
     { path: "/settings/organization", button: "Create Stream", tab: "SSF" },
     { path: "/settings/webhooks", button: "Create Webhook" },
   ]) {
@@ -120,13 +119,14 @@ test.describe("in a 1280×720 window", () => {
     });
   }
 
-  for (const { path, button } of [
+  for (const { path, button, tab: pageTab } of [
     { path: "/vms", button: "Create VM" },
     { path: "/images", button: "Add Image" },
+    { path: "/settings/organization", button: "Create Provider", tab: "OIDC" },
   ]) {
     test(`every ${button} tab shows its whole form at once`, async ({ page }) => {
       await fixture(page);
-      const dialog = await openDialog(page, path, button);
+      const dialog = await openDialog(page, path, button, pageTab);
       for (const tab of await dialog.getByRole("tab").all()) {
         await tab.click();
         await expect(tab).toHaveAttribute("aria-selected", "true");

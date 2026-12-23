@@ -5,6 +5,7 @@ import type {
   APIKey,
   CreateAPIKeyRequest,
   CreateAPIKeyResponse,
+  UpdateAPIKeyRequest,
 } from "@/types/api";
 
 export const apiKeysApi = {
@@ -14,6 +15,10 @@ export const apiKeysApi = {
 
   create(data: CreateAPIKeyRequest): Promise<CreateAPIKeyResponse> {
     return api.post<CreateAPIKeyResponse>("/api/api-keys", data);
+  },
+
+  update(id: string, data: UpdateAPIKeyRequest): Promise<APIKey> {
+    return api.patch<APIKey>(`/api/api-keys/${id}`, data);
   },
 
   revoke(id: string): Promise<void> {

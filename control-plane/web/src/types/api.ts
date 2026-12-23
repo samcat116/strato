@@ -272,6 +272,7 @@ export type SandboxLogsQueryParams = LogQueryParams;
 export type CreateOrganizationRequest = OpenAPISchemas["CreateOrganizationRequest"];
 export type UpdateOrganizationRequest = OpenAPISchemas["UpdateOrganizationRequest"];
 export type CreateAPIKeyRequest = OpenAPISchemas["CreateAPIKeyRequest"];
+export type UpdateAPIKeyRequest = OpenAPISchemas["UpdateAPIKeyRequest"];
 export type CreateAgentEnrollmentRequest = OpenAPISchemas["CreateAgentEnrollmentRequest"];
 export type ImageStatus = OpenAPISchemas["ImageStatus"];
 export type ImageFormat = OpenAPISchemas["ImageFormat"];
