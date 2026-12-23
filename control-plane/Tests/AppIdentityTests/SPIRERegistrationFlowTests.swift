@@ -868,7 +868,9 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
             let renewal = try await Self.renewCredentials(agentID, adminToken: adminToken, on: app)
             #expect(renewal.id == enrollment.id)
             #expect(renewal.agentName == "node-a")
-            #expect(renewal.bootstrapCommand.hasSuffix("'\(renewal.bootstrapToken)' --renew-credentials"))
+            #expect(
+                renewal.bootstrapCommand.hasSuffix(
+                    "'\(renewal.bootstrapToken)' --renew-credentials 'spiffe://strato.local/agent/node-a'"))
             #expect((3590...3600).contains(renewal.expiresAt.timeIntervalSinceNow.rounded(.up)))
 
             // Until the host runs the command, its current identity still works.
@@ -965,6 +967,27 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
         }
     }
 
+    @Test("Deregistration waits for the node's lock even when its enrollment was revoked")
+    func deregisterLocksWithoutEnrollment() async throws {
+        try await withTestApp { app in
+            let adminToken = try await makeAdmin(on: app.db)
+            let fake = installFakeSPIRE(on: app, fake: FakeSPIREServerAPI())
+            let agent = try await makeAgent(named: "node-a", on: app)
+            let agentID = try agent.requireID()
+
+            // Stands in for a renewal that has not saved its enrollment yet.
+            let status = try await AgentEnrollment.withOperationLock(
+                for: agent.identity, on: app.db, logger: app.logger
+            ) { _ in
+                try await Self.deregister(agentID, adminToken: adminToken, on: app)
+            }
+
+            #expect(status == .conflict)
+            #expect(await fake.deletedSPIFFEIDs.isEmpty)
+            #expect(try await Agent.find(agentID, on: app.db) != nil)
+        }
+    }
+
     @Test("A renewal that cannot reach SPIRE is refused without issuing a token")
     func renewCredentialsFailsClosedWhenSPIREUnreachable() async throws {
         try await withTestApp { app in
@@ -978,8 +1001,7 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
             } afterResponse: { res in
                 #expect(res.status == .badGateway)
             }
-            let row = try #require(try await AgentEnrollment.query(on: app.db).first())
-            #expect(row.bootstrapTokenHash == nil)
+            #expect(try await AgentEnrollment.query(on: app.db).count() == 0)
         }
     }
 

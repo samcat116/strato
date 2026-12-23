@@ -234,7 +234,7 @@ struct AgentController: RouteCollection {
         }
 
         return try await AgentEnrollment.withOperationLock(
-            enrollmentID: enrollmentID, on: req.db, logger: req.logger
+            for: enrollment.identity, on: req.db, logger: req.logger
         ) { db in
             guard
                 let lockedEnrollment = try await AgentEnrollment.findByBootstrapToken(
@@ -583,7 +583,7 @@ struct AgentController: RouteCollection {
         }
 
         return try await AgentEnrollment.withOperationLock(
-            enrollmentID: enrollmentId, on: req.db, logger: req.logger
+            for: enrollment.identity, on: req.db, logger: req.logger
         ) { db in
             guard let enrollment = try await AgentEnrollment.find(enrollmentId, on: db) else {
                 throw Abort(.notFound, reason: "Agent enrollment not found")
@@ -656,7 +656,7 @@ struct AgentController: RouteCollection {
                 // No agent row exists, so any workload-registry row for the
                 // identity is an orphan of the just-revoked SPIRE grant (#491).
                 try await WorkloadRegistry.deregisterAgent(
-                    identity: AgentIdentity(trustDomain: enrollment.trustDomain, name: enrollment.agentName),
+                    identity: enrollment.identity,
                     on: db)
             }
 
@@ -1004,7 +1004,12 @@ struct AgentController: RouteCollection {
             }
         }
 
-        let withdrawAndDelete: @Sendable (any Database) async throws -> Void = { database in
+        // Under the node's enrollment lock, so a credential renewal or a
+        // redemption in progress can't add a SPIRE identity after this
+        // withdrawal reports success.
+        try await AgentEnrollment.withOperationLock(
+            for: agent.identity, on: req.db, logger: req.logger
+        ) { database in
             // Remove the SPIRE workload entry before anything else, and fail
             // closed if that doesn't succeed: deregistering is the operator's
             // revocation lever, and deleting the row while the node can still
@@ -1071,19 +1076,6 @@ struct AgentController: RouteCollection {
                     .filter(\.$agentName == agent.name)
                     .delete()
             }
-        }
-
-        // A renewal token being redeemed right now must not mint a SPIRE
-        // identity after the withdrawal below reports success.
-        let enrollmentID = try await AgentEnrollment.query(on: req.db)
-            .filter(\.$trustDomain == agent.trustDomain)
-            .filter(\.$agentName == agent.name)
-            .first()?.id
-        if let enrollmentID {
-            try await AgentEnrollment.withOperationLock(
-                enrollmentID: enrollmentID, on: req.db, logger: req.logger, withdrawAndDelete)
-        } else {
-            try await withdrawAndDelete(req.db)
         }
 
         // Remove from the live registry only once durable state committed.
@@ -1171,28 +1163,25 @@ struct AgentController: RouteCollection {
                 reason: "No SPIRE instance is known for trust domain '\(agent.trustDomain)'")
         }
 
-        let enrollmentID = try await Self.enrollmentIDForRenewal(of: agent, on: req.db)
         let response = try await AgentEnrollment.withOperationLock(
-            enrollmentID: enrollmentID, on: req.db, logger: req.logger
+            for: agent.identity, on: req.db, logger: req.logger
         ) { db in
-            // Deregistration takes the same lock. Re-read both rows so a node
-            // that was just retired is not handed a way back in.
-            guard let enrollment = try await AgentEnrollment.find(enrollmentID, on: db),
-                try await Agent.find(agentID, on: db) != nil
-            else {
+            // Deregistration takes the same lock. Look again, so a node that was
+            // just retired is not handed a way back in.
+            guard let agent = try await Agent.find(agentID, on: db) else {
                 throw Abort(.notFound, reason: "Agent not found")
             }
 
             let configuration: SPIREAgentConfiguration
             do {
                 configuration = try await selection.service.prepareAgent(
-                    named: enrollment.agentName, federatesWith: selection.federatesWith)
+                    named: agent.name, federatesWith: selection.federatesWith)
             } catch {
                 req.logger.error(
                     "SPIRE provisioning failed while renewing agent credentials",
                     metadata: [
                         "strato.agent.id": .string(agentID.uuidString),
-                        "strato.agent.name": .string(enrollment.agentName),
+                        "strato.agent.name": .string(agent.name),
                         "error": .string("\(error)"),
                     ])
                 throw Abort(
@@ -1200,6 +1189,7 @@ struct AgentController: RouteCollection {
                     reason: "SPIRE could not prepare the agent's identity. Retry when the SPIRE server is reachable.")
             }
 
+            let enrollment = try await Self.enrollmentForRenewal(of: agent, on: db)
             let bootstrapToken = enrollment.armCredentialRenewal()
             try await enrollment.save(on: db)
 
@@ -1208,7 +1198,7 @@ struct AgentController: RouteCollection {
                 publicOrigin: OAuthController.publicOrigin(configuration: req.controlPlaneConfiguration),
                 bootstrapToken: bootstrapToken,
                 spire: configuration,
-                installerOptions: ["--renew-credentials"])
+                renewing: agent.identity)
         }
 
         req.logger.info(
@@ -1216,7 +1206,7 @@ struct AgentController: RouteCollection {
             metadata: [
                 "strato.agent.id": .string(agentID.uuidString),
                 "strato.agent.name": .string(agent.name),
-                "enrollmentId": .string(enrollmentID.uuidString),
+                "enrollmentId": .string(response.id.uuidString),
                 "expiresAt": .string(response.expiresAt.description),
             ])
 
@@ -1228,32 +1218,18 @@ struct AgentController: RouteCollection {
 
     /// The enrollment that carries a registered agent's renewal token. Revoking
     /// an enrollment after its agent registered deletes only the row, so it may
-    /// be gone. The replacement starts used and without a token: it exists to
-    /// be locked and armed, not to admit a new node.
-    private static func enrollmentIDForRenewal(of agent: Agent, on db: any Database) async throws -> UUID {
-        func existing() async throws -> UUID? {
-            try await AgentEnrollment.query(on: db)
-                .filter(\.$trustDomain == agent.trustDomain)
-                .filter(\.$agentName == agent.name)
-                .first()?.id
-        }
-        if let id = try await existing() { return id }
-
-        let enrollment = AgentEnrollment(
-            agentName: agent.name,
-            spiffeID: agent.identity.key,
-            trustDomain: agent.trustDomain,
-            siteID: agent.$site.id,
-            organizationScope: agent.organizationScope)
-        enrollment.markAsUsed()
-        do {
-            try await enrollment.save(on: db)
-            return try enrollment.requireID()
-        } catch {
-            // A concurrent renewal can win the unique name. Use its row.
-            guard let id = try await existing() else { throw error }
-            return id
-        }
+    /// be gone. The caller holds the enrollment lock and arms the result.
+    private static func enrollmentForRenewal(of agent: Agent, on db: any Database) async throws -> AgentEnrollment {
+        try await AgentEnrollment.query(on: db)
+            .filter(\.$trustDomain == agent.trustDomain)
+            .filter(\.$agentName == agent.name)
+            .first()
+            ?? AgentEnrollment(
+                agentName: agent.name,
+                spiffeID: agent.identity.key,
+                trustDomain: agent.trustDomain,
+                siteID: agent.$site.id,
+                organizationScope: agent.organizationScope)
     }
 
     // MARK: - Agent Update

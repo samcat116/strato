@@ -32,25 +32,31 @@ mkdir -p "$DATA_DIR" "$SOCKET_DIR" "$RUN_DIR"
 
 server() { spire-server "$@" -socketPath "$SERVER_SOCK"; }
 
-# Replaces the node's identity, so remove what earlier tokens left behind: each
-# one adds an entry that maps its agent to CP_NODE.
-mint_join_token() {
-  local entries id
+# Each token adds an entry that maps its agent to CP_NODE. List the earlier ones
+# here and delete them only once this attempt has all it needs: the stored
+# identity works through one of them, and the fallback below may still need it.
+OLD_ENTRIES=""
+prepare_attestation() {
+  local entries
   entries="$(server entry show -spiffeID "$CP_NODE" 2>/dev/null)" || return 1
-  for id in $(awk '/^Entry ID/{print $NF}' <<<"$entries"); do
-    server entry delete -entryID "$id" >/dev/null 2>&1 || return 1
-  done
+  OLD_ENTRIES="$(awk '/^Entry ID/{print $NF}' <<<"$entries")"
+  server bundle show -format pem > "$RUN_DIR/bundle.pem" 2>/dev/null || return 1
   JOIN_TOKEN="$(server token generate -spiffeID "$CP_NODE" -ttl 600 2>/dev/null | awk '/Token:/{print $2}')"
   [ -n "$JOIN_TOKEN" ]
 }
 
 JOIN_TOKEN=""
 log "Requesting a join token for ${CP_NODE}"
-for _ in $(seq 1 30); do mint_join_token && break; sleep 1; done
-if [ -n "$JOIN_TOKEN" ] && server bundle show -format pem > "$RUN_DIR/bundle.pem" 2>/dev/null; then
+for _ in $(seq 1 30); do prepare_attestation && break; sleep 1; done
+if [ -n "$JOIN_TOKEN" ]; then
   # Attest from scratch. The stored certificate may have expired, and the
   # stored bundle may predate the server's current CA.
   find "$DATA_DIR" -mindepth 1 -delete
+  # One that stays behind because the server just went away maps an identity
+  # that is now gone, and the next start removes it.
+  for id in $OLD_ENTRIES; do
+    server entry delete -entryID "$id" >/dev/null 2>&1 || true
+  done
 else
   # The stored identity may still be valid, and if not, the agent exits and the
   # next start asks again.

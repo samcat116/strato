@@ -32,12 +32,13 @@
 # Enrollment flags (normally supplied by the public wrapper above):
 #   --enrollment-token TOK       Short-lived token returned by enrollment
 #   --enrollment-api-url URL     Control-plane bootstrap exchange endpoint
-#   --renew-credentials          Give an installed node a new SPIRE identity and
+#   --renew-credentials ID       Give an installed node a new SPIRE identity and
 #                                restart its agents, changing nothing else. For
 #                                a node that was offline for longer than its
 #                                SPIRE certificate lasts. Uses the token from the
-#                                agent's "renew credentials" action. Of the flags
-#                                below, only --trust-bundle and --no-systemd apply.
+#                                agent's "renew credentials" action. ID is that
+#                                agent's SPIFFE ID; any other host refuses. Of
+#                                the flags below, only --trust-bundle applies.
 #
 # Explicit bootstrap flags (legacy/manual alternative to an enrollment token):
 #   --control-plane-url URL  Agent WebSocket endpoint (ws:// or wss://; always
@@ -95,7 +96,7 @@ AGENT_NAME=""
 ENROLLMENT_TOKEN=""
 ENROLLMENT_API_URL=""
 EXPLICIT_BOOTSTRAP_VALUES=0
-RENEW_CREDENTIALS=0
+RENEW_IDENTITY=""
 VERSION="latest"
 REPO="samcat116/strato"
 BIN_DIR="/usr/local/bin"
@@ -149,8 +150,10 @@ COREDNS_VERSION="1.12.0"
 STRATO_CONF_DIR=/etc/strato
 STRATO_STATE_DIR=/var/lib/strato
 ENROLLMENT_CACHE_FILE="$STRATO_STATE_DIR/enrollment-bootstrap-v1"
+AGENT_NAME_FILE="$STRATO_STATE_DIR/agent-name"
 CONFIG_FILE="$STRATO_CONF_DIR/config.toml"
 UNIT_FILE=/etc/systemd/system/strato-agent.service
+SPIRE_UNIT_FILE=/etc/systemd/system/spire-agent.service
 
 SPIRE_CONF_DIR=/etc/spire
 SPIRE_DATA_DIR=/var/lib/spire/agent
@@ -171,7 +174,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --enrollment-token)   ENROLLMENT_TOKEN="$2"; shift 2 ;;
     --enrollment-api-url) ENROLLMENT_API_URL="$2"; shift 2 ;;
-    --renew-credentials) RENEW_CREDENTIALS=1; shift ;;
+    --renew-credentials)  RENEW_IDENTITY="$2"; shift 2 ;;
     --control-plane-url) CONTROL_PLANE_URL="$2"; EXPLICIT_BOOTSTRAP_VALUES=1; shift 2 ;;
     --agent-name)       AGENT_NAME="$2"; EXPLICIT_BOOTSTRAP_VALUES=1; shift 2 ;;
     --version)          VERSION="$2"; shift 2 ;;
@@ -288,17 +291,46 @@ redeem_enrollment() {
   fi
 }
 
-# The token works once, so find out whether this host can use it first.
+# The name this node was installed under: from its unit, or, where another
+# supervisor runs the agent, from what an earlier install recorded.
+installed_agent_name() {
+  local name="" line
+  if [ -f "$UNIT_FILE" ]; then
+    name="$(sed -n 's/^ExecStart=.*--agent-id[= ]\([A-Za-z0-9._-]*\).*/\1/p' "$UNIT_FILE" | head -1)"
+  fi
+  if [ -z "$name" ] && [ -f "$AGENT_NAME_FILE" ]; then
+    name="$(head -1 "$AGENT_NAME_FILE")"
+  fi
+  if [ -z "$name" ] && [ -f "$ENROLLMENT_CACHE_FILE" ]; then
+    # The token, the format marker and the URL come before the name.
+    line="$(sed -n 4p "$ENROLLMENT_CACHE_FILE")"
+    name="$(decode_bootstrap_value "$line")"
+  fi
+  printf '%s' "$name"
+}
+
+# Redeeming the token withdraws the named node's current identity, so refuse
+# everything this host can't go through with before that.
 preflight_renewal() {
+  local conf="$SPIRE_CONF_DIR/agent.conf" name td
   [ -n "$ENROLLMENT_TOKEN" ] \
     || die "--renew-credentials needs the command from the agent's \"renew credentials\" action"
   [ "$(id -u)" -eq 0 ] || die "--renew-credentials must run as root"
-  [ -f "$SPIRE_CONF_DIR/agent.conf" ] && [ -f "$CONFIG_FILE" ] \
-    || die "no Strato agent is installed here ($SPIRE_CONF_DIR/agent.conf and $CONFIG_FILE are expected); run this on the node being renewed"
+  [ -f "$conf" ] && [ -f "$CONFIG_FILE" ] \
+    || die "no Strato agent is installed here ($conf and $CONFIG_FILE are expected); run this on the node being renewed"
+  grep -q '^[[:space:]]*join_token[[:space:]]*=' "$conf" \
+    || die "$conf has no join_token setting; it was not written by this installer"
   [ -z "$TRUST_BUNDLE" ] || [ -f "$TRUST_BUNDLE" ] || die "trust bundle not found: $TRUST_BUNDLE"
+
+  name="$(installed_agent_name)"
+  [ -n "$name" ] \
+    || die "can't tell which agent this host runs. If it is the one being renewed, write its name to $AGENT_NAME_FILE and run this again"
+  td="$(sed -n 's/^[[:space:]]*trust_domain[[:space:]]*=[[:space:]]*"\(.*\)".*/\1/p' "$conf" | head -1)"
+  [ "spiffe://$td/agent/$name" = "$RENEW_IDENTITY" ] \
+    || die "this node is spiffe://$td/agent/$name, but the command is for $RENEW_IDENTITY; run it there"
 }
 
-if [ "$RENEW_CREDENTIALS" -eq 1 ]; then
+if [ -n "$RENEW_IDENTITY" ]; then
   preflight_renewal
 fi
 
@@ -451,22 +483,20 @@ write_renewed_spire_conf() {
 }
 
 renew_credentials() {
-  local conf="$SPIRE_CONF_DIR/agent.conf" installed_td installed_name=""
-  # The token names one node. On another host it would take over that node's
-  # identity and drop this one's.
-  installed_td="$(sed -n 's/^[[:space:]]*trust_domain[[:space:]]*=[[:space:]]*"\(.*\)".*/\1/p' "$conf" | head -1)"
-  [ "$installed_td" = "$TRUST_DOMAIN" ] \
-    || die "this node is in trust domain '$installed_td', but the token is for '$TRUST_DOMAIN'"
-  if [ -f "$UNIT_FILE" ]; then
-    installed_name="$(sed -n 's/^ExecStart=.*--agent-id[= ]\([A-Za-z0-9._-]*\).*/\1/p' "$UNIT_FILE" | head -1)"
+  # The preflight matched this host to the command. The token has to match too.
+  [ "spiffe://$TRUST_DOMAIN/agent/$AGENT_NAME" = "$RENEW_IDENTITY" ] \
+    || die "the token is for spiffe://$TRUST_DOMAIN/agent/$AGENT_NAME, not $RENEW_IDENTITY; renew the agent again and run the command unchanged"
+
+  # The command doesn't say how this node was installed. Without our units,
+  # another supervisor runs these.
+  if [ ! -f "$SPIRE_UNIT_FILE" ] || ! command -v systemctl >/dev/null 2>&1; then
+    USE_SYSTEMD=0
   fi
-  [ -z "$installed_name" ] || [ "$installed_name" = "$AGENT_NAME" ] \
-    || die "this node is '$installed_name', but the token is for '$AGENT_NAME'. It is now used up: renew '$AGENT_NAME' again and run the command there"
 
   reset_spire_data_dir_if_reenrolling
   write_renewed_spire_conf
 
-  if [ "$USE_SYSTEMD" -eq 0 ] || ! command -v systemctl >/dev/null 2>&1; then
+  if [ "$USE_SYSTEMD" -eq 0 ]; then
     log "Credentials renewed. Restart spire-agent, then strato-agent."
     return 0
   fi
@@ -476,7 +506,7 @@ renew_credentials() {
   systemctl stop spire-agent.service 2>/dev/null || true
   rm -f "$SPIRE_SOCKET"
   log "Starting spire-agent"
-  systemctl reset-failed spire-agent.service strato-agent.service 2>/dev/null || true
+  systemctl reset-failed spire-agent.service 2>/dev/null || true
   systemctl start spire-agent.service
   for _ in $(seq 1 30); do
     [ -S "$SPIRE_SOCKET" ] && break
@@ -484,12 +514,17 @@ renew_credentials() {
   done
   [ -S "$SPIRE_SOCKET" ] \
     || die "spire-agent did not attest within 30s; see: journalctl -u spire-agent. If it does not trust the SPIRE server's certificate, renew again and add --trust-bundle with a current bundle"
+  if [ ! -f "$UNIT_FILE" ]; then
+    log "Credentials renewed. Restart strato-agent."
+    return 0
+  fi
   log "Restarting strato-agent"
+  systemctl reset-failed strato-agent.service 2>/dev/null || true
   systemctl restart strato-agent.service
   log "Done. Follow along with: journalctl -fu strato-agent"
 }
 
-if [ "$RENEW_CREDENTIALS" -eq 1 ]; then
+if [ -n "$RENEW_IDENTITY" ]; then
   renew_credentials
   exit 0
 fi
@@ -1292,7 +1327,7 @@ EOF
 
   if [ "$USE_SYSTEMD" -eq 1 ]; then
     log "Installing spire-agent.service"
-    cat > /etc/systemd/system/spire-agent.service << EOF
+    cat > "$SPIRE_UNIT_FILE" << EOF
 [Unit]
 Description=SPIRE Agent
 After=network-online.target
@@ -1611,6 +1646,11 @@ EOF
 }
 
 write_config
+
+# With no unit to read it from, a later credential renewal checks this.
+if [ -w "$STRATO_STATE_DIR" ]; then
+  printf '%s\n' "$AGENT_NAME" > "$AGENT_NAME_FILE"
+fi
 
 if [ "$USE_SYSTEMD" -eq 1 ]; then
   # `enable --now` only *starts* a unit, so on a rerun an already-active agent

@@ -424,12 +424,15 @@ change anything else on the host. The agent keeps its record and everything
 placed on it. Don't deregister and enroll the node again: that deletes the
 record its VMs are placed on.
 
-- The command refuses to run on a node with a different name or trust domain.
+- The command refuses to run on any other node, before it changes anything there
+  or uses up the token. If it can't tell which agent the host runs, it says which
+  file to write the name to.
 - The SPIRE server's CA rotates within a week. If the node was off for longer and
   was installed with `--trust-bundle`, its copy may be out of date. Add
   `--trust-bundle PATH` with a current one to the end of the command.
-- If the node has no systemd units from the installer, the command updates the
-  SPIRE configuration and leaves both restarts to you. A `spire-agent` that the
+- If another supervisor runs the agents instead of the installer's systemd units,
+  the command stops `spire-agent`, updates its configuration, and leaves the
+  restarts to you. A `spire-agent` that the
   installer didn't set up needs the join token put in its own configuration.
 
 The control-plane host in the Compose deployment recovers from the same

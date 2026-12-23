@@ -9419,7 +9419,7 @@ export interface components {
             spireServerAddress: string;
             /** @description Short-lived bearer shown once and stored only as a hash. It carries no configuration; the installer exchanges it for the bootstrap bundle. */
             bootstrapToken: string;
-            /** @description Copy-paste one-liner that installs strato-agent and spire-agent, redeems the bootstrap token, attests the node with the resulting join token, and points it at this control plane's mTLS listener. For a credential renewal it passes `--renew-credentials`, which only replaces the node's SPIRE identity. */
+            /** @description Copy-paste one-liner that installs strato-agent and spire-agent, redeems the bootstrap token, attests the node with the resulting join token, and points it at this control plane's mTLS listener. For a credential renewal it passes `--renew-credentials` with the node's SPIFFE ID, which only replaces that node's SPIRE identity and refuses to run on another. */
             bootstrapCommand: string;
         };
         /** @description List-safe view of an enrollment. Deliberately omits the bootstrap token, which is shown exactly once at creation time. */

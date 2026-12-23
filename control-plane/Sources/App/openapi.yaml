@@ -16963,8 +16963,9 @@ components:
             Copy-paste one-liner that installs strato-agent and spire-agent,
             redeems the bootstrap token, attests the node with the resulting
             join token, and points it at this control plane's mTLS listener.
-            For a credential renewal it passes `--renew-credentials`, which
-            only replaces the node's SPIRE identity.
+            For a credential renewal it passes `--renew-credentials` with the
+            node's SPIFFE ID, which only replaces that node's SPIRE identity
+            and refuses to run on another.
 
     AgentEnrollmentListItem:
       type: object
