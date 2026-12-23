@@ -393,7 +393,7 @@ Envoy mTLS listener). It needs a write-scoped API key, and is worth running
 after every deploy: some bugs only manifest between the control plane and a
 strict proxy, invisible to unit tests and direct-to-container curl.
 
-::: tip Upgrading past Envoy v1.39.0
+::: tip Envoy v1.39.0 or newer
 The agent mTLS listener prefers `X25519MLKEM768`, a hybrid post-quantum key
 exchange that keeps recorded handshakes confidential against a future
 quantum attacker. It requires **Envoy v1.39.0 or newer**, which
@@ -405,6 +405,11 @@ override or remove `X25519MLKEM768` from `ecdh_curves` in
 `spiffe/envoy.yaml`. Agents need no change: swift-nio-ssl offers the group
 by default from 2.37.1 and older agents fall back to X25519, so the control
 plane and agents can be upgraded in either order.
+
+[Observability](/deployment/observability#envoy-and-post-quantum-key-exchange)
+shows how to see which connections use it, and
+[Post-quantum key exchange on the other connections](#post-quantum-key-exchange-on-the-other-connections)
+covers the parts of a deployment you run yourself.
 :::
 
 `docker compose ps` reports the control plane healthy only once
@@ -413,6 +418,41 @@ good, not merely once the process started. On `down` and on `up -d` upgrades the
 control plane drains in-flight requests and agent WebSockets within
 `stop_grace_period` (60s). See
 [Health checks & controlled deploys](/deployment/health-checks).
+
+## Post-quantum key exchange on the other connections
+
+Traffic recorded today can be decrypted later if its key exchange is classical.
+Agent connections are covered by the Envoy listener above. Two connections
+depend on software you choose:
+
+- **Browsers and the CLI to your HTTPS proxy.** The proxy in front of nginx
+  terminates TLS, so its key exchange is what counts. Caddy 2.10 and newer, and
+  nginx built with OpenSSL 3.5 or newer, use `X25519MLKEM768` by default. If you
+  set the groups yourself (`curves` in Caddy, `ssl_ecdh_curve` in nginx),
+  include it first. On Kubernetes see
+  [the Gateway section](/deployment/kubernetes#post-quantum-key-exchange-at-the-gateway).
+- **The control plane to an external Postgres.** The control plane offers the
+  hybrid group, but Postgres does not accept it by default. It needs
+  PostgreSQL 18 or newer built with OpenSSL 3.5 or newer, and this in
+  `postgresql.conf`:
+
+  ```ini
+  ssl_groups = 'X25519MLKEM768:X25519:prime256v1'
+  ```
+
+  Older versions have only `ssl_ecdh_curve`, which cannot name a hybrid group.
+  The bundled Postgres uses no TLS and stays on the Compose network.
+
+To check an HTTPS endpoint, use OpenSSL 3.5 or newer and offer only the hybrid
+group. A server without it fails the handshake:
+
+```bash
+openssl s_client -connect strato.example.com:443 -servername strato.example.com \
+  -groups X25519MLKEM768 </dev/null 2>&1 | grep 'Negotiated TLS1.3 group'
+```
+
+Postgres starts TLS after its own greeting, so add `-starttls postgres` and use
+its port.
 
 ## Adding hypervisors
 

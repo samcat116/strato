@@ -37,6 +37,8 @@ jobs:
       firecracker: ${{ steps.filter.outputs.firecracker }}
       install_script: ${{ steps.filter.outputs.install_script }}
       compose_scripts: ${{ steps.filter.outputs.compose_scripts }}
+      compose_envoy: ${{ steps.filter.outputs.compose_envoy }}
+      compose_file: ${{ steps.filter.outputs.compose_file }}
       homebrew: ${{ steps.filter.outputs.homebrew }}
       workflow: ${{ steps.filter.outputs.workflow }}
       release_workflow: ${{ steps.filter.outputs.release_workflow }}
@@ -78,9 +80,16 @@ jobs:
             # and still a single pattern because of the `every` trap above. Kept
             # to .sh instead of borrowing `deploy/agent/**`'s shape: this
             # directory is mostly compose files, nginx.conf and spiffe/ config,
-            # none of which this job looks at.
+            # and the two of those this job starts have their own filters below.
             compose_scripts:
               - 'deploy/compose/**/*.sh'
+            # What envoy-key-exchange-test.sh starts: the config, and the Envoy
+            # version pinned in the compose file. Separate filters because of
+            # `every`.
+            compose_envoy:
+              - 'deploy/compose/spiffe/envoy.yaml'
+            compose_file:
+              - 'deploy/compose/docker-compose.yml'
             # The Homebrew formula template. Its render/push scripts live under
             # .github/scripts, which `ci_scripts` already covers — the job below
             # gates on both.
@@ -122,7 +131,7 @@ jobs:
   install-script:
     name: Shell Scripts
     needs: changes
-    if: needs.changes.outputs.install_script == 'true' || needs.changes.outputs.compose_scripts == 'true' || needs.changes.outputs.docker_source_context == 'true' || needs.changes.outputs.workflow == 'true'
+    if: needs.changes.outputs.install_script == 'true' || needs.changes.outputs.compose_scripts == 'true' || needs.changes.outputs.compose_envoy == 'true' || needs.changes.outputs.compose_file == 'true' || needs.changes.outputs.docker_source_context == 'true' || needs.changes.outputs.workflow == 'true'
     # These provision hypervisor hosts, edit /etc/libvirt/qemu.conf in place,
     # `rm -rf` VM state as root, and define the source-image context boundary;
     # their behavior is only reachable by running them. Cheap enough to keep

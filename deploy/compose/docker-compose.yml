@@ -226,13 +226,14 @@ services:
   # Envoy runs as a sidecar in the control-plane container's network namespace
   # so it reaches the control plane over loopback — the control plane only
   # trusts the forwarded client-cert (XFCC) header from a loopback peer. Because
-  # it shares that namespace, its listener ports (8443 mTLS, 9901 admin) are
-  # published on the control-plane service, not here.
+  # it shares that namespace, its agent port (8443) is published on the
+  # control-plane service, not here. Prometheus reads its metrics from
+  # control-plane:9902; the admin interface (9901) stays on loopback.
   envoy:
     # v1.39.0+ required: earlier releases vendor a BoringSSL without the
     # X25519MLKEM768 group used for hybrid post-quantum key exchange in
-    # spiffe/envoy.yaml.
-    image: envoyproxy/envoy:v1.39.0
+    # spiffe/envoy.yaml. tests/envoy-key-exchange-test.sh checks the handshake.
+    image: envoyproxy/envoy:v1.40.2
     command: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "info"]
     network_mode: "service:control-plane"
     volumes:

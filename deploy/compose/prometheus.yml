@@ -4,7 +4,7 @@
 # remote-writes node metrics through the Envoy mTLS listener
 # (/ingest/metrics -> /api/v1/write; see spiffe/envoy.yaml). Ingest happens via
 # the remote-write receiver (--web.enable-remote-write-receiver in
-# docker-compose.yml), so the only scrape here is Prometheus itself.
+# docker-compose.yml), so only the stack's own services are scraped here.
 global:
   scrape_interval: 15s
 
@@ -20,3 +20,13 @@ scrape_configs:
   - job_name: spire-server
     static_configs:
       - targets: ["spire-server:9988"]
+
+  # Envoy sidecar metrics, including the key exchange each agent connection
+  # negotiated (envoy_listener_ssl_curves). Envoy shares the control plane's
+  # network namespace, hence the host name. See spiffe/envoy.yaml.
+  - job_name: envoy
+    metrics_path: /stats/prometheus
+    params:
+      usedonly: [""]
+    static_configs:
+      - targets: ["control-plane:9902"]

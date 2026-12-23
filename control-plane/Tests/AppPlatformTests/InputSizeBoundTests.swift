@@ -192,6 +192,28 @@ final class InputSizeBoundTests {
         #expect(try Validate.sshPublicKey(line) == line)
     }
 
+    /// Lines written by OpenSSH 10.6's `ssh-keygen`: a hybrid ML-DSA-44 and
+    /// Ed25519 key, and that key signed by an Ed25519 CA.
+    @Test(
+        "Post-quantum keys and certificates from ssh-keygen are accepted",
+        arguments: [PostQuantumSSHFixture.key, PostQuantumSSHFixture.certificate])
+    func sshKeyAcceptsPostQuantumTypes(line: String) throws {
+        #expect(try Validate.sshPublicKey(line) == line)
+    }
+
+    /// OpenSSH names the post-quantum certificate `…-cert`, without the version
+    /// and domain of the older types. A guest's sshd ignores the other spelling.
+    @Test("A post-quantum certificate under the older naming scheme is refused")
+    func sshKeyRejectsOldStylePostQuantumCertificateName() throws {
+        let type = "ssh-mldsa44-ed25519-cert-v01@openssh.com"
+        var blob = Data([0, 0, 0, UInt8(type.utf8.count)])
+        blob.append(contentsOf: type.utf8)
+        let error = #expect(throws: Abort.self) {
+            try Validate.sshPublicKey("\(type) \(blob.base64EncodedString())")
+        }
+        #expect(error?.reason.contains("unsupported key type") == true)
+    }
+
     @Test("The unsupported-type message names the certificate forms it accepts")
     func sshKeyErrorMentionsCertificateForms() throws {
         let error = #expect(throws: Abort.self) {
@@ -1110,4 +1132,58 @@ final class InputSizeBoundTests {
         }
     }
 
+}
+
+/// Public halves only; the private keys were discarded.
+private enum PostQuantumSSHFixture {
+    static let key =
+        "ssh-mldsa44-ed25519 "
+        + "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"
+        + "Gk+VQyDgXxXTwvX9oxw3Gw33+wUG"
+        + " pq@test"
+
+    static let certificate =
+        "ssh-mldsa44-ed25519-cert "
+        + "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"
+        + "KjPNfL2+L2uefjlb7zudUQw="
+        + " pq@test"
 }
