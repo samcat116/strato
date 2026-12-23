@@ -12,6 +12,7 @@ type Schemas = components["schemas"];
 export type Project = Schemas["ProjectSummary"];
 /** A single-project read, which additionally carries the project's quotas. */
 export type ProjectDetail = Schemas["ProjectDetail"];
+export type ProjectStats = Schemas["ProjectStats"];
 /** `description` is required by the API; the create helper defaults it. */
 export type CreateProjectData = Omit<Schemas["CreateProjectRequest"], "description"> & {
   description?: string;
@@ -28,6 +29,11 @@ export const projectsApi = {
   // Get a specific project
   get(projectId: string, signal?: AbortSignal): Promise<ProjectDetail> {
     return api.get<ProjectDetail>(`/api/projects/${projectId}`, undefined, signal);
+  },
+
+  // Count a project's VMs and what they were given
+  stats(projectId: string, signal?: AbortSignal): Promise<ProjectStats> {
+    return api.get<ProjectStats>(`/api/projects/${projectId}/stats`, undefined, signal);
   },
 
   // Create a project in an organization

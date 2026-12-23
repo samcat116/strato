@@ -276,6 +276,7 @@ export type CreateAgentEnrollmentRequest = OpenAPISchemas["CreateAgentEnrollment
 export type ImageStatus = OpenAPISchemas["ImageStatus"];
 export type ImageFormat = OpenAPISchemas["ImageFormat"];
 export type ArtifactKind = OpenAPISchemas["ArtifactKind"];
+export type ArtifactFetchRequest = OpenAPISchemas["ArtifactFetchRequest"];
 export type ArtifactStatus = OpenAPISchemas["ArtifactStatus"];
 export type ImageArtifact = OpenAPISchemas["ImageArtifact"];
 export type Image = OpenAPISchemas["Image"];

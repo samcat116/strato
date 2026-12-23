@@ -4,11 +4,56 @@ import { api } from "./client";
 import { listAllPages } from "./pagination";
 import type {
   Image,
+  ArtifactFetchRequest,
   ArtifactKind,
   CreateImageRequest,
   ImageUploadForm,
   UpdateImageRequest,
 } from "@/types/api";
+
+/** Posts a form through XMLHttpRequest, because fetch reports no upload progress. */
+function uploadForm<T>(
+  url: string,
+  formData: FormData,
+  onProgress?: (progress: number) => void
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", url);
+
+    // Include credentials (cookies)
+    xhr.withCredentials = true;
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && onProgress) {
+        onProgress(Math.round((event.loaded / event.total) * 100));
+      }
+    };
+
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          resolve(JSON.parse(xhr.responseText));
+        } catch {
+          reject(new Error("Invalid response format"));
+        }
+      } else {
+        try {
+          const error = JSON.parse(xhr.responseText);
+          reject(new Error(error.reason || error.message || "Upload failed"));
+        } catch {
+          reject(new Error(`Upload failed with status ${xhr.status}`));
+        }
+      }
+    };
+
+    xhr.onerror = () => {
+      reject(new Error("Network error during upload"));
+    };
+
+    xhr.send(formData);
+  });
+}
 
 export const imagesApi = {
   list(projectId: string, signal?: AbortSignal): Promise<Image[]> {
@@ -64,45 +109,40 @@ export const imagesApi = {
       formData.append("defaultCmdline", metadata.defaultCmdline);
     }
 
-    // Use XMLHttpRequest for progress tracking
-    return new Promise((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open("POST", `/api/projects/${projectId}/images`);
+    return uploadForm<Image>(
+      `/api/projects/${projectId}/images`,
+      formData,
+      onProgress
+    );
+  },
 
-      // Include credentials (cookies)
-      xhr.withCredentials = true;
+  /** Adds a file to an image, replacing any artifact of the same kind. */
+  uploadArtifact(
+    projectId: string,
+    imageId: string,
+    kind: ArtifactKind,
+    file: File,
+    onProgress?: (progress: number) => void
+  ): Promise<Image> {
+    const formData = new FormData();
+    formData.append("file", file);
+    return uploadForm<Image>(
+      `/api/projects/${projectId}/images/${imageId}/artifacts?kind=${encodeURIComponent(kind)}`,
+      formData,
+      onProgress
+    );
+  },
 
-      xhr.upload.onprogress = (event) => {
-        if (event.lengthComputable && onProgress) {
-          const progress = Math.round((event.loaded / event.total) * 100);
-          onProgress(progress);
-        }
-      };
-
-      xhr.onload = () => {
-        if (xhr.status >= 200 && xhr.status < 300) {
-          try {
-            const response = JSON.parse(xhr.responseText);
-            resolve(response);
-          } catch {
-            reject(new Error("Invalid response format"));
-          }
-        } else {
-          try {
-            const error = JSON.parse(xhr.responseText);
-            reject(new Error(error.reason || error.message || "Upload failed"));
-          } catch {
-            reject(new Error(`Upload failed with status ${xhr.status}`));
-          }
-        }
-      };
-
-      xhr.onerror = () => {
-        reject(new Error("Network error during upload"));
-      };
-
-      xhr.send(formData);
-    });
+  /** Has the server download an artifact, replacing any of the same kind. */
+  fetchArtifact(
+    projectId: string,
+    imageId: string,
+    data: ArtifactFetchRequest
+  ): Promise<Image> {
+    return api.post<Image>(
+      `/api/projects/${projectId}/images/${imageId}/artifacts/fetch`,
+      data
+    );
   },
 
   update(
