@@ -418,7 +418,7 @@ private actor RecordingDNSActuator: NetworkActuator {
     func ensureRouterPort(_ port: DesiredRouterPort, onRouter routerName: String) async throws {}
     func ensureUplink(for router: DesiredRouter) async throws -> UplinkState { .unavailable }
     func removeUplinkRoutes(for router: DesiredRouter) async throws {}
-    func ensureSNAT(router routerName: String, logicalIP: String) async throws {}
+    func ensureSNAT(router: DesiredRouter, logicalIP: String) async throws {}
     func removeSNAT(router routerName: String, logicalIP: String) async throws {}
     func ensureDNAT(router routerName: String, rule: DesiredDNATRule) async throws {}
     func removeDNAT(router routerName: String, externalIP: String) async throws {}

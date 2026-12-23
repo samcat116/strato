@@ -1267,6 +1267,20 @@ extension Strato_Agent_V1_DesiredNetworkState {
             if let newValue { networkAcLs = newValue } else { clearNetworkAcLs() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalUplinkAddress: String? {
+        get { hasUplinkAddress ? uplinkAddress : nil }
+        set {
+            if let newValue { uplinkAddress = newValue } else { clearUplinkAddress() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalUplinkAddress6: String? {
+        get { hasUplinkAddress6 ? uplinkAddress6 : nil }
+        set {
+            if let newValue { uplinkAddress6 = newValue } else { clearUplinkAddress6() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredRestore {

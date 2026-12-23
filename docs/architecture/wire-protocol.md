@@ -56,7 +56,10 @@ observed status needs no capability. The first such capability is
 `node-dependency/host-runtime-v1` (STR-343): it lets an agent report the
 `host_storage`, `qemu_img`, `firecracker`, and `sandbox_guest_image` dependency
 IDs and the `firecracker_placement` and `sandbox_placement` capabilities on
-heartbeats. Registration precedes the agreement, so it never carries them. UUID strings are validated and
+heartbeats. Registration precedes the agreement, so it never carries them.
+`network/uplink-addresses-v1` (STR-425) says the agent applies a network's
+`uplink_address` fields. An agent without it ignores them, so the control plane
+reports the shared address as such instead of the assigned one. UUID strings are validated and
 canonicalized throughout nested messages at binary encode/decode boundaries,
 preserving the case-insensitive identity semantics of the former UUID models
 without dropping unknown Protobuf fields. Stored-manifest quarantine and salvage

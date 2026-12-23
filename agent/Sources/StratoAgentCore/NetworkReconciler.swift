@@ -349,16 +349,22 @@ public struct DesiredRouter: Equatable, Sendable {
     public let snatSubnets: [String]
     /// Floating IPs to realize as `dnat_and_snat` rules on this router.
     public let dnatRules: [DesiredDNATRule]
+    /// This router's own addresses on the uplink, from the site's range. Nil
+    /// uses the ones in `[ovn_uplink]`, which only one router at a site can hold.
+    public let uplinkAddress: String?
+    public let uplinkAddress6: String?
 
     public init(
         name: String, routerKey: String, ports: [DesiredRouterPort], snatSubnets: [String],
-        dnatRules: [DesiredDNATRule] = []
+        dnatRules: [DesiredDNATRule] = [], uplinkAddress: String? = nil, uplinkAddress6: String? = nil
     ) {
         self.name = name
         self.routerKey = routerKey
         self.ports = ports
         self.snatSubnets = snatSubnets
         self.dnatRules = dnatRules
+        self.uplinkAddress = uplinkAddress
+        self.uplinkAddress6 = uplinkAddress6
     }
 
     /// Whether this router needs an external uplink attachment (any NAT — a
@@ -712,7 +718,9 @@ public enum NetworkReconciler {
                     routerKey: routerKey,
                     ports: ports,
                     snatSubnets: snatSubnets,
-                    dnatRules: dnatRules.sorted { $0.externalIP < $1.externalIP }))
+                    dnatRules: dnatRules.sorted { $0.externalIP < $1.externalIP },
+                    uplinkAddress: members.lazy.compactMap(\.optionalUplinkAddress).first,
+                    uplinkAddress6: members.lazy.compactMap(\.optionalUplinkAddress6).first))
         }
 
         return NetworkTopologyPlan(switches: switches, routers: routers)
@@ -1016,7 +1024,8 @@ public protocol NetworkActuator: Sendable {
     /// Separate from the teardown actions because the topology snapshot doesn't
     /// carry static routes.
     func removeUplinkRoutes(for router: DesiredRouter) async throws
-    func ensureSNAT(router routerName: String, logicalIP: String) async throws
+    /// Translate `logicalIP` to the address the router holds on the uplink.
+    func ensureSNAT(router: DesiredRouter, logicalIP: String) async throws
     func removeSNAT(router routerName: String, logicalIP: String) async throws
     /// Ensure a floating IP's `dnat_and_snat` rule (issue #344), re-pointing
     /// an existing rule for the same external IP in place when the attachment
@@ -1197,7 +1206,7 @@ extension NetworkReconciler {
                     affectedNetworkIds: snatOwners(
                         router: router.name, logicalIP: subnet, in: networks),
                     {
-                        try await actuator.ensureSNAT(router: router.name, logicalIP: subnet)
+                        try await actuator.ensureSNAT(router: router, logicalIP: subnet)
                     })
                 {
                     failures.append(failure)

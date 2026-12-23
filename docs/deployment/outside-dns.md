@@ -15,9 +15,11 @@ design.
 2. **Turn on the zone.** A system administrator does this on the zone's page
    under **Resolve from Outside**, or with
    `strato dns zone inbound enable <zone-id>`.
-3. **Route to the VMs.** The answers are private addresses. Clients need a route
-   to the VMs' subnets, the network needs external access, and its security groups
-   must allow the traffic. The zone's page names networks without external access.
+3. **Route to the VMs.** The answers are private addresses. The network needs
+   external access, your router needs a route to its subnet, and its security
+   groups must allow the traffic. The zone's page names networks without external
+   access. See
+   [Reaching private subnets from outside](/architecture/networking#reaching-private-subnets-from-outside).
 
 Then ask the server directly, before changing anything else:
 

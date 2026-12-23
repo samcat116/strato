@@ -484,11 +484,21 @@ struct NetworkResponse: Content {
     /// handlers building this can silently omit the one field that reports a
     /// misconfiguration.
     let zoneResolutionWarning: String?
+    /// The addresses the project's router holds on the site's uplink (STR-425),
+    /// which are the next hop for a static route to this network. Nil without
+    /// external access, and at a site that has no range of uplink addresses.
+    let uplinkAddress: String?
+    let uplinkAddress6: String?
+    /// Set when the router shares its uplink address with other projects.
+    let uplinkWarning: String?
     let conditions: ResourceConditions
     let createdAt: Date?
     let updatedAt: Date?
 
-    init(from network: LogicalNetwork, attachedInterfaceCount: Int, zoneResolutionWarning: String?) {
+    init(
+        from network: LogicalNetwork, attachedInterfaceCount: Int, zoneResolutionWarning: String?,
+        uplink: SiteUplinkAddressService.Index
+    ) {
         self.id = network.id
         self.name = network.name
         self.subnet = network.subnet
@@ -513,6 +523,9 @@ struct NetworkResponse: Content {
         self.siteId = network.$site.id
         self.primaryDnsZoneId = network.$primaryDNSZone.id
         self.zoneResolutionWarning = zoneResolutionWarning
+        self.uplinkAddress = uplink.assignment(for: network)?.address
+        self.uplinkAddress6 = uplink.assignment(for: network)?.address6
+        self.uplinkWarning = uplink.warning(for: network)
         self.conditions = network.conditions
         self.createdAt = network.createdAt
         self.updatedAt = network.updatedAt
