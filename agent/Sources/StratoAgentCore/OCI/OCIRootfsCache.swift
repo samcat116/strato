@@ -231,19 +231,29 @@ public actor OCIRootfsCache {
             throw OCIError.layerUnpackFailed(
                 detail: "staged cache entry for \(manifestDigest) is incomplete")
         }
-        let completion = Completion(
-            version: 1,
-            rootfsSizeBytes: rootfsSizeBytes,
-            rootfsSHA256: try FileHashing.sha256Hex(ofFileAt: rootfsPath))
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        try encoder.encode(completion).write(
-            to: URL(fileURLWithPath: staging + "/" + Self.completionFileName))
-
         lookupTokens.removeValue(forKey: manifestDigest)
-        try DurableFileWriter().publishDirectory(
-            stagingPath: staging, to: directory,
-            completionFileName: Self.completionFileName)
+        // Hashing and synchronizing a whole image must not occupy this actor
+        // either. The caller builds and publishes a digest one at a time, so
+        // nothing else stages or publishes this one meanwhile.
+        let hashFile = self.hashFile
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            verificationQueue.async {
+                continuation.resume(
+                    with: Result {
+                        let completion = Completion(
+                            version: 1,
+                            rootfsSizeBytes: rootfsSizeBytes,
+                            rootfsSHA256: try hashFile(rootfsPath))
+                        let encoder = JSONEncoder()
+                        encoder.outputFormatting = [.sortedKeys]
+                        try encoder.encode(completion).write(
+                            to: URL(fileURLWithPath: staging + "/" + Self.completionFileName))
+                        try DurableFileWriter().publishDirectory(
+                            stagingPath: staging, to: directory,
+                            completionFileName: Self.completionFileName)
+                    })
+            }
+        }
         return CachedSandboxRootfs(
             manifestDigest: manifestDigest,
             rootfsPath: directory + "/" + Self.rootfsFileName,
