@@ -43,11 +43,14 @@ export function oidcAccessDraft(
   };
 }
 
+// Claim values are sent exactly as typed. The server compares them with the
+// token's as they are, so one with a space at its end must keep it.
+
+const isBlank = (text: string) => text.trim() === "";
+
 /** The rows with anything in them, so an added row can be left blank. */
 function filledRows(mappings: ClaimMapping[]): ClaimMapping[] {
-  return mappings
-    .map((row) => ({ ...row, claimValue: row.claimValue.trim() }))
-    .filter((row) => row.claimValue || row.targetID);
+  return mappings.filter((row) => !isBlank(row.claimValue) || row.targetID);
 }
 
 /** The draft as request fields. */
@@ -58,8 +61,7 @@ export function oidcAccessValues(draft: OIDCAccessDraft) {
     defaultRoleID: draft.defaultRoleID || null,
     adminClaimValues: draft.adminClaimValues
       .split("\n")
-      .map((value) => value.trim())
-      .filter(Boolean),
+      .filter((value) => !isBlank(value)),
     roleMappings: filledRows(draft.roleMappings).map(
       ({ claimValue, targetID }) => ({ claimValue, roleID: targetID })
     ),
@@ -71,7 +73,8 @@ export function oidcAccessValues(draft: OIDCAccessDraft) {
 
 /** What is wrong with the draft, if anything. */
 export function oidcAccessProblem(draft: OIDCAccessDraft): string | undefined {
-  const isIncomplete = (row: ClaimMapping) => !row.claimValue || !row.targetID;
+  const isIncomplete = (row: ClaimMapping) =>
+    isBlank(row.claimValue) || !row.targetID;
   if (filledRows(draft.roleMappings).some(isIncomplete)) {
     return "Each role mapping needs a claim value and a role";
   }

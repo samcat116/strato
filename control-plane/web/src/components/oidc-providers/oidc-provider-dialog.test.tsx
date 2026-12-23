@@ -187,6 +187,30 @@ describe("OIDCProviderDialog", () => {
     expect(update.mock.calls[0][0].data).toEqual({ discoveryURL });
   });
 
+  it("keeps spaces around a claim value, which the server compares exactly", async () => {
+    openAccess({
+      ...mapped,
+      adminClaimValues: ["Admins "],
+      roleMappings: [{ claimValue: "Engineering ", roleID: "r-editor" }],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add Role Mapping" }));
+    fireEvent.change(screen.getByLabelText("Role mapping 2 claim value"), {
+      target: { value: "support" },
+    });
+    fireEvent.change(screen.getByLabelText("Role mapping 2 role"), {
+      target: { value: "r-viewer" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await waitFor(() => expect(update).toHaveBeenCalled());
+    expect(update.mock.calls[0][0].data).toEqual({
+      discoveryURL,
+      roleMappings: [
+        { claimValue: "Engineering ", roleID: "r-editor" },
+        { claimValue: "support", roleID: "r-viewer" },
+      ],
+    });
+  });
+
   it("creates a provider with its mappings", async () => {
     create.mockResolvedValue(undefined);
     render(<OIDCProviderDialog orgId="o-1" open onOpenChange={vi.fn()} />);
