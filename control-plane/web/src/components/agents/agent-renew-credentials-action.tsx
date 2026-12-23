@@ -27,15 +27,15 @@ export function AgentRenewCredentialsAction({ agent }: { agent: Agent }) {
   const renew = useRenewAgentCredentials();
   const { permissions } = usePermissions([
     {
-      key: "manage",
-      action: "agent:manage",
+      key: "renew",
+      action: "agent:renewCredentials",
       node: { type: "agent", id: agent.id },
     },
   ]);
 
   // Stay mounted while the dialog is open: the agent comes online as soon as
   // the command works, and the dialog shouldn't vanish under the reader.
-  if (!permissions.manage || (agent.isOnline && !open)) return null;
+  if (!permissions.renew || (agent.isOnline && !open)) return null;
 
   const onOpenChange = (next: boolean) => {
     setOpen(next);

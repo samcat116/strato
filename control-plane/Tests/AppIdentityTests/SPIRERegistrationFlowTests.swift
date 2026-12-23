@@ -1041,8 +1041,8 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
         }
     }
 
-    @Test("Renewing credentials requires managing the agent")
-    func renewCredentialsRequiresManage() async throws {
+    @Test("Renewing credentials requires permission on the agent")
+    func renewCredentialsRequiresPermission() async throws {
         try await withTestApp { app in
             installFakeSPIRE(on: app, fake: FakeSPIREServerAPI())
             let agentID = try await makeAgent(named: "node-a", on: app).requireID()

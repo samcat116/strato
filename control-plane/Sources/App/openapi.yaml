@@ -6321,8 +6321,9 @@ paths:
         The agent record and its workload placements are kept. Nothing changes
         in SPIRE until the command runs, at which point the node's previous
         identity stops working. Calling this again invalidates a command that
-        has not been run. Requires `manage` on the agent, and system admin while
-        the agent hosts foreign-organization workloads.
+        has not been run. Requires `agent:renewCredentials`, which only system
+        admins have unless a custom role grants it, and system admin while the
+        agent hosts foreign-organization workloads.
       tags: [Agents]
       responses:
         "200":

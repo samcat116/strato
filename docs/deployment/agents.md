@@ -427,6 +427,10 @@ curl -X POST https://strato.example.com/api/agents/<agent-id>/actions/renew-cred
   -H 'Authorization: Bearer <api-key>'
 ```
 
+This needs the `agent:renewCredentials` permission. System admins have it, and
+other people only through a custom role that grants it, because the result gives
+access to the configuration of everything placed on the node.
+
 Run the returned `bootstrapCommand` on that node within an hour. It replaces the
 node's SPIRE identity and restarts `spire-agent` and `strato-agent`. It doesn't
 change anything else on the host. The agent keeps its record and everything

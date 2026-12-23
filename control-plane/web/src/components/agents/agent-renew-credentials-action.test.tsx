@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({ renew: vi.fn(), manage: true }));
 vi.mock("@/lib/hooks", async () => {
   const { useMutation } = await import("@tanstack/react-query");
   return {
-    usePermissions: () => ({ permissions: { manage: mocks.manage } }),
+    usePermissions: () => ({ permissions: { renew: mocks.manage } }),
     useRenewAgentCredentials: () => useMutation({ mutationFn: mocks.renew }),
   };
 });

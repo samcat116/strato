@@ -4320,7 +4320,7 @@ export interface paths {
          * Renew an agent's node credentials
          * @description Lets a registered node attest to SPIRE again. A node that was offline for longer than its SPIRE certificate lasts cannot rejoin by itself, because its join token works only once. Returns a `bootstrapCommand` to run on that node within an hour. It replaces the node's SPIRE identity and restarts its agents, and changes nothing else on the host.
          *
-         *     The agent record and its workload placements are kept. Nothing changes in SPIRE until the command runs, at which point the node's previous identity stops working. Calling this again invalidates a command that has not been run. Requires `manage` on the agent, and system admin while the agent hosts foreign-organization workloads.
+         *     The agent record and its workload placements are kept. Nothing changes in SPIRE until the command runs, at which point the node's previous identity stops working. Calling this again invalidates a command that has not been run. Requires `agent:renewCredentials`, which only system admins have unless a custom role grants it, and system admin while the agent hosts foreign-organization workloads.
          */
         post: operations["renewAgentCredentials"];
         delete?: never;

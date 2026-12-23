@@ -1182,7 +1182,9 @@ struct AgentController: RouteCollection {
         // Read before the check, so workloads that arrive in between aren't
         // counted as authorized.
         let coversForeignWorkloads = try await agent.hostsForeignWorkloads(on: req.db)
-        try await req.requireAgentAction("agent:manage", on: agent)
+        // Not `agent:manage`: the result is the node's identity, and with it the
+        // configuration of everything placed there. See the action's registry entry.
+        try await req.requireAgentAction("agent:renewCredentials", on: agent)
 
         guard let registry = OrgSPIREClientRegistry.fromApplication(req.application) else {
             throw Abort(
