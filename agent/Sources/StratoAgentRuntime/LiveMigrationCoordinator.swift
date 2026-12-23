@@ -163,11 +163,11 @@ actor LiveMigrationCoordinator {
             // not settled still owes its guest an answer first.
             desired[record.id] = nil
             if record.phase.isSettled {
+                // A later migration of the same VM owns its ports by now. What
+                // this one left on them is cleaned up once that one is over.
+                if records.values.contains(where: { $0.vmId == record.vmId && listed.contains($0.id) }) { continue }
                 do {
-                    // A later migration of the same VM owns its ports by now,
-                    // and cleans up after both.
-                    let isSuperseded = records.values.contains { $0.vmId == record.vmId && listed.contains($0.id) }
-                    if !isSuperseded { try await host.migrationClosed(record) }
+                    try await host.migrationClosed(record)
                     records[record.id] = nil
                 } catch {
                     logger.warning("Could not close a live migration yet", metadata: metadata(record, error))
@@ -499,7 +499,8 @@ actor LiveMigrationCoordinator {
         guard wanted != servedEndpoint else { return }
         // A guest may be arriving, or about to, through the one that is open.
         // This runs again once it has.
-        guard !needed || !workers.keys.contains(where: { records[$0]?.role == .target }) else { return }
+        let isInUse = listener != nil && workers.keys.contains { records[$0]?.role == .target }
+        guard !needed || !isInUse else { return }
         listener?.cancel()
         listener = nil
         boundPort = nil

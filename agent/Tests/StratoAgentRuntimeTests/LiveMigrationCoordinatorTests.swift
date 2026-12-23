@@ -146,8 +146,35 @@ struct LiveMigrationCoordinatorTests {
                 migrationId: UUID(), vmId: pair.vmId, directive: .run, peerSPIFFEID: "spiffe://strato.local/agent/next",
                 peerEndpoint: "127.0.0.1:1")
             await pair.target.apply([next], volumeIds: { _ in [] })
-            #expect(await pair.target.observed.map(\.role) == [.source], "only the new migration is left")
             #expect(pair.targetHost.closed == 0)
+
+            // The new one may never have touched the ports, so both are closed.
+            await pair.target.apply([], volumeIds: { _ in [] })
+            try await pair.wait("the new migration to end") {
+                await pair.target.observed.allSatisfy(\.phase.isSettled)
+            }
+            await pair.target.apply([], volumeIds: { _ in [] })
+            #expect(await pair.target.observed.isEmpty)
+            #expect(pair.targetHost.closed == 2)
+        }
+    }
+
+    @Test("A host still undoing one migration opens its port for the next")
+    func firstListenerWhileUndoing() async throws {
+        try await withPair { pair in
+            pair.sourceHost.stallSend()
+            try await pair.assign()
+            try await pair.wait("the transfer to start") { pair.world.guest(on: .source) == .sending }
+            pair.targetHost.failDiscarding(true)
+            try await pair.restartTarget(listenEndpoint: nil)
+            try await pair.wait("the first attempt to undo it") { pair.targetHost.discardAttempts > 0 }
+            #expect(await pair.target.boundPort == nil)
+            await pair.target.setListenEndpoint(PeerEndpoint(host: "127.0.0.1", port: 0))
+            _ = try await pair.targetEndpoint()
+
+            pair.targetHost.failDiscarding(false)
+            await pair.applySource(.cancel)
+            #expect(try await pair.settled() == .init(source: .retained, target: .absent))
         }
     }
 
@@ -401,7 +428,10 @@ struct LiveMigrationCoordinatorTests {
             target = Self.coordinator(targetHost, "\(root)/target")
         }
 
-        private static func coordinator(_ host: FakeHost, _ directory: String) -> LiveMigrationCoordinator {
+        private static func coordinator(
+            _ host: FakeHost, _ directory: String,
+            listenEndpoint: PeerEndpoint? = PeerEndpoint(host: "127.0.0.1", port: 0)
+        ) -> LiveMigrationCoordinator {
             var timing = LiveMigrationCoordinator.Timing()
             timing.connectRetry = .milliseconds(20)
             timing.settleRetry = .milliseconds(20)
@@ -414,7 +444,7 @@ struct LiveMigrationCoordinatorTests {
                 host: host,
                 journal: LiveMigrationJournal(
                     path: directory + "/" + LiveMigrationJournal.fileName, logger: logger),
-                listenEndpoint: PeerEndpoint(host: "127.0.0.1", port: 0),
+                listenEndpoint: listenEndpoint,
                 group: MultiThreadedEventLoopGroup.singleton, logger: logger, timing: timing)
         }
 
@@ -446,10 +476,12 @@ struct LiveMigrationCoordinatorTests {
             if let peerEndpoint { await applySource(.run, endpoint: peerEndpoint) }
         }
 
-        func restartTarget() async throws {
+        func restartTarget(
+            listenEndpoint: PeerEndpoint? = PeerEndpoint(host: "127.0.0.1", port: 0)
+        ) async throws {
             await target.stop()
             world.dropIncoming()
-            target = Self.coordinator(targetHost, directory(.target))
+            target = Self.coordinator(targetHost, directory(.target), listenEndpoint: listenEndpoint)
             await target.loadJournal()
             await target.resume()
         }
@@ -580,6 +612,8 @@ private final class FakeHost: LiveMigrationHost {
         var startFails = false
         var startStalls = false
         var closingFails = false
+        var discardingFails = false
+        var discardAttempts = 0
         var aborted = false
     }
 
@@ -608,6 +642,8 @@ private final class FakeHost: LiveMigrationHost {
     func failStart() { faults.withLock { $0.startFails = true } }
     func stallStart() { faults.withLock { $0.startStalls = true } }
     func releaseStart() { faults.withLock { $0.startStalls = false } }
+    func failDiscarding(_ fails: Bool) { faults.withLock { $0.discardingFails = fails } }
+    var discardAttempts: Int { faults.withLock { $0.discardAttempts } }
     func failClosing(once: Bool) { faults.withLock { $0.closingFails = once } }
 
     func currentSVID() async throws -> X509SVID { svid }
@@ -645,6 +681,11 @@ private final class FakeHost: LiveMigrationHost {
     }
     func guestArrived(_ vmId: String) async { world.record(.arrived) }
     func discardIncoming(_ vmId: String) async throws {
+        let fails = faults.withLock { faults in
+            faults.discardAttempts += 1
+            return faults.discardingFails
+        }
+        if fails { throw FakeFailure(text: "still busy") }
         world.place(.absent, on: side)
         world.record(.discarded)
     }
