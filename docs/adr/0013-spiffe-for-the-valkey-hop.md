@@ -59,7 +59,7 @@ The cost is that Valkey now also depends on Envoy and on the SPIRE agent.
 ## Evidence
 
 [`deploy/compose/tests/valkey-spiffe/run.sh`](https://github.com/samcat116/strato/tree/main/deploy/compose/tests/valkey-spiffe)
-runs this matrix on SPIRE 1.9.6, Envoy 1.39.0 and Valkey 9.1.5, with
+runs this matrix on SPIRE 1.9.6, Envoy 1.40.2 and Valkey 9.1.5, with
 certificates that live 40 seconds and a CA that lives 2 minutes.
 
 | Case | Result |
@@ -70,6 +70,7 @@ certificates that live 40 seconds and a CA that lives 2 minutes.
 | Expired certificate | Handshake fails |
 | Platform CA, wrong SPIFFE ID | Connects, but is not logged in: commands get `NOAUTH` |
 | Server is another platform workload | Envoy refuses it (`fail_verify_san`) |
+| Key exchange | Hybrid post-quantum (`X25519MLKEM768`), because the config names it: before 1.40, Envoy does not offer it to upstreams by default |
 | Certificate and CA rotation | No failed connection, and a connection held throughout stays open |
 | SPIRE agent stopped | Works until the certificates expire, then new connections fail; recovers when the agent returns |
 | ACL user deleted | New connections get `NOAUTH`, and open ones are closed |

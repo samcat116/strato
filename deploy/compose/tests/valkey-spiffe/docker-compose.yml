@@ -142,7 +142,7 @@ services:
       - valkey
 
   envoy:
-    image: envoyproxy/envoy:v1.39.0
+    image: envoyproxy/envoy:v1.40.2
     command: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "warning"]
     network_mode: "service:client"
     volumes:

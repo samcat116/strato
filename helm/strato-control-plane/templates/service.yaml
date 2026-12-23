@@ -21,3 +21,30 @@ spec:
   selector:
     {{- include "strato-control-plane.selectorLabels" . | nindent 4 }}
     app.kubernetes.io/component: control-plane
+{{- if and .Values.spire.enabled .Values.spire.envoy.enabled (include "strato-control-plane.metricsExposed" .) }}
+---
+# Headless Service for the Envoy sidecar's metrics, so Prometheus scrapes every
+# replica as its own target and the port is never published by service.type.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "strato-control-plane.fullname" . }}-envoy-metrics
+  labels:
+    {{- include "strato-control-plane.labels" . | nindent 4 }}
+    app.kubernetes.io/component: envoy-metrics
+  {{- with include "strato-control-plane.scrapeAnnotations" (dict "ctx" $ "port" .Values.spire.envoy.statsPort "path" "/stats/prometheus") }}
+  annotations:
+    {{- . | nindent 4 }}
+  {{- end }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+    - name: metrics
+      port: {{ .Values.spire.envoy.statsPort }}
+      targetPort: envoy-stats
+      protocol: TCP
+  selector:
+    {{- include "strato-control-plane.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: control-plane
+{{- end }}
