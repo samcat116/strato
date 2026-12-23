@@ -85,6 +85,8 @@ and prerequisite notes before treating it as enabled behavior. Code present in
 | [0009](./adr/0009-current-schema-baseline.md) | Current schema baseline |
 | [0010](./adr/0010-layer-network-acls-with-ovn-tiers.md) | Layer network ACLs with OVN tiers |
 | [0011](./adr/0011-keep-swift-tests-manual-in-pr-ci.md) | Keep Swift test runs manual in PR CI |
+| [0012](./adr/0012-refuse-checkpoints-on-non-qcow2-disks.md) | Refuse checkpoints on non-qcow2 disks |
+| [0013](./adr/0013-spiffe-for-the-valkey-hop.md) | SPIFFE for the control plane to Valkey (proposed) |
 
 Repository automation instructions under `docs/agents/` are intentionally
 excluded from the published site. Contributors should read the root `AGENTS.md`
