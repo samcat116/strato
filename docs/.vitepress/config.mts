@@ -107,6 +107,10 @@ export default defineConfig({
             text: 'ADR 0013: SPIFFE for the Valkey Hop',
             link: '/adr/0013-spiffe-for-the-valkey-hop',
           },
+          {
+            text: 'ADR 0014: Ceph RGW for Object Storage',
+            link: '/adr/0014-ceph-rgw-for-object-storage',
+          },
           { text: 'Authorization Edge Audit (July 2026)', link: '/architecture/authorization-edge-audit' }
         ]
       },
