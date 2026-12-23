@@ -73,9 +73,9 @@ placement retry/generation/replay/cleanup regressions are unchanged.
 - Track declarations, expanded cases, fixtures, skips, compilation, execution
   and runner queue separately. Parameterization alone is not a reduction.
 
-Swift PR validation does not compile or run test targets. These cuts primarily
-reduce maintenance and local/manual test work; they do not halve ordinary PR
-Actions costs. Focused validation and measured timings belong in the PR rather
+Automatic checks do not compile or run Swift test targets, apart from the focused
+agent protocol tests. These cuts primarily reduce maintenance and local/manual
+test work; they do not halve ordinary PR check costs. Focused validation and measured timings belong in the PR rather
 than treating source counts as runtime predictions.
 
 A single paired local health-suite benchmark used the same package path,

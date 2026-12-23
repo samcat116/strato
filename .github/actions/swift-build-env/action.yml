@@ -1,6 +1,22 @@
 name: Prepare Swift build environment
 description: Claim a persistent scratch slot, prune oversized trees, and resolve the SwiftPM cache.
 
+# claim-build-scratch.sh explains the pool of persistent scratch slots. The prune
+# only touches directories inside the claimed slot, because sibling jobs hold
+# other slots on the same volume. It keeps slots from growing without bound, and
+# doubles as the periodic cold rebuild that catches a tree only incremental
+# builds can still link.
+#
+# The SwiftPM cache (git mirrors, compiled manifests, binary artifacts) is
+# separate because it supports concurrent use by every pod. SwiftPM does not
+# create a missing cache root and fails on an unwritable one, so the last step
+# falls back to a cold pod-local directory when /cache/swiftpm is absent.
+#
+# Runner pods are capped at 4 CPUs, so builds pass `-j 4`: SwiftPM sizes its
+# parallelism from the host's core count, not the cgroup quota. They also pass
+# `--force-resolved-versions`, which builds exactly what Package.resolved pins
+# and skips the remote checks for branch-pinned dependencies.
+
 inputs:
   pool:
     description: Scratch-slot pool name. Leave empty when the job uses no persistent scratch tree.
@@ -8,10 +24,6 @@ inputs:
     default: ""
   scratch-dirs:
     description: Space-separated BUILD_SCRATCH_ROOT-relative directories to prune when oversized.
-    required: false
-    default: ""
-  orphan-dirs:
-    description: Space-separated obsolete BUILD_SCRATCH_ROOT-relative directories to remove.
     required: false
     default: ""
   max-size-gb:
@@ -38,12 +50,8 @@ runs:
       shell: bash
       env:
         SCRATCH_DIRS: ${{ inputs.scratch-dirs }}
-        ORPHAN_DIRS: ${{ inputs.orphan-dirs }}
         MAX_SIZE_GB: ${{ inputs.max-size-gb }}
       run: |
-        for relative in $ORPHAN_DIRS; do
-          rm -rf "$BUILD_SCRATCH_ROOT/$relative"
-        done
         for relative in $SCRATCH_DIRS; do
           scratch="$BUILD_SCRATCH_ROOT/$relative"
           if [ -d "$scratch" ]; then

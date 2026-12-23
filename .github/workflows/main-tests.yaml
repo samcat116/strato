@@ -3,17 +3,16 @@ run-name: "${{ inputs.validation_scope == 'agent-artifacts' && 'Agent artifacts'
 
 # The full Swift test suite, on demand only.
 #
-# PR Validation (build.yaml) is a compile check — it never runs `swift test` and
-# never builds the test targets. Nothing else in CI runs them either: this
-# workflow has no push, pull_request or schedule trigger, so it costs nothing
-# until someone starts it from the Actions tab (or `gh workflow run
-# main-tests.yaml --ref <branch>`).
+# Dagger compiles the production targets on every trail. Apart from the focused
+# agent protocol tests it never builds or runs test targets (ADR 0011), and
+# nothing else in CI does either: this workflow has no push, pull_request or
+# schedule trigger, so it costs nothing until someone starts it from the Actions
+# tab (or `gh workflow run main-tests.yaml --ref <branch>`).
 #
 # Run it before a risky merge, after a dependency bump, or when you want a
-# second opinion on a local failure. The two Swift jobs are a verbatim copy of
-# the test jobs build.yaml used to run, minus the paths-filter gating — a manual
-# full-scope run exercises every package. The agent-artifacts scope below
-# skips these broad jobs and validates only the exact bare-host release path.
+# second opinion on a local failure. A manual full-scope run exercises every
+# package. The agent-artifacts scope below skips these broad jobs and validates
+# only the exact bare-host release path.
 #
 # The third job covers something no workflow runs any more (see
 # `docker_source_build` below) and is opt-in because it costs ~40-60 minutes
@@ -48,8 +47,8 @@ concurrency:
 jobs:
   # ARC (actions-runner-controller) runner scale set. Scale-set runners match on
   # exactly one label — the installation name — so do not add `self-hosted` or
-  # arch labels here. See build.yaml for how the scratch-slot pool and the
-  # shared SwiftPM cache work; both are reused unchanged.
+  # arch labels here. See .github/actions/swift-build-env for how the
+  # scratch-slot pool and the shared SwiftPM cache work.
   test-packages:
     if: inputs.validation_scope != 'agent-artifacts'
     name: Test Swift Packages
@@ -59,13 +58,8 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      # `packages-tests`, not build.yaml's `packages` pool. Pool directories are
-      # created on demand (see claim-build-scratch.sh), so this needs no runner
-      # change — and it has to be separate for two reasons. The compile jobs
-      # build without `--build-tests` and these build with it, so sharing a slot
-      # would have each run churning the other's incremental state in both
-      # directions; and build.yaml's prune deletes the `shared`/`firecracker`
-      # subdirectories outright, which are exactly the trees this job builds.
+      # Pool directories are created on demand (see claim-build-scratch.sh), so
+      # a pool name needs no runner change.
       - name: Prepare Swift build environment
         uses: ./.github/actions/swift-build-env
         with:
@@ -159,9 +153,8 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      # Own pool, separate from build.yaml's `control-plane` — see the claim
-      # step in test-packages for why the compile jobs and the test jobs must
-      # not share slots.
+      # Own pool: this job and test-packages build disjoint component sets, so
+      # sharing one would have each landing on a slot warmed for the other.
       - name: Prepare Swift build environment
         uses: ./.github/actions/swift-build-env
         with:

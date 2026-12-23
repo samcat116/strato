@@ -5,6 +5,7 @@
 - **Deciders**: Sam Schmitt
 - **Scope**: STR-380, which Swift tests gate a pull request automatically
 - **Affects**: PR Validation (`build.yaml`), Full Test Suite (`main-tests.yaml`), PR evidence
+- **Updated**: 2026-12-23, the compile, protocol and frontend checks moved from PR Validation to Dagger. The decision is unchanged.
 
 ## Context
 
@@ -33,32 +34,33 @@ Options considered:
 
 ## Decision
 
-Swift test runs stay a human responsibility before merge. PR Validation
-promises compilation, plus the focused checks listed below, and nothing more.
-Its Swift jobs are named **Compile Swift Packages (tests not built)** and
-**Compile Control Plane (tests not built)**, so a green check is not read as
+Swift test runs stay a human responsibility before merge. Automatic checks
+promise compilation, plus the focused checks listed below, and nothing more.
+The Swift compile checks are named `*-build`, so a green check is not read as
 test evidence.
 
-What runs automatically on a pull request:
+What runs automatically before merge. The first five are
+[Dagger checks](../development/dagger-ci.md), which run on every trail:
 
 | Check | Trigger | What it proves |
 | --- | --- | --- |
-| Compile Swift Packages (tests not built) | agent, shared, CLI, API client, SwiftFirecracker, CI changes | Production targets compile on Linux |
-| Compile Control Plane (tests not built) | control-plane, shared, CI changes | Production targets compile on Linux |
-| Agent Protocol Contract | every PR | `swift test` for the protocol peers and the shared `AgentProtocolCompatibilityTests` and `AgentProtobuf` suites |
-| Frontend Lint & Build | web changes | Vitest unit tests and Playwright smoke tests against mocked APIs |
+| `agent-build`, `cli-build`, `client-build` | every trail | Production targets compile on Linux |
+| `control-plane-build` | every trail | Production targets compile on Linux |
+| `agent-protocol` | every trail | `swift test` for the protocol peers and the shared `AgentProtocolCompatibilityTests` and `AgentProtobuf` suites |
+| `web-test` | every trail | Vitest unit and component tests |
+| `web-browser` | every trail | Playwright smoke tests against mocked APIs |
 | Sandbox guest `test-init` | `sandbox-guest/**` changes | Rust fmt, tests and Clippy for the sandbox init and VM guest agent |
 | Helm chart tests | `helm/**` changes | Lint, templates and security checks |
 
 What does not run automatically:
 
-- Swift test targets outside the Agent Protocol Contract: not compiled, not run.
+- Swift test targets outside `agent-protocol`: not compiled, not run.
 - Control-plane tests that need PostgreSQL and cvc5.
 - Real VM, guest, OVN or end-to-end validation. The mocked browser tests do not
   cover a real control plane or guests.
 
-A skipped job reports as passing so that path filters stay safe for required
-checks. A skipped or compile-only check is never evidence that tests ran.
+A skipped GitHub job reports as passing so that path filters stay safe for
+required checks. A skipped or compile-only check is never evidence that tests ran.
 
 ## Consequences
 
@@ -70,6 +72,6 @@ checks. A skipped or compile-only check is never evidence that tests ran.
 - The cost of the policy is that a broken test target or a compile-safe
   regression can merge green, and is found by the next manual run.
 - Revisit this if such a regression reaches `main` and costs more than the
-  runner time saved. The first dial is option 2 (`--build-tests` on the PR
-  compile jobs). Decide flaky wall-clock tests before option 3 or 4.
+  runner time saved. The first dial is option 2 (`--build-tests` on the
+  compile checks). Decide flaky wall-clock tests before option 3 or 4.
 - This decision does not change branch protection, merge policy or deployment.

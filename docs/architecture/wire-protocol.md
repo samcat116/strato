@@ -82,9 +82,10 @@ bash scripts/check-agent-protocol.sh origin/main
 Tools are pinned to Buf 1.73.0 and SwiftProtobuf 1.38.1; ordinary application builds
 use the checked-in generated sources and do not need Buf. The checks enforce
 formatting, STANDARD lint, FILE breaking rules, the frozen initial v1 descriptor,
-generated-output consistency, and independent baseline/next peer fixtures. On PRs,
-CI additionally compares against the target branch. The initial cutover explicitly
-bootstraps this check when the target has no Protobuf schema.
+generated-output consistency, and independent baseline/next peer fixtures. On
+trails, Dagger additionally compares against the commit where the branch left
+`main`. The initial cutover explicitly bootstraps this check when the target has
+no Protobuf schema.
 
 Field semantics live beside their declarations in `workload.proto`. Its concise
 `Required:`, `Optional:`, and `Format:` annotations also drive validation and

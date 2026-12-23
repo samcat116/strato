@@ -3,6 +3,7 @@
 Strato's Dagger module is `.dagger/modules/strato-ci/main.dang`. It runs
 containerized checks locally with Docker and a local cache, and the same checks
 run on Dagger Cloud for Entire Trails (see [Dagger Cloud and Entire](#dagger-cloud-and-entire)).
+They are the only automatic run of these checks: GitHub Actions does not repeat them.
 Use Dagger **1.0.0**, matching the API version in the module's `dang.toml`.
 Local runs need no Dagger Cloud account.
 
@@ -59,13 +60,19 @@ the SDK release.
 | `web-test` | Vitest unit/component tests |
 | `web-build` | Next.js production build and TypeScript |
 | `web-browser` | Chromium smoke tests with the checked-in mock backend |
-| `agent-protocol` | Protobuf schema lint/breaking checks, generation drift, independent peers, and focused compatibility tests |
+| `agent-protocol` | Protobuf schema lint, breaking changes against the frozen v1 baseline and against `main`, generation drift, independent peers, and focused compatibility tests |
 | `api-types` | Regenerate OpenAPI TypeScript and compare with checked-in output |
 | `openapi` | Redocly OpenAPI lint |
 | `agent-build`, `cli-build`, `client-build`, `control-plane-build` | Swift 6.4 Linux production compilation |
-| `swift-format` | Strict formatting of the PR CI source and test folders |
+| `swift-format` | Strict formatting of every first-party source and test folder |
 | `docs` | VitePress build and internal page links |
 | `WorkspaceSDK.generate.stale` | Generated Dagger module files match `dagger generate` |
+
+`agent-protocol` compares the schemas with the commit where the work branched
+from `main`, using the public GitHub copy of `main` to find it. Comparing with
+the tip of `main` would report fields added there later as deletions. The check
+needs full Git history, so it fails in a shallow clone. A run on `main` itself
+has nothing to compare beyond the frozen baseline.
 
 Broad Swift suites remain opt-in; `agent-protocol` runs focused compatibility tests automatically:
 
@@ -86,10 +93,16 @@ The Dagger browser check does not exercise real passkeys, an actual control
 plane, or guest VMs. Containers running on macOS are Linux checks; macOS package
 resolution and native Apple Virtualization validation remain separate.
 
-The existing GitHub Actions workflows still handle automatic PR checks,
-releases, deployment, Helm, Rust guests, shell/artifact checks, and macOS
-validation. Dagger Cloud runs the checks for Entire Trails only; GitHub pull
-requests are still gated by Actions.
+GitHub Actions still handles releases, deployment, and the pull request checks
+that need something Dagger does not have or that only matter for a few paths:
+Helm, Rust guests, shell scripts, the Homebrew formula, the frontend image
+build, and macOS package resolution. See the
+[workflow reference](https://github.com/samcat116/strato/blob/main/.github/workflows/README.md).
+Do not add a check to both.
+
+Dagger Cloud runs for branches in this repository, including Dependabot's. A pull
+request from a fork gets no Dagger run, so push its branch here, or run
+`dagger check` locally, before merging it.
 
 ## Dagger Cloud and Entire
 

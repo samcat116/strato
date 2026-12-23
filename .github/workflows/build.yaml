@@ -1,11 +1,12 @@
 name: PR Validation
 
-# Broad Swift suites remain opt-in. The Agent Protocol Contract job runs the
-# focused wire compatibility tests because schema evolution must be checked
-# before merge, including when multiple branches add features concurrently.
-# The Swift compile jobs build production targets only: a green check means the
-# code compiles, not that its tests were built or run. ADR 0011
-# (docs/adr/0011-keep-swift-tests-manual-in-pr-ci.md) records that policy.
+# Dagger runs the checks that every change needs: Swift compilation and
+# formatting, the agent protocol contract, frontend lint/tests/build, OpenAPI and
+# docs. See docs/development/dagger-ci.md; do not add a copy of one here.
+#
+# This workflow holds what Dagger does not cover: work that needs a macOS runner
+# or a Docker daemon, and shell and release-packaging checks. Every job is gated
+# on the paths that affect it.
 on:
   pull_request:
     branches:
@@ -17,27 +18,22 @@ permissions:
   pull-requests: read # dorny/paths-filter reads changed files via the PR API
 
 # Cancel any in-progress run for the same PR when a new commit is pushed,
-# so stale runs don't tie up Swift runner capacity.
+# so stale runs don't tie up runners.
 concurrency:
   group: pr-validation-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  # Detect which parts of the repo changed so we can skip heavy jobs on
-  # e.g. docs-only PRs. Jobs are gated with `if:` (not workflow-level
+  # Detect which parts of the repo changed so each job runs only for changes
+  # that affect it. Jobs are gated with `if:` (not workflow-level
   # `on.paths`) so a skipped job still reports as a passing check — this
   # keeps them safe to use as required status checks in branch protection.
   changes:
     name: Detect changes
     runs-on: ubuntu-latest
     outputs:
-      web: ${{ steps.filter.outputs.web }}
-      cp_backend: ${{ steps.filter.outputs.cp_backend }}
       agent: ${{ steps.filter.outputs.agent }}
       shared: ${{ steps.filter.outputs.shared }}
-      cli: ${{ steps.filter.outputs.cli }}
-      api_client: ${{ steps.filter.outputs.api_client }}
-      openapi_spec: ${{ steps.filter.outputs.openapi_spec }}
       firecracker: ${{ steps.filter.outputs.firecracker }}
       install_script: ${{ steps.filter.outputs.install_script }}
       compose_scripts: ${{ steps.filter.outputs.compose_scripts }}
@@ -54,34 +50,17 @@ jobs:
         id: filter
         with:
           # `every`: a changed file matches a filter only if it matches ALL of
-          # that filter's patterns, which is what makes the `!` exclusions
-          # actually take effect. (With the default `some`, a file matching any
-          # single positive pattern matches the filter and negations are
-          # ignored — so `!control-plane/web/**` would be a no-op.) OR across
+          # that filter's patterns, which is what makes a `!` exclusion take
+          # effect. (With the default `some`, a file matching any single positive
+          # pattern matches the filter and negations are ignored.) OR across
           # directories is therefore expressed in each job's `if:` rather than
           # inside a single filter.
           predicate-quantifier: "every"
           filters: |
-            web:
-              - 'control-plane/web/**'
-            cp_backend:
-              - 'control-plane/**'
-              - '!control-plane/web/**'
             agent:
               - 'agent/**'
             shared:
               - 'shared/**'
-            cli:
-              - 'cli/**'
-            # The generated Swift client tracks the spec, which lives in the
-            # control plane — a spec-only change still has to rebuild it.
-            api_client:
-              - 'clients/swift/**'
-            # The spec on its own. Consumers of the generated client (the CLI,
-            # issue #779) need to rebuild when it changes, but not for every
-            # unrelated control-plane source edit that `cp_backend` matches.
-            openapi_spec:
-              - 'control-plane/Sources/App/openapi.yaml'
             firecracker:
               - 'SwiftFirecracker/**'
             # The node install script and its shell-level tests.
@@ -121,10 +100,8 @@ jobs:
             # A separate filter, not another pattern under `workflow`: with
             # `predicate-quantifier: every` a file would have to match BOTH
             # patterns to match the filter, so adding this there would make
-            # `workflow` unmatchable rather than broader. The two scripts are
-            # load-bearing for the Swift jobs — swift-build.sh wraps every
-            # build and claim-build-scratch.sh decides whether it is warm — so
-            # they gate the same jobs `workflow` does.
+            # `workflow` unmatchable rather than broader. The Homebrew and macOS
+            # jobs run scripts from this directory.
             ci_scripts:
               - '.github/scripts/**'
             docker_web:
@@ -141,54 +118,6 @@ jobs:
             # so changing either the rule or the test runs the shell job.
             docker_source_context:
               - '.dockerignore'
-
-  agent-protocol:
-    name: Agent Protocol Contract
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: vapor/swiftly-action@v0.2
-        with:
-          toolchain: "6.4.0"
-      - name: Install pinned protocol tools
-        run: bash scripts/install-agent-protocol-tools.sh
-      - name: Check schemas, generated output, and independent peers
-        env:
-          PROTOCOL_BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          source .build/agent-protocol-tools/env.sh
-          bash scripts/check-agent-protocol.sh "$PROTOCOL_BASE"
-
-  swift-format:
-    name: Swift Format Lint
-    needs: changes
-    # SwiftFirecracker/ is vendored and deliberately not linted, so
-    # firecracker-only changes don't trigger this job.
-    if: needs.changes.outputs.cp_backend == 'true' || needs.changes.outputs.agent == 'true' || needs.changes.outputs.shared == 'true' || needs.changes.outputs.cli == 'true' || needs.changes.outputs.api_client == 'true' || needs.changes.outputs.workflow == 'true'
-    # Lightweight formatting check — runs on GitHub-hosted runners to keep the
-    # Swift runner pool free for the heavy compile jobs. `swift format`
-    # ships with the toolchain, so no extra tooling is needed.
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - uses: vapor/swiftly-action@v0.2
-        with:
-          toolchain: "6.4.0"
-
-      - name: Lint Swift formatting
-        # --strict makes any lint finding a non-zero exit. The .swift-format
-        # config at the repo root is picked up automatically via --recursive.
-        run: |
-          swift format lint --strict --recursive --parallel \
-            control-plane/Sources control-plane/Tests \
-            agent/Sources agent/Tests \
-            shared/Sources shared/Tests \
-            cli/Sources cli/Tests \
-            clients/swift/Sources clients/swift/Tests
 
   install-script:
     name: Shell Scripts
@@ -365,251 +294,6 @@ jobs:
         run: |
           .github/scripts/smoke-test-homebrew-formula.sh \
             strato.rb "$TAP_REPO" "$TAG"
-
-  lint-and-build-frontend:
-    name: Frontend Lint & Build
-    needs: changes
-    if: needs.changes.outputs.web == 'true' || needs.changes.outputs.cp_backend == 'true' || needs.changes.outputs.workflow == 'true'
-    # Lightweight Bun job — runs on GitHub-hosted runners to keep the
-    # Swift runner pool free for the heavy compile jobs.
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Install dependencies
-        working-directory: control-plane/web
-        run: bun install --frozen-lockfile
-
-      # `src/types/openapi.ts` is generated from the spec and checked in, so
-      # editors and CI see the same types. Regenerating must be a no-op.
-      - name: Check generated API types are current
-        working-directory: control-plane/web
-        run: |
-          bun run generate:api-types
-          git diff --exit-code -- src/types/openapi.ts \
-            || { echo "::error::src/types/openapi.ts is stale — run 'bun run generate:api-types' in control-plane/web"; exit 1; }
-
-      - name: Run linting
-        working-directory: control-plane/web
-        run: bun run lint
-
-      - name: Run unit and component tests
-        working-directory: control-plane/web
-        run: bun run test
-
-      - name: Install Playwright Chromium
-        working-directory: control-plane/web
-        run: bunx playwright install --with-deps chromium
-
-      - name: Run browser smoke tests
-        working-directory: control-plane/web
-        run: bun run test:e2e
-
-      - name: Build frontend
-        working-directory: control-plane/web
-        run: bun run build
-
-  openapi-validate:
-    name: OpenAPI Spec Validation
-    needs: changes
-    if: needs.changes.outputs.cp_backend == 'true' || needs.changes.outputs.workflow == 'true'
-    # Lightweight validity check of the spec-first OpenAPI document (issue
-    # #557). The swift-openapi-generator build plugin is the authoritative
-    # validator (it fails the Swift build on an invalid spec); this job gives
-    # fast feedback without the multi-minute Swift build. Runs on a
-    # GitHub-hosted runner to keep the Swift runner pool free.
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Lint OpenAPI document
-        run: bunx @redocly/cli@1 lint control-plane/Sources/App/openapi.yaml
-
-  # The two Swift compile jobs below run concurrently on the ARC scale set.
-  # Each claims its own slot from a persistent pool of warm build trees (see
-  # the comment on the claim step) so two jobs never write the same tree.
-  #
-  # ARC (actions-runner-controller) runner scale set. Scale-set runners
-  # match on exactly one label — the installation name — so do not add
-  # `self-hosted` or arch labels here.
-  #
-  # Jobs run directly on the runner pod: the scale set's runner image must provide
-  # the Swift 6.4.0 toolchain (and git, which SwiftPM needs). They used to run
-  # in an official Swift job container, but that pulled the
-  # multi-GB Swift image through dind on every job. vapor/swiftly-action is
-  # still not an option on ARC pods ($USER is unset, so it sources
-  # /home//.local/.../env.sh) — a toolchain bump means rebuilding the runner
-  # image together with the Dockerfiles.
-  build-swift-packages:
-    name: Compile Swift Packages (tests not built)
-    needs: changes
-    if: needs.changes.outputs.agent == 'true' || needs.changes.outputs.shared == 'true' || needs.changes.outputs.cli == 'true' || needs.changes.outputs.api_client == 'true' || needs.changes.outputs.cp_backend == 'true' || needs.changes.outputs.firecracker == 'true' || needs.changes.outputs.workflow == 'true' || needs.changes.outputs.ci_scripts == 'true'
-    runs-on: swift-runners-strato
-    # Backstop for a hung build: the default 360-minute timeout would pin a
-    # scarce runner-pool slot for six hours.
-    timeout-minutes: 60
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      # Build state lives in a scratch dir on a persistent hostPath instead of
-      # actions/cache: the GitHub cache never helped here — PR-scoped saves
-      # are unreadable by sibling PRs and nothing on main saves the key, so
-      # every run paid a ~5 minute 1.4GB upload for a restore that always
-      # missed. A pod-local dir under RUNNER_TOOL_CACHE was no better:
-      # /home/runner/_work is an emptyDir and every job gets a fresh pod, so it
-      # started empty every time.
-      #
-      # The build tree is claimed by the "Claim build scratch slot" step below
-      # and exported as BUILD_SCRATCH_ROOT. A single shared tree would not work
-      # — SwiftPM locks a scratch directory exclusively, so concurrent jobs
-      # would serialize — so the homelab role provisions a POOL of
-      # interchangeable slots and each job flocks one for its duration. The pool
-      # is sized above the number of runner pods the scheduler admits, so a job
-      # never waits; if every slot is somehow busy the claim degrades to the old
-      # pod-local cold path rather than queueing. Never assume
-      # BUILD_SCRATCH_ROOT is warm or even shared: it is whichever of those two
-      # the claim step resolved to.
-      #
-      # The SwiftPM shared cache (git mirrors, compiled manifests, binary
-      # artifacts) lives on a hostPath — /cache/swiftpm — mounted into every
-      # runner pod from the (single-node) runner host, provisioned by the
-      # github_runner Ansible role in samcat116/homelab (ghr_swiftpm_cache_*).
-      # The "Resolve SwiftPM shared cache path" step below probes that mount and
-      # exports SWIFTPM_CACHE_PATH: it uses /cache/swiftpm when it is present and
-      # writable, and otherwise falls back to a pod-local (cold) directory. That
-      # guard matters because SwiftPM does NOT create a missing cache root on its
-      # own — pointing --cache-path at an unwritable /cache/swiftpm fails the
-      # build outright ("error: invalid access to /cache/swiftpm"), so the mount
-      # being absent must degrade to cold rather than break the run. The two
-      # mounts are separate on purpose: the SwiftPM cache is built for
-      # concurrent multi-process access and is shared by every pod at once,
-      # while a scratch tree takes an exclusive lock and so has to be claimed
-      # one job at a time.
-      #
-      # Runner pods request and cap 4 CPU each, which is why the builds below
-      # pass a matching `-j 4`: SwiftPM sizes its own parallelism from the
-      # host's core count, not the cgroup quota, so without it a pod spawns 16
-      # compile jobs inside a 4-core budget and thrashes.
-      #
-      # Each job prunes only the scratch dirs inside the slot it claimed —
-      # sibling jobs hold other slots on the same volume, so wiping anything
-      # above the claimed slot would delete an in-flight build tree.
-      #
-      # This prune is load-bearing now that the trees persist: it is what keeps
-      # a slot from growing without bound across the many branches that pass
-      # through it, and it doubles as the periodic cold rebuild that catches a
-      # tree only incremental builds can still link.
-      #
-      # --force-resolved-versions builds exactly what Package.resolved pins and
-      # skips re-resolution. With a cold cache the win is small (it avoids the
-      # remote branch checks that the branch-pinned deps — swift-scim and
-      # webauthn-swift at main, swift-toml at master — force
-      # on every unforced resolve), but it also makes CI build the pinned graph
-      # rather than silently re-resolving. NOTE that makes a Package.swift change
-      # with an uncommitted Package.resolved a build failure instead of a silent
-      # re-resolve — intended, but a behavior change for anyone who forgets.
-      # Claims one slot from the "packages" pool and exports BUILD_SCRATCH_ROOT.
-      # Separate pool from the control-plane job: the two build disjoint
-      # component sets, so sharing a pool would have each of them repeatedly
-      # landing on a slot warmed for the other.
-      - name: Prepare Swift build environment
-        uses: ./.github/actions/swift-build-env
-        with:
-          pool: packages
-          scratch-dirs: agent cli api-client
-          orphan-dirs: shared firecracker
-
-      # There is no standalone shared/ or SwiftFirecracker/ build step: both are
-      # `.package(path:)` dependencies of the agent (and shared/ of the control
-      # plane too), so this step already compiles every one of their targets
-      # that anything consumes. They only ever built separately so their test
-      # targets had somewhere to run, and nothing runs tests here now.
-      #
-      # Each package's step is gated on the paths that affect it: the job as a
-      # whole also runs for spec-only changes (which rebuild the API client), and
-      # those should not pay for an agent build.
-      #
-      # `!cancelled()` rather than plain `if:` so a broken package still lets the
-      # others report — one red step should not hide the state of the rest.
-      - name: Build Agent
-        if: ${{ needs.changes.outputs.shared == 'true' || needs.changes.outputs.agent == 'true' || needs.changes.outputs.firecracker == 'true' || needs.changes.outputs.workflow == 'true' }}
-        working-directory: agent
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/swift-build.sh" "$BUILD_SCRATCH_ROOT/agent" -j 4 --cache-path "$SWIFTPM_CACHE_PATH" --force-resolved-versions
-
-      # Gated on the API client and the spec too (issue #779): the CLI is built
-      # against the generated `StratoAPIClient`, so a breaking change to
-      # `control-plane/Sources/App/openapi.yaml` has to fail the CLI build and
-      # not just the client's. `openapi_spec` rather than `cp_backend`: only the
-      # spec can break this build, and the CLI now runs the generator plugin
-      # over a 15k-line document — no reason to charge every control-plane PR
-      # for it.
-      - name: Build CLI
-        if: ${{ !cancelled() && (needs.changes.outputs.cli == 'true' || needs.changes.outputs.api_client == 'true' || needs.changes.outputs.openapi_spec == 'true' || needs.changes.outputs.workflow == 'true') }}
-        working-directory: cli
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/swift-build.sh" "$BUILD_SCRATCH_ROOT/cli" -j 4 --cache-path "$SWIFTPM_CACHE_PATH" --force-resolved-versions
-
-      # The generated API client (issue #583). Its openapi.yaml is a symlink to
-      # the control plane's, so a spec change that breaks generation fails here
-      # rather than in a downstream consumer.
-      - name: Build Swift API Client
-        if: ${{ !cancelled() && (needs.changes.outputs.api_client == 'true' || needs.changes.outputs.openapi_spec == 'true' || needs.changes.outputs.workflow == 'true') }}
-        working-directory: clients/swift
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/swift-build.sh" "$BUILD_SCRATCH_ROOT/api-client" -j 4 --cache-path "$SWIFTPM_CACHE_PATH" --force-resolved-versions
-
-      # The flock holder is a detached process, so the lock would also be
-      # released when the ephemeral pod exits. Release it explicitly anyway:
-      # that invariant belongs to how the runners are deployed, not to this
-      # workflow, and a slot leaked to a 24h sleep would cost a pool slot.
-      - name: Release build scratch slot
-        if: always()
-        run: kill "$BUILD_SCRATCH_HOLDER_PID" 2>/dev/null || true
-
-  # Control-plane compile check. No Postgres, no cvc5, no test run: the suite
-  # that needed them does not run on PRs anymore.
-  build-control-plane:
-    name: Compile Control Plane (tests not built)
-    needs: changes
-    if: needs.changes.outputs.cp_backend == 'true' || needs.changes.outputs.shared == 'true' || needs.changes.outputs.workflow == 'true' || needs.changes.outputs.ci_scripts == 'true'
-    runs-on: swift-runners-strato
-    # Backstop for a hung build (see the packages job above).
-    timeout-minutes: 60
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      # Own pool, not just an own directory: this job and the packages job build
-      # disjoint component sets, so sharing one pool would have each of them
-      # repeatedly claiming a slot warmed for the other. See the claim step in
-      # the packages job for how slots work.
-      - name: Prepare Swift build environment
-        uses: ./.github/actions/swift-build-env
-        with:
-          pool: control-plane
-          scratch-dirs: control-plane
-          orphan-dirs: control-plane-postgres
-
-      - name: Build Control Plane
-        working-directory: control-plane
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/swift-build.sh" "$BUILD_SCRATCH_ROOT/control-plane" -j 4 --cache-path "$SWIFTPM_CACHE_PATH" --force-resolved-versions
-
-      # The detached flock holder dies with the pod, but a leaked one would park
-      # a pool slot on a 24h sleep.
-      - name: Release build scratch slot
-        if: always()
-        run: kill "$BUILD_SCRATCH_HOLDER_PID" 2>/dev/null || true
 
   # Resolving on macOS must retain the Linux-only package pins. Dependencies
   # use `.when(platforms:)` rather than host-conditional manifest branches.
