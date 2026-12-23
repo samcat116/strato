@@ -1409,7 +1409,8 @@ guardrail can move them:
   hierarchy overhaul), a delegated org admin must not force-offline,
   deregister, or restart an agent carrying another tenant's workloads. Being a
   `forbid`, it beats every `permit` — `platform-system-admin` included, which
-  is why it names `!principal.systemAdmin` explicitly.
+  is why it exempts system admins explicitly. Service accounts and workloads are
+  never exempt.
 
   `Agent.hostsForeignWorkloads` costs a workload inventory, so the entity-slice
   loader fills the attribute in only for the actions
