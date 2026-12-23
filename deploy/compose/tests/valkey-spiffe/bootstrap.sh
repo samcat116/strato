@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Registers the two platform workloads and hands spire-agent-cp what
 # ../../spiffe/agent-cp-entrypoint.sh expects.
+#
+# This is not ../../spiffe/bootstrap.sh on purpose. The lab needs 40 second
+# certificates and an entry for Valkey, which the deployment does not have yet,
+# and it always starts empty, so it has no entries to update. The control-plane
+# entry keeps the deployment's SPIFFE ID, parent and selector.
 set -euo pipefail
 
 # Compose runs this again whenever it starts a dependent service.
