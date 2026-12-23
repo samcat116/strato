@@ -415,7 +415,8 @@ would refuse the list to a credential that may read everything on it (STR-203).
 Retired actions are gone from the seeded roles, the catalog, and `can-i`. A new
 guardrail that names one is refused with the reason. A role or credential
 written with one alongside live actions sheds it, so existing automation and
-edits of older roles keep working. They stay declared in the Cedar schema, in
+edits of older roles keep working; hand-written role text may keep the name, which
+grants nothing and is left out of the role's action list. They stay declared in the Cedar schema, in
 `IAMRoleRegistry.retiredActions`, and **must not be deleted from it**: a stored
 row that names an undeclared action fails validation, and the policy-set cache
 drops the whole row, which for a guardrail means every ceiling in it.

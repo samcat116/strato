@@ -16,6 +16,26 @@ import Vapor
 /// data and bump nothing.
 enum RoleStore {
 
+    // MARK: - Reading a stored role
+
+    /// A stored role's text and actions as clients see them, without the
+    /// retired actions an older release wrote (STR-410).
+    ///
+    /// Text the server generated from an action list is generated again from
+    /// the live ones. An editor tells picked actions from hand-written Cedar by
+    /// comparing the text with the canonical permit for `actions`, so the two
+    /// have to agree. Hand-written text comes back exactly as stored.
+    static func presented(_ role: IAMRoleDefinition, id: UUID) -> Prepared {
+        let live = role.actions.filter { !IAMRoleRegistry.retiredActions.contains($0) }
+        guard !live.isEmpty, live.count < role.actions.count else {
+            return Prepared(cedarText: role.cedarText, actions: role.actions)
+        }
+        let generated = role.cedarText == RoleDescriptor.canonicalPermitText(id: id, actions: role.actions)
+        return Prepared(
+            cedarText: generated ? RoleDescriptor.canonicalPermitText(id: id, actions: live) : role.cedarText,
+            actions: live)
+    }
+
     // MARK: - Preparing a write
 
     /// The Cedar text and derived action list a write will store.

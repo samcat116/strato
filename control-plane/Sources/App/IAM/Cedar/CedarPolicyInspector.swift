@@ -100,8 +100,13 @@ enum CedarPolicyInspector {
             principal["op"]?.stringValue == "All"
         else { throw CedarRoleTextError.boundPrincipalScope }
 
-        let actions = try actionScope(est)
-        guard !actions.isEmpty else { throw CedarRoleTextError.noActions }
+        let named = try actionScope(est)
+        guard !named.isEmpty else { throw CedarRoleTextError.noActions }
+        // Text written before an action was retired still names it. The name
+        // grants nothing, so it stays in the text and out of the derived list,
+        // and an edit of the rest is not refused over it.
+        let actions = named.filter { !IAMRoleRegistry.retiredActions.contains($0) }
+        if actions.isEmpty { throw CedarRoleTextError.unknownAction(named[0]) }
         for action in actions where !IAMRoleRegistry.allActions.contains(action) {
             throw CedarRoleTextError.unknownAction(action)
         }

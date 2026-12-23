@@ -71,6 +71,41 @@ struct RetiredActionTests {
         #expect(readOnly == .readOnly)
     }
 
+    @Test("A role stored with a retired action reads and edits as if it never had it")
+    func storedRoleEdits() throws {
+        func prepare(_ id: UUID, actions: [String]? = nil, cedarText: String? = nil) throws -> RoleStore.Prepared {
+            try RoleStore.prepare(
+                id: id, actions: actions, cedarText: cedarText,
+                existingRoles: RoleDescriptor.seededDefaults(), engine: SwiftCedarEngine())
+        }
+        func stored(_ id: UUID, _ text: String) -> IAMRoleDefinition {
+            IAMRoleDefinition(
+                id: id, name: "vm-auditor", ownerType: .organization, ownerID: UUID(),
+                cedarText: text, actions: ["vm:list", "vm:read"], managed: false)
+        }
+
+        // Picked from the list: the role reads as the canonical permit for its
+        // live actions, which is how the editor knows it was picked.
+        let id = UUID()
+        let canonical = RoleDescriptor.canonicalPermitText(id: id, actions: ["vm:list", "vm:read"])
+        let picked = RoleStore.presented(stored(id, canonical), id: id)
+        #expect(picked.actions == ["vm:read"])
+        #expect(try prepare(id, actions: picked.actions) == picked)
+
+        // Hand-written: the condition survives, and the text saves again as is.
+        let conditioned = canonical.replacingOccurrences(
+            of: "};", with: "}\nwhen { resource has environment && resource.environment == \"staging\" };")
+        #expect(conditioned != canonical)
+        let written = RoleStore.presented(stored(id, conditioned), id: id)
+        #expect(written == RoleStore.Prepared(cedarText: conditioned, actions: ["vm:read"]))
+        #expect(try prepare(id, cedarText: written.cedarText) == written)
+
+        // Text of nothing but retired actions would grant nothing.
+        #expect(throws: CedarRoleTextError.unknownAction("vm:list")) {
+            try prepare(id, cedarText: RoleDescriptor.canonicalPermitText(id: id, actions: ["vm:list"]))
+        }
+    }
+
     @Test("Policy naming only retired actions is refused, and so is any guardrail naming one")
     func writesRefuseRetiredActions() {
         // Shedding everything would leave an empty role, or a credential with
