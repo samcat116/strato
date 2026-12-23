@@ -214,6 +214,33 @@ final class ProjectListVisibilityTests {
         }
     }
 
+    /// The candidates used to come from membership rows, so this caller's own
+    /// project was missing from the list while the item route served it
+    /// (STR-410).
+    @Test("A binding in an organization the caller is not a member of shows its project")
+    func bindingWithoutMembershipShowsTheProject() async throws {
+        try await withApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let fixture = try await makeFixture(app, prefix: "Outside")
+            let outsider = try await builder.createUser(
+                username: "outside-reader", email: "outside-reader@example.com")
+            let token = try await outsider.generateAPIKey(on: app.db)
+
+            #expect(try await projectNames(app, "/api/projects", token: token).isEmpty)
+
+            try await RoleBindingService.grant(
+                principalType: .user, principalID: outsider.id!, role: .viewer,
+                nodeType: .project, nodeID: fixture.folderProject.id!, createdBy: nil, on: app.db)
+
+            try await app.test(.GET, "/api/projects/\(fixture.folderProject.id!)") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                #expect(res.status == .ok, "\(res.status): \(res.body.string)")
+            }
+            #expect(try await projectNames(app, "/api/projects", token: token) == ["Outside Folder Project"])
+        }
+    }
+
     // MARK: - The other doors onto the same inventory
 
     @Test("The organization hierarchy tree hides projects, VMs and folders the caller cannot read")

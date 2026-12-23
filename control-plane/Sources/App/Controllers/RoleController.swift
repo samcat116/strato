@@ -231,6 +231,8 @@ struct RoleController: RouteCollection {
         // same content `bindable` and the catalog already hand out.
         if let owner = try owner(of: role) {
             try await owner.requirePolicyAdmin(write: false, req: req)
+        } else {
+            req.markUndecidedRead()
         }
         return try RoleDTO(role)
     }
@@ -390,6 +392,7 @@ struct RoleController: RouteCollection {
     /// it describes the software, not any deployment's policy.
     func actions(req: Request) async throws -> ActionCatalogResponse {
         _ = try req.auth.require(User.self)
+        req.markUndecidedRead()
         return Self.actionCatalog()
     }
 

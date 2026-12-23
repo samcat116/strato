@@ -88,14 +88,14 @@ struct ResourceQuotaController: RouteCollection {
         switch level {
         case "organization":
             if organizationIDs.isEmpty {
-                return []
+                return try await readableQuotas([], on: req).map { ResourceQuotaResponse(from: $0) }
             }
             query = query.filter(\.$organization.$id ~~ organizationIDs)
                 .filter(\.$organizationalUnit.$id == nil)
                 .filter(\.$project.$id == nil)
         case "project":
             if visibility.reachesNoProject {
-                return []
+                return try await readableQuotas([], on: req).map { ResourceQuotaResponse(from: $0) }
             }
             query = query.filter(\.$project.$id != nil)
             if let candidates = visibility.candidateProjectIDs {
@@ -103,7 +103,7 @@ struct ResourceQuotaController: RouteCollection {
             }
         case "organizational_unit":
             if ouIDs.isEmpty {
-                return []
+                return try await readableQuotas([], on: req).map { ResourceQuotaResponse(from: $0) }
             }
             query = query.filter(\.$organizationalUnit.$id ~~ ouIDs)
                 .filter(\.$project.$id == nil)
@@ -113,7 +113,7 @@ struct ResourceQuotaController: RouteCollection {
             // that `readableQuotas` decides each one they belong in the
             // unfiltered list.
             if organizationIDs.isEmpty, ouIDs.isEmpty, visibility.reachesNoProject {
-                return []
+                return try await readableQuotas([], on: req).map { ResourceQuotaResponse(from: $0) }
             }
             query = query.group(.or) { anyQuota in
                 if !organizationIDs.isEmpty {

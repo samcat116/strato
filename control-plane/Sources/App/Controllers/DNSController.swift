@@ -75,7 +75,7 @@ struct DNSController: RouteCollection {
             query = query.filter(\.$project.$id == requestedProjectID)
         } else {
             let resolved = try await ProjectVisibility.resolve(on: req)
-            guard !resolved.reachesNoProject else { return [] }
+            guard try await !resolved.listsNoRows(on: req) else { return [] }
             if let candidates = resolved.candidateProjectIDs {
                 query = query.filter(\.$project.$id ~~ candidates)
             }

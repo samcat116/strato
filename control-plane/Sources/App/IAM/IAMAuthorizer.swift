@@ -269,7 +269,12 @@ enum IAMAuthorizer {
         app: Application,
         db: any Database
     ) async throws -> [IAMNode: CedarCheckDecision] {
-        guard !nodes.isEmpty else { return [:] }
+        guard !nodes.isEmpty else {
+            // A list scoped through the evaluator that had no rows to ask
+            // about. The handler did its check; there was nothing to deny.
+            state.decisionEvaluated.withLockedValue { $0 = true }
+            return [:]
+        }
         let clock = ContinuousClock()
         let start = clock.now
         return try await withSpan("iam.authorize_batch", ofKind: .internal) { span in
@@ -562,6 +567,19 @@ extension Request {
     func markRowScopedAuthorization() async throws {
         iamAuthState.decisionEvaluated.withLockedValue { $0 = true }
         try await denyRestrictedCredential(on: .rowScopedMutation)
+    }
+
+    /// Declare that this read has nothing for the evaluator to decide: it
+    /// returns reference data that describes the software (the action catalog,
+    /// the seeded platform roles).
+    /// Satisfies the default-deny middleware's handler assertion.
+    ///
+    /// Unlike `markRowScopedAuthorization()` it serves any credential, however
+    /// restricted: a read of this kind reveals nothing about a resource the
+    /// credential was scoped away from. Never use it for a list of resources,
+    /// even one that turned out empty; scope that with `canFilter`.
+    func markUndecidedRead() {
+        iamAuthState.decisionEvaluated.withLockedValue { $0 = true }
     }
 
     /// Refuse a restricted credential that reached a surface with no evaluator
