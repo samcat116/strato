@@ -89,10 +89,10 @@ placeholder images or endpoints and are not installation fixtures.
 For a fresh install:
 
 ```bash
-helm install strato . -n strato-test --create-namespace -f staging-values.yaml
+helm install strato . -n strato-test --create-namespace -f staging-values.yaml --wait
 kubectl rollout status deployment/strato-strato-control-plane -n strato-test
 kubectl get pods -n strato-test
-kubectl logs deployment/strato-strato-control-plane -n strato-test \
+kubectl logs -l app.kubernetes.io/component=control-plane -n strato-test \
   -c strato-control-plane
 ```
 
@@ -121,8 +121,8 @@ Then upgrade the image in the first terminal:
 helm upgrade strato . -n strato-test -f staging-values.yaml \
   --set replicaCount=2 --set image.tag=<new-version> --wait
 kubectl rollout status deployment/strato-strato-control-plane -n strato-test
-kubectl logs deployment/strato-strato-control-plane -n strato-test \
-  -c strato-control-plane --prefix=true
+kubectl logs -l app.kubernetes.io/component=control-plane -n strato-test \
+  -c strato-control-plane --prefix=true --tail=-1
 ```
 
 The strategy command must print `Recreate`. The pod watch must show every old
@@ -134,8 +134,10 @@ observing an up-to-date schema. Helm hook status is not part of this flow.
 For the failure path, deploy a test-only image containing an intentionally
 failing migration. The new pod must remain unready, rollout status must fail,
 and the pod log must contain the migration error. `Recreate` intentionally
-leaves no old serving pod in this case; terminate the failed new pods before
-rolling back to an old image:
+leaves no old serving pod in this case. Terminate the failed new pods before
+rolling back to an old image, and if any migration was applied, restore the
+database too (see "Rolling back after migrations" in
+`docs/deployment/kubernetes.md`):
 
 ```bash
 helm upgrade strato . -n strato-test -f staging-values.yaml \

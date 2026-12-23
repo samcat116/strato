@@ -136,8 +136,10 @@ the control plane, which is the same trust level a direct database write
 already needed.
 
 This recovery path is currently documented for Docker Compose only; on
-Kubernetes, run the same subcommand in a control-plane pod
-(`kubectl exec deploy/strato-control-plane -- ./App grant-platform-admin …`).
+Kubernetes, find a control-plane pod with
+`kubectl get pods -l app.kubernetes.io/component=control-plane` and run the same
+subcommand in it
+(`kubectl exec <pod> -c strato-control-plane -- ./App grant-platform-admin …`).
 
 ### With a real hostname
 
@@ -417,7 +419,7 @@ so services wait for what they need. The control plane, for example, waits up to
   and reaches the control plane. The web UI can work while this one fails.
 - `proxy` is healthy when a browser could reach the control plane.
 
-If one is unhealthy, `docker inspect --format '{{json .State.Health.Log}}'` on
+If one is unhealthy, <code v-pre>docker inspect --format '{{json .State.Health.Log}}'</code> on
 its container shows the reason.
 
 On `down` and on `up -d` upgrades the control plane drains in-flight requests

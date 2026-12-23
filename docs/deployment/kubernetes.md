@@ -24,6 +24,11 @@ for reproducible installations and include those image values in your
 production values file. If using local builds, make both images available to
 every eligible cluster node instead.
 
+The bundled PostgreSQL uses an image from Bitnami's archive
+(`docker.io/bitnamilegacy/postgresql`), which gets no security updates. It suits
+evaluation; for production, use an external database with
+`postgresql.enabled=false` and `externalDatabase.*`.
+
 For local browser access, forward the frontend service:
 
 ```bash
@@ -126,9 +131,10 @@ against `spire.<host>:443` — outbound-443-only, the friendliest shape for
 nodes behind home networks. The chart points `EXTERNAL_HOSTNAME` at
 `agents.<host>`, so the bootstrap command and telemetry-ingest origin the UI
 hands you already target the passthrough listener — no manual rewrite needed.
-`TLSRoute` is an experimental Gateway API channel; the chart pins
-`gateway.networking.k8s.io/v1alpha2` for it, matching Envoy Gateway's
-experimental install. Deploying Envoy Gateway itself, and DNS for the three
+The chart uses `TLSRoute` `gateway.networking.k8s.io/v1` when the cluster serves
+it and `v1alpha2` otherwise. Tools that render without asking the cluster, such
+as `helm template`, need `--api-versions gateway.networking.k8s.io/v1/TLSRoute`
+to get `v1`. Deploying Envoy Gateway itself, and DNS for the three
 hosts (external-dns needs `--source=gateway-httproute` and
 `--source=gateway-tlsroute`), are infrastructure concerns handled outside the
 chart.
@@ -324,6 +330,46 @@ The chart still ships startup/liveness/readiness probes and a `preStop` drain
 delay so old requests and agent WebSockets receive the configured shutdown
 budget. See [Health checks & controlled deploys](/deployment/health-checks) for
 what each probe promises and which knobs to raise for a slow database or ingress.
+
+### Rolling back after migrations
+
+`helm rollback` restores the old image, not the old database. A control plane
+refuses to start on a database that a newer build has migrated, so rolling back
+across a migration needs the backup taken before the upgrade. Changes made since
+that backup are lost.
+
+Before upgrading, note the current revision with `helm history strato` and take
+a backup:
+
+```bash
+PGPASSWORD=$(kubectl get secret strato-strato-credentials \
+  -o jsonpath='{.data.db-password}' | base64 -d)
+
+kubectl exec strato-postgresql-0 -c postgresql -- env PGPASSWORD="$PGPASSWORD" \
+  pg_dump -Fc -U vapor_username vapor_database > strato-before-upgrade.dump
+```
+
+To go back, stop any HPA that can rescale the Deployment, stop the control
+plane, restore the backup, then roll back. Chart and image return together:
+
+```bash
+kubectl scale deployment/strato-strato-control-plane --replicas=0
+kubectl wait --for=delete pod --timeout=120s \
+  -l app.kubernetes.io/component=control-plane
+
+kubectl exec strato-postgresql-0 -c postgresql -- env PGPASSWORD="$PGPASSWORD" \
+  psql -v ON_ERROR_STOP=1 -U vapor_username vapor_database \
+  -c 'DROP SCHEMA public CASCADE' -c 'CREATE SCHEMA public'
+kubectl exec -i strato-postgresql-0 -c postgresql -- env PGPASSWORD="$PGPASSWORD" \
+  pg_restore --exit-on-error --no-owner -U vapor_username -d vapor_database \
+  < strato-before-upgrade.dump
+
+helm rollback strato <previous-revision> --wait
+```
+
+If the new version is only failing to start and you have no backup, fix forward:
+upgrading again to a build that supports the applied migrations recovers the
+release. The backup does not cover the SPIRE database or uploaded images.
 
 ### Agent wire-version transitions
 

@@ -27,8 +27,13 @@ hypervisor hosts outside the cluster and connect in over SPIFFE mTLS. See
 ```bash
 kubectl get pods
 kubectl get events --sort-by=.metadata.creationTimestamp | tail -20
-kubectl logs deployment/strato-strato-control-plane --tail=100
+kubectl logs -l app.kubernetes.io/component=control-plane \
+  -c strato-control-plane --tail=100
 ```
+
+Select control-plane pods by that label. `kubectl logs` or `kubectl exec` on
+`deployment/strato-strato-control-plane` can pick the wrong pod, because the
+Deployment's selector also matches the release's other Strato pods.
 
 ## Pod issues
 
@@ -142,6 +147,18 @@ unique tag per build or `kubectl rollout restart` as above.
 For a fast inner loop, prefer `swift build` / `swift test` locally and the
 Docker Compose stack; see [Local Development](/development/local-development).
 
+### PostgreSQL pod stuck in ImagePullBackOff
+
+Charts from before December 2026 use `docker.io/bitnami/postgresql`, whose
+versioned tags Bitnami has removed. Update the chart, or point the old one at
+the archive copy of the same image:
+
+```bash
+helm upgrade strato . -f my-values.yaml \
+  --set global.security.allowInsecureImages=true \
+  --set postgresql.image.repository=bitnamilegacy/postgresql
+```
+
 ## SPIRE issues
 
 SPIRE is mandatory (`spire.enabled=true` — the chart refuses to render
@@ -155,7 +172,7 @@ control plane's workload entry.
 kubectl logs statefulset/strato-strato-control-plane-spire-server
 kubectl logs daemonset/strato-strato-control-plane-spire-agent
 kubectl logs job/strato-strato-control-plane-spire-entry-bootstrap
-kubectl logs deployment/strato-strato-control-plane -c envoy-sidecar
+kubectl logs -l app.kubernetes.io/component=control-plane -c envoy-sidecar
 ```
 
 If agents can't connect, check the entry-bootstrap Job completed and the
@@ -202,6 +219,10 @@ kubectl exec -i strato-postgresql-0 -- \
   env PGPASSWORD="$PGPASSWORD" psql -U vapor_username vapor_database < backup.sql
 ```
 
+This restore expects an empty database. To go back to an older version after an
+upgrade, follow
+[Rolling back after migrations](/deployment/kubernetes#rolling-back-after-migrations).
+
 ## Complete reset
 
 ```bash
@@ -216,6 +237,6 @@ helm install strato .
 
 ## Getting help
 
-1. Check logs first: `kubectl logs deployment/strato-strato-control-plane --tail=100`
+1. Check logs first: `kubectl logs -l app.kubernetes.io/component=control-plane -c strato-control-plane --tail=100`
 2. Check recent events: `kubectl get events --sort-by=.metadata.creationTimestamp | tail -20`
 3. [Strato issues](https://github.com/samcat116/strato/issues)

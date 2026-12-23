@@ -26,6 +26,63 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- if .Values.postgresql.enabled }}
+      # The SPIRE datastore is the `spire` database in the bundled PostgreSQL,
+      # which the bitnami subchart does not create. This runs before the server
+      # rather than in a Helm hook: post-install hooks wait for `--wait`, and
+      # `--wait` waits for this pod, so a hook would deadlock the install.
+      # Idempotent: creates the role and database only when missing, and
+      # re-syncs the role password to its Secret. With an external database,
+      # provisioning is the operator's responsibility.
+      initContainers:
+        - name: spire-db-init
+          image: {{ .Values.spire.database.initImage | quote }}
+          env:
+            - name: PGHOST
+              value: "{{ include "strato-control-plane.databaseWaitHost" . }}"
+            - name: PGPORT
+              value: "{{ include "strato-control-plane.databasePort" . }}"
+            - name: PGUSER
+              value: postgres
+            - name: PGDATABASE
+              value: postgres
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: "{{ include "strato-control-plane.databaseSecretName" . }}"
+                  key: postgres-admin-password
+            - name: SPIRE_DB_USER
+              value: "{{ .Values.spire.database.username }}"
+            - name: SPIRE_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  {{- if .Values.spire.database.existingSecret }}
+                  name: {{ .Values.spire.database.existingSecret }}
+                  key: {{ .Values.spire.database.existingSecretPasswordKey }}
+                  {{- else }}
+                  name: {{ include "strato-control-plane.fullname" . }}-spire
+                  key: database-password
+                  {{- end }}
+          command:
+            - sh
+            - -c
+            # psql variables (:'...') keep the credentials out of SQL string
+            # interpolation; format()+\gexec makes each statement conditional.
+            # ALTER ROLE always runs so the role password follows the secret.
+            - |
+              set -eu
+              until pg_isready -q -t 2; do echo waiting for database; sleep 2; done
+              psql -v ON_ERROR_STOP=1 \
+                --set=spire_user="$SPIRE_DB_USER" \
+                --set=spire_password="$SPIRE_DB_PASSWORD" <<'SQL'
+              SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', :'spire_user', :'spire_password')
+              WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'spire_user')\gexec
+              SELECT format('ALTER ROLE %I LOGIN PASSWORD %L', :'spire_user', :'spire_password')\gexec
+              SELECT format('CREATE DATABASE spire OWNER %I', :'spire_user')
+              WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'spire')\gexec
+              SQL
+              echo "spire database ready"
+      {{- end }}
       containers:
         - name: spire-server
           image: "{{ .Values.spire.image.repository }}:{{ .Values.spire.image.tag }}"

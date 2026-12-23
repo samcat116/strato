@@ -156,6 +156,19 @@ Defaults to spire.<webHost>.
 {{- end }}
 
 {{/*
+TLSRoute API version. Clusters that serve the stable v1 get it, because newer
+Gateway API releases deprecate v1alpha2. Older clusters, and renders without a
+cluster (`helm template` without --api-versions), keep v1alpha2.
+*/}}
+{{- define "strato-control-plane.gateway.tlsRouteAPIVersion" -}}
+{{- if .Capabilities.APIVersions.Has "gateway.networking.k8s.io/v1/TLSRoute" -}}
+gateway.networking.k8s.io/v1
+{{- else -}}
+gateway.networking.k8s.io/v1alpha2
+{{- end -}}
+{{- end }}
+
+{{/*
 Name of the Gateway the routes attach to (parentRef). Defaults to the chart's
 own Gateway (<fullname>) when gateway.name is unset.
 */}}

@@ -108,9 +108,9 @@ service:
 #   spire.<host>   -> TLSRoute passthrough -> SPIRE server node API (:8081);
 #                     SPIRE does its own TLS
 #
-# TLSRoute is still an experimental Gateway API channel: the chart pins
-# gateway.networking.k8s.io/v1alpha2 for it (shipped by Envoy Gateway's
-# experimental install). Gateway/GatewayClass/HTTPRoute use the stable v1.
+# TLSRoute uses gateway.networking.k8s.io/v1 when the cluster serves it and
+# falls back to v1alpha2 (the experimental channel of older Gateway API
+# releases). Gateway/GatewayClass/HTTPRoute use the stable v1.
 gateway:
   enabled: false
 
@@ -422,9 +422,21 @@ strato:
   # by an external gateway or LoadBalancer not managed by this chart.
   httpTlsEnabled: null
 
+# The bitnami subchart refuses any image outside docker.io/bitnami unless this is
+# set, including Bitnami's own archive (see postgresql.image below).
+global:
+  security:
+    allowInsecureImages: true
+
 # PostgreSQL configuration
 postgresql:
   enabled: true
+  # Bitnami removed its versioned images from docker.io/bitnami. The same tags
+  # live on in docker.io/bitnamilegacy, an archive that gets no security
+  # updates. For production, prefer an external database
+  # (postgresql.enabled=false with externalDatabase.*).
+  image:
+    repository: bitnamilegacy/postgresql
   auth:
     database: vapor_database
     username: vapor_username
@@ -446,18 +458,17 @@ postgresql:
     persistence:
       enabled: true
       size: 20Gi
-      
+    resources:
+      limits:
+        cpu: 1000m
+        memory: 2Gi
+      requests:
+        cpu: 500m
+        memory: 1Gi
+
   metrics:
     enabled: false
-    
-  resources:
-    limits:
-      cpu: 1000m
-      memory: 2Gi
-    requests:
-      cpu: 500m
-      memory: 1Gi
-    
+
 # External PostgreSQL configuration (if postgresql.enabled is false)
 externalDatabase:
   host: ""
@@ -764,13 +775,13 @@ spire:
 
   # Database configuration (uses the same PostgreSQL as control plane).
   # With the bundled Postgres the chart provisions the `spire` database and
-  # role automatically (spire-db-init-job.yaml); with an external database
-  # create them yourself, using either the password from the <fullname>-spire
-  # secret or — when the external role's password is imposed on you —
-  # existingSecret below.
+  # role automatically (an init container on the SPIRE server pod); with an
+  # external database create them yourself, using either the password from the
+  # <fullname>-spire secret or — when the external role's password is imposed
+  # on you — existingSecret below.
   database:
     username: spire
-    # Image for the provisioning job (needs psql; only used when
+    # Image for that init container (needs psql and pg_isready; only used when
     # postgresql.enabled).
     initImage: postgres:17-alpine
     # Leave empty to auto-generate a strong password on first install; it is
