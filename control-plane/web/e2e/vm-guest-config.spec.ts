@@ -38,16 +38,16 @@ test("a viewer does not fetch privileged guest file content", async ({ page }) =
   const state = await fixture(page, false);
   await page.goto("/vms/vm-1");
   await expect(page.getByText("Guest configuration", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Edit configuration" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Edit Configuration" })).toHaveCount(0);
   expect(state.reads()).toBe(0);
 });
 
 test("invalid editor input stays inline and never sends a mutation", async ({ page }) => {
   const state = await fixture(page);
   await page.goto("/vms/vm-1");
-  await page.getByRole("button", { name: "Edit configuration" }).click();
+  await page.getByRole("button", { name: "Edit Configuration" }).click();
   await page.getByLabel("Configuration JSON").fill("invalid JSON");
-  await page.getByRole("button", { name: "Save desired configuration" }).click();
+  await page.getByRole("button", { name: "Save Desired Configuration" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "Enter valid JSON" })).toBeVisible();
   expect(state.writes()).toBe(0);
 });
@@ -56,12 +56,12 @@ test("a lost acceptance retries with the same key and never claims observed conv
   const state = await fixture(page);
   await page.goto("/vms/vm-1");
   await expect(page.getByText("STR92_SECRET_SENTINEL", { exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "Edit configuration" }).click();
+  await page.getByRole("button", { name: "Edit Configuration" }).click();
   await page.getByLabel("Configuration JSON").fill("null");
-  await page.getByRole("button", { name: "Save desired configuration" }).click();
+  await page.getByRole("button", { name: "Save Desired Configuration" }).click();
   await expect(page.getByRole("dialog").getByRole("alert")).toBeVisible();
   await expect(page.getByLabel("Configuration JSON")).toHaveValue("null");
-  await page.getByRole("button", { name: "Save desired configuration" }).click();
+  await page.getByRole("button", { name: "Save Desired Configuration" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(state.writes()).toBe(2);
   expect(state.keys[0]).toBeTruthy();

@@ -113,7 +113,7 @@ export function OIDCProvidersSection({
             onClick={openCreate}
           >
             <Plus className="h-4 w-4" />
-            Add Provider
+            Create Provider
           </Button>
         )}
       </CardHeader>

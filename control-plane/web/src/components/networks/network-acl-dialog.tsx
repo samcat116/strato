@@ -1,5 +1,7 @@
 "use client";
 
+import { Field } from "@/components/ui/field";
+import { RowAction } from "@/components/ui/row-action";
 import { errorMessage } from "@/lib/errors";
 
 import { useState } from "react";
@@ -16,7 +18,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { NativeSelect } from "@/components/ui/native-select";
 import {
@@ -387,22 +388,15 @@ function NetworkACLManager({
                 )}
               </div>
               {canManage && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  className="shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                  onClick={() => void handleDeleteRule(rule)}
-                  disabled={busyRuleId === rule.id || isMutating}
-                  aria-label={`Delete ${rule.direction} rule ${rule.ruleNumber}`}
+                <RowAction
+                  icon={Trash2}
+                  label={`Delete ${rule.direction} rule ${rule.ruleNumber}`}
                   title="Delete rule"
-                >
-                  {busyRuleId === rule.id ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Trash2 className="h-4 w-4" />
-                  )}
-                </Button>
+                  destructive
+                  onClick={() => void handleDeleteRule(rule)}
+                  disabled={isMutating}
+                  busy={busyRuleId === rule.id}
+                />
               )}
             </li>
           ))}
@@ -446,7 +440,10 @@ function NetworkACLManager({
         {canManage && (
           <div className="min-w-0 space-y-4 sm:overflow-y-auto">
             <form onSubmit={handleAddRule}>
-              <div className="space-y-4 rounded-md border border-border p-4">
+              <fieldset
+                disabled={isMutating}
+                className="min-w-0 space-y-4 rounded-md border border-border p-4"
+              >
                 <div className="flex items-center justify-between gap-3">
                   <p className="text-sm font-medium text-foreground">Add rule</p>
                   <p className="text-xs text-muted-foreground">
@@ -455,8 +452,7 @@ function NetworkACLManager({
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-2">
-                    <Label htmlFor="naclRuleNumber">Rule number</Label>
+                  <Field id="naclRuleNumber" label="Rule number">
                     <Input
                       id="naclRuleNumber"
                       type="number"
@@ -467,11 +463,9 @@ function NetworkACLManager({
                       onChange={(event) =>
                         setForm({ ...form, ruleNumber: event.target.value })
                       }
-                      disabled={isMutating}
                     />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="naclDirection">Direction</Label>
+                  </Field>
+                  <Field id="naclDirection" label="Direction">
                     <NativeSelect
                       id="naclDirection"
                       value={form.direction}
@@ -481,14 +475,12 @@ function NetworkACLManager({
                           direction: event.target.value as NetworkACLRuleDirection,
                         })
                       }
-                      disabled={isMutating}
                     >
                       <option value="ingress">Ingress</option>
                       <option value="egress">Egress</option>
                     </NativeSelect>
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="naclAction">Action</Label>
+                  </Field>
+                  <Field id="naclAction" label="Action">
                     <NativeSelect
                       id="naclAction"
                       value={form.action}
@@ -498,14 +490,12 @@ function NetworkACLManager({
                           action: event.target.value as NetworkACLRuleAction,
                         })
                       }
-                      disabled={isMutating}
                     >
                       <option value="allow">Allow</option>
                       <option value="deny">Deny</option>
                     </NativeSelect>
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="naclEthertype">Ethertype</Label>
+                  </Field>
+                  <Field id="naclEthertype" label="Ethertype">
                     <NativeSelect
                       id="naclEthertype"
                       value={form.ethertype}
@@ -516,17 +506,15 @@ function NetworkACLManager({
                           remoteCIDR: "",
                         })
                       }
-                      disabled={isMutating}
                     >
                       <option value="ipv4">IPv4</option>
                       <option value="ipv6">IPv6</option>
                     </NativeSelect>
-                  </div>
+                  </Field>
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-2">
-                    <Label htmlFor="naclProtocol">Protocol</Label>
+                  <Field id="naclProtocol" label="Protocol">
                     <NativeSelect
                       id="naclProtocol"
                       value={form.protocol}
@@ -538,18 +526,17 @@ function NetworkACLManager({
                           portMax: "",
                         })
                       }
-                      disabled={isMutating}
                     >
                       <option value="">Any</option>
                       <option value="tcp">TCP</option>
                       <option value="udp">UDP</option>
                       <option value="icmp">ICMP</option>
                     </NativeSelect>
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="naclRemoteCIDR">
-                      {form.direction === "ingress" ? "Source" : "Destination"} CIDR
-                    </Label>
+                  </Field>
+                  <Field
+                    id="naclRemoteCIDR"
+                    label={form.direction === "ingress" ? "Source CIDR" : "Destination CIDR"}
+                  >
                     <Input
                       id="naclRemoteCIDR"
                       required
@@ -559,17 +546,16 @@ function NetworkACLManager({
                         setForm({ ...form, remoteCIDR: event.target.value })
                       }
                       className="font-mono"
-                      disabled={isMutating}
                     />
-                  </div>
+                  </Field>
                 </div>
 
                 {hasPorts && (
                   <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-2">
-                      <Label htmlFor="naclPortMin">
-                        {isIcmp ? "ICMP type" : "Port from"}
-                      </Label>
+                    <Field
+                      id="naclPortMin"
+                      label={isIcmp ? "ICMP type" : "Port from"}
+                    >
                       <Input
                         id="naclPortMin"
                         type="number"
@@ -580,13 +566,12 @@ function NetworkACLManager({
                         onChange={(event) =>
                           setForm({ ...form, portMin: event.target.value })
                         }
-                        disabled={isMutating}
                       />
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="naclPortMax">
-                        {isIcmp ? "ICMP code" : "Port to"}
-                      </Label>
+                    </Field>
+                    <Field
+                      id="naclPortMax"
+                      label={isIcmp ? "ICMP code" : "Port to"}
+                    >
                       <Input
                         id="naclPortMax"
                         type="number"
@@ -597,9 +582,8 @@ function NetworkACLManager({
                         onChange={(event) =>
                           setForm({ ...form, portMax: event.target.value })
                         }
-                        disabled={isMutating}
                       />
-                    </div>
+                    </Field>
                     <p className="-mt-2 text-xs text-muted-foreground col-span-2">
                       {isIcmp
                         ? "Leave both empty for all ICMP; a type may be supplied without a code."
@@ -608,8 +592,7 @@ function NetworkACLManager({
                   </div>
                 )}
 
-                <div className="space-y-2">
-                  <Label htmlFor="naclDescription">Description (optional)</Label>
+                <Field id="naclDescription" label="Description (optional)">
                   <Input
                     id="naclDescription"
                     maxLength={4096}
@@ -618,14 +601,12 @@ function NetworkACLManager({
                     onChange={(event) =>
                       setForm({ ...form, description: event.target.value })
                     }
-                    disabled={isMutating}
                   />
-                </div>
+                </Field>
 
                 <Button
                   type="submit"
-                  className="bg-primary hover:bg-primary/90"
-                  disabled={isMutating || acl.rules.length >= MAX_NETWORK_ACL_RULES}
+                  disabled={acl.rules.length >= MAX_NETWORK_ACL_RULES}
                 >
                   {createRule.isPending ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -634,7 +615,7 @@ function NetworkACLManager({
                   )}
                   Add Rule
                 </Button>
-              </div>
+              </fieldset>
             </form>
             <div className="flex justify-end">
               <Button

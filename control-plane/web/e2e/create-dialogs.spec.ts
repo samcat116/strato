@@ -98,8 +98,8 @@ test.describe("in a 1280×720 window", () => {
     { path: "/sites", button: "Create Site" },
     { path: "/projects", button: "Create Project" },
     { path: "/settings/api-keys", button: "Create API Key", submit: "Create Key" },
-    { path: "/settings/organization", button: "Add Provider", tab: "OIDC" },
-    { path: "/settings/organization", button: "Add Stream", tab: "SSF" },
+    { path: "/settings/organization", button: "Create Provider", tab: "OIDC" },
+    { path: "/settings/organization", button: "Create Stream", tab: "SSF" },
     { path: "/settings/webhooks", button: "Create Webhook" },
   ]) {
     test(`${button} shows the whole form at once`, async ({ page }) => {
@@ -110,16 +110,21 @@ test.describe("in a 1280×720 window", () => {
     });
   }
 
-  test("every Create VM tab shows its whole form at once", async ({ page }) => {
-    await fixture(page);
-    const dialog = await openDialog(page, "/vms", "Create VM");
-    for (const tab of await dialog.getByRole("tab").all()) {
-      await tab.click();
-      await expect(tab).toHaveAttribute("aria-selected", "true");
-      await expect(dialog.getByRole("button", { name: "Create VM" })).toBeInViewport({ ratio: 1 });
-      expect(await scrolledParts(dialog), (await tab.textContent()) ?? "").toEqual([]);
-    }
-  });
+  for (const { path, button } of [
+    { path: "/vms", button: "Create VM" },
+    { path: "/images", button: "Add Image" },
+  ]) {
+    test(`every ${button} tab shows its whole form at once`, async ({ page }) => {
+      await fixture(page);
+      const dialog = await openDialog(page, path, button);
+      for (const tab of await dialog.getByRole("tab").all()) {
+        await tab.click();
+        await expect(tab).toHaveAttribute("aria-selected", "true");
+        await expect(dialog.locator("button[type=submit]")).toBeInViewport({ ratio: 1 });
+        expect(await scrolledParts(dialog), (await tab.textContent()) ?? "").toEqual([]);
+      }
+    });
+  }
 });
 
 test("a rejected VM returns to the tab and field that need attention", async ({ page }) => {

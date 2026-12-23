@@ -1,10 +1,11 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Field } from "@/components/ui/field";
+import { FormDialogFrame } from "@/components/ui/form-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { usePermissions } from "@/lib/hooks/use-permissions";
 import { useAcceptedMutation } from "@/lib/hooks/use-accepted-mutation";
@@ -43,8 +44,7 @@ export function VMGuestConfigurationCard({ vm }: { vm: VM }) {
     setOpen(false);
   }
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
+  async function submit() {
     setError(null);
     let guestConfig: GuestConfig | null;
     try {
@@ -75,12 +75,12 @@ export function VMGuestConfigurationCard({ vm }: { vm: VM }) {
     <CardHeader className="flex flex-row justify-between items-center">
       <CardTitle>Guest configuration</CardTitle>
       {permissions.configure && <Button variant="outline" onClick={beginEdit}
-        disabled={!vm.guestAgentEnabled || !config.data || mutation.isLoading}>Edit configuration</Button>}
+        disabled={!vm.guestAgentEnabled || !config.data || mutation.isLoading}>Edit Configuration</Button>}
       {permissions.configure && config.data?.status === "failed" && <Button
         disabled={mutation.isLoading} onClick={() => {
           setError(null);
           void replace({ guestConfig: desired ?? null, retry: true });
-        }}>Retry failed generation</Button>}
+        }}>Retry Failed Generation</Button>}
     </CardHeader>
     <CardContent className="space-y-3">
       {!vm.guestAgentEnabled && <p>The guest agent was not enabled for this VM.</p>}
@@ -110,20 +110,31 @@ export function VMGuestConfigurationCard({ vm }: { vm: VM }) {
         {(config.data.status === "pending" || !config.data.status) && <p>Awaiting current guest read-back. Desired state does not imply convergence.</p>}
       </>}
       {error && !open && <p role="alert">{error}</p>}
-      <Dialog open={permissions.configure && open} onOpenChange={(value) => { if (!mutation.isLoading) setOpen(value); }}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>Edit desired guest configuration</DialogTitle>
-            <DialogDescription>Use packages, files, services and sysctls arrays. Services control boot enablement. Null, empty arrays and removed entries withdraw management without reversing guest changes.</DialogDescription>
-          </DialogHeader>
-          <form onSubmit={submit} className="space-y-4">
-            <label htmlFor="guest-config-json">Configuration JSON</label>
-            <Textarea id="guest-config-json" value={text} onChange={(event) => setText(event.target.value)}
-              disabled={mutation.isLoading} className="font-mono min-h-64" />
-            {error && <p role="alert">{error}</p>}
-            <Button type="submit" disabled={mutation.isLoading}>Save desired configuration</Button>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <FormDialogFrame
+        open={permissions.configure && open}
+        onOpenChange={setOpen}
+        size="lg"
+        title="Edit desired guest configuration"
+        description="Use packages, files, services and sysctls arrays. Services control boot enablement. Null, empty arrays and removed entries withdraw management without reversing guest changes."
+        submitLabel="Save Desired Configuration"
+        isPending={mutation.isLoading}
+        onSubmit={() => void submit()}
+      >
+        <Field id="guest-config-json" label="Configuration JSON">
+          <Textarea
+            id="guest-config-json"
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            spellCheck={false}
+            className="min-h-64 font-mono"
+          />
+        </Field>
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
+      </FormDialogFrame>
     </CardContent>
   </Card>;
 }

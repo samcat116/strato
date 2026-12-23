@@ -2,18 +2,15 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, Loader2, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { AlertTriangle, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { confirmAction } from "@/providers/confirmation-provider";
+import { CheckboxField } from "@/components/ui/checkbox-field";
+import { Field } from "@/components/ui/field";
+import { FormDialogFrame } from "@/components/ui/form-dialog";
+import { RowAction } from "@/components/ui/row-action";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -62,7 +59,6 @@ function nicGateways(nic: VMNetworkInterface): string[] {
 export function VMNetworkCard({ vm }: { vm: VM }) {
   const interfaces = vm.networkInterfaces ?? [];
   const [showAttach, setShowAttach] = useState(false);
-  const [detachNIC, setDetachNIC] = useState<VMNetworkInterface | null>(null);
   const [networkId, setNetworkId] = useState("");
   const [mtu, setMTU] = useState("");
   const [attachSecurityGroupIds, setAttachSecurityGroupIds] = useState<string[]>(
@@ -119,8 +115,14 @@ export function VMNetworkCard({ vm }: { vm: VM }) {
     });
   };
 
-  const detach = (nic: VMNetworkInterface) => {
+  const detach = async (nic: VMNetworkInterface) => {
     if (!nic.id) return;
+    const confirmed = await confirmAction({
+      title: "Detach network interface",
+      description: `Detach ${nic.deviceName}? The VM may become networkless. Addresses, security groups, and a floating IP remain reserved until the agent confirms the device is absent.`,
+      confirmLabel: "Detach",
+    });
+    if (!confirmed) return;
     void run({
       busyKey: nic.id,
       intentKey: JSON.stringify(["DELETE", `/api/vms/${vm.id}/interfaces/${nic.id}`, null]),
@@ -133,7 +135,6 @@ export function VMNetworkCard({ vm }: { vm: VM }) {
       },
       errorMessage: "Failed to detach network interface",
       successMessage: `Detaching ${nic.deviceName}`,
-      onSuccess: () => setDetachNIC(null),
     });
   };
 
@@ -322,33 +323,28 @@ export function VMNetworkCard({ vm }: { vm: VM }) {
                         <>
                           {(nic.attachmentState === "attach_failed" ||
                             nic.attachmentState === "detach_failed") && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              aria-label={`Retry ${nic.deviceName}`}
+                            <RowAction
+                              icon={RotateCcw}
+                              label={`Retry ${nic.deviceName}`}
+                              title="Retry"
                               onClick={() => retry(nic)}
                               disabled={mutationPending}
-                            >
-                              {busyKey === nic.id ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                              ) : (
-                                <RotateCcw className="h-4 w-4" />
-                              )}
-                            </Button>
+                              busy={busyKey === nic.id}
+                            />
                           )}
                           {nic.id &&
                             nic.attachmentState !== "attaching" &&
                             nic.attachmentState !== "detaching" &&
                             nic.attachmentState !== "detach_failed" && (
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                aria-label={`Detach ${nic.deviceName}`}
-                                onClick={() => setDetachNIC(nic)}
+                              <RowAction
+                                icon={Trash2}
+                                label={`Detach ${nic.deviceName}`}
+                                title="Detach"
+                                destructive
+                                onClick={() => void detach(nic)}
                                 disabled={mutationPending}
-                              >
-                                <Trash2 className="h-4 w-4 text-destructive" />
-                              </Button>
+                                busy={busyKey === nic.id}
+                              />
                             )}
                         </>
                       )}
@@ -382,142 +378,85 @@ export function VMNetworkCard({ vm }: { vm: VM }) {
         )}
         </CardContent>
       </Card>
-      <Dialog
+      <FormDialogFrame
         open={showAttach}
         onOpenChange={(open) => (open ? setShowAttach(true) : resetAttach())}
+        title="Attach Network Interface"
+        description="The interface receives the lowest free net0–net7 slot. QEMU can attach it while this VM is running or stopped."
+        submitLabel="Attach Interface"
+        pendingLabel="Attaching…"
+        isPending={isSubmitting}
+        disabled={mutationPending || !networkId}
+        onSubmit={attach}
       >
-        <DialogContent className="bg-card border-border text-foreground">
-          <DialogHeader>
-            <DialogTitle>Attach network interface</DialogTitle>
-            <DialogDescription>
-              The interface receives the lowest free net0–net7 slot. QEMU can
-              attach it while this VM is running or stopped.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 py-2">
-            <div className="space-y-2">
-              <Label htmlFor="attach-network">Network</Label>
-              <NativeSelect
-                id="attach-network"
-                value={networkId}
-                onChange={(event) => setNetworkId(event.target.value)}
-                disabled={mutationPending || networks.length === 0}
-              >
-                <option value="" disabled>
-                  Select a network
+        <Field id="attach-network" label="Network">
+          <NativeSelect
+            id="attach-network"
+            value={networkId}
+            onChange={(event) => setNetworkId(event.target.value)}
+            disabled={networks.length === 0}
+          >
+            <option value="" disabled>
+              Select a network
+            </option>
+            {networks
+              .filter((network) => network.id)
+              .map((network) => (
+                <option key={network.id} value={network.id!}>
+                  {network.name} ({network.subnet})
                 </option>
-                {networks
-                  .filter((network) => network.id)
-                  .map((network) => (
-                    <option key={network.id} value={network.id!}>
-                      {network.name} ({network.subnet})
-                    </option>
-                  ))}
-              </NativeSelect>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="attach-mtu">MTU (optional)</Label>
-              <Input
-                id="attach-mtu"
-                type="number"
-                min="68"
-                max="65535"
-                placeholder="Network default"
-                value={mtu}
-                onChange={(event) => setMTU(event.target.value)}
-                disabled={mutationPending}
-              />
-            </div>
-            {showSecurityGroups && (
-              <div className="space-y-2">
-                <Label>Security groups</Label>
-                <div className="grid gap-2 rounded-md border border-border p-3 sm:grid-cols-2">
-                  {securityGroups.map((group) => {
-                    const checked = attachSecurityGroupIds.includes(group.id);
-                    const atLimit =
+              ))}
+          </NativeSelect>
+        </Field>
+        <Field id="attach-mtu" label="MTU (optional)">
+          <Input
+            id="attach-mtu"
+            type="number"
+            min="68"
+            max="65535"
+            placeholder="Network default"
+            value={mtu}
+            onChange={(event) => setMTU(event.target.value)}
+          />
+        </Field>
+        {showSecurityGroups && (
+          <div
+            role="group"
+            aria-labelledby="attach-security-groups"
+            className="space-y-2"
+          >
+            <Label id="attach-security-groups">Security groups</Label>
+            <div className="grid gap-2 rounded-md border border-border p-3 sm:grid-cols-2">
+              {securityGroups.map((group) => {
+                const checked = attachSecurityGroupIds.includes(group.id);
+                return (
+                  <CheckboxField
+                    key={group.id}
+                    id={`attach-security-group-${group.id}`}
+                    label={group.name}
+                    checked={checked}
+                    disabled={
                       !checked &&
-                      attachSecurityGroupIds.length >= MAX_SECURITY_GROUPS_PER_NIC;
-                    return (
-                      <label
-                        key={group.id}
-                        className="flex items-center gap-2 text-sm"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          disabled={mutationPending || atLimit}
-                          onChange={() =>
-                            setAttachSecurityGroupIds((current) =>
-                              checked
-                                ? current.filter((id) => id !== group.id)
-                                : [...current, group.id]
-                            )
-                          }
-                          className="size-4 shrink-0 accent-primary"
-                        />
-                        {group.name}
-                      </label>
-                    );
-                  })}
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  The project default is used when none are selected.
-                </p>
-              </div>
-            )}
+                      attachSecurityGroupIds.length >=
+                        MAX_SECURITY_GROUPS_PER_NIC
+                    }
+                    onCheckedChange={(next) =>
+                      setAttachSecurityGroupIds((current) =>
+                        next
+                          ? [...current, group.id]
+                          : current.filter((id) => id !== group.id)
+                      )
+                    }
+                  />
+                );
+              })}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              The project default is used when none are selected.
+            </p>
           </div>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={resetAttach}
-              disabled={mutationPending}
-            >
-              Cancel
-            </Button>
-            <Button onClick={attach} disabled={mutationPending || !networkId}>
-              {busyKey === "attach" && (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              )}
-              Attach Interface
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog
-        open={!!detachNIC}
-        onOpenChange={(open) => !open && setDetachNIC(null)}
-      >
-        <DialogContent className="bg-card border-border text-foreground">
-          <DialogHeader>
-            <DialogTitle>Detach {detachNIC?.deviceName}?</DialogTitle>
-            <DialogDescription>
-              The VM may become networkless. Addresses, security groups, and a
-              floating IP remain reserved until the agent confirms the device
-              is absent.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => setDetachNIC(null)}
-              disabled={mutationPending}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              disabled={mutationPending || !detachNIC}
-              onClick={() => detachNIC && detach(detachNIC)}
-            >
-              {detachNIC && busyKey === detachNIC.id && (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              )}
-              Detach interface
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        )}
+      </FormDialogFrame>
     </>
   );
 }

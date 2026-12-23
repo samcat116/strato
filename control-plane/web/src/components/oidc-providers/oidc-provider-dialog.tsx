@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { changedFields } from "@/lib/changed-fields";
 import { CheckboxField } from "@/components/ui/checkbox-field";
 import {
   Dialog,
@@ -89,6 +90,20 @@ function ProviderForm({
   );
   const [useNonce, setUseNonce] = useState(provider?.useNonce ?? true);
 
+  const values = {
+    name: name.trim(),
+    clientID: clientID.trim(),
+    discoveryURL: discoveryURL.trim(),
+    authorizationEndpoint: authorizationEndpoint.trim(),
+    tokenEndpoint: tokenEndpoint.trim(),
+    userinfoEndpoint: userinfoEndpoint.trim(),
+    jwksURI: jwksURI.trim(),
+    endSessionEndpoint: endSessionEndpoint.trim(),
+    scopes: scopes.trim().split(/[\s,]+/).filter(Boolean),
+    useNonce,
+  };
+  const [initial] = useState(values);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
@@ -114,25 +129,16 @@ function ProviderForm({
       return;
     }
 
-    const scopeList = scopes.trim().split(/[\s,]+/).filter(Boolean);
-
     try {
       if (isEdit && provider) {
-        // URL fields are always sent: the backend treats an empty string as
-        // an explicit clear (omitting the field would keep the old value, so
-        // e.g. a removed discovery URL would silently survive the edit).
         const data: UpdateOIDCProviderRequest = {
-          name: name.trim(),
-          clientID: clientID.trim(),
-          discoveryURL: discoveryURL.trim(),
-          authorizationEndpoint: authorizationEndpoint.trim(),
-          tokenEndpoint: tokenEndpoint.trim(),
-          userinfoEndpoint: userinfoEndpoint.trim(),
-          jwksURI: jwksURI.trim(),
-          endSessionEndpoint: endSessionEndpoint.trim(),
-          scopes: scopeList.length > 0 ? scopeList : undefined,
-          useNonce,
+          // An emptied URL is sent as "", which the backend takes as a clear.
+          ...changedFields(initial, values),
+          // Always sent: it makes the backend read the discovery document
+          // again, so saving also picks up endpoints the provider has moved.
+          discoveryURL: values.discoveryURL,
         };
+        if (values.scopes.length === 0) delete data.scopes;
         // Blank secret means "keep the current one"
         if (clientSecret.trim()) {
           data.clientSecret = clientSecret.trim();
@@ -150,7 +156,7 @@ function ProviderForm({
           userinfoEndpoint: userinfoEndpoint.trim() || undefined,
           jwksURI: jwksURI.trim() || undefined,
           endSessionEndpoint: endSessionEndpoint.trim() || undefined,
-          scopes: scopeList.length > 0 ? scopeList : undefined,
+          scopes: values.scopes.length > 0 ? values.scopes : undefined,
           enabled: true,
           useNonce,
         });
@@ -171,7 +177,7 @@ function ProviderForm({
     <>
       <DialogHeader>
         <DialogTitle>
-          {isEdit ? `Edit ${provider?.name}` : "Add SSO Provider"}
+          {isEdit ? `Edit ${provider?.name}` : "Create SSO Provider"}
         </DialogTitle>
         <DialogDescription>
           {isEdit
@@ -185,7 +191,7 @@ function ProviderForm({
         disabled={isPending}
         footer={
           <DialogSubmitFooter
-            submitLabel={isEdit ? "Save Changes" : "Add Provider"}
+            submitLabel={isEdit ? "Save Changes" : "Create Provider"}
             pendingLabel={isEdit ? "Saving..." : "Creating..."}
             isPending={isPending}
             onCancel={() => onOpenChange(false)}

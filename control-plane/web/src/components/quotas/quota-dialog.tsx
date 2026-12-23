@@ -1,18 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { CheckboxField } from "@/components/ui/checkbox-field";
+import { Field } from "@/components/ui/field";
+import { FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import {
   useCreateQuota,
@@ -20,8 +12,8 @@ import {
   quotaErrorMessage,
   type QuotaCreateTarget,
 } from "@/lib/hooks";
+import { changedFields } from "@/lib/changed-fields";
 import type { HierarchyQuota } from "@/types/api";
-import { toast } from "sonner";
 
 interface QuotaDialogProps {
   open: boolean;
@@ -80,6 +72,47 @@ function formFromQuota(quota: HierarchyQuota | undefined): QuotaForm {
   };
 }
 
+/** The limits as the API takes them. Throws with what to fix if one is invalid. */
+function validateQuota(form: QuotaForm, withNetworks: boolean) {
+  const name = form.name.trim();
+  if (!name) throw new Error("Please enter a quota name");
+
+  const maxVCPUs = parseInt(form.maxVCPUs, 10);
+  const maxVMs = parseInt(form.maxVMs, 10);
+  const maxMemoryGB = parseFloat(form.maxMemoryGB);
+  const maxStorageGB = parseFloat(form.maxStorageGB);
+  // An environment's quota can't limit networks, which belong to the project.
+  const maxNetworks = withNetworks ? parseInt(form.maxNetworks, 10) : undefined;
+  if (
+    !(maxVCPUs >= 1) ||
+    !(maxVMs >= 1) ||
+    !(maxMemoryGB > 0) ||
+    !(maxStorageGB > 0) ||
+    (maxNetworks !== undefined && !(maxNetworks >= 1))
+  ) {
+    throw new Error("All limits must be positive numbers");
+  }
+
+  const volumes = form.maxVolumes.trim();
+  const maxVolumes = volumes === "" ? undefined : parseInt(volumes, 10);
+  if (maxVolumes !== undefined && !(maxVolumes >= 1)) {
+    throw new Error(
+      "The volume limit must be a positive number, or blank for no limit"
+    );
+  }
+
+  return {
+    name,
+    maxVCPUs,
+    maxMemoryGB,
+    maxStorageGB,
+    maxVMs,
+    maxVolumes,
+    isEnabled: form.isEnabled,
+    ...(maxNetworks !== undefined && { maxNetworks }),
+  };
+}
+
 export function QuotaDialog({
   open,
   onOpenChange,
@@ -92,9 +125,10 @@ export function QuotaDialog({
   // The form is seeded once from props; the parent remounts this dialog (via
   // `key`) whenever the target quota changes, so no syncing effect is needed.
   const [form, setForm] = useState<QuotaForm>(() => formFromQuota(quota));
+  // What an edit started from, so that saving sends only the user's changes.
+  const [initial] = useState(form);
   const createQuota = useCreateQuota();
   const updateQuota = useUpdateQuota();
-  const isLoading = createQuota.isPending || updateQuota.isPending;
 
   const isProjectScope = target?.scope === "project";
   const showEnvironment =
@@ -103,217 +137,119 @@ export function QuotaDialog({
     ? quota?.environment != null
     : showEnvironment && form.environment !== "";
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-
-    if (!form.name.trim()) {
-      toast.error("Please enter a quota name");
-      return;
-    }
-
-    const numbers = {
-      maxVCPUs: parseInt(form.maxVCPUs, 10),
-      maxMemoryGB: parseFloat(form.maxMemoryGB),
-      maxStorageGB: parseFloat(form.maxStorageGB),
-      maxVMs: parseInt(form.maxVMs, 10),
-    };
-
-    const maxNetworks = isEnvironmentScoped
-      ? undefined
-      : parseInt(form.maxNetworks, 10);
-
-    if (
-      [numbers.maxVCPUs, numbers.maxVMs].some(
-        (n) => Number.isNaN(n) || n < 1,
-      ) ||
-      [numbers.maxMemoryGB, numbers.maxStorageGB].some(
-        (n) => Number.isNaN(n) || n <= 0,
-      ) ||
-      (maxNetworks !== undefined &&
-        (Number.isNaN(maxNetworks) || maxNetworks < 1))
-    ) {
-      toast.error("All limits must be positive numbers");
-      return;
-    }
-
-    // Blank means "no volume count limit". On create that is simply omitting
-    // the field; on update the API needs to be told to *remove* one, and `0` is
-    // the sentinel for that — a limit of zero would admit nothing, so it is free
-    // to mean this.
-    const trimmedVolumes = form.maxVolumes.trim();
-    const maxVolumes =
-      trimmedVolumes === "" ? undefined : parseInt(trimmedVolumes, 10);
-    if (maxVolumes !== undefined && (Number.isNaN(maxVolumes) || maxVolumes < 1)) {
-      toast.error("The volume limit must be a positive number, or blank for no limit");
-      return;
-    }
-
-    try {
-      if (isEdit && quota?.id) {
-        await updateQuota.mutateAsync({
-          quotaId: quota.id,
-          data: {
-            name: form.name.trim(),
-            ...numbers,
-            ...(maxNetworks === undefined ? {} : { maxNetworks }),
-            maxVolumes: maxVolumes ?? 0,
-            isEnabled: form.isEnabled,
-          },
-        });
-        toast.success(`Quota "${form.name}" updated`);
-      } else if (target) {
-        await createQuota.mutateAsync({
-          target,
-          data: {
-            name: form.name.trim(),
-            ...numbers,
-            ...(maxNetworks === undefined ? {} : { maxNetworks }),
-            maxVolumes,
-            environment:
-              showEnvironment && form.environment
-                ? form.environment
-                : undefined,
-            isEnabled: form.isEnabled,
-          },
-        });
-        toast.success(`Quota "${form.name}" created`);
-      }
-      onOpenChange(false);
-    } catch (error) {
-      toast.error(
-        quotaErrorMessage(
-          error,
-          isEdit ? "Failed to update quota" : "Failed to create quota"
-        )
-      );
+  const save = async () => {
+    const data = validateQuota(form, !isEnvironmentScoped);
+    if (isEdit) {
+      if (!quota?.id) throw new Error("This quota can't be edited");
+      const changed = changedFields(initial, form);
+      await updateQuota.mutateAsync({
+        quotaId: quota.id,
+        data: {
+          ...(Object.fromEntries(
+            Object.entries(data).filter(([key]) => key in changed)
+          ) as Partial<typeof data>),
+          // Blank means "no volume count limit", which an update has to ask
+          // for: `0` is the API's sentinel for removing the limit.
+          ...("maxVolumes" in changed && { maxVolumes: data.maxVolumes ?? 0 }),
+        },
+      });
+    } else if (target) {
+      await createQuota.mutateAsync({
+        target,
+        data: {
+          ...data,
+          environment:
+            showEnvironment && form.environment ? form.environment : undefined,
+        },
+      });
     }
   };
 
+  const errorFallback = isEdit
+    ? "Failed to update quota"
+    : "Failed to create quota";
+
   const numberField = (
-    key: keyof typeof emptyForm,
+    key: "maxVCPUs" | "maxVMs" | "maxMemoryGB" | "maxStorageGB" | "maxVolumes" | "maxNetworks",
     label: string,
-    step?: string
+    options: { step?: string; placeholder?: string } = {}
   ) => (
-    <div className="space-y-2">
-      <Label htmlFor={key} className="text-foreground">
-        {label}
-      </Label>
+    <Field id={key} label={label}>
       <Input
         id={key}
         type="number"
         min="0"
-        step={step}
-        value={form[key] as string}
+        value={form[key]}
         onChange={(e) => setForm({ ...form, [key]: e.target.value })}
-        className="bg-background border-border text-foreground"
-        disabled={isLoading}
+        {...options}
       />
-    </div>
+    </Field>
   );
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="bg-card border-border text-foreground">
-        <DialogHeader>
-          <DialogTitle>
-            {isEdit ? "Edit Resource Quota" : "Create Resource Quota"}
-          </DialogTitle>
-          <DialogDescription className="text-muted-foreground">
-            {isEdit ? "Update limits for" : "Set resource limits for"}{" "}
-            <span className="text-foreground">{scopeLabel}</span>
-          </DialogDescription>
-        </DialogHeader>
-        <form onSubmit={handleSubmit}>
-          <div className="space-y-4 py-4">
-            <div className="space-y-2">
-              <Label htmlFor="name" className="text-foreground">
-                Quota Name
-              </Label>
-              <Input
-                id="name"
-                placeholder="default"
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-                className="bg-background border-border text-foreground"
-                disabled={isLoading}
-              />
-            </div>
+    <FormDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={isEdit ? "Edit Resource Quota" : "Create Resource Quota"}
+      description={
+        <>
+          {isEdit ? "Update limits for" : "Set resource limits for"}{" "}
+          <span className="text-foreground">{scopeLabel}</span>
+        </>
+      }
+      submitLabel={isEdit ? "Save Changes" : "Create Quota"}
+      pendingLabel={isEdit ? "Saving…" : "Creating…"}
+      successMessage={`Quota "${form.name.trim()}" ${isEdit ? "updated" : "created"}`}
+      errorFallback={errorFallback}
+      onSubmit={() =>
+        save().catch((error) => {
+          throw new Error(quotaErrorMessage(error, errorFallback));
+        })
+      }
+    >
+      <Field id="name" label="Quota Name">
+        <Input
+          id="name"
+          placeholder="default"
+          value={form.name}
+          onChange={(e) => setForm({ ...form, name: e.target.value })}
+        />
+      </Field>
 
-            {showEnvironment && (
-              <div className="space-y-2">
-                <Label htmlFor="environment" className="text-foreground">
-                  Environment (optional)
-                </Label>
-                <NativeSelect
-                  id="environment"
-                  value={form.environment}
-                  onChange={(e) =>
-                    setForm({ ...form, environment: e.target.value })
-                  }
-                  disabled={isLoading}
-                >
-                  <option value="">All environments</option>
-                  {environments?.map((env) => (
-                    <option key={env} value={env}>
-                      {env}
-                    </option>
-                  ))}
-                </NativeSelect>
-              </div>
-            )}
+      {showEnvironment && (
+        <Field id="environment" label="Environment (optional)">
+          <NativeSelect
+            id="environment"
+            value={form.environment}
+            onChange={(e) => setForm({ ...form, environment: e.target.value })}
+          >
+            <option value="">All environments</option>
+            {environments?.map((env) => (
+              <option key={env} value={env}>
+                {env}
+              </option>
+            ))}
+          </NativeSelect>
+        </Field>
+      )}
 
-            <div className="grid grid-cols-2 gap-4">
-              {numberField("maxVCPUs", "Max vCPUs")}
-              {numberField("maxVMs", "Max VMs")}
-              {numberField("maxMemoryGB", "Max Memory (GiB)", "0.5")}
-              {numberField("maxStorageGB", "Max Storage (GiB)", "0.5")}
-              {numberField("maxVolumes", "Max Volumes (blank = no limit)")}
-              {!isEnvironmentScoped &&
-                numberField("maxNetworks", "Max Networks")}
-            </div>
+      <div className="grid grid-cols-2 gap-4">
+        {numberField("maxVCPUs", "Max vCPUs")}
+        {numberField("maxVMs", "Max VMs")}
+        {numberField("maxMemoryGB", "Max Memory (GiB)", { step: "0.5" })}
+        {numberField("maxStorageGB", "Max Storage (GiB)", { step: "0.5" })}
+        {numberField("maxVolumes", "Max Volumes (optional)", {
+          placeholder: "No limit",
+        })}
+        {!isEnvironmentScoped && numberField("maxNetworks", "Max Networks")}
+      </div>
 
-            <label className="flex items-center gap-2 text-sm text-foreground">
-              <input
-                type="checkbox"
-                checked={form.isEnabled}
-                onChange={(e) =>
-                  setForm({ ...form, isEnabled: e.target.checked })
-                }
-                disabled={isLoading}
-                className="size-4 shrink-0 accent-primary"
-              />
-              Enforce this quota
-            </label>
-          </div>
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => onOpenChange(false)}
-              className="border-input text-foreground/80 hover:bg-accent"
-              disabled={isLoading}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              className="bg-primary hover:bg-primary/90"
-              disabled={isLoading}
-            >
-              {isLoading ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  {isEdit ? "Saving..." : "Creating..."}
-                </>
-              ) : isEdit ? (
-                "Save Changes"
-              ) : (
-                "Create Quota"
-              )}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+      <CheckboxField
+        id="quotaEnabled"
+        label="Enforce this quota"
+        checked={form.isEnabled}
+        onCheckedChange={(isEnabled) => setForm({ ...form, isEnabled })}
+      />
+    </FormDialog>
   );
 }

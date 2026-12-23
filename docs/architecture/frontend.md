@@ -142,10 +142,12 @@ Conventions that keep pages looking like one application:
   (`components/ui/copyable-code.tsx`).
 - **Lists and forms.** A resource list is a `ResourceTable` with `RowAction`
   icon buttons. It draws the loading and empty states, so pass `isLoading` and
-  `isEmpty` instead of returning early. Creating and editing happen in a `FormDialog`, which stays open
-  with the entered values when the request fails. An edit sends only what the
-  user changed (`changedFields` in `lib/changed-fields.ts`), so it can't undo
-  someone else's change to another field. Hide actions the user lacks
+  `isEmpty` instead of returning early. Creating and editing happen in a
+  `FormDialog`, which stays open with the entered values when the request
+  fails. For a request that `useAcceptedMutation` tracks, use
+  `FormDialogFrame`, the same dialog with the pending state passed in. An edit
+  sends only what the user changed (`changedFields` in `lib/changed-fields.ts`),
+  so it can't undo someone else's change to another field. Hide actions the user lacks
   permission for; disable an action the resource's state rules out, and let its
   `title` say what to do first.
 - **Dialog layout.** A dialog should fit a 1280×720 window without scrolling.
