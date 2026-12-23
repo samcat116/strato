@@ -144,7 +144,9 @@ final class LibvirtOutgoingMigration: OutgoingMigration {
             let stats = try? await client.domainGetJobStats(
                 dom: domain, flags: 0, deadline: LibvirtMigration.deadline(seconds: 5)),
             let transferred = LibvirtMigration.number("data_processed", in: stats.params),
-            let remaining = LibvirtMigration.number("data_remaining", in: stats.params)
+            let remaining = LibvirtMigration.number("data_remaining", in: stats.params),
+            // Both are zero again once a transfer has failed.
+            transferred > 0
         else { return nil }
         return LiveMigrationProgress(
             transferredBytes: transferred, remainingBytes: remaining,
