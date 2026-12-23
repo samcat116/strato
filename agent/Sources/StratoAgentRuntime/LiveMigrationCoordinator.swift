@@ -61,6 +61,8 @@ actor LiveMigrationCoordinator {
     private var attempts: [UUID: Task<Void, any Error>] = [:]
     private var incoming: [UUID: any IncomingMigration] = [:]
     private var listener: Task<Void, Never>?
+    /// What `listener` listens on.
+    private var servedEndpoint: PeerEndpoint?
     private var stopped = false
     private(set) var journalUnreadable = false
     /// Tells tests which port an ephemeral listener got.
@@ -110,12 +112,9 @@ actor LiveMigrationCoordinator {
         await listener?.value
     }
 
-    /// Replaces the address to listen on. A listener on the old one closes.
+    /// Replaces the address to listen on. A listener on the old one closes, as
+    /// soon as no guest is arriving through it.
     func setListenEndpoint(_ endpoint: PeerEndpoint?) {
-        // A guest may be arriving through the one that is open.
-        guard endpoint != listenEndpoint, incoming.isEmpty else { return }
-        listener?.cancel()
-        listener = nil
         listenEndpoint = endpoint
         updateListener()
     }
@@ -486,15 +485,18 @@ actor LiveMigrationCoordinator {
     /// The port is open only while some migration is expected here.
     private func updateListener() {
         let needed = !stopped && records.values.contains { $0.role == .target }
-        guard needed, let listenEndpoint else {
-            listener?.cancel()
-            listener = nil
-            boundPort = nil
-            return
-        }
-        guard listener == nil else { return }
+        let wanted = needed ? listenEndpoint : nil
+        guard wanted != servedEndpoint else { return }
+        // A guest may be arriving through the one that is open. This runs
+        // again once it has.
+        guard !needed || incoming.isEmpty else { return }
+        listener?.cancel()
+        listener = nil
+        boundPort = nil
+        servedEndpoint = wanted
+        guard let wanted else { return }
         let peers = SPIFFEPeerListener(
-            endpoint: listenEndpoint, on: group, logger: logger,
+            endpoint: wanted, on: group, logger: logger,
             identity: { [host] in try await host.currentSVID() },
             expectedPeers: { [weak self] in await self?.expectedPeers ?? [] })
         let serve: @Sendable (SPIFFEPeerStream) async -> Void = { [weak self] in await self?.serve($0) }
@@ -508,7 +510,7 @@ actor LiveMigrationCoordinator {
                     logger.error(
                         "Cannot listen for incoming live migrations",
                         metadata: [
-                            "endpoint": .string(listenEndpoint.description),
+                            "endpoint": .string(wanted.description),
                             "error": .string(String(describing: error)),
                         ])
                 }
@@ -644,6 +646,8 @@ actor LiveMigrationCoordinator {
         }
         // If this does not get through, the source asks again.
         if let data = try? LiveMigrationEnvelope(answer).encoded() { try? await control.send(data) }
+        // For an address that changed while the guest was arriving.
+        updateListener()
     }
 
     /// Decides, once and for good, whether the guest ended up here. Runs in a

@@ -215,6 +215,24 @@ struct LiveMigrationCoordinatorTests {
         }
     }
 
+    @Test("An address that changes while a guest arrives is served once the guest is there, not before")
+    func listenEndpointChanges() async throws {
+        try await withPair { pair in
+            pair.targetHost.stallStart()
+            try await pair.assign()
+            try await pair.waitForHandOver()
+            let before = try await pair.targetEndpoint()
+            await pair.target.setListenEndpoint(PeerEndpoint(host: "localhost", port: 0))
+            #expect(try await pair.targetEndpoint() == before)
+
+            pair.targetHost.releaseStart()
+            #expect(try await pair.settled() == .init(source: .released, target: .arrived))
+            try await pair.wait("the new address") {
+                await pair.target.boundPort.map { "127.0.0.1:\($0)" != before } ?? false
+            }
+        }
+    }
+
     @Test("A migration that disappears before it settles is treated as cancelled")
     func unlistedMeansCancelled() async throws {
         try await withPair { pair in
