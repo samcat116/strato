@@ -116,7 +116,12 @@ compose stop -t 1 spire-agent-cp >/dev/null 2>&1
 stopped_at=$(date +%s)
 envoy_expiry=$(in_client wget -qO- http://127.0.0.1:9901/certs |
   jq -r '[.certificates[].cert_chain[].expiration_time | fromdate] | min')
-valkey_expiry=$(date -d "$(compose exec -T valkey-svid cat /svid/svid.pem | openssl x509 -noout -enddate | cut -d= -f2)" +%s)
+# jq parses the date because BSD date has no -d.
+valkey_expiry=$(compose exec -T valkey-svid cat /svid/svid.pem | openssl x509 -noout -enddate |
+  jq -Rr 'ltrimstr("notAfter=") | rtrimstr(" GMT") | strptime("%b %d %H:%M:%S %Y") | mktime')
+for expiry in "$envoy_expiry" "$valkey_expiry"; do
+  case $expiry in '' | *[!0-9]*) echo "could not read a certificate's expiry" >&2; exit 1 ;; esac
+done
 first_expiry=$((envoy_expiry < valkey_expiry ? envoy_expiry : valkey_expiry))
 last_expiry=$((envoy_expiry > valkey_expiry ? envoy_expiry : valkey_expiry))
 disconnected() { ! connected; }
