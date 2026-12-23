@@ -402,9 +402,9 @@ actor LiveMigrationCoordinator {
         // On disk before the guest can leave: a paused VM found after a
         // restart must never look like one that only needs resuming.
         try transition(id, to: .transferring)
-        let sent: (cookie: Data, downtimeMs: Int64?)
+        let cookie: Data
         do {
-            sent = try await send(record, endpoint: endpoint, outgoing: outgoing, accepted: acceptance)
+            cookie = try await send(record, endpoint: endpoint, outgoing: outgoing, accepted: acceptance)
         } catch {
             // The guest never left. Tell both sides' hypervisors, so neither
             // has to wait for a connection to drop.
@@ -413,9 +413,10 @@ actor LiveMigrationCoordinator {
             throw error
         }
 
-        records[id]?.downtimeMs = sent.downtimeMs
         try transition(id, to: .handedOver)
-        try await control.send(LiveMigrationEnvelope(.finish(succeeded: true, cookie: sent.cookie)).encoded())
+        try await control.send(LiveMigrationEnvelope(.finish(succeeded: true, cookie: cookie)).encoded())
+        // Not before the target knows: the guest stands still until then.
+        if let progress = await outgoing.progress() { self.record(progress, for: id) }
         guard case .outcome(let outcome) = try await Self.reply(on: control, within: timing.reply) else {
             throw LiveMigrationError.unexpectedMessage
         }
@@ -436,13 +437,13 @@ actor LiveMigrationCoordinator {
     private func send(
         _ record: LiveMigrationRecord, endpoint: PeerEndpoint, outgoing: any OutgoingMigration,
         accepted: LiveMigrationAcceptance
-    ) async throws -> (cookie: Data, downtimeMs: Int64?) {
+    ) async throws -> Data {
         let (group, logger, timing) = (group, logger, timing)
         let svid = try await host.currentSVID()
         let (listening, signal) = AsyncStream.makeStream(of: Void.self)
         enum Step: Sendable {
             case relayed
-            case sent(cookie: Data, downtimeMs: Int64?)
+            case sent(cookie: Data)
         }
         let watcher = Task {
             while !Task.isCancelled {
@@ -469,20 +470,19 @@ actor LiveMigrationCoordinator {
             tasks.addTask {
                 var ready = listening.makeAsyncIterator()
                 guard await ready.next() != nil else { throw SPIFFEPeerLinkError.closed }
-                let sent = try await outgoing.perform(accepted: accepted)
-                return .sent(cookie: sent.cookie, downtimeMs: sent.downtimeMs)
+                return .sent(cookie: try await outgoing.perform(accepted: accepted))
             }
             defer { tasks.cancelAll() }
 
             // Both have to end well. The hypervisor is done when it has written
             // the last byte, which may still be on its way through the relay.
             var relayed = false
-            var result: (cookie: Data, downtimeMs: Int64?)?
+            var result: Data?
             while let step = try await tasks.next() {
                 switch step {
                 case .relayed: relayed = true
-                case .sent(let cookie, let downtimeMs):
-                    result = (cookie, downtimeMs)
+                case .sent(let cookie):
+                    result = cookie
                     tasks.addTask {
                         try await Task.sleep(for: timing.reply)
                         throw SPIFFEPeerLinkError.timedOut("the guest's last memory to reach the target")
@@ -494,9 +494,10 @@ actor LiveMigrationCoordinator {
         }
     }
 
-    private func record(_ progress: (transferred: Int64, remaining: Int64), for id: UUID) {
-        records[id]?.transferredBytes = progress.transferred
-        records[id]?.remainingBytes = progress.remaining
+    private func record(_ progress: LiveMigrationProgress, for id: UUID) {
+        records[id]?.transferredBytes = progress.transferredBytes
+        records[id]?.remainingBytes = progress.remainingBytes
+        if let downtime = progress.downtimeMs { records[id]?.downtimeMs = downtime }
     }
 
     // MARK: - Target

@@ -28,6 +28,8 @@ struct LiveMigrationCoordinatorTests {
             #expect(pair.world.events.contains(.arrived))
             let observed = await pair.source.observed
             #expect(observed.first?.downtimeMs == 22)
+            #expect(observed.first?.transferredBytes == 3)
+            #expect(observed.first?.remainingBytes == 0)
         }
     }
 
@@ -733,7 +735,7 @@ private struct FakeOutgoing: OutgoingMigration {
     let socketPath: String
     let offer: LiveMigrationOffer
 
-    func perform(accepted: LiveMigrationAcceptance) async throws -> (cookie: Data, downtimeMs: Int64?) {
+    func perform(accepted: LiveMigrationAcceptance) async throws -> Data {
         #expect(accepted.cookie == Data("prepare".utf8))
         let channel = try await ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
             .connect(unixDomainSocketPath: socketPath) { channel in
@@ -765,9 +767,15 @@ private struct FakeOutgoing: OutgoingMigration {
         }
         host.world.place(.suspended, on: host.side)
         host.world.record(.paused)
-        return (Data("perform".utf8), 22)
+        return Data("perform".utf8)
     }
-    func progress() async -> (transferred: Int64, remaining: Int64)? { (1, 2) }
+    func progress() async -> LiveMigrationProgress? {
+        switch host.world.guest(on: host.side) {
+        case .sending: LiveMigrationProgress(transferredBytes: 1, remainingBytes: 2)
+        case .suspended: LiveMigrationProgress(transferredBytes: 3, remainingBytes: 0, downtimeMs: 22)
+        default: nil
+        }
+    }
     func confirm(moved: Bool, cookie: Data) async throws {
         host.world.place(moved ? .absent : .running, on: host.side)
     }
