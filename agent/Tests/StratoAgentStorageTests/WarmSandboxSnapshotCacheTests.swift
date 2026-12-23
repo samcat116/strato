@@ -468,8 +468,11 @@ struct WarmSandboxSnapshotCacheTests {
         while hashes.withLock({ $0 }) == 0 { await Task.yield() }
         // Returns only because no lookup is holding the actor.
         #expect(await runtime.status() == "running")
-        // Let every create reach the lookup in progress before it finishes.
-        try await Task.sleep(for: .milliseconds(100))
+        // A create that joined late would start a second hash, and nothing
+        // below would release that one.
+        while await runtime.cache.verifications.waiterCount(key: key.directoryName) < creates.count {
+            await Task.yield()
+        }
         finishHashing.signal()
 
         for create in creates { #expect(await create.value != nil) }

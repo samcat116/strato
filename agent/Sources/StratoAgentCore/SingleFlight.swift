@@ -57,6 +57,9 @@ public actor SingleFlight<Value: Sendable> {
     /// Number of keys currently in flight. Exposed for tests.
     public var inFlightCount: Int { flights.count }
 
+    /// Number of callers parked on `key`'s flight. Exposed for tests.
+    func waiterCount(key: String) -> Int { flights[key]?.waiters.count ?? 0 }
+
     private func allocateID() -> UInt64 {
         nextID += 1
         return nextID

@@ -166,7 +166,7 @@ public struct WarmSandboxSnapshotCache: Sendable {
     /// Apart from `entryQueue` because hashing and synchronizing a new build's
     /// guest memory can take seconds, and lookups need not wait for it.
     private let publicationQueue = DispatchQueue(label: "strato.warm-snapshot-cache.publication")
-    private let verifications = SingleFlight<WarmSnapshotEntry?>()
+    let verifications = SingleFlight<WarmSnapshotEntry?>()
     private let rootfsHasher: @Sendable (String) throws -> String
 
     public init(rootPath: String) {
