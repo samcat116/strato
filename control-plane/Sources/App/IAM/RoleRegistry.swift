@@ -359,7 +359,12 @@ enum IAMRoleRegistry {
     /// strictly larger power than `agent:manage` and gets a name of its own
     /// rather than riding along inside it. A custom role can grant it
     /// deliberately; nothing grants it by accident.
-    static let systemAdminOnlyActions: Set<String> = ["agent:updateArtifact"]
+    ///
+    /// `agent:renewCredentials` issues a credential for the node's identity,
+    /// which whoever redeems it can use to read the configuration of every
+    /// workload placed there. Placement ignores folders, so that can include
+    /// projects a folder's `agent:manage` holder has no access to.
+    static let systemAdminOnlyActions: Set<String> = ["agent:updateArtifact", "agent:renewCredentials"]
 
     /// Reads of the deployment itself, decided on `IAMNode.platform`.
     /// `platform:readDecisions` covers the decision log and the policy-set
@@ -422,7 +427,7 @@ enum IAMRoleRegistry {
     /// covers. Read by the policy text *and* by the entity-slice loader, which
     /// only pays for the workload-inventory attribute on these actions — one
     /// constant, so the two can never drift into a silently detached ceiling.
-    static let agentForeignWorkloadGuardedActions: Set<String> = ["agent:manage"]
+    static let agentForeignWorkloadGuardedActions: Set<String> = ["agent:manage", "agent:renewCredentials"]
 
     /// Every action the registry knows, including the membership-derived ones
     /// that no role carries. This is the action *vocabulary*: guardrails

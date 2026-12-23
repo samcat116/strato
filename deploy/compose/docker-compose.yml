@@ -130,8 +130,8 @@ services:
       retries: 10
     restart: unless-stopped
 
-  # One-shot: create the control-plane (Envoy) workload entry, mint the CP-side
-  # agent join token, export the trust bundle. Exits 0.
+  # One-shot: create the control-plane (Envoy) workload entry and export the
+  # trust bundle. Exits 0.
   spire-bootstrap:
     build:
       context: ./spiffe
@@ -242,6 +242,9 @@ services:
   # pid: host so the unix attestor can resolve the caller's /proc (Envoy runs
   # in its own PID namespace); without it attestation fails with "could not
   # resolve caller information".
+  # The admin socket lets it mint its own join token on every start: an agent
+  # that was down for longer than its certificate lasts must attest again, and a
+  # join token works once.
   spire-agent-cp:
     build:
       context: ./spiffe
@@ -250,6 +253,7 @@ services:
     pid: host
     volumes:
       - ./spiffe:/spiffe:ro
+      - spire_server_api:/tmp/spire-server/private:ro
       - spire_handoff:/handoff:ro
       - spire_agent_cp_data:/var/lib/spire/agent
       - spire_cp_sockets:/run/spire/agent/sockets

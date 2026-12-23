@@ -85,7 +85,8 @@ enum CedarPolicyAssembler {
         // belonging to a tenant they have no authority over. Only a system
         // admin may, which is why this forbid excludes them explicitly: a
         // `forbid` beats every `permit` in Cedar, `platform-system-admin`
-        // included.
+        // included. It covers service accounts and workloads too: neither is
+        // ever a system admin.
         //
         // The `has` guard is what makes the attribute optional-by-action: the
         // loader computes the inventory only for these actions, so an agent
@@ -98,11 +99,11 @@ enum CedarPolicyAssembler {
                 id: "platform-agent-foreign-workloads",
                 text: """
                     @id("platform-agent-foreign-workloads")
-                    forbid (principal is User, action in [\(guardedAgentActions)], resource is Agent)
+                    forbid (principal, action in [\(guardedAgentActions)], resource is Agent)
                     when {
                         resource has hostsForeignWorkloads
                         && resource.hostsForeignWorkloads
-                        && !principal.systemAdmin
+                        && !(principal is User && principal.systemAdmin)
                     };
                     """))
 

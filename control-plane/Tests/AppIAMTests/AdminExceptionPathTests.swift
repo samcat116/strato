@@ -217,6 +217,41 @@ final class AdminExceptionPathTests {
         }
     }
 
+    /// The result is the node's identity, and with it the configuration of
+    /// everything placed there, sibling folders' workloads included.
+    @Test("Managing an agent doesn't include renewing its credentials")
+    func renewCredentialsIsNotPartOfManage() async throws {
+        try await withApp { app, builder in
+            let org = try await builder.createOrganization(name: "Renew Org")
+            let orgAdmin = try await builder.createUser(
+                username: "renew-admin", email: "renew-admin@example.com", isSystemAdmin: false)
+            try await RoleBindingService.grant(
+                principalType: .user, principalID: try orgAdmin.requireID(), role: .admin,
+                nodeType: .organization, nodeID: try org.requireID(), createdBy: nil, on: app.db)
+            let systemAdmin = try await builder.createUser(
+                username: "renew-sysadmin", email: "renew-sysadmin@example.com", isSystemAdmin: true)
+            let agent = try await makeAgent(app, name: "renew-agent", org: org)
+            let actions = "/api/agents/\(try agent.requireID().uuidString)/actions"
+            try await rebuildPolicySet(app)
+
+            func status(_ action: String, as user: User) async throws -> HTTPStatus {
+                let token = try await user.generateAPIKey(on: app.db)
+                var status = HTTPStatus.ok
+                try await app.test(.POST, "\(actions)/\(action)") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                } afterResponse: { res in
+                    status = res.status
+                }
+                return status
+            }
+
+            #expect(try await status("renew-credentials", as: orgAdmin) == .forbidden)
+            // Past authorization, there is no SPIRE server here to renew with.
+            #expect(try await status("renew-credentials", as: systemAdmin) == .serviceUnavailable)
+            #expect(try await status("force-offline", as: orgAdmin) != .forbidden)
+        }
+    }
+
     /// `platform-agent-foreign-workloads`: while an agent hosts another
     /// organization's VM, a delegated org admin may not force it offline. This
     /// used to be `requireNoForeignWorkloads` in the controller.

@@ -64,7 +64,7 @@ certificates that live 40 seconds and a CA that lives 2 minutes.
 
 | Case | Result |
 | --- | --- |
-| Correct identity | Logged in as `spiffe://strato.local/control-plane`; `CONFIG` and `FLUSHALL` are refused |
+| Correct identity | Logged in as `spiffe://strato.local/control-plane`; `CONFIG` is refused |
 | No client certificate | Handshake fails |
 | Other trust domain, or our SPIFFE ID signed by another CA | Handshake fails |
 | Expired certificate | Handshake fails |
@@ -102,10 +102,9 @@ logged in under its SPIFFE ID.
   after the handshake. To cut off a live client, delete its ACL user.
 - **A SPIRE outage has a deadline.** With 1 hour SVIDs renewed at half life,
   new Valkey connections start failing 30 to 60 minutes into an outage. In a
-  longer one the SPIRE agent's own certificate expires too, and it can't attest
-  again because its join token works only once. `docker compose up -d` mints a
-  new token and recovers it; restarting the container or the host does not.
-  Agent mTLS on `:8443` has the same limit today, tracked in STR-424.
+  longer one the SPIRE agent's own certificate expires too. The agent then exits,
+  and each restart asks the SPIRE server for a new join token, so it recovers
+  once the server is back (STR-424).
 - **There is no automatic fallback to the password.** That would let anyone who
   can break the TLS path choose the weaker one. Falling back is an operator
   changing the endpoint back.
@@ -132,8 +131,8 @@ Each step is its own change, and this ADR activates none of them.
    listener. Both need their own approval.
 
 Before step 3, run the lab, then on a full Compose stack check sign-in, a
-console session, and `redeploy.sh`. STR-424 should be fixed first: after this
-step, the same outage would also cut the control plane off from Valkey.
+console session, `redeploy.sh`, and recovery from an outage longer than an hour
+(`deploy/compose/tests/spire-outage/run.sh` covers the SPIRE part).
 
 Helm is a separate piece of work: its bundled Valkey comes from Bitnami's Redis
 chart, whose TLS and ACL settings were not looked at here. PostgreSQL waits for
