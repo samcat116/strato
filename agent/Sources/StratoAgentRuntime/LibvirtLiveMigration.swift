@@ -60,16 +60,26 @@ enum LibvirtMigration {
         }
     }
 
-    /// Where the target's QEMU listens. AppArmor confines a libvirt guest to
-    /// the files its document names, plus a few patterns of libvirt's own; the
-    /// one for an incoming tunnelled migration is the only one that fits.
-    static func incomingSocketPath(vmId: String, vmDirectory: String) -> String {
-        let runtime = "/run/libvirt/qemu"
+    enum Side: String {
+        /// QEMU listens, and the agent connects.
+        case incoming
+        /// The agent listens, and libvirt connects on QEMU's behalf.
+        case outgoing
+    }
+
+    /// Where QEMU and the agent meet. AppArmor confines a libvirt guest to the
+    /// files its document names, plus a few patterns of libvirt's own; the one
+    /// for an incoming tunnelled migration is the only one that fits, and it
+    /// holds on the sending side as well.
+    static func socketPath(
+        _ side: Side, vmId: String, vmDirectory: String, runtimeDirectory: String = "/run/libvirt/qemu"
+    ) -> String {
         var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: runtime, isDirectory: &isDirectory), isDirectory.boolValue else {
-            return (vmDirectory as NSString).appendingPathComponent("incoming.sock")
-        }
-        return "\(runtime)/strato.tunnelmigrate.dest.\(vmId)"
+        let files = FileManager.default
+        guard files.fileExists(atPath: runtimeDirectory, isDirectory: &isDirectory), isDirectory.boolValue,
+            side == .incoming || files.isWritableFile(atPath: runtimeDirectory)
+        else { return (vmDirectory as NSString).appendingPathComponent("\(side.rawValue).sock") }
+        return "\(runtimeDirectory)/strato-\(side.rawValue).tunnelmigrate.dest.\(vmId)"
     }
 }
 
@@ -104,7 +114,7 @@ final class LibvirtOutgoingMigration: OutgoingMigration {
             let cookie = begun.cookieOut.readData(length: begun.cookieOut.readableBytes) ?? Data()
             return LibvirtOutgoingMigration(
                 offer: try makeOffer(begun.xml, persistent, cookie),
-                socketPath: (vmDirectory as NSString).appendingPathComponent("outgoing.sock"),
+                socketPath: LibvirtMigration.socketPath(.outgoing, vmId: vmId, vmDirectory: vmDirectory),
                 client: client, domain: domain)
         } catch {
             try? await client.close()
@@ -176,7 +186,7 @@ final class LibvirtIncomingMigration: IncomingMigration {
         uri: String, vmId: String, vmDirectory: String, domainXML: String, persistentXML: String, cookie: Data,
         logger: Logger
     ) async throws -> LibvirtIncomingMigration {
-        let socketPath = LibvirtMigration.incomingSocketPath(vmId: vmId, vmDirectory: vmDirectory)
+        let socketPath = LibvirtMigration.socketPath(.incoming, vmId: vmId, vmDirectory: vmDirectory)
         try? FileManager.default.removeItem(atPath: socketPath)
         let client = try await LibvirtClient.connect(to: uri, logger: logger)
         do {
