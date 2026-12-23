@@ -355,8 +355,7 @@ Why this shape:
   composes with the existing `reidentify` machinery
   ([#427](https://github.com/samcat116/strato/issues/427), and the clone-safety
   policy in [sandboxes](./sandboxes.md)) instead of fighting it. Every rejected
-  alternative below fails this case, most of them silently. Three rules, the
-  first two enforced today:
+  alternative below fails this case, most of them silently. Three rules:
   1. **A fork is a create.** It runs the sandbox create transaction under its own
      freshly drawn id, so it gets its own `workload_registrations` row and
      SPIFFE ID and holds none of the bindings its source's principal holds.
@@ -373,16 +372,30 @@ Why this shape:
      private key in `memory.snap`, in the forwarder and in every workload that
      fetched it, and nothing can scrub a workload's heap. X.509 SVIDs cannot be
      revoked one by one (deleting the entry stops *new* issuance), so the only
-     bound is expiry. The delivery path therefore records, per checkpoint, the
-     latest `notAfter` of any credential the guest held at capture, and fork
-     admission refuses a fork of that checkpoint until the instant has passed
-     (`409` with `Retry-After`), failing closed when the record is missing.
-     Restore *in place* is unaffected: it is the same principal. Short SVID
-     TTLs for sandboxes shorten the wait. After the fence, the fork's identity
-     channel is opened only once `reidentify` has succeeded, with selectors
-     derived from the **fork's** id, so it can only ever yield the fork's
-     identity. This lands with the delivery items (5 to 7 below), because
-     nothing is delivered yet.
+     bound is expiry. The fence is built (STR-382), ahead of anything that
+     delivers a credential:
+     - The hosting agent keeps, per sandbox, the latest `notAfter` it has ever
+       delivered (`SandboxCredentialLedger`, durable under
+       `<sandbox storage>/credential-records/`). It never moves back, so neither
+       an agent restart nor a restore of older memory shortens it.
+     - Capture reads it while the guest is paused and reports it with the
+       snapshot's facts (`guest_credential_not_after`). The Unix epoch means "was
+       handed none"; absence means "no record".
+     - Fork admission, under the lineage lock and on the database clock, answers
+       `409` with `Retry-After` until that instant has passed. With no record it
+       refuses outright if the guest's control-protocol version could have
+       carried a credential. Only v4 and v5 are known not to, so the version
+       that adds the channel is fenced without further changes.
+
+     Restore *in place* is unaffected: it is the same principal. Short SVID TTLs
+     for sandboxes shorten the wait.
+
+     **What delivery (items 5 to 7 below) still owes this.** It must call
+     `recordDelivery` before each SVID reaches the guest, and not deliver if
+     that fails. It must open a fork's identity channel only once `reidentify`
+     has succeeded, with selectors derived from the **fork's** id, so the
+     channel can only ever yield the fork's identity. And if a sandbox can ever
+     move to another host, its ledger has to move with it.
 
 ## Trust and blast radius
 
@@ -711,7 +724,8 @@ Filed under [#496](https://github.com/samcat116/strato/issues/496):
 9. `strato-guest-identity` daemon for VMs, installed by cloud-init.
 10. Fork/clone identity safety (STR-173). **Done** for registration and archive
     state: forks are new principals and the archive is pinned credential-free.
-    The memory fence and the fork-side channel ride on items 5 to 7.
+    The guest-memory fence is done too (STR-382). The fork-side channel, and
+    recording each delivery in the ledger, ride on items 5 to 7.
 11. Audit events and metrics for guest identity issuance and refusal. **Done for
     the STR-57 JWT path**; the future delegated X.509 path still needs its own
     lifecycle signals.

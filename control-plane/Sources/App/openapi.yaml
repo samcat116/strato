@@ -11254,7 +11254,9 @@ components:
             image/cpus/memory. A fork inherits the checkpoint's NIC shape: it
             takes the source sandbox's network unless `networkId`/`networkName`
             names one, and is refused if it names a network the checkpoint has
-            no device for.
+            no device for. A checkpoint whose guest held an identity credential
+            is refused with `409` and a `Retry-After` header until that
+            credential has expired.
         projectId:
           type: string
           format: uuid

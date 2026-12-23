@@ -453,6 +453,8 @@ extension SandboxController {
             throw Abort(.conflict, reason: "Snapshot source sandbox is being deleted")
         }
         try await requireNoRestoreInFlight(on: source, on: db)
+        // Last, and on the cluster clock: the lineage lock above can wait.
+        try snapshot.requireForkCredentialFenceOpen(at: try await ClusterClock.read(on: db).date)
     }
 
     /// Refuses a fork while the source sandbox has an in-place restore the

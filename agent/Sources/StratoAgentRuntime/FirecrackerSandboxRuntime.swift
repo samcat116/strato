@@ -240,6 +240,11 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
     var suspensionStore: SandboxSuspensionStore {
         SandboxSuspensionStore(directory: sandboxStoragePath + "/suspension-records")
     }
+    /// What identity credentials each sandbox has been handed (STR-382).
+    /// Identity delivery (STR-170) must record here before it delivers.
+    var credentialLedger: SandboxCredentialLedger {
+        SandboxCredentialLedger(directory: sandboxStoragePath + "/credential-records")
+    }
 
     // MARK: Exec/log state (issue #423)
 
@@ -421,6 +426,8 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
         if let plan {
             try await removeJailArtifactsForUIDRelease(plan)
         }
+        // A failed create ends here and never reaches `deleteSandbox`.
+        try credentialLedger.removeIfNoneHeld(sandboxId: sandboxId)
         sandboxes.removeValue(forKey: sandboxId)
         jailUIDReleaseReady.insert(sandboxId)
     }

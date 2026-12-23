@@ -320,6 +320,10 @@ public struct SandboxSnapshotResult: Sendable {
     /// #428); nil for a passthrough guest, which only restores on identical
     /// CPU models.
     public let cpuTemplate: String?
+    /// Latest expiry of any identity credential the guest had been handed at
+    /// capture (`SandboxCredentialLedger`). The Unix epoch means none; nil
+    /// means the host cannot say, which refuses a fork.
+    public let guestCredentialNotAfter: Date?
 
     public var totalSizeBytes: Int64 { memorySizeBytes + vmstateSizeBytes + rootfsSizeBytes }
 
@@ -331,7 +335,8 @@ public struct SandboxSnapshotResult: Sendable {
         firecrackerVersion: String,
         guestControlProtocolVersion: Int,
         forkLayoutVersion: Int? = nil,
-        cpuTemplate: String? = nil
+        cpuTemplate: String? = nil,
+        guestCredentialNotAfter: Date? = nil
     ) {
         self.memorySizeBytes = memorySizeBytes
         self.vmstateSizeBytes = vmstateSizeBytes
@@ -341,6 +346,7 @@ public struct SandboxSnapshotResult: Sendable {
         self.guestControlProtocolVersion = guestControlProtocolVersion
         self.forkLayoutVersion = forkLayoutVersion
         self.cpuTemplate = cpuTemplate
+        self.guestCredentialNotAfter = guestCredentialNotAfter
     }
 }
 

@@ -313,7 +313,8 @@ extension Strato_Agent_V1_ObservedSnapshotFacts: Codable {
         firecrackerVersion: String? = nil,
         guestControlProtocolVersion: Int? = nil,
         forkLayoutVersion: Int? = nil,
-        cpuTemplate: String? = nil
+        cpuTemplate: String? = nil,
+        guestCredentialNotAfter: Date? = nil
     ) {
         self.init()
         self._jsonSizeBytes = sizeBytes
@@ -325,11 +326,13 @@ extension Strato_Agent_V1_ObservedSnapshotFacts: Codable {
         self._jsonGuestControlProtocolVersion = guestControlProtocolVersion
         self._jsonForkLayoutVersion = forkLayoutVersion
         self._jsonCpuTemplate = cpuTemplate
+        self._jsonGuestCredentialNotAfter = guestCredentialNotAfter
     }
 
     private enum CodingKeys: String, CodingKey {
         case sizeBytes; case currentSizeBytes; case storagePath; case architecture; case qemuVersion;
-        case firecrackerVersion; case guestControlProtocolVersion; case forkLayoutVersion; case cpuTemplate
+        case firecrackerVersion; case guestControlProtocolVersion; case forkLayoutVersion; case cpuTemplate;
+        case guestCredentialNotAfter
     }
 
     public init(from decoder: any Swift.Decoder) throws {
@@ -345,6 +348,8 @@ extension Strato_Agent_V1_ObservedSnapshotFacts: Codable {
             Int.self, forKey: .guestControlProtocolVersion)
         self._jsonForkLayoutVersion = try container.decodeIfPresent(Int.self, forKey: .forkLayoutVersion)
         self._jsonCpuTemplate = try container.decodeIfPresent(String.self, forKey: .cpuTemplate)
+        self._jsonGuestCredentialNotAfter = try container.decodeIfPresent(
+            Date.self, forKey: .guestCredentialNotAfter)
     }
 
     public func encode(to encoder: any Swift.Encoder) throws {
@@ -359,6 +364,7 @@ extension Strato_Agent_V1_ObservedSnapshotFacts: Codable {
         try container.encodeIfPresent(_jsonGuestControlProtocolVersion, forKey: .guestControlProtocolVersion)
         try container.encodeIfPresent(_jsonForkLayoutVersion, forKey: .forkLayoutVersion)
         try container.encodeIfPresent(_jsonCpuTemplate, forKey: .cpuTemplate)
+        try container.encodeIfPresent(_jsonGuestCredentialNotAfter, forKey: .guestCredentialNotAfter)
     }
 
 }

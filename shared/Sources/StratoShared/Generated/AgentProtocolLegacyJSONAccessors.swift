@@ -4697,6 +4697,16 @@ extension Strato_Agent_V1_ObservedSnapshotFacts {
             }
         }
     }
+    var _jsonGuestCredentialNotAfter: Date? {
+        get { hasGuestCredentialNotAfter ? (guestCredentialNotAfter.date) : nil }
+        set {
+            if let value = newValue {
+                self.guestCredentialNotAfter = Google_Protobuf_Timestamp(date: value)
+            } else {
+                clearGuestCredentialNotAfter()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_ObservedSnapshotState {

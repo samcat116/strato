@@ -11608,6 +11608,21 @@ public nonisolated struct Strato_Agent_V1_ObservedSnapshotFacts: Sendable {
   /// Clears the value of `cpuTemplate`. Subsequent reads from it will return its default value.
   public mutating func clearCpuTemplate() {self._cpuTemplate = nil}
 
+  /// Latest `notAfter` of any identity credential (an X.509-SVID and its key)
+  /// the guest had been handed when it was captured, and may therefore still
+  /// hold in checkpointed memory (STR-382). The Unix epoch is a positive
+  /// statement that it was handed none. Absence is "no record", which the
+  /// control plane refuses to fork from when the guest could have held one.
+  /// Optional:
+  public var guestCredentialNotAfter: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_guestCredentialNotAfter ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_guestCredentialNotAfter = newValue}
+  }
+  /// Returns true if `guestCredentialNotAfter` has been explicitly set.
+  public var hasGuestCredentialNotAfter: Bool {self._guestCredentialNotAfter != nil}
+  /// Clears the value of `guestCredentialNotAfter`. Subsequent reads from it will return its default value.
+  public mutating func clearGuestCredentialNotAfter() {self._guestCredentialNotAfter = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -11621,6 +11636,7 @@ public nonisolated struct Strato_Agent_V1_ObservedSnapshotFacts: Sendable {
   fileprivate var _guestControlProtocolVersion: Int64? = nil
   fileprivate var _forkLayoutVersion: Int64? = nil
   fileprivate var _cpuTemplate: String? = nil
+  fileprivate var _guestCredentialNotAfter: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
 }
 
 /// One snapshot artifact's state as actually observed on an agent (STR-150).
@@ -23945,7 +23961,7 @@ nonisolated extension Strato_Agent_V1_ObservedSecurityGroupState: SwiftProtobuf.
 
 nonisolated extension Strato_Agent_V1_ObservedSnapshotFacts: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ObservedSnapshotFacts"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}size_bytes\0\u{3}current_size_bytes\0\u{3}storage_path\0\u{1}architecture\0\u{3}qemu_version\0\u{3}firecracker_version\0\u{3}guest_control_protocol_version\0\u{3}fork_layout_version\0\u{3}cpu_template\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}size_bytes\0\u{3}current_size_bytes\0\u{3}storage_path\0\u{1}architecture\0\u{3}qemu_version\0\u{3}firecracker_version\0\u{3}guest_control_protocol_version\0\u{3}fork_layout_version\0\u{3}cpu_template\0\u{3}guest_credential_not_after\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -23962,6 +23978,7 @@ nonisolated extension Strato_Agent_V1_ObservedSnapshotFacts: SwiftProtobuf.Messa
       case 7: try { try decoder.decodeSingularInt64Field(value: &self._guestControlProtocolVersion) }()
       case 8: try { try decoder.decodeSingularInt64Field(value: &self._forkLayoutVersion) }()
       case 9: try { try decoder.decodeSingularStringField(value: &self._cpuTemplate) }()
+      case 10: try { try decoder.decodeSingularMessageField(value: &self._guestCredentialNotAfter) }()
       default: break
       }
     }
@@ -23999,6 +24016,9 @@ nonisolated extension Strato_Agent_V1_ObservedSnapshotFacts: SwiftProtobuf.Messa
     try { if let v = self._cpuTemplate {
       try visitor.visitSingularStringField(value: v, fieldNumber: 9)
     } }()
+    try { if let v = self._guestCredentialNotAfter {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 10)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -24012,6 +24032,7 @@ nonisolated extension Strato_Agent_V1_ObservedSnapshotFacts: SwiftProtobuf.Messa
     if lhs._guestControlProtocolVersion != rhs._guestControlProtocolVersion {return false}
     if lhs._forkLayoutVersion != rhs._forkLayoutVersion {return false}
     if lhs._cpuTemplate != rhs._cpuTemplate {return false}
+    if lhs._guestCredentialNotAfter != rhs._guestCredentialNotAfter {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

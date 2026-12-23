@@ -4193,6 +4193,13 @@ extension Strato_Agent_V1_ObservedSnapshotFacts {
             if let newValue { cpuTemplate = newValue } else { clearCpuTemplate() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalGuestCredentialNotAfter: SwiftProtobuf.Google_Protobuf_Timestamp? {
+        get { hasGuestCredentialNotAfter ? guestCredentialNotAfter : nil }
+        set {
+            if let newValue { guestCredentialNotAfter = newValue } else { clearGuestCredentialNotAfter() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_ObservedSnapshotState {

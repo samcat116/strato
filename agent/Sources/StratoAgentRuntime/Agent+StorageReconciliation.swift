@@ -167,7 +167,8 @@ extension Agent {
                 firecrackerVersion: result.firecrackerVersion,
                 guestControlProtocolVersion: result.guestControlProtocolVersion,
                 forkLayoutVersion: result.forkLayoutVersion,
-                cpuTemplate: result.cpuTemplate)
+                cpuTemplate: result.cpuTemplate,
+                guestCredentialNotAfter: result.guestCredentialNotAfter)
         }
 
         snapshotRecords[try UUID(protocolString: desired.snapshotID)] = SnapshotRecord(

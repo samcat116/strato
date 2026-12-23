@@ -144,6 +144,31 @@ struct SandboxProtocolTests {
         #expect(sparse._jsonForkLayoutVersion == nil)
         #expect(sparse._jsonCpuTemplate == nil)
         #expect(sparse._jsonSizeBytes == 10)
+        #expect(sparse._jsonGuestCredentialNotAfter == nil)
+    }
+
+    /// "Held none" and "nobody recorded it" admit and refuse a fork
+    /// respectively, so the epoch must not collapse into absence on either
+    /// codec: JSON is how the agent persists the facts, Protobuf how it sends
+    /// them.
+    @Test(
+        "A recorded credential expiry survives both codecs, including the epoch",
+        arguments: [Date(timeIntervalSince1970: 0), Date(timeIntervalSince1970: 1_800_000_000), nil])
+    func guestCredentialExpiryRoundTrips(notAfter: Date?) throws {
+        let facts = ObservedSnapshotFacts(sizeBytes: 10, guestCredentialNotAfter: notAfter)
+        #expect(try roundTrip(facts)._jsonGuestCredentialNotAfter == notAfter)
+        let wire = try ObservedSnapshotFacts(serializedBytes: facts.serializedData() as Data)
+        #expect(wire._jsonGuestCredentialNotAfter == notAfter)
+        #expect(wire.hasGuestCredentialNotAfter == (notAfter != nil))
+    }
+
+    @Test("Only guests known to have no identity channel are exempt from the fork fence")
+    func identityCapabilityFailsClosed() {
+        #expect(!SandboxGuestControlProtocol.canHoldIdentityCredential(SandboxGuestControlProtocol.currentVersion))
+        #expect(!SandboxGuestControlProtocol.canHoldIdentityCredential(SandboxGuestControlProtocol.idlePolicyVersion))
+        // The bump that adds the channel (STR-170) must arm the fence unaided.
+        #expect(SandboxGuestControlProtocol.canHoldIdentityCredential(6))
+        #expect(SandboxGuestControlProtocol.canHoldIdentityCredential(0))
     }
 
     @Test("Sandbox fields actually reach the wire")

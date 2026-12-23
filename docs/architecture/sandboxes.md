@@ -610,7 +610,8 @@ here.
 
 `SandboxSnapshot` rows track status (`creating`/`ready`/`deleting`/`error`),
 size, agent placement, and the compat constraints (Firecracker version,
-architecture, guest control-protocol version, fork layout, CPU template).
+architecture, guest control-protocol version, fork layout, CPU template), and
+when the last identity credential the guest was handed expires.
 
 A snapshot is a **desired artifact** since ADR 0001 stage 8 (STR-150, wire
 v33): capture, delete and export are desired state the owning agent converges
@@ -840,9 +841,11 @@ registers it under its own `spiffe://<td>/sandbox/<fork-id>` (STR-166) and it
 inherits none of the grants its source's principal holds. The archive carries no
 identity material, and `SandboxForkIdentitySafetyTests` pins that for the config
 drive, `launch`, `reidentify` and the archive's file set. Guest memory is the
-one place a delivered credential could survive into a fork, so once SVID
-delivery ships, forks of a checkpoint that held one are fenced until it expires
-— see [guest-identity](./guest-identity.md#rotation-revocation-migration-and-forks).
+one place a delivered credential could survive into a fork, so every checkpoint
+records when the last credential its guest was handed expires, and a fork before
+that instant is refused with `409` and `Retry-After` (STR-382). No guest is
+handed one yet, so today the record always says "none" — see
+[guest-identity](./guest-identity.md#rotation-revocation-migration-and-forks).
 
 ### Snapshot mobility
 

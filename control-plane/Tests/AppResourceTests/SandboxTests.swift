@@ -481,6 +481,65 @@ final class SandboxTests {
         }
     }
 
+    /// STR-382. The checkpoint's memory holds the source's private key, and a
+    /// fork is a different principal, so the fork waits out the certificate.
+    @Test("A fork is refused while the checkpoint's credential is live, and admitted once it expires")
+    func forkWaitsForCheckpointedCredentialToExpire() async throws {
+        try await withSandboxTestApp { app, user, project, source, token in
+            let agentId = try await registerAgent(
+                app: app, sandbox: source, named: "fence-agent", sandboxCapable: true,
+                architecture: CPUArchitecture.current)
+            let snapshot = SandboxSnapshot(
+                name: "held-an-svid", sandboxID: source.id!, projectID: project.id!,
+                environment: source.environment, agentId: agentId, createdByID: user.id!)
+            snapshot.status = .ready
+            snapshot.architecture = CPUArchitecture.current.protocolValue
+            snapshot.guestControlProtocolVersion = SandboxGuestControlProtocol.currentVersion
+            snapshot.forkLayoutVersion = SandboxSnapshotForkLayout.currentVersion
+            snapshot.guestCredentialNotAfter = Date().addingTimeInterval(1800)
+            try await snapshot.save(on: app.db)
+
+            func fork(_ name: String, _ check: @escaping (TestingHTTPResponse) throws -> Void) async throws {
+                try await app.test(.POST, "/api/sandboxes") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode([
+                        "name": name,
+                        "restoreFrom": snapshot.id!.uuidString,
+                        "projectId": project.id!.uuidString,
+                    ])
+                } afterResponse: {
+                    try check($0)
+                }
+            }
+
+            try await fork("too-early") { res in
+                #expect(res.status == .conflict)
+                let retryAfter = try #require(res.headers.first(name: "Retry-After").flatMap(Int.init))
+                #expect((1700...1801).contains(retryAfter))
+                #expect(res.body.string.contains("identity credential"))
+            }
+            let refused = try await Sandbox.query(on: app.db)
+                .filter(\.$restoredFromSnapshotId == snapshot.id).count()
+            #expect(refused == 0)
+
+            // The same principal may still rewind to it.
+            try await app.test(.POST, "/api/sandboxes/\(source.id!)/snapshots/\(snapshot.id!)/restore") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                #expect(res.status == .accepted)
+            }
+            let restored = try #require(await Sandbox.find(source.id, on: app.db))
+            restored.observedGeneration = restored.generation
+            try await restored.save(on: app.db)
+
+            snapshot.guestCredentialNotAfter = Date().addingTimeInterval(-1)
+            try await snapshot.save(on: app.db)
+            try await fork("after-expiry") { res in
+                #expect(res.status == .accepted)
+            }
+        }
+    }
+
     @Test("Fork refuses machine overrides")
     func createFromSnapshotGuards() async throws {
         try await withSandboxTestApp { app, user, project, source, token in

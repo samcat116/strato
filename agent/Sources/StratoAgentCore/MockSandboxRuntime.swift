@@ -286,7 +286,8 @@ public actor MockSandboxRuntime: SandboxRuntimeService {
             storagePath: "/simulated/sandboxes/\(sandboxId)/snapshots/\(snapshotId)",
             firecrackerVersion: "simulated",
             guestControlProtocolVersion: SandboxGuestControlProtocol.currentVersion,
-            forkLayoutVersion: SandboxSnapshotForkLayout.currentVersion)
+            forkLayoutVersion: SandboxSnapshotForkLayout.currentVersion,
+            guestCredentialNotAfter: SandboxCredentialLedger.noneHeld)
     }
 
     public func restoreSandbox(

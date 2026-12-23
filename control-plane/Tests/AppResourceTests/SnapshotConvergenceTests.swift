@@ -247,6 +247,86 @@ final class SnapshotConvergenceTests {
         }
     }
 
+    // MARK: - Fork credential fence (STR-382)
+
+    @Test("A reported credential expiry is stored with the sandbox snapshot and only ever moves later")
+    func reportedCredentialExpiryIsKept() async throws {
+        try await withSnapshotApp { app, builder, user, project in
+            let agentId = try await registerAgent(app: app, named: "credential-agent")
+            let sandbox = try await builder.createSandbox(name: "sb", project: project)
+            sandbox.hypervisorId = agentId
+            try await sandbox.save(on: app.db)
+            let snapshot = SandboxSnapshot(
+                name: "held-an-svid", sandboxID: try sandbox.requireID(), projectID: try project.requireID(),
+                environment: sandbox.environment, agentId: agentId, createdByID: try user.requireID())
+            try await snapshot.save(on: app.db)
+
+            func stored(afterReporting notAfter: Date?) async throws -> Date? {
+                try await app.observedStateApplier.apply(
+                    report(
+                        agentId: agentId,
+                        snapshots: [
+                            ObservedSnapshotState(
+                                snapshotId: try snapshot.requireID(), kind: .sandboxSnapshot,
+                                parentId: try sandbox.requireID(), present: true,
+                                facts: ObservedSnapshotFacts(
+                                    sizeBytes: 4096,
+                                    guestControlProtocolVersion: SandboxGuestControlProtocol.currentVersion,
+                                    guestCredentialNotAfter: notAfter),
+                                observedGeneration: 1)
+                        ]))
+                let row = try #require(await SandboxSnapshot.find(snapshot.id, on: app.db))
+                #expect(row.status == .ready)
+                return row.guestCredentialNotAfter
+            }
+
+            let expiry = Date(timeIntervalSince1970: 2_000_000_000)
+            #expect(try await stored(afterReporting: nil) == nil)
+            #expect(try await stored(afterReporting: Date(timeIntervalSince1970: 0)) == Date(timeIntervalSince1970: 0))
+            #expect(try await stored(afterReporting: expiry) == expiry)
+            #expect(try await stored(afterReporting: Date(timeIntervalSince1970: 0)) == expiry)
+            #expect(try await stored(afterReporting: nil) == expiry)
+        }
+    }
+
+    @Test("The fork fence opens only after the expiry, and fails closed without a record")
+    func forkCredentialFenceDecisions() throws {
+        let notAfter = Date(timeIntervalSince1970: 2_000_000_000)
+        let snapshot = SandboxSnapshot()
+        snapshot.guestControlProtocolVersion = SandboxGuestControlProtocol.currentVersion
+
+        snapshot.guestCredentialNotAfter = notAfter
+        #expect(snapshot.forkCredentialFence(at: notAfter.addingTimeInterval(-1)) == .closed(notAfter: notAfter))
+        // A certificate is still valid at `notAfter` itself.
+        #expect(snapshot.forkCredentialFence(at: notAfter) == .closed(notAfter: notAfter))
+        #expect(snapshot.forkCredentialFence(at: notAfter.addingTimeInterval(1)) == .open)
+
+        // Waiting exactly as long as we said must be enough.
+        let refusedAt = notAfter.addingTimeInterval(-90.5)
+        let refusal = #expect(throws: Abort.self) { try snapshot.requireForkCredentialFenceOpen(at: refusedAt) }
+        #expect(refusal?.status == .conflict)
+        let retryAfter = try #require(refusal?.headers.first(name: "Retry-After").flatMap(TimeInterval.init))
+        #expect(snapshot.forkCredentialFence(at: refusedAt.addingTimeInterval(retryAfter)) == .open)
+
+        // No record: harmless for a guest with no identity channel, which is
+        // every checkpoint taken before the ledger existed.
+        snapshot.guestCredentialNotAfter = nil
+        #expect(snapshot.forkCredentialFence(at: notAfter) == .open)
+        for version in [SandboxGuestControlProtocol.idlePolicyVersion + 1, nil] {
+            snapshot.guestControlProtocolVersion = version
+            #expect(snapshot.forkCredentialFence(at: notAfter) == .unrecorded)
+            let unrecorded = #expect(throws: Abort.self) {
+                try snapshot.requireForkCredentialFenceOpen(at: notAfter)
+            }
+            #expect(unrecorded?.status == .conflict)
+            #expect(unrecorded?.headers.first(name: "Retry-After") == nil)
+        }
+
+        // A positive "held none" admits such a guest.
+        snapshot.guestCredentialNotAfter = Date(timeIntervalSince1970: 0)
+        #expect(snapshot.forkCredentialFence(at: notAfter) == .open)
+    }
+
     /// A capture that failed with nothing written is reported with the reason,
     /// so the client is told why instead of waiting out the whole budget.
     @Test("A failed capture degrades the artifact with the agent's reason")
