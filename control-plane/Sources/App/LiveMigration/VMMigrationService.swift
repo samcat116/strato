@@ -156,7 +156,7 @@ struct VMMigrationService {
             }
             let named = schedulable.filter { $0.id == targetAgentID.uuidString }
             guard !named.isEmpty else {
-                throw Abort(.conflict, reason: "The chosen host cannot take this VM: it is offline.")
+                throw Abort(.conflict, reason: "The chosen host cannot take this VM: its agent is not connected.")
             }
             return named
         }
@@ -314,12 +314,12 @@ struct VMMigrationService {
                 .filter(\.$deadline <= instant.date)
                 .all()
             for id in overdue.compactMap(\.id) {
-                let expired = try await VMMigration.withLocked(id, on: app.db) { migration, vm, tx -> VMMigration? in
+                let outcome = try await VMMigration.withLocked(id, on: app.db) { migration, vm, tx -> VMMigration? in
                     guard migration.expire(at: instant.date) else { return nil }
                     try await apply(migration, vm: vm, at: instant, on: tx)
                     return migration
                 }
-                guard let expired, let expired else { continue }
+                guard let expired = outcome ?? nil else { continue }
                 await settleReservation(expired)
                 await ringDoorbells(expired)
             }

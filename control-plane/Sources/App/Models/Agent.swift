@@ -654,12 +654,13 @@ extension Agent {
     /// takes part in none (STR-13). An agent without an endpoint cannot be a
     /// target, and advertising is what makes it able to be a source.
     var liveMigrationEndpoint: String? {
-        hypervisors.first { $0.type == .qemu && $0.available && $0.supportsLiveMigration == true }
-            .flatMap(\.optionalLiveMigrationEndpoint)
+        liveMigrationHypervisor.flatMap(\.optionalLiveMigrationEndpoint)
     }
 
-    var supportsLiveMigration: Bool {
-        hypervisors.contains { $0.type == .qemu && $0.available && $0.supportsLiveMigration == true }
+    var supportsLiveMigration: Bool { liveMigrationHypervisor != nil }
+
+    private var liveMigrationHypervisor: HypervisorSupport? {
+        hypervisors.first { $0.type == .qemu && $0.available && $0.supportsLiveMigration == true }
     }
 
     /// Whether the agent explicitly advertised a node-agent guest-exec bridge
