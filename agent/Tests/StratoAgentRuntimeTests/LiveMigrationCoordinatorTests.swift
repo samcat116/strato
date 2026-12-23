@@ -282,6 +282,40 @@ struct LiveMigrationCoordinatorTests {
         }
     }
 
+    @Test("An address that changes while a guest's place is prepared does not hang up on its source")
+    func listenEndpointChangesDuringPreparation() async throws {
+        try await withPair { pair in
+            let (preparing, started) = AsyncStream.makeStream(of: Void.self)
+            let (gate, open) = AsyncStream.makeStream(of: Void.self)
+            pair.targetHost.onPrepare {
+                started.yield()
+                for await _ in gate { break }
+            }
+            try await pair.assign()
+            for await _ in preparing { break }
+            await pair.target.setListenEndpoint(PeerEndpoint(host: "localhost", port: 0))
+            open.yield()
+            #expect(try await pair.settled() == .init(source: .released, target: .arrived))
+        }
+    }
+
+    @Test("A host that can no longer receive guests still answers for the ones it was sent")
+    func listenEndpointLost() async throws {
+        try await withPair { pair in
+            pair.targetHost.stallStart()
+            try await pair.assign()
+            try await pair.waitForHandOver()
+            let before = try await pair.targetEndpoint()
+            await pair.target.setListenEndpoint(nil)
+            pair.targetHost.releaseStart()
+            #expect(try await pair.settled() == .init(source: .released, target: .arrived))
+            #expect(try await pair.targetEndpoint() == before)
+
+            await pair.target.apply([], volumeIds: { _ in [] })
+            #expect(await pair.target.boundPort == nil)
+        }
+    }
+
     @Test("A migration that disappears before it settles is treated as cancelled")
     func unlistedMeansCancelled() async throws {
         try await withPair { pair in
