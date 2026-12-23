@@ -43,6 +43,17 @@ const SIZE_FIELDS = [
   { field: "disk", label: "Disk", min: 10 },
 ] as const;
 
+/** How far a running VM can grow. The limits are the API's own. */
+const MAXIMUM_FIELDS = [
+  { field: "maxCpu", startField: "cpu", label: "Maximum CPU", limit: 512 },
+  {
+    field: "maxMemory",
+    startField: "memory",
+    label: "Maximum memory",
+    limit: 64 * 1024,
+  },
+] as const;
+
 const TAB_PANEL = "space-y-4 sm:min-h-[24rem]";
 
 interface CreateVMDialogProps {
@@ -68,6 +79,9 @@ export function CreateVMDialog({
     cpu: "2",
     memory: "4",
     disk: "50",
+    // Blank means no headroom: the maximum is the starting size.
+    maxCpu: "",
+    maxMemory: "",
     blockMode: "conservative" as VolumeBlockMode,
     poolId: "",
     poolProjectId: "",
@@ -235,6 +249,21 @@ export function CreateVMDialog({
         return;
       }
     }
+    if (isQEMU) {
+      for (const { field, startField, label, limit } of MAXIMUM_FIELDS) {
+        if (!formData[field]) continue;
+        const value = Number(formData[field]);
+        const start = Number(formData[startField]);
+        if (!Number.isInteger(value) || value < start || value > limit) {
+          reject(
+            "compute",
+            field,
+            `${label} must be a whole number from ${start} to ${limit}`
+          );
+          return;
+        }
+      }
+    }
     const invalidMTU = networkInterfaces.find((nic) => {
       if (!nic.mtu) return false;
       const mtu = Number(nic.mtu);
@@ -284,6 +313,12 @@ export function CreateVMDialog({
       cpu: Number(formData.cpu),
       memory: Number(formData.memory) * GB,
       disk: Number(formData.disk) * GB,
+      maxCpu:
+        isQEMU && formData.maxCpu ? Number(formData.maxCpu) : undefined,
+      maxMemory:
+        isQEMU && formData.maxMemory
+          ? Number(formData.maxMemory) * GB
+          : undefined,
       blockMode: isQEMU ? formData.blockMode : undefined,
       poolId: selectedPoolId || undefined,
       networkInterfaces: networkInterfaces.map((nic) => ({
@@ -326,12 +361,14 @@ export function CreateVMDialog({
         // Reset form
         setFormData({
           name: "",
-      resourceClassSiteID: "",
+          resourceClassSiteID: "",
           description: "",
           imageId: "",
           cpu: "2",
           memory: "4",
           disk: "50",
+          maxCpu: "",
+          maxMemory: "",
           blockMode: "conservative",
           poolId: "",
           poolProjectId: "",
@@ -595,7 +632,7 @@ export function CreateVMDialog({
                   label="Boot storage pool"
                   hint={
                     selectedPool?.mode === "ceph"
-                      ? "The boot disk is an RBD image that can start on any configured Ceph client in this site."
+                      ? "An RBD image that any Ceph client in this site can start."
                       : "The boot disk stays pinned to the local agent that creates it."
                   }
                 >
@@ -631,7 +668,7 @@ export function CreateVMDialog({
                   label="Boot-disk QEMU I/O mode"
                   hint={
                     isQEMU
-                      ? "Direct I/O is probed on the selected storage first, and falls back without failing creation."
+                      ? "Direct I/O is used only where the storage supports it."
                       : "Block-device policy is available only for QEMU."
                   }
                 >
@@ -650,6 +687,50 @@ export function CreateVMDialog({
                     <option value="direct">Direct I/O when supported</option>
                     <option value="cachedShared">Cached shared base</option>
                   </NativeSelect>
+                </Field>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field
+                  id="maxCpu"
+                  label="Maximum CPU (optional)"
+                  hint={
+                    isQEMU
+                      ? "How far the VM can grow without stopping."
+                      : "Only QEMU VMs can grow without stopping."
+                  }
+                >
+                  <Input
+                    id="maxCpu"
+                    type="number"
+                    min={formData.cpu}
+                    placeholder={`${formData.cpu} (no room to grow)`}
+                    value={isQEMU ? formData.maxCpu : ""}
+                    onChange={(e) =>
+                      setFormData({ ...formData, maxCpu: e.target.value })
+                    }
+                    disabled={!isQEMU}
+                  />
+                </Field>
+                <Field
+                  id="maxMemory"
+                  label="Maximum memory (GiB, optional)"
+                  hint={
+                    isQEMU
+                      ? "The same for memory. The host sets all of it aside."
+                      : "Only QEMU VMs can grow without stopping."
+                  }
+                >
+                  <Input
+                    id="maxMemory"
+                    type="number"
+                    min={formData.memory}
+                    placeholder={`${formData.memory} (no room to grow)`}
+                    value={isQEMU ? formData.maxMemory : ""}
+                    onChange={(e) =>
+                      setFormData({ ...formData, maxMemory: e.target.value })
+                    }
+                    disabled={!isQEMU}
+                  />
                 </Field>
               </div>
               <VMHardwareFields

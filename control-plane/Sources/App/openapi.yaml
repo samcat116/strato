@@ -10805,6 +10805,17 @@ components:
           description: >-
             Target memory in bytes. On a running VM it must not exceed `maxMemory`.
           maximum: 70368744177664
+        balloonTarget:
+          type: integer
+          format: int64
+          nullable: true
+          minimum: 134217728
+          description: >-
+            Memory in bytes to hold a running guest to, reclaiming the rest for
+            the host. It must not exceed `memory`, and quota still charges for
+            all of `memory`. Send `null` to clear the target and give the guest
+            its memory back; omit the field to leave the target alone. Rejected
+            for Apple Virtualization VMs.
         metadataEnabled:
           type: boolean
           description: >-

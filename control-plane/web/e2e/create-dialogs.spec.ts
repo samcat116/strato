@@ -59,7 +59,7 @@ async function fixture(page: Page) {
     let items: unknown[] = [];
     if (url.pathname === "/api/organizations") items = [organization];
     else if (url.pathname.endsWith("/projects")) {
-      items = [{ id: "e2e-project", name: "platform", organizationId: "e2e-org", environments: ["development"], defaultEnvironment: "development" }];
+      items = [{ id: "e2e-project", name: "platform", organizationId: "e2e-org", environments: ["development", "production"], defaultEnvironment: "development" }];
     } else if (url.pathname.endsWith("/networks")) items = networks;
     else if (url.pathname.endsWith("/images")) items = images;
     else if (url.pathname.endsWith("/security-groups")) items = securityGroups;
@@ -145,6 +145,40 @@ test("the network chosen on General is the VM's first interface", async ({ page 
   await dialog.getByLabel("Network", { exact: true }).selectOption("net-1");
   await dialog.getByRole("tab", { name: "Networking" }).click();
   await expect(dialog.getByRole("combobox").first()).toHaveValue("net-1");
+});
+
+test("a VM's maximum size can't be below the size it starts with", async ({ page }) => {
+  const { writes } = await fixture(page);
+  const dialog = await openDialog(page, "/vms", "Create VM");
+  await dialog.getByLabel("Name", { exact: true }).fill("web-1");
+  await dialog.getByLabel("Disk Image").selectOption("image-1");
+  await dialog.getByLabel("Network", { exact: true }).selectOption("net-1");
+  await dialog.getByRole("tab", { name: "Compute & Storage" }).click();
+  await dialog.getByLabel("Maximum CPU (optional)").fill("8");
+  await dialog.getByLabel("Maximum memory (GiB, optional)").fill("2");
+  await dialog.getByRole("button", { name: "Create VM" }).click();
+
+  await expect(page.getByText("Maximum memory must be a whole number from 4 to 65536")).toBeVisible();
+  await expect(dialog.getByLabel("Maximum memory (GiB, optional)")).toBeFocused();
+  expect(writes).toEqual([]);
+
+  await dialog.getByLabel("Maximum memory (GiB, optional)").fill("16");
+  const request = page.waitForRequest((candidate) => candidate.method() === "POST" && candidate.url().endsWith("/api/vms"));
+  await dialog.getByRole("button", { name: "Create VM" }).click();
+  expect((await request).postDataJSON()).toMatchObject({ cpu: 2, maxCpu: 8, memory: 4 * 1024 ** 3, maxMemory: 16 * 1024 ** 3 });
+});
+
+test("a volume is created with its environment and I/O limits", async ({ page }) => {
+  await fixture(page);
+  const dialog = await openDialog(page, "/storage/volumes", "Create Volume");
+  await dialog.getByLabel("Name", { exact: true }).fill("data");
+  await expect(dialog.getByLabel("Environment")).toHaveValue("development");
+  await dialog.getByLabel("Environment").selectOption("production");
+  await dialog.getByLabel("Operations per second").fill("500");
+  await dialog.getByLabel("Throughput (MiB/s)").fill("2");
+  const request = page.waitForRequest((candidate) => candidate.method() === "POST" && candidate.url().endsWith("/api/volumes"));
+  await dialog.getByRole("button", { name: "Create Volume" }).click();
+  expect((await request).postDataJSON()).toMatchObject({ environment: "production", iopsTotal: 500, bpsTotal: 2 * 1024 ** 2 });
 });
 
 test("Create VM locks its fields while the request is in flight", async ({ page }) => {

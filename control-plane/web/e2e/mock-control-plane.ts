@@ -21,7 +21,7 @@ const server = createServer((request, response) => {
     // The project list is part of the server render, so a test that needs a
     // project asks for it with a cookie; page.route sees only later requests.
     const projects = request.headers.cookie?.includes("strato-e2e-project=yes")
-      ? [{ id: "e2e-project", name: "platform", organizationId: "e2e-org", environments: ["development"], defaultEnvironment: "development" }]
+      ? [{ id: "e2e-project", name: "platform", organizationId: "e2e-org", environments: ["development", "production"], defaultEnvironment: "development" }]
       : [];
     response.writeHead(200).end(JSON.stringify(projects));
     return;

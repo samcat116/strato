@@ -1,27 +1,20 @@
 "use client";
 
-import {
-  DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
-
-import { useMemo,
-  useState } from "react";
-import { Loader2 } from "lucide-react";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { useMemo, useState } from "react";
+import { Field } from "@/components/ui/field";
+import { FormDialogFrame } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { volumesApi } from "@/lib/api/volumes";
 import { useAcceptedMutation } from "@/lib/hooks/use-accepted-mutation";
 import { useVMs } from "@/lib/hooks/use-vms";
-import { toast } from "sonner";
-
 import type { Volume } from "@/types/api";
+import {
+  DEFAULT_ATTACHMENT,
+  VolumeAttachmentFields,
+  attachmentOptions,
+  isBootOrderError,
+} from "./volume-attachment-fields";
 
 interface AttachVolumeDialogProps {
   volume: Volume;
@@ -44,6 +37,8 @@ export function AttachVolumeDialog({
   const { isLoading, run } = useAcceptedMutation();
   const [vmId, setVmId] = useState("");
   const [deviceName, setDeviceName] = useState("");
+  const [attachment, setAttachment] = useState(DEFAULT_ATTACHMENT);
+  const [bootOrderError, setBootOrderError] = useState<string | null>(null);
   const { data: vms, isLoading: vmsLoading } = useVMs();
 
   // Volumes can only attach to VMs in the same project
@@ -54,22 +49,18 @@ export function AttachVolumeDialog({
       ),
     [vms, volume.projectId]
   );
+  const noVMs = !vmsLoading && candidateVMs.length === 0;
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-
-    if (!vmId) {
-      toast.error("Please select a VM");
-      return;
-    }
-
+  const attach = () => {
+    setBootOrderError(null);
     // Accepted, not performed: MutationWatcher toasts once the agent has
     // actually presented the disk (backend STR-148).
     const payload = {
       vmId,
       deviceName: deviceName.trim() || undefined,
+      ...attachmentOptions(attachment),
     };
-    await run({
+    void run({
       intentKey: JSON.stringify(["POST", `/api/volumes/${volume.id}/attach`, payload]),
       request: (idempotencyKey) =>
         volumesApi.attach(volume.id!, payload, idempotencyKey),
@@ -85,81 +76,72 @@ export function AttachVolumeDialog({
         onSuccess?.();
         setVmId("");
         setDeviceName("");
+        setAttachment(DEFAULT_ATTACHMENT);
+      },
+      onError: (message) => {
+        if (!isBootOrderError(message)) return false;
+        setBootOrderError(message);
+        return true;
       },
     });
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="bg-card border-border text-foreground">
-        <DialogHeader>
-          <DialogTitle>Attach {volume.name}</DialogTitle>
-          <DialogDescription className="text-muted-foreground">
-            Attach this volume to a virtual machine as an additional disk.
-          </DialogDescription>
-        </DialogHeader>
-        <form onSubmit={handleSubmit}>
-          <div className="space-y-4 py-4">
-            <div className="space-y-2">
-              <Label htmlFor="attachVm" className="text-foreground">
-                Virtual Machine
-              </Label>
-              {vmsLoading ? (
-                <div className="flex items-center gap-2 text-muted-foreground text-sm">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Loading VMs...
-                </div>
-              ) : candidateVMs.length === 0 ? (
-                <div className="text-sm text-muted-foreground py-2">
-                  No VMs available in this volume&apos;s project.
-                </div>
-              ) : (
-                <NativeSelect
-                  id="attachVm"
-                  value={vmId}
-                  onChange={(e) => setVmId(e.target.value)}
-                  disabled={isLoading}
-                >
-                  <option value="" disabled>
-                    Select a VM
-                  </option>
-                  {candidateVMs.map((vm) => (
-                    <option key={vm.id} value={vm.id}>
-                      {vm.name} ({vm.status})
-                    </option>
-                  ))}
-                </NativeSelect>
-              )}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="attachDeviceName" className="text-foreground">
-                Device Name (optional)
-              </Label>
-              <Input
-                id="attachDeviceName"
-                placeholder="Auto-assigned (disk0, disk1, ...)"
-                value={deviceName}
-                onChange={(e) => setDeviceName(e.target.value)}
-                pattern={DEVICE_NAME_PATTERN}
-                title="Letters, digits, '.', '_' and '-', starting with a letter or digit (max 32 characters)"
-                className="bg-background border-border text-foreground"
-                disabled={isLoading}
-              />
-              <p className="text-xs text-muted-foreground">
-                Must be unique on the VM. Letters, digits, &apos;.&apos;,
-                &apos;_&apos; and &apos;-&apos;, up to 32 characters.
-              </p>
-            </div>
-          </div>
-          <DialogSubmitFooter
-            submitLabel="Attach"
-            pendingLabel="Attaching..."
-            isPending={isLoading}
-            disabled={candidateVMs.length === 0}
-            onCancel={() => onOpenChange(false)}
-          />
-        </form>
-      </DialogContent>
-    </Dialog>
+    <FormDialogFrame
+      open={open}
+      onOpenChange={onOpenChange}
+      title={`Attach ${volume.name}`}
+      description="Attach this volume to a virtual machine as an additional disk."
+      submitLabel="Attach"
+      pendingLabel="Attaching…"
+      isPending={isLoading}
+      disabled={candidateVMs.length === 0}
+      onSubmit={attach}
+    >
+      <Field
+        id="attachVm"
+        label="Virtual Machine"
+        hint={noVMs ? "This volume's project has no VMs." : undefined}
+      >
+        <NativeSelect
+          id="attachVm"
+          value={vmId}
+          onChange={(event) => setVmId(event.target.value)}
+          disabled={candidateVMs.length === 0}
+          required
+        >
+          <option value="" disabled>
+            {vmsLoading ? "Loading VMs…" : "Select a VM"}
+          </option>
+          {candidateVMs.map((vm) => (
+            <option key={vm.id} value={vm.id}>
+              {vm.name} ({vm.status})
+            </option>
+          ))}
+        </NativeSelect>
+      </Field>
+      <Field
+        id="attachDeviceName"
+        label="Device Name (optional)"
+        hint="Must be unique on the VM. Letters, digits, '.', '_' and '-', up to 32 characters."
+      >
+        <Input
+          id="attachDeviceName"
+          placeholder="Auto-assigned (disk0, disk1, ...)"
+          value={deviceName}
+          onChange={(event) => setDeviceName(event.target.value)}
+          pattern={DEVICE_NAME_PATTERN}
+          title="Letters, digits, '.', '_' and '-', starting with a letter or digit (max 32 characters)"
+        />
+      </Field>
+      <VolumeAttachmentFields
+        value={attachment}
+        onChange={(value) => {
+          setAttachment(value);
+          setBootOrderError(null);
+        }}
+        bootOrderError={bootOrderError}
+      />
+    </FormDialogFrame>
   );
 }
