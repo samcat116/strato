@@ -224,6 +224,14 @@ spec:
                   name: {{ printf "%s-strato-credentials" .Release.Name | quote }}
                   key: encryption-key
             {{- end }}
+            {{- if .Values.outsideDNS.enabled }}
+            # Lets the exporter in dns-deployment.yaml read the zones it serves.
+            - name: DNS_EXPORT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ printf "%s-strato-credentials" .Release.Name | quote }}
+                  key: dns-export-token
+            {{- end }}
             - name: WEBAUTHN_RELYING_PARTY_ID
               value: "{{ include "strato-control-plane.webauthnRelyingPartyId" . }}"
             - name: WEBAUTHN_RELYING_PARTY_NAME
@@ -350,31 +358,7 @@ spec:
               value: /run/spire/bundle/bundle.crt
             {{- end }}
             {{- end }}
-            {{- if .Values.opentelemetry.enabled }}
-            - name: OTEL_SERVICE_NAME
-              value: "{{ .Values.opentelemetry.serviceName }}"
-            - name: OTEL_METRICS_ENABLED
-              value: "{{ .Values.opentelemetry.metrics.enabled }}"
-            - name: OTEL_LOGS_ENABLED
-              value: "{{ .Values.opentelemetry.logs.enabled }}"
-            - name: OTEL_TRACES_ENABLED
-              value: "{{ .Values.opentelemetry.traces.enabled }}"
-            {{- if .Values.opentelemetry.collector.enabled }}
-            - name: OTEL_EXPORTER_OTLP_ENDPOINT
-              value: "http://{{ include "strato-control-plane.fullname" . }}-otel-collector:{{ .Values.opentelemetry.collector.service.grpcPort }}"
-            {{- else if .Values.opentelemetry.collector.endpoint }}
-            - name: OTEL_EXPORTER_OTLP_ENDPOINT
-              value: "{{ .Values.opentelemetry.collector.endpoint }}"
-            {{- end }}
-            {{- else }}
-            # Disable OpenTelemetry when not enabled
-            - name: OTEL_METRICS_ENABLED
-              value: "false"
-            - name: OTEL_LOGS_ENABLED
-              value: "false"
-            - name: OTEL_TRACES_ENABLED
-              value: "false"
-            {{- end }}
+            {{- include "strato-control-plane.telemetryEnv" (dict "ctx" . "serviceName" .Values.opentelemetry.serviceName) | nindent 12 }}
             # Valkey is required for control-plane coordination (agent presence,
             # singleton sweeps, scheduler reservations — issue #258); the
             # valkeyHost helper fails the render when neither valkey.enabled nor

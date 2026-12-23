@@ -17,8 +17,7 @@ which is the control plane's own binary, keeps CoreDNS's zone files current. It
 learns of changes from the control plane as they happen and does not poll the
 database. Clients are given the VMs' private addresses.
 
-The zone setting, its API, its CLI commands and the exporter exist. The Compose
-and Helm deployment follows in STR-428.
+Docker Compose and the Helm chart can both run it. It is off by default.
 
 ## Context
 

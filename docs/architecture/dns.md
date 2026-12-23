@@ -5,7 +5,7 @@ model** with swappable realization. This document describes that model — what 
 zone is, where records come from, and how a zone's contents are assembled — and
 sketches the layers that will realize it.
 
-Status: **phases 1, 3 and 4 are implemented.** Zones, attachments, records, and
+Status: **phases 1, 3, 4 and 5 are implemented.** Zones, attachments, records, and
 hostnames are fully manageable through the API and CLI; the assembler produces a
 correct record set for a zone; the A/AAAA/PTR subset of that set is realized into
 the OVN `DNS` table by each network's topology authority, so a guest resolves its
@@ -16,9 +16,9 @@ Phase 4's resolver serves the **full record vocabulary** — CNAME, TXT and SRV,
 which the datapath cannot express — and **forwards everything else through the
 hypervisor's own egress**, which is what lets a guest on a network with no
 external access resolve a public name at all. For inbound resolution from outside
-the overlay (phase 5), a system administrator can turn a zone on and an exporter
-writes its zone file, but no deployment runs a server for it yet; see "Resolving
-a zone from outside" below. External publication
+the overlay (phase 5), a system administrator can turn a zone on, and a CoreDNS
+beside the control plane serves it once the deployment runs one; see "Resolving a
+zone from outside" below. External publication
 (phase 6) is untouched.
 
 ## How resolver settings reach a guest
@@ -613,8 +613,10 @@ host's own namespace answers for every network on the host.
 
 [ADR 0016](../adr/0016-outside-dns-served-from-exported-zones.md) has the design:
 a CoreDNS beside the control plane serves the zones that are on, from files an
-exporter writes, and gives clients the VMs' private addresses. The setting and
-the exporter exist. Running them with CoreDNS from Compose or Helm is STR-428.
+exporter writes, and gives clients the VMs' private addresses. It is off by
+default. [Docker Compose](../deployment/docker-compose.md#resolving-names-from-outside)
+and [Kubernetes](../deployment/kubernetes.md#resolving-names-from-outside) have the
+settings.
 
 ### Turning a zone on
 

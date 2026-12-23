@@ -176,6 +176,7 @@ share its network namespace (see [Operations](#operations)).
 | `spire-server`, `spire-bootstrap`, `spire-agent-cp`, `spire-api-bridge`, `spire-bundle-refresher` | SPIRE stack | Issues the X.509 SVIDs agents authenticate with; `spire-bootstrap` is one-shot, `spire-api-bridge` shares the control-plane namespace |
 | `prometheus`, `loki` | Host telemetry + VM logs | Reached only through Envoy's `/ingest/*` routes (and, for Loki, the control plane); no published ports |
 | `image-storage-init` | One-shot volume chown | Makes the image volume writable by the control plane's non-root user; runs on every `up` |
+| `dns`, `dns-exporter`, `dns-zones-init` | DNS for outside clients | Off unless the `dns` profile is on — see [Resolving names from outside](#resolving-names-from-outside) |
 | `bootstrap` | First-administrator seeding | Profile-gated; never started by `docker compose up` — see [above](#seeding-the-first-administrator-from-the-command-line) |
 
 The one-shot services showing `Exited (0)` in `docker compose ps` is
@@ -206,6 +207,8 @@ internal network.
   automatically at the next startup.
 - `STRATO_SECRET_ENCRYPTION_KEYS_PREVIOUS` — comma-separated decrypt-only keys
   used temporarily while rotating the primary. It is empty normally.
+- `DNS_EXPORT_TOKEN` — lets the outside DNS exporter read the zones it serves.
+  Only used with the `dns` profile.
 
 ### Rotating the stored-secret encryption key
 
@@ -340,6 +343,46 @@ The cheapest useful split is one server, two keyspaces — point
 `SESSION_VALKEY_HOST` at the same `valkey` service with
 `SESSION_VALKEY_DATABASE=1`. A coordination `FLUSHDB` then no longer logs
 everyone out, at no extra infrastructure. A second instance buys full isolation.
+
+## Resolving names from outside
+
+Clients on your own network can resolve the names in a Strato DNS zone, such as
+`web.acme.internal`, through a CoreDNS that runs beside the control plane. They
+are given the VMs' private addresses, so they also need a route to those subnets;
+see [Networking](/architecture/networking).
+
+This is off by default. To turn it on, add these to `.env` and run
+`docker compose up -d`:
+
+```bash
+COMPOSE_PROFILES=dns
+# This host's own addresses to answer on, with spaces between them.
+DNS_LISTEN_ADDRESSES=192.0.2.10
+# The networks that may ask. Everyone else is refused.
+DNS_ALLOWED_CLIENTS=192.0.2.0/24 2001:db8:14::/64
+# Only if .env was written before this setting existed: openssl rand -hex 32
+DNS_EXPORT_TOKEN=...
+```
+
+Then a system administrator turns on each zone that outside clients may resolve:
+
+```bash
+strato dns zone inbound enable <zone-id>
+dig @192.0.2.10 web.acme.internal
+```
+
+A change to a record or a VM is answered within a few seconds. If the control
+plane is down, CoreDNS keeps answering from the last zone files.
+
+- `dns` uses the host's network, so it sees each client's own address. Nothing
+  else on the host may hold port 53 on the addresses you list. Do not list
+  `0.0.0.0`: on a host that is also a hypervisor, Strato's guest DNS server
+  already holds port 53 on other addresses.
+- Without `DNS_LISTEN_ADDRESSES` or `DNS_ALLOWED_CLIENTS`, `dns` does not start,
+  and `docker compose logs dns` names the missing setting.
+- To keep a copy of the zones on another DNS server, list its IP addresses in
+  `DNS_TRANSFER_TO`. It may then copy whole zones and is told of changes.
+- Clients normally keep their own DNS server, which forwards these zones here.
 
 ## Version pinning
 

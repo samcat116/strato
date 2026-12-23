@@ -1,0 +1,42 @@
+{{- if .Values.outsideDNS.enabled }}
+{{- $service := .Values.outsideDNS.service }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "strato-control-plane.fullname" . }}-dns
+  labels:
+    {{- include "strato-control-plane.labels" . | nindent 4 }}
+    app.kubernetes.io/component: outside-dns
+  {{- with $service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $service.type }}
+  {{- if and (eq $service.type "LoadBalancer") $service.loadBalancerClass }}
+  loadBalancerClass: {{ $service.loadBalancerClass }}
+  {{- end }}
+  {{- if has $service.type (list "LoadBalancer" "NodePort") }}
+  # Keeps the client's own address, which CoreDNS's allowlist decides on.
+  externalTrafficPolicy: Local
+  {{- end }}
+  ipFamilyPolicy: PreferDualStack
+  ports:
+    - name: dns
+      port: 53
+      targetPort: dns
+      protocol: UDP
+      {{- with $service.nodePort }}
+      nodePort: {{ . }}
+      {{- end }}
+    - name: dns-tcp
+      port: 53
+      targetPort: dns-tcp
+      protocol: TCP
+      {{- with $service.nodePort }}
+      nodePort: {{ . }}
+      {{- end }}
+  selector:
+    {{- include "strato-control-plane.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: outside-dns
+{{- end }}

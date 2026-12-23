@@ -33,6 +33,17 @@ spec:
         - protocol: TCP
           port: {{ .Values.spire.envoy.healthPort }}
     {{- end }}
+    {{- if .Values.outsideDNS.enabled }}
+    # The outside DNS exporter reads zones from the API port.
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "strato-control-plane.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: outside-dns
+      ports:
+        - protocol: TCP
+          port: {{ .Values.service.port }}
+    {{- end }}
   egress:
     {{- with .Values.networkPolicy.egress }}
     {{- toYaml . | nindent 4 }}

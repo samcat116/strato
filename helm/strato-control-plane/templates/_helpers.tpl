@@ -369,3 +369,88 @@ prometheus.io/path: {{ .path | default "/metrics" | quote }}
   failureThreshold: {{ .probe.failureThreshold | default .defaults.failureThreshold }}
 {{- end }}
 {{- end }}
+
+{{/*
+OpenTelemetry environment for a process built from the control-plane image. Call
+with a dict: (dict "ctx" $ "serviceName" "strato-control-plane").
+*/}}
+{{- define "strato-control-plane.telemetryEnv" -}}
+{{- if .ctx.Values.opentelemetry.enabled -}}
+- name: OTEL_SERVICE_NAME
+  value: "{{ .serviceName }}"
+- name: OTEL_METRICS_ENABLED
+  value: "{{ .ctx.Values.opentelemetry.metrics.enabled }}"
+- name: OTEL_LOGS_ENABLED
+  value: "{{ .ctx.Values.opentelemetry.logs.enabled }}"
+- name: OTEL_TRACES_ENABLED
+  value: "{{ .ctx.Values.opentelemetry.traces.enabled }}"
+{{- if .ctx.Values.opentelemetry.collector.enabled }}
+- name: OTEL_EXPORTER_OTLP_ENDPOINT
+  value: "http://{{ include "strato-control-plane.fullname" .ctx }}-otel-collector:{{ .ctx.Values.opentelemetry.collector.service.grpcPort }}"
+{{- else if .ctx.Values.opentelemetry.collector.endpoint }}
+- name: OTEL_EXPORTER_OTLP_ENDPOINT
+  value: "{{ .ctx.Values.opentelemetry.collector.endpoint }}"
+{{- end }}
+{{- else -}}
+# Disable OpenTelemetry when not enabled
+- name: OTEL_METRICS_ENABLED
+  value: "false"
+- name: OTEL_LOGS_ENABLED
+  value: "false"
+- name: OTEL_TRACES_ENABLED
+  value: "false"
+{{- end }}
+{{- end }}
+
+{{/*
+A container that writes the outside DNS zone files. Call with a dict:
+(dict "ctx" $ "once" true).
+*/}}
+{{- define "strato-control-plane.dnsExporter" -}}
+image: "{{ .ctx.Values.image.repository }}:{{ .ctx.Values.image.tag | default .ctx.Chart.AppVersion }}"
+imagePullPolicy: {{ .ctx.Values.image.pullPolicy }}
+command:
+  - "./App"
+  - "dns-export"
+  - "--env"
+  - "production"
+  - "--control-plane-url"
+  - "http://{{ include "strato-control-plane.fullname" .ctx }}:{{ .ctx.Values.service.port }}"
+  - "--directory"
+  - "/zones"
+  {{- if .once }}
+  - "--once"
+  {{- end }}
+securityContext:
+  {{- include "strato-control-plane.dnsSecurityContext" (dict) | nindent 2 }}
+env:
+  - name: LOG_LEVEL
+    value: "{{ .ctx.Values.strato.logLevel }}"
+  - name: DNS_EXPORT_TOKEN
+    valueFrom:
+      secretKeyRef:
+        name: {{ printf "%s-strato-credentials" .ctx.Release.Name | quote }}
+        key: dns-export-token
+  {{- include "strato-control-plane.telemetryEnv" (dict "ctx" .ctx "serviceName" "strato-dns-exporter") | nindent 2 }}
+resources:
+  {{- toYaml .ctx.Values.outsideDNS.exporterResources | nindent 2 }}
+volumeMounts:
+  - name: zones
+    mountPath: /zones
+{{- end }}
+
+{{/*
+Neither the exporter nor CoreDNS needs more than its volume and its ports. Call
+with the capabilities to keep.
+*/}}
+{{- define "strato-control-plane.dnsSecurityContext" -}}
+allowPrivilegeEscalation: false
+readOnlyRootFilesystem: true
+runAsNonRoot: true
+runAsUser: 65532
+capabilities:
+  drop: ["ALL"]
+  {{- with .add }}
+  add: {{ toJson . }}
+  {{- end }}
+{{- end }}
