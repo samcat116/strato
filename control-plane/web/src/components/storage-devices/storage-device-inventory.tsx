@@ -17,6 +17,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { ResourceTable, type ResourceColumn } from "@/components/ui/resource-table";
 import { Switch } from "@/components/ui/switch";
 import { TableCell, TableRow } from "@/components/ui/table";
@@ -139,19 +140,14 @@ export function StorageDeviceInventory({
         </div>
       )}
 
-      {isLoading || groups.length === 0 ? (
+      {isLoading ? (
+        <div className="space-y-2" role="status" aria-label="Loading storage devices">
+          {[0, 1, 2].map((row) => <Skeleton key={row} className="h-12 w-full bg-muted" />)}
+        </div>
+      ) : groups.length === 0 ? (
         <Card>
-          <CardContent>
-            <ResourceTable
-              columns={DEVICE_COLUMNS}
-              isLoading={isLoading}
-              loadingLabel="Loading storage devices"
-              isEmpty
-              emptyMessage="No storage devices reported."
-              hasActions={false}
-            >
-              {null}
-            </ResourceTable>
+          <CardContent className="py-8 text-center text-muted-foreground">
+            No storage devices reported.
           </CardContent>
         </Card>
       ) : groups.map((site) => (
@@ -165,8 +161,9 @@ export function StorageDeviceInventory({
               <CardContent>
                 <ResourceTable
                   columns={DEVICE_COLUMNS}
-                  isEmpty={agent.devices.length === 0}
-                  emptyMessage="No storage devices reported."
+                  // Agents are listed from their devices, so none is empty.
+                  isEmpty={false}
+                  emptyMessage={null}
                   hasActions={false}
                 >
                   {agent.devices.map((device) => {
