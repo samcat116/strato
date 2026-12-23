@@ -89,6 +89,8 @@ describe("DNSZoneNetworksCard", () => {
     await waitFor(() =>
       expect(networksApi.update).toHaveBeenCalledWith("net-1", {
         clearPrimaryDnsZone: true,
+        // So the server can refuse if the network has another primary by now.
+        expectedPrimaryDnsZoneId: "zone-1",
       })
     );
     expect(

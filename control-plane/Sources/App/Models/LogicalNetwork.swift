@@ -414,6 +414,9 @@ struct UpdateNetworkRequest: Content, ValidatedRequestBody, Sendable {
     /// a JSON `null` is indistinguishable from an omitted field here.
     let primaryDnsZoneId: UUID?
     let clearPrimaryDnsZone: Bool?
+    /// Apply the update only while this zone is still the network's primary,
+    /// so a caller acting on an older view cannot undo someone else's choice.
+    let expectedPrimaryDnsZoneId: UUID?
 
     init(
         name: String? = nil, subnet: String? = nil, gateway: String? = nil,
@@ -421,7 +424,8 @@ struct UpdateNetworkRequest: Content, ValidatedRequestBody, Sendable {
         dhcpEnabled: Bool? = nil, dnsServers: [String]? = nil, domainName: String? = nil,
         leaseTime: Int? = nil, externalAccess: Bool? = nil, metadataEnabled: Bool? = nil,
         resolverEnabled: Bool? = nil,
-        primaryDnsZoneId: UUID? = nil, clearPrimaryDnsZone: Bool? = nil
+        primaryDnsZoneId: UUID? = nil, clearPrimaryDnsZone: Bool? = nil,
+        expectedPrimaryDnsZoneId: UUID? = nil
     ) {
         self.name = name
         self.subnet = subnet
@@ -438,6 +442,7 @@ struct UpdateNetworkRequest: Content, ValidatedRequestBody, Sendable {
         self.resolverEnabled = resolverEnabled
         self.primaryDnsZoneId = primaryDnsZoneId
         self.clearPrimaryDnsZone = clearPrimaryDnsZone
+        self.expectedPrimaryDnsZoneId = expectedPrimaryDnsZoneId
     }
 
     mutating func validate() throws {

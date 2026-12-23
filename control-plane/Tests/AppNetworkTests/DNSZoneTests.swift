@@ -583,6 +583,41 @@ final class DNSZoneTests {
         }
     }
 
+    @Test("Clearing a primary zone the caller no longer sees correctly is refused")
+    func clearingStalePrimaryZoneIsRefused() async throws {
+        try await withDNSTestApp { app, _, _, project, token in
+            let builder = TestDataBuilder(db: app.db)
+            let network = try await builder.createNetwork(name: "net-stale", project: project)
+            let networkID = try network.requireID()
+            let first = try await createZone(app: app, token: token, project: project)
+            let second = try await createZone(
+                app: app, token: token, project: project, name: "corp.internal")
+            // The second attachment replaces the primary the first one set.
+            for zone in [first, second] {
+                try await app.test(.POST, "/api/dns-zones/\(zone.id)/networks") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(AttachDNSZoneRequest(networkId: networkID, primary: true))
+                } afterResponse: { res in
+                    #expect(res.status == .ok)
+                }
+            }
+
+            for (expected, status, primary) in [
+                (first.id, HTTPStatus.conflict, Optional(second.id)), (second.id, .ok, nil),
+            ] {
+                try await app.test(.PUT, "/api/networks/\(networkID)") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(
+                        UpdateNetworkRequest(clearPrimaryDnsZone: true, expectedPrimaryDnsZoneId: expected))
+                } afterResponse: { res in
+                    #expect(res.status == status)
+                }
+                let reloaded = try #require(try await LogicalNetwork.find(networkID, on: app.db))
+                #expect(reloaded.$primaryDNSZone.id == primary)
+            }
+        }
+    }
+
     @Test("Renaming a primary zone moves only search domains that still follow it")
     func renamingPrimaryZoneMovesFollowingSearchDomains() async throws {
         try await withDNSTestApp { app, _, _, project, token in

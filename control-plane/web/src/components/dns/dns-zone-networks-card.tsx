@@ -190,6 +190,9 @@ export function DNSZoneNetworksCard({
                           mutation.mutate(() =>
                             networksApi.update(networkId, {
                               clearPrimaryDnsZone: true,
+                              // Someone may have picked another zone since
+                              // this page loaded; that choice stays.
+                              expectedPrimaryDnsZoneId: zone.id,
                             })
                           );
                         }
