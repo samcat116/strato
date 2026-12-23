@@ -141,7 +141,8 @@ Conventions that keep pages looking like one application:
   `CopyableCode`, and other code with `CodeBlock`
   (`components/ui/copyable-code.tsx`).
 - **Lists and forms.** A resource list is a `ResourceTable` with `RowAction`
-  icon buttons. Creating and editing happen in a `FormDialog`, which stays open
+  icon buttons. It draws the loading and empty states, so pass `isLoading` and
+  `isEmpty` instead of returning early. Creating and editing happen in a `FormDialog`, which stays open
   with the entered values when the request fails. An edit sends only what the
   user changed (`changedFields` in `lib/changed-fields.ts`), so it can't undo
   someone else's change to another field. Hide actions the user lacks

@@ -1,19 +1,12 @@
 "use client";
 
+import { RowAction } from "@/components/ui/row-action";
+import { ResourceTable } from "@/components/ui/resource-table";
 import { confirmAction } from "@/providers/confirmation-provider";
 
 import { useState } from "react";
-import { Loader2, Pencil, Trash2, Users } from "lucide-react";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Pencil, Trash2, Users } from "lucide-react";
+import { TableCell, TableRow } from "@/components/ui/table";
 import { useDeleteGroup, groupErrorMessage } from "@/lib/hooks";
 import { toast } from "sonner";
 import type { Group } from "@/types/api";
@@ -58,97 +51,57 @@ export function GroupsTable({
     }
   };
 
-  if (isLoading) {
-    return (
-      <div className="space-y-2">
-        {[...Array(3)].map((_, i) => (
-          <Skeleton key={i} className="h-12 w-full bg-muted" />
-        ))}
-      </div>
-    );
-  }
-
-  if (groups.length === 0) {
-    return (
-      <div className="text-center py-8 text-muted-foreground">No groups yet.</div>
-    );
-  }
-
   return (
-    <Table>
-      <TableHeader className="bg-background">
-        <TableRow className="border-border hover:bg-transparent">
-          <TableHead className="text-muted-foreground font-medium">Name</TableHead>
-          <TableHead className="text-muted-foreground font-medium">
-            Description
-          </TableHead>
-          <TableHead className="text-muted-foreground font-medium">Members</TableHead>
-          <TableHead className="text-muted-foreground font-medium text-right">
-            Actions
-          </TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody className="divide-y divide-border">
-        {groups.map((group) => {
-          const isPending = pendingId === group.id;
-          return (
-            <TableRow
-              key={group.id}
-              className="border-border hover:bg-accent/60"
-            >
-              <TableCell className="font-medium text-foreground">
-                {group.name}
-              </TableCell>
-              <TableCell className="text-muted-foreground text-sm">
-                {group.description || "—"}
-              </TableCell>
-              <TableCell className="text-foreground/80 text-sm">
-                {group.memberCount ?? 0}
-              </TableCell>
-              <TableCell className="text-right">
-                <div className="flex items-center justify-end gap-1">
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    className="text-muted-foreground hover:text-foreground hover:bg-accent"
-                    onClick={() => onManageMembers(group)}
-                    aria-label={`Manage members of ${group.name}`}
-                  >
-                    <Users className="h-4 w-4" />
-                  </Button>
-                  {canManage && (
-                    <>
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        className="text-muted-foreground hover:text-foreground hover:bg-accent"
-                        onClick={() => onEdit(group)}
-                        aria-label={`Edit ${group.name}`}
-                      >
-                        <Pencil className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-                        onClick={() => handleDelete(group)}
-                        disabled={isPending}
-                        aria-label={`Delete ${group.name}`}
-                      >
-                        {isPending ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : (
-                          <Trash2 className="h-4 w-4" />
-                        )}
-                      </Button>
-                    </>
-                  )}
-                </div>
-              </TableCell>
-            </TableRow>
-          );
-        })}
-      </TableBody>
-    </Table>
+    <ResourceTable
+      columns={["Name", "Description", "Members"]}
+      isLoading={isLoading}
+      isEmpty={groups.length === 0}
+      emptyMessage="No groups yet."
+    >
+      {groups.map((group) => {
+        const isPending = pendingId === group.id;
+        return (
+          <TableRow key={group.id}>
+            <TableCell className="font-medium text-foreground">
+              {group.name}
+            </TableCell>
+            <TableCell className="text-muted-foreground text-sm">
+              {group.description || "—"}
+            </TableCell>
+            <TableCell className="text-foreground/80 text-sm">
+              {group.memberCount ?? 0}
+            </TableCell>
+            <TableCell className="text-right">
+              <div className="flex items-center justify-end gap-1">
+                <RowAction
+                  icon={Users}
+                  label={`Manage members of ${group.name}`}
+                  title="Manage"
+                  onClick={() => onManageMembers(group)}
+                />
+                {canManage && (
+                  <>
+                    <RowAction
+                      icon={Pencil}
+                      label={`Edit ${group.name}`}
+                      title="Edit"
+                      onClick={() => onEdit(group)}
+                    />
+                    <RowAction
+                      icon={Trash2}
+                      label={`Delete ${group.name}`}
+                      title="Delete"
+                      onClick={() => handleDelete(group)}
+                      destructive
+                      busy={isPending}
+                    />
+                  </>
+                )}
+              </div>
+            </TableCell>
+          </TableRow>
+        );
+      })}
+    </ResourceTable>
   );
 }

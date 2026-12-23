@@ -1,5 +1,7 @@
 "use client";
 
+import { RowAction } from "@/components/ui/row-action";
+import { ResourceTable } from "@/components/ui/resource-table";
 import { formatDate, formatDateTime } from "@/lib/format-time";
 
 import { errorMessage } from "@/lib/errors";
@@ -7,18 +9,9 @@ import { errorMessage } from "@/lib/errors";
 import { confirmAction } from "@/providers/confirmation-provider";
 
 import { useState } from "react";
-import { Loader2, Trash2 } from "lucide-react";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { Trash2 } from "lucide-react";
+import { TableCell, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import { useRevokeAPIKey } from "@/lib/hooks";
 import { toast } from "sonner";
 import { CredentialRestrictionBadges } from "@/components/credentials/credential-restriction-badges";
@@ -59,107 +52,77 @@ export function APIKeyTable({ apiKeys, isLoading }: APIKeyTableProps) {
     }
   };
 
-  if (isLoading) {
-    return (
-      <div className="space-y-2">
-        {[...Array(3)].map((_, i) => (
-          <Skeleton key={i} className="h-12 w-full bg-muted" />
-        ))}
-      </div>
-    );
-  }
-
-  if (apiKeys.length === 0) {
-    return (
-      <div className="text-center py-8 text-muted-foreground">
-        No API keys yet. Create one to access the Strato API programmatically.
-      </div>
-    );
-  }
-
   return (
-    <Table>
-      <TableHeader className="bg-background">
-        <TableRow className="border-border hover:bg-transparent">
-          <TableHead className="text-muted-foreground font-medium">Name</TableHead>
-          <TableHead className="text-muted-foreground font-medium">Key</TableHead>
-          <TableHead className="text-muted-foreground font-medium">Access</TableHead>
-          <TableHead className="text-muted-foreground font-medium">Status</TableHead>
-          <TableHead className="text-muted-foreground font-medium">Created</TableHead>
-          <TableHead className="text-muted-foreground font-medium">Expires</TableHead>
-          <TableHead className="text-muted-foreground font-medium">Last Used</TableHead>
-          <TableHead className="text-muted-foreground font-medium text-right">
-            Actions
-          </TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody className="divide-y divide-border">
-        {apiKeys.map((key) => {
-          const expired = isExpired(key);
-          return (
-            <TableRow
-              key={key.id}
-              className="border-border hover:bg-accent/60"
-            >
-              <TableCell>
-                <span className="font-medium text-foreground">{key.name}</span>
-              </TableCell>
-              <TableCell className="text-foreground/80 font-mono text-sm">
-                {key.keyPrefix}
-              </TableCell>
-              <TableCell>
-                <CredentialRestrictionBadges restriction={key.restriction} />
-              </TableCell>
-              <TableCell>
-                {expired ? (
-                  <Badge className="bg-warning/10 text-warning border-transparent">
-                    Expired
-                  </Badge>
-                ) : key.isActive ? (
-                  <Badge className="bg-success/10 text-success border-transparent">
-                    Active
-                  </Badge>
-                ) : (
-                  <Badge className="bg-muted text-foreground/80 border-transparent">
-                    Inactive
-                  </Badge>
-                )}
-              </TableCell>
-              <TableCell className="text-muted-foreground text-sm">
-                {key.createdAt
-                  ? formatDate(key.createdAt)
-                  : "—"}
-              </TableCell>
-              <TableCell className="text-muted-foreground text-sm">
-                {key.expiresAt
-                  ? formatDate(key.expiresAt)
-                  : "Never"}
-              </TableCell>
-              <TableCell className="text-muted-foreground text-sm">
-                {key.lastUsedAt
-                  ? formatDateTime(key.lastUsedAt)
-                  : "Never"}
-              </TableCell>
-              <TableCell className="text-right">
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-                  onClick={() => handleRevoke(key)}
-                  disabled={pendingId === key.id}
-                  aria-label={`Revoke ${key.name}`}
-                >
-                  {pendingId === key.id ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Trash2 className="h-4 w-4" />
-                  )}
-                </Button>
-              </TableCell>
-            </TableRow>
-          );
-        })}
-      </TableBody>
-    </Table>
+    <ResourceTable
+      columns={[
+        "Name",
+        "Key",
+        "Access",
+        "Status",
+        "Created",
+        "Expires",
+        "Last Used",
+      ]}
+      isLoading={isLoading}
+      isEmpty={apiKeys.length === 0}
+      emptyMessage="No API keys yet. Create one to access the Strato API programmatically."
+    >
+      {apiKeys.map((key) => {
+        const expired = isExpired(key);
+        return (
+          <TableRow key={key.id}>
+            <TableCell>
+              <span className="font-medium text-foreground">{key.name}</span>
+            </TableCell>
+            <TableCell className="text-foreground/80 font-mono text-sm">
+              {key.keyPrefix}
+            </TableCell>
+            <TableCell>
+              <CredentialRestrictionBadges restriction={key.restriction} />
+            </TableCell>
+            <TableCell>
+              {expired ? (
+                <Badge className="bg-warning/10 text-warning border-transparent">
+                  Expired
+                </Badge>
+              ) : key.isActive ? (
+                <Badge className="bg-success/10 text-success border-transparent">
+                  Active
+                </Badge>
+              ) : (
+                <Badge className="bg-muted text-foreground/80 border-transparent">
+                  Inactive
+                </Badge>
+              )}
+            </TableCell>
+            <TableCell className="text-muted-foreground text-sm">
+              {key.createdAt
+                ? formatDate(key.createdAt)
+                : "—"}
+            </TableCell>
+            <TableCell className="text-muted-foreground text-sm">
+              {key.expiresAt
+                ? formatDate(key.expiresAt)
+                : "Never"}
+            </TableCell>
+            <TableCell className="text-muted-foreground text-sm">
+              {key.lastUsedAt
+                ? formatDateTime(key.lastUsedAt)
+                : "Never"}
+            </TableCell>
+            <TableCell className="text-right">
+              <RowAction
+                icon={Trash2}
+                label={`Revoke ${key.name}`}
+                title="Revoke"
+                onClick={() => handleRevoke(key)}
+                destructive
+                busy={pendingId === key.id}
+              />
+            </TableCell>
+          </TableRow>
+        );
+      })}
+    </ResourceTable>
   );
 }

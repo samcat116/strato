@@ -118,7 +118,7 @@ describe("ProjectsPage permissions", () => {
 
     renderProjectsPage();
 
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit Default Project" }));
 
     expect(screen.getByRole("textbox", { name: "Name" })).toBeEnabled();
     expect(screen.getByRole("combobox", { name: "Location" })).toBeDisabled();

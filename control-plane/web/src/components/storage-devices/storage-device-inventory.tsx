@@ -17,16 +17,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
+import { ResourceTable, type ResourceColumn } from "@/components/ui/resource-table";
 import { Switch } from "@/components/ui/switch";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { TableCell, TableRow } from "@/components/ui/table";
 import {
   formatDeviceSize,
   formatDeviceUses,
@@ -46,6 +39,15 @@ const blockedMessages: Record<NonNullable<StorageDevice["osdEligibilityBlockedRe
   agentOffline: "The agent is offline.",
   staleObservation: "The device observation is older than 60 seconds.",
 };
+
+const DEVICE_COLUMNS: ResourceColumn[] = [
+  "Device",
+  "Hardware",
+  "Observed use",
+  "Status",
+  "Last seen",
+  { label: "OSD eligible", align: "right" },
+];
 
 interface StorageDeviceInventoryProps {
   devices: StorageDevice[];
@@ -137,13 +139,21 @@ export function StorageDeviceInventory({
         </div>
       )}
 
-      {isLoading ? (
-        <div role="status" aria-label="Loading storage devices" className="space-y-3">
-          <Skeleton className="h-28 w-full" />
-          <Skeleton className="h-28 w-full" />
-        </div>
-      ) : groups.length === 0 ? (
-        <Card><CardContent className="py-12 text-center text-muted-foreground">No storage devices reported.</CardContent></Card>
+      {isLoading || groups.length === 0 ? (
+        <Card>
+          <CardContent>
+            <ResourceTable
+              columns={DEVICE_COLUMNS}
+              isLoading={isLoading}
+              loadingLabel="Loading storage devices"
+              isEmpty
+              emptyMessage="No storage devices reported."
+              hasActions={false}
+            >
+              {null}
+            </ResourceTable>
+          </CardContent>
+        </Card>
       ) : groups.map((site) => (
         <section key={site.siteId} aria-labelledby={`site-${site.siteId}`} className="space-y-3">
           <h2 id={`site-${site.siteId}`} className="text-lg font-semibold">{site.siteName}</h2>
@@ -153,65 +163,58 @@ export function StorageDeviceInventory({
                 <CardTitle className="text-base">{agent.agentName}</CardTitle>
               </CardHeader>
               <CardContent>
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Device</TableHead>
-                      <TableHead>Hardware</TableHead>
-                      <TableHead>Observed use</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead>Last seen</TableHead>
-                      <TableHead className="text-right">OSD eligible</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {agent.devices.map((device) => {
-                      const canManage = permissions[`manage:${device.agentId}`] ?? false;
-                      const disabled = mutationPending || !canManage || (!device.osdEligible && !device.canMarkOsdEligible);
-                      const blocker = device.osdEligibilityBlockedReason
-                        ? blockedMessages[device.osdEligibilityBlockedReason]
-                        : null;
-                      return (
-                        <TableRow key={device.id}>
-                          <TableCell>
-                            <div className="font-mono font-medium">{device.devicePath}</div>
-                            <div className="text-xs text-muted-foreground">{formatDeviceSize(device.sizeBytes)}</div>
-                          </TableCell>
-                          <TableCell>
-                            <div>{device.model ?? "Unknown model"} · {device.rotational ? "HDD" : "SSD"}</div>
-                            <div className="max-w-sm whitespace-normal text-xs text-muted-foreground">
-                              Serial {device.serial ?? "—"} · WWN {device.wwn ?? "—"}
-                            </div>
-                          </TableCell>
-                          <TableCell className="max-w-xs whitespace-normal">{formatDeviceUses(device.uses)}</TableCell>
-                          <TableCell>
-                            <Badge variant={device.present && device.state === "available" ? "secondary" : "outline"}>
-                              {storageDeviceStatus(device)}
-                            </Badge>
-                          </TableCell>
-                          <TableCell>{device.lastSeenAt ? formatDateTime(device.lastSeenAt) : "Never"}</TableCell>
-                          <TableCell>
-                            <div className="flex min-w-48 flex-col items-end gap-1 text-right">
-                              <Switch
-                                checked={device.osdEligible}
-                                disabled={disabled}
-                                aria-label={`OSD eligibility for ${device.devicePath}`}
-                                onClick={() => toggle(device)}
-                              />
-                              {!canManage ? (
-                                <span className="text-xs text-muted-foreground">Read-only access</span>
-                              ) : blocker ? (
-                                <span className="max-w-64 whitespace-normal text-xs text-muted-foreground">{blocker}</span>
-                              ) : (
-                                <span className="text-xs text-muted-foreground">{device.osdEligible ? "Selected" : "Available for selection"}</span>
-                              )}
-                            </div>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
+                <ResourceTable
+                  columns={DEVICE_COLUMNS}
+                  isEmpty={agent.devices.length === 0}
+                  emptyMessage="No storage devices reported."
+                  hasActions={false}
+                >
+                  {agent.devices.map((device) => {
+                    const canManage = permissions[`manage:${device.agentId}`] ?? false;
+                    const disabled = mutationPending || !canManage || (!device.osdEligible && !device.canMarkOsdEligible);
+                    const blocker = device.osdEligibilityBlockedReason
+                      ? blockedMessages[device.osdEligibilityBlockedReason]
+                      : null;
+                    return (
+                      <TableRow key={device.id}>
+                        <TableCell>
+                          <div className="font-mono font-medium">{device.devicePath}</div>
+                          <div className="text-xs text-muted-foreground">{formatDeviceSize(device.sizeBytes)}</div>
+                        </TableCell>
+                        <TableCell>
+                          <div>{device.model ?? "Unknown model"} · {device.rotational ? "HDD" : "SSD"}</div>
+                          <div className="max-w-sm whitespace-normal text-xs text-muted-foreground">
+                            Serial {device.serial ?? "—"} · WWN {device.wwn ?? "—"}
+                          </div>
+                        </TableCell>
+                        <TableCell className="max-w-xs whitespace-normal">{formatDeviceUses(device.uses)}</TableCell>
+                        <TableCell>
+                          <Badge variant={device.present && device.state === "available" ? "secondary" : "outline"}>
+                            {storageDeviceStatus(device)}
+                          </Badge>
+                        </TableCell>
+                        <TableCell>{device.lastSeenAt ? formatDateTime(device.lastSeenAt) : "Never"}</TableCell>
+                        <TableCell>
+                          <div className="flex min-w-48 flex-col items-end gap-1 text-right">
+                            <Switch
+                              checked={device.osdEligible}
+                              disabled={disabled}
+                              aria-label={`OSD eligibility for ${device.devicePath}`}
+                              onClick={() => toggle(device)}
+                            />
+                            {!canManage ? (
+                              <span className="text-xs text-muted-foreground">Read-only access</span>
+                            ) : blocker ? (
+                              <span className="max-w-64 whitespace-normal text-xs text-muted-foreground">{blocker}</span>
+                            ) : (
+                              <span className="text-xs text-muted-foreground">{device.osdEligible ? "Selected" : "Available for selection"}</span>
+                            )}
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </ResourceTable>
               </CardContent>
             </Card>
           ))}
