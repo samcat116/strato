@@ -7,6 +7,7 @@ import { Play, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useGuestExec } from "@/lib/hooks/use-guest-exec";
+import { ConnectionStatus } from "./connection-status";
 import "@xterm/xterm/css/xterm.css";
 
 export interface GuestTerminalProps {
@@ -188,25 +189,14 @@ export function GuestTerminal({
       {/* Terminal area */}
       <div className="relative flex-1">
         {/* Connection status indicator */}
-        <div className="absolute top-2 right-2 z-10 flex items-center gap-2">
-          <div
-            className={`h-2 w-2 rounded-full ${
-              isConnected
-                ? "bg-green-500"
-                : isConnecting
-                  ? "bg-yellow-500 animate-pulse"
-                  : "bg-red-500"
-            }`}
+        <div className="dark absolute top-2 right-2 z-10">
+          <ConnectionStatus
+            isConnected={isConnected}
+            isConnecting={isConnecting}
+            disconnectedLabel={
+              exitCode != null ? `Exited (${exitCode})` : "Disconnected"
+            }
           />
-          <span className="text-xs text-muted-foreground">
-            {isConnected
-              ? "Connected"
-              : isConnecting
-                ? "Connecting..."
-                : exitCode != null
-                  ? `Exited (${exitCode})`
-                  : "Disconnected"}
-          </span>
         </div>
 
         {/* Terminal container */}

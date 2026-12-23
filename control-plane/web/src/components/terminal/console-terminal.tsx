@@ -4,6 +4,7 @@ import { useEffect, useRef, useCallback } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { useConsole } from "@/lib/hooks";
+import { ConnectionStatus } from "./connection-status";
 import "@xterm/xterm/css/xterm.css";
 
 interface ConsoleTerminalProps {
@@ -98,23 +99,8 @@ export function ConsoleTerminal({
   return (
     <div className={`relative ${className || ""}`}>
       {/* Connection status indicator */}
-      <div className="absolute top-2 right-2 z-10 flex items-center gap-2">
-        <div
-          className={`h-2 w-2 rounded-full ${
-            isConnected
-              ? "bg-green-500"
-              : isConnecting
-                ? "bg-yellow-500 animate-pulse"
-                : "bg-red-500"
-          }`}
-        />
-        <span className="text-xs text-muted-foreground">
-          {isConnected
-            ? "Connected"
-            : isConnecting
-              ? "Connecting..."
-              : "Disconnected"}
-        </span>
+      <div className="dark absolute top-2 right-2 z-10">
+        <ConnectionStatus isConnected={isConnected} isConnecting={isConnecting} />
       </div>
 
       {/* Terminal container */}

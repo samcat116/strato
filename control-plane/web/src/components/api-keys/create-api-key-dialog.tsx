@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Copy, Check } from "lucide-react";
+import { CopyableCode } from "@/components/ui/copyable-code";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -15,7 +15,6 @@ import { DialogForm } from "@/components/ui/dialog-form";
 import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { useCreateAPIKey } from "@/lib/hooks";
 import { errorMessage } from "@/lib/errors";
 import { formatDateTime } from "@/lib/format-time";
@@ -67,7 +66,6 @@ export function CreateAPIKeyDialog({
   const [createdKey, setCreatedKey] = useState<CreateAPIKeyResponse | null>(
     null
   );
-  const [copied, setCopied] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -133,14 +131,6 @@ export function CreateAPIKeyDialog({
     }
   };
 
-  const handleCopy = async () => {
-    if (!createdKey) return;
-    await navigator.clipboard.writeText(createdKey.key);
-    setCopied(true);
-    toast.success("API key copied to clipboard");
-    setTimeout(() => setCopied(false), 2000);
-  };
-
   const handleClose = () => {
     onOpenChange(false);
     // Reset state after close animation
@@ -152,7 +142,6 @@ export function CreateAPIKeyDialog({
       setNodeId("");
       setExpiresInDays("");
       setCreatedKey(null);
-      setCopied(false);
     }, 200);
   };
 
@@ -172,26 +161,13 @@ export function CreateAPIKeyDialog({
 
         {createdKey ? (
           <div className="space-y-4 py-4 min-w-0">
-            <div className="p-4 bg-background rounded-lg border border-border">
-              <Label className="text-muted-foreground text-sm">Your new API key</Label>
-              <div className="flex items-start gap-2 mt-2">
-                <code className="flex-1 min-w-0 p-2 bg-gray-950 rounded text-sm text-green-400 font-mono whitespace-pre-wrap break-all">
-                  {createdKey.key}
-                </code>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="border-input shrink-0"
-                  onClick={handleCopy}
-                >
-                  {copied ? (
-                    <Check className="h-4 w-4 text-success" />
-                  ) : (
-                    <Copy className="h-4 w-4" />
-                  )}
-                </Button>
-              </div>
-            </div>
+            <CopyableCode
+              label="Your new API key"
+              value={createdKey.key}
+              copyLabel="Copy API key"
+              toastMessage="API key copied to clipboard"
+              wrap
+            />
 
             <div className="p-4 bg-info/10 rounded-lg border border-info/30">
               <p className="text-sm text-info">

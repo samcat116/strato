@@ -33,7 +33,7 @@ import type { User, UserSource } from "@/types/api";
 const SOURCE_BADGE: Record<UserSource, { label: string; className: string }> = {
   local: { label: "Local", className: "bg-muted text-foreground/80" },
   scim: { label: "SCIM", className: "bg-info/10 text-info" },
-  oidc: { label: "SSO", className: "bg-teal-500/10 text-teal-700 dark:text-teal-400" },
+  oidc: { label: "SSO", className: "bg-highlight/10 text-highlight" },
 };
 
 function SourceBadge({ source }: { source: UserSource }) {
@@ -125,7 +125,7 @@ export function UserTable({ users, isLoading, currentUserId }: UserTableProps) {
               <TableCell className="text-foreground/80">{user.email}</TableCell>
               <TableCell>
                 {user.isSystemAdmin ? (
-                  <Badge className="bg-purple-500/20 text-purple-600 dark:text-purple-400 border-transparent">
+                  <Badge className="bg-highlight/20 text-highlight border-transparent">
                     System Admin
                   </Badge>
                 ) : (

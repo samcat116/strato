@@ -171,7 +171,7 @@ export function IssuanceCard({ issuance }: { issuance: IssuanceInfo }) {
         {issuance.available ? (
           <div className="space-y-3">
             <IssuanceBar label="X.509-SVID" value={issuance.x509SVIDs ?? 0} className="bg-info" />
-            <IssuanceBar label="JWT-SVID" value={issuance.jwtSVIDs ?? 0} className="bg-purple-500" />
+            <IssuanceBar label="JWT-SVID" value={issuance.jwtSVIDs ?? 0} className="bg-highlight" />
           </div>
         ) : (
           <p className="text-xs text-muted-foreground">

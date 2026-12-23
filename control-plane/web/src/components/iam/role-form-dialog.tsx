@@ -419,7 +419,7 @@ function RoleForm({
                             }}
                             onChange={() => toggleService(acts, allSelected)}
                             disabled={advanced}
-                            className="h-4 w-4 rounded border-input bg-background accent-blue-600"
+                            className="size-4 shrink-0 accent-primary"
                           />
                           {svc.service}
                           <span className="text-xs text-muted-foreground font-normal">
@@ -437,7 +437,7 @@ function RoleForm({
                                 checked={selectedActions.has(a.action)}
                                 onChange={() => toggleAction(a.action)}
                                 disabled={advanced}
-                                className="h-4 w-4 rounded border-input bg-background accent-blue-600"
+                                className="size-4 shrink-0 accent-primary"
                               />
                               <span className="font-mono text-xs text-foreground/90">
                                 {a.action}

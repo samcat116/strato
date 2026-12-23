@@ -1,12 +1,11 @@
 "use client";
 
+import { CopyableCode } from "@/components/ui/copyable-code";
 import { formatDateTime } from "@/lib/format-time";
 
 import { useState } from "react";
 import {
   Activity,
-  Check,
-  Copy,
   Loader2,
   Pencil,
   Plus,
@@ -35,7 +34,6 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SSFStreamDialog } from "./ssf-stream-dialog";
 import {
@@ -477,19 +475,6 @@ function PushTokenDialog({
   registration: RegisterSSFStreamResponse | null;
   onClose: () => void;
 }) {
-  const [copiedField, setCopiedField] = useState<"token" | "endpoint" | null>(
-    null
-  );
-
-  const handleCopy = async (field: "token" | "endpoint", value: string) => {
-    await navigator.clipboard.writeText(value);
-    setCopiedField(field);
-    toast.success(
-      field === "token" ? "Token copied to clipboard" : "Endpoint copied to clipboard"
-    );
-    setTimeout(() => setCopiedField(null), 2000);
-  };
-
   return (
     <Dialog
       open={!!registration}
@@ -507,57 +492,22 @@ function PushTokenDialog({
 
         <div className="space-y-4 py-4">
           {registration?.stream.pushEndpoint && (
-            <div className="p-4 bg-background rounded-lg border border-border">
-              <Label className="text-muted-foreground text-sm">
-                Push delivery endpoint
-              </Label>
-              <div className="flex items-center gap-2 mt-2">
-                <code className="flex-1 min-w-0 p-2 bg-gray-950 rounded text-sm text-green-400 font-mono overflow-x-auto whitespace-nowrap">
-                  {registration.stream.pushEndpoint}
-                </code>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="border-input shrink-0"
-                  onClick={() =>
-                    handleCopy("endpoint", registration.stream.pushEndpoint!)
-                  }
-                >
-                  {copiedField === "endpoint" ? (
-                    <Check className="h-4 w-4 text-success" />
-                  ) : (
-                    <Copy className="h-4 w-4" />
-                  )}
-                </Button>
-              </div>
-            </div>
+            <CopyableCode
+              label="Push delivery endpoint"
+              value={registration.stream.pushEndpoint}
+              copyLabel="Copy endpoint"
+              toastMessage="Endpoint copied to clipboard"
+            />
           )}
 
-          <div className="p-4 bg-background rounded-lg border border-border">
-            <Label className="text-muted-foreground text-sm">
-              Delivery bearer token
-            </Label>
-            <div className="flex items-center gap-2 mt-2">
-              <code className="flex-1 min-w-0 p-2 bg-gray-950 rounded text-sm text-green-400 font-mono overflow-x-auto whitespace-nowrap">
-                {registration?.pushToken}
-              </code>
-              <Button
-                size="sm"
-                variant="outline"
-                className="border-input shrink-0"
-                onClick={() =>
-                  registration?.pushToken &&
-                  handleCopy("token", registration.pushToken)
-                }
-              >
-                {copiedField === "token" ? (
-                  <Check className="h-4 w-4 text-success" />
-                ) : (
-                  <Copy className="h-4 w-4" />
-                )}
-              </Button>
-            </div>
-          </div>
+          {registration?.pushToken && (
+            <CopyableCode
+              label="Delivery bearer token"
+              value={registration.pushToken}
+              copyLabel="Copy token"
+              toastMessage="Token copied to clipboard"
+            />
+          )}
 
           <div className="p-4 bg-info/10 rounded-lg border border-info/30">
             <p className="text-sm text-info">

@@ -56,7 +56,7 @@ export function SiteFootprint({
 
       <div className="relative h-[330px] overflow-hidden bg-background/35 sm:h-[370px]">
         <svg
-          className="absolute inset-0 h-full w-full text-slate-300 dark:text-slate-600"
+          className="absolute inset-0 h-full w-full text-muted-foreground/40"
           viewBox="0 0 1000 360"
           preserveAspectRatio="xMidYMid meet"
           aria-label="Site locations"

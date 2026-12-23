@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { ChevronDown, ChevronRight, Loader2, RotateCw, Send } from "lucide-react";
+import { CodeBlock } from "@/components/ui/copyable-code";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -325,9 +326,9 @@ function DeliveryRows({
               <p className="text-xs text-muted-foreground">
                 Payload (event <span className="font-mono">{delivery.eventId}</span>)
               </p>
-              <pre className="max-h-64 overflow-auto rounded-md border border-border bg-gray-950 p-3 text-xs font-mono text-green-400 whitespace-pre">
+              <CodeBlock className="max-h-64 overflow-auto p-3 text-xs">
                 {prettyPayload(delivery.payload)}
-              </pre>
+              </CodeBlock>
             </div>
           </TableCell>
         </TableRow>

@@ -35,12 +35,12 @@ const statusConfig: Record<VolumeStatus, StatusBadgeConfig> = {
   snapshotting: {
     label: "Snapshotting",
     className:
-      "bg-purple-500/20 text-purple-600 dark:text-purple-400 border-purple-500/30 animate-pulse",
+      "bg-highlight/20 text-highlight border-highlight/30 animate-pulse",
   },
   cloning: {
     label: "Cloning",
     className:
-      "bg-purple-500/20 text-purple-600 dark:text-purple-400 border-purple-500/30 animate-pulse",
+      "bg-highlight/20 text-highlight border-highlight/30 animate-pulse",
   },
   deleting: {
     label: "Deleting",
