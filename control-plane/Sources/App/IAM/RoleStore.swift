@@ -50,10 +50,17 @@ enum RoleStore {
             throw RoleError.missingInput
         case (.some(let actions), .none):
             guard !actions.isEmpty else { throw CedarRoleTextError.noActions }
-            for action in actions where !IAMRoleRegistry.allActions.contains(action) {
+            // A client editing a role stored before an action was retired sends
+            // the action back with the rest. It granted nothing, so the edit
+            // sheds it rather than failing over it.
+            let live = Set(actions).subtracting(IAMRoleRegistry.retiredActions)
+            if live.isEmpty, let retired = actions.first {
+                throw CedarRoleTextError.unknownAction(retired)
+            }
+            for action in live.sorted() where !IAMRoleRegistry.allActions.contains(action) {
                 throw CedarRoleTextError.unknownAction(action)
             }
-            text = RoleDescriptor.canonicalPermitText(id: id, actions: Set(actions))
+            text = RoleDescriptor.canonicalPermitText(id: id, actions: live)
         case (.none, .some(let cedarText)):
             text = cedarText
         }

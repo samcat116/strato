@@ -150,7 +150,7 @@ struct CredentialRestrictionTests {
         #expect(!r.isUnrestricted)
         #expect(r == .readOnly)
         #expect(r.permits(action: "vm:read"))
-        #expect(r.permits(action: "vm:list"))
+        #expect(r.permits(action: "floatingip:list"))
         #expect(r.permits(action: "user:read"))
         #expect(r.permits(action: "image:download"))
         #expect(r.permits(action: "iam:readPolicy"))

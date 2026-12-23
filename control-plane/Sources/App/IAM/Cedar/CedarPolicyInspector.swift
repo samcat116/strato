@@ -53,6 +53,8 @@ enum CedarRoleTextError: Error, AbortError, Equatable {
                 "A role's action scope must be an explicit list (`action in [Action::\"vm:read\", …]`) so the actions it grants can be enumerated."
         case .noActions:
             return "A role must grant at least one action."
+        case .unknownAction(let action) where IAMRoleRegistry.retiredActions.contains(action):
+            return IAMRoleRegistry.retiredActionReason(action)
         case .unknownAction(let action):
             return "Unknown action '\(action)'. Use an action from the catalog (GET /api/iam/actions)."
         case .foreignGrantsFields(let fields):

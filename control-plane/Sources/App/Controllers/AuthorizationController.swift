@@ -233,6 +233,9 @@ struct AuthorizationController: RouteCollection {
     // MARK: - Helpers
 
     private static func validate(action: String, on node: IAMNode) throws {
+        guard !IAMRoleRegistry.retiredActions.contains(action) else {
+            throw Abort(.badRequest, reason: IAMRoleRegistry.retiredActionReason(action))
+        }
         guard IAMRoleRegistry.allActions.contains(action) else {
             throw Abort(.badRequest, reason: "Unknown IAM action '\(action)'")
         }

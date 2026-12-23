@@ -197,15 +197,15 @@ enum IAMRoleRegistry {
     /// `implies`. Use `actions(for:)` for the full expanded group.
     static let directActions: [IAMRole: Set<String>] = [
         .viewer: [
-            "vm:read", "vm:list",
-            "sandbox:read", "sandbox:list",
-            "volume:read", "volume:list",
-            "image:read", "image:list", "image:download",
-            "network:read", "network:list",
+            "vm:read",
+            "sandbox:read",
+            "volume:read",
+            "image:read", "image:download",
+            "network:read",
             "floatingip:read", "floatingip:list",
-            "loadbalancer:read", "loadbalancer:list",
-            "securitygroup:read", "securitygroup:list",
-            "dns:read", "dns:list",
+            "loadbalancer:read",
+            "securitygroup:read",
+            "dns:read",
             "serviceaccount:read", "serviceaccount:list",
             // Registry host and username only; the secret is write-only.
             "registrycredential:read",
@@ -233,7 +233,7 @@ enum IAMRoleRegistry {
             "sandbox:snapshot", "sandbox:restore", "sandbox:export",
             "volume:create", "volume:update", "volume:delete",
             "volume:attach", "volume:detach",
-            "volume:snapshot", "volume:clone", "volume:restore",
+            "volume:snapshot", "volume:clone",
             "image:create", "image:update", "image:delete",
             "network:create", "network:update", "network:delete",
             "floatingip:create", "floatingip:release",
@@ -256,10 +256,6 @@ enum IAMRoleRegistry {
             // *distinct* action rather than part of `iam:setPolicy` so custom
             // roles can withhold it and guardrails can ceiling it on its own.
             "iam:setPolicy", "iam:readPolicy", "iam:grantExternal",
-            // Impersonation lets a caller act as the service account — a
-            // grant-shaped power, so it sits with the other admin actions
-            // rather than in editor (issue #491).
-            "serviceaccount:impersonate",
             "project:transfer", "project:delete",
             "quota:manage",
             "group:manage",
@@ -384,6 +380,40 @@ enum IAMRoleRegistry {
         ) {
             $0.formUnion(actions(for: $1))
         }
+
+    /// Actions the vocabulary used to offer although no check ever asked them
+    /// (STR-410). Naming one in a guardrail or withholding it from a role
+    /// looked like protection and did nothing.
+    ///
+    /// - The `:list` actions: every one of these lists decides `:read` per row,
+    ///   which is the stronger question. Asking `:list` as well would refuse a
+    ///   list to a credential that may read everything on it.
+    /// - `volume:restore`: there is no volume restore. A snapshot is turned
+    ///   back into a volume with `volume:clone`.
+    /// - `serviceaccount:impersonate`: the flow it was meant to gate does not
+    ///   exist. Whoever builds it adds the action back as a reviewed change,
+    ///   which is better than waking a grant that old roles already carry.
+    ///
+    /// They stay declared in the Cedar schema for good. A stored role,
+    /// guardrail, or authored policy may still name one, and text that names an
+    /// undeclared action fails validation: `CedarPolicySetCache` would then
+    /// drop the *whole* row, losing every other action in a role and lifting
+    /// every other action in a guardrail.
+    static let retiredActions: Set<String> = [
+        "vm:list", "sandbox:list", "volume:list", "image:list", "network:list",
+        "loadbalancer:list", "securitygroup:list", "dns:list",
+        "volume:restore",
+        "serviceaccount:impersonate",
+    ]
+
+    /// Every action the Cedar schema declares: the live vocabulary, plus the
+    /// retired actions stored policy text may still name.
+    static let declaredActions: Set<String> = allActions.union(retiredActions)
+
+    /// Why a write that names a retired action is refused.
+    static func retiredActionReason(_ action: String) -> String {
+        "Action '\(action)' is retired: nothing checks it, so it neither grants nor protects anything. Remove it."
+    }
 
     /// The service prefixes appearing in `allActions` (`vm`, `volume`, `iam`,
     /// …) — the valid left-hand sides of a `service:*` guardrail pattern.
