@@ -124,10 +124,16 @@ extension Agent: LiveMigrationHost {
     /// Removes the guest from this host and nothing it shares with the other:
     /// not its disks, not its logical switch ports. The manifest entry goes
     /// last, since it is what a retry reads the rest from.
-    private func forgetGuest(_ vmId: String) async throws {
+    private func forgetGuest(_ vmId: String, returningPorts: Bool = false) async throws {
         try await requireLibvirt().deleteVM(vmId: vmId)
         if let entry = migratingEntry(vmId) {
-            try await networkOrchestrator.releaseLocalPorts(vmId: vmId, networks: entry.spec.networks.values)
+            let networks = entry.spec.networks.values
+            try await networkOrchestrator.releaseLocalPorts(vmId: vmId, networks: networks)
+            // Only now: with the restriction gone, OVN lets any chassis that
+            // has a device claim the port.
+            if returningPorts {
+                try await networkOrchestrator.clearPortHandoff(vmId: vmId, networks: networks, as: .target)
+            }
         }
         guestInfoCache[vmId] = nil
         guestAgentObservationCache[vmId] = nil
@@ -276,14 +282,7 @@ extension Agent: LiveMigrationHost {
     }
 
     func discardIncoming(_ vmId: String) async throws {
-        if let entry = migratingEntry(vmId) {
-            // This host's device first: with the restriction gone, OVN lets any
-            // chassis that has one claim the port.
-            try await networkOrchestrator.releaseLocalPorts(vmId: vmId, networks: entry.spec.networks.values)
-            try await networkOrchestrator.clearPortHandoff(
-                vmId: vmId, networks: entry.spec.networks.values, as: .target)
-        }
-        try await forgetGuest(vmId)
+        try await forgetGuest(vmId, returningPorts: true)
     }
 
     func migrationClosed(_ record: LiveMigrationRecord) async throws {
