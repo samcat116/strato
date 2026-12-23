@@ -32,6 +32,12 @@
 # Enrollment flags (normally supplied by the public wrapper above):
 #   --enrollment-token TOK       Short-lived token returned by enrollment
 #   --enrollment-api-url URL     Control-plane bootstrap exchange endpoint
+#   --renew-credentials          Give an installed node a new SPIRE identity and
+#                                restart its agents, changing nothing else. For
+#                                a node that was offline for longer than its
+#                                SPIRE certificate lasts. Uses the token from the
+#                                agent's "renew credentials" action. Of the flags
+#                                below, only --trust-bundle and --no-systemd apply.
 #
 # Explicit bootstrap flags (legacy/manual alternative to an enrollment token):
 #   --control-plane-url URL  Agent WebSocket endpoint (ws:// or wss://; always
@@ -89,6 +95,7 @@ AGENT_NAME=""
 ENROLLMENT_TOKEN=""
 ENROLLMENT_API_URL=""
 EXPLICIT_BOOTSTRAP_VALUES=0
+RENEW_CREDENTIALS=0
 VERSION="latest"
 REPO="samcat116/strato"
 BIN_DIR="/usr/local/bin"
@@ -164,6 +171,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --enrollment-token)   ENROLLMENT_TOKEN="$2"; shift 2 ;;
     --enrollment-api-url) ENROLLMENT_API_URL="$2"; shift 2 ;;
+    --renew-credentials) RENEW_CREDENTIALS=1; shift ;;
     --control-plane-url) CONTROL_PLANE_URL="$2"; EXPLICIT_BOOTSTRAP_VALUES=1; shift 2 ;;
     --agent-name)       AGENT_NAME="$2"; EXPLICIT_BOOTSTRAP_VALUES=1; shift 2 ;;
     --version)          VERSION="$2"; shift 2 ;;
@@ -280,6 +288,20 @@ redeem_enrollment() {
   fi
 }
 
+# The token works once, so find out whether this host can use it first.
+preflight_renewal() {
+  [ -n "$ENROLLMENT_TOKEN" ] \
+    || die "--renew-credentials needs the command from the agent's \"renew credentials\" action"
+  [ "$(id -u)" -eq 0 ] || die "--renew-credentials must run as root"
+  [ -f "$SPIRE_CONF_DIR/agent.conf" ] && [ -f "$CONFIG_FILE" ] \
+    || die "no Strato agent is installed here ($SPIRE_CONF_DIR/agent.conf and $CONFIG_FILE are expected); run this on the node being renewed"
+  [ -z "$TRUST_BUNDLE" ] || [ -f "$TRUST_BUNDLE" ] || die "trust bundle not found: $TRUST_BUNDLE"
+}
+
+if [ "$RENEW_CREDENTIALS" -eq 1 ]; then
+  preflight_renewal
+fi
+
 if [ -n "$ENROLLMENT_TOKEN" ]; then
   redeem_enrollment
 elif [ -n "$ENROLLMENT_API_URL" ]; then
@@ -359,6 +381,118 @@ if [ "$INSTALL_DEPS" -eq 1 ]; then need_root "installing host packages"; fi
 if [ "$USE_SYSTEMD" -eq 1 ]; then need_root "installing the systemd unit"; fi
 if [ -z "$STRATO_AGENT_BIN" ] && [ ! -w "$BIN_DIR" ]; then need_root "writing to $BIN_DIR"; fi
 need_root "configuring spire-agent"
+
+# --- credential renewal ------------------------------------------------------
+
+# A spire-agent that has already attested keeps its SVID and private key in
+# data_dir and ignores the join token from then on. That is right for an
+# ordinary re-run (upgrading binaries must not force re-attestation), and wrong
+# for a re-enrollment: the operator has revoked the old grant and been handed a
+# fresh bootstrap command, so the stored identity is dead. Worse, with per-org
+# trust domains (issue #600) re-enrollment can move the node into a *different*
+# trust domain, where the old SVID is not merely revoked but meaningless.
+#
+# Distinguish the two by what the new bootstrap command carries: a changed trust
+# domain, or a join token this node has not already redeemed. A plain re-run
+# replays the same command, so both compare equal and the data dir survives.
+reset_spire_data_dir_if_reenrolling() {
+  local conf="$SPIRE_CONF_DIR/agent.conf"
+  [ -f "$conf" ] || return 0
+  [ -d "$SPIRE_DATA_DIR" ] || return 0
+
+  local prev_td prev_token reason=""
+  prev_td="$(sed -n 's/^[[:space:]]*trust_domain[[:space:]]*=[[:space:]]*"\(.*\)".*/\1/p' "$conf" | head -1)"
+  prev_token="$(sed -n 's/^[[:space:]]*join_token[[:space:]]*=[[:space:]]*"\(.*\)".*/\1/p' "$conf" | head -1)"
+
+  if [ -n "$prev_td" ] && [ "$prev_td" != "$TRUST_DOMAIN" ]; then
+    reason="trust domain changed ($prev_td -> $TRUST_DOMAIN)"
+  elif [ -n "$prev_token" ] && [ "$prev_token" != "$JOIN_TOKEN" ]; then
+    reason="a new join token was issued (re-enrollment)"
+  fi
+
+  [ -n "$reason" ] || return 0
+
+  log "Resetting $SPIRE_DATA_DIR: $reason"
+  # Stop first: a running spire-agent would keep serving the old SVID from
+  # memory and rewrite its key material on shutdown.
+  if [ "$USE_SYSTEMD" -eq 1 ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl stop spire-agent.service 2>/dev/null || true
+  else
+    pkill -f "spire-agent run" 2>/dev/null || true
+  fi
+  # Contents, not the directory: it may be a mount point, and the KeyManager
+  # "disk" plugin is configured to write into this exact path. `find -delete`
+  # rather than a glob so dotfiles go too and an empty directory is not an
+  # error.
+  find "${SPIRE_DATA_DIR:?}" -mindepth 1 -delete \
+    || die "could not clear $SPIRE_DATA_DIR; remove it by hand and re-run"
+}
+
+# The new join token, and the replacement trust bundle when one was given. All
+# other settings in the file are the operator's.
+write_renewed_spire_conf() {
+  local conf="$SPIRE_CONF_DIR/agent.conf" bundle_path="" updated
+  if [ -n "$TRUST_BUNDLE" ]; then
+    bundle_path="$SPIRE_CONF_DIR/bundle.pem"
+    [ "$TRUST_BUNDLE" -ef "$bundle_path" ] || cp "$TRUST_BUNDLE" "$bundle_path"
+  fi
+  updated="$(NEW_TOKEN="$JOIN_TOKEN" NEW_BUNDLE="$bundle_path" awk '
+    /^[[:space:]]*join_token[[:space:]]*=/ {
+      print "    join_token = \"" ENVIRON["NEW_TOKEN"] "\""; found = 1; next
+    }
+    ENVIRON["NEW_BUNDLE"] != "" && /^[[:space:]]*(insecure_bootstrap|trust_bundle_path)[[:space:]]*=/ {
+      print "    trust_bundle_path = \"" ENVIRON["NEW_BUNDLE"] "\""; next
+    }
+    { print }
+    END { exit !found }
+  ' "$conf")" || die "$conf has no join_token setting; it was not written by this installer"
+  # In place, so the file keeps its owner and 0600 mode.
+  printf '%s\n' "$updated" > "$conf"
+}
+
+renew_credentials() {
+  local conf="$SPIRE_CONF_DIR/agent.conf" installed_td installed_name=""
+  # The token names one node. On another host it would take over that node's
+  # identity and drop this one's.
+  installed_td="$(sed -n 's/^[[:space:]]*trust_domain[[:space:]]*=[[:space:]]*"\(.*\)".*/\1/p' "$conf" | head -1)"
+  [ "$installed_td" = "$TRUST_DOMAIN" ] \
+    || die "this node is in trust domain '$installed_td', but the token is for '$TRUST_DOMAIN'"
+  if [ -f "$UNIT_FILE" ]; then
+    installed_name="$(sed -n 's/^ExecStart=.*--agent-id[= ]\([A-Za-z0-9._-]*\).*/\1/p' "$UNIT_FILE" | head -1)"
+  fi
+  [ -z "$installed_name" ] || [ "$installed_name" = "$AGENT_NAME" ] \
+    || die "this node is '$installed_name', but the token is for '$AGENT_NAME'. It is now used up: renew '$AGENT_NAME' again and run the command there"
+
+  reset_spire_data_dir_if_reenrolling
+  write_renewed_spire_conf
+
+  if [ "$USE_SYSTEMD" -eq 0 ] || ! command -v systemctl >/dev/null 2>&1; then
+    log "Credentials renewed. Restart spire-agent, then strato-agent."
+    return 0
+  fi
+
+  # A crashed spire-agent can leave its socket behind, which would end the
+  # wait below before the new one has attested.
+  systemctl stop spire-agent.service 2>/dev/null || true
+  rm -f "$SPIRE_SOCKET"
+  log "Starting spire-agent"
+  systemctl reset-failed spire-agent.service strato-agent.service 2>/dev/null || true
+  systemctl start spire-agent.service
+  for _ in $(seq 1 30); do
+    [ -S "$SPIRE_SOCKET" ] && break
+    sleep 1
+  done
+  [ -S "$SPIRE_SOCKET" ] \
+    || die "spire-agent did not attest within 30s; see: journalctl -u spire-agent. If it does not trust the SPIRE server's certificate, renew again and add --trust-bundle with a current bundle"
+  log "Restarting strato-agent"
+  systemctl restart strato-agent.service
+  log "Done. Follow along with: journalctl -fu strato-agent"
+}
+
+if [ "$RENEW_CREDENTIALS" -eq 1 ]; then
+  renew_credentials
+  exit 0
+fi
 
 # --- binary install ----------------------------------------------------------
 
@@ -1067,50 +1201,6 @@ install_unit
 # Ported from the former strato-node-bootstrap.sh: attest this node to the
 # SPIRE server with the one-time join token, then serve the Workload API that
 # the strato-agent (and spiffe-helper) draw SVIDs from.
-
-# A spire-agent that has already attested keeps its SVID and private key in
-# data_dir and ignores the join token from then on. That is right for an
-# ordinary re-run (upgrading binaries must not force re-attestation), and wrong
-# for a re-enrollment: the operator has revoked the old grant and been handed a
-# fresh bootstrap command, so the stored identity is dead. Worse, with per-org
-# trust domains (issue #600) re-enrollment can move the node into a *different*
-# trust domain, where the old SVID is not merely revoked but meaningless.
-#
-# Distinguish the two by what the new bootstrap command carries: a changed trust
-# domain, or a join token this node has not already redeemed. A plain re-run
-# replays the same command, so both compare equal and the data dir survives.
-reset_spire_data_dir_if_reenrolling() {
-  local conf="$SPIRE_CONF_DIR/agent.conf"
-  [ -f "$conf" ] || return 0
-  [ -d "$SPIRE_DATA_DIR" ] || return 0
-
-  local prev_td prev_token reason=""
-  prev_td="$(sed -n 's/^[[:space:]]*trust_domain[[:space:]]*=[[:space:]]*"\(.*\)".*/\1/p' "$conf" | head -1)"
-  prev_token="$(sed -n 's/^[[:space:]]*join_token[[:space:]]*=[[:space:]]*"\(.*\)".*/\1/p' "$conf" | head -1)"
-
-  if [ -n "$prev_td" ] && [ "$prev_td" != "$TRUST_DOMAIN" ]; then
-    reason="trust domain changed ($prev_td -> $TRUST_DOMAIN)"
-  elif [ -n "$prev_token" ] && [ "$prev_token" != "$JOIN_TOKEN" ]; then
-    reason="a new join token was issued (re-enrollment)"
-  fi
-
-  [ -n "$reason" ] || return 0
-
-  log "Resetting $SPIRE_DATA_DIR: $reason"
-  # Stop first: a running spire-agent would keep serving the old SVID from
-  # memory and rewrite its key material on shutdown.
-  if [ "$USE_SYSTEMD" -eq 1 ] && command -v systemctl >/dev/null 2>&1; then
-    systemctl stop spire-agent.service 2>/dev/null || true
-  else
-    pkill -f "spire-agent run" 2>/dev/null || true
-  fi
-  # Contents, not the directory: it may be a mount point, and the KeyManager
-  # "disk" plugin is configured to write into this exact path. `find -delete`
-  # rather than a glob so dotfiles go too and an empty directory is not an
-  # error.
-  find "${SPIRE_DATA_DIR:?}" -mindepth 1 -delete \
-    || die "could not clear $SPIRE_DATA_DIR; remove it by hand and re-run"
-}
 
 render_spire_guest_identity_config() {
   local enabled="$1" trust_domain="$2" agent_name="$3" admin_socket="$4"

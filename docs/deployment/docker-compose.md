@@ -173,7 +173,7 @@ share its network namespace (see [Operations](#operations)).
 | `frontend` | Web UI | Next.js |
 | `proxy` | nginx | Browser-facing entry point |
 | `envoy` | Agent mTLS front | Terminates agent mTLS on `:8443`; shares the control-plane container's network namespace |
-| `spire-server`, `spire-bootstrap`, `spire-agent-cp`, `spire-api-bridge`, `spire-bundle-refresher` | SPIRE stack | Issues the X.509 SVIDs agents authenticate with; `spire-bootstrap` is one-shot, `spire-api-bridge` shares the control-plane namespace |
+| `spire-server`, `spire-bootstrap`, `spire-agent-cp`, `spire-api-bridge`, `spire-bundle-refresher` | SPIRE stack | Issues the X.509 SVIDs agents authenticate with; `spire-bootstrap` is one-shot, `spire-agent-cp` attests again on every start, `spire-api-bridge` shares the control-plane namespace |
 | `prometheus`, `loki` | Host telemetry + VM logs | Reached only through Envoy's `/ingest/*` routes (and, for Loki, the control plane); no published ports |
 | `image-storage-init` | One-shot volume chown | Makes the image volume writable by the control plane's non-root user; runs on every `up` |
 | `bootstrap` | First-administrator seeding | Profile-gated; never started by `docker compose up` — see [above](#seeding-the-first-administrator-from-the-command-line) |

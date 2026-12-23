@@ -1,0 +1,25 @@
+# Overrides for run.sh, on top of the deployment's docker-compose.yml.
+services:
+  spire-server:
+    # Certificates last one minute instead of one hour, so an outage outlives
+    # them quickly.
+    command:
+      - bash
+      - -c
+      - |
+        sed 's/default_x509_svid_ttl = .*/default_x509_svid_ttl = "1m"/' /spiffe/spire-server.conf > /tmp/server.conf
+        exec spire-server run -config /tmp/server.conf
+    ports: !reset []
+
+  spire-bootstrap:
+    # Envoy's certificate has its own setting.
+    command: ["bash", "-c", "sed 's/-x509SVIDTTL 3600/-x509SVIDTTL 60/' /spiffe/bootstrap.sh | bash"]
+
+  # Stands in for Envoy: uid 101, asking the same socket for its certificate.
+  client:
+    image: strato-spire-helper:local
+    command: ["sleep", "infinity"]
+    user: "101"
+    init: true
+    volumes:
+      - spire_cp_sockets:/run/spire/agent/sockets

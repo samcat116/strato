@@ -7,7 +7,7 @@ struct AgentCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "agent",
         abstract: "Manage hypervisor node agents.",
-        subcommands: [List.self, Get.self, Enroll.self],
+        subcommands: [List.self, Get.self, Enroll.self, RenewCredentials.self],
         defaultSubcommand: List.self
     )
 
@@ -115,6 +115,38 @@ struct AgentCommand: AsyncParsableCommand {
                     print("    \(enrollment.bootstrapCommand)")
                 case .json:
                     print(try renderJSON(enrollment))
+                }
+            }
+        }
+    }
+
+    struct RenewCredentials: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(
+            commandName: "renew-credentials",
+            abstract: "Let a registered node that can't reconnect join again, printing the command to run on it.",
+            discussion: """
+                A node that was offline for longer than its SPIRE certificate lasts can't rejoin by \
+                itself. The printed command gives it a new identity. The agent and its workload \
+                placements are kept.
+                """)
+
+        @OptionGroup var global: GlobalOptions
+
+        @Argument(help: "Agent id.")
+        var id: String
+
+        func run() async throws {
+            try await runHandlingCLIErrors {
+                let environment = try CLIEnvironment.resolve(global)
+                let renewal = try await environment.makeClient()
+                    .renewAgentCredentials(path: .init(agentId: id)).ok.body.json
+
+                switch global.output {
+                case .table:
+                    print("Run this on '\(renewal.agentName)' before \(formatDate(renewal.expiresAt)):\n")
+                    print("    \(renewal.bootstrapCommand)")
+                case .json:
+                    print(try renderJSON(renewal))
                 }
             }
         }

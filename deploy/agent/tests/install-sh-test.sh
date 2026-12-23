@@ -11,7 +11,7 @@
 # Covers helpers with real logic and real consequences: the qemu.conf writer
 # (which edits a 0600 root-owned file that can hold VNC/TLS secrets), the
 # version comparison behind the libvirt floor, the default-off SPIRE delegate
-# grant, and the one-token bootstrap response parser.
+# grant, the one-token bootstrap response parser, and credential renewal.
 #
 #   bash deploy/agent/tests/install-sh-test.sh
 
@@ -50,6 +50,10 @@ HARNESS="$WORK_DIR/harness.sh"
   extract_function render_spire_guest_identity_config
   extract_function apt_packages
   extract_function install_unit
+  extract_function preflight_renewal
+  extract_function reset_spire_data_dir_if_reenrolling
+  extract_function write_renewed_spire_conf
+  extract_function renew_credentials
 } > "$HARNESS"
 # shellcheck source=/dev/null
 . "$HARNESS"
@@ -143,6 +147,94 @@ CONTROL_PLANE_SPIFFE_ID=""
 CURL_SHOULD_FAIL=1 PATH="$STUB_DIR:$PATH" redeem_enrollment
 check "a rerun on the same host reuses the original agent name" hv-01 "$AGENT_NAME"
 check "a rerun on the same host reuses the original join token" join-token-value "$JOIN_TOKEN"
+
+# --- renew_credentials -------------------------------------------------------
+# Runs on a working hypervisor, so prove it replaces the SPIRE identity, leaves
+# the operator's settings alone, and refuses to do either on the wrong node.
+
+RENEW_LOG="$WORK_DIR/systemctl.log"
+# Stands in for systemd. Starting spire-agent creates its socket.
+cat > "$STUB_DIR/systemctl" << 'EOF'
+#!/usr/bin/env bash
+echo "$*" >> "$RENEW_LOG"
+if [ "$*" = "start spire-agent.service" ]; then
+  python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$SPIRE_SOCKET"
+fi
+EOF
+chmod +x "$STUB_DIR/systemctl"
+
+# renewal_node <dir>: a node enrolled as hv-01 with local SPIRE settings.
+renewal_node() {
+  mkdir -p "$1/spire" "$1/data"
+  export RENEW_LOG SPIRE_SOCKET="$1/workload.sock"
+  SPIRE_CONF_DIR="$1/spire"
+  SPIRE_DATA_DIR="$1/data"
+  UNIT_FILE="$1/strato-agent.service"
+  CONFIG_FILE="$1/config.toml"
+  AGENT_NAME=hv-01
+  TRUST_DOMAIN=org-a.example.com
+  JOIN_TOKEN=new-token
+  TRUST_BUNDLE=""
+  USE_SYSTEMD=1
+  : > "$RENEW_LOG"
+  echo expired > "$SPIRE_DATA_DIR/agent-data.json"
+  echo 'network_mode = "ovn"' > "$CONFIG_FILE"
+  echo 'ExecStart=/usr/local/bin/strato-agent run --config-file /etc/strato/config.toml --agent-id hv-01' > "$UNIT_FILE"
+  cat > "$SPIRE_CONF_DIR/agent.conf" << 'EOF'
+agent {
+    log_level = "DEBUG"
+    server_address = "spire.internal"
+    trust_domain = "org-a.example.com"
+    # Single-use.
+    join_token = "spent-token"
+    insecure_bootstrap = true
+}
+EOF
+  chmod 600 "$SPIRE_CONF_DIR/agent.conf"
+}
+renew() { (PATH="$STUB_DIR:$PATH" renew_credentials) 2>&1; }
+
+echo "renew_credentials: the node that was renewed"
+renewal_node "$WORK_DIR/renew"
+sed 's/spent-token/new-token/' "$SPIRE_CONF_DIR/agent.conf" > "$WORK_DIR/expected.conf"
+renew >/dev/null
+check "only the join token changes" "$(cat "$WORK_DIR/expected.conf")" "$(cat "$SPIRE_CONF_DIR/agent.conf")"
+check "the SPIRE config stays root-only" 600 "$(file_mode "$SPIRE_CONF_DIR/agent.conf")"
+check "the expired identity is gone" "" "$(ls -A "$SPIRE_DATA_DIR")"
+check "strato-agent restarts after spire-agent starts" \
+  "start spire-agent.service restart strato-agent.service" \
+  "$(grep -E '^(start|restart) ' "$RENEW_LOG" | tr '\n' ' ' | sed 's/ $//')"
+
+echo "renew_credentials: running the same command again"
+echo current > "$SPIRE_DATA_DIR/agent-data.json"
+renew >/dev/null
+check "the identity the token was spent on is kept" current "$(cat "$SPIRE_DATA_DIR/agent-data.json")"
+
+echo "renew_credentials: a new trust bundle"
+renewal_node "$WORK_DIR/renew-bundle"
+echo current-ca > "$WORK_DIR/new-bundle.pem"
+export TRUST_BUNDLE="$WORK_DIR/new-bundle.pem"
+renew >/dev/null
+check "the bundle is installed" current-ca "$(cat "$SPIRE_CONF_DIR/bundle.pem")"
+check "the agent is pinned to it" "    trust_bundle_path = \"$SPIRE_CONF_DIR/bundle.pem\"" \
+  "$(grep -E 'insecure_bootstrap|trust_bundle_path' "$SPIRE_CONF_DIR/agent.conf")"
+
+echo "renew_credentials: the wrong node"
+for wrong in "AGENT_NAME=hv-02" "TRUST_DOMAIN=org-b.example.com"; do
+  renewal_node "$WORK_DIR/renew-${wrong%%=*}"
+  cp "$SPIRE_CONF_DIR/agent.conf" "$WORK_DIR/before.conf"
+  declare "$wrong"
+  if renew >/dev/null; then result=renewed; else result=refused; fi
+  check "$wrong is refused" refused "$result"
+  check "$wrong leaves the identity alone" expired "$(cat "$SPIRE_DATA_DIR/agent-data.json")"
+  check "$wrong leaves the config alone" "$(cat "$WORK_DIR/before.conf")" "$(cat "$SPIRE_CONF_DIR/agent.conf")"
+  check "$wrong restarts nothing" "" "$(cat "$RENEW_LOG")"
+done
+
+echo "preflight_renewal: a host without an agent"
+SPIRE_CONF_DIR="$WORK_DIR/absent"
+if (ENROLLMENT_TOKEN=enroll_v1_test; id() { echo 0; }; preflight_renewal) 2>/dev/null; then result=accepted; else result=refused; fi
+check "is refused before the token is used" refused "$result"
 
 # --- set_qemu_conf_key -------------------------------------------------------
 # Returns 0 when the file changed, 1 when it already agreed. Callers use that to

@@ -1,13 +1,21 @@
 #!/usr/bin/env bash
 # Control-plane-side SPIRE agent entrypoint.
 #
-# Waits for the bootstrap handoff (join token + trust bundle), writes the agent
-# config, and runs spire-agent. Its only job is to serve Envoy's SDS: the
-# control-plane server SVID (spiffe://strato.local/control-plane) and the trust
-# bundle used to validate agent client certs. Attests Envoy by unix uid.
+# Waits for the bootstrap handoff, attests with a join token it mints itself,
+# writes the agent config, and runs spire-agent. Its only job is to serve
+# Envoy's SDS: the control-plane server SVID (spiffe://strato.local/control-plane)
+# and the trust bundle used to validate agent client certs. Attests Envoy by
+# unix uid.
+#
+# A join token works once, and an agent that was down for longer than its
+# certificate lasts has to attest again. A token handed over by the bootstrap
+# would be spent by then, and the bootstrap does not run on a reboot, so this
+# asks the server for a new one on every start (STR-424).
 set -euo pipefail
 
+SERVER_SOCK=/tmp/spire-server/private/api.sock
 TRUST_DOMAIN=strato.local
+CP_NODE="spiffe://${TRUST_DOMAIN}/cp-node"
 HANDOFF=/handoff
 DATA_DIR=/var/lib/spire/agent
 RUN_DIR=/run/spire/agent
@@ -21,8 +29,34 @@ for _ in $(seq 1 120); do [ -f "$HANDOFF/ready" ] && break; sleep 1; done
 [ -f "$HANDOFF/ready" ] || { echo "error: handoff never became ready" >&2; exit 1; }
 
 mkdir -p "$DATA_DIR" "$SOCKET_DIR" "$RUN_DIR"
-cp "$HANDOFF/bundle.pem" "$RUN_DIR/bundle.pem"
-JOIN_TOKEN="$(cat "$HANDOFF/cp-agent-token")"
+
+server() { spire-server "$@" -socketPath "$SERVER_SOCK"; }
+
+# Replaces the node's identity, so remove what earlier tokens left behind: each
+# one adds an entry that maps its agent to CP_NODE.
+mint_join_token() {
+  local entries id
+  entries="$(server entry show -spiffeID "$CP_NODE" 2>/dev/null)" || return 1
+  for id in $(awk '/^Entry ID/{print $NF}' <<<"$entries"); do
+    server entry delete -entryID "$id" >/dev/null 2>&1 || return 1
+  done
+  JOIN_TOKEN="$(server token generate -spiffeID "$CP_NODE" -ttl 600 2>/dev/null | awk '/Token:/{print $2}')"
+  [ -n "$JOIN_TOKEN" ]
+}
+
+JOIN_TOKEN=""
+log "Requesting a join token for ${CP_NODE}"
+for _ in $(seq 1 30); do mint_join_token && break; sleep 1; done
+if [ -n "$JOIN_TOKEN" ] && server bundle show -format pem > "$RUN_DIR/bundle.pem" 2>/dev/null; then
+  # Attest from scratch. The stored certificate may have expired, and the
+  # stored bundle may predate the server's current CA.
+  find "$DATA_DIR" -mindepth 1 -delete
+else
+  # The stored identity may still be valid, and if not, the agent exits and the
+  # next start asks again.
+  log "SPIRE server unavailable; starting with the stored identity"
+  cp "$HANDOFF/bundle.pem" "$RUN_DIR/bundle.pem"
+fi
 
 # discover_workload_path is off: we select Envoy by uid only, so there is no
 # need to read the caller's executable path. Resolving the caller's uid still

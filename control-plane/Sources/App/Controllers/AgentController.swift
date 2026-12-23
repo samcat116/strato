@@ -24,6 +24,7 @@ struct AgentController: RouteCollection {
         agents.delete(":agentId", use: deregisterAgent)
         agents.post(":agentId", "actions", "force-offline", use: forceAgentOffline)
         agents.post(":agentId", "actions", "resume", use: resumeAgent)
+        agents.post(":agentId", "actions", "renew-credentials", use: renewAgentCredentials)
         agents.post(":agentId", "actions", "update", use: updateAgent)
         // Withdraws an update assignment. The only way back from an update that
         // can never converge, since the agent it was assigned to is usually the
@@ -267,6 +268,11 @@ struct AgentController: RouteCollection {
             let ttlSeconds = Int32(min(remainingSeconds, Int(Int32.max)))
             let joinToken: SPIREAgentJoinToken
             do {
+                // A used enrollment is a registered node renewing its
+                // credentials. The new identity replaces the old one.
+                if lockedEnrollment.isUsed {
+                    try await selection.service.withdrawNodeIdentity(named: lockedEnrollment.agentName)
+                }
                 joinToken = try await selection.service.mintAgentJoinToken(
                     named: lockedEnrollment.agentName, ttlSeconds: ttlSeconds)
             } catch {
@@ -280,7 +286,9 @@ struct AgentController: RouteCollection {
                 throw Abort(
                     .badGateway,
                     reason:
-                        "SPIRE could not issue the node attestation token. The one-time enrollment token was consumed; revoke and recreate the enrollment."
+                        "SPIRE could not issue the node attestation token. The one-time enrollment token was consumed; "
+                        + (lockedEnrollment.isUsed
+                            ? "renew the agent's credentials again." : "revoke and recreate the enrollment.")
                 )
             }
 
@@ -996,71 +1004,86 @@ struct AgentController: RouteCollection {
             }
         }
 
-        // Remove the SPIRE workload entry before anything else, and fail
-        // closed if that doesn't succeed: deregistering is the operator's
-        // revocation lever, and deleting the row while the node can still
-        // renew its SVID would leave a live credential with no visible owner.
-        // That includes the misconfigured case where SPIRE auth is enabled but
-        // the registration API is not set up at all.
-        try await requireSPIREDeprovisioningOrOverride(req, action: "agent")
+        let withdrawAndDelete: @Sendable (any Database) async throws -> Void = { database in
+            // Remove the SPIRE workload entry before anything else, and fail
+            // closed if that doesn't succeed: deregistering is the operator's
+            // revocation lever, and deleting the row while the node can still
+            // renew its SVID would leave a live credential with no visible owner.
+            // That includes the misconfigured case where SPIRE auth is enabled but
+            // the registration API is not set up at all.
+            try await requireSPIREDeprovisioningOrOverride(req, action: "agent")
 
-        // Against the SPIRE instance that issued this agent's identity: the
-        // agent row records its trust domain, which with per-org domains
-        // (issue #615) may not be the platform one.
-        if let registry = OrgSPIREClientRegistry.fromApplication(req.application) {
-            // Resolved outside the catch below so an unknown trust domain is
-            // reported as itself — and is overridable — rather than as an
-            // unreachable server that retrying would fix.
-            let spire = try await spireServiceForDeprovisioning(
-                req,
-                registry: registry,
-                trustDomain: agent.trustDomain,
-                action: "agent",
-                on: req.db)
-            do {
-                try await spire?.deprovisionAgent(named: agent.name)
-            } catch {
-                req.logger.error(
-                    "SPIRE deprovisioning failed while deregistering agent",
-                    metadata: [
-                        "strato.agent.name": .string(agent.name),
-                        "error": .string("\(error)"),
-                    ])
-                throw Abort(
-                    .badGateway,
-                    reason:
-                        "SPIRE deprovisioning failed; the agent was not deregistered. Retry when the SPIRE server is reachable."
-                )
+            // Against the SPIRE instance that issued this agent's identity: the
+            // agent row records its trust domain, which with per-org domains
+            // (issue #615) may not be the platform one.
+            if let registry = OrgSPIREClientRegistry.fromApplication(req.application) {
+                // Resolved outside the catch below so an unknown trust domain is
+                // reported as itself — and is overridable — rather than as an
+                // unreachable server that retrying would fix.
+                let spire = try await spireServiceForDeprovisioning(
+                    req,
+                    registry: registry,
+                    trustDomain: agent.trustDomain,
+                    action: "agent",
+                    on: database)
+                do {
+                    try await spire?.deprovisionAgent(named: agent.name)
+                } catch {
+                    req.logger.error(
+                        "SPIRE deprovisioning failed while deregistering agent",
+                        metadata: [
+                            "strato.agent.name": .string(agent.name),
+                            "error": .string("\(error)"),
+                        ])
+                    throw Abort(
+                        .badGateway,
+                        reason:
+                            "SPIRE deprovisioning failed; the agent was not deregistered. Retry when the SPIRE server is reachable."
+                    )
+                }
+            }
+
+            // Commit the database half atomically after the external revocation.
+            // A failed statement must not leave only some of the site designation,
+            // agent, workload-registry, and enrollment rows behind.
+            try await database.transaction { db in
+                // Give up the designations the guard above allowed — only sites this
+                // agent was the last member of get here — so none is left pointing at
+                // the row that is about to vanish.
+                for site in controlledSites {
+                    site.$networkControllerAgent.id = nil
+                    try await site.save(on: db)
+                }
+
+                // Delete from database, along with the workload-registry rows mapping
+                // the agent's SPIFFE identity to it (issue #491) — the SPIRE entries
+                // behind them were just deprovisioned.
+                try await agent.delete(on: db)
+                try await WorkloadRegistry.deregisterAgent(identity: agent.identity, on: db)
+
+                // Deregistration retires the node: delete its enrollment so the name can
+                // be enrolled again. Left behind, the row would block a fresh enrollment
+                // through the one-per-name guard and lock the name permanently. SPIRE
+                // entries for the name were already deprovisioned above, so the row
+                // carries no external grant.
+                try await AgentEnrollment.query(on: db)
+                    .filter(\.$trustDomain == agent.trustDomain)
+                    .filter(\.$agentName == agent.name)
+                    .delete()
             }
         }
 
-        // Commit the database half atomically after the external revocation.
-        // A failed statement must not leave only some of the site designation,
-        // agent, workload-registry, and enrollment rows behind.
-        try await req.db.transaction { db in
-            // Give up the designations the guard above allowed — only sites this
-            // agent was the last member of get here — so none is left pointing at
-            // the row that is about to vanish.
-            for site in controlledSites {
-                site.$networkControllerAgent.id = nil
-                try await site.save(on: db)
-            }
-
-            // Delete from database, along with the workload-registry rows mapping
-            // the agent's SPIFFE identity to it (issue #491) — the SPIRE entries
-            // behind them were just deprovisioned.
-            try await agent.delete(on: db)
-            try await WorkloadRegistry.deregisterAgent(identity: agent.identity, on: db)
-
-            // Deregistration retires the node: delete its enrollment so the name can
-            // be enrolled again. Left behind, the row would block a fresh enrollment
-            // through the one-per-name guard and lock the name permanently. SPIRE
-            // entries for the name were already deprovisioned above, so the row
-            // carries no external grant.
-            try await AgentEnrollment.query(on: db)
-                .filter(\.$trustDomain == agent.trustDomain)
-                .filter(\.$agentName == agent.name)
-                .delete()
+        // A renewal token being redeemed right now must not mint a SPIRE
+        // identity after the withdrawal below reports success.
+        let enrollmentID = try await AgentEnrollment.query(on: req.db)
+            .filter(\.$trustDomain == agent.trustDomain)
+            .filter(\.$agentName == agent.name)
+            .first()?.id
+        if let enrollmentID {
+            try await AgentEnrollment.withOperationLock(
+                enrollmentID: enrollmentID, on: req.db, logger: req.logger, withdrawAndDelete)
+        } else {
+            try await withdrawAndDelete(req.db)
         }
 
         // Remove from the live registry only once durable state committed.
@@ -1113,6 +1136,124 @@ struct AgentController: RouteCollection {
             .set(\.$administrativelyOffline, to: false)
             .set(\.$lastHeartbeat, to: nil).update()
         return .noContent
+    }
+
+    // MARK: - Credential Renewal
+
+    /// POST /api/agents/:agentId/actions/renew-credentials
+    ///
+    /// Lets a registered node attest to SPIRE again (STR-424). A node whose
+    /// spire-agent could not renew before its certificate expired has spent its
+    /// only join token, so it needs a new one. Re-enrolling would mean
+    /// deregistering first, which deletes the record its workloads are placed
+    /// on. This re-arms the node's enrollment instead and leaves the agent row
+    /// alone. The join token itself is minted when the host redeems the bearer.
+    func renewAgentCredentials(req: Request) async throws -> Response {
+        let agentID = try req.requireUUIDParameter("agentId", reason: "Invalid agent ID")
+        guard let agent = try await Agent.find(agentID, on: req.db) else {
+            throw Abort(.notFound, reason: "Agent not found")
+        }
+        try await req.requireAgentAction("agent:manage", on: agent)
+
+        guard let registry = OrgSPIREClientRegistry.fromApplication(req.application) else {
+            throw Abort(
+                .serviceUnavailable,
+                reason:
+                    "Renewing agent credentials requires SPIRE. Set SPIRE_ENABLED=true and SPIRE_SERVER_API_ADDRESS on the control plane."
+            )
+        }
+        guard
+            let selection = try await registry.bootstrapSelection(
+                forTrustDomain: agent.trustDomain, on: req.db)
+        else {
+            throw Abort(
+                .serviceUnavailable,
+                reason: "No SPIRE instance is known for trust domain '\(agent.trustDomain)'")
+        }
+
+        let enrollmentID = try await Self.enrollmentIDForRenewal(of: agent, on: req.db)
+        let response = try await AgentEnrollment.withOperationLock(
+            enrollmentID: enrollmentID, on: req.db, logger: req.logger
+        ) { db in
+            // Deregistration takes the same lock. Re-read both rows so a node
+            // that was just retired is not handed a way back in.
+            guard let enrollment = try await AgentEnrollment.find(enrollmentID, on: db),
+                try await Agent.find(agentID, on: db) != nil
+            else {
+                throw Abort(.notFound, reason: "Agent not found")
+            }
+
+            let configuration: SPIREAgentConfiguration
+            do {
+                configuration = try await selection.service.prepareAgent(
+                    named: enrollment.agentName, federatesWith: selection.federatesWith)
+            } catch {
+                req.logger.error(
+                    "SPIRE provisioning failed while renewing agent credentials",
+                    metadata: [
+                        "strato.agent.id": .string(agentID.uuidString),
+                        "strato.agent.name": .string(enrollment.agentName),
+                        "error": .string("\(error)"),
+                    ])
+                throw Abort(
+                    .badGateway,
+                    reason: "SPIRE could not prepare the agent's identity. Retry when the SPIRE server is reachable.")
+            }
+
+            let bootstrapToken = enrollment.armCredentialRenewal()
+            try await enrollment.save(on: db)
+
+            return try AgentEnrollmentResponse(
+                from: enrollment,
+                publicOrigin: OAuthController.publicOrigin(configuration: req.controlPlaneConfiguration),
+                bootstrapToken: bootstrapToken,
+                spire: configuration,
+                installerOptions: ["--renew-credentials"])
+        }
+
+        req.logger.info(
+            "Issued an agent credential renewal",
+            metadata: [
+                "strato.agent.id": .string(agentID.uuidString),
+                "strato.agent.name": .string(agent.name),
+                "enrollmentId": .string(enrollmentID.uuidString),
+                "expiresAt": .string(response.expiresAt.description),
+            ])
+
+        let result = Response(status: .ok)
+        try result.content.encode(response)
+        result.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
+        return result
+    }
+
+    /// The enrollment that carries a registered agent's renewal token. Revoking
+    /// an enrollment after its agent registered deletes only the row, so it may
+    /// be gone. The replacement starts used and without a token: it exists to
+    /// be locked and armed, not to admit a new node.
+    private static func enrollmentIDForRenewal(of agent: Agent, on db: any Database) async throws -> UUID {
+        func existing() async throws -> UUID? {
+            try await AgentEnrollment.query(on: db)
+                .filter(\.$trustDomain == agent.trustDomain)
+                .filter(\.$agentName == agent.name)
+                .first()?.id
+        }
+        if let id = try await existing() { return id }
+
+        let enrollment = AgentEnrollment(
+            agentName: agent.name,
+            spiffeID: agent.identity.key,
+            trustDomain: agent.trustDomain,
+            siteID: agent.$site.id,
+            organizationScope: agent.organizationScope)
+        enrollment.markAsUsed()
+        do {
+            try await enrollment.save(on: db)
+            return try enrollment.requireID()
+        } catch {
+            // A concurrent renewal can win the unique name. Use its row.
+            guard let id = try await existing() else { throw error }
+            return id
+        }
     }
 
     // MARK: - Agent Update

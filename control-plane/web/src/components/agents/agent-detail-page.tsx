@@ -27,6 +27,7 @@ import { AgentHostInfoCard } from "@/components/agents/agent-host-info-card";
 import { AgentStatusBadge } from "./agent-status-badge";
 import { AgentForceOfflineAction } from "@/components/agents/agent-force-offline-action";
 import { AgentRemoveAction } from "@/components/agents/agent-remove-action";
+import { AgentRenewCredentialsAction } from "@/components/agents/agent-renew-credentials-action";
 import { AgentResumeNotice } from "@/components/agents/agent-resume-notice";
 import { AgentSiteField } from "@/components/agents/agent-site-field";
 import { formatCapacity } from "@/lib/format-bytes";
@@ -106,6 +107,7 @@ export function AgentDetailPage({ agentId: id }: { agentId: string }) {
           <div className="flex items-center gap-2">
             <AgentRemoveAction agent={agent} />
             <AgentForceOfflineAction agent={agent} />
+            <AgentRenewCredentialsAction agent={agent} />
             <AgentUpdateAction agent={agent} />
           </div>
         }

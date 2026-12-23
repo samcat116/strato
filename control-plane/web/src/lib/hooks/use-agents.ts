@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { agentsApi } from "@/lib/api/agents";
 import { ApiError } from "@/lib/api/client";
@@ -130,6 +130,12 @@ export function useResumeAgent() {
     (id: string) => agentsApi.resume(id),
     (id) => [["agents"], ["agents", id]],
   );
+}
+
+export function useRenewAgentCredentials() {
+  return useMutation({
+    mutationFn: (id: string) => agentsApi.renewCredentials(id),
+  });
 }
 
 export function useAgentEnrollments(organizationId: string | undefined) {

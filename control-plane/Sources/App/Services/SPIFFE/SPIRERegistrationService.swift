@@ -227,6 +227,18 @@ public struct SPIRERegistrationService: Sendable {
         return SPIREAgentJoinToken(value: token.value, expiresAt: token.expiresAt)
     }
 
+    /// Withdraw the node identity earlier join tokens attested to, leaving the
+    /// workload entry in place. Every join token gets its own alias to the
+    /// stable node ID, so without this a renewed node's previous SPIRE identity
+    /// would keep working beside the new one. Call before minting the
+    /// replacement: deletion is by node ID and would remove the new alias too.
+    public func withdrawNodeIdentity(named agentName: String) async throws {
+        let nodeID = nodeSPIFFEID(agentName: agentName)
+        _ = try await tolerateNothingToRemove(0) {
+            try await self.api.deleteEntries(spiffeID: nodeID)
+        }
+    }
+
     /// Best-effort rollback of a prepared grant when its enrollment could not
     /// be persisted. Failures are logged, not thrown — the caller is already
     /// propagating the original error, and an orphaned entry is recreated or

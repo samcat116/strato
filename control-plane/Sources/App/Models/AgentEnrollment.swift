@@ -111,10 +111,22 @@ final class AgentEnrollment: Model, Content, @unchecked Sendable {
     }
 
     /// Whether the unclaimed bootstrap bearer can still be exchanged for
-    /// configuration and its single SPIRE join token.
+    /// configuration and its single SPIRE join token. Independent of `isUsed`:
+    /// registration and redemption both clear the hash, so a used enrollment
+    /// has one only while a credential renewal is outstanding.
     var isValid: Bool {
         guard bootstrapTokenHash != nil, let expires = expiresAt else { return false }
-        return !isUsed && expires > Date()
+        return expires > Date()
+    }
+
+    /// Issue a bootstrap bearer for a node that is already registered, so it
+    /// can attest to SPIRE again (STR-424). Replaces any unclaimed one.
+    func armCredentialRenewal(validFor lifetime: TimeInterval = 3600) -> String {
+        if !isUsed { markAsUsed() }
+        let token = Self.generateBootstrapToken()
+        bootstrapTokenHash = Self.hashBootstrapToken(token)
+        expiresAt = Date().addingTimeInterval(lifetime)
+        return token
     }
 
     /// A bootstrap token carries no configuration. It is only a high-entropy
@@ -185,7 +197,6 @@ final class AgentEnrollment: Model, Content, @unchecked Sendable {
             UPDATE \(ident: schema)
             SET bootstrap_token_hash = NULL
             WHERE bootstrap_token_hash = \(bind: hashBootstrapToken(token))
-              AND is_used = FALSE
               AND expires_at > \(bind: now)
             RETURNING id
             """
@@ -221,7 +232,8 @@ struct AgentEnrollmentResponse: Content {
         from enrollment: AgentEnrollment,
         publicOrigin: String,
         bootstrapToken: String,
-        spire: SPIREAgentConfiguration
+        spire: SPIREAgentConfiguration,
+        installerOptions: [String] = []
     ) throws {
         guard let id = enrollment.id else {
             throw Abort(.internalServerError, reason: "Agent enrollment missing ID")
@@ -240,7 +252,8 @@ struct AgentEnrollmentResponse: Content {
         let installerURL = "\(publicOrigin)/api/agent-enrollments/install"
         self.bootstrapCommand =
             "curl -fsSL \(Self.shellQuote(installerURL))"
-            + " | sudo bash -s -- \(Self.shellQuote(bootstrapToken))"
+            + " | sudo bash -s -- "
+            + ([Self.shellQuote(bootstrapToken)] + installerOptions).joined(separator: " ")
     }
 
     private static func shellQuote(_ value: String) -> String {
