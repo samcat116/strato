@@ -77,6 +77,7 @@ struct AuthorizationMiddleware: AsyncMiddleware {
                 "retry-placement": "vm:start",
                 "pause": "vm:pause", "resume": "vm:resume", "exec": "vm:exec",
                 "run": "vm:runCommand",
+                "migrate": "vm:migrate",
             ]
         ),
         GuardedResource(
@@ -387,6 +388,10 @@ struct AuthorizationMiddleware: AsyncMiddleware {
         let isSnapshotSubresource = pathComponents.count >= 4 && pathComponents[3] == "snapshots"
         if resource.nodeType == .virtualMachine, pathComponents.count >= 4, pathComponents[3] == "exec-sessions" {
             return method == .GET ? "vm:read" : (method == .POST ? "vm:exec" : nil)
+        }
+        // Cancelling a live migration takes what starting one takes (STR-13).
+        if resource.nodeType == .virtualMachine, pathComponents.count >= 4, pathComponents[3] == "migrations" {
+            return method == .GET ? "vm:read" : (method == .POST ? "vm:migrate" : nil)
         }
 
         // The verb this path names, if any — read once and consulted by both

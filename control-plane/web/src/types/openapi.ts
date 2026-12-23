@@ -613,6 +613,99 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/vms/{vmID}/migrate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The virtual machine's id. */
+                vmID: components["parameters"]["VMID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move a running virtual machine to another host
+         * @description Live-migrates a running QEMU VM to another agent of its site. The guest keeps running and pauses only for the final hand-over. No disk is copied, so every volume of the VM must be in a Ceph pool, and both agents must support live migration and have the same CPU model. Without a request body the scheduler chooses the agent. A VM that cannot move, or an agent that cannot take it, is refused with `409` and the reason. Asynchronous: poll the returned migration until its `status` is `succeeded`, `failed` or `cancelled`. Until then other changes to the VM and its volumes are refused with `409`.
+         */
+        post: operations["migrateVM"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vms/{vmID}/migrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The virtual machine's id. */
+                vmID: components["parameters"]["VMID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List a virtual machine's moves between hosts
+         * @description Newest first.
+         */
+        get: operations["listVMMigrations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vms/{vmID}/migrations/{migrationID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The virtual machine's id. */
+                vmID: components["parameters"]["VMID"];
+                /** @description The migration's id. */
+                migrationID: components["parameters"]["VMMigrationID"];
+            };
+            cookie?: never;
+        };
+        /** Show one of a virtual machine's moves */
+        get: operations["getVMMigration"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vms/{vmID}/migrations/{migrationID}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The virtual machine's id. */
+                vmID: components["parameters"]["VMID"];
+                /** @description The migration's id. */
+                migrationID: components["parameters"]["VMMigrationID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a virtual machine's move
+         * @description Asks both hosts to stop. A cancel can come too late: a guest that is already running on the target stays there and the migration ends as `succeeded`. Cancelling one that has already moved is refused with `409`.
+         */
+        post: operations["cancelVMMigration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/vms/{vmID}/snapshots": {
         parameters: {
             query?: never;
@@ -6716,6 +6809,59 @@ export interface components {
          * @enum {string}
          */
         SandboxSnapshotArtifactKind: "memory" | "vmstate" | "rootfs" | "config";
+        MigrateVMRequest: {
+            /**
+             * Format: uuid
+             * @description The agent to move to. Omitted, the scheduler chooses one.
+             */
+            targetAgentId?: string;
+        };
+        CancelVMMigrationRequest: {
+            /**
+             * @description Your word that the target host is powered off for good. A source that has handed the guest over resumes it only once it is certain that the target does not run it, so it waits for an offline target to come back. This ends the wait. It needs `agent:manage` on the target, which must be offline. If the target is in fact still running the guest, two copies write to the same disks and corrupt them.
+             * @default false
+             */
+            targetIsGone: boolean;
+        };
+        /**
+         * @description `running`: the guest's memory is on its way. `cancelling`: both hosts are asked to stop. `completing`: the guest runs on the target, and the source is cleaning up. `reverting`: the guest stays on the source, and the target is cleaning up. `succeeded`, `failed` and `cancelled` are final.
+         * @enum {string}
+         */
+        VMMigrationStatus: "running" | "cancelling" | "completing" | "reverting" | "succeeded" | "failed" | "cancelled";
+        VMMigration: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            vmId: string;
+            /** Format: uuid */
+            sourceAgentId: string;
+            /** Format: uuid */
+            targetAgentId: string;
+            status: components["schemas"]["VMMigrationStatus"];
+            /** @description Why the move failed or is being abandoned. */
+            error?: string;
+            /**
+             * Format: uuid
+             * @description The user who asked for the move.
+             */
+            requestedById?: string;
+            /**
+             * Format: int64
+             * @description Memory sent so far, repeated pages included.
+             */
+            transferredBytes?: number;
+            /** Format: int64 */
+            remainingBytes?: number;
+            /**
+             * Format: int64
+             * @description How long the guest was paused, as measured by the source.
+             */
+            downtimeMs?: number;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            finishedAt?: string;
+        };
         CreateVMSnapshotRequest: {
             name?: string;
             description?: string;
@@ -9321,6 +9467,10 @@ export interface components {
             maximumMemoryBytes?: number;
             /** @description Whether this backend can enforce and read back per-volume total IOPS and bytes-per-second ceilings; null is treated as unsupported. */
             supportsVolumeIOLimits?: boolean | null;
+            /** @description Whether running VMs can be moved to and from this host; null is treated as unsupported. */
+            supportsLiveMigration?: boolean | null;
+            /** @description The `host:port` other agents dial to move a VM to this host. */
+            liveMigrationEndpoint?: string | null;
             /** @description The hypervisor binary's probed version; null for agents predating version probing or when the probe failed. */
             version?: string | null;
         };
@@ -10287,6 +10437,13 @@ export interface components {
             limit: number;
             offset: number;
         };
+        VMMigrationListPage: {
+            items: components["schemas"]["VMMigration"][];
+            /** @description Total visible items, ignoring `limit`/`offset`. */
+            total: number;
+            limit: number;
+            offset: number;
+        };
         VMSnapshotListPage: {
             items: components["schemas"]["VMSnapshot"][];
             /** @description Total visible items, ignoring `limit`/`offset`. */
@@ -11082,6 +11239,15 @@ export interface components {
                 "application/json": components["schemas"]["AcceptedVolumeMutation"];
             };
         };
+        /** @description The migration, which goes on in the background. */
+        AcceptedVMMigration: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["VMMigration"];
+            };
+        };
         /** @description The mutation was accepted. Refetch the checkpoint until its `conditions` report `observedGeneration >= targetGeneration` with `converged` true, or `degraded.sinceGeneration == targetGeneration` — the failure, with the agent's reason. Exactly one of the two ever holds. A delete's completion is the checkpoint's absence — poll `GET /api/operations/{mutationId}` for that one. */
         AcceptedVMSnapshotMutation: {
             headers: {
@@ -11132,6 +11298,8 @@ export interface components {
         SandboxSnapshotID: string;
         /** @description The VM checkpoint's id. */
         VMSnapshotID: string;
+        /** @description The migration's id. */
+        VMMigrationID: string;
         /** @description The operation's id. */
         OperationID: string;
         /** @description The project's id. */
@@ -12227,6 +12395,117 @@ export interface operations {
                 content?: never;
             };
             503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    migrateVM: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The virtual machine's id. */
+                vmID: components["parameters"]["VMID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["MigrateVMRequest"];
+            };
+        };
+        responses: {
+            202: components["responses"]["AcceptedVMMigration"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listVMMigrations: {
+        parameters: {
+            query?: {
+                /** @description Maximum number of items to return per page (1–500). */
+                limit?: components["parameters"]["ListLimitQuery"];
+                /** @description Number of items to skip before the page starts. */
+                offset?: components["parameters"]["ListOffsetQuery"];
+            };
+            header?: never;
+            path: {
+                /** @description The virtual machine's id. */
+                vmID: components["parameters"]["VMID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the VM's migrations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VMMigrationListPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getVMMigration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The virtual machine's id. */
+                vmID: components["parameters"]["VMID"];
+                /** @description The migration's id. */
+                migrationID: components["parameters"]["VMMigrationID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The migration. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VMMigration"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    cancelVMMigration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The virtual machine's id. */
+                vmID: components["parameters"]["VMID"];
+                /** @description The migration's id. */
+                migrationID: components["parameters"]["VMMigrationID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CancelVMMigrationRequest"];
+            };
+        };
+        responses: {
+            202: components["responses"]["AcceptedVMMigration"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     listVMSnapshots: {

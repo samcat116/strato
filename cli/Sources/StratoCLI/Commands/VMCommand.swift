@@ -9,7 +9,8 @@ struct VMCommand: AsyncParsableCommand {
         abstract: "Manage virtual machines.",
         subcommands: [
             List.self, Get.self, Create.self, Delete.self,
-            GuestConfiguration.self, Start.self, Stop.self, Reboot.self, Pause.self, Resume.self, Exec.self, Run.self,
+            GuestConfiguration.self, Start.self, Stop.self, Reboot.self, Pause.self, Resume.self,
+            Migrate.self, Migrations.self, CancelMigration.self, Exec.self, Run.self,
             RunResults.self,
         ],
         defaultSubcommand: List.self

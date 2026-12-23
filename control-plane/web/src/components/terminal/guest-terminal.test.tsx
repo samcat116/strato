@@ -40,7 +40,7 @@ vi.mock("@/lib/hooks", () => ({
 }));
 vi.mock("@/components/vms/vm-exec-sessions-card", () => ({ VMExecSessionsCard: () => null }));
 vi.mock("@/components/vms", () => Object.fromEntries([
-  "VMStatusBadge", "VMActions", "LogViewer", "VMVolumesCard", "VMNetworkCard", "VMSnapshotsCard", "VMMetadataCard", "VMIdentityCard",
+  "VMStatusBadge", "VMActions", "LogViewer", "VMVolumesCard", "VMNetworkCard", "VMSnapshotsCard", "VMMovesCard", "VMMetadataCard", "VMIdentityCard",
 ].map(name => [name, () => null])));
 vi.mock("next/dynamic", () => ({ default: () => (props: GuestTerminalProps) => props.resourceKind ? <GuestTerminal {...props} /> : <div>Serial console</div> }));
 import { GuestTerminal } from "./guest-terminal";

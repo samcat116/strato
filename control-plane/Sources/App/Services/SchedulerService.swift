@@ -440,7 +440,8 @@ final class SchedulerService: Sendable {
         from agents: [SchedulableAgent],
         coordination: CoordinationService,
         strategy: SchedulingStrategy? = nil,
-        vmName: String = "unnamed"
+        vmName: String = "unnamed",
+        reservationTTLSeconds: Int = CoordinationService.reservationTTLSeconds
     ) async throws -> String {
 
         // Apply categorical and raw-capacity constraints before touching the
@@ -481,7 +482,8 @@ final class SchedulerService: Sendable {
                 memory: requirements.effectiveMemory(on: selectedAgent), disk: requirements.disk,
                 cpuMicroUnits: requirements.effectiveCPU)
             if await coordination.reserveCapacity(
-                agentId: selectedId, vmId: vmId, amounts: amounts, capacity: capacity)
+                agentId: selectedId, vmId: vmId, amounts: amounts, capacity: capacity,
+                ttlSeconds: reservationTTLSeconds)
             {
                 return selectedId
             }

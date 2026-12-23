@@ -122,8 +122,17 @@ extension DesiredStateAssembler {
     func desiredVolumes(agentId: String, on db: any Database, imageGrants: inout Set<UUID>) async throws
         -> [DesiredVolumeState]
     {
-        let scopedVolumes = try await VolumeService.volumes(onAgent: agentId, on: db)
-        let scopedVolumeIDs = scopedVolumes.compactMap(\.id)
+        try await desiredVolumes(
+            ids: VolumeService.volumes(onAgent: agentId, on: db).compactMap(\.id),
+            attachedTo: { $0 == agentId }, on: db, imageGrants: &imageGrants)
+    }
+
+    /// Projects exactly these volumes. `attachedTo` says for which VM hosts an
+    /// attachment is this reader's to realize.
+    func desiredVolumes(
+        ids scopedVolumeIDs: [UUID], attachedTo realizesAttachment: (String) -> Bool, on db: any Database,
+        imageGrants: inout Set<UUID>
+    ) async throws -> [DesiredVolumeState] {
         guard !scopedVolumeIDs.isEmpty else { return [] }
         let volumes = try await Volume.query(on: db)
             .filter(\.$id ~~ scopedVolumeIDs)
@@ -225,7 +234,7 @@ extension DesiredStateAssembler {
             // broken invariant, not a routine skip.
             var attachment: DesiredVolumeAttachment?
             if let vmID = volume.$vm.id,
-                attachmentVMs[vmID]?.agentId == agentId,
+                let host = attachmentVMs[vmID]?.agentId, realizesAttachment(host),
                 let raw = volume.deviceName
             {
                 if let deviceName = VolumeDeviceName(raw) {

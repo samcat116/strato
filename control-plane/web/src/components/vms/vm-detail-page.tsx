@@ -35,6 +35,7 @@ import {
   VMVolumesCard,
   VMNetworkCard,
   VMSnapshotsCard,
+  VMMovesCard,
   VMMetadataCard,
   VMIdentityCard,
 } from "@/components/vms";
@@ -349,6 +350,7 @@ export function VMDetailPage({ id }: { id: string }) {
           <VMNetworkCard vm={vm} />
           <VMVolumesCard vm={vm} />
           <VMSnapshotsCard vm={vm} />
+          <VMMovesCard vm={vm} />
 
           <section aria-labelledby="configuration-heading" className="rounded-lg border bg-card p-4">
             <h2 id="configuration-heading" className="mb-3 text-sm font-semibold">Configuration</h2>

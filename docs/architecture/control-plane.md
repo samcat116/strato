@@ -651,8 +651,8 @@ fallback.
 
 A single heartbeat-monitor loop in `AgentService` (30s tick, injectable for
 tests) runs, per tick: stale-agent detection (60s threshold, skipped when a
-live Valkey presence key exists), pub/sub subscription re-arming, and six
-sweeps — stuck convergence (STR-147),
+live Valkey presence key exists), pub/sub subscription re-arming, and seven
+sweeps — live migration deadlines (STR-13), stuck convergence (STR-147),
 steady-state divergence (STR-123), stranded volume attachments (STR-129), orphaned terminating resources
 (STR-144), expired sandboxes (TTL + retention reaping), and agent auto-update
 rollout.
@@ -669,6 +669,9 @@ conditional `UPDATE` on the convergence deadline. That is the ADR 0001
 multi-replica argument in miniature: coordination demoted from a correctness
 dependency to a latency optimization.
 
+The live migration sweep takes no lock either: it changes a migration only
+under that row's lock, so a second replica finds nothing left to do.
+
 The steady-state divergence sweep is also replica-local and lock-free. Its
 level-triggered count is harmless to repeat, and its only edge-triggered
 effect — the warning — is claimed through `divergence_detected_at` on the row.
@@ -677,6 +680,32 @@ Fire-and-forget work must go through `app.backgroundTasks.spawn { ... }`
 (`Services/BackgroundTaskRegistry.swift`) — shutdown drains the registry so
 in-flight DB writes finish before Fluent tears down its pools. This is also
 what makes the test harness safe.
+
+## Moving a running VM (STR-13)
+
+`LiveMigration/` holds the control plane's half of
+[ADR 0015](../adr/0015-agents-migrate-vms-directly.md). `POST
+/api/vms/:id/migrate` checks the VM, lets the scheduler choose among the
+suitable agents, reserves the VM's size there and writes a `vm_migrations` row.
+Everything after that is a function of what the two agents have reported:
+
+| Status | Meaning | Source is told | Target is told |
+| --- | --- | --- | --- |
+| `running` | The transfer is under way | `RUN` | `RUN` |
+| `cancelling` | A user or the deadline ended it; nobody knows the outcome yet | `CANCEL` | `CANCEL` |
+| `completing` | The target reported `ARRIVED` and owns the VM | `RELEASE_SOURCE` | `RUN` |
+| `reverting` | The target has none, or the source never handed over | `KEEP_SOURCE` | `CANCEL` |
+
+`succeeded`, `failed` and `cancelled` are final. `VMMigration.advance` is the
+only place that decides, and `VMMigrationService.apply` moves `hypervisorId` and
+the volumes' owner in the transaction that records `ARRIVED`.
+
+While a migration is active, `VMMigrationFreeze` keeps the rest of the control
+plane off the VM: `ObservedStateApplier` ignores what either agent reports about
+it and its volumes, the inventory guard does not count it, what is left on the
+source is not claimed as a stray workload, and `ResourceMutation.accept` and
+volume attachment answer `409`. An agent with an unfinished migration can't be
+deregistered, adopted from or moved to another site.
 
 ## Model and migration conventions
 

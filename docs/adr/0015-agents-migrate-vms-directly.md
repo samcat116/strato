@@ -58,6 +58,14 @@ asked for has changed.
 The directive only moves forward: `RUN`, then `CANCEL` if the user or a deadline
 ends it, then one verdict for the source, `KEEP_SOURCE` or `RELEASE_SOURCE`.
 
+Both sides stay listed until both are done, because the target must not clear
+the port's options while the source still has its tap. A migration whose verdict
+is known stops waiting for an unreachable agent after five minutes, so that a
+dead host does not block the VM. That agent still finds the verdict in desired
+state when it returns, and the VM cannot move back to it before it has acted on
+it. A host with an unfinished migration can't be deregistered, adopted from or
+moved to another site.
+
 ### Who may run the guest
 
 - The **target** starts the guest at most once and then says `ARRIVED`. If it
@@ -68,7 +76,13 @@ ends it, then one verdict for the source, `KEEP_SOURCE` or `RELEASE_SOURCE`.
   source to remove what it has left.
 - A **source** that has handed the guest over keeps it paused until it knows the
   target is `ABSENT`, from the target itself or from the control plane on the
-  target's word. Silence is not an answer.
+  target's word. Silence is not an answer. A source that says `RETAINED` has
+  not handed over and never will under that migration id, which ends the move
+  without the target.
+- **An operator can give the target's answer.** Cancelling with `targetIsGone`
+  counts as `ABSENT`. It needs `agent:manage` on the target, which must be
+  offline. It is the operator's word that the host is powered off for good. If
+  the word is wrong, two copies write to the same disks.
 - **Ordinary reconciliation** on both agents leaves the VM and its volumes alone
   while the migration is listed, whatever the rest of the message says. The
   control plane likewise does not read a guest missing from one report, or
@@ -115,11 +129,13 @@ can relax this.
 
 - Hypervisors in a site need to reach each other on one more TCP port, 16510 by
   default. It carries guest memory, so it belongs on the same network as the
-  overlay. A host that cannot be reached there is never chosen as a target.
+  overlay. The control plane does not probe the port: a move to a host that
+  cannot be reached there fails and the VM stays where it is. An agent with
+  `live_migration = false` is never chosen.
 - **A target that dies between receiving the guest and saying so leaves the
   guest paused on the source until that host returns.** The alternative is to
-  guess, and a wrong guess corrupts the disk. An operator who knows the host is
-  gone will need an explicit override; that is a follow-up.
+  guess, and a wrong guess corrupts the disk. An operator who knows that the host
+  is gone can say so.
 - While a VM is moving, other changes to it are refused with `409`. Cancelling
   is always possible, and a deadline cancels a move that does not finish.
 - OVN tunnels all traffic of a port that requests two chassis on a switch with a

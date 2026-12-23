@@ -650,6 +650,19 @@ extension Agent {
         }
     }
 
+    /// The address at which this agent receives live migrations, or nil when it
+    /// takes part in none (STR-13). An agent without an endpoint cannot be a
+    /// target, and advertising is what makes it able to be a source.
+    var liveMigrationEndpoint: String? {
+        liveMigrationHypervisor.flatMap(\.optionalLiveMigrationEndpoint)
+    }
+
+    var supportsLiveMigration: Bool { liveMigrationHypervisor != nil }
+
+    private var liveMigrationHypervisor: HypervisorSupport? {
+        hypervisors.first { $0.type == .qemu && $0.available && $0.supportsLiveMigration == true }
+    }
+
     /// Whether the agent explicitly advertised a node-agent guest-exec bridge
     /// for the requested VM backend. Vsock support is necessary but not
     /// sufficient: until STR-82 lands, current agents attach the device but
