@@ -403,7 +403,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         try beginOperation()
         defer { endOperation() }
         try await prepareClient()
-        let result = try await runRBD(["ls", "--format", "json", configuration.pool])
+        let result = try await runRBD(["ls", "--format", "json", "\(configuration.pool)/\(configuration.namespace)"])
         try requireSuccess(result, operation: "rbd ls", error: StorageBackendError.infoFailed)
         guard let names = try? JSONDecoder().decode([String].self, from: result.standardOutput) else {
             throw StorageBackendError.infoFailed("rbd ls returned malformed JSON")
@@ -633,7 +633,6 @@ public actor CephRBDStorageBackend: CephStorageBackend {
             Self.keyringPath(
                 root: clientRoot, clusterId: validatedProtocolUUID(configuration.clusterID),
                 credentialId: validatedProtocolUUID(configuration.credentialID)),
-            "--namespace", configuration.namespace,
         ]
         let directory = Self.clientDirectory(
             root: clientRoot, clusterId: validatedProtocolUUID(configuration.clusterID),
@@ -747,8 +746,10 @@ public actor CephRBDStorageBackend: CephStorageBackend {
             : configuration.clientName
     }
 
+    /// The namespace is part of the coordinate because `rbd import` knows no
+    /// `--namespace`, and `rbd clone` applies it to the source alone.
     private func coordinate(for attachment: DiskAttachment) -> String {
-        "\(configuration.pool)/\(image(of: attachment))"
+        "\(configuration.pool)/\(configuration.namespace)/\(image(of: attachment))"
     }
 
     private func imageExists(_ attachment: DiskAttachment) async throws -> Bool {

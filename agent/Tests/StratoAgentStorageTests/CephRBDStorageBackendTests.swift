@@ -672,8 +672,8 @@ struct CephRBDStorageBackendTests {
         let imported = try #require(calls.first { $0.arguments.contains("import") })
         #expect(imported.arguments.contains(stagedRaw))
         #expect(!imported.arguments.contains(source))
-        let stagingCoordinate = "volumes/strato-import-\(Self.volumeId)"
-        let finalCoordinate = "volumes/strato-volume-\(Self.volumeId)"
+        let stagingCoordinate = "volumes/project-a/strato-import-\(Self.volumeId)"
+        let finalCoordinate = "volumes/project-a/strato-volume-\(Self.volumeId)"
         #expect(imported.arguments.contains(stagingCoordinate))
         #expect(!imported.arguments.contains(finalCoordinate))
         let publish = try #require(calls.first { $0.arguments.contains("mv") })
@@ -703,8 +703,8 @@ struct CephRBDStorageBackendTests {
         } catch is StorageBackendError {}
 
         #expect(try await backend.inspectVolume(volumeId: Self.volumeId) == nil)
-        let stagingCoordinate = "volumes/strato-import-\(Self.volumeId)"
-        let finalCoordinate = "volumes/strato-volume-\(Self.volumeId)"
+        let stagingCoordinate = "volumes/project-a/strato-import-\(Self.volumeId)"
+        let finalCoordinate = "volumes/project-a/strato-volume-\(Self.volumeId)"
         var calls = await recorder.invocations
         let failedImport = try #require(calls.first { $0.arguments.contains("import") })
         #expect(failedImport.arguments.contains(stagingCoordinate))
@@ -733,9 +733,9 @@ struct CephRBDStorageBackendTests {
         let snapshotId = "22222222-3333-4444-8555-666666666666"
         let purgedSnapshotId = "33333333-4444-4555-8666-777777777777"
         let targetId = "77777777-6666-4555-8444-333333333333"
-        let coordinate = "volumes/strato-volume-\(Self.volumeId)"
-        let targetCoordinate = "volumes/strato-volume-\(targetId)"
-        let cloneStagingCoordinate = "volumes/strato-clone-\(targetId)"
+        let coordinate = "volumes/project-a/strato-volume-\(Self.volumeId)"
+        let targetCoordinate = "volumes/project-a/strato-volume-\(targetId)"
+        let cloneStagingCoordinate = "volumes/project-a/strato-clone-\(targetId)"
 
         let attachment = try await backend.createVolume(
             volumeId: Self.volumeId, sizeBytes: 2 * 1024 * 1024, format: .raw)
@@ -775,7 +775,6 @@ struct CephRBDStorageBackendTests {
             "--conf", configPath,
             "--name", "client.strato-project",
             "--keyring", keyringPath,
-            "--namespace", "project-a",
         ]
         #expect(calls.allSatisfy { Array($0.arguments.prefix(scope.count)) == scope })
 
@@ -862,8 +861,8 @@ struct CephRBDStorageBackendTests {
         let calls = await recorder.invocations
         #expect(calls.filter { $0.arguments.contains("clone") }.count == 1)
         #expect(calls.filter { $0.arguments.contains("flatten") }.count == 3)
-        let staging = "volumes/strato-clone-\(targetId)"
-        let target = "volumes/strato-volume-\(targetId)"
+        let staging = "volumes/project-a/strato-clone-\(targetId)"
+        let target = "volumes/project-a/strato-volume-\(targetId)"
         #expect(calls.contains { $0.arguments.suffix(3) == ["mv", staging, target] })
         #expect(calls.contains { $0.arguments.suffix(2) == ["flatten", target] })
         let transientSnapshot = "strato-clone-\(targetId)"
@@ -901,11 +900,11 @@ struct CephRBDStorageBackendTests {
         try await backend.deleteVolume(volumeId: targetId)
 
         let calls = await recorder.invocations.map(\.arguments)
-        let staging = "volumes/strato-clone-\(targetId)"
-        let importStaging = "volumes/strato-import-\(targetId)"
-        let marker = "volumes/strato-clone-marker-\(targetId)"
+        let staging = "volumes/project-a/strato-clone-\(targetId)"
+        let importStaging = "volumes/project-a/strato-import-\(targetId)"
+        let marker = "volumes/project-a/strato-clone-marker-\(targetId)"
         let sourceSnapshot =
-            "volumes/strato-volume-\(Self.volumeId)@strato-clone-\(targetId)"
+            "volumes/project-a/strato-volume-\(Self.volumeId)@strato-clone-\(targetId)"
         #expect(calls.contains { $0.suffix(2) == ["rm", staging] })
         #expect(calls.contains { $0.suffix(2) == ["rm", importStaging] })
         #expect(calls.contains { $0.suffix(3) == ["snap", "unprotect", sourceSnapshot] })
@@ -1227,7 +1226,7 @@ struct CephRBDStorageBackendTests {
             logger: Logger(label: "rbd-budget"), configuration: configuration(),
             rbdPath: "/fake/rbd", clientRoot: root,
             runSubprocess: { executable, arguments, budget in
-                if arguments.contains("create"), arguments.contains("volumes/strato-volume-" + Self.volumeId),
+                if arguments.contains("create"), arguments.contains("volumes/project-a/strato-volume-" + Self.volumeId),
                     !FileManager.default.fileExists(atPath: recovery)
                 {
                     #expect(budget == .mutation)
