@@ -9344,6 +9344,12 @@ export interface components {
             /** @description Enroll in (or withdraw from) declarative auto-update. */
             autoUpdate?: boolean;
         };
+        /** @description The requested change is saved, but the agent may still hold a connection until it next checks in or its certificate expires. */
+        AgentDisconnectUnconfirmed: {
+            /** @enum {boolean} */
+            disconnectConfirmed: false;
+            message: string;
+        };
         /** @description Optional overrides for an operator-triggered agent self-update. With no body at all, the agent updates to the configured target version along the release path. */
         AgentUpdateRequest: {
             /** @description Proceed despite the one caveat that is otherwise refused: hosted sandboxes, which the sandbox runtime does not yet re-adopt after an agent restart. An agent already at the target version is refused regardless — an update converges on a version, so reinstalling the same build is not expressible. */
@@ -18445,6 +18451,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The agent is deregistered, but the agent's disconnect could not be confirmed: it was already unreachable, or the replica holding its socket did not acknowledge. The change stands, so there is nothing to retry. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentDisconnectUnconfirmed"];
+                };
+            };
             204: components["responses"]["NoContent"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
@@ -18460,7 +18475,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description SPIRE entries for this agent cannot be revoked because the SPIRE server API is not configured, or the durable deregistration completed but the owning replica did not acknowledge socket teardown. */
+            /** @description SPIRE entries for this agent cannot be revoked because the SPIRE server API is not configured; the agent was not deregistered. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -18514,20 +18529,20 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The offline hold is saved, but the agent's disconnect could not be confirmed: it was already unreachable, or the replica holding its socket did not acknowledge. The change stands, so there is nothing to retry. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentDisconnectUnconfirmed"];
+                };
+            };
             204: components["responses"]["NoContent"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description The offline hold is durable but socket teardown was not acknowledged. */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
         };
     };
     resumeAgent: {
