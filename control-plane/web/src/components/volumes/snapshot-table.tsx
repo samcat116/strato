@@ -143,7 +143,9 @@ export function SnapshotTable({
                   title="Delete"
                   onClick={() => handleDelete(snapshot)}
                   destructive
-                  disabled={!canDelete(snapshot)}
+                  // One request at a time: a second one started meanwhile
+                  // would be dropped as a repeat of the first.
+                  disabled={!canDelete(snapshot) || busyKey !== null}
                   busy={busyKey === snapshot.id}
                 />
               )}
