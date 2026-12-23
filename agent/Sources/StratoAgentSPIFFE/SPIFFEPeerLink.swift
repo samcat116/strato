@@ -134,8 +134,13 @@ public final class SPIFFEPeerStream: @unchecked Sendable {
                     return message
                 }
             }
-            guard var chunk = try await inbound.next() else { throw SPIFFEPeerLinkError.closed }
-            buffered.writeBuffer(&chunk)
+            do {
+                guard var chunk = try await inbound.next() else { throw SPIFFEPeerLinkError.closed }
+                buffered.writeBuffer(&chunk)
+            } catch NIOSSLError.uncleanShutdown {
+                // What an agent that was killed leaves behind.
+                throw SPIFFEPeerLinkError.closed
+            }
         }
     }
 

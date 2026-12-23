@@ -1,4 +1,5 @@
 import Foundation
+import Libvirt
 import Logging
 import NIOCore
 import StratoAgentCore
@@ -448,7 +449,10 @@ actor LiveMigrationCoordinator {
         let watcher = Task {
             while !Task.isCancelled {
                 try await Task.sleep(for: timing.progressInterval)
-                if let progress = await outgoing.progress() { self.record(progress, for: record.id) }
+                if var progress = await outgoing.progress() {
+                    progress.downtimeMs = nil
+                    self.record(progress, for: record.id)
+                }
             }
         }
         defer { watcher.cancel() }
@@ -761,6 +765,7 @@ actor LiveMigrationCoordinator {
 
     private static func describe(_ error: any Error) -> String {
         if let error = error as? any LocalizedError, let text = error.errorDescription { return text }
+        if let error = error as? LibvirtError, !error.message.isEmpty { return error.message }
         if error is CancellationError { return "the connection to the other agent was lost" }
         return String(describing: error)
     }
