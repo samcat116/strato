@@ -158,8 +158,10 @@ struct DNSController: RouteCollection {
             // authored one with it. That is the operator's call to make — the
             // zone name is the suffix, not an identity anything resolves
             // through — but it is worth being a deliberate PUT rather than a
-            // side effect.
-            zone.name = name
+            // side effect. Repeating the current name writes nothing: this
+            // request holds no lock, so it would undo a rename made meanwhile,
+            // even of a zone that has since been turned on for outside clients.
+            if name != originalName { zone.name = name }
         }
         if let description = request.description {
             zone.zoneDescription = description.trimmingCharacters(in: .whitespacesAndNewlines).nilWhenEmpty
