@@ -127,7 +127,8 @@ info:
     - `GET /dns-export/zones` — the zone files for outside DNS clients, read by
       the DNS exporter. Authenticated by the deployment's `DNS_EXPORT_TOKEN` as
       a bearer token, `404` when none is set. A long-poll like
-      `GET /agent/desired-state`: `200` with an `ETag`, or `304`. See
+      `GET /agent/desired-state`: `200` with an `ETag`, or `304`.
+      `?serialsAbove=` raises the zones' serials past one already served. See
       `docs/architecture/dns.md`.
     - `GET /api/vms/{vmID}/console` — VM serial console (WebSocket).
     - `POST /api/vms/{vmID}/console/vnc` + `GET

@@ -9,6 +9,9 @@ import Vapor
 /// `If-None-Match` is answered at once, and one whose zones are current parks
 /// until the desired-state doorbell rings or its hold window ends in `304`.
 ///
+/// `?serialsAbove=<serial>` asks for higher serials than that one, for an exporter
+/// whose files are ahead of a restored database.
+///
 /// The caller presents `DNS_EXPORT_TOKEN`, a deployment secret that opens this
 /// endpoint and nothing else. It is not an IAM principal: the exporter is part of
 /// the deployment, and reads zones across every organization, which no role can
@@ -33,6 +36,7 @@ struct DNSZoneExportController: RouteCollection {
         try Self.authenticate(req)
 
         let registry = req.application.desiredStatePollRegistry
+        let serialsAbove = try req.query.get(UInt32?.self, at: "serialsAbove")
         let ifNoneMatch = req.headers.first(name: .ifNoneMatch)
         let clock = ContinuousClock()
         let deadline = clock.now + req.application.nextDesiredStatePollHoldWindow()
@@ -42,7 +46,8 @@ struct DNSZoneExportController: RouteCollection {
             // being read is not lost to the gap before this request parks.
             let ringCount = await registry.ringCount
             let renderedAt = clock.now
-            let export = try await DNSZoneExport.current(on: req.db, logger: req.logger)
+            let export = try await DNSZoneExport.current(
+                on: req.db, serialsAbove: serialsAbove, logger: req.logger)
             let etag = export.etag
             if ifNoneMatch != etag {
                 let response = try await export.encodeResponse(for: req)

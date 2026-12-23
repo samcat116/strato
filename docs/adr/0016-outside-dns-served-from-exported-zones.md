@@ -46,8 +46,10 @@ only one of them can be reached. That is a routing defect of its own, STR-425.
    set on the control plane and the exporter, and opens the export endpoint and
    nothing else. Without it the endpoint does not exist.
 5. **The control plane decides serials.** Each exported zone has a stored serial
-   that goes up when its contents change and never goes down, so secondaries and
-   CoreDNS notice every change whichever replica rendered it.
+   that goes up when its contents change, so secondaries and CoreDNS notice
+   every change whichever replica rendered it. A restored backup lowers the
+   stored serials, so an exporter that has already served higher ones asks for
+   serials above those.
 6. **A zone is private until a system administrator turns it on.** The setting
    is `inboundEnabled` on the zone, changed through
    `PUT /api/dns-zones/{id}/inbound` with the platform action
