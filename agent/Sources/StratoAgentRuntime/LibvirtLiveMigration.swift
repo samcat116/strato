@@ -122,7 +122,7 @@ final class LibvirtOutgoingMigration: OutgoingMigration {
         }
     }
 
-    func perform(accepted: LiveMigrationAcceptance) async throws -> (cookie: Data, downtimeMs: Int64?) {
+    func perform(accepted: LiveMigrationAcceptance) async throws -> Data {
         var sent = try await client.domainMigratePerform3Params(
             dom: domain, dconnuri: nil,
             params: [
@@ -130,23 +130,25 @@ final class LibvirtOutgoingMigration: OutgoingMigration {
                 LibvirtMigration.string("persistent_xml", accepted.persistentXML),
                 LibvirtMigration.string("migrate_uri", LibvirtMigration.uri(socketPath)),
             ],
-            cookieIn: ByteBuffer(data: accepted.cookie), flags: LibvirtMigration.flags)
-        let stats = try? await client.domainGetJobStats(
-            dom: domain, flags: LibvirtDomain.jobStatsCompleted, deadline: LibvirtMigration.deadline(seconds: 5))
-        return (
-            sent.readData(length: sent.readableBytes) ?? Data(),
-            stats.flatMap { LibvirtMigration.number("downtime", in: $0.params) }
-        )
+            cookieIn: ByteBuffer(data: accepted.cookie), flags: LibvirtMigration.flags,
+            // Lasts as long as the transfer, which the control plane limits.
+            // Without a deadline the client would give up after 30 seconds.
+            deadline: .distantFuture)
+        return sent.readData(length: sent.readableBytes) ?? Data()
     }
 
-    func progress() async -> (transferred: Int64, remaining: Int64)? {
+    /// libvirt counts the job as current until `confirm`, also once the last
+    /// byte is sent; it only then has the downtime.
+    func progress() async -> LiveMigrationProgress? {
         guard
             let stats = try? await client.domainGetJobStats(
                 dom: domain, flags: 0, deadline: LibvirtMigration.deadline(seconds: 5)),
             let transferred = LibvirtMigration.number("data_processed", in: stats.params),
             let remaining = LibvirtMigration.number("data_remaining", in: stats.params)
         else { return nil }
-        return (transferred, remaining)
+        return LiveMigrationProgress(
+            transferredBytes: transferred, remainingBytes: remaining,
+            downtimeMs: LibvirtMigration.number("downtime", in: stats.params))
     }
 
     func confirm(moved: Bool, cookie: Data) async throws {
@@ -208,7 +210,8 @@ final class LibvirtIncomingMigration: IncomingMigration {
     func finish(succeeded: Bool, cookie: Data) async throws -> Data {
         var finished = try await client.domainMigrateFinish3Params(
             params: Self.parameters(vmId: vmId, domainXML: acceptance.domainXML, socketPath: socketPath),
-            cookieIn: ByteBuffer(data: cookie), flags: LibvirtMigration.flags, cancelled: succeeded ? 0 : 1)
+            cookieIn: ByteBuffer(data: cookie), flags: LibvirtMigration.flags, cancelled: succeeded ? 0 : 1,
+            deadline: LibvirtMigration.deadline(seconds: 120))
         return finished.cookieOut.readData(length: finished.cookieOut.readableBytes) ?? Data()
     }
 

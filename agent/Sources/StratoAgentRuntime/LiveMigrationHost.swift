@@ -17,6 +17,13 @@ enum MigratingGuestPresence: Sendable, Equatable {
     case absent
 }
 
+struct LiveMigrationProgress: Sendable, Equatable {
+    var transferredBytes: Int64
+    var remainingBytes: Int64
+    /// How long the guest stood still, once it has.
+    var downtimeMs: Int64?
+}
+
 /// The source hypervisor's half of one migration. Holds the hypervisor
 /// connection the migration is tied to until `close`.
 protocol OutgoingMigration: Sendable {
@@ -25,8 +32,9 @@ protocol OutgoingMigration: Sendable {
     var socketPath: String { get }
     /// Sends the guest. Returning means the guest is paused here and complete
     /// on the target, which has not started it yet.
-    func perform(accepted: LiveMigrationAcceptance) async throws -> (cookie: Data, downtimeMs: Int64?)
-    func progress() async -> (transferred: Int64, remaining: Int64)?
+    func perform(accepted: LiveMigrationAcceptance) async throws -> Data
+    /// How far the transfer is. Answers until `confirm`.
+    func progress() async -> LiveMigrationProgress?
     /// Ends the migration on this side: removes the guest here, or resumes it.
     func confirm(moved: Bool, cookie: Data) async throws
     func close() async
