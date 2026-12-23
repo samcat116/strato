@@ -45,34 +45,38 @@ enum SiteUplinkAddressService {
         let reserved = try await reservedAddresses(siteID: siteID, on: db)
 
         var needsAddress = try await projectsWithExternalAccess(siteIDs: [siteID], on: db)[siteID] ?? []
-        var kept: [SiteUplinkAddress] = []
+        // Each family separately, and all of them before anything is assigned:
+        // half of a dual-stack pair can still be valid when the other is not.
+        var kept: [UUID: IPv4Address] = [:]
+        var kept6: [UUID: IPv6Address] = [:]
+        for row in rows where needsAddress.contains(row.$project.id) {
+            if let address = IPv4Address(row.address), usable(range).contains(address.raw),
+                !reserved.contains(address.raw)
+            {
+                kept[row.$project.id] = address
+            }
+            if let address6 = row.address6.flatMap(IPv6Address.init), range6?.contains(address6) == true {
+                kept6[row.$project.id] = address6
+            }
+        }
         for row in rows {
+            let projectID = row.$project.id
             let isValid =
-                needsAddress.contains(row.$project.id)
-                && IPv4Address(row.address).map { usable(range).contains($0.raw) && !reserved.contains($0.raw) } == true
-                && (row.address6 == nil) == (range6 == nil)
-                && row.address6.flatMap(IPv6Address.init).map { range6?.contains($0) == true } != false
+                kept[projectID] != nil && (row.address6 == nil) == (range6 == nil)
+                && (range6 == nil || kept6[projectID] != nil)
             if isValid {
-                kept.append(row)
-                needsAddress.remove(row.$project.id)
+                needsAddress.remove(projectID)
             } else {
                 try await row.delete(on: db)
             }
         }
 
-        var used = reserved.union(kept.compactMap { IPv4Address($0.address)?.raw })
-        var used6 = Set(kept.compactMap { $0.address6.flatMap(IPv6Address.init) })
+        var used = reserved.union(kept.values.map(\.raw))
+        var used6 = Set(kept6.values)
         for projectID in needsAddress.sorted(by: { $0.uuidString < $1.uuidString }) {
-            // Keep the half of a dual-stack pair that did not have to change.
-            let previous = rows.first { $0.$project.id == projectID }
-            let address =
-                try previous.flatMap { IPv4Address($0.address) }
-                .flatMap { usable(range).contains($0.raw) && !used.contains($0.raw) ? $0 : nil }
-                ?? freeAddress(in: range, used: used, siteName: site.name)
+            let address = try kept[projectID] ?? freeAddress(in: range, used: used, siteName: site.name)
             let address6 = try range6.map { range6 in
-                try previous.flatMap { $0.address6.flatMap(IPv6Address.init) }
-                    .flatMap { range6.contains($0) && !used6.contains($0) ? $0 : nil }
-                    ?? freeAddress(in: range6, used: used6, siteName: site.name)
+                try kept6[projectID] ?? freeAddress(in: range6, used: used6, siteName: site.name)
             }
             used.insert(address.raw)
             if let address6 { used6.insert(address6) }

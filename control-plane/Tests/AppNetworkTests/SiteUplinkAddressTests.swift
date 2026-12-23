@@ -177,6 +177,32 @@ struct SiteUplinkAddressTests {
         }
     }
 
+    @Test("An address that still fits is not given to another project when IPv6 is added")
+    func addingIPv6KeepsAddresses() async throws {
+        try await withFixture { fixture in
+            #expect(try await fixture.setRange("192.0.2.0/28").status == .ok)
+            // Projects are assigned addresses in this order, so the first one
+            // would take the address of the second.
+            let order = try fixture.projects.indices.sorted {
+                try fixture.projects[$0].requireID().uuidString < fixture.projects[$1].requireID().uuidString
+            }
+            let (first, second) = (order[0], order[1])
+            #expect(try await fixture.createNetwork("first", 1, project: first).status == .ok)
+            #expect(try await fixture.createNetwork("second", 2, project: second).status == .ok)
+            let row = try #require(
+                try await SiteUplinkAddress.query(on: fixture.app.db)
+                    .filter(\.$project.$id == fixture.projects[second].requireID()).first())
+            row.address = "192.0.2.9"
+            try await row.save(on: fixture.app.db)
+
+            #expect(try await fixture.setRange("192.0.2.8/29", "2001:db8::/120").status == .ok)
+            #expect(
+                try await fixture.addresses() == [
+                    fixture.projects[first].name: "192.0.2.10", fixture.projects[second].name: "192.0.2.9",
+                ])
+        }
+    }
+
     @Test("A network created while a range change waits gets a new generation too")
     func rangeChangeSeesConcurrentNetwork() async throws {
         try await withFixture { fixture in
