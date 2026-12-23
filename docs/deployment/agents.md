@@ -609,6 +609,10 @@ Move a VM from its page, or with `strato vm migrate <vm> [--to <agent>]`. The
 role `operator` allows it (`vm:migrate`); naming a target also takes
 `agent:read` on it. `strato vm migrations <vm>` lists the moves of a VM.
 
+If the target host dies while the VM's memory is still being copied, the move
+fails after about 15 seconds and the VM continues on its host. Its disks can
+stall for that long.
+
 **If the target host dies during the hand-over**, the guest stays paused on the
 source, and the move stays in `cancelling`, until the target answers. Bring the
 target's agent back if you can. If the host is powered off for good, someone
