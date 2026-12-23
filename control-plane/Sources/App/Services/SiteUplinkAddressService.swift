@@ -154,6 +154,24 @@ enum SiteUplinkAddressService {
                 .compactMap { IPv4Address($0)?.raw })
     }
 
+    /// Refuse a floating IP pool whose gateway or allocated addresses a project
+    /// router at the site already has. The caller holds the site's
+    /// `floatingIPSiteAdmission` lock, so no router gets one of them meanwhile.
+    static func assertNotAssigned(_ addresses: [String], siteID: UUID, on db: any Database) async throws {
+        let requested = Set(addresses.compactMap { IPv4Address($0)?.raw })
+        guard !requested.isEmpty else { return }
+        let taken = try await SiteUplinkAddress.query(on: db).filter(\.$site.$id == siteID).all()
+            .filter { IPv4Address($0.address).map { requested.contains($0.raw) } == true }
+            .map(\.address).sorted()
+        guard taken.isEmpty else {
+            throw Abort(
+                .conflict,
+                reason:
+                    "The site's project routers already use \(taken.joined(separator: ", ")) as uplink addresses, so the pool cannot have them. Change the site's range of uplink addresses first."
+            )
+        }
+    }
+
     /// Without the first and last address, which a range at the edge of the
     /// provider subnet cannot use.
     private static func usable(_ range: IPv4CIDR) -> Range<UInt32> {

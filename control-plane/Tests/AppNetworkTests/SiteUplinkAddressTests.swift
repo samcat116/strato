@@ -254,6 +254,54 @@ struct SiteUplinkAddressTests {
         }
     }
 
+    @Test("A pool cannot bring addresses that project routers at the site already have")
+    func poolAdmission() async throws {
+        try await withFixture { fixture in
+            #expect(try await fixture.setRange("192.0.2.16/28").status == .ok)
+            #expect(try await fixture.createNetwork("a", 1, project: 0).status == .ok)
+            #expect(try await fixture.addresses() == ["A": "192.0.2.17"])
+
+            struct Pool: Content {
+                var name = "Public"
+                var cidr = "192.0.2.0/24"
+                var gateway: String?
+                let siteId: UUID
+                var organizationId: UUID?
+            }
+            let siteID = try fixture.site.requireID()
+            let organizationID = try fixture.organization.requireID()
+            let create = try await fixture.send(
+                .POST, "/api/floating-ip-pools",
+                body: Pool(gateway: "192.0.2.17", siteId: siteID, organizationId: organizationID))
+            #expect(create.status == .conflict)
+
+            let elsewhere = try await TestDataBuilder(db: fixture.app.db).createSite(
+                name: "Elsewhere", organizationScope: .organization(organizationID))
+            let pool = FloatingIPPool(
+                name: "Public", cidr: "192.0.2.0/24", gateway: "192.0.2.1", siteID: try elsewhere.requireID(),
+                organizationScope: .organization(organizationID))
+            try await pool.save(on: fixture.app.db)
+            let floatingIP = FloatingIP(
+                poolID: try pool.requireID(), address: "192.0.2.17", projectID: try fixture.projects[1].requireID())
+            try await floatingIP.save(on: fixture.app.db)
+
+            let path = "/api/floating-ip-pools/\(try pool.requireID())"
+            let refused = try await fixture.send(.PUT, path, body: Pool(gateway: "192.0.2.1", siteId: siteID))
+            #expect(refused.status == .conflict)
+            #expect(try refused.content.decode(ErrorBody.self).reason.contains("192.0.2.17"))
+
+            // Another address in the range is fine: routers then skip it.
+            floatingIP.address = "192.0.2.18"
+            try await floatingIP.save(on: fixture.app.db)
+            let moved = try await fixture.send(.PUT, path, body: Pool(gateway: "192.0.2.1", siteId: siteID))
+            #expect(moved.status == .ok)
+            #expect(try await fixture.createNetwork("b", 2, project: 1).status == .ok)
+            #expect(try await fixture.addresses() == ["A": "192.0.2.17", "B": "192.0.2.19"])
+            let gateway = try await fixture.send(.PUT, path, body: Pool(gateway: "192.0.2.19", siteId: siteID))
+            #expect(gateway.status == .conflict)
+        }
+    }
+
     @Test("Desired state carries the address to every network with external access")
     func reachesDesiredState() async throws {
         try await withFixture { fixture in
