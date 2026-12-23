@@ -1,0 +1,160 @@
+# Disposable lab for ADR 0013: SPIFFE authentication from the control plane to
+# Valkey. Not part of the Strato deployment, and nothing here is activated by
+# ../../docker-compose.yml. Run it with ./run.sh.
+#
+#   client (stands in for the control plane)
+#     -> 127.0.0.1:6380  Envoy in the same network namespace, plaintext
+#     -> valkey:6390     mTLS; Envoy presents spiffe://strato.local/control-plane
+#                        and accepts only spiffe://strato.local/valkey
+name: strato-valkey-spiffe-lab
+
+services:
+  spire-server:
+    build:
+      context: ../../spiffe
+    image: strato-spire-helper:local
+    command: ["spire-server", "run", "-config", "/lab/spire-server.conf"]
+    volumes:
+      - ./spire-server.conf:/lab/spire-server.conf:ro
+      - spire_server_api:/tmp/spire-server/private
+    healthcheck:
+      test: ["CMD", "spire-server", "healthcheck"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+
+  spire-bootstrap:
+    image: strato-spire-helper:local
+    command: ["bash", "/lab/bootstrap.sh"]
+    volumes:
+      - ./bootstrap.sh:/lab/bootstrap.sh:ro
+      - spire_server_api:/tmp/spire-server/private
+      - handoff:/handoff
+      - valkey_svid:/svid
+    depends_on:
+      spire-server:
+        condition: service_healthy
+
+  # The deployment's own entrypoint, unchanged.
+  spire-agent-cp:
+    image: strato-spire-helper:local
+    command: ["bash", "/spiffe/agent-cp-entrypoint.sh"]
+    pid: host
+    volumes:
+      - ../../spiffe:/spiffe:ro
+      - handoff:/handoff:ro
+      - spire_sockets:/run/spire/agent/sockets
+    depends_on:
+      spire-bootstrap:
+        condition: service_completed_successfully
+
+  # Keeps Valkey's SVID and trust bundle on disk. Its uid is dedicated: the
+  # Valkey and control-plane images both run as uid 999, so a unix:uid:999
+  # selector could not tell them apart.
+  valkey-svid:
+    image: strato-spire-helper:local
+    user: "10101:1000"
+    command: ["bash", "/lab/write-svid.sh"]
+    volumes:
+      - ./write-svid.sh:/lab/write-svid.sh:ro
+      - spire_sockets:/run/spire/agent/sockets
+      - valkey_svid:/svid
+    depends_on:
+      - spire-agent-cp
+    healthcheck:
+      test: ["CMD", "test", "-s", "/svid/svid.pem"]
+      interval: 1s
+      retries: 60
+
+  valkey:
+    # 9.1 is the first release line with `tls-auth-clients-user URI` and
+    # `tls-auto-reload-interval`.
+    image: valkey/valkey:9.1.5-alpine
+    command:
+      - valkey-server
+      # Password listener, exactly as the deployment has it today.
+      - --port
+      - "6379"
+      - --requirepass
+      - lab-password
+      # SPIFFE listener.
+      - --tls-port
+      - "6390"
+      - --tls-cert-file
+      - /svid/svid.pem
+      - --tls-key-file
+      - /svid/svid.key
+      - --tls-ca-cert-file
+      - /svid/bundle.pem
+      - --tls-auth-clients
+      - "yes"
+      - --tls-auth-clients-user
+      - URI
+      - --tls-auto-reload-interval
+      - "5"
+      # A resumed session skips certificate verification, so an expired client
+      # could reconnect on one.
+      - --tls-session-caching
+      - "no"
+      # The authorization contract: the user's name is the caller's SPIFFE ID,
+      # and it has no password, so only a certificate can log in as it.
+      - --user
+      - spiffe://strato.local/control-plane
+      - "on"
+      - resetpass
+      - "~*"
+      - "&*"
+      - +@all
+      - -@admin
+      - -@dangerous
+      - +info
+    volumes:
+      - valkey_svid:/svid:ro
+    depends_on:
+      valkey-svid:
+        condition: service_healthy
+
+  # Holds a valid certificate from the platform CA for some other workload, and
+  # has no password on its default user. It plays a platform workload posing as
+  # Valkey, and shows what a passwordless default user does with an unknown
+  # caller.
+  impostor:
+    image: valkey/valkey:9.1.5-alpine
+    command:
+      - sh
+      - -c
+      - |
+        until [ -s /certs/other/svid.pem ]; do sleep 0.2; done
+        exec valkey-server --port 0 --tls-port 6390 --protected-mode no \
+          --tls-cert-file /certs/other/svid.pem --tls-key-file /certs/other/key.pem \
+          --tls-ca-cert-file /certs/other/bundle.pem --tls-auth-clients-user URI
+    user: root
+    volumes:
+      - certs:/certs
+
+  client:
+    image: valkey/valkey:9.1.5-alpine
+    command: ["sleep", "infinity"]
+    init: true
+    volumes:
+      - certs:/certs
+    depends_on:
+      - valkey
+
+  envoy:
+    image: envoyproxy/envoy:v1.39.0
+    command: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "warning"]
+    network_mode: "service:client"
+    volumes:
+      - ./envoy.yaml:/etc/envoy/envoy.yaml:ro
+      - spire_sockets:/run/spire/agent/sockets
+    depends_on:
+      - client
+      - spire-agent-cp
+
+volumes:
+  spire_server_api:
+  handoff:
+  spire_sockets:
+  valkey_svid:
+  certs:

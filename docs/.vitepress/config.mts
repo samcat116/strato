@@ -104,6 +104,10 @@ export default defineConfig({
             link: '/adr/0012-refuse-checkpoints-on-non-qcow2-disks',
           },
           {
+            text: 'ADR 0013: SPIFFE for the Valkey Hop',
+            link: '/adr/0013-spiffe-for-the-valkey-hop',
+          },
+          {
             text: 'ADR 0014: Ceph RGW for Object Storage',
             link: '/adr/0014-ceph-rgw-for-object-storage',
           },
