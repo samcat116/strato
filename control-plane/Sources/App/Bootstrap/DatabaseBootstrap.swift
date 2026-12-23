@@ -12,6 +12,7 @@ extension Application {
         // fixtures already register .psql, but normal startup must do so first.
         databases.middleware.use(UserIdentityMiddleware(), on: .psql)
         registerMigrations()
+        try await waitForDatabase()
 
         // Not `app.autoMigrate()` (STR-183). Fluent's migrator takes no lock and
         // wraps no transaction around a migration and the `_fluent_migrations` row
@@ -279,6 +280,9 @@ extension Application {
 
         // STR-13: live migrations between agents.
         migrations.add(CreateVMMigrations())
+
+        // STR-424: what an outstanding credential renewal was authorized for.
+        migrations.add(AddAgentEnrollmentRenewalScope())
 
         // STR-426: a system administrator may publish a zone to clients
         // outside the overlay. Existing zones stay private.

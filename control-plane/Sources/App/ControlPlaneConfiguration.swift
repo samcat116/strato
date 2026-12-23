@@ -189,6 +189,7 @@ enum ControlPlaneIntKey: String, CaseIterable, Sendable {
 }
 
 enum ControlPlaneDoubleKey: String, CaseIterable, Sendable {
+    case databaseStartupTimeoutSeconds = "STRATO_DATABASE_STARTUP_TIMEOUT_SECONDS"
     case migrationLockTimeoutSeconds = "STRATO_MIGRATION_LOCK_TIMEOUT_SECONDS"
     case migrationLockPollSeconds = "STRATO_MIGRATION_LOCK_POLL_SECONDS"
     case siteControllerOfflineGraceSeconds = "SITE_CONTROLLER_OFFLINE_GRACE_SECONDS"
@@ -197,6 +198,9 @@ enum ControlPlaneDoubleKey: String, CaseIterable, Sendable {
 
     var defaultValue: Double {
         switch self {
+        // With the migration lock's 240 s, still inside the Helm chart's
+        // five-minute startup probe.
+        case .databaseStartupTimeoutSeconds: 30
         case .migrationLockTimeoutSeconds: 240
         case .migrationLockPollSeconds: 2
         case .siteControllerOfflineGraceSeconds: 300

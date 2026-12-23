@@ -46,6 +46,20 @@ data:
               - '{{ include "strato-control-plane.fullname" . }}-spire-server-metrics.{{ .Release.Namespace }}.svc.cluster.local'
             type: 'A'
             port: 9988
+      {{- if .Values.spire.envoy.enabled }}
+
+      # Envoy sidecar metrics, including the key exchange each agent connection
+      # negotiated (envoy_listener_ssl_curves).
+      - job_name: 'envoy'
+        metrics_path: /stats/prometheus
+        params:
+          usedonly: ['']
+        dns_sd_configs:
+          - names:
+              - '{{ include "strato-control-plane.fullname" . }}-envoy-metrics.{{ .Release.Namespace }}.svc.cluster.local'
+            type: 'A'
+            port: {{ .Values.spire.envoy.statsPort }}
+      {{- end }}
       {{- end }}
 
       # NOTE: the control plane is deliberately not scraped directly — it has

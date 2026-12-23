@@ -422,8 +422,9 @@ row that names an undeclared action fails validation, and the policy-set cache
 drops the whole row, which for a guardrail means every ceiling in it.
 
 A few actions are deliberately in **no** seeded role: `project:create` (bare
-org membership grants it), the identity-plane `user:*` set and
-`agent:updateArtifact` (reached through the tier-1 policies), the deployment's
+org membership grants it), the identity-plane `user:*` set,
+`agent:updateArtifact` and `agent:renewCredentials` (reached through the tier-1
+policies), the deployment's
 own `platform:*` set (see "The deployment is a resource type"), and in-guest
 execution — see below.
 
@@ -1409,7 +1410,8 @@ guardrail can move them:
   hierarchy overhaul), a delegated org admin must not force-offline,
   deregister, or restart an agent carrying another tenant's workloads. Being a
   `forbid`, it beats every `permit` — `platform-system-admin` included, which
-  is why it names `!principal.systemAdmin` explicitly.
+  is why it exempts system admins explicitly. Service accounts and workloads are
+  never exempt.
 
   `Agent.hostsForeignWorkloads` costs a workload inventory, so the entity-slice
   loader fills the attribute in only for the actions
@@ -1430,6 +1432,12 @@ guardrail can move them:
   gets its own name rather than riding along inside it. No seeded role carries
   it (`IAMRoleRegistry.systemAdminOnlyActions`), leaving `platform-system-admin`
   as the only thing that grants it today.
+- **`agent:renewCredentials`** — a distinct action for giving a registered node
+  a new SPIRE identity (STR-424), for the same reason. Whoever redeems the
+  result can act as the node and read the configuration of every workload placed
+  on it. Placement ignores folders, so those workloads can belong to projects
+  that a folder admin with `agent:manage` has no access to. The
+  foreign-workloads forbid covers it too.
 
 ### Enforcement path (shipped with #482)
 

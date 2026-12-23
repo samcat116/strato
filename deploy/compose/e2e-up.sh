@@ -264,7 +264,7 @@ ensure_control_plane_spire_identity() {
   # server CA was replaced while the CP-side agent volume survived, that agent
   # crash-loops with an old SVID and Envoy never receives a server certificate.
   # This volume contains only the generated sidecar identity, so regenerate it
-  # and let `docker compose up` mint a fresh one-time join token via bootstrap.
+  # and let spire-agent-cp attest again with a fresh join token.
   container="$(docker compose ps -q spire-agent-cp)"
   [[ -n "$container" ]] || die "spire-agent-cp container is missing"
   volume="$(docker inspect "$container" --format \

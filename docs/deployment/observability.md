@@ -69,13 +69,14 @@ opentelemetry:
     url: "http://kube-prometheus-stack-prometheus.monitoring.svc:9090"
 ```
 
-This renders two ServiceMonitors:
+This renders three ServiceMonitors:
 
 | Target | Port | What it carries |
 |--------|------|-----------------|
 | `<release>-otel-collector` | `prometheus` (8889) | Strato application metrics (the catalog below) |
 | `<release>-otel-collector` | `metrics` (8888) | The collector's own pipeline health — set `serviceMonitor.collectorTelemetry: false` to drop it |
 | `<release>-spire-server` | `metrics` (9988) | SPIRE SVID-signing counters, one target per replica |
+| `<release>-envoy` | `metrics` (9902) | Envoy sidecar metrics, one target per replica — see [below](#envoy-and-post-quantum-key-exchange) |
 
 Without the Prometheus Operator, set `prometheusExport.podAnnotations: true`
 instead for `prometheus.io/scrape` annotation discovery (plain Prometheus
@@ -87,13 +88,34 @@ below.
 
 Setting `opentelemetry.prometheusExport.enabled: false` **and**
 `opentelemetry.prometheus.enabled: false` removes the exporter, its Service and
-container ports, and SPIRE's telemetry listener entirely.
+container ports, and the SPIRE and Envoy metrics listeners entirely.
 
 ::: warning networkPolicy
 With `networkPolicy.enabled: true`, an external `opentelemetry.prometheus.url`
 on a non-443 port needs its own rule in `networkPolicy.egress` — the chart can
 only scope the built-in rule to its own Prometheus pods.
 :::
+
+## Envoy and post-quantum key exchange
+
+The Envoy sidecar that terminates agent mTLS serves its metrics at
+`GET :9902/stats/prometheus`, and the bundled Prometheus in both the Compose
+stack and the chart scrapes it. The port exposes nothing else from Envoy's admin
+interface.
+
+`envoy_listener_ssl_curves` counts handshakes by key exchange. An agent
+connection should be `X25519MLKEM768`; anything else is an agent, or a proxy in
+between, that can only do a classical exchange. It still connects, so nothing
+else will tell you:
+
+```text
+sum by (envoy_ssl_curve) (increase(envoy_listener_ssl_curves[1d]))   # all
+increase(envoy_listener_ssl_curves{envoy_ssl_curve!="X25519MLKEM768"}[1h]) > 0   # alert
+```
+
+The counter moves only on a new connection, and an agent holds its WebSocket
+open. Look over a day or more, or restart the agent. Grafana Alloy also connects
+here to deliver node telemetry and is counted with the agents.
 
 ## Sending traces to a backend
 
@@ -352,7 +374,7 @@ Deleting a subscription unregisters its UUID-labelled gauge.
 The counters are different: only the replica that performed the work
 increments them. Sum their rates or increases across replicas. For example:
 
-```promql
+```text
 max(strato_webhook_delivery_pending)
 max(strato_webhook_delivery_oldest_pending_age_seconds)
 max(strato_webhook_delivery_dropped)
@@ -387,7 +409,7 @@ same retry policy for their database batch.
 
 Alert on any increase:
 
-```promql
+```text
 sum by (stream, cause, destination) (
   increase(strato_security_records_lost_total[5m])
 ) > 0

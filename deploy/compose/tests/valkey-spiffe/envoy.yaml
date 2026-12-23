@@ -51,6 +51,8 @@ static_resources:
               tls_minimum_protocol_version: TLSv1_3
               # Set both: Envoy's client side stops at TLS 1.2 by default.
               tls_maximum_protocol_version: TLSv1_3
+              # Hybrid post-quantum first, as on the agent listener.
+              ecdh_curves: [X25519MLKEM768, X25519, P-256]
             tls_certificate_sds_secret_configs:
               - name: "spiffe://strato.local/control-plane"
                 sds_config: &sds

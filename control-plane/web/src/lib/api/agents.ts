@@ -52,6 +52,12 @@ export const agentsApi = {
     return api.post<void>(`/api/agents/${id}/actions/resume`);
   },
 
+  // For a registered node whose SPIRE identity has expired. Returns a command
+  // to run on it; the agent record and its placements are kept.
+  renewCredentials(id: string): Promise<AgentEnrollment> {
+    return api.post<AgentEnrollment>(`/api/agents/${id}/actions/renew-credentials`);
+  },
+
   // Fails closed with a 503 while the node's SPIRE identity can't be revoked;
   // `skipSpireDeprovision` acknowledges it was removed by hand.
   deregister(
