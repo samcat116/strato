@@ -175,6 +175,7 @@ enum GuardrailError: Error, AbortError, Equatable {
     case unattachableNode(String)
     case unknownAction(String)
     case unknownActionService(String)
+    case platformAction
     case missingSubjectID(String)
     case missingMatchValue(String)
     case locksOutPolicyAdministration
@@ -200,10 +201,14 @@ enum GuardrailError: Error, AbortError, Equatable {
         case .unattachableNode(let type):
             return
                 "Guardrails attach to organizations, folders, and projects; '\(type)' is not one of those. Ceilings inherit downward from a container."
+        case .unknownAction(let action) where IAMRoleRegistry.retiredActions.contains(action):
+            return IAMRoleRegistry.retiredActionReason(action)
         case .unknownAction(let action):
             return "Unknown action '\(action)'. Use an action from the role registry, 'service:*', or '*'."
         case .unknownActionService(let service):
             return "Unknown action service '\(service)' in pattern '\(service):*'."
+        case .platformAction:
+            return IAMRoleRegistry.platformActionReason
         case .missingSubjectID(let kind):
             return "A '\(kind)' principal match requires a subject id."
         case .missingMatchValue(let kind):

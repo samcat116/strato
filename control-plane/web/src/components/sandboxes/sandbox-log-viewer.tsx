@@ -12,7 +12,7 @@ interface SandboxLogViewerProps {
 }
 
 const STREAM_BADGE_CLASS: Record<SandboxLogStream, string> = {
-  stdout: "bg-gray-500/20 text-foreground/80 border-gray-500/30",
+  stdout: "bg-neutral/20 text-neutral border-neutral/30",
   stderr: "bg-warning/20 text-warning border-warning/30",
 };
 

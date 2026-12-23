@@ -45,7 +45,7 @@ describe("guest configuration editor", () => {
   it("fails closed without a deliberate grant", () => {
     mocks.allowed = false;
     mount();
-    expect(screen.queryByRole("button", { name: "Edit configuration" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit Configuration" })).not.toBeInTheDocument();
     expect(mocks.read).not.toHaveBeenCalled();
   });
 
@@ -59,11 +59,11 @@ describe("guest configuration editor", () => {
 
   it("rejects invalid JSON inline without sending a request or echoing input", async () => {
     mount();
-    const edit = await screen.findByRole("button", { name: "Edit configuration" });
+    const edit = await screen.findByRole("button", { name: "Edit Configuration" });
     await waitFor(() => expect(edit).toBeEnabled());
     fireEvent.click(edit);
     fireEvent.change(screen.getByLabelText("Configuration JSON"), { target: { value: "STR92_SECRET_SENTINEL{" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save desired configuration" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save Desired Configuration" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Enter valid JSON");
     expect(screen.getByRole("alert")).not.toHaveTextContent("STR92_SECRET_SENTINEL");
     expect(mocks.replace).not.toHaveBeenCalled();
@@ -71,7 +71,7 @@ describe("guest configuration editor", () => {
 
   it("keeps a dirty editor unchanged when polling returns newer desired state", async () => {
     const client = mount();
-    const edit = await screen.findByRole("button", { name: "Edit configuration" });
+    const edit = await screen.findByRole("button", { name: "Edit Configuration" });
     await waitFor(() => expect(edit).toBeEnabled());
     fireEvent.click(edit);
     fireEvent.change(screen.getByLabelText("Configuration JSON"), { target: { value: "null" } });
@@ -84,10 +84,10 @@ describe("guest configuration editor", () => {
   it("does not watch a no-op as a converging mutation", async () => {
     mocks.replace.mockResolvedValue(vm);
     mount();
-    const edit = await screen.findByRole("button", { name: "Edit configuration" });
+    const edit = await screen.findByRole("button", { name: "Edit Configuration" });
     await waitFor(() => expect(edit).toBeEnabled());
     fireEvent.click(edit);
-    fireEvent.click(screen.getByRole("button", { name: "Save desired configuration" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save Desired Configuration" }));
     await waitFor(() => expect(mocks.replace).toHaveBeenCalledOnce());
     await waitFor(() => expect(screen.queryByLabelText("Configuration JSON")).not.toBeInTheDocument());
     expect(mocks.watch).not.toHaveBeenCalled();
@@ -96,14 +96,14 @@ describe("guest configuration editor", () => {
   it("preserves the idempotency key and dirty input after a lost response", async () => {
     mocks.replace.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce({ resource: vm, mutationId: "mutation-id", targetGeneration: 5 });
     mount();
-    const edit = await screen.findByRole("button", { name: "Edit configuration" });
+    const edit = await screen.findByRole("button", { name: "Edit Configuration" });
     await waitFor(() => expect(edit).toBeEnabled());
     fireEvent.click(edit);
     fireEvent.change(screen.getByLabelText("Configuration JSON"), { target: { value: "null" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save desired configuration" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save Desired Configuration" }));
     expect(await screen.findByRole("alert")).toBeInTheDocument();
     expect(screen.getByLabelText("Configuration JSON")).toHaveValue("null");
-    fireEvent.click(screen.getByRole("button", { name: "Save desired configuration" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save Desired Configuration" }));
     await waitFor(() => expect(mocks.watch).toHaveBeenCalledOnce());
     expect(mocks.replace.mock.calls[0][2]).toEqual(mocks.replace.mock.calls[1][2]);
     expect(mocks.replace.mock.calls[0][1]).toEqual({ guestConfig: null });
@@ -118,14 +118,14 @@ describe("guest configuration editor", () => {
     mount();
     expect(await screen.findByText("Guest configuration: failed")).toBeInTheDocument();
     expect(screen.getByText("unknown")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Retry failed generation" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry Failed Generation" }));
     await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith(vm.id, { guestConfig, retry: true }, expect.any(String)));
     expect(mocks.watch).toHaveBeenCalledTimes(1);
   });
 
   it("updates same-generation success to failure and disconnect without overwriting a dirty editor", async () => {
     const client = mount();
-    const edit = await screen.findByRole("button", { name: "Edit configuration" });
+    const edit = await screen.findByRole("button", { name: "Edit Configuration" });
     await waitFor(() => expect(edit).toBeEnabled());
     fireEvent.click(edit);
     fireEvent.change(screen.getByLabelText("Configuration JSON"), { target: { value: "null" } });
@@ -147,7 +147,7 @@ describe("guest configuration editor", () => {
     }); });
     expect(await screen.findByText(/Previous failure belongs to generation 4/)).toBeInTheDocument();
     expect(screen.getByText(/Retained observations are stale/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Retry failed generation" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry Failed Generation" })).not.toBeInTheDocument();
     await act(async () => { client.setQueryData(["vm-guest-config", vm.id], {
       vmId: vm.id, desiredGeneration: 5, guestConfig, status: "deferred", items: [],
     }); });

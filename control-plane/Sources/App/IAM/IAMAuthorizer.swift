@@ -519,82 +519,40 @@ extension Request {
         return decision.allowed
     }
 
-    /// Gate a deliberately admin-only surface (hierarchy repair, audit-event
-    /// queries, decision logs, workload identity — platform plumbing with no
-    /// node in the IAM tree to attach a policy to).
+    /// Gate a surface that belongs to the deployment rather than to any
+    /// organization: `action` decided on the platform node (STR-410).
     ///
-    /// This is a gate, not a bypass: it can only *deny*, and it satisfies the
-    /// default-deny middleware's handler assertion so admin-only mutations
-    /// count as having made an authorization decision.
+    /// An ordinary evaluator decision. `platform-system-admin` is the only
+    /// policy that permits anything there, a credential restriction intersects
+    /// with it like any other action, and either answer writes a decision row.
+    /// Returns the administrator, for handlers that record who acted.
     ///
     /// System administrator is a property of a *user* record, so a machine
-    /// principal can never satisfy this gate. It is denied explicitly (403 with
-    /// a reason) rather than falling through to the bare 401 a missing user
-    /// would produce: the credential authenticated, it simply cannot hold this
-    /// privilege (issue #495).
-    ///
-    /// A restricted credential is refused here too, because there is no action
-    /// to intersect its restriction with (STR-115). A node-scoped credential is
-    /// refused outright — a token issued for one project has no business on a
-    /// global platform surface — and a read-only one only on mutations.
+    /// principal is always refused, with a 403 rather than the 401 a missing
+    /// user would produce: the credential authenticated, it simply cannot hold
+    /// this privilege (issue #495).
     ///
     /// - Throws: `.unauthorized` if unauthenticated, `.forbidden` for
-    ///   non-admins, workload principals, and restricted credentials.
-    func requireSystemAdmin(_ deniedReason: String = "System administrator access required") async throws -> User {
-        guard let user = auth.get(User.self) else {
-            iamAuthState.decisionEvaluated.withLockedValue { $0 = true }
-            if isWorkloadAuthenticated {
-                throw Abort(.forbidden, reason: deniedReason)
+    ///   non-admins, workload principals, and credentials whose restriction
+    ///   does not cover `action`.
+    @discardableResult
+    func requirePlatformAction(
+        _ action: String, _ deniedReason: String = "System administrator access required"
+    ) async throws -> User {
+        guard try await can(action, on: .platform) else {
+            // Only its credential can stop a system admin here, so say that
+            // instead of telling an admin they are not one.
+            if auth.get(User.self)?.isSystemAdmin == true, !iamAuthState.restriction.isUnrestricted {
+                throw Abort(
+                    .forbidden,
+                    reason: "This credential is restricted and does not cover '\(action)' on the platform")
             }
-            throw Abort(.unauthorized)
-        }
-        iamAuthState.decisionEvaluated.withLockedValue { $0 = true }
-        guard user.isSystemAdmin else {
             throw Abort(.forbidden, reason: deniedReason)
         }
-        try await denyRestrictedCredential(on: .platformAdminSurface)
-        // Admin-privileged access outside the IAM tree still belongs in the
-        // admin audit trail (pre-cutover, the middleware bypass flagged every
-        // admin request; the evaluator now flags evaluator-gated ones, and
-        // this keeps the admin-only surfaces covered too).
-        iamAuthState.adminPolicyUsed.withLockedValue { $0 = true }
+        guard let user = auth.get(User.self) else {
+            throw Abort(.forbidden, reason: deniedReason)
+        }
         return user
-    }
-
-    /// The list-side companion to `requireSystemAdmin()`, for a row that has
-    /// no IAM node to check: a pre-scoping agent, agent enrollment, or
-    /// floating-IP pool with no owning organization. The item endpoints gate
-    /// these with `requireSystemAdmin()`; a list must decide per row rather
-    /// than throw, so this returns the same verdict as a Bool and marks the
-    /// same audit state.
-    ///
-    /// Like the throwing form this can only *deny*: a scoped row never reaches
-    /// it, because a scoped row has a node and goes through `can`.
-    ///
-    /// - Parameter action: the action the row would be listed under
-    ///   (`agent:list`, `operation:read`). A credential restriction applies
-    ///   here as far as it can: the action half against `action`, and the node
-    ///   half by refusing outright — a scopeless row is by definition outside
-    ///   every subtree, so a subtree-scoped credential should not see it. A
-    ///   legacy `read` credential, whose restriction is every `:read` and
-    ///   `:list` and has no node, keeps seeing exactly the rows it sees today.
-    func allowsScopelessPlatformRow(action: String) -> Bool {
-        // An action the registry does not know matches no restriction pattern,
-        // so a typo here would quietly hide every scopeless row from every
-        // restricted credential — a filtering bug that looks like policy.
-        // `precondition`, not `assert`: `assert` compiles out under `-O`, which
-        // is exactly the build the failure would ship in. Every call site
-        // passes a literal, so this can only fire on a wrong binary — never on
-        // input — and it fires on the first such request in any environment.
-        precondition(
-            IAMRoleRegistry.allActions.contains(action),
-            "allowsScopelessPlatformRow called with '\(action)', which is not a registry action")
-        iamAuthState.decisionEvaluated.withLockedValue { $0 = true }
-        guard let user = auth.get(User.self), user.isSystemAdmin else { return false }
-        let restriction = iamAuthState.restriction
-        guard restriction.node == nil, restriction.permits(action: action) else { return false }
-        iamAuthState.adminPolicyUsed.withLockedValue { $0 = true }
-        return true
     }
 
     /// Declare that this handler's authorization is row scoping or an
@@ -628,10 +586,9 @@ extension Request {
     /// decision behind it, recording the refusal so it is attributable in
     /// `iam_decision_logs` like every other denial.
     ///
-    /// Safe methods pass: these surfaces read the caller's own rows or platform
-    /// inventory, and the restriction's action half is checked where an action
-    /// exists to check it (`allowsScopelessPlatformRow`). A node-scoped
-    /// credential is refused on any method — nothing here lives under a node.
+    /// Safe methods pass: these surfaces read the caller's own rows. A
+    /// node-scoped credential is refused on any method, since nothing here
+    /// lives under a node.
     private func denyRestrictedCredential(on reason: CredentialDenialReason) async throws {
         let restriction = iamAuthState.restriction
         guard !restriction.isUnrestricted else { return }

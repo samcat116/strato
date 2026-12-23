@@ -242,9 +242,7 @@ struct HierarchyController: RouteCollection {
     // MARK: - Validation and Repair
 
     func validateHierarchy(req: Request) async throws -> HierarchyValidationResponse {
-        // Platform plumbing with no node to attach a policy to: the
-        // decision-marking admin gate, not a bypass.
-        _ = try await req.requireSystemAdmin()
+        try await req.requirePlatformAction("platform:readHierarchy")
 
         let issues = try await HierarchyMaintenanceService.findHierarchyIssues(on: req.db)
 
@@ -261,9 +259,7 @@ struct HierarchyController: RouteCollection {
     }
 
     func repairHierarchy(req: Request) async throws -> HierarchyRepairResponse {
-        // Platform plumbing with no node to attach a policy to: the
-        // decision-marking admin gate, not a bypass.
-        _ = try await req.requireSystemAdmin()
+        try await req.requirePlatformAction("platform:repairHierarchy")
 
         let repairRequest = try req.content.decode(HierarchyRepairRequest.self)
 

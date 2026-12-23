@@ -8,9 +8,9 @@ export const SITE_STATUS_STYLES: Record<
   SiteDisplayStatus,
   { label: string; dot: string }
 > = {
-  healthy: { label: "Healthy", dot: "#16a34a" },
-  degraded: { label: "Degraded", dot: "#d97706" },
-  provisioning: { label: "Provisioning", dot: "#94a3b8" },
+  healthy: { label: "Healthy", dot: "var(--success)" },
+  degraded: { label: "Degraded", dot: "var(--warning)" },
+  provisioning: { label: "Provisioning", dot: "var(--neutral)" },
 };
 
 export function siteDisplayStatus(

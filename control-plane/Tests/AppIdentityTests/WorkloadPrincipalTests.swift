@@ -211,11 +211,11 @@ final class WorkloadPrincipalTests {
             #expect(slice.chainComplete)
 
             // And the engine evaluates it: a user holding admin on the
-            // account can be asked about impersonation, and the account
+            // account can be asked about deleting it, and the account
             // itself holds nothing on itself.
             #expect(
                 try await authorize(
-                    app, principal: .serviceAccount(accountID), action: "serviceaccount:impersonate",
+                    app, principal: .serviceAccount(accountID), action: "serviceaccount:delete",
                     node: IAMNode(type: .serviceAccount, id: accountID)) == false)
         }
     }

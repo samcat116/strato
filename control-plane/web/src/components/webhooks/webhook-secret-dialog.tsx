@@ -1,5 +1,6 @@
 "use client";
 
+import { CopyableCode } from "@/components/ui/copyable-code";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -9,8 +10,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
-import { CopyButton } from "@/components/ui/copy-button";
 import type { WebhookWithSecret } from "@/types/api";
 
 interface WebhookSecretDialogProps {
@@ -48,26 +47,14 @@ export function WebhookSecretDialog({
         </DialogHeader>
 
         <div className="space-y-4 py-4">
-          <div className="p-4 bg-background rounded-lg border border-border">
-            <Label className="text-muted-foreground text-sm">
-              Signing secret for {result?.subscription.name}
-            </Label>
-            <div className="flex items-center gap-2 mt-2">
-              <code className="flex-1 min-w-0 p-2 bg-gray-950 rounded text-sm text-green-400 font-mono overflow-x-auto whitespace-nowrap">
-                {result?.signingSecret}
-              </code>
-              {result && (
-                <CopyButton
-                  value={result.signingSecret}
-                  label="Copy signing secret"
-                  toastMessage="Signing secret copied to clipboard"
-                  variant="outline"
-                  size="sm"
-                  className="border-input"
-                />
-              )}
-            </div>
-          </div>
+          {result && (
+            <CopyableCode
+              label={`Signing secret for ${result.subscription.name}`}
+              value={result.signingSecret}
+              copyLabel="Copy signing secret"
+              toastMessage="Signing secret copied to clipboard"
+            />
+          )}
 
           <div className="p-4 bg-info/10 rounded-lg border border-info/30">
             <p className="text-sm text-info">

@@ -42,6 +42,8 @@ enum CedarEntityType: String, CaseIterable, Sendable {
     /// Both a node type (a project-scoped resource with `serviceaccount:*`
     /// actions, including `impersonate`) and a principal type (issue #491).
     case serviceAccount = "ServiceAccount"
+    /// The deployment itself, a singleton (`IAMNode.platform`).
+    case platform = "Platform"
 
     /// The types a role binding or guardrail node can be — every entity type
     /// except the principals.
@@ -82,6 +84,7 @@ extension IAMNodeType {
         case .agent: return .agent
         case .serviceAccount: return .serviceAccount
         case .user: return .user
+        case .platform: return .platform
         }
     }
 }

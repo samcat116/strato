@@ -6,7 +6,7 @@ extension Request {
     /// repair path for legacy agents that have no organization scope.
     func requireAgentAction(_ action: String, on agent: Agent) async throws {
         guard agent.organizationScope != nil else {
-            _ = try await requireSystemAdmin("This agent has no owning organization")
+            try await requirePlatformAction(action, "This agent has no owning organization")
             return
         }
         let allowed = try await can(action, on: IAMNode(type: .agent, id: try agent.requireID()))

@@ -196,7 +196,7 @@ export function VolumeActions({ volume, onActionComplete, allowedActions }: Volu
             className="text-foreground hover:bg-accent cursor-pointer"
             disabled={!canSnapshot || !permissions.snapshot}
           >
-            <Camera className="h-4 w-4 text-purple-600 dark:text-purple-400" />
+            <Camera className="h-4 w-4 text-highlight" />
             Snapshot
           </DropdownMenuItem>
           <DropdownMenuItem
@@ -204,7 +204,7 @@ export function VolumeActions({ volume, onActionComplete, allowedActions }: Volu
             className="text-foreground hover:bg-accent cursor-pointer"
             disabled={!canClone || !permissions.clone}
           >
-            <Copy className="h-4 w-4 text-purple-600 dark:text-purple-400" />
+            <Copy className="h-4 w-4 text-highlight" />
             Clone
           </DropdownMenuItem>
           <DropdownMenuSeparator className="bg-muted" />

@@ -150,8 +150,6 @@ enum CredentialDenialReason: String, Sendable {
     /// A mutation on a session-free public route (registration, the device
     /// grant).
     case publicMutation = "public_mutation"
-    /// A node-less platform surface gated by `requireSystemAdmin()`.
-    case platformAdminSurface = "platform_admin_surface"
     /// A mutation whose handler declared its authorization to be row scoping
     /// (`markRowScopedAuthorization`).
     case rowScopedMutation = "row_scoped_mutation"
@@ -163,8 +161,6 @@ enum CredentialDenialReason: String, Sendable {
         switch self {
         case .loginOnlyMutation, .publicMutation:
             return "This credential is restricted and cannot perform identity or account operations"
-        case .platformAdminSurface:
-            return "This credential is restricted and cannot reach platform administration"
         case .rowScopedMutation:
             return "This credential is restricted and cannot perform this operation"
         }

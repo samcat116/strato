@@ -1,5 +1,7 @@
 "use client";
 
+import { RowAction } from "@/components/ui/row-action";
+import { ResourceTable } from "@/components/ui/resource-table";
 import { errorMessage } from "@/lib/errors";
 import { confirmAction } from "@/providers/confirmation-provider";
 
@@ -15,17 +17,9 @@ import {
   Pencil,
   Trash2,
 } from "lucide-react";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { TableCell, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -84,171 +78,147 @@ export function ProjectsTable({
     }
   };
 
-  if (isLoading) {
-    return (
-      <div className="space-y-3">
-        {[...Array(3)].map((_, i) => (
-          <Skeleton key={i} className="h-12 w-full bg-muted" />
-        ))}
-      </div>
-    );
-  }
-
-  if (rows.length === 0) {
-    return (
-      <div className="py-12 text-center text-muted-foreground">
-        {emptyMessage}
-      </div>
-    );
-  }
-
   const hasAnyActions = rows.some((row) => {
     const actions = actionsFor(row.project);
     return actions.canUpdate || actions.canTransfer || actions.canDelete;
   });
 
   return (
-    <Table>
-      <TableHeader>
-        <TableRow className="border-border hover:bg-transparent">
-          <TableHead className="text-muted-foreground">Project</TableHead>
-          <TableHead className="text-muted-foreground">Location</TableHead>
-          <TableHead className="text-muted-foreground">Environments</TableHead>
-          <TableHead className="text-muted-foreground text-right">VMs</TableHead>
-          {hasAnyActions && (
-            <TableHead className="text-muted-foreground w-32 text-right">
-              Actions
-            </TableHead>
-          )}
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {rows.map(({ project, folderPath }) => {
-          const actions = actionsFor(project);
-          const hasOverflowActions = actions.canTransfer || actions.canDelete;
+    <ResourceTable
+      columns={[
+        "Project",
+        "Location",
+        "Environments",
+        { label: "VMs", align: "right" },
+      ]}
+      isLoading={isLoading}
+      isEmpty={rows.length === 0}
+      emptyMessage={emptyMessage}
+      hasActions={hasAnyActions}
+    >
+      {rows.map(({ project, folderPath }) => {
+        const actions = actionsFor(project);
+        const hasOverflowActions = actions.canTransfer || actions.canDelete;
 
-          return (
-            <TableRow key={project.id} className="border-border">
-            <TableCell>
-              <Link
-                href={`/projects/${project.id}`}
-                className="font-medium text-foreground hover:text-info hover:underline"
+        return (
+          <TableRow key={project.id}>
+          <TableCell>
+            <Link
+              href={`/projects/${project.id}`}
+              className="font-medium text-foreground hover:text-info hover:underline"
+            >
+              {project.name}
+            </Link>
+            {project.description && (
+              <div className="text-sm text-muted-foreground">
+                {project.description}
+              </div>
+            )}
+          </TableCell>
+          <TableCell>
+            {folderPath === null ? (
+              <div className="flex min-w-44 items-center gap-1.5 text-sm text-muted-foreground">
+                <CircleHelp className="h-3.5 w-3.5 shrink-0" />
+                <span>Location unavailable</span>
+              </div>
+            ) : (
+              <div
+                className="flex min-w-44 items-center gap-1 text-sm text-muted-foreground"
+                aria-label={[organizationName, ...folderPath].join(" / ")}
               >
-                {project.name}
-              </Link>
-              {project.description && (
-                <div className="text-sm text-muted-foreground">
-                  {project.description}
-                </div>
-              )}
-            </TableCell>
-            <TableCell>
-              {folderPath === null ? (
-                <div className="flex min-w-44 items-center gap-1.5 text-sm text-muted-foreground">
-                  <CircleHelp className="h-3.5 w-3.5 shrink-0" />
-                  <span>Location unavailable</span>
-                </div>
-              ) : (
-                <div
-                  className="flex min-w-44 items-center gap-1 text-sm text-muted-foreground"
-                  aria-label={[organizationName, ...folderPath].join(" / ")}
-                >
-                  <Building2 className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">{organizationName}</span>
-                  {folderPath.map((folder, index) => (
-                    <span
-                      key={`${folder}-${index}`}
-                      className="flex min-w-0 items-center gap-1"
-                    >
-                      <ChevronRight className="h-3 w-3 shrink-0" />
-                      <Folder className="h-3.5 w-3.5 shrink-0" />
-                      <span className="truncate">{folder}</span>
-                    </span>
-                  ))}
-                </div>
-              )}
-            </TableCell>
-            <TableCell>
-              <div className="flex flex-wrap gap-1">
-                {project.environments.map((env) => (
-                  <Badge
-                    key={env}
-                    variant="outline"
-                    className={
-                      env === project.defaultEnvironment
-                        ? "border-info text-info"
-                        : "border-input text-foreground/80"
-                    }
+                <Building2 className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{organizationName}</span>
+                {folderPath.map((folder, index) => (
+                  <span
+                    key={`${folder}-${index}`}
+                    className="flex min-w-0 items-center gap-1"
                   >
-                    {env}
-                    {env === project.defaultEnvironment && " (default)"}
-                  </Badge>
+                    <ChevronRight className="h-3 w-3 shrink-0" />
+                    <Folder className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{folder}</span>
+                  </span>
                 ))}
               </div>
-            </TableCell>
-            <TableCell className="text-right text-foreground">
-              {project.vmCount ?? 0}
-            </TableCell>
-            {hasAnyActions && (
-              <TableCell className="text-right">
-                <div className="flex items-center justify-end gap-1">
-                  {actions.canUpdate && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="text-muted-foreground hover:text-foreground"
-                      onClick={() => onEdit(project)}
-                      disabled={pendingId === project.id}
-                    >
-                      <Pencil className="h-4 w-4" />
-                      Edit
-                    </Button>
-                  )}
-                  {hasOverflowActions && (
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                          disabled={pendingId === project.id}
-                          aria-label={`More actions for ${project.name}`}
-                        >
-                          <MoreHorizontal className="h-4 w-4" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent
-                        className="bg-card border-border"
-                        align="end"
-                      >
-                        {actions.canTransfer && (
-                          <DropdownMenuItem
-                            onClick={() => onTransfer(project)}
-                            className="text-foreground focus:bg-accent focus:text-accent-foreground cursor-pointer"
-                          >
-                            <ArrowRightLeft className="h-4 w-4" />
-                            Transfer
-                          </DropdownMenuItem>
-                        )}
-                        {actions.canDelete && (
-                          <DropdownMenuItem
-                            onClick={() => handleDelete(project)}
-                            className="text-destructive focus:bg-accent focus:text-destructive cursor-pointer"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                            Delete
-                          </DropdownMenuItem>
-                        )}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  )}
-                </div>
-              </TableCell>
             )}
-            </TableRow>
-          );
-        })}
-      </TableBody>
-    </Table>
+          </TableCell>
+          <TableCell>
+            <div className="flex flex-wrap gap-1">
+              {project.environments.map((env) => (
+                <Badge
+                  key={env}
+                  variant="outline"
+                  className={
+                    env === project.defaultEnvironment
+                      ? "border-info text-info"
+                      : "border-input text-foreground/80"
+                  }
+                >
+                  {env}
+                  {env === project.defaultEnvironment && " (default)"}
+                </Badge>
+              ))}
+            </div>
+          </TableCell>
+          <TableCell className="text-right text-foreground">
+            {project.vmCount ?? 0}
+          </TableCell>
+          {hasAnyActions && (
+            <TableCell className="text-right">
+              <div className="flex items-center justify-end gap-1">
+                {actions.canUpdate && (
+                  <RowAction
+                    icon={Pencil}
+                    label={`Edit ${project.name}`}
+                    title="Edit"
+                    onClick={() => onEdit(project)}
+                    disabled={pendingId === project.id}
+                  />
+                )}
+                {hasOverflowActions && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="text-foreground/80"
+                        disabled={pendingId === project.id}
+                        aria-label={`More actions for ${project.name}`}
+                        title="More actions"
+                      >
+                        <MoreHorizontal />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      className="bg-card border-border"
+                      align="end"
+                    >
+                      {actions.canTransfer && (
+                        <DropdownMenuItem
+                          onClick={() => onTransfer(project)}
+                          className="text-foreground focus:bg-accent focus:text-accent-foreground cursor-pointer"
+                        >
+                          <ArrowRightLeft className="h-4 w-4" />
+                          Transfer
+                        </DropdownMenuItem>
+                      )}
+                      {actions.canDelete && (
+                        <DropdownMenuItem
+                          onClick={() => handleDelete(project)}
+                          className="text-destructive focus:bg-accent focus:text-destructive cursor-pointer"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                          Delete
+                        </DropdownMenuItem>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+              </div>
+            </TableCell>
+          )}
+          </TableRow>
+        );
+      })}
+    </ResourceTable>
   );
 }

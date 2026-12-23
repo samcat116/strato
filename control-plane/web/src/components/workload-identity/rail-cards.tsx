@@ -59,7 +59,7 @@ export function NodeAttestationCard({ groups }: { groups: NodeAttestationGroup[]
   const total = groups.reduce((sum, g) => sum + g.count, 0);
   return (
     <Card className="bg-card border-border">
-      <CardHeader className="pb-3 flex-row items-center justify-between space-y-0">
+      <CardHeader className="flex flex-row items-center pb-3 justify-between space-y-0">
         <CardTitle className={RAIL_TITLE}>Node attestation</CardTitle>
         <span className="font-mono text-xs text-muted-foreground">{total} nodes</span>
       </CardHeader>
@@ -108,7 +108,7 @@ export function FederationCard({ federation }: { federation: FederationInfo }) {
   };
   return (
     <Card className="bg-card border-border">
-      <CardHeader className="pb-3 flex-row items-center justify-between space-y-0">
+      <CardHeader className="flex flex-row items-center pb-3 justify-between space-y-0">
         <CardTitle className={RAIL_TITLE}>Federation</CardTitle>
         {!federation.available && (
           <Badge
@@ -156,7 +156,7 @@ export function FederationCard({ federation }: { federation: FederationInfo }) {
 export function IssuanceCard({ issuance }: { issuance: IssuanceInfo }) {
   return (
     <Card className="bg-card border-border">
-      <CardHeader className="pb-3 flex-row items-center justify-between space-y-0">
+      <CardHeader className="flex flex-row items-center pb-3 justify-between space-y-0">
         <CardTitle className={RAIL_TITLE}>Issuance · {issuance.windowHours}h</CardTitle>
         {!issuance.available && (
           <Badge
@@ -171,7 +171,7 @@ export function IssuanceCard({ issuance }: { issuance: IssuanceInfo }) {
         {issuance.available ? (
           <div className="space-y-3">
             <IssuanceBar label="X.509-SVID" value={issuance.x509SVIDs ?? 0} className="bg-info" />
-            <IssuanceBar label="JWT-SVID" value={issuance.jwtSVIDs ?? 0} className="bg-purple-500" />
+            <IssuanceBar label="JWT-SVID" value={issuance.jwtSVIDs ?? 0} className="bg-highlight" />
           </div>
         ) : (
           <p className="text-xs text-muted-foreground">

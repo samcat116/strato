@@ -1,5 +1,7 @@
 "use client";
 
+import { Field } from "@/components/ui/field";
+import { RowAction } from "@/components/ui/row-action";
 import { errorMessage } from "@/lib/errors";
 
 import { useState } from "react";
@@ -16,6 +18,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
+import { confirmAction } from "@/providers/confirmation-provider";
 import { securityGroupsApi } from "@/lib/api/security-groups";
 import { toast } from "sonner";
 import type {
@@ -124,6 +127,16 @@ function SecurityGroupRules({
   const egressRules = group.rules.filter((r) => r.direction === "egress");
 
   const handleDeleteRule = async (rule: SecurityGroupRule) => {
+    if (
+      !(await confirmAction({
+        title: "Delete security group rule",
+        description: `Delete "${ruleSummary(rule, groupNameById)}" from "${group.name}"? Traffic that no other rule allows is dropped.`,
+        confirmLabel: "Delete",
+      }))
+    ) {
+      return;
+    }
+
     setBusyRuleId(rule.id);
     try {
       await securityGroupsApi.deleteRule(group.id, rule.id);
@@ -228,20 +241,15 @@ function SecurityGroupRules({
                   </p>
                 )}
               </div>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="text-destructive hover:text-destructive hover:bg-destructive/10 shrink-0"
-                onClick={() => handleDeleteRule(rule)}
-                disabled={busyRuleId === rule.id}
+              <RowAction
+                icon={Trash2}
+                label={`Delete rule ${ruleSummary(rule, groupNameById)}`}
                 title="Delete rule"
-              >
-                {busyRuleId === rule.id ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Trash2 className="h-4 w-4" />
-                )}
-              </Button>
+                destructive
+                onClick={() => void handleDeleteRule(rule)}
+                disabled={busyRuleId !== null}
+                busy={busyRuleId === rule.id}
+              />
             </li>
           ))}
         </ul>
@@ -253,7 +261,7 @@ function SecurityGroupRules({
     <>
       <DialogHeader>
         <DialogTitle>Rules for {group.name}</DialogTitle>
-        <DialogDescription className="text-muted-foreground">
+        <DialogDescription>
           Rules are allow-only: traffic not matched by any rule is dropped.
         </DialogDescription>
       </DialogHeader>
@@ -272,10 +280,7 @@ function SecurityGroupRules({
           >
             <p className="text-sm font-medium text-foreground">Add rule</p>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-              <div className="space-y-2">
-                <Label htmlFor="ruleDirection" className="text-foreground">
-                  Direction
-                </Label>
+              <Field id="ruleDirection" label="Direction">
                 <NativeSelect
                   id="ruleDirection"
                   value={form.direction}
@@ -289,11 +294,8 @@ function SecurityGroupRules({
                   <option value="ingress">Ingress</option>
                   <option value="egress">Egress</option>
                 </NativeSelect>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="ruleEthertype" className="text-foreground">
-                  Ethertype
-                </Label>
+              </Field>
+              <Field id="ruleEthertype" label="Ethertype">
                 <NativeSelect
                   id="ruleEthertype"
                   value={form.ethertype}
@@ -304,11 +306,8 @@ function SecurityGroupRules({
                   <option value="ipv4">IPv4</option>
                   <option value="ipv6">IPv6</option>
                 </NativeSelect>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="ruleProtocol" className="text-foreground">
-                  Protocol
-                </Label>
+              </Field>
+              <Field id="ruleProtocol" label="Protocol">
                 <NativeSelect
                   id="ruleProtocol"
                   value={form.protocol}
@@ -326,15 +325,12 @@ function SecurityGroupRules({
                   <option value="udp">UDP</option>
                   <option value="icmp">ICMP</option>
                 </NativeSelect>
-              </div>
+              </Field>
             </div>
 
             {hasPorts && (
               <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="rulePortMin" className="text-foreground">
-                    {isIcmp ? "Type" : "Port from"}
-                  </Label>
+                <Field id="rulePortMin" label={isIcmp ? "Type" : "Port from"}>
                   <Input
                     id="rulePortMin"
                     type="number"
@@ -343,13 +339,9 @@ function SecurityGroupRules({
                     placeholder={isIcmp ? "8" : "443"}
                     value={form.portMin}
                     onChange={(e) => setForm({ ...form, portMin: e.target.value })}
-                    className="bg-background border-border text-foreground"
                   />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="rulePortMax" className="text-foreground">
-                    {isIcmp ? "Code" : "Port to"}
-                  </Label>
+                </Field>
+                <Field id="rulePortMax" label={isIcmp ? "Code" : "Port to"}>
                   <Input
                     id="rulePortMax"
                     type="number"
@@ -358,9 +350,8 @@ function SecurityGroupRules({
                     placeholder={isIcmp ? "0" : "443"}
                     value={form.portMax}
                     onChange={(e) => setForm({ ...form, portMax: e.target.value })}
-                    className="bg-background border-border text-foreground"
                   />
-                </div>
+                </Field>
                 <p className="col-span-2 text-xs text-muted-foreground -mt-2">
                   {isIcmp
                     ? "Leave empty to match all ICMP types."
@@ -370,8 +361,12 @@ function SecurityGroupRules({
             )}
 
             <div className="space-y-2">
-              <Label className="text-foreground">Peer</Label>
-              <div className="flex items-center gap-4">
+              <Label id="rulePeerLabel">Peer</Label>
+              <div
+                role="radiogroup"
+                aria-labelledby="rulePeerLabel"
+                className="flex items-center gap-4"
+              >
                 {(
                   [
                     ["any", "Any"],
@@ -398,15 +393,17 @@ function SecurityGroupRules({
               {form.peerType === "cidr" && (
                 <Input
                   id="ruleCidr"
+                  aria-label="Peer CIDR"
                   placeholder={form.ethertype === "ipv4" ? "0.0.0.0/0" : "::/0"}
                   value={form.cidr}
                   onChange={(e) => setForm({ ...form, cidr: e.target.value })}
-                  className="bg-background border-border text-foreground font-mono"
+                  className="font-mono"
                 />
               )}
               {form.peerType === "group" && (
                 <NativeSelect
                   id="ruleRemoteGroup"
+                  aria-label="Peer security group"
                   value={form.remoteGroupId}
                   onChange={(e) =>
                     setForm({ ...form, remoteGroupId: e.target.value })
@@ -424,18 +421,14 @@ function SecurityGroupRules({
               )}
             </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="ruleDescription" className="text-foreground">
-                Description (optional)
-              </Label>
+            <Field id="ruleDescription" label="Description (optional)">
               <Input
                 id="ruleDescription"
                 placeholder="Allow HTTPS from anywhere"
                 value={form.description}
                 onChange={(e) => setForm({ ...form, description: e.target.value })}
-                className="bg-background border-border text-foreground"
               />
-            </div>
+            </Field>
 
             <CheckboxField
               id="ruleLog"
@@ -447,7 +440,6 @@ function SecurityGroupRules({
 
             <Button
               type="submit"
-              className="bg-primary hover:bg-primary/90"
             >
               {isAdding ? (
                 <>

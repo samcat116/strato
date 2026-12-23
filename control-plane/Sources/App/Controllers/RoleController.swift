@@ -65,8 +65,9 @@ struct RoleController: RouteCollection {
             self.description = role.description
             self.ownerType = ownerType
             self.ownerId = role.ownerID
-            self.cedarText = role.cedarText
-            self.actions = role.actions
+            let presented = RoleStore.presented(role, id: id)
+            self.cedarText = presented.cedarText
+            self.actions = presented.actions
             self.managed = role.managed
             self.createdBy = role.createdBy
             self.createdAt = role.createdAt
@@ -159,7 +160,7 @@ struct RoleController: RouteCollection {
             self.description = role.description
             self.ownerType = ownerType
             self.ownerId = role.ownerID
-            self.actions = role.actions
+            self.actions = RoleStore.presented(role, id: id).actions
             self.managed = role.managed
         }
     }
@@ -403,7 +404,10 @@ struct RoleController: RouteCollection {
     /// so the picker in the UI can never offer an action the write path would
     /// reject — or omit one it would accept.
     private static func actionCatalog() -> ActionCatalogResponse {
-        let entries = IAMRoleRegistry.allActions.sorted().map(catalogEntry(for:))
+        // The platform's actions are left out: the catalog is what a role can
+        // be built from, and no role can carry one.
+        let entries = IAMRoleRegistry.allActions.subtracting(IAMRoleRegistry.platformActions).sorted()
+            .map(catalogEntry(for:))
         let grouped = Dictionary(grouping: entries, by: \.service)
         return ActionCatalogResponse(
             services: grouped.keys.sorted().map { service in
@@ -418,7 +422,7 @@ struct RoleController: RouteCollection {
             action: action,
             service: service,
             resourceTypes: IAMNodeType.allCases
-                .filter { cedarTypes.contains($0.cedarEntityType.rawValue) }
+                .filter { $0 != .platform && cedarTypes.contains($0.cedarEntityType.rawValue) }
                 .map(\.rawValue)
                 .sorted(),
             roles: IAMRoleRegistry.roles(granting: action).map(\.rawValue).sorted(),

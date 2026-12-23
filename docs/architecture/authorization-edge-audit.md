@@ -1,8 +1,8 @@
 # Authorization Edge Audit (July 2026)
 
 > **Status**: point-in-time record of the STR-116 enforcement-edge pass; its
-> fixes landed in July 2026. The "Open findings" table reflects that date and
-> is not maintained — current invariants live in [iam](./iam.md).
+> fixes landed in July 2026. "Open findings" records what has been fixed since and
+> is not otherwise maintained — current invariants live in [iam](./iam.md).
 
 The Cedar evaluator answers correctly. Every authorization defect found during
 IAM E2E testing lived in the layer *around* it — the HTTP boundary asking the
@@ -42,7 +42,7 @@ must name to pass the gate.
 | -- | -- | -- | -- | -- |
 | `view_organization` / `view_project` / `view_ou` / `view` / `read` | `<svc>:read` | viewer+ | read | OK |
 | `download` | `image:download` | viewer+ | read | OK |
-| `list` | `<svc>:list` | viewer+ | read | OK (no call site) |
+| `list` | `<svc>:list` | viewer+ | read | retired where no call site asked it (STR-410); `floatingip:list` and `serviceaccount:list` remain |
 | `start` `stop` `restart` `pause` `resume` | `<svc>:<verb>` | operator+ | lifecycle | OK |
 | `exec` (sandbox) | `sandbox:exec` | operator+ | lifecycle | OK |
 | `create` `update` `delete` (resources) | `<svc>:<verb>` | editor+ | mutation | OK |
@@ -195,7 +195,7 @@ never joined. Nothing covered the route.
 
 ### Open findings (documented, not fixed)
 
-No row is left in this table; the last two are described below as fixed. The
+None left. The leaks once listed here are described below as fixed, and the
 weaker container gates at the end of this section are still worth revisiting.
 
 Fixed since: `GET /api/projects` took its candidates from membership rows, so a
@@ -257,8 +257,7 @@ filter, which can only ever subtract rows a per-row check has already decided.
 
 The `scope_denied` row this audit added became `credential_restricted`, and now
 covers only the surfaces that authorize by row scoping rather than by deciding
-(the identity plane, and the three handler helpers that satisfy the
-default-deny assertion without a Cedar decision) — the one credential-denial
+(the identity plane, and handlers that declare row scoping) — the one credential-denial
 class still outside the evaluator, and deliberately so, since those routes name
 no action to intersect against.
 
@@ -274,8 +273,8 @@ returns the rows inside it without deciding each one. The two guards this audit
 adds (privilege-tier table; credential-denial attribution) close the first-point
 and third-point acceptance items.
 
-STR-115 leaves one residual of its own: an action-list restriction with no node
-scope can still reach admin *reads* through `requireSystemAdmin`, because those
-node-less platform surfaces have no action to check a restriction against. The
-honest fix is registering `platform:*` actions for them, which belongs with the
-`require*`-helper audit rather than with the credential model.
+STR-115 left one residual, closed by STR-410: an action-list restriction with no
+node scope could still reach admin *reads*, because those surfaces had no action
+to check it against. They ask `platform:*` actions on the platform node now, and
+write a decision row like everything else. See
+[`iam.md`](./iam.md#the-deployment-is-a-resource-type).

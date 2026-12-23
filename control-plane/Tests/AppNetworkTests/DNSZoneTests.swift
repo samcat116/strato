@@ -1458,7 +1458,7 @@ final class DNSZoneTests {
         #expect(IAMNodeType.dnsZone.cedarEntityType == .dnsZone)
         #expect(IAMRoleRegistry.allActions.contains("dns:read"))
         #expect(IAMRoleRegistry.allActions.contains("dns:attach"))
-        #expect(IAMRoleRegistry.actions(for: .viewer).contains("dns:list"))
+        #expect(IAMRoleRegistry.actions(for: .viewer).contains("dns:read"))
         #expect(!IAMRoleRegistry.actions(for: .viewer).contains("dns:create"))
         #expect(IAMRoleRegistry.actions(for: .editor).contains("dns:delete"))
 
