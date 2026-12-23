@@ -37,6 +37,9 @@ public struct LiveMigrationRecord: Codable, Sendable, Equatable {
     public var transferredBytes: Int64?
     public var remainingBytes: Int64?
     public var downtimeMs: Int64?
+    /// A later migration of the same VM. Once this one has settled, it says
+    /// nothing about the VM any more, and only its cleanup is still owed.
+    public var supersededBy: UUID?
 
     public init(
         id: UUID, vmId: String, role: Role, peerSPIFFEID: String, peerEndpoint: String? = nil,
