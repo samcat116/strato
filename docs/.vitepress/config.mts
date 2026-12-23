@@ -115,6 +115,10 @@ export default defineConfig({
             text: 'ADR 0015: Agents Move Running VMs Directly',
             link: '/adr/0015-agents-migrate-vms-directly',
           },
+          {
+            text: 'ADR 0016: Outside DNS Served from Exported Zones',
+            link: '/adr/0016-outside-dns-served-from-exported-zones',
+          },
           { text: 'Authorization Edge Audit (July 2026)', link: '/architecture/authorization-edge-audit' }
         ]
       },

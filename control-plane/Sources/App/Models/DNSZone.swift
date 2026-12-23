@@ -45,6 +45,13 @@ final class DNSZone: Model, @unchecked Sendable {
     @OptionalParent(key: "created_by_id")
     var createdBy: User?
 
+    /// Whether clients outside the overlay may resolve this zone (STR-426,
+    /// ADR 0016). Only a system administrator changes it, because outside
+    /// clients share one namespace: no other project's zone may be on under
+    /// this name, or a parent or child of it.
+    @Field(key: "inbound_enabled")
+    var inboundEnabled: Bool
+
     @Children(for: \.$zone)
     var records: [DNSRecord]
 
@@ -68,6 +75,7 @@ final class DNSZone: Model, @unchecked Sendable {
         self.zoneDescription = description
         self.$project.id = projectID
         self.$createdBy.id = createdByID
+        self.inboundEnabled = false
     }
 }
 
@@ -147,6 +155,10 @@ struct AttachDNSZoneRequest: Content {
     }
 }
 
+struct SetDNSZoneInboundRequest: Content {
+    let enabled: Bool
+}
+
 /// One network a zone is attached to, as the zone's API reports it.
 struct DNSZoneNetworkResponse: Content {
     let networkId: UUID
@@ -174,13 +186,20 @@ struct DNSZoneResponse: Content {
     /// Authored records in the zone. Derived records are not stored and are
     /// not counted here — fetch the assembled set for the effective view.
     let recordCount: Int
+    /// Whether clients outside the overlay may resolve this zone.
+    let inboundEnabled: Bool
+    /// Why outside clients would resolve some of this zone's names and still
+    /// not reach the VMs behind them, or nil when nothing known stands in the
+    /// way or the zone is not on for outside clients.
+    let inboundWarning: String?
     let createdAt: Date?
     let updatedAt: Date?
 
     init(
         from zone: DNSZone,
         networks: [DNSZoneNetworkResponse],
-        recordCount: Int
+        recordCount: Int,
+        inboundWarning: String? = nil
     ) throws {
         self.id = try zone.requireID()
         self.name = zone.name
@@ -188,6 +207,8 @@ struct DNSZoneResponse: Content {
         self.projectId = zone.$project.id
         self.networks = networks
         self.recordCount = recordCount
+        self.inboundEnabled = zone.inboundEnabled
+        self.inboundWarning = inboundWarning
         self.createdAt = zone.createdAt
         self.updatedAt = zone.updatedAt
     }

@@ -279,5 +279,9 @@ extension Application {
 
         // STR-13: live migrations between agents.
         migrations.add(CreateVMMigrations())
+
+        // STR-426: a system administrator may publish a zone to clients
+        // outside the overlay. Existing zones stay private.
+        migrations.add(AddInboundToDNSZone())
     }
 }

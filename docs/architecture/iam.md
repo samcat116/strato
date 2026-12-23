@@ -1375,6 +1375,7 @@ Cedar) with no table behind it.
 | `platform:inviteUser` | `POST /api/users` |
 | `platform:readWorkloadIdentities`, `platform:manageWorkloadIdentities` | `/api/workload-registrations`, `GET /api/workload-identity` |
 | `platform:manageFloatingIPPools` | changing a floating IP pool that has no organization |
+| `platform:manageInboundDNS` | `PUT /api/dns-zones/{id}/inbound` |
 
 Handlers ask through `req.requirePlatformAction(_:)`.
 

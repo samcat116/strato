@@ -35,6 +35,7 @@ Event types:
 | `auth.passkey_added` / `auth.passkey_removed` | Self-service passkey enrollment / removal (`/api/users/me/passkeys`). Credential changes alter who can sign in, so they are audited alongside the login events. |
 | `iam.cross_org_grant` | A role granted to a principal (user or group) outside the resource's organization. Cross-org access is explicit-only and deliberately loud; the metadata names the principal and the role. |
 | `iam.cross_org_revoke` | A cross-org principal's role revoked — the visible end of external access. |
+| `dns.inbound_enabled` / `dns.inbound_disabled` | A system administrator let clients outside the overlay resolve a DNS zone, or stopped them. The metadata names the zone and its project. |
 | `vm.command.requested` | A durable captured command was accepted for dispatch. |
 | `vm.command.completed` | A captured command reached a terminal result. A late exit after a timeout appends a second event with `correctsOutcome=timed_out`; it does not replace the timeout fact. |
 | `vm.exec.requested` | An interactive VM exec session was accepted and minted. |

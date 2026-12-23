@@ -2102,7 +2102,7 @@ export interface paths {
         get: operations["getDNSZone"];
         /**
          * Update a DNS zone's name or description
-         * @description Renaming a zone moves every record in it, derived and authored alike.
+         * @description Renaming a zone moves every record in it, derived and authored alike. Refused with `409` while the zone is on for outside clients.
          */
         put: operations["updateDNSZone"];
         post?: never;
@@ -2111,6 +2111,29 @@ export interface paths {
          * @description Refused while any network is attached; detach first, so losing resolution is always an explicit act. Records cascade with the zone.
          */
         delete: operations["deleteDNSZone"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/dns-zones/{zoneId}/inbound": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The DNS zone's id. */
+                zoneId: components["parameters"]["DNSZoneID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Choose whether outside clients can resolve a zone
+         * @description Turns resolution of this zone from outside the overlay on or off. Idempotent. Requires a system administrator, because outside clients share one namespace: turning a zone on is refused with `409` while another project's zone is on under the same name, or under a parent or child of it. A change is recorded as a `dns.inbound_enabled` or `dns.inbound_disabled` audit event.
+         */
+        put: operations["setDNSZoneInbound"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -7724,6 +7747,10 @@ export interface components {
             networks: components["schemas"]["DNSZoneNetworkAttachment"][];
             /** @description Authored records only. Derived records are assembled on demand and never stored — fetch the record set for the effective view. */
             recordCount: number;
+            /** @description Whether clients outside the overlay may resolve this zone. Only a system administrator can change it. */
+            inboundEnabled: boolean;
+            /** @description Why outside clients would resolve some of this zone's names and still not reach the VMs behind them. Absent when nothing known stands in the way, or when the zone is not on for outside clients. */
+            inboundWarning?: string;
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
@@ -7742,6 +7769,10 @@ export interface components {
         UpdateDNSZoneRequest: {
             name?: string;
             description?: string;
+        };
+        SetDNSZoneInboundRequest: {
+            /** @description Whether clients outside the overlay may resolve the zone. */
+            enabled: boolean;
         };
         AttachDNSZoneRequest: {
             /** Format: uuid */
@@ -15105,6 +15136,38 @@ export interface operations {
         requestBody?: never;
         responses: {
             204: components["responses"]["NoContent"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    setDNSZoneInbound: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The DNS zone's id. */
+                zoneId: components["parameters"]["DNSZoneID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetDNSZoneInboundRequest"];
+            };
+        };
+        responses: {
+            /** @description The zone, with its updated setting. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DNSZone"];
+                };
+            };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
