@@ -42,7 +42,7 @@ must name to pass the gate.
 | -- | -- | -- | -- | -- |
 | `view_organization` / `view_project` / `view_ou` / `view` / `read` | `<svc>:read` | viewer+ | read | OK |
 | `download` | `image:download` | viewer+ | read | OK |
-| `list` | `<svc>:list` | viewer+ | read | OK (no call site) |
+| `list` | `<svc>:list` | viewer+ | read | retired where no call site asked it (STR-410); `floatingip:list` and `serviceaccount:list` remain |
 | `start` `stop` `restart` `pause` `resume` | `<svc>:<verb>` | operator+ | lifecycle | OK |
 | `exec` (sandbox) | `sandbox:exec` | operator+ | lifecycle | OK |
 | `create` `update` `delete` (resources) | `<svc>:<verb>` | editor+ | mutation | OK |

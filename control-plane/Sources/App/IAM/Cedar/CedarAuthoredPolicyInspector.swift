@@ -248,11 +248,12 @@ enum CedarAuthoredPolicyInspector {
     }
 
     /// A `[String]` of action ids becomes `.explicit` only when every id is a
-    /// known registry action; any unknown id (an action group, or a stale
-    /// action) makes the whole scope `.unknown`, so who-can never reports a
+    /// declared action, retired ones included: a policy that lists `vm:read`
+    /// beside a retired action is still fully understood. Any other id (an
+    /// action group, or a stale action) makes the whole scope `.unknown`, so who-can never reports a
     /// non-match it cannot be sure of.
     private static func classify(_ ids: [String]) -> AuthoredActionScope {
-        for id in ids where !IAMRoleRegistry.allActions.contains(id) {
+        for id in ids where !IAMRoleRegistry.declaredActions.contains(id) {
             return .unknown
         }
         return .explicit(Set(ids))

@@ -8,9 +8,8 @@ import Vapor
 /// authenticate *as*: `workload_registrations` rows map SPIFFE IDs to it, and
 /// role bindings name it with `principal_type = service_account`. It is also
 /// a resource in the IAM tree (`IAMNodeType.serviceAccount`, parent: its
-/// project), so access to the account itself — including the
-/// `serviceaccount:impersonate` permission — is governed by ordinary bindings
-/// and guardrails.
+/// project), so access to the account itself is governed by ordinary bindings and
+/// guardrails.
 /// Safety: this mutable Fluent model stays inside one logical operation; child tasks
 /// receive IDs or immutable snapshots and reload their own instance.
 final class ServiceAccount: Model, Content, @unchecked Sendable {

@@ -33,7 +33,8 @@ enum CedarSchemaBuilder {
         let resourceTypes: [CedarEntityType]?
     }
 
-    /// The full action inventory: service groups, then every registry action,
+    /// The full action inventory: service groups, then every declared action
+    /// (the registry's, and the retired ones stored text may still name),
     /// sorted for a deterministic schema.
     static func actionDecls() -> [ActionDecl] {
         var decls: [ActionDecl] = []
@@ -42,7 +43,7 @@ enum CedarSchemaBuilder {
             decls.append(ActionDecl(name: serviceGroupName(service), memberOf: [], resourceTypes: nil))
         }
 
-        for action in IAMRoleRegistry.allActions.sorted() {
+        for action in IAMRoleRegistry.declaredActions.sorted() {
             var memberOf: [String] = []
             if let service = action.split(separator: ":", maxSplits: 1).first {
                 memberOf.append(serviceGroupName(String(service)))
