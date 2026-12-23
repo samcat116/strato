@@ -132,8 +132,8 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     static let managedKey = "strato-managed"
     static let managedValue = "true"
     /// Distinguishes the external/provider logical switch from tenant switches
-    /// (both are `Logical_Switch`es), so only external switches are teardown
-    /// candidates.
+    /// (both are `Logical_Switch`es), which are torn down on different terms:
+    /// see `TenantSwitchIdentity` for the tenant side.
     static let externalRoleKey = "strato-role"
     static let externalRoleValue = "external"
     /// OVN port type for the metadata port (STR-49). `localport` is instantiated

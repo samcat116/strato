@@ -309,8 +309,12 @@ log_level = "info"
 # ovn_encap_type = "geneve"
 #
 # This host's tunnel endpoint IP. Auto-detected from the default route when
-# unset — set it explicitly on multi-homed hosts where VM tunnel traffic
-# should use a specific network.
+# unset: the IPv4 one if the host has it, otherwise the IPv6 one. A temporary
+# IPv6 privacy address expires, so a stable one in the same prefix is used
+# instead; if there is none, set the address here. Also set it on multi-homed
+# hosts where VM tunnel traffic should use a specific network. The detected
+# address is saved in the chassis settings and not looked up again, so set it
+# too if the host's address or IPv6 prefix changes.
 # ovn_encap_ip = "10.0.0.5"
 #
 # Set to false if an operator or config management owns the chassis
@@ -338,6 +342,11 @@ log_level = "info"
 # is explicit config, not auto-detected. Without this section, routers and
 # east-west are realized but no SNAT. The operator connects `bridge` to the
 # external network out of band; the agent only wires the OVN side.
+#
+# Taking this section out again removes what it added to OVN after the agent
+# restarts: SNAT, floating IPs and the external switch, so egress stops. The
+# bridge and its ovn-bridge-mappings entry stay for you to remove (see "Removing
+# the uplink" in docs/architecture/networking.md).
 #
 # Networks are dual-stack by default, so their router ports advertise an IPv6
 # default route. Set external_cidr6/gateway6 to give that route somewhere to go —

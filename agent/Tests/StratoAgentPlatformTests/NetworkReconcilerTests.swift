@@ -297,7 +297,13 @@ struct NetworkReconcilerTests {
                 .switchRouterPort(name: OVNNaming.switchRouterPortName(networkId: validatedProtocolUUID(db.networkID))))
         )
         #expect(actions.contains(.snat(router: "lr-p", logicalIP: "10.0.5.0/24")))
+        // Its switch goes too, after the ports that sit on it.
+        let dbSwitch = OVNNaming.switchName(networkId: validatedProtocolUUID(db.networkID))
+        #expect(actions.last == .tenantSwitch(name: dbSwitch))
         // The shared router and web's objects survive.
+        #expect(
+            !actions.contains(
+                .tenantSwitch(name: OVNNaming.switchName(networkId: validatedProtocolUUID(web.networkID)))))
         #expect(!actions.contains(.router(name: "lr-p")))
         #expect(
             !actions.contains(
@@ -431,6 +437,98 @@ struct NetworkReconcilerTests {
         #expect(snatIndex < routerIndex)
     }
 
+    // MARK: - Withdrawn uplink (STR-387)
+
+    /// An egress network with a floating IP, so the uplink carries both kinds of NAT.
+    private func egressNetwork() -> DesiredNetworkState {
+        network(
+            name: "web", subnet: "192.168.1.0/24", gateway: "192.168.1.1", routerKey: "p",
+            floatingIPs: [
+                DesiredFloatingIP(
+                    externalIP: "203.0.113.32", logicalIP: "192.168.1.5", vmId: UUID(), nicIndex: 0)
+            ])
+    }
+
+    @Test("Removing the uplink config tears down the uplink and NAT but keeps the tenant topology")
+    func withdrawnUplinkIsTornDown() async throws {
+        let web = egressNetwork()
+        let live = NetworkReconciler.plan(networks: [web]).expectedTopology
+        let actuator = RecordingNetworkActuator(observed: live, uplink: .withdrawn)
+
+        let failures = try await NetworkReconciler.reconcile(
+            networks: [web], actuator: actuator, logger: Logger(label: "test"))
+
+        let removals = await actuator.calls.filter { $0.hasPrefix("remove") }
+        #expect(
+            removals == [
+                "removeUplinkRoutes(lr-p)", "removeDNAT(lr-p,203.0.113.32)", "removeSNAT(lr-p,192.168.1.0/24)",
+                "removeSwitchRouterPort(lsp-ext-p-router)", "removeRouterPort(lrp-ext-p)",
+                "removeExternalSwitch(ls-ext-p)",
+            ])
+        // Egress was asked for and isn't there, so the network still says so.
+        #expect(failures.contains { $0.message.contains("No detectable host uplink") })
+    }
+
+    @Test("A stale network sharing the router defers withdrawing its uplink")
+    func staleNetworkDefersUplinkWithdrawal() async throws {
+        let web = egressNetwork()
+        let stale = network(name: "db", subnet: "192.168.2.0/24", gateway: "192.168.2.1", routerKey: "p")
+        let actuator = RecordingNetworkActuator(
+            observed: NetworkReconciler.plan(networks: [web, stale]).expectedTopology, uplink: .withdrawn)
+
+        try await NetworkReconciler.reconcile(
+            networks: [web], actuator: actuator, logger: Logger(label: "test"),
+            protected: NetworkReconciler.protectedTopology(forStale: [stale]))
+
+        #expect(await actuator.calls.filter { $0.hasPrefix("remove") }.isEmpty)
+    }
+
+    @Test("An uplink that is only unavailable is left in place")
+    func unavailableUplinkIsKept() async throws {
+        let web = egressNetwork()
+        let actuator = RecordingNetworkActuator(
+            observed: NetworkReconciler.plan(networks: [web]).expectedTopology, uplink: .unavailable)
+
+        try await NetworkReconciler.reconcile(
+            networks: [web], actuator: actuator, logger: Logger(label: "test"))
+
+        #expect(await actuator.calls.filter { $0.hasPrefix("remove") }.isEmpty)
+    }
+
+    @Test("Withdrawing one router's uplink leaves another router's alone")
+    func withdrawnUplinkIsPerRouter() {
+        let plan = NetworkReconciler.plan(networks: [
+            network(name: "a", subnet: "10.1.0.0/24", gateway: "10.1.0.1", routerKey: "a"),
+            network(name: "b", subnet: "10.2.0.0/24", gateway: "10.2.0.1", routerKey: "b"),
+        ])
+        let actions = NetworkReconciler.teardownActions(
+            desired: plan, observed: plan.expectedTopology, withdrawnUplinks: ["lr-a"])
+        #expect(actions.contains(.externalSwitch(name: "ls-ext-a")))
+        #expect(!actions.contains(.externalSwitch(name: "ls-ext-b")))
+        #expect(!actions.contains(.snat(router: "lr-b", logicalIP: "10.2.0.0/24")))
+    }
+
+    // MARK: - Tenant switch ownership (STR-387)
+
+    @Test("Only switches Strato created for a network are recognized as its own")
+    func tenantSwitchOwnership() {
+        let name = OVNNaming.switchName(networkId: UUID())
+        let created = TenantSwitchIdentity.externalIDs(subnet: "10.0.0.0/24")
+        #expect(TenantSwitchIdentity.isOwned(name: name, externalIDs: created))
+        // As stamped by agents that predate the marker.
+        let legacy = ["subnet": "10.0.0.0/24", "description": "Auto-created network for VM"]
+        #expect(TenantSwitchIdentity.isOwned(name: name, externalIDs: legacy))
+
+        // A name alone proves nothing, nor does a stamp on some other switch.
+        #expect(!TenantSwitchIdentity.isOwned(name: name, externalIDs: nil))
+        #expect(!TenantSwitchIdentity.isOwned(name: name, externalIDs: ["description": "mine"]))
+        #expect(!TenantSwitchIdentity.isOwned(name: "net-lab", externalIDs: created))
+        #expect(!TenantSwitchIdentity.isOwned(name: "net-\(UUID().uuidString)", externalIDs: legacy))
+        #expect(
+            !TenantSwitchIdentity.isOwned(
+                name: "ls-ext-p", externalIDs: ["strato-managed": "true", "strato-role": "external"]))
+    }
+
     // MARK: - Derivations
 
     @Test("Router-port MAC is stable, locally-administered, and gateway-derived")
@@ -480,7 +578,7 @@ struct NetworkReconcilerTests {
     @Test("reconcile skips SNAT when no uplink is available")
     func reconcileSkipsSNATWithoutUplink() async throws {
         let web = network(name: "web", subnet: "192.168.1.0/24", gateway: "192.168.1.1", routerKey: "p")
-        let actuator = RecordingNetworkActuator(observed: ObservedNetworkTopology(), uplinkAvailable: false)
+        let actuator = RecordingNetworkActuator(observed: ObservedNetworkTopology(), uplink: .unavailable)
 
         try await NetworkReconciler.reconcile(
             networks: [web], actuator: actuator, logger: Logger(label: "test"))
@@ -501,7 +599,7 @@ struct NetworkReconcilerTests {
             name: "isolated", subnet: "10.0.5.0/24", gateway: "10.0.5.1",
             routerKey: "p", externalAccess: false)
         let actuator = RecordingNetworkActuator(
-            observed: ObservedNetworkTopology(), uplinkAvailable: false)
+            observed: ObservedNetworkTopology(), uplink: .unavailable)
 
         let failures = try await NetworkReconciler.reconcile(
             networks: [egress, isolated], actuator: actuator, logger: Logger(label: "test"))
@@ -884,7 +982,7 @@ struct NetworkReconcilerTests {
                 DesiredFloatingIP(
                     externalIP: "203.0.113.32", logicalIP: "192.168.1.5", vmId: UUID(), nicIndex: 0)
             ])
-        let actuator = RecordingNetworkActuator(observed: ObservedNetworkTopology(), uplinkAvailable: false)
+        let actuator = RecordingNetworkActuator(observed: ObservedNetworkTopology(), uplink: .unavailable)
 
         try await NetworkReconciler.reconcile(
             networks: [web], actuator: actuator, logger: Logger(label: "test"))
@@ -960,20 +1058,20 @@ struct NetworkReconcilerTests {
 private actor RecordingNetworkActuator: NetworkActuator {
     private(set) var calls: [String] = []
     private let observed: ObservedNetworkTopology
-    private let uplinkAvailable: Bool
+    private let uplink: UplinkState
     private let failingSwitchNames: Set<String>
     private let failingSNATRemovals: Set<String>
     private let failingDNATRemovals: Set<String>
 
     init(
         observed: ObservedNetworkTopology,
-        uplinkAvailable: Bool = true,
+        uplink: UplinkState = .ready,
         failingSwitchNames: Set<String> = [],
         failingSNATRemovals: Set<String> = [],
         failingDNATRemovals: Set<String> = []
     ) {
         self.observed = observed
-        self.uplinkAvailable = uplinkAvailable
+        self.uplink = uplink
         self.failingSwitchNames = failingSwitchNames
         self.failingSNATRemovals = failingSNATRemovals
         self.failingDNATRemovals = failingDNATRemovals
@@ -992,9 +1090,12 @@ private actor RecordingNetworkActuator: NetworkActuator {
     func ensureRouterPort(_ port: DesiredRouterPort, onRouter routerName: String) async throws {
         calls.append("ensureRouterPort(\(port.name)@\(routerName))")
     }
-    func ensureUplink(for router: DesiredRouter) async throws -> Bool {
+    func ensureUplink(for router: DesiredRouter) async throws -> UplinkState {
         calls.append("ensureUplink(\(router.name))")
-        return uplinkAvailable
+        return uplink
+    }
+    func removeUplinkRoutes(for router: DesiredRouter) async throws {
+        calls.append("removeUplinkRoutes(\(router.name))")
     }
     func ensureSNAT(router routerName: String, logicalIP: String) async throws {
         calls.append("ensureSNAT(\(routerName),\(logicalIP))")
@@ -1021,6 +1122,7 @@ private actor RecordingNetworkActuator: NetworkActuator {
     func removeRouterPort(name: String) async throws { calls.append("removeRouterPort(\(name))") }
     func removeExternalSwitch(name: String) async throws { calls.append("removeExternalSwitch(\(name))") }
     func removeRouter(name: String) async throws { calls.append("removeRouter(\(name))") }
+    func removeTenantSwitch(name: String) async throws { calls.append("removeTenantSwitch(\(name))") }
     func observeDNSZones() async throws -> [ObservedDNSZone] { [] }
     func ensureDNSZone(_ write: DNSZoneWrite) async throws {
         calls.append("ensureDNSZone(\(write.plan.zoneName))")

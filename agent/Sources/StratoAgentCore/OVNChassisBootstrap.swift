@@ -1,4 +1,5 @@
 import Foundation
+import StratoShared
 
 /// Agent configuration for the local OVN chassis (this host's `ovn-controller`).
 ///
@@ -11,8 +12,9 @@ import Foundation
 public struct OVNChassisConfig: Sendable, Equatable {
     /// Tunnel endpoint IP for this host (`external_ids:ovn-encap-ip`). When
     /// nil, an existing host value is kept, else the primary route source IP
-    /// is auto-detected. Must be set explicitly on multi-homed hosts where
-    /// the tunnel network is not the default-route network.
+    /// is auto-detected (IPv4 first, then IPv6). Must be set explicitly on
+    /// multi-homed hosts where the tunnel network is not the default-route
+    /// network.
     public var encapIP: String?
     /// Tunnel encapsulation (`external_ids:ovn-encap-type`); defaults to geneve.
     public var encapType: String?
@@ -44,6 +46,29 @@ public struct OVNChassisConfig: Sendable, Equatable {
 public enum OVNChassisBootstrap {
     private struct Route: Decodable {
         let prefsrc: String?
+    }
+
+    /// One link of `ip -j addr show` output.
+    private struct Link: Decodable {
+        let addresses: [LinkAddress]?
+
+        enum CodingKeys: String, CodingKey {
+            case addresses = "addr_info"
+        }
+    }
+
+    /// One address of a link. Every field is optional because iproute2 leaves
+    /// an empty object in the list for each address its scope filter dropped,
+    /// and prints a flag only when it is set.
+    private struct LinkAddress: Decodable {
+        let local: String?
+        let prefixlen: Int?
+        let scope: String?
+        let temporary: Bool?
+        let deprecated: Bool?
+        let tentative: Bool?
+        let dadfailed: Bool?
+        let dynamic: Bool?
     }
 
     public static let defaultRemote = "unix:/var/run/ovn/ovnsb_db.sock"
@@ -208,5 +233,49 @@ public enum OVNChassisBootstrap {
             return nil
         }
         return source
+    }
+
+    /// The IPv6 address to use as the tunnel endpoint, given the source the
+    /// kernel picked for off-host traffic and `ip -j -6 addr show` output.
+    ///
+    /// The endpoint is saved in the chassis settings and peers keep tunnelling
+    /// to it, so it has to outlive this boot's traffic. With privacy extensions
+    /// on, the kernel prefers a temporary address (RFC 8981) that expires within
+    /// days, so that choice is replaced by a stable address in the same prefix
+    /// on the same link, a statically assigned one over an autoconfigured one.
+    ///
+    /// Nil when that prefix has no stable address, even if another one does:
+    /// peers that reach the kernel's choice may have no route to, say, a ULA on
+    /// the same link, and saving an unreachable endpoint is worse than asking
+    /// for `ovn_encap_ip`. Nil too when `source` isn't listed and so can't be
+    /// shown to be stable.
+    public static func stableIPv6Source(preferred source: String, addressesJSON json: String) -> String? {
+        guard let source = IPv6Address(source),
+            let data = json.data(using: .utf8),
+            let links = try? JSONDecoder().decode([Link].self, from: data)
+        else {
+            return nil
+        }
+
+        for link in links {
+            let addresses = (link.addresses ?? []).compactMap { entry -> (ip: IPv6Address, entry: LinkAddress)? in
+                guard let local = entry.local, let ip = IPv6Address(local) else { return nil }
+                return (ip, entry)
+            }
+            guard let selected = addresses.first(where: { $0.ip == source }) else { continue }
+            if isStable(selected.entry) { return source.description }
+
+            let prefix = IPv6CIDR(base: source, prefix: selected.entry.prefixlen ?? 64)
+            // `min` keeps the first of equals, so the kernel's order breaks ties.
+            return addresses.filter { isStable($0.entry) && prefix.contains($0.ip) }.min { a, b in
+                a.entry.dynamic != true && b.entry.dynamic == true
+            }?.ip.description
+        }
+        return nil
+    }
+
+    private static func isStable(_ address: LinkAddress) -> Bool {
+        address.scope == "global" && address.temporary != true && address.deprecated != true
+            && address.tentative != true && address.dadfailed != true
     }
 }

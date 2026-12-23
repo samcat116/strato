@@ -416,7 +416,8 @@ private actor RecordingDNSActuator: NetworkActuator {
     func removeServiceLocalPort(name: String) async throws {}
     func ensureRouter(_ router: DesiredRouter) async throws {}
     func ensureRouterPort(_ port: DesiredRouterPort, onRouter routerName: String) async throws {}
-    func ensureUplink(for router: DesiredRouter) async throws -> Bool { false }
+    func ensureUplink(for router: DesiredRouter) async throws -> UplinkState { .unavailable }
+    func removeUplinkRoutes(for router: DesiredRouter) async throws {}
     func ensureSNAT(router routerName: String, logicalIP: String) async throws {}
     func removeSNAT(router routerName: String, logicalIP: String) async throws {}
     func ensureDNAT(router routerName: String, rule: DesiredDNATRule) async throws {}
@@ -426,4 +427,5 @@ private actor RecordingDNSActuator: NetworkActuator {
     func removeRouterPort(name: String) async throws {}
     func removeExternalSwitch(name: String) async throws {}
     func removeRouter(name: String) async throws {}
+    func removeTenantSwitch(name: String) async throws {}
 }

@@ -238,6 +238,10 @@ itself. Options, pluggable per site:
   only warranted when the fabric must carry L2/VTEP state for non-OVN endpoints.
 
 Contract each driver must satisfy: **chassis encap IPs are mutually routable.**
+Every chassis in a site therefore needs an encap IP of the same family. The agent
+detects one from the default route, IPv4 first and then IPv6, so in a site that
+mixes dual-stack and IPv6-only hosts set `ovn_encap_ip` to the IPv6 address on
+the dual-stack ones.
 
 **Topology guidance:** within a site, LAN or a local mesh. Between sites, use
 **direct site-to-site tunnels** for east-west — do _not_ hairpin east-west
@@ -1150,8 +1154,13 @@ single network within a site** (Phase 2).
   place** to the UUID name — a rename keeps the same OVSDB row, so existing VM
   ports and their dataplane bindings migrate without re-creation.
 - Teardown identifies Strato-owned objects by a `strato-managed` external-id
-  (external switches also carry `strato-role=external`), never by name prefix, so
-  operator or other-feature objects are never candidates.
+  (switches also carry `strato-role`, `external` or `tenant`), never by name
+  prefix alone, so operator or other-feature objects are never candidates.
+  Tenant switches from agents that predate the marker are recognized by their
+  UUID-derived name together with the description those agents stamped.
+- **Deleting a network** removes its ports first and then, once nothing is
+  attached to the switch, its `DHCP_Options` rows and the switch. A workload port
+  that is still there defers both to a later pass.
 - SNAT egress uses an external logical switch with a `localnet` port on a
   configured physnet, mapped to a provider bridge, plus a gateway router port and
   a default route. The agent binds the gateway router port to its own chassis
@@ -1167,6 +1176,24 @@ single network within a site** (Phase 2).
   uplink config, routers and east-west are realized but no SNAT
   (`externalAccess` has no effect). The operator connects the provider bridge to
   the external network out of band.
+- **Removing the uplink:** taking `[ovn_uplink]` out of the config and restarting
+  the agent tears down what it realized: SNAT and floating-IP rules, the default
+  routes, the gateway router port, and the external switch. Egress stops, and
+  networks that ask for it report that no uplink is available. This waits a pass
+  when the sync carries an outdated generation of a network on the same router.
+  Two cases keep the live uplink instead: an invalid `external_cidr` (a typo must
+  not cut traffic), and a gateway port bound to another chassis (the site's
+  network controller moved to a host without an uplink, while the previous one
+  still carries the traffic). The provider bridge and the `ovn-bridge-mappings`
+  entry stay, because the operator may have created either. To remove them:
+
+  ```bash
+  ovs-vsctl get open_vswitch . external_ids:ovn-bridge-mappings
+  # Only if physnet-strato:br-ex is the whole value; otherwise set it to the rest.
+  ovs-vsctl remove open_vswitch . external_ids ovn-bridge-mappings
+  # Only if nothing else uses the bridge. This cuts any NIC attached to it.
+  ovs-vsctl del-br br-ex
+  ```
 - **Dual-stack egress:** networks are dual-stack by default, so a router port
   with a v6 prefix sends RAs carrying an IPv6 default route. That route needs a
   matching SNAT rule or it black-holes (issue #519), so an `externalAccess`

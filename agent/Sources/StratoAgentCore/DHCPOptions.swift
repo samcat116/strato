@@ -193,6 +193,12 @@ public enum DHCPRowIdentity {
             && externalIDs?[managedKey] == managedValue
     }
 
+    /// The network a managed row belongs to, or nil for a row that isn't ours.
+    public static func ownerNetworkID(_ externalIDs: [String: String]?) -> UUID? {
+        guard externalIDs?[managedKey] == managedValue else { return nil }
+        return externalIDs?[networkIDKey].flatMap(UUID.init(uuidString:))
+    }
+
     /// Lowercased, matching `OVNNaming`'s treatment of ids in object names.
     private static func canonical(_ networkId: UUID) -> String {
         networkId.uuidString.lowercased()

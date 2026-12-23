@@ -55,6 +55,75 @@ struct OVNChassisBootstrapTests {
         #expect(OVNChassisBootstrap.parseRouteSourceIP("not json") == nil)
     }
 
+    // MARK: - stable IPv6 source selection (STR-384)
+
+    /// `ip -j -6 addr show scope global` as iproute2 6.19 prints it on a link
+    /// with privacy extensions on, including the empty object it leaves for the
+    /// link-local address its scope filter dropped.
+    private static func addresses(_ entries: String...) -> String {
+        """
+        [{},{"ifindex":2,"ifname":"eth0","flags":["BROADCAST","UP","LOWER_UP"],"mtu":1500,\
+        "addr_info":[\(entries.joined(separator: ",")),{}]}]
+        """
+    }
+
+    private static func address(_ local: String, _ flags: String...) -> String {
+        let flags = flags.map { #","\#($0)":true"# }.joined()
+        return #"{"family":"inet6","local":"\#(local)","prefixlen":64,"scope":"global"\#(flags)}"#
+    }
+
+    private static let temporary = "2001:db8:1:0:dc78:cba2:aa71:a1b2"
+
+    @Test("A stable source address is used as the kernel chose it")
+    func stableSourceIsKept() {
+        let json = Self.addresses(
+            Self.address("2001:db8:1::9"), Self.address("2001:db8:1::5", "dynamic", "mngtmpaddr"))
+        #expect(
+            OVNChassisBootstrap.stableIPv6Source(preferred: "2001:db8:1::5", addressesJSON: json) == "2001:db8:1::5")
+    }
+
+    @Test("A temporary privacy address is replaced by the stable one in its prefix")
+    func temporarySourceIsReplaced() {
+        let json = Self.addresses(
+            Self.address("fd00:1::5"),
+            Self.address("2001:db8:1::9", "deprecated", "dynamic"),
+            Self.address(Self.temporary, "temporary", "dynamic"),
+            Self.address("2001:db8:1::5", "dynamic", "mngtmpaddr"))
+        #expect(OVNChassisBootstrap.stableIPv6Source(preferred: Self.temporary, addressesJSON: json) == "2001:db8:1::5")
+    }
+
+    @Test("A statically assigned address wins over an autoconfigured one in the same prefix")
+    func staticAddressWins() {
+        let json = Self.addresses(
+            Self.address(Self.temporary, "temporary", "dynamic"),
+            Self.address("2001:db8:1::5", "dynamic", "mngtmpaddr"),
+            Self.address("2001:db8:1::10"))
+        #expect(
+            OVNChassisBootstrap.stableIPv6Source(preferred: Self.temporary, addressesJSON: json) == "2001:db8:1::10")
+    }
+
+    /// Peers that reach the global prefix may have no route to the others.
+    @Test("A stable address in another prefix is not used in its place")
+    func otherPrefixIsNotUsed() {
+        let json = Self.addresses(
+            Self.address("fd00:1::5"),
+            Self.address("2001:db8:2::5"),
+            Self.address(Self.temporary, "temporary", "dynamic"))
+        #expect(OVNChassisBootstrap.stableIPv6Source(preferred: Self.temporary, addressesJSON: json) == nil)
+    }
+
+    @Test("No stable address on the link means no endpoint, not a temporary one")
+    func noStableAddress() {
+        let json = Self.addresses(
+            Self.address(Self.temporary, "temporary", "dynamic"),
+            Self.address("2001:db8:1::7", "tentative"),
+            Self.address("2001:db8:1::8", "tentative", "dadfailed"))
+        #expect(OVNChassisBootstrap.stableIPv6Source(preferred: Self.temporary, addressesJSON: json) == nil)
+        // A source that isn't listed can't be shown to be stable.
+        #expect(OVNChassisBootstrap.stableIPv6Source(preferred: "2001:db8:2::1", addressesJSON: json) == nil)
+        #expect(OVNChassisBootstrap.stableIPv6Source(preferred: "2001:db8:2::1", addressesJSON: "not json") == nil)
+    }
+
     // MARK: - plan
 
     private let freshHost = ["hostname": "node1", "rundir": "/var/run/openvswitch", "system-id": "host-uuid"]

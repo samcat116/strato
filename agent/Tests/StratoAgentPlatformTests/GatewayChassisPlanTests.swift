@@ -62,4 +62,17 @@ struct GatewayChassisPlanTests {
         let name = OVNNaming.gatewayChassisName(portName: "lrp-ext-abc", chassis: "4b0e-sys")
         #expect(name == "lrp-ext-abc-4b0e-sys")
     }
+
+    @Test("Another chassis bound to the port keeps serving it, whoever wrote the binding")
+    func servedElsewhere() {
+        func binding(_ chassis: String, managed: Bool = true) -> GatewayChassisBinding {
+            GatewayChassisBinding(uuid: "row-\(chassis)", chassisName: chassis, managed: managed)
+        }
+        #expect(!GatewayChassisPlan.isServedElsewhere(localChassis: "here", existing: []))
+        #expect(!GatewayChassisPlan.isServedElsewhere(localChassis: "here", existing: [binding("here")]))
+        #expect(GatewayChassisPlan.isServedElsewhere(localChassis: "here", existing: [binding("there")]))
+        #expect(
+            GatewayChassisPlan.isServedElsewhere(
+                localChassis: "here", existing: [binding("here"), binding("there", managed: false)]))
+    }
 }

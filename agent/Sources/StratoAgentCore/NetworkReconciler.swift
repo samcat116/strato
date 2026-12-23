@@ -30,6 +30,14 @@ public enum OVNNaming {
     public static func switchName(networkId: UUID) -> String {
         "net-\(networkId.uuidString.lowercased())"
     }
+    /// The network a tenant switch name was derived from, or nil when the name
+    /// isn't exactly one `switchName(networkId:)` produces.
+    public static func networkId(fromSwitchName name: String) -> UUID? {
+        guard name.hasPrefix("net-"), let id = UUID(uuidString: String(name.dropFirst("net-".count))),
+            switchName(networkId: id) == name
+        else { return nil }
+        return id
+    }
     public static func routerName(routerKey: String) -> String { "lr-\(routerKey)" }
     /// A network attaches to exactly one router, so its id uniquely names the
     /// router port.
@@ -170,6 +178,39 @@ public enum OVNNaming {
     public static func serviceLocalPortMAC(networkId: UUID) -> String {
         let bytes = networkId.uuid
         return String(format: "02:02:%02x:%02x:%02x:%02x", bytes.0, bytes.1, bytes.2, bytes.3)
+    }
+}
+
+/// Ownership of tenant logical switches in the shared `Logical_Switch` table.
+public enum TenantSwitchIdentity {
+    static let managedKey = "strato-managed"
+    static let managedValue = "true"
+    static let roleKey = "strato-role"
+    static let roleValue = "tenant"
+    static let descriptionKey = "description"
+    static let descriptionValue = "Auto-created network for VM"
+
+    /// The external-ids a tenant switch is created with.
+    public static func externalIDs(subnet: String) -> [String: String] {
+        [
+            managedKey: managedValue,
+            roleKey: roleValue,
+            "subnet": subnet,
+            descriptionKey: descriptionValue,
+        ]
+    }
+
+    /// Whether Strato created this switch for a network, which makes it a
+    /// teardown candidate once that network is gone.
+    ///
+    /// Agents before STR-387 stamped only the description, so a switch without
+    /// the marker is recognized by that description. The name must be one
+    /// derived from a network id in either case: a name alone, or a marker on
+    /// some other switch, is never enough.
+    public static func isOwned(name: String, externalIDs: [String: String]?) -> Bool {
+        guard OVNNaming.networkId(fromSwitchName: name) != nil, let externalIDs else { return false }
+        if externalIDs[managedKey] == managedValue { return externalIDs[roleKey] == roleValue }
+        return externalIDs[descriptionKey] == descriptionValue
     }
 }
 
@@ -346,7 +387,15 @@ public struct NetworkTopologyPlan: Equatable, Sendable {
     /// The observed topology this plan implies once fully realized — the set of
     /// object identities the diff should converge to. Used to compute teardown
     /// (observed − desired) and as the fixture for idempotency tests.
-    public var expectedTopology: ObservedNetworkTopology {
+    public var expectedTopology: ObservedNetworkTopology { expectedTopology(withoutUplinksOn: []) }
+
+    /// `expectedTopology` minus everything that hangs off the external uplink
+    /// (its switch and ports, SNAT, floating IPs) on the named routers.
+    ///
+    /// The plan is pure and wants an uplink wherever a network wants egress; it
+    /// can't see that this host's `[ovn_uplink]` was removed. Naming those
+    /// routers here is what makes their uplink objects teardown candidates.
+    public func expectedTopology(withoutUplinksOn withdrawn: Set<String>) -> ObservedNetworkTopology {
         var routerNames = Set<String>()
         var routerPortNames = Set<String>()
         var switchRouterPortNames = Set<String>()
@@ -360,7 +409,7 @@ public struct NetworkTopologyPlan: Equatable, Sendable {
                 routerPortNames.insert(port.name)
                 switchRouterPortNames.insert(port.switchPortName)
             }
-            if router.needsUplink {
+            if router.needsUplink, !withdrawn.contains(router.name) {
                 externalSwitchNames.insert(router.externalSwitchName)
                 routerPortNames.insert(router.externalRouterPortName)
                 switchRouterPortNames.insert(router.externalSwitchRouterPortName)
@@ -385,7 +434,8 @@ public struct NetworkTopologyPlan: Equatable, Sendable {
             // both are ours, so one difference covers both.
             serviceLocalPortNames: Set(
                 switches.compactMap { $0.serviceLocalPort?.name }
-                    + switches.compactMap { $0.resolverPort?.name }))
+                    + switches.compactMap { $0.resolverPort?.name }),
+            tenantSwitchNames: Set(switches.map(\.name)))
     }
 }
 
@@ -419,8 +469,7 @@ public struct DNATRuleKey: Hashable, Sendable {
 
 /// A snapshot of the OVN L3 objects this reconciler owns, as observed on the
 /// host. Gathered by the actuator from OVSDB; diffed against a plan to find
-/// what to tear down. Tenant logical switches are intentionally absent — their
-/// lifecycle stays with the VM-attach path, not this reconciler.
+/// what to tear down.
 public struct ObservedNetworkTopology: Equatable, Sendable {
     public var routerNames: Set<String>
     public var routerPortNames: Set<String>
@@ -432,6 +481,10 @@ public struct ObservedNetworkTopology: Equatable, Sendable {
     /// `switchRouterPortNames` because the actuator filters that one on
     /// `portType == "router"`.
     public var serviceLocalPortNames: Set<String>
+    /// The switches of the tenant networks that still have rows here: the switch
+    /// itself, or `DHCP_Options` rows that outlived it. Both are root tables, so
+    /// nothing in OVN collects either once the network is gone (STR-387).
+    public var tenantSwitchNames: Set<String>
 
     public init(
         routerNames: Set<String> = [],
@@ -440,7 +493,8 @@ public struct ObservedNetworkTopology: Equatable, Sendable {
         externalSwitchNames: Set<String> = [],
         snatRules: Set<SNATRuleKey> = [],
         dnatRules: Set<DNATRuleKey> = [],
-        serviceLocalPortNames: Set<String> = []
+        serviceLocalPortNames: Set<String> = [],
+        tenantSwitchNames: Set<String> = []
     ) {
         self.routerNames = routerNames
         self.routerPortNames = routerPortNames
@@ -449,12 +503,13 @@ public struct ObservedNetworkTopology: Equatable, Sendable {
         self.snatRules = snatRules
         self.dnatRules = dnatRules
         self.serviceLocalPortNames = serviceLocalPortNames
+        self.tenantSwitchNames = tenantSwitchNames
     }
 
     public var isEmpty: Bool {
         routerNames.isEmpty && routerPortNames.isEmpty && switchRouterPortNames.isEmpty
             && externalSwitchNames.isEmpty && snatRules.isEmpty && dnatRules.isEmpty
-            && serviceLocalPortNames.isEmpty
+            && serviceLocalPortNames.isEmpty && tenantSwitchNames.isEmpty
     }
 
     /// Merge another topology's identities into this one.
@@ -466,6 +521,7 @@ public struct ObservedNetworkTopology: Equatable, Sendable {
         snatRules.formUnion(other.snatRules)
         dnatRules.formUnion(other.dnatRules)
         serviceLocalPortNames.formUnion(other.serviceLocalPortNames)
+        tenantSwitchNames.formUnion(other.tenantSwitchNames)
     }
 }
 
@@ -482,6 +538,21 @@ public enum NetworkTeardownAction: Equatable, Sendable {
     case routerPort(name: String)
     case externalSwitch(name: String)
     case router(name: String)
+    /// Last, so the ports the actions above remove are already off the switch:
+    /// it is only deleted once nothing is attached to it.
+    case tenantSwitch(name: String)
+}
+
+/// What `NetworkActuator.ensureUplink` found for a router that wants egress.
+public enum UplinkState: Equatable, Sendable {
+    /// The uplink is realized; NAT can be programmed over it.
+    case ready
+    /// No usable uplink this pass (a configuration error, or another host is the
+    /// gateway). Nothing new is programmed and nothing live is touched.
+    case unavailable
+    /// The operator removed this host's uplink configuration and no other host
+    /// is the gateway, so what an earlier configuration realized is torn down.
+    case withdrawn
 }
 
 /// OVN object identities that teardown must never touch, regardless of the plan.
@@ -679,6 +750,8 @@ public enum NetworkReconciler {
             for fip in network.floatingIPs.values {
                 protected.dnatRules.insert(DNATRuleKey(router: routerName, externalIP: fip.externalIp))
             }
+            protected.tenantSwitchNames.insert(
+                OVNNaming.switchName(networkId: validatedProtocolUUID(network.networkID)))
             // A stale network keeps *both* its localports, unconditionally
             // rather than only when the matching flag is set: over-protection
             // defers a teardown by one sync, under-protection drops a live
@@ -721,12 +794,14 @@ public enum NetworkReconciler {
     /// (SNAT rules and peered ports before their routers/switches). Objects in
     /// `protected` are never torn down — they belong to a network still present
     /// in the sync whose (stale) generation kept it out of the applied plan.
+    /// `withdrawnUplinks` names the routers whose uplink configuration is gone.
     public static func teardownActions(
         desired: NetworkTopologyPlan,
         observed: ObservedNetworkTopology,
-        protected: ProtectedTopology = ProtectedTopology()
+        protected: ProtectedTopology = ProtectedTopology(),
+        withdrawnUplinks: Set<String> = []
     ) -> [NetworkTeardownAction] {
-        let want = desired.expectedTopology
+        let want = desired.expectedTopology(withoutUplinksOn: withdrawnUplinks)
         var actions: [NetworkTeardownAction] = []
 
         for rule in observed.dnatRules.subtracting(want.dnatRules).sorted(by: dnatOrder)
@@ -756,6 +831,10 @@ public enum NetworkReconciler {
         for name in observed.routerNames.subtracting(want.routerNames).sorted()
         where !protected.routerNames.contains(name) {
             actions.append(.router(name: name))
+        }
+        for name in observed.tenantSwitchNames.subtracting(want.tenantSwitchNames).sorted()
+        where !protected.tenantSwitchNames.contains(name) {
+            actions.append(.tenantSwitch(name: name))
         }
         return actions
     }
@@ -904,6 +983,8 @@ public enum NetworkReconciler {
                 }.map { validatedProtocolUUID($0.networkID) })
         case .router(let name):
             return routerIdentityOwners(name, in: networks)
+        case .tenantSwitch(let name):
+            return switchOwners(name, in: networks)
         }
     }
 }
@@ -927,9 +1008,14 @@ public protocol NetworkActuator: Sendable {
     /// Create the tenant router port and its peering `type=router` switch port.
     func ensureRouterPort(_ port: DesiredRouterPort, onRouter routerName: String) async throws
     /// Ensure the external uplink attachment (external switch + localnet + a
-    /// gateway router port) for a router that needs SNAT. Returns false when the
-    /// host has no detectable uplink, in which case SNAT is skipped this pass.
-    func ensureUplink(for router: DesiredRouter) async throws -> Bool
+    /// gateway router port) for a router that needs SNAT. Anything but `.ready`
+    /// skips NAT this pass; `.withdrawn` also tears down what is there. Must
+    /// not remove anything itself: only the reconciler knows what is protected.
+    func ensureUplink(for router: DesiredRouter) async throws -> UplinkState
+    /// Remove the default routes a withdrawn uplink installed on the router.
+    /// Separate from the teardown actions because the topology snapshot doesn't
+    /// carry static routes.
+    func removeUplinkRoutes(for router: DesiredRouter) async throws
     func ensureSNAT(router routerName: String, logicalIP: String) async throws
     func removeSNAT(router routerName: String, logicalIP: String) async throws
     /// Ensure a floating IP's `dnat_and_snat` rule (issue #344), re-pointing
@@ -948,6 +1034,10 @@ public protocol NetworkActuator: Sendable {
     func removeRouterPort(name: String) async throws
     func removeExternalSwitch(name: String) async throws
     func removeRouter(name: String) async throws
+    /// Remove a deleted network's switch and its `DHCP_Options` rows. Leaves
+    /// both alone, without failing, while a port is still on the switch: the
+    /// workload it belongs to is removed first, and a later pass finishes this.
+    func removeTenantSwitch(name: String) async throws
     /// The Strato-managed `DNS` rows in the northbound database, with the
     /// switches currently referencing each (STR-39). Rows without the managed
     /// marker are never reported: an operator's own rows in the shared `DNS`
@@ -1014,6 +1104,7 @@ extension NetworkReconciler {
             }
         }
 
+        var withdrawnUplinks = Set<String>()
         for router in topology.routers {
             let affectedRouterIDs = routerOwners(router.name, in: networks)
             let affectedUplinkIDs = uplinkOwners(router, in: networks)
@@ -1052,17 +1143,35 @@ extension NetworkReconciler {
                 }
                 continue
             }
-            var uplinkReady = false
+            var uplink = UplinkState.unavailable
             if let failure = await observeAttempt(
                 logger, "ensure uplink for \(router.name)",
                 affectedNetworkIds: affectedUplinkIDs,
                 {
-                    uplinkReady = try await actuator.ensureUplink(for: router)
+                    uplink = try await actuator.ensureUplink(for: router)
                 })
             {
                 failures.append(failure)
             }
-            guard uplinkReady else {
+            // A network skipped as stale may still be using this router's uplink,
+            // so all of it waits, this router's other networks included: taking
+            // only part of it away would cut the protected network's egress.
+            if uplink == .withdrawn,
+                !protected.externalSwitchNames.contains(OVNNaming.externalSwitchName(routerKey: router.routerKey))
+            {
+                if let failure = await observeAttempt(
+                    logger, "remove uplink routes from \(router.name)",
+                    affectedNetworkIds: affectedUplinkIDs,
+                    {
+                        try await actuator.removeUplinkRoutes(for: router)
+                    })
+                {
+                    failures.append(failure)
+                } else {
+                    withdrawnUplinks.insert(router.name)
+                }
+            }
+            guard uplink == .ready else {
                 logger.warning(
                     "No detectable host uplink; skipping SNAT this pass",
                     metadata: ["router": .string(router.name)])
@@ -1116,7 +1225,9 @@ extension NetworkReconciler {
         }
 
         let observed = try await actuator.observeTopology()
-        for action in teardownActions(desired: topology, observed: observed, protected: protected) {
+        for action in teardownActions(
+            desired: topology, observed: observed, protected: protected, withdrawnUplinks: withdrawnUplinks)
+        {
             if let failure = await observeAttempt(
                 logger, "teardown \(action)",
                 affectedNetworkIds: teardownOwners(action, in: networks),
@@ -1136,6 +1247,8 @@ extension NetworkReconciler {
                         try await actuator.removeExternalSwitch(name: name)
                     case .router(let name):
                         try await actuator.removeRouter(name: name)
+                    case .tenantSwitch(let name):
+                        try await actuator.removeTenantSwitch(name: name)
                     }
                 })
             {
