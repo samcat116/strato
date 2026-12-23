@@ -583,7 +583,10 @@ the Cedar a ceiling compiles to.
 - **Bare org membership grants `org:read` and `project:create` — nothing
   else.** Org members do not implicitly see any project; all project access is
   via explicit bindings. (This deliberately reverses the pre-Cedar
-  behavior.)
+  behavior.) The create routes decide `project:create` itself, on the
+  organization or the folder the project goes in, so a guardrail forbidding
+  it or a credential without it stops a member. Membership does not carry
+  `group:read`: listing groups and their members needs `viewer` or above.
 - **Creating a resource writes an ordinary binding for the creator** in the
   same transaction — visible, listable, revocable. There is no implicit,
   un-revocable `owner` relation living on the resource. This also fixes
