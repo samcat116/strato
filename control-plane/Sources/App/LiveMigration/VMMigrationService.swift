@@ -57,18 +57,17 @@ struct VMMigrationService {
         do {
             guard let targetID = UUID(uuidString: selected) else { throw SchedulerError.noAvailableAgents }
             return try await db.transaction { tx in
+                let lockedVolumes = try await VMMigration.lockVolumes(of: vmID, on: tx)
                 guard try await vm.lockAndRefresh(on: tx), let current = try await VM.find(vmID, on: tx) else {
                     throw Abort(.notFound, reason: "VM not found")
                 }
                 // Asked again of the rows as they are now that nothing can
                 // change the VM, its volumes or the members of its site.
-                for volume in try await Volume.query(on: tx).filter(\.$vm.$id == vmID).sort(\.$id).all() {
-                    _ = try await volume.lockAndRefresh(on: tx)
-                }
                 try await Site.lockMembership(subject.source.$site.id, for: .share, on: tx)
                 let currentSubject = try await Subject.load(current, on: tx)
                 guard current.generation == subject.vm.generation,
                     currentSubject.sourceID == subject.sourceID,
+                    Set(currentSubject.volumes.compactMap(\.id)) == lockedVolumes,
                     SchedulerService.placementRequirements(
                         for: current, architecture: subject.source.cpuArchitecture,
                         siteID: currentSubject.hasInterfaces ? subject.source.$site.id : nil, diskBytes: 0)

@@ -367,8 +367,10 @@ extension Site {
     enum MembershipLock: String {
         /// For a decision that rests on which agents belong to the site.
         case share = "FOR SHARE"
-        /// For taking an agent out of the site.
-        case update = "FOR UPDATE"
+        /// For taking an agent out of the site. Lets a transaction that only
+        /// refers to the site by foreign key go on, or two agents moving in
+        /// opposite directions would wait for each other.
+        case update = "FOR NO KEY UPDATE"
     }
 
     /// Holds the site's membership still until the transaction ends.

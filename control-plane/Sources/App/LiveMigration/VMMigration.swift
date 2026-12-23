@@ -267,11 +267,27 @@ extension VMMigration {
         _ body: @escaping @Sendable (VMMigration, VM, any Database) async throws -> Result
     ) async throws -> Result? {
         try await db.transaction { tx in
-            guard let vmID = try await find(id, on: tx)?.$vm.id, let vm = try await VM.find(vmID, on: tx),
-                try await vm.lockAndRefresh(on: tx), let migration = try await find(id, on: tx)
-            else { return nil }
+            guard let vmID = try await find(id, on: tx)?.$vm.id, let vm = try await VM.find(vmID, on: tx) else {
+                return nil
+            }
+            try await lockVolumes(of: vmID, on: tx)
+            guard try await vm.lockAndRefresh(on: tx), let migration = try await find(id, on: tx) else { return nil }
             return try await body(migration, vm, tx)
         }
+    }
+
+    /// Locks the volumes attached to a VM and returns which they are. Goes
+    /// before the VM's own lock, the order in which an attachment and the
+    /// removal of a VM take them. A volume can still be attached until the VM
+    /// is locked too, so whoever depends on the set has to look again then.
+    @discardableResult
+    static func lockVolumes(of vmID: UUID, on tx: any Database) async throws -> Set<UUID> {
+        var locked: Set<UUID> = []
+        for volume in try await Volume.query(on: tx).filter(\.$vm.$id == vmID).sort(\.$id).all()
+        where try await volume.lockAndRefresh(on: tx) {
+            locked.insert(try volume.requireID())
+        }
+        return locked
     }
 }
 
