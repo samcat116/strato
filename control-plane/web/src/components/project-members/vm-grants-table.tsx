@@ -51,7 +51,7 @@ export function VMGrantsTable({
 }: VMGrantsTableProps) {
   const { data: roles = [], isLoading: rolesLoading } = useBindableRoles(
     "project",
-    projectId
+    canManage ? projectId : ""
   );
   const setRole = useSetProjectWorkloadRole(projectId);
   const revoke = useRevokeProjectWorkload(projectId);

@@ -39,4 +39,17 @@ export const auditEventsApi = {
   list(filters: AuditEventFilters = {}, signal?: AbortSignal): Promise<AuditEventListResponse> {
     return api.get<AuditEventListResponse>("/api/audit-events", toParams(filters), signal);
   },
+
+  // Organization admins: the trail of one organization.
+  listForOrganization(
+    organizationId: string,
+    filters: AuditEventFilters = {},
+    signal?: AbortSignal
+  ): Promise<AuditEventListResponse> {
+    return api.get<AuditEventListResponse>(
+      `/api/organizations/${organizationId}/audit-events`,
+      toParams(filters),
+      signal
+    );
+  },
 };

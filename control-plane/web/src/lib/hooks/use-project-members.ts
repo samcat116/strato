@@ -34,12 +34,6 @@ export function useVMProjectGrant(vmId: string, enabled = true) {
   });
 }
 
-function useInvalidateMembers(projectId: string) {
-  const queryClient = useQueryClient();
-  return () =>
-    queryClient.invalidateQueries({ queryKey: ["project-members", projectId] });
-}
-
 function useInvalidateWorkloadGrants(projectId: string) {
   const queryClient = useQueryClient();
   return () =>
@@ -49,50 +43,6 @@ function useInvalidateWorkloadGrants(projectId: string) {
       }),
       queryClient.invalidateQueries({ queryKey: ["vm-project-grant"] }),
     ]);
-}
-
-export function useGrantProjectMember(projectId: string) {
-  const invalidate = useInvalidateMembers(projectId);
-  return useMutation({
-    mutationFn: ({ userEmail, role }: { userEmail: string; role: ProjectRole }) =>
-      projectMembersApi.grant(projectId, userEmail, role),
-    onSuccess: invalidate,
-  });
-}
-
-export function useUpdateProjectMemberRole(projectId: string) {
-  const invalidate = useInvalidateMembers(projectId);
-  return useMutation({
-    mutationFn: ({ userId, role }: { userId: string; role: ProjectRole }) =>
-      projectMembersApi.updateRole(projectId, userId, role),
-    onSuccess: invalidate,
-  });
-}
-
-export function useRevokeProjectMember(projectId: string) {
-  const invalidate = useInvalidateMembers(projectId);
-  return useMutation({
-    mutationFn: (userId: string) => projectMembersApi.revoke(projectId, userId),
-    onSuccess: invalidate,
-  });
-}
-
-export function useGrantProjectGroup(projectId: string) {
-  const invalidate = useInvalidateMembers(projectId);
-  return useMutation({
-    mutationFn: ({ groupId, role }: { groupId: string; role: ProjectRole }) =>
-      projectMembersApi.grantGroup(projectId, groupId, role),
-    onSuccess: invalidate,
-  });
-}
-
-export function useRevokeProjectGroup(projectId: string) {
-  const invalidate = useInvalidateMembers(projectId);
-  return useMutation({
-    mutationFn: (groupId: string) =>
-      projectMembersApi.revokeGroup(projectId, groupId),
-    onSuccess: invalidate,
-  });
 }
 
 export function useSetProjectWorkloadRole(projectId: string) {

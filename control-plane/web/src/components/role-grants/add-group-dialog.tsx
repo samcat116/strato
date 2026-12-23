@@ -10,7 +10,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -20,61 +19,72 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
+  grantScopeNodeType,
+  useGroups,
   useBindableRoles,
-  useGrantProjectMember,
-  projectMemberErrorMessage,
+  useGrantGroupRole,
+  roleGrantErrorMessage,
 } from "@/lib/hooks";
+import type { GrantScope } from "@/lib/api/role-grants";
 import { toast } from "sonner";
 import { warnAboutGrantCeilings } from "@/lib/grant-ceilings";
 
-interface AddMemberDialogProps {
-  projectId: string;
+interface AddGroupDialogProps {
+  scope: GrantScope;
+  organizationId: string;
+  /** Group IDs already granted a role, hidden from the picker. */
+  excludeGroupIds: string[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
 
-export function AddMemberDialog({
-  projectId,
+export function AddGroupDialog({
+  scope,
+  organizationId,
+  excludeGroupIds,
   open,
   onOpenChange,
-}: AddMemberDialogProps) {
-  const grant = useGrantProjectMember(projectId);
+}: AddGroupDialogProps) {
+  const { data: groups = [], isLoading: groupsLoading } =
+    useGroups(organizationId);
+  const grant = useGrantGroupRole(scope);
   const { data: roles = [], isLoading: rolesLoading } = useBindableRoles(
-    "project",
-    projectId
+    grantScopeNodeType(scope),
+    scope.id
   );
-  const [email, setEmail] = useState("");
+  const [groupId, setGroupId] = useState("");
   const [role, setRole] = useState("");
   const selectedRole =
     role || roles.find((candidate) => candidate.name === "editor")?.id || roles[0]?.id || "";
 
+  const available = groups.filter((g) => !excludeGroupIds.includes(g.id));
+
   const handleClose = () => {
     onOpenChange(false);
     setTimeout(() => {
-      setEmail("");
+      setGroupId("");
       setRole("");
     }, 200);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmed = email.trim();
-    if (!trimmed) {
-      toast.error("Please enter the user's email address");
+    if (!groupId) {
+      toast.error("Please select a group");
       return;
     }
     if (!selectedRole) {
-      toast.error("No role is available for this project");
+      toast.error(`No role is available for this ${scope.type}`);
       return;
     }
     const roleName = roles.find((candidate) => candidate.id === selectedRole)?.name ?? selectedRole;
     try {
-      const result = await grant.mutateAsync({ userEmail: trimmed, role: selectedRole });
-      toast.success(`Granted ${trimmed} the ${roleName} role`);
-      warnAboutGrantCeilings(result, `${trimmed}'s ${roleName} role`);
+      const result = await grant.mutateAsync({ groupId, role: selectedRole });
+      toast.success("Group access granted");
+      warnAboutGrantCeilings(result, `The group's ${roleName} role`);
       handleClose();
     } catch (error) {
-      toast.error(projectMemberErrorMessage(error, "Failed to add member"));
+      toast.error(roleGrantErrorMessage(scope, error, "Failed to grant group"));
     }
   };
 
@@ -82,35 +92,56 @@ export function AddMemberDialog({
     <Dialog open={open} onOpenChange={handleClose}>
       <DialogContent className="bg-card border-border text-foreground">
         <DialogHeader>
-          <DialogTitle>Add project member</DialogTitle>
+          <DialogTitle>Grant Group Access</DialogTitle>
           <DialogDescription className="text-muted-foreground">
-            Grant an existing user a role on this project.
+            Give a group a role on this {scope.type}. Every member of the group
+            inherits it.
           </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit}>
           <div className="space-y-4 py-4">
             <div className="space-y-2">
-              <Label htmlFor="pmEmail" className="text-foreground">
-                Email
+              <Label htmlFor="pgGroup" className="text-foreground">
+                Group
               </Label>
-              <Input
-                id="pmEmail"
-                type="email"
-                placeholder="user@example.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="bg-background border-border text-foreground"
-                disabled={grant.isPending}
-                autoFocus
-              />
-              <p className="text-xs text-muted-foreground">
-                The user must already have a Strato account.
-              </p>
+              <Select
+                value={groupId}
+                onValueChange={setGroupId}
+                disabled={grant.isPending || groupsLoading}
+              >
+                <SelectTrigger
+                  id="pgGroup"
+                  className="bg-background border-border text-foreground"
+                >
+                  <SelectValue
+                    placeholder={
+                      groupsLoading ? "Loading groups..." : "Select a group"
+                    }
+                  />
+                </SelectTrigger>
+                <SelectContent className="bg-card border-border">
+                  {available.length === 0 ? (
+                    <div className="px-2 py-1.5 text-sm text-muted-foreground">
+                      No groups available
+                    </div>
+                  ) : (
+                    available.map((g) => (
+                      <SelectItem
+                        key={g.id}
+                        value={g.id}
+                        className="text-foreground focus:bg-accent focus:text-accent-foreground"
+                      >
+                        {g.name}
+                      </SelectItem>
+                    ))
+                  )}
+                </SelectContent>
+              </Select>
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="pmRole" className="text-foreground">
+              <Label htmlFor="pgRole" className="text-foreground">
                 Role
               </Label>
               <Select
@@ -119,7 +150,7 @@ export function AddMemberDialog({
                 disabled={grant.isPending || rolesLoading || roles.length === 0}
               >
                 <SelectTrigger
-                  id="pmRole"
+                  id="pgRole"
                   className="bg-background border-border text-foreground"
                 >
                   <SelectValue />
@@ -132,9 +163,6 @@ export function AddMemberDialog({
                       className="text-foreground focus:bg-accent focus:text-accent-foreground"
                     >
                       {candidate.name}
-                      {candidate.description && (
-                        <> — <span className="text-muted-foreground">{candidate.description}</span></>
-                      )}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -143,8 +171,8 @@ export function AddMemberDialog({
           </div>
 
           <DialogSubmitFooter
-            submitLabel="Add member"
-            pendingLabel="Adding..."
+            submitLabel="Grant Access"
+            pendingLabel="Granting..."
             isPending={grant.isPending}
             disabled={!selectedRole}
             onCancel={handleClose}

@@ -19,7 +19,8 @@ interface OrganizationContextType {
   isLoading: boolean;
   error: unknown;
   switchOrg: (orgId: string) => Promise<void>;
-  refresh: () => Promise<void>;
+  /** Reloads the organizations the user belongs to, and returns them. */
+  refresh: () => Promise<Organization[]>;
 }
 
 const OrganizationContext = createContext<OrganizationContextType | undefined>(
@@ -78,7 +79,8 @@ export function OrganizationProvider({
   }, [userId]);
 
   const refresh = useCallback(async () => {
-    await refetch();
+    const { data = [] } = await refetch();
+    return data;
   }, [refetch]);
 
   return (

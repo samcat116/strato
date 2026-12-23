@@ -1,4 +1,5 @@
-// Project-level role grant endpoints (users, groups, and workloads)
+// Project membership and workload grants. User and group grants are written
+// through `roleGrantsApi`, which folders share.
 
 import { api } from "./client";
 import type {
@@ -22,38 +23,6 @@ export const projectMembersApi = {
 
   getVMProjectGrant(vmId: string, signal?: AbortSignal): Promise<VMProjectGrantResponse> {
     return api.get<VMProjectGrantResponse>(`/api/vms/${vmId}/project-grant`, undefined, signal);
-  },
-
-  grant(
-    projectId: string,
-    userEmail: string,
-    role: ProjectRole
-  ): Promise<GrantWriteResponse> {
-    return api.post(`/api/projects/${projectId}/members`, { userEmail, role });
-  },
-
-  updateRole(
-    projectId: string,
-    userId: string,
-    role: ProjectRole
-  ): Promise<GrantWriteResponse> {
-    return api.patch(`/api/projects/${projectId}/members/${userId}`, { role });
-  },
-
-  revoke(projectId: string, userId: string): Promise<void> {
-    return api.delete(`/api/projects/${projectId}/members/${userId}`);
-  },
-
-  grantGroup(
-    projectId: string,
-    groupID: string,
-    role: ProjectRole
-  ): Promise<GrantWriteResponse> {
-    return api.post(`/api/projects/${projectId}/groups`, { groupID, role });
-  },
-
-  revokeGroup(projectId: string, groupId: string): Promise<void> {
-    return api.delete(`/api/projects/${projectId}/groups/${groupId}`);
   },
 
   grantWorkload(
