@@ -71,9 +71,18 @@ dynamic_ownership = 1
 ```
 
 AppArmor stays **enabled**. If a denial ever appears, fix the profile rather
-than disabling the security driver. Pass `--no-libvirt-config` to leave this
-file to your configuration management — the flag governs the file only; the
-socket unit is still enabled and the agent's account still gets its access.
+than disabling the security driver. The installer adds one rule of its own to
+`/etc/apparmor.d/local/abstractions/libvirt-qemu`, without which no VM can start
+from a Ceph volume. On a host set up before that, run the installer again or add
+the line yourself:
+
+```
+/var/lib/strato/ceph/*/*/ceph.conf r,
+```
+
+Pass `--no-libvirt-config` to leave both files to your configuration management
+— the flag governs the files only; the socket unit is still enabled and the
+agent's account still gets its access.
 
 **libvirt's `default` network is turned off.** `libvirt-daemon-system` defines
 and autostarts a NAT network on Debian/Ubuntu: `virbr0`, a dnsmasq bound to

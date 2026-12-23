@@ -122,6 +122,7 @@ LIBVIRT_MIN_VERSION="11.5.0"
 # older daemon, while a host with no libvirt can still serve Firecracker/krbd.
 LIBVIRT_NAMESPACED_RBD_MIN_VERSION="11.6.0"
 LIBVIRT_QEMU_CONF=/etc/libvirt/qemu.conf
+LIBVIRT_APPARMOR_DIR=/etc/apparmor.d
 
 # SPIRE / telemetry. Versions are pinned for reproducible installs: SPIRE
 # matches the compose spire-server image (deploy/compose/spiffe/Dockerfile);
@@ -797,6 +798,27 @@ configure_libvirt_conf() {
   # /var/lib/strato (issue #902), these two keys have to follow user/group.
 }
 
+# QEMU reads the ceph.conf a Ceph volume's domain names, and libvirt's AppArmor
+# profile admits only /etc/ceph/*.conf. The agent keeps one per credential in its
+# own tree, so add that path to the site-local part of the profile. The keyring
+# beside it stays out of reach: libvirt hands QEMU the key itself. Profiles are
+# compiled when a guest starts, so nothing needs a reload.
+allow_ceph_conf_in_apparmor() {
+  local rule="$STRATO_STATE_DIR/ceph/*/*/ceph.conf r,"
+  local file="$LIBVIRT_APPARMOR_DIR/local/abstractions/libvirt-qemu"
+  [ -f "$LIBVIRT_APPARMOR_DIR/abstractions/libvirt-qemu" ] || return 0
+  if [ -f "$file" ] && grep -qxF "$rule" "$file"; then return 0; fi
+  if [ "$CONFIGURE_LIBVIRT" -eq 0 ]; then
+    log "Leaving $file alone (--no-libvirt-config); Ceph volumes need this line in it: $rule"
+    return 0
+  fi
+  log "Allowing QEMU to read the agent's ceph.conf files in $file"
+  mkdir -p "$(dirname "$file")"
+  # A last line without a newline would swallow the rule.
+  if [ -s "$file" ] && [ -n "$(tail -c 1 "$file")" ]; then echo >> "$file"; fi
+  printf '%s\n' "$rule" >> "$file"
+}
+
 # The agent connects to qemu:///system as itself. root needs no help; any other
 # account needs the libvirt group for the socket and kvm for acceleration. Not
 # governed by --no-libvirt-config: group membership is host state, not this
@@ -865,6 +887,7 @@ enable_libvirt_socket() {
 }
 
 configure_libvirt_conf
+allow_ceph_conf_in_apparmor
 grant_libvirt_access
 enable_libvirt_socket
 disable_libvirt_default_network

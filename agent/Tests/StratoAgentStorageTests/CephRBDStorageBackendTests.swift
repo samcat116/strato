@@ -501,7 +501,9 @@ struct CephRBDStorageBackendTests {
         let calls = await recorder.invocations
         let secretSet = try #require(calls.first { $0.arguments.contains("secret-set-value") })
         #expect(secretSet.arguments.contains("--file"))
-        #expect(secretSet.arguments.contains("--plain"))
+        // The key is base64 already. As plain text it would be encoded twice,
+        // and Ceph would refuse the guest.
+        #expect(!secretSet.arguments.contains("--plain"))
         #expect(!calls.flatMap(\.arguments).contains(where: { $0.contains(Self.secret) }))
         #expect(!calls.flatMap(\.arguments).contains(where: { $0.contains(Self.keyring) }))
     }

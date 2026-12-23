@@ -475,8 +475,9 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         let writer = DurableFileWriter()
 
         // Libvirt needs only the cephx key value, not the whole keyring. Parse
-        // it into a protected file because `--file --plain` is the only safe
-        // virsh interface: the key never appears in argv or a process listing.
+        // it into a protected file because `--file` is the only safe virsh
+        // interface: the key never appears in argv or a process listing. A
+        // cephx key is base64 already, which is what virsh expects by default.
         let secretValue = try Self.parseKey(
             from: configuration.keyring, expectedClientName: configuration.clientName)
         try writer.write(Data(secretValue.utf8), to: secretValuePath, permissions: 0o600)
@@ -504,7 +505,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
                 URL(fileURLWithPath: virshPath),
                 [
                     "secret-set-value", "--secret", configuration.credentialID.lowercased(),
-                    "--file", secretValuePath, "--plain",
+                    "--file", secretValuePath,
                 ])
         } catch {
             retainSecretInput = SubprocessBudget.preserveStaging(after: error)
