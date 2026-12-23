@@ -40,9 +40,13 @@ final class SiteUplinkAddress: Model, @unchecked Sendable {
 // MARK: - DTOs
 
 /// Full-replace (PUT) semantics: an omitted range is removed.
-struct UpdateSiteUplinkAddressesRequest: Content {
-    let cidr: String?
-    let cidr6: String?
+struct UpdateSiteUplinkAddressesRequest: Content, ValidatedRequestBody {
+    var cidr: String?
+    var cidr6: String?
+
+    mutating func validate() throws {
+        (cidr, cidr6) = try SiteUplinkAddressService.validated(self)
+    }
 }
 
 struct SiteUplinkAddressesResponse: Content {

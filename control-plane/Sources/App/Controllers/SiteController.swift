@@ -344,10 +344,10 @@ struct SiteController: RouteCollection {
     func updateUplinkAddresses(req: Request) async throws -> SiteUplinkAddressesResponse {
         let site = try await req.authorizedSite(action: "site:manage")
         let siteID = try site.requireID()
-        let range = try SiteUplinkAddressService.validated(
-            req.content.decode(UpdateSiteUplinkAddressesRequest.self))
+        let request = try req.content.decodeValidated(UpdateSiteUplinkAddressesRequest.self)
         try await DatabaseTransactionRetry.run(on: req.db) { db in
-            try await SiteUplinkAddressService.setRange(range, siteID: siteID, on: db)
+            try await SiteUplinkAddressService.setRange(
+                (request.cidr, request.cidr6), siteID: siteID, on: db)
         }
         await req.application.agentService.syncDesiredStateToFleet()
         return try await SiteUplinkAddressService.response(for: siteID, on: req.db)
