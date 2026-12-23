@@ -22,7 +22,8 @@ scripts/swift-build-cache.sh restore                # both packages
 scripts/swift-build-cache.sh restore control-plane  # one
 ```
 
-It needs the checkout at `/home/user/strato` and no existing build. Files that
+It needs the checkout at `/home/user/strato`, and it skips a package that already
+has a `.build` folder, so run it before `swift package resolve`. Files that
 differ from main are recompiled, so it is safe on any branch. The Swift Build
 Cache workflow republishes it daily. If it refuses or fails, build normally.
 

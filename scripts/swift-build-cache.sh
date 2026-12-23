@@ -31,7 +31,10 @@ pack() {
     shift
     mkdir -p "$out"
     out="$(cd "$out" && pwd)"
-    rm -f "$out"/*
+    if [ -n "$(ls -A "$out")" ]; then
+        echo "$out is not empty; give pack a new or empty directory." >&2
+        exit 1
+    fi
     cd "$root"
     fingerprint >"$out/fingerprint"
     git rev-parse HEAD >"$out/commit"
@@ -57,10 +60,23 @@ PY
 }
 
 restore() {
-    local package
+    local package wanted=()
     cd "$root"
+    # Any .build is left alone, even one with no build in it yet: its dependency
+    # checkouts can hold edits.
+    for package in "$@"; do
+        if [ -e "$package/.build" ]; then
+            echo "$package/.build already exists; leaving it alone. Remove it first to restore." >&2
+        else
+            wanted+=("$package")
+        fi
+    done
+    [ "${#wanted[@]}" -gt 0 ] || exit 1
     work="$(mktemp -d)"
-    trap 'rm -rf "$work"' EXIT
+    # Unpacked beside the destination and moved into place once complete, so an
+    # interrupted restore never leaves a partial .build.
+    staging="$(mktemp -d "$root/.swift-build-cache.XXXXXX")"
+    trap 'rm -rf "$work" "$staging"' EXIT
     fetch() { curl -fsSL --retry 3 -o "$work/$1" "$base_url/$1"; }
     fetch SHA256SUMS
     fetch fingerprint
@@ -70,18 +86,14 @@ restore() {
         echo "The published cache was built for another path, machine or Swift version; build normally." >&2
         exit 1
     fi
-    for package in "$@"; do
-        if [ -e "$package/.build/out" ]; then
-            echo "$package/.build already holds a build; leaving it alone." >&2
-            continue
-        fi
+    for package in "${wanted[@]}"; do
         local parts part
         parts="$(sed -n "s|^[0-9a-f]*  \($package\.tar\.zst\.[0-9]*\)\$|\1|p" "$work/SHA256SUMS" | sort)"
         [ -n "$parts" ] || { echo "The published cache has no $package build." >&2; exit 1; }
         for part in $parts; do fetch "$part"; done
         (cd "$work" && sha256sum --quiet --ignore-missing -c SHA256SUMS)
-        rm -rf "$package/.build"
-        (cd "$work" && for part in $parts; do cat "$part"; rm "$part"; done) | zstd -qdc | tar -xf -
+        (cd "$work" && for part in $parts; do cat "$part"; rm "$part"; done) | zstd -qdc | tar -C "$staging" -xf -
+        mv "$staging/$package/.build" "$package/.build"
         echo "Restored $package/.build"
     done
     python3 - "$work/inputs" <<'PY'

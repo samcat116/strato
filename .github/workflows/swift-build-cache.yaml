@@ -2,7 +2,7 @@ name: Swift Build Cache
 
 # Publishes debug `--build-tests` folders for the agent and control plane from
 # main, so a Claude cloud session can start from them instead of compiling every
-# dependency (see docs/development/cloud-sessions.md).
+# dependency (see docs/agents/cloud-sessions.md).
 #
 # This is not a check: nothing gates on it, and a stale or missing cache only
 # means a slower first build. scripts/swift-build-cache.sh explains why the

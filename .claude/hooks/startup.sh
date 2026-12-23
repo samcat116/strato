@@ -17,6 +17,44 @@ echo "Installing Swift and dependencies for Strato..."
 # manifests (6.4); pinned to match the swift:6.4.0-noble container CI builds in.
 SWIFT_VERSION="6.4.0"
 
+# System packages the toolchain and the builds need. Checked separately from
+# Swift: a preinstalled toolchain says nothing about its dependencies.
+PACKAGES=(
+    binutils
+    git
+    gnupg2
+    libc6-dev
+    libcurl4-openssl-dev
+    libedit2
+    libsqlite3-0
+    libxml2
+    libz3-4
+    pkg-config
+    tzdata
+    unzip
+    zlib1g-dev
+    libssl-dev
+    libsqlite3-dev
+    libncurses6
+    wget
+    ca-certificates
+)
+case "$(. /etc/os-release && echo "$VERSION_ID")" in
+    24.04) PACKAGES+=(libpython3.12t64) ;;
+    22.04) PACKAGES+=(libpython3.10) ;;
+esac
+MISSING=()
+for package in "${PACKAGES[@]}"; do
+    if [ "$(dpkg-query -W -f '${db:Status-Status}' "$package" 2> /dev/null)" != "installed" ]; then
+        MISSING+=("$package")
+    fi
+done
+if [ "${#MISSING[@]}" -gt 0 ]; then
+    echo "Installing system dependencies: ${MISSING[*]}"
+    apt-get update -qq
+    apt-get install -y -qq "${MISSING[@]}"
+fi
+
 # Check if a new enough Swift is already installed. A preinstalled older
 # toolchain can't build the packages, so fall through and install ours.
 if command -v swift &> /dev/null; then
@@ -38,8 +76,8 @@ fi
 # toolchain rather than assuming 22.04/x86_64.
 UBUNTU_VERSION_ID=$(. /etc/os-release && echo "$VERSION_ID")
 case "$UBUNTU_VERSION_ID" in
-    24.04) SWIFT_PLATFORM="ubuntu24.04"; SWIFT_PLATFORM_DIR="ubuntu2404"; PYTHON_LIB="libpython3.12" ;;
-    22.04) SWIFT_PLATFORM="ubuntu22.04"; SWIFT_PLATFORM_DIR="ubuntu2204"; PYTHON_LIB="libpython3.10" ;;
+    24.04) SWIFT_PLATFORM="ubuntu24.04"; SWIFT_PLATFORM_DIR="ubuntu2404" ;;
+    22.04) SWIFT_PLATFORM="ubuntu22.04"; SWIFT_PLATFORM_DIR="ubuntu2204" ;;
     *)
         echo "Unsupported Ubuntu release '$UBUNTU_VERSION_ID'; expected 22.04 or 24.04" >&2
         exit 1
@@ -54,33 +92,6 @@ case "$(uname -m)" in
         exit 1
         ;;
 esac
-
-# Update package lists
-echo "Updating package lists..."
-apt-get update -qq
-
-# Install system dependencies needed for Swift
-echo "Installing system dependencies..."
-apt-get install -y -qq \
-    binutils \
-    git \
-    gnupg2 \
-    libc6-dev \
-    libcurl4-openssl-dev \
-    libedit2 \
-    libsqlite3-0 \
-    libxml2 \
-    libz3-4 \
-    pkg-config \
-    tzdata \
-    unzip \
-    zlib1g-dev \
-    libssl-dev \
-    libsqlite3-dev \
-    libncurses6 \
-    "$PYTHON_LIB" \
-    wget \
-    ca-certificates
 
 echo "Installing Swift ${SWIFT_VERSION} (${SWIFT_PLATFORM})..."
 SWIFT_PACKAGE="swift-${SWIFT_VERSION}-RELEASE-${SWIFT_PLATFORM}"
