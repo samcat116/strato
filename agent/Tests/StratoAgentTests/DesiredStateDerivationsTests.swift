@@ -41,6 +41,34 @@ struct DesiredStateDerivationsTests {
                     sandboxId: "00000000-0000-0000-0000-000000000001", nicIndex: 0))
     }
 
+    @Test("A VM about to arrive by live migration has its networks served before it does")
+    func arrivingVM() throws {
+        let vmId = UUID(uuidString: "00000000-0000-0000-0000-000000000009")!
+        let vm = DesiredVMState(
+            vmId: vmId, hypervisorType: .qemu,
+            spec: VMSpec(
+                cpus: 1, memoryBytes: 1 << 30, boot: .disk(firmware: nil),
+                networks: [
+                    NetworkSpec(
+                        network: "a", networkId: networkA, securityGroupIds: [group], metadataEnabled: true)
+                ]),
+            desiredStatus: .running, generation: 3)
+        var message = DesiredStateMessage(vms: [])
+        message.migrations.values = [
+            .target(
+                migrationId: UUID(), directive: .run, peerSPIFFEID: "spiffe://strato.local/agent/a", vm: vm,
+                volumes: [])
+        ]
+
+        let arriving = try DesiredStateDerivations(message: message)
+        #expect(arriving.metadataNetworkIDs == [networkA])
+        #expect(arriving.portMemberships.map(\.securityGroupIds) == [[group]])
+
+        // Once it is this host's own, it is listed twice for a moment.
+        message.vms.values = [vm]
+        #expect(try DesiredStateDerivations(message: message).portMemberships.count == 1)
+    }
+
     @Test("An absent resolver opinion stays absent")
     func absentResolverOpinion() throws {
         let message = DesiredStateMessage(

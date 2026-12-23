@@ -91,12 +91,43 @@ protocol NetworkServiceProtocol: Sendable {
     /// Latest native LB programming view. Nil means this service is not the
     /// site's topology author (or has not received a v43 opinion).
     func observedLoadBalancers() async -> [ObservedLoadBalancerState]?
+
+    // Live migration (STR-13). Both hosts of a migration share the VM's logical
+    // ports, so none of these creates or deletes one.
+
+    /// The name the two hosts' overlay knows this one by.
+    func chassisName() async throws -> String
+    /// The address the other hosts of the overlay reach this one at.
+    func overlayAddress() async throws -> String
+    /// Allows this host to realize the port next to `sourceChassis`, silent
+    /// until the guest announces itself here. Precedes `createVMNetwork`.
+    func beginPortHandoff(vmId: String, nicIndex: Int, from sourceChassis: String) async throws
+    /// The guest runs here: the port belongs to this host alone.
+    func completePortHandoff(vmId: String, nicIndex: Int) async throws
+    /// Returns the port to an ordinary one. Does nothing to a port that is part
+    /// of a migration between other hosts, or that no longer exists.
+    func clearPortHandoff(vmId: String, nicIndex: Int) async throws
+    /// Removes this host's device for the NIC and leaves the logical port.
+    func releaseLocalPort(vmId: String, nicIndex: Int) async throws
 }
 
 extension NetworkServiceProtocol {
     func inspectDependencyHealth() async -> NetworkDependencyHealth { .healthy }
 
     func observedLoadBalancers() async -> [ObservedLoadBalancerState]? { nil }
+
+    func chassisName() async throws -> String { throw Self.noLiveMigration }
+    func overlayAddress() async throws -> String { throw Self.noLiveMigration }
+    func beginPortHandoff(vmId: String, nicIndex: Int, from sourceChassis: String) async throws {
+        throw Self.noLiveMigration
+    }
+    func completePortHandoff(vmId: String, nicIndex: Int) async throws { throw Self.noLiveMigration }
+    func clearPortHandoff(vmId: String, nicIndex: Int) async throws { throw Self.noLiveMigration }
+    func releaseLocalPort(vmId: String, nicIndex: Int) async throws { throw Self.noLiveMigration }
+
+    private static var noLiveMigration: NetworkError {
+        .invalidConfiguration("live migration needs OVN networking on this host")
+    }
 }
 
 /// Network-fabric observations from one level-triggered pass. This is the

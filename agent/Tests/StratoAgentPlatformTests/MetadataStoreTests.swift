@@ -175,6 +175,20 @@ struct MetadataStoreTests {
         }
     }
 
+    @Test("A VM that comes back by live migration is served again at the generation it left with")
+    func admissionLiftsTheSeal() async {
+        let store = MetadataStore()
+        let vmId = UUID()
+        await store.apply(Self.metadata(vmId, hostname: "here"), generation: 6, for: vmId)
+        await store.withdraw(vmId, generation: 6, because: .tornDown)
+
+        await store.admit(Self.metadata(vmId, hostname: "back"), generation: 6, for: vmId)
+
+        #expect(await store.metadata(for: vmId)?.hostname == "back")
+        // From here on it is an ordinary record again.
+        #expect(await store.apply(Self.metadata(vmId, hostname: "old"), generation: 5, for: vmId) != .applied)
+    }
+
     @Test("A control plane's own nil is reversible; only a withdrawal seals")
     func authoritativeNilStaysReversible() async {
         // "Nothing to serve right now" is a claim the next sync may correct,

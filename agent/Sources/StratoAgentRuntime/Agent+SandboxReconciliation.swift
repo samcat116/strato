@@ -604,7 +604,9 @@ extension Agent {
         var observed: [ObservedVMState] = []
         var reported = Set<String>()
 
-        for (vmId, entry) in managedVMs {
+        // A guest on its way here is still the other host's to report (STR-13).
+        let unarrived = await liveMigrations?.unarrivedVMs ?? []
+        for (vmId, entry) in managedVMs where !unarrived.contains(vmId) {
             guard let uuid = UUID(uuidString: vmId) else { continue }
             let status: VMStatus
             if let service = hypervisorServices[entry.hypervisorType] {
@@ -645,7 +647,7 @@ extension Agent {
         // queued) would fail pending operations on the control plane seconds
         // before the registration sync's adopt converges them. Real adoption
         // failures surface through the reconciler's failure tracking.
-        for (vmId, entry) in orphanedVMs where !reported.contains(vmId) {
+        for (vmId, entry) in orphanedVMs where !reported.contains(vmId) && !unarrived.contains(vmId) {
             guard let uuid = UUID(uuidString: vmId) else { continue }
             let facts = await reconciler.facts(for: vmId)
             observed.append(
@@ -745,7 +747,7 @@ extension Agent {
         let loadBalancers = await networkService?.observedLoadBalancers()
         let storageDevices = await storageDeviceInventory.snapshot()
         let resourceCapture = await captureResourceEnforcement(observedVMs: observed, observedSandboxes: sandboxes)
-        let report = ObservedStateReport(
+        var report = ObservedStateReport(
             agentId: effectiveAgentID,
             vms: observed,
             sandboxes: sandboxes,
@@ -784,6 +786,9 @@ extension Agent {
             // nothing left to delete would otherwise never report anything new.
             confirmedAbsences: confirmedAbsences.isEmpty ? nil : confirmedAbsences
         )
+        // Read last: a phase that settled while the lists above were being read
+        // is then reported no earlier than what it says about them.
+        report.migrations.values = await liveMigrations?.observed ?? []
         // A newer report started while this one was assembling — which is
         // exactly what happens when this one overran its budget and was
         // abandoned. Sending now would apply stale observations on top of

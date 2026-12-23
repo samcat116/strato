@@ -1,0 +1,654 @@
+import Foundation
+import Logging
+import NIOCore
+import NIOPosix
+import StratoAgentCore
+import StratoAgentSPIFFE
+import StratoAgentSPIFFETestSupport
+import StratoShared
+import Synchronization
+import Testing
+
+@testable import StratoAgentRuntime
+
+/// Two coordinators moving one fake guest over the real mTLS link and real Unix
+/// sockets (STR-13). Every scenario ends with the same two questions: did two
+/// copies of the guest ever run at once, and is there exactly one left?
+@Suite("Live migration coordinator", .timeLimit(.minutes(1)))
+struct LiveMigrationCoordinatorTests {
+
+    @Test("A guest moves: it runs on the target, leaves the source, and both sides say so")
+    func movesAGuest() async throws {
+        try await withPair { pair in
+            try await pair.assign()
+            #expect(try await pair.settled() == .init(source: .released, target: .arrived))
+            #expect(pair.world.guest(on: .source) == .absent)
+            #expect(pair.world.guest(on: .target) == .running)
+            #expect(pair.world.receivedBytes == FakeWorld.memoryBytes)
+            #expect(pair.world.events.contains(.arrived))
+            let observed = await pair.source.observed
+            #expect(observed.first?.downtimeMs == 22)
+        }
+    }
+
+    @Test("The source may hear about the migration long before the target does")
+    func sourceFirst() async throws {
+        try await withPair { pair in
+            await pair.applySource(.run)
+            try await Task.sleep(for: .milliseconds(150))
+            #expect(await pair.source.observed.first?.phase == .preparing)
+            // The endpoint it is told about later is the one it then dials.
+            try await pair.assign()
+            #expect(try await pair.settled() == .init(source: .released, target: .arrived))
+        }
+    }
+
+    @Test("A target that cannot prepare refuses, and the guest never stops running where it is")
+    func targetRefuses() async throws {
+        try await withPair { pair in
+            pair.targetHost.failPreparation("no room")
+            try await pair.assign()
+            #expect(try await pair.settled() == .init(source: .retained, target: .absent))
+            #expect(pair.world.guest(on: .source) == .running)
+            #expect(!pair.world.events.contains(.paused))
+            #expect(await pair.source.observed.first?.lastError.contains("no room") == true)
+        }
+    }
+
+    @Test("A VM that is already on the target is refused and left alone, not claimed as arrived")
+    func targetAlreadyHasTheVM() async throws {
+        // Both copies existing is the fault here, so only the outcome counts.
+        try await withPair(checkingSingleCopy: false) { pair in
+            pair.world.place(.running, on: .target)
+            try await pair.assign()
+            #expect(try await pair.settled() == .init(source: .retained, target: .absent))
+            #expect(pair.world.guest(on: .target) == .running)
+            #expect(!pair.world.events.contains(.discarded))
+        }
+    }
+
+    @Test("A send that fails leaves the guest on the source and nothing on the target")
+    func sendFails() async throws {
+        try await withPair { pair in
+            pair.sourceHost.failSend()
+            try await pair.assign()
+            #expect(try await pair.settled() == .init(source: .retained, target: .absent))
+            #expect(pair.world.guest(on: .source) == .running)
+            #expect(pair.world.guest(on: .target) == .absent)
+        }
+    }
+
+    @Test("A target whose hypervisor cannot start the guest gives it back")
+    func targetCannotStart() async throws {
+        try await withPair { pair in
+            pair.targetHost.failStart()
+            try await pair.assign()
+            #expect(try await pair.settled() == .init(source: .retained, target: .absent))
+            #expect(pair.world.guest(on: .source) == .running)
+            #expect(pair.world.guest(on: .target) == .absent)
+        }
+    }
+
+    @Test("Cancelling while memory is still moving keeps the guest on the source")
+    func cancelDuringTransfer() async throws {
+        try await withPair { pair in
+            pair.sourceHost.stallSend()
+            try await pair.assign()
+            try await pair.wait("the transfer to start") { pair.world.guest(on: .source) == .sending }
+            await pair.applySource(.cancel)
+            await pair.applyTarget(.cancel)
+            #expect(try await pair.settled() == .init(source: .retained, target: .absent))
+            #expect(pair.world.guest(on: .source) == .running)
+        }
+    }
+
+    @Test("Cancelling before the target is reachable ends the wait at once")
+    func cancelBeforeConnecting() async throws {
+        try await withPair { pair in
+            await pair.applySource(.run)
+            try await Task.sleep(for: .milliseconds(100))
+            await pair.applySource(.cancel)
+            try await pair.wait("the source to give up") { await pair.source.observed.first?.phase == .retained }
+            #expect(pair.world.guest(on: .source) == .running)
+        }
+    }
+
+    @Test("A target restarted before the hand-over promises never to start the guest")
+    func targetRestartsDuringTransfer() async throws {
+        try await withPair { pair in
+            pair.sourceHost.stallSend()
+            try await pair.assign()
+            try await pair.wait("the transfer to start") { pair.world.guest(on: .source) == .sending }
+            try await pair.restartTarget()
+            #expect(try await pair.settled() == .init(source: .retained, target: .absent))
+            #expect(pair.world.guest(on: .source) == .running)
+            #expect(pair.world.guest(on: .target) == .absent)
+        }
+    }
+
+    @Test("A source that loses the target's answer asks again instead of resuming the guest")
+    func answerLostAfterHandOver() async throws {
+        try await withPair { pair in
+            pair.targetHost.stallStart()
+            try await pair.assign()
+            try await pair.waitForHandOver()
+            // The source restarts with its guest paused, knowing only what its
+            // journal says, while the target has yet to start the guest.
+            try await pair.restartSource()
+            #expect(pair.world.guest(on: .source) == .suspended)
+            pair.targetHost.releaseStart()
+            #expect(try await pair.settled() == .init(source: .released, target: .arrived))
+            #expect(pair.world.guest(on: .target) == .running)
+        }
+    }
+
+    @Test("With the target gone after the hand-over, the guest stays paused until somebody knows better")
+    func targetUnreachableAfterHandOver() async throws {
+        try await withPair { pair in
+            pair.targetHost.stallStart()
+            try await pair.assign()
+            try await pair.waitForHandOver()
+            try await pair.restartSource(peerEndpoint: "127.0.0.1:1")
+            try await Task.sleep(for: .milliseconds(400))
+            #expect(await pair.source.observed.first?.phase == .handedOver)
+            #expect(pair.world.guest(on: .source) == .suspended)
+
+            // The control plane heard the target say it is absent.
+            pair.targetHost.failStart()
+            pair.targetHost.releaseStart()
+            try await pair.wait("the target to give up") { await pair.target.observed.first?.phase == .absent }
+            await pair.applySource(.keepSource, endpoint: "127.0.0.1:1")
+            try await pair.wait("the source to resume") { await pair.source.observed.first?.phase == .retained }
+            #expect(pair.world.guest(on: .source) == .running)
+        }
+    }
+
+    @Test("Told that the target has the guest, a source removes its copy without asking anyone")
+    func releaseDirective() async throws {
+        try await withPair { pair in
+            pair.targetHost.stallStart()
+            try await pair.assign()
+            try await pair.waitForHandOver()
+            pair.targetHost.releaseStart()
+            try await pair.restartSource(peerEndpoint: "127.0.0.1:1")
+            try await pair.wait("arrival") { await pair.target.observed.first?.phase == .arrived }
+            await pair.applySource(.releaseSource, endpoint: "127.0.0.1:1")
+            #expect(try await pair.settled() == .init(source: .released, target: .arrived))
+        }
+    }
+
+    @Test("A source that cannot write its journal does not let the guest leave")
+    func journalUnwritableOnSource() async throws {
+        try await withPair { pair in
+            pair.targetHost.onPrepare {
+                // The next step on the source is recording the transfer.
+                try? FileManager.default.removeItem(atPath: pair.directory(.source))
+                try? Data().write(to: URL(fileURLWithPath: pair.directory(.source)))
+            }
+            try await pair.assign()
+            try await pair.wait("the target to give up") { await pair.target.observed.first?.phase == .absent }
+            #expect(pair.world.guest(on: .source) == .running)
+            #expect(!pair.world.events.contains(.paused))
+        }
+    }
+
+    @Test("Both VM and volumes stay frozen until the control plane drops the migration")
+    func freezeLifetime() async throws {
+        try await withPair { pair in
+            try await pair.assign()
+            _ = try await pair.settled()
+            for coordinator in [pair.source, pair.target] {
+                let freeze = await coordinator.freeze
+                #expect(freeze.vmIds == [pair.vmId.uuidString])
+                #expect(freeze.volumeIds == [pair.volumeId])
+            }
+            #expect(await pair.target.unarrivedVMs.isEmpty)
+
+            pair.targetHost.failClosing(once: true)
+            await pair.target.apply([], volumeIds: { _ in [] })
+            #expect(await pair.target.freeze != .none, "a side that could not clean up is not finished")
+            await pair.target.apply([], volumeIds: { _ in [] })
+            await pair.source.apply([], volumeIds: { _ in [] })
+            #expect(await pair.target.freeze == .none)
+            #expect(await pair.source.freeze == .none)
+            #expect(await pair.target.boundPort == nil, "the port is closed again")
+        }
+    }
+
+    @Test("A migration that disappears before it settles is treated as cancelled")
+    func unlistedMeansCancelled() async throws {
+        try await withPair { pair in
+            pair.sourceHost.stallSend()
+            try await pair.assign()
+            try await pair.wait("the transfer to start") { pair.world.guest(on: .source) == .sending }
+            await pair.source.apply([], volumeIds: { _ in [] })
+            await pair.target.apply([], volumeIds: { _ in [] })
+            #expect(try await pair.settled() == .init(source: .retained, target: .absent))
+            #expect(pair.world.guest(on: .source) == .running)
+        }
+    }
+
+    @Test("Only the named source may offer the guest, and only the VM that was announced")
+    func strangersAreRefused() async throws {
+        try await withPair { pair in
+            await pair.applyTarget(.run, peer: "spiffe://strato.local/agent/someone-else")
+            let endpoint = try await pair.targetEndpoint()
+            await pair.applySource(.run, endpoint: endpoint)
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(await pair.target.observed.first?.phase == .preparing)
+            #expect(pair.world.guest(on: .source) == .running)
+            #expect(!pair.world.events.contains(.prepared))
+        }
+    }
+
+    @Test("An unreadable journal stops the agent from taking part, and says so")
+    func unreadableJournal() async throws {
+        try await withPair { pair in
+            let path = pair.directory(.source) + "/" + LiveMigrationJournal.fileName
+            try Data("{".utf8).write(to: URL(fileURLWithPath: path))
+            try await pair.restartSource()
+            #expect(await pair.source.journalUnreadable)
+            #expect(await pair.source.observed.isEmpty)
+            #expect(pair.world.guest(on: .source) == .running)
+        }
+    }
+
+    // MARK: - Fixture
+
+    private func withPair(
+        checkingSingleCopy: Bool = true, _ body: (Pair) async throws -> Void
+    ) async throws {
+        let pair = try Pair()
+        await pair.start()
+        do { try await body(pair) } catch {
+            await pair.stop()
+            throw error
+        }
+        await pair.stop()
+        if checkingSingleCopy { #expect(!pair.world.ranTwice, "two copies of the guest ran at once") }
+    }
+
+    private struct Settled: Equatable {
+        var source: VMMigrationPhase
+        var target: VMMigrationPhase
+    }
+
+    private final class Pair: @unchecked Sendable {
+        let world = FakeWorld()
+        let vmId = UUID()
+        let volumeId = UUID().uuidString
+        let migrationId = UUID()
+        let sourceHost: FakeHost
+        let targetHost: FakeHost
+        /// Replaced only by the test body, between awaits.
+        private(set) var source: LiveMigrationCoordinator
+        private(set) var target: LiveMigrationCoordinator
+        private let root: String
+        private static let sourceID = "spiffe://strato.local/agent/test-agent"
+        private static let targetID = "spiffe://strato.local/agent/rogue"
+
+        init() throws {
+            let pki = try PinningTestPKI()
+            root = "/tmp/lm-\(UUID().uuidString.prefix(8))"
+            for side in [FakeWorld.Side.source, .target] {
+                try FileManager.default.createDirectory(
+                    atPath: "\(root)/\(side)", withIntermediateDirectories: true)
+            }
+            sourceHost = FakeHost(world, side: .source, svid: pki.agentSVID, socket: "\(root)/out.sock")
+            targetHost = FakeHost(world, side: .target, svid: pki.rogueSVID, socket: "\(root)/in.sock")
+            source = Self.coordinator(sourceHost, "\(root)/source")
+            target = Self.coordinator(targetHost, "\(root)/target")
+        }
+
+        private static func coordinator(_ host: FakeHost, _ directory: String) -> LiveMigrationCoordinator {
+            var timing = LiveMigrationCoordinator.Timing()
+            timing.connectRetry = .milliseconds(20)
+            timing.settleRetry = .milliseconds(20)
+            timing.suspendedGrace = .milliseconds(200)
+            timing.progressInterval = .milliseconds(10)
+            timing.reply = .seconds(10)
+            var logger = Logger(label: "test.live-migration.\(host.side)")
+            logger.logLevel = .critical
+            return LiveMigrationCoordinator(
+                host: host,
+                journal: LiveMigrationJournal(
+                    path: directory + "/" + LiveMigrationJournal.fileName, logger: logger),
+                listenEndpoint: PeerEndpoint(host: "127.0.0.1", port: 0),
+                group: MultiThreadedEventLoopGroup.singleton, logger: logger, timing: timing)
+        }
+
+        func directory(_ side: FakeWorld.Side) -> String { "\(root)/\(side)" }
+
+        func start() async {
+            for coordinator in [source, target] {
+                await coordinator.loadJournal()
+                await coordinator.resume()
+            }
+        }
+
+        func stop() async {
+            targetHost.releaseStart()
+            await source.stop()
+            await target.stop()
+            try? FileManager.default.removeItem(atPath: root)
+        }
+
+        func restartSource(peerEndpoint: String? = nil) async throws {
+            // An agent that dies does not wait for its calls to come back, and
+            // its hypervisor connection goes with it.
+            let old = source
+            let stopping = Task { await old.stop() }
+            source = Self.coordinator(sourceHost, directory(.source))
+            await source.loadJournal()
+            await stopping.value
+            await source.resume()
+            if let peerEndpoint { await applySource(.run, endpoint: peerEndpoint) }
+        }
+
+        func restartTarget() async throws {
+            await target.stop()
+            world.dropIncoming()
+            target = Self.coordinator(targetHost, directory(.target))
+            await target.loadJournal()
+            await target.resume()
+        }
+
+        func applyTarget(_ directive: VMMigrationDirective, peer: String = Pair.sourceID) async {
+            let vm = DesiredVMState(
+                vmId: vmId, hypervisorType: .qemu,
+                spec: VMSpec(cpus: 1, memoryBytes: 1 << 30, boot: .disk(firmware: nil)), desiredStatus: .running,
+                generation: 3)
+            let entry = DesiredVMMigration.target(
+                migrationId: migrationId, directive: directive, peerSPIFFEID: peer, vm: vm, volumes: [])
+            let volumeId = volumeId
+            await target.apply([entry], volumeIds: { _ in [volumeId] })
+        }
+
+        func applySource(_ directive: VMMigrationDirective, endpoint: String? = nil) async {
+            var address = endpoint
+            if address == nil { address = try? await targetEndpoint(patience: .milliseconds(50)) }
+            let entry = DesiredVMMigration.source(
+                migrationId: migrationId, vmId: vmId, directive: directive, peerSPIFFEID: Self.targetID,
+                peerEndpoint: address ?? fallbackEndpoint)
+            let volumeId = volumeId
+            await source.apply([entry], volumeIds: { _ in [volumeId] })
+        }
+
+        /// A closed port, for a source that starts before its target.
+        private let fallbackEndpoint = "127.0.0.1:1"
+
+        func targetEndpoint(patience: Duration = .seconds(5)) async throws -> String {
+            let deadline = ContinuousClock.now + patience
+            while ContinuousClock.now < deadline {
+                if let port = await target.boundPort { return "127.0.0.1:\(port)" }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            throw Timeout(what: "the target's port")
+        }
+
+        func assign() async throws {
+            await applyTarget(.run)
+            await applySource(.run, endpoint: try await targetEndpoint())
+        }
+
+        func settled() async throws -> Settled {
+            try await wait("both sides to settle") {
+                let source = await self.source.observed.first?.phase
+                let target = await self.target.observed.first?.phase
+                return source?.isSettled == true && target?.isSettled == true
+            }
+            return Settled(
+                source: await source.observed.first?.phase ?? .unspecified,
+                target: await target.observed.first?.phase ?? .unspecified)
+        }
+
+        /// The guest is paused on the source, and the target has been told to
+        /// start it. Before it has been told, losing the source means `absent`.
+        func waitForHandOver() async throws {
+            try await wait("the hand-over") {
+                await self.source.observed.first?.phase == .handedOver && self.world.events.contains(.starting)
+            }
+        }
+
+        struct Timeout: Error { let what: String }
+
+        func wait(_ what: String, until condition: () async -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(15)
+            while ContinuousClock.now < deadline {
+                if await condition() { return }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            throw Timeout(what: what)
+        }
+    }
+}
+
+// MARK: - Fakes
+
+/// The one guest, seen from outside both hosts.
+private final class FakeWorld: Sendable {
+    enum Side: Sendable { case source, target }
+    enum Event: Sendable, Equatable { case prepared, paused, starting, arrived, discarded, released }
+
+    static let memoryBytes = 3_000_000
+
+    private struct State {
+        var guests: [Side: MigratingGuestPresence] = [.source: .running, .target: .absent]
+        var ranTwice = false
+        var events: [Event] = []
+        var received = 0
+    }
+    private let state = Mutex(State())
+
+    var ranTwice: Bool { state.withLock { $0.ranTwice } }
+    var events: [Event] { state.withLock { $0.events } }
+    var receivedBytes: Int { state.withLock { $0.received } }
+
+    func guest(on side: Side) -> MigratingGuestPresence { state.withLock { $0.guests[side] ?? .absent } }
+
+    func place(_ presence: MigratingGuestPresence, on side: Side) {
+        state.withLock { state in
+            state.guests[side] = presence
+            let executing = state.guests.values.filter { $0 == .running || $0 == .sending }
+            if executing.count > 1 { state.ranTwice = true }
+        }
+    }
+
+    func record(_ event: Event) { state.withLock { $0.events.append(event) } }
+    func receive(_ count: Int) { state.withLock { $0.received += count } }
+
+    /// libvirt removes an incoming guest when its connection goes away.
+    func dropIncoming() {
+        state.withLock { if $0.guests[.target] == .suspended { $0.guests[.target] = .absent } }
+    }
+}
+
+private struct FakeFailure: Error, LocalizedError {
+    let text: String
+    var errorDescription: String? { text }
+}
+
+private final class FakeHost: LiveMigrationHost {
+    struct Faults {
+        var preparation: String?
+        var onPrepare: (@Sendable () -> Void)?
+        var sendFails = false
+        var sendStalls = false
+        var startFails = false
+        var startStalls = false
+        var closingFails = false
+        var aborted = false
+    }
+
+    let world: FakeWorld
+    let side: FakeWorld.Side
+    private let svid: X509SVID
+    private let socket: String
+    private let faults = Mutex(Faults())
+
+    init(_ world: FakeWorld, side: FakeWorld.Side, svid: X509SVID, socket: String) {
+        self.world = world
+        self.side = side
+        self.svid = svid
+        self.socket = socket
+    }
+
+    var current: (sendFails: Bool, sendStalls: Bool, startFails: Bool, startStalls: Bool, aborted: Bool) {
+        faults.withLock { ($0.sendFails, $0.sendStalls, $0.startFails, $0.startStalls, $0.aborted) }
+    }
+    func failPreparation(_ reason: String) { faults.withLock { $0.preparation = reason } }
+    func onPrepare(_ body: @escaping @Sendable () -> Void) { faults.withLock { $0.onPrepare = body } }
+    func failSend() { faults.withLock { $0.sendFails = true } }
+    func stallSend() { faults.withLock { $0.sendStalls = true } }
+    func failStart() { faults.withLock { $0.startFails = true } }
+    func stallStart() { faults.withLock { $0.startStalls = true } }
+    func releaseStart() { faults.withLock { $0.startStalls = false } }
+    func failClosing(once: Bool) { faults.withLock { $0.closingFails = once } }
+
+    func currentSVID() async throws -> X509SVID { svid }
+    func waitForVMLane(_ vmId: String) async {}
+    func guestPresence(_ vmId: String) async throws -> MigratingGuestPresence { world.guest(on: side) }
+
+    func beginOutgoing(migrationId: UUID, vmId: String) async throws -> any OutgoingMigration {
+        FakeOutgoing(
+            host: self, socketPath: socket,
+            offer: LiveMigrationOffer(
+                migrationId: migrationId, vmId: vmId, domainXML: "<domain/>", persistentXML: "<domain/>",
+                cookie: Data("begin".utf8), vmDirectory: "/vms/a", chassisName: "chassis-a", cpuFeatures: [],
+                entry: VMManifestEntry(
+                    hypervisorType: .qemu, spec: VMSpec(cpus: 1, memoryBytes: 1 << 30, boot: .disk(firmware: nil))),
+                seedISO: nil))
+    }
+    func abortOutgoing(_ vmId: String) async { faults.withLock { $0.aborted = true } }
+    func resumeGuest(_ vmId: String) async throws { world.place(.running, on: side) }
+    func releaseGuest(_ vmId: String) async throws {
+        world.place(.absent, on: side)
+        world.record(.released)
+    }
+
+    func canReceive(_ vmId: String) async throws -> Bool { world.guest(on: side) == .absent }
+    func prepareIncoming(_ desired: DesiredVMMigration, offer: LiveMigrationOffer) async throws
+        -> any IncomingMigration
+    {
+        let (failure, hook) = faults.withLock { ($0.preparation, $0.onPrepare) }
+        hook?()
+        if let failure { throw FakeFailure(text: failure) }
+        let incoming = try await FakeIncoming(host: self, socketPath: socket)
+        world.place(.suspended, on: side)
+        world.record(.prepared)
+        return incoming
+    }
+    func guestArrived(_ vmId: String) async { world.record(.arrived) }
+    func discardIncoming(_ vmId: String) async throws {
+        world.place(.absent, on: side)
+        world.record(.discarded)
+    }
+    func migrationClosed(_ record: LiveMigrationRecord) async throws {
+        let fails = faults.withLock { faults in
+            defer { faults.closingFails = false }
+            return faults.closingFails
+        }
+        if fails { throw FakeFailure(text: "still busy") }
+    }
+    func liveMigrationsDidChange() async {}
+}
+
+/// QEMU's sending half: connects to the relay and writes the guest's memory.
+private struct FakeOutgoing: OutgoingMigration {
+    let host: FakeHost
+    let socketPath: String
+    let offer: LiveMigrationOffer
+
+    func perform(accepted: LiveMigrationAcceptance) async throws -> (cookie: Data, downtimeMs: Int64?) {
+        #expect(accepted.cookie == Data("prepare".utf8))
+        let channel = try await ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+            .connect(unixDomainSocketPath: socketPath) { channel in
+                channel.eventLoop.makeCompletedFuture {
+                    try NIOAsyncChannel<ByteBuffer, ByteBuffer>(wrappingChannelSynchronously: channel)
+                }
+            }
+        host.world.place(.sending, on: host.side)
+        do {
+            try await channel.executeThenClose { _, outbound in
+                try await outbound.write(ByteBuffer(repeating: 0x42, count: FakeWorld.memoryBytes / 2))
+                // libvirt's call is not cancellable; it ends with the job or
+                // with the socket.
+                while host.current.sendStalls {
+                    if host.current.aborted { throw FakeFailure(text: "job aborted") }
+                    guard channel.channel.isActive else { throw FakeFailure(text: "socket closed") }
+                    try? await Task.sleep(for: .milliseconds(5))
+                    if Task.isCancelled { await Task.yield() }
+                }
+                if host.current.sendFails { throw FakeFailure(text: "migration failed") }
+                try await outbound.write(ByteBuffer(repeating: 0x42, count: FakeWorld.memoryBytes / 2))
+                // NIO drops what is still queued when a channel closes; QEMU
+                // has written everything before it does.
+                try await channel.channel.writeAndFlush(ByteBuffer()).get()
+            }
+        } catch {
+            host.world.place(.running, on: host.side)
+            throw error
+        }
+        host.world.place(.suspended, on: host.side)
+        host.world.record(.paused)
+        return (Data("perform".utf8), 22)
+    }
+    func progress() async -> (transferred: Int64, remaining: Int64)? { (1, 2) }
+    func confirm(moved: Bool, cookie: Data) async throws {
+        host.world.place(moved ? .absent : .running, on: host.side)
+    }
+    func close() async {}
+}
+
+/// QEMU's receiving half: listens, reads to the end, starts when told to.
+private final class FakeIncoming: IncomingMigration {
+    let host: FakeHost
+    let socketPath: String
+    let acceptance = LiveMigrationAcceptance(
+        cookie: Data("prepare".utf8), domainXML: "<domain/>", persistentXML: "<domain/>")
+    private let reading: Task<Int, any Error>
+
+    init(host: FakeHost, socketPath: String) async throws {
+        self.host = host
+        self.socketPath = socketPath
+        unlink(socketPath)
+        let server = try await ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+            .bind(unixDomainSocketPath: socketPath) { channel in
+                channel.eventLoop.makeCompletedFuture { try AcceptedConnection(wrapping: channel) }
+            }
+        reading = Task {
+            try await server.executeThenClose { accepted in
+                for try await connection in accepted {
+                    return try await connection.claim().executeThenClose { inbound, _ in
+                        var count = 0
+                        for try await chunk in inbound { count += chunk.readableBytes }
+                        return count
+                    }
+                }
+                return 0
+            }
+        }
+    }
+
+    func finish(succeeded: Bool, cookie: Data) async throws -> Data {
+        host.world.record(.starting)
+        while host.current.startStalls { try? await Task.sleep(for: .milliseconds(5)) }
+        guard succeeded else {
+            host.world.place(.absent, on: host.side)
+            throw FakeFailure(text: "the source gave up")
+        }
+        #expect(cookie == Data("perform".utf8))
+        let count = try await reading.value
+        host.world.receive(count)
+        if host.current.startFails {
+            host.world.place(.absent, on: host.side)
+            throw FakeFailure(text: "could not start")
+        }
+        host.world.place(.running, on: host.side)
+        return Data("finish".utf8)
+    }
+    func close() async {
+        reading.cancel()
+        host.world.dropIncoming()
+    }
+}

@@ -147,6 +147,7 @@ let package = Package(
             dependencies: [
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOPosix", package: "swift-nio"),
+                .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
                 .product(name: "NIOHTTP1", package: "swift-nio"),
                 .product(name: "NIOWebSocket", package: "swift-nio"),
                 .product(name: "NIOSSL", package: "swift-nio-ssl"),
@@ -205,10 +206,21 @@ let package = Package(
             path: "Sources/StratoAgent",
             swiftSettings: swiftSettings
         ),
+        .target(
+            name: "StratoAgentSPIFFETestSupport",
+            dependencies: [
+                "StratoAgentSPIFFE",
+                .product(name: "Crypto", package: "swift-crypto"),
+                .product(name: "X509", package: "swift-certificates"),
+            ],
+            path: "Tests/StratoAgentSPIFFETestSupport",
+            swiftSettings: swiftSettings
+        ),
         .testTarget(
             name: "StratoAgentSPIFFETests",
             dependencies: [
                 "StratoAgentSPIFFE",
+                "StratoAgentSPIFFETestSupport",
                 .product(name: "AsyncHTTPClient", package: "async-http-client"),
                 .product(name: "Crypto", package: "swift-crypto"),
                 .product(name: "Logging", package: "swift-log"),
@@ -279,6 +291,8 @@ let package = Package(
             dependencies: [
                 "StratoAgentRuntime",
                 "StratoAgentCore",
+                "StratoAgentSPIFFE",
+                "StratoAgentSPIFFETestSupport",
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOPosix", package: "swift-nio"),
                 .product(name: "NIOHTTP1", package: "swift-nio"),

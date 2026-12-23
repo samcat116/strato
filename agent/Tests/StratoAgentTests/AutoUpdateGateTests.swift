@@ -8,11 +8,13 @@ struct AutoUpdateGateTests {
 
     private func conditions(
         installMode: AgentInstallMode = .supervisedBinary,
-        inFlightReconcileItems: Int = 0
+        inFlightReconcileItems: Int = 0,
+        liveMigrations: Int = 0
     ) -> AutoUpdateGate.Conditions {
         AutoUpdateGate.Conditions(
             installMode: installMode,
-            inFlightReconcileItems: inFlightReconcileItems
+            inFlightReconcileItems: inFlightReconcileItems,
+            liveMigrations: liveMigrations
         )
     }
 
@@ -33,6 +35,12 @@ struct AutoUpdateGateTests {
     func inFlightWorkBlocks() {
         let reason = AutoUpdateGate.blockedReason(conditions(inFlightReconcileItems: 3))
         #expect(reason?.contains("3 reconcile work item(s)") == true)
+    }
+
+    @Test("A live migration blocks until it has ended")
+    func liveMigrationBlocks() {
+        let reason = AutoUpdateGate.blockedReason(conditions(liveMigrations: 1))
+        #expect(reason?.contains("live migration") == true)
     }
 
     @Test("The permanent condition wins when several block at once")

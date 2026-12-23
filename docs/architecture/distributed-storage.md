@@ -420,22 +420,26 @@ before Ceph pools can be the default, not a detail.
 
 ## Live migration
 
-With volumes reachable from any client in the site, migration is a
-compute-side problem:
+With volumes reachable from any client in the site, moving a running VM is a
+compute-side problem. [ADR 0015](../adr/0015-agents-migrate-vms-directly.md)
+records the design; in short:
 
-1. Scheduler picks a target agent that reaches the volume's pool.
-2. QEMU on the target opens the *same* RBD image; the `exclusive-lock`
-   hand-off, not a storage operation, is what serializes the writers. There
-   is no detach/attach dance and no data movement.
-3. QEMU streams RAM and device state over QMP, gated on the existing
-   `supportsLiveMigration` flag.
-4. The OVN logical switch port and `VMNetworkInterface` binding move to the
-   target.
-5. VM ownership moves in the agent manifest; the reconciler converges on
-   both sides, generation guards preventing flap.
+1. The scheduler picks a target agent in the site that reaches every pool the
+   VM uses, has the same CPU model and has room.
+2. The source agent connects to the target agent directly, over mTLS pinned to
+   the identity the control plane named, and offers the VM.
+3. QEMU on the target opens the *same* RBD images with the target's own Ceph
+   credentials. The `exclusive-lock` hand-off, not a storage operation, is what
+   moves write access. There is no detach/attach dance and no data movement.
+4. QEMU streams memory and device state through the two agents while the guest
+   keeps running, then pauses it for the last part.
+5. The OVN logical switch port, and with it the VM's addresses and security
+   groups, is offered to both chassis during the move and ends up on the target.
+6. When the target reports the guest running, the control plane moves the VM and
+   its volumes to it in one transaction and the source removes what is left.
 
-This is materially simpler than the DRBD version, which needed a primary
-role to migrate between hosts in step with the guest.
+The lock is not what prevents two running copies: it is handed over to whoever
+asks. That guarantee comes from the migration record and the agents' journals.
 
 ## Phasing
 
