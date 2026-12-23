@@ -184,8 +184,10 @@ export function VMVolumesCard({ vm }: { vm: VM }) {
                       className="text-warning hover:text-warning hover:bg-warning/10"
                       onClick={() => handleDetach(volume.id!, volume.name)}
                       disabled={
+                        // One detach at a time: a second one started meanwhile
+                        // would be dropped as a repeat of the first.
                         volume.status !== "attached" ||
-                        busyVolumeId === volume.id
+                        busyVolumeId !== null
                       }
                     >
                       {busyVolumeId === volume.id ? (
