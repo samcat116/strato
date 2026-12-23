@@ -1,22 +1,14 @@
 "use client";
 
-import { errorMessage } from "@/lib/errors";
-
-import { useRef, useState, type FormEvent } from "react";
-import { KeyRound, Loader2, Pencil, Plus, Tags, Trash2 } from "lucide-react";
-import { toast } from "sonner";
+import { useRef, useState } from "react";
+import { KeyRound, Pencil, Plus, Tags, Trash2 } from "lucide-react";
+import { changedFields } from "@/lib/changed-fields";
+import { Field } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { FormDialog } from "@/components/ui/form-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { vmsApi } from "@/lib/api/vms";
 import type { VM } from "@/types/api";
@@ -84,7 +76,7 @@ export function VMMetadataCard({ vm, onUpdated }: VMMetadataCardProps) {
           </div>
           <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
             <Pencil className="h-4 w-4" />
-            Edit metadata
+            Edit Metadata
           </Button>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -117,29 +109,24 @@ export function VMMetadataCard({ vm, onUpdated }: VMMetadataCardProps) {
         </CardContent>
       </Card>
 
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="bg-card border-border text-foreground sm:max-w-2xl">
-          {open && (
-            <VMMetadataForm
-              key={`${vm.id}:${vm.updatedAt}`}
-              vm={vm}
-              onClose={() => setOpen(false)}
-              onUpdated={onUpdated}
-            />
-          )}
-        </DialogContent>
-      </Dialog>
+      {open && (
+        <VMMetadataDialog
+          vm={vm}
+          onOpenChange={setOpen}
+          onUpdated={onUpdated}
+        />
+      )}
     </>
   );
 }
 
-function VMMetadataForm({
+function VMMetadataDialog({
   vm,
-  onClose,
+  onOpenChange,
   onUpdated,
 }: {
   vm: VM;
-  onClose: () => void;
+  onOpenChange: (open: boolean) => void;
   onUpdated?: () => void;
 }) {
   const usesIMDS = vm.metadataSource === "imds";
@@ -148,180 +135,147 @@ function VMMetadataForm({
   const [authorizedKeys, setAuthorizedKeys] = useState(() =>
     keysForEditor(vm.sshAuthorizedKeys ?? [])
   );
-  const [isLoading, setIsLoading] = useState(false);
-
-  const handleSubmit = async (event: FormEvent) => {
-    event.preventDefault();
-
-    let parsedTags: Record<string, string>;
-    try {
-      parsedTags = tagsForRequest(tags);
-    } catch (error) {
-      toast.error(errorMessage(error, "Invalid tags"));
-      return;
-    }
-
-    setIsLoading(true);
-    try {
-      await vmsApi.patchMetadata(vm.id, {
-        tags: parsedTags,
-        sshAuthorizedKeys: parseAuthorizedKeys(authorizedKeys),
-      });
-      toast.success(`Instance metadata for "${vm.name}" updated`);
-      onClose();
-      onUpdated?.();
-    } catch (error) {
-      toast.error(
-        errorMessage(error, "Failed to update instance metadata")
-      );
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  // What the editor opened with, so that saving sends only the user's changes
+  // even when the VM is refreshed underneath it.
+  const [initial] = useState(() => ({
+    tags: tagsForRequest(tags),
+    sshAuthorizedKeys: parseAuthorizedKeys(authorizedKeys),
+  }));
 
   return (
-    <>
-      <DialogHeader>
-        <DialogTitle>Edit instance metadata</DialogTitle>
-        <DialogDescription className="text-muted-foreground">
-          Replace the tags and authorized keys published for {vm.name}. Empty
-          fields clear the corresponding list.
-        </DialogDescription>
-      </DialogHeader>
-      <form onSubmit={handleSubmit}>
-        <div className="space-y-5 py-4">
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <Label>Tags</Label>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={isLoading || tags.length >= 64}
-                onClick={() =>
-                  setTags((current) => [
-                    ...current,
-                    { id: `new:${nextTagID.current++}`, key: "", value: "" },
-                  ])
-                }
-              >
-                <Plus className="h-4 w-4" />
-                Add Tag
-              </Button>
-            </div>
-            {tags.length ? (
-              <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
-                {tags.map((tag, index) => (
-                  <div
-                    key={tag.id}
-                    className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_auto] items-start gap-2"
-                  >
-                    <input
-                      value={tag.key}
-                      onChange={(event) =>
-                        setTags((current) =>
-                          current.map((entry) =>
-                            entry.id === tag.id
-                              ? { ...entry, key: event.target.value }
-                              : entry
-                          )
-                        )
-                      }
-                      aria-label={`Tag ${index + 1} key`}
-                      placeholder="environment"
-                      disabled={isLoading}
-                      className="w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring/50 disabled:opacity-50"
-                    />
-                    <Textarea
-                      value={tag.value}
-                      onChange={(event) =>
-                        setTags((current) =>
-                          current.map((entry) =>
-                            entry.id === tag.id
-                              ? { ...entry, value: event.target.value }
-                              : entry
-                          )
-                        )
-                      }
-                      aria-label={`Tag ${index + 1} value`}
-                      placeholder="production"
-                      rows={1}
-                      disabled={isLoading} className="font-mono resize-y"
-                    />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      aria-label={`Remove tag ${index + 1}`}
-                      disabled={isLoading}
-                      onClick={() =>
-                        setTags((current) =>
-                          current.filter((entry) => entry.id !== tag.id)
-                        )
-                      }
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-sm text-muted-foreground">No tags</p>
-            )}
-            <p className="text-xs text-muted-foreground">
-              Up to 64 key/value pairs. Values may span more than one line.
-            </p>
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="vmMetadataAuthorizedKeys">SSH authorized keys</Label>
-            <Textarea
-              id="vmMetadataAuthorizedKeys"
-              value={authorizedKeys}
-              onChange={(event) => setAuthorizedKeys(event.target.value)}
-              placeholder="ssh-ed25519 AAAA... operator@example"
-              rows={7}
-              disabled={isLoading} className="font-mono text-xs resize-y"
-            />
-            <p className="text-xs text-muted-foreground">
-              One OpenSSH public key per line.
-            </p>
-          </div>
-
-          <div className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm text-foreground">
-            {usesIMDS ? (
-              <>
-                Strato publishes these changes to instance metadata without
-                restarting the VM. cloud-init does not apply a rotated key inside an
-                already-running guest; reboot it or explicitly run cloud-init clean
-                and re-run cloud-init. Live rotation requires the VM guest agent.
-              </>
-            ) : (
-              <>
-                This VM bootstraps from an immutable seed ISO. Strato updates its
-                stored and link-local metadata, but cloud-init keeps using the ISO,
-                so an SSH key edit will not take effect even after a normal reboot.
-                Live rotation requires the VM guest agent.
-              </>
-            )}
-          </div>
+    <FormDialog
+      open
+      onOpenChange={onOpenChange}
+      size="lg"
+      title="Edit Instance Metadata"
+      description={`Replace the tags and authorized keys published for ${vm.name}. Empty fields clear the corresponding list.`}
+      submitLabel="Save Metadata"
+      successMessage={`Instance metadata for "${vm.name}" updated`}
+      errorFallback="Failed to update instance metadata"
+      onSubmit={async () => {
+        await vmsApi.patchMetadata(
+          vm.id,
+          changedFields(initial, {
+            tags: tagsForRequest(tags),
+            sshAuthorizedKeys: parseAuthorizedKeys(authorizedKeys),
+          })
+        );
+        onUpdated?.();
+      }}
+    >
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <span className="text-sm leading-none font-medium">Tags</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={tags.length >= 64}
+            onClick={() =>
+              setTags((current) => [
+                ...current,
+                { id: `new:${nextTagID.current++}`, key: "", value: "" },
+              ])
+            }
+          >
+            <Plus className="h-4 w-4" />
+            Add Tag
+          </Button>
         </div>
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={onClose} disabled={isLoading}>
-            Cancel
-          </Button>
-          <Button type="submit" disabled={isLoading}>
-            {isLoading ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Saving...
-              </>
-            ) : (
-              "Save metadata"
-            )}
-          </Button>
-        </DialogFooter>
-      </form>
-    </>
+        {tags.length ? (
+          <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
+            {tags.map((tag, index) => (
+              <div
+                key={tag.id}
+                className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_auto] items-start gap-2"
+              >
+                <Input
+                  value={tag.key}
+                  onChange={(event) =>
+                    setTags((current) =>
+                      current.map((entry) =>
+                        entry.id === tag.id
+                          ? { ...entry, key: event.target.value }
+                          : entry
+                      )
+                    )
+                  }
+                  aria-label={`Tag ${index + 1} key`}
+                  placeholder="environment"
+                  className="font-mono"
+                />
+                <Textarea
+                  value={tag.value}
+                  onChange={(event) =>
+                    setTags((current) =>
+                      current.map((entry) =>
+                        entry.id === tag.id
+                          ? { ...entry, value: event.target.value }
+                          : entry
+                      )
+                    )
+                  }
+                  aria-label={`Tag ${index + 1} value`}
+                  placeholder="production"
+                  rows={1}
+                  className="font-mono resize-y"
+                />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label={`Remove tag ${index + 1}`}
+                  onClick={() =>
+                    setTags((current) =>
+                      current.filter((entry) => entry.id !== tag.id)
+                    )
+                  }
+                >
+                  <Trash2 className="h-4 w-4" />
+                </Button>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">No tags</p>
+        )}
+        <p className="text-xs text-muted-foreground">
+          Up to 64 key/value pairs. Values may span more than one line.
+        </p>
+      </div>
+
+      <Field
+        id="vmMetadataAuthorizedKeys"
+        label="SSH authorized keys"
+        hint="One OpenSSH public key per line."
+      >
+        <Textarea
+          id="vmMetadataAuthorizedKeys"
+          value={authorizedKeys}
+          onChange={(event) => setAuthorizedKeys(event.target.value)}
+          placeholder="ssh-ed25519 AAAA... operator@example"
+          rows={7}
+          className="font-mono text-xs resize-y"
+        />
+      </Field>
+
+      <div className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm text-foreground">
+        {usesIMDS ? (
+          <>
+            Strato publishes these changes to instance metadata without
+            restarting the VM. cloud-init does not apply a rotated key inside an
+            already-running guest; reboot it or explicitly run cloud-init clean
+            and re-run cloud-init. Live rotation requires the VM guest agent.
+          </>
+        ) : (
+          <>
+            This VM bootstraps from an immutable seed ISO. Strato updates its
+            stored and link-local metadata, but cloud-init keeps using the ISO,
+            so an SSH key edit will not take effect even after a normal reboot.
+            Live rotation requires the VM guest agent.
+          </>
+        )}
+      </div>
+    </FormDialog>
   );
 }

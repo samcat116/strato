@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { changedFields } from "@/lib/changed-fields";
 import {
   Dialog,
   DialogContent,
@@ -84,6 +85,15 @@ function StreamForm({
     stream ? stream.eventsRequested.join(" ") : ""
   );
 
+  const values = {
+    name: name.trim(),
+    description: description.trim(),
+    expectedIssuer: expectedIssuer.trim(),
+    expectedAudience: expectedAudience.trim().split(/[\s,]+/).filter(Boolean),
+    eventsRequested: eventsRequested.trim().split(/[\s,]+/).filter(Boolean),
+  };
+  const [initial] = useState(values);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
@@ -96,18 +106,9 @@ function StreamForm({
       return;
     }
 
-    const audienceList = expectedAudience.trim().split(/[\s,]+/).filter(Boolean);
-    const eventsList = eventsRequested.trim().split(/[\s,]+/).filter(Boolean);
-
     try {
       if (isEdit && stream) {
-        const data: UpdateSSFStreamRequest = {
-          name: name.trim(),
-          description: description.trim(),
-          expectedIssuer: expectedIssuer.trim(),
-          expectedAudience: audienceList,
-          eventsRequested: eventsList,
-        };
+        const data: UpdateSSFStreamRequest = changedFields(initial, values);
         // Blank token means "keep the current one"
         if (authToken.trim()) {
           data.authToken = authToken.trim();
@@ -121,9 +122,13 @@ function StreamForm({
           transmitterURL: transmitterURL.trim(),
           authToken: authToken.trim() || undefined,
           expectedIssuer: expectedIssuer.trim() || undefined,
-          expectedAudience: audienceList.length > 0 ? audienceList : undefined,
+          expectedAudience: values.expectedAudience.length > 0
+              ? values.expectedAudience
+              : undefined,
           deliveryMethod,
-          eventsRequested: eventsList.length > 0 ? eventsList : undefined,
+          eventsRequested: values.eventsRequested.length > 0
+              ? values.eventsRequested
+              : undefined,
         });
         toast.success(`Stream "${name.trim()}" created`);
       }
@@ -142,7 +147,7 @@ function StreamForm({
     <>
       <DialogHeader>
         <DialogTitle>
-          {isEdit ? `Edit ${stream?.name}` : "Add SSF Stream"}
+          {isEdit ? `Edit ${stream?.name}` : "Create SSF Stream"}
         </DialogTitle>
         <DialogDescription>
           {isEdit
@@ -156,7 +161,7 @@ function StreamForm({
         disabled={isPending}
         footer={
           <DialogSubmitFooter
-            submitLabel={isEdit ? "Save Changes" : "Add Stream"}
+            submitLabel={isEdit ? "Save Changes" : "Create Stream"}
             pendingLabel={isEdit ? "Saving..." : "Creating..."}
             isPending={isPending}
             onCancel={() => onOpenChange(false)}

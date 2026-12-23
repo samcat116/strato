@@ -181,7 +181,7 @@ export function SSFStreamsSection({ orgId, canManage }: SSFStreamsSectionProps) 
             onClick={openCreate}
           >
             <Plus className="h-4 w-4" />
-            Add Stream
+            Create Stream
           </Button>
         )}
       </CardHeader>

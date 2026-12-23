@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -10,6 +11,10 @@ interface DialogSubmitFooterProps {
   disabled?: boolean;
   destructive?: boolean;
   onCancel: () => void;
+  /** "Close" suits a dialog that stays open after it saves. */
+  cancelLabel?: string;
+  /** Another action on what the dialog shows, such as removing it. */
+  leading?: ReactNode;
 }
 
 export function DialogSubmitFooter({
@@ -19,9 +24,12 @@ export function DialogSubmitFooter({
   disabled = false,
   destructive = false,
   onCancel,
+  cancelLabel = "Cancel",
+  leading,
 }: DialogSubmitFooterProps) {
   return (
     <DialogFooter>
+      {leading && <div className="flex sm:mr-auto">{leading}</div>}
       <Button
         type="button"
         variant="outline"
@@ -29,7 +37,7 @@ export function DialogSubmitFooter({
         className="border-input text-foreground/80 hover:bg-accent"
         disabled={isPending}
       >
-        Cancel
+        {cancelLabel}
       </Button>
       <Button
         type="submit"

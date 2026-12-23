@@ -119,7 +119,7 @@ test.describe("VM workspace behavior", () => {
     await guest.press("Space");
     await expect(page.getByText("Strato guest agent", { exact: true })).toBeHidden();
     await page.locator("summary").filter({ hasText: "Instance metadata" }).click();
-    await page.getByRole("button", { name: "Edit metadata" }).click();
+    await page.getByRole("button", { name: "Edit Metadata" }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Open console" }).click();
