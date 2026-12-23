@@ -232,6 +232,13 @@ public struct SPIRERegistrationService: Sendable {
     /// stable node ID, so without this a renewed node's previous SPIRE identity
     /// would keep working beside the new one. Call before minting the
     /// replacement: deletion is by node ID and would remove the new alias too.
+    ///
+    /// This cuts off a previous agent that is still running. SPIRE attests it
+    /// as `spire/agent/join_token/<token>`, and only the alias connects that to
+    /// the node ID the workload entry is under, so at its next sync it is no
+    /// longer issued the workload identity. The replacement's alias names
+    /// another token. Evicting the node ID would not add to that: it is not an
+    /// attested agent's ID, and SPIRE rejects the call.
     public func withdrawNodeIdentity(named agentName: String) async throws {
         let nodeID = nodeSPIFFEID(agentName: agentName)
         _ = try await tolerateNothingToRemove(0) {
@@ -275,10 +282,11 @@ public struct SPIRERegistrationService: Sendable {
             try await self.api.deleteEntries(spiffeID: nodeID)
         }
 
-        // Entry deletion stops issuance, but a node that already attested
-        // keeps renewing its *agent* SVID for the stable node ID — and would
-        // regain workload issuance the moment a replacement grant recreates
-        // the entry. Evict it so re-joining requires a fresh join token.
+        // Entry deletion stops issuance, and without its alias a node that
+        // attested with a join token doesn't regain it when a replacement
+        // grant recreates the workload entry. This also evicts an agent that
+        // attested as the node ID itself; for join tokens there is none, and
+        // SPIRE's refusal counts as nothing to remove.
         let evicted = try await tolerateNothingToRemove(false) {
             try await self.api.evictAgent(spiffeID: nodeID)
         }
