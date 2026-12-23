@@ -385,7 +385,9 @@ already use (`storage.md`, "Why agents still fetch through the control
 plane").
 
 Separately, and independently of the block work: Ceph RGW speaks S3, so it
-can back `ImageObjectStore`'s existing `s3` mode with no code change.
+can back `ImageObjectStore`'s existing `s3` mode with no code change. Offering
+buckets to tenants through RGW is decided in
+[ADR 0014](../adr/0014-ceph-rgw-for-object-storage.md) and not built yet.
 
 ## Snapshots and backup
 

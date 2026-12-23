@@ -280,13 +280,15 @@ extension Agent: LiveMigrationHost {
             // This host's device first: with the restriction gone, OVN lets any
             // chassis that has one claim the port.
             try await networkOrchestrator.releaseLocalPorts(vmId: vmId, networks: entry.spec.networks.values)
-            try await networkOrchestrator.clearPortHandoff(vmId: vmId, networks: entry.spec.networks.values)
+            try await networkOrchestrator.clearPortHandoff(
+                vmId: vmId, networks: entry.spec.networks.values, as: .target)
         }
         try await forgetGuest(vmId)
     }
 
     func migrationClosed(_ record: LiveMigrationRecord) async throws {
         guard let entry = migratingEntry(record.vmId) else { return }
-        try await networkOrchestrator.clearPortHandoff(vmId: record.vmId, networks: entry.spec.networks.values)
+        try await networkOrchestrator.clearPortHandoff(
+            vmId: record.vmId, networks: entry.spec.networks.values, as: record.role)
     }
 }

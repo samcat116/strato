@@ -68,6 +68,22 @@ struct MissingInventoryTests {
         }
     }
 
+    @Test("An unreadable migration journal takes the host out of placement and says why")
+    func unreadableMigrationJournal() async throws {
+        try await withAgent { agent, root in
+            await agent.verifyMissingInventories(using: DesiredStateMessage(vms: []))
+            #expect(await agent.getAgentResources().availableMemory > 0)
+            try Data("not json".utf8).write(
+                to: URL(fileURLWithPath: root + "/vms/" + LiveMigrationJournal.fileName))
+            await agent.loadLiveMigrationJournalForTesting()
+            #expect(await agent.presenceIsComplete() == false)
+            let resources = await agent.getAgentResources()
+            #expect(resources.availableCpu == 0 && resources.availableMemory == 0 && resources.availableDisk == 0)
+            #expect(await agent.manifestStatus()?.inventoryComplete == false)
+            #expect(await agent.manifestStatus()?.reason.contains(LiveMigrationJournal.fileName) == true)
+        }
+    }
+
     @Test("Surviving hypervisor guests keep a missing manifest quarantined", arguments: HypervisorType.knownCases)
     func survivingGuest(type: HypervisorType) async throws {
         try await withAgent { agent, root in
@@ -180,6 +196,12 @@ struct MissingInventoryTests {
 }
 
 extension Agent {
+    fileprivate func loadLiveMigrationJournalForTesting() async {
+        let coordinator = makeLiveMigrationCoordinator()
+        await coordinator.loadJournal()
+        liveMigrations = coordinator
+    }
+
     fileprivate func prepareMissingInventoryTest() async {
         for type in HypervisorType.knownCases {
             hypervisorServices[type] = MockHypervisorService(logger: logger, hypervisorType: type)

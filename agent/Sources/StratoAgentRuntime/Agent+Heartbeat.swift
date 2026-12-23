@@ -650,12 +650,14 @@ extension Agent {
         // alternative is what this replaced: a node running 40 VMs whose
         // manifest failed to decode reported its whole machine as free, and
         // `least_loaded` preferentially filled it — over-committing memory on a
-        // host whose guests are all live.
+        // host whose guests are all live. The same goes for a host that cannot
+        // tell which of its VMs it has handed over, since it converges nothing.
+        let workloadsKnown = await presenceIsComplete() && suspensionInventoryKnown
         return HostCapacitySnapshot(
             total: HostReservation(
                 cpus: totalCPU, memoryBytes: totalMemory, diskBytes: totalDisk),
-            reserved: reserved, inventoryKnown: manifestReadFailure == nil && suspensionInventoryKnown,
-            diskInventoryKnown: diskInventoryKnown && manifestReadFailure == nil && suspensionInventoryKnown,
+            reserved: reserved, inventoryKnown: workloadsKnown,
+            diskInventoryKnown: diskInventoryKnown && workloadsKnown,
             hostReservedMemoryBytes: configuration.hostMemoryReserveBytes,
             qemuOverheadBytes: configuration.qemuMemoryOverheadBytes, workloadReservations: workloadReservations)
     }

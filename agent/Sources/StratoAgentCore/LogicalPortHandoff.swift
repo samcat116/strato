@@ -21,12 +21,14 @@ public enum LogicalPortHandoff {
         return options
     }
 
-    /// Back to an ordinary port, unless a later migration that `chassis` has no
-    /// part in owns the restriction by now.
-    public static func clear(_ options: [String: String], for chassis: String) -> [String: String] {
-        guard let requested = options[requestedChassis],
-            requested.split(separator: ",").contains(where: { $0 == chassis })
-        else { return options }
+    /// Back to an ordinary port, unless a later migration owns the restriction
+    /// by now. A chassis that received the guest may be the one that sends it
+    /// next, so it matters which end of the restriction it is at.
+    public static func clear(
+        _ options: [String: String], for chassis: String, as role: LiveMigrationRecord.Role
+    ) -> [String: String] {
+        let chassisInOrder = options[requestedChassis]?.split(separator: ",").map(String.init) ?? []
+        guard (role == .source ? chassisInOrder.first : chassisInOrder.last) == chassis else { return options }
         var options = options
         options[requestedChassis] = nil
         options[activationStrategy] = nil

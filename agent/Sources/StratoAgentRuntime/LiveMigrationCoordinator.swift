@@ -64,7 +64,9 @@ actor LiveMigrationCoordinator {
     /// What `listener` listens on.
     private var servedEndpoint: PeerEndpoint?
     private var stopped = false
-    private(set) var journalUnreadable = false
+    /// Why the journal could not be read, if it could not.
+    private(set) var journalFailure: String?
+    var journalUnreadable: Bool { journalFailure != nil }
     /// Tells tests which port an ephemeral listener got.
     private(set) var boundPort: Int?
 
@@ -88,8 +90,8 @@ actor LiveMigrationCoordinator {
         switch journal.load() {
         case .loaded(let loaded):
             records = Dictionary(loaded.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-        case .unreadable:
-            journalUnreadable = true
+        case .unreadable(let reason):
+            journalFailure = reason
         }
     }
 
@@ -160,7 +162,10 @@ actor LiveMigrationCoordinator {
             desired[record.id] = nil
             if record.phase.isSettled {
                 do {
-                    try await host.migrationClosed(record)
+                    // A later migration of the same VM owns its ports by now,
+                    // and cleans up after both.
+                    let isSuperseded = records.values.contains { $0.vmId == record.vmId && listed.contains($0.id) }
+                    if !isSuperseded { try await host.migrationClosed(record) }
                     records[record.id] = nil
                 } catch {
                     logger.warning("Could not close a live migration yet", metadata: metadata(record, error))
@@ -188,7 +193,9 @@ actor LiveMigrationCoordinator {
                 default: break
                 }
             }
-            if record.role == .target, incoming[id] != nil { workers[id]?.cancel() }
+            // Also while the guest's place is still being prepared: it must not
+            // be accepted afterwards. Settling does not stop for this.
+            if record.role == .target { workers[id]?.cancel() }
         }
         // A target with nothing to undo works only when its peer calls.
         if record.role == .target, record.phase == .preparing, directive(id) == .run { return }
@@ -529,8 +536,15 @@ actor LiveMigrationCoordinator {
     /// host expects; each message still has to name a migration of that peer.
     private func serve(_ stream: SPIFFEPeerStream) async {
         do {
+            // A peer that connects has something to say.
+            var first: LiveMigrationMessage? = try await Self.reply(on: stream, within: timing.reply)
             while !Task.isCancelled {
-                let message = try LiveMigrationEnvelope.decode(await stream.receive())
+                let message: LiveMigrationMessage
+                if let opening = first.take() {
+                    message = opening
+                } else {
+                    message = try LiveMigrationEnvelope.decode(await stream.receive())
+                }
                 let peer = try await stream.peerSPIFFEID()
                 switch message {
                 case .status(let id):
@@ -605,9 +619,13 @@ actor LiveMigrationCoordinator {
         var failure: (any Error)?
         var accepted = false
         do {
+            // An earlier sync may have queued a create for this VM. It has to
+            // happen before the question, not after the answer.
+            await host.waitForVMLane(offer.vmId)
             guard try await host.canReceive(offer.vmId) else {
                 throw LiveMigrationError.notEligible("the target host already has a VM with this id")
             }
+            try Task.checkCancellation()
             // Recorded first, so a restart knows there may be something to undo.
             try transition(id, to: .transferring)
             let session = try await host.prepareIncoming(assignment, offer: offer)

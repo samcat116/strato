@@ -56,10 +56,10 @@ extension NetworkServiceLinux {
         }
     }
 
-    func clearPortHandoff(vmId: String, nicIndex: Int) async throws {
+    func clearPortHandoff(vmId: String, nicIndex: Int, as role: LiveMigrationRecord.Role) async throws {
         let chassis = try await localChassisSystemID()
         try await updatePortOptions(vmId: vmId, nicIndex: nicIndex) {
-            LogicalPortHandoff.clear($0, for: chassis)
+            LogicalPortHandoff.clear($0, for: chassis, as: role)
         }
     }
 

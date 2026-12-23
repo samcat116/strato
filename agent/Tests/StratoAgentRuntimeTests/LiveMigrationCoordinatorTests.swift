@@ -102,6 +102,55 @@ struct LiveMigrationCoordinatorTests {
         }
     }
 
+    @Test("A target cancelled while it still prepares does not accept the guest afterwards")
+    func cancelDuringPreparation() async throws {
+        try await withPair { pair in
+            let (preparing, started) = AsyncStream.makeStream(of: Void.self)
+            let (gate, open) = AsyncStream.makeStream(of: Void.self)
+            pair.targetHost.onPrepare {
+                started.yield()
+                // Like a call into libvirt, this does not notice a cancellation.
+                await Task { for await _ in gate { break } }.value
+            }
+            try await pair.assign()
+            for await _ in preparing { break }
+            await pair.applyTarget(.cancel)
+            open.yield()
+            #expect(try await pair.settled() == .init(source: .retained, target: .absent))
+            #expect(pair.world.guest(on: .source) == .running)
+            #expect(!pair.world.events.contains(.starting))
+        }
+    }
+
+    @Test("A create that was already queued on the target counts before the guest is accepted")
+    func queuedCreateOnTarget() async throws {
+        try await withPair { pair in
+            let world = pair.world
+            pair.targetHost.onLane { world.place(.stopped, on: .target) }
+            try await pair.assign()
+            #expect(try await pair.settled() == .init(source: .retained, target: .absent))
+            #expect(!world.events.contains(.prepared))
+            #expect(!world.events.contains(.discarded), "the VM that was there is not this migration's to remove")
+        }
+    }
+
+    @Test("A cleanup that is overdue does not touch a VM that is already moving again")
+    func supersededCleanup() async throws {
+        try await withPair { pair in
+            try await pair.assign()
+            _ = try await pair.settled()
+            pair.targetHost.failClosing(once: true)
+            await pair.target.apply([], volumeIds: { _ in [] })
+
+            let next = DesiredVMMigration.source(
+                migrationId: UUID(), vmId: pair.vmId, directive: .run, peerSPIFFEID: "spiffe://strato.local/agent/next",
+                peerEndpoint: "127.0.0.1:1")
+            await pair.target.apply([next], volumeIds: { _ in [] })
+            #expect(await pair.target.observed.map(\.role) == [.source], "only the new migration is left")
+            #expect(pair.targetHost.closed == 0)
+        }
+    }
+
     @Test("Cancelling before the target is reachable ends the wait at once")
     func cancelBeforeConnecting() async throws {
         try await withPair { pair in
@@ -489,7 +538,9 @@ private struct FakeFailure: Error, LocalizedError {
 private final class FakeHost: LiveMigrationHost {
     struct Faults {
         var preparation: String?
-        var onPrepare: (@Sendable () -> Void)?
+        var onPrepare: (@Sendable () async -> Void)?
+        var onLane: (@Sendable () -> Void)?
+        var closed = 0
         var sendFails = false
         var sendStalls = false
         var startFails = false
@@ -515,7 +566,9 @@ private final class FakeHost: LiveMigrationHost {
         faults.withLock { ($0.sendFails, $0.sendStalls, $0.startFails, $0.startStalls, $0.aborted) }
     }
     func failPreparation(_ reason: String) { faults.withLock { $0.preparation = reason } }
-    func onPrepare(_ body: @escaping @Sendable () -> Void) { faults.withLock { $0.onPrepare = body } }
+    func onPrepare(_ body: @escaping @Sendable () async -> Void) { faults.withLock { $0.onPrepare = body } }
+    func onLane(_ body: @escaping @Sendable () -> Void) { faults.withLock { $0.onLane = body } }
+    var closed: Int { faults.withLock { $0.closed } }
     func failSend() { faults.withLock { $0.sendFails = true } }
     func stallSend() { faults.withLock { $0.sendStalls = true } }
     func failStart() { faults.withLock { $0.startFails = true } }
@@ -524,7 +577,7 @@ private final class FakeHost: LiveMigrationHost {
     func failClosing(once: Bool) { faults.withLock { $0.closingFails = once } }
 
     func currentSVID() async throws -> X509SVID { svid }
-    func waitForVMLane(_ vmId: String) async {}
+    func waitForVMLane(_ vmId: String) async { faults.withLock { $0.onLane }?() }
     func guestPresence(_ vmId: String) async throws -> MigratingGuestPresence { world.guest(on: side) }
 
     func beginOutgoing(migrationId: UUID, vmId: String) async throws -> any OutgoingMigration {
@@ -549,7 +602,7 @@ private final class FakeHost: LiveMigrationHost {
         -> any IncomingMigration
     {
         let (failure, hook) = faults.withLock { ($0.preparation, $0.onPrepare) }
-        hook?()
+        await hook?()
         if let failure { throw FakeFailure(text: failure) }
         let incoming = try await FakeIncoming(host: self, socketPath: socket)
         world.place(.suspended, on: side)
@@ -567,6 +620,7 @@ private final class FakeHost: LiveMigrationHost {
             return faults.closingFails
         }
         if fails { throw FakeFailure(text: "still busy") }
+        faults.withLock { $0.closed += 1 }
     }
     func liveMigrationsDidChange() async {}
 }

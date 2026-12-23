@@ -113,15 +113,18 @@ struct LiveMigrationStateTests {
         #expect(both == ["mcast_flood": "true", "requested-chassis": "a,b", "activation-strategy": "rarp"])
         let moved = LogicalPortHandoff.complete(both, on: "b")
         #expect(moved == ["mcast_flood": "true", "requested-chassis": "b"])
-        #expect(LogicalPortHandoff.clear(moved, for: "b") == original)
-        #expect(LogicalPortHandoff.clear(both, for: "a") == original)
+        #expect(LogicalPortHandoff.clear(moved, for: "b", as: .target) == original)
+        #expect(LogicalPortHandoff.clear(both, for: "a", as: .source) == original)
+        #expect(LogicalPortHandoff.clear(both, for: "b", as: .target) == original)
     }
 
     @Test("A chassis does not clear a later migration's hold on the port")
     func portHandoffForeign() {
         let later = LogicalPortHandoff.begin([:], from: "bb", to: "c")
-        #expect(LogicalPortHandoff.clear(later, for: "b") == later)
-        #expect(LogicalPortHandoff.clear([:], for: "b").isEmpty)
+        #expect(LogicalPortHandoff.clear(later, for: "b", as: .target) == later)
+        // "bb" received the guest earlier, and is late to clean up after that.
+        #expect(LogicalPortHandoff.clear(later, for: "bb", as: .target) == later)
+        #expect(LogicalPortHandoff.clear([:], for: "b", as: .target).isEmpty)
     }
 
     // MARK: - Freeze
