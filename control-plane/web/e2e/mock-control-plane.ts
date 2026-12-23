@@ -18,7 +18,12 @@ const server = createServer((request, response) => {
     return;
   }
   if (fixtureSession && pathname === "/api/organizations/e2e-org/projects") {
-    response.writeHead(200).end("[]");
+    // The project list is part of the server render, so a test that needs a
+    // project asks for it with a cookie; page.route sees only later requests.
+    const projects = request.headers.cookie?.includes("strato-e2e-project=yes")
+      ? [{ id: "e2e-project", name: "platform", organizationId: "e2e-org", environments: ["development"], defaultEnvironment: "development" }]
+      : [];
+    response.writeHead(200).end(JSON.stringify(projects));
     return;
   }
 

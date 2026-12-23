@@ -15,13 +15,13 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import {
   useCephCluster,
@@ -444,7 +444,7 @@ function CephStorageDialogEditor({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="max-h-[92vh] overflow-y-auto bg-card sm:max-w-[760px]">
+      <DialogContent size="xl">
         <DialogHeader>
           <DialogTitle>Ceph storage · {site?.name}</DialogTitle>
           <DialogDescription>
@@ -463,324 +463,325 @@ function CephStorageDialogEditor({
             {errorMessage(clusterQuery.error, "Failed to load Ceph configuration")}
           </div>
         ) : (
-          <div className="space-y-5 py-2">
-            <form
-              onSubmit={handleClusterSubmit}
-              className="space-y-4 rounded-lg border border-border p-4"
-            >
-              <div className="flex items-start gap-3">
-                <Database className="mt-0.5 h-4 w-4 text-muted-foreground" />
-                <div className="flex-1">
-                  <div className="text-sm font-semibold">External cluster</div>
-                  <div className="mt-0.5 text-xs text-muted-foreground">
-                    {cluster
-                      ? `Registered · health ${cluster.health}`
-                      : "No Ceph cluster is registered for this site."}
-                  </div>
-                  {cluster?.capacity && (
-                    <div
-                      className={
-                        cluster.capacity.acceptsNewStorage
-                          ? "mt-0.5 text-xs text-muted-foreground"
-                          : "mt-0.5 text-xs text-destructive"
-                      }
-                    >
-                      {describeCephCapacity(cluster.capacity)}
-                    </div>
-                  )}
-                </div>
-                {cluster && (
-                  <span className="rounded-full bg-muted px-2 py-1 font-mono text-[10px] uppercase text-muted-foreground">
-                    unmanaged
-                  </span>
-                )}
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-2">
-                  <Label htmlFor="ceph-fsid">Cluster FSID</Label>
-                  <Input
-                    id="ceph-fsid"
-                    value={clusterForm.fsid}
-                    placeholder="00000000-0000-0000-0000-000000000000"
-                    onChange={(event) =>
-                      setClusterForm((current) => ({
-                        ...current,
-                        fsid: event.target.value,
-                      }))
-                    }
-                    disabled={clusterPending || !!cluster}
-                    required
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="ceph-observer-client">Observer client</Label>
-                  <Input
-                    id="ceph-observer-client"
-                    value={clusterForm.clientName}
-                    placeholder="client.strato-observer"
-                    onChange={(event) =>
-                      setClusterForm((current) => ({
-                        ...current,
-                        clientName: event.target.value,
-                      }))
-                    }
-                    disabled={clusterPending}
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="ceph-monitors">Monitor endpoints</Label>
-                <Textarea
-                  id="ceph-monitors"
-                  className="font-mono text-xs md:text-xs"
-                  value={clusterForm.monEndpoints}
-                  placeholder={"v2:10.0.0.10:3300\nv2:[2001:db8::10]:3300"}
-                  onChange={(event) =>
-                    setClusterForm((current) => ({
-                      ...current,
-                      monEndpoints: event.target.value,
-                    }))
-                  }
-                  disabled={clusterPending}
-                  spellCheck={false}
-                  required
-                />
-                <p className="text-xs text-muted-foreground">
-                  One explicit v2 endpoint per line. Agents force secure messenger mode.
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="ceph-observer-keyring">
-                  Observer keyring {cluster && "(leave blank to keep current)"}
-                </Label>
-                <Textarea
-                  id="ceph-observer-keyring"
-                  className="font-mono text-xs md:text-xs"
-                  value={clusterForm.keyring}
-                  placeholder="[client.strato-observer]"
-                  onChange={(event) =>
-                    setClusterForm((current) => ({
-                      ...current,
-                      keyring: event.target.value,
-                    }))
-                  }
-                  disabled={clusterPending}
-                  autoComplete="off"
-                  spellCheck={false}
-                />
-                <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  Encrypted at rest and write-only; it is never returned by the API.
-                </p>
-              </div>
-
-              <div className="flex justify-between gap-3">
-                <div>
-                  {cluster && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      className="text-destructive hover:text-destructive"
-                      onClick={handleDeleteCluster}
-                      disabled={clusterPending}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                      Remove cluster
-                    </Button>
-                  )}
-                </div>
-                <Button type="submit" disabled={clusterPending}>
-                  {clusterPending && <Loader2 className="h-4 w-4 animate-spin" />}
-                  {cluster ? "Save cluster" : "Register cluster"}
-                </Button>
-              </div>
-            </form>
-
+          <Tabs defaultValue="cluster" className="gap-4">
+            {/* Projects can only be given access once there is a cluster. */}
             {cluster && (
-              <form
-                onSubmit={handleAccessSubmit}
-                className="space-y-4 rounded-lg border border-border p-4"
-              >
-                <div>
-                  <div className="text-sm font-semibold">Project isolation</div>
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    Each project gets a fixed RBD namespace and a cephx user scoped
-                    to that namespace. Changing namespaces after images exist is not
-                    supported.
-                  </p>
-                </div>
-
-                <div className="space-y-2">
-                  <Label htmlFor="ceph-project">Project</Label>
-                  <NativeSelect
-                    id="ceph-project"
-                    value={selectedProjectId}
-                    onChange={(event) => setSelectedProjectId(event.target.value)}
-                    disabled={projectsLoading || accessPending}
-                  >
-                    {projectsLoading ? (
-                      <option value="">Loading eligible projects…</option>
-                    ) : projects.length === 0 ? (
-                      <option value="">No manageable projects in this site</option>
-                    ) : null}
-                    {projects.map((project) => (
-                      <option key={project.id} value={project.id}>
-                        {project.name}
-                      </option>
-                    ))}
-                  </NativeSelect>
-                </div>
-
-                {projectPermissionsError || hierarchyQuery.error ? (
-                  <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
-                    {errorMessage(
-                      projectPermissionsError ?? hierarchyQuery.error,
-                      "Failed to determine eligible projects"
+              <TabsList>
+                <TabsTrigger value="cluster">Cluster</TabsTrigger>
+                <TabsTrigger value="access">Project Access</TabsTrigger>
+              </TabsList>
+            )}
+            <TabsContent value="cluster">
+              <form onSubmit={handleClusterSubmit} className="space-y-4">
+                <div className="flex items-start gap-3">
+                  <Database className="mt-0.5 h-4 w-4 text-muted-foreground" />
+                  <div className="flex-1">
+                    <div className="text-sm font-semibold">External cluster</div>
+                    <div className="mt-0.5 text-xs text-muted-foreground">
+                      {cluster
+                        ? `Registered · health ${cluster.health}`
+                        : "No Ceph cluster is registered for this site."}
+                    </div>
+                    {cluster?.capacity && (
+                      <div
+                        className={
+                          cluster.capacity.acceptsNewStorage
+                            ? "mt-0.5 text-xs text-muted-foreground"
+                            : "mt-0.5 text-xs text-destructive"
+                        }
+                      >
+                        {describeCephCapacity(cluster.capacity)}
+                      </div>
                     )}
                   </div>
-                ) : accessQuery.isLoading ? (
-                  <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Loading project access…
+                  {cluster && (
+                    <span className="rounded-full bg-muted px-2 py-1 font-mono text-[10px] uppercase text-muted-foreground">
+                      unmanaged
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-2">
+                    <Label htmlFor="ceph-fsid">Cluster FSID</Label>
+                    <Input
+                      id="ceph-fsid"
+                      value={clusterForm.fsid}
+                      placeholder="00000000-0000-0000-0000-000000000000"
+                      onChange={(event) =>
+                        setClusterForm((current) => ({
+                          ...current,
+                          fsid: event.target.value,
+                        }))
+                      }
+                      disabled={clusterPending || !!cluster}
+                      required
+                    />
                   </div>
-                ) : accessQuery.error ? (
-                  <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
-                    {errorMessage(accessQuery.error, "Failed to load project access")}
+                  <div className="space-y-2">
+                    <Label htmlFor="ceph-observer-client">Observer client</Label>
+                    <Input
+                      id="ceph-observer-client"
+                      value={clusterForm.clientName}
+                      placeholder="client.strato-observer"
+                      onChange={(event) =>
+                        setClusterForm((current) => ({
+                          ...current,
+                          clientName: event.target.value,
+                        }))
+                      }
+                      disabled={clusterPending}
+                      required
+                    />
                   </div>
-                ) : selectedProjectId ? (
-                  <>
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <div className="space-y-2">
-                        <Label htmlFor="ceph-project-client">Scoped client</Label>
-                        <Input
-                          id="ceph-project-client"
-                          value={accessForm.clientName}
-                          onChange={(event) =>
-                            setAccessForm((current) => ({
-                              ...current,
-                              clientName: event.target.value,
-                            }))
-                          }
-                          disabled={accessPending}
-                          required
-                        />
-                      </div>
-                      <div className="space-y-2">
-                        <Label htmlFor="ceph-storage-pool-name">Strato pool name</Label>
-                        <Input
-                          id="ceph-storage-pool-name"
-                          value={accessForm.storagePoolName}
-                          onChange={(event) =>
-                            setAccessForm((current) => ({
-                              ...current,
-                              storagePoolName: event.target.value,
-                            }))
-                          }
-                          disabled={accessPending}
-                          required
-                        />
-                      </div>
-                    </div>
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <div className="space-y-2">
-                        <Label htmlFor="ceph-rbd-pool">Ceph RBD pool</Label>
-                        <Input
-                          id="ceph-rbd-pool"
-                          value={accessForm.cephPoolName}
-                          onChange={(event) =>
-                            setAccessForm((current) => ({
-                              ...current,
-                              cephPoolName: event.target.value,
-                            }))
-                          }
-                          disabled={accessPending}
-                          required
-                        />
-                      </div>
-                      <div className="space-y-2">
-                        <Label htmlFor="ceph-rbd-namespace">RBD namespace</Label>
-                        <Input
-                          id="ceph-rbd-namespace"
-                          value={accessForm.namespace}
-                          onChange={(event) =>
-                            setAccessForm((current) => ({
-                              ...current,
-                              namespace: event.target.value,
-                            }))
-                          }
-                          disabled={accessPending}
-                          required
-                        />
-                      </div>
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="ceph-project-keyring">
-                        Project keyring {access && "(leave blank to keep current)"}
-                      </Label>
-                      <Textarea
-                        id="ceph-project-keyring"
-                        className="font-mono text-xs md:text-xs"
-                        value={accessForm.keyring}
-                        placeholder={`[${accessForm.clientName || "client.strato-project"}]\nkey = …\ncaps mon = "profile rbd"\ncaps mgr = "profile rbd pool=${accessForm.cephPoolName || "rbd"} namespace=${accessForm.namespace || "project"}"\ncaps osd = "profile rbd pool=${accessForm.cephPoolName || "rbd"} namespace=${accessForm.namespace || "project"}"`}
-                        onChange={(event) =>
-                          setAccessForm((current) => ({
-                            ...current,
-                            keyring: event.target.value,
-                          }))
-                        }
-                        disabled={accessPending}
-                        autoComplete="off"
-                        spellCheck={false}
-                      />
-                      <p className="text-xs text-muted-foreground">
-                        Paste the complete <code>ceph auth get</code> output. Strato
-                        requires exactly <code>profile rbd</code> for monitors and
-                        pool-and-namespace-scoped <code>profile rbd</code> caps for
-                        both managers and OSDs. Create the namespace in Ceph before
-                        saving this configuration; Strato does not create pools,
-                        namespaces, users, or caps in a bring-your-own cluster.
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-2">
+                    <Label htmlFor="ceph-monitors">Monitor endpoints</Label>
+                    <Textarea
+                      id="ceph-monitors"
+                      rows={5}
+                      className="font-mono text-xs md:text-xs"
+                      value={clusterForm.monEndpoints}
+                      placeholder={"v2:10.0.0.10:3300\nv2:[2001:db8::10]:3300"}
+                      onChange={(event) =>
+                        setClusterForm((current) => ({
+                          ...current,
+                          monEndpoints: event.target.value,
+                        }))
+                      }
+                      disabled={clusterPending}
+                      spellCheck={false}
+                      required
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      One explicit v2 endpoint per line. Agents force secure messenger mode.
+                    </p>
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="ceph-observer-keyring">
+                      Observer keyring {cluster && "(leave blank to keep current)"}
+                    </Label>
+                    <Textarea
+                      id="ceph-observer-keyring"
+                      rows={5}
+                      className="font-mono text-xs md:text-xs"
+                      value={clusterForm.keyring}
+                      placeholder="[client.strato-observer]"
+                      onChange={(event) =>
+                        setClusterForm((current) => ({
+                          ...current,
+                          keyring: event.target.value,
+                        }))
+                      }
+                      disabled={clusterPending}
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                    <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      Encrypted at rest and write-only; it is never returned by the API.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex justify-between gap-3">
+                  <div>
+                    {cluster && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        className="text-destructive hover:text-destructive"
+                        onClick={handleDeleteCluster}
+                        disabled={clusterPending}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                        Remove cluster
+                      </Button>
+                    )}
+                  </div>
+                  <Button type="submit" disabled={clusterPending}>
+                    {clusterPending && <Loader2 className="h-4 w-4 animate-spin" />}
+                    {cluster ? "Save cluster" : "Register cluster"}
+                  </Button>
+                </div>
+              </form>
+            </TabsContent>
+            {cluster && (
+              <TabsContent value="access">
+                <form onSubmit={handleAccessSubmit} className="space-y-4">
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <div className="text-sm font-semibold">Project isolation</div>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        Each project gets a fixed RBD namespace and a cephx user scoped
+                        to that namespace. Changing namespaces after images exist is not
+                        supported.
                       </p>
                     </div>
-                    <div className="flex justify-between gap-3">
-                      <div>
-                        {access && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            className="text-destructive hover:text-destructive"
-                            onClick={handleDeleteAccess}
-                            disabled={accessPending}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                            Remove project access
-                          </Button>
-                        )}
-                      </div>
-                      <Button type="submit" disabled={accessPending}>
-                        {accessPending && <Loader2 className="h-4 w-4 animate-spin" />}
-                        {access ? "Save project access" : "Configure project"}
-                      </Button>
+                    <div className="space-y-2">
+                      <Label htmlFor="ceph-project">Project</Label>
+                      <NativeSelect
+                        id="ceph-project"
+                        value={selectedProjectId}
+                        onChange={(event) => setSelectedProjectId(event.target.value)}
+                        disabled={projectsLoading || accessPending}
+                      >
+                        {projectsLoading ? (
+                          <option value="">Loading eligible projects…</option>
+                        ) : projects.length === 0 ? (
+                          <option value="">No manageable projects in this site</option>
+                        ) : null}
+                        {projects.map((project) => (
+                          <option key={project.id} value={project.id}>
+                            {project.name}
+                          </option>
+                        ))}
+                      </NativeSelect>
                     </div>
-                  </>
-                ) : (
-                  <p className="py-6 text-sm text-muted-foreground">
-                    No project in this site scope is available for you to manage.
-                  </p>
-                )}
-              </form>
-            )}
-          </div>
-        )}
+                  </div>
 
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => handleOpenChange(false)}>
-            Close
-          </Button>
-        </DialogFooter>
+                  {projectPermissionsError || hierarchyQuery.error ? (
+                    <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
+                      {errorMessage(
+                        projectPermissionsError ?? hierarchyQuery.error,
+                        "Failed to determine eligible projects"
+                      )}
+                    </div>
+                  ) : accessQuery.isLoading ? (
+                    <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Loading project access…
+                    </div>
+                  ) : accessQuery.error ? (
+                    <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
+                      {errorMessage(accessQuery.error, "Failed to load project access")}
+                    </div>
+                  ) : selectedProjectId ? (
+                    <>
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <div className="space-y-2">
+                          <Label htmlFor="ceph-project-client">Scoped client</Label>
+                          <Input
+                            id="ceph-project-client"
+                            value={accessForm.clientName}
+                            onChange={(event) =>
+                              setAccessForm((current) => ({
+                                ...current,
+                                clientName: event.target.value,
+                              }))
+                            }
+                            disabled={accessPending}
+                            required
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <Label htmlFor="ceph-storage-pool-name">Strato pool name</Label>
+                          <Input
+                            id="ceph-storage-pool-name"
+                            value={accessForm.storagePoolName}
+                            onChange={(event) =>
+                              setAccessForm((current) => ({
+                                ...current,
+                                storagePoolName: event.target.value,
+                              }))
+                            }
+                            disabled={accessPending}
+                            required
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <Label htmlFor="ceph-rbd-pool">Ceph RBD pool</Label>
+                          <Input
+                            id="ceph-rbd-pool"
+                            value={accessForm.cephPoolName}
+                            onChange={(event) =>
+                              setAccessForm((current) => ({
+                                ...current,
+                                cephPoolName: event.target.value,
+                              }))
+                            }
+                            disabled={accessPending}
+                            required
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <Label htmlFor="ceph-rbd-namespace">RBD namespace</Label>
+                          <Input
+                            id="ceph-rbd-namespace"
+                            value={accessForm.namespace}
+                            onChange={(event) =>
+                              setAccessForm((current) => ({
+                                ...current,
+                                namespace: event.target.value,
+                              }))
+                            }
+                            disabled={accessPending}
+                            required
+                          />
+                        </div>
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="ceph-project-keyring">
+                          Project keyring {access && "(leave blank to keep current)"}
+                        </Label>
+                        <Textarea
+                          id="ceph-project-keyring"
+                          rows={5}
+                          className="font-mono text-xs md:text-xs"
+                          value={accessForm.keyring}
+                          placeholder={`[${accessForm.clientName || "client.strato-project"}]\nkey = …\ncaps mon = "profile rbd"\ncaps mgr = "profile rbd pool=${accessForm.cephPoolName || "rbd"} namespace=${accessForm.namespace || "project"}"\ncaps osd = "profile rbd pool=${accessForm.cephPoolName || "rbd"} namespace=${accessForm.namespace || "project"}"`}
+                          onChange={(event) =>
+                            setAccessForm((current) => ({
+                              ...current,
+                              keyring: event.target.value,
+                            }))
+                          }
+                          disabled={accessPending}
+                          autoComplete="off"
+                          spellCheck={false}
+                        />
+                        <p className="text-xs text-muted-foreground">
+                          Paste the complete <code>ceph auth get</code> output. Strato
+                          requires exactly <code>profile rbd</code> for monitors and
+                          pool-and-namespace-scoped <code>profile rbd</code> caps for
+                          both managers and OSDs. Create the namespace in Ceph before
+                          saving this configuration; Strato does not create pools,
+                          namespaces, users, or caps in a bring-your-own cluster.
+                        </p>
+                      </div>
+                      <div className="flex justify-between gap-3">
+                        <div>
+                          {access && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              className="text-destructive hover:text-destructive"
+                              onClick={handleDeleteAccess}
+                              disabled={accessPending}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                              Remove project access
+                            </Button>
+                          )}
+                        </div>
+                        <Button type="submit" disabled={accessPending}>
+                          {accessPending && <Loader2 className="h-4 w-4 animate-spin" />}
+                          {access ? "Save project access" : "Configure project"}
+                        </Button>
+                      </div>
+                    </>
+                  ) : (
+                    <p className="py-6 text-sm text-muted-foreground">
+                      No project in this site scope is available for you to manage.
+                    </p>
+                  )}
+                </form>
+              </TabsContent>
+            )}
+          </Tabs>
+        )}
       </DialogContent>
     </Dialog>
   );

@@ -1,25 +1,19 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { CheckboxField } from "@/components/ui/checkbox-field";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { DialogForm } from "@/components/ui/dialog-form";
+import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
+import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { NativeSelect } from "@/components/ui/native-select";
 import {
   useCreateWebhook,
   useUpdateWebhook,
@@ -54,7 +48,7 @@ export function WebhookFormDialog({
 }: WebhookFormDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="bg-card border-border text-foreground max-h-[85vh] overflow-y-auto">
+      <DialogContent size="xl">
         {/* Radix unmounts the content when closed, so the form below mounts
             fresh on every open and its useState initializers do the prefill. */}
         <WebhookForm
@@ -170,183 +164,124 @@ function WebhookForm({
         <DialogTitle>
           {isEdit ? `Edit ${webhook?.name}` : "Create Webhook"}
         </DialogTitle>
-        <DialogDescription className="text-muted-foreground">
+        <DialogDescription>
           {isEdit
             ? "Update the endpoint configuration for this webhook"
             : "Receive signed HTTP POST notifications when events happen in this organization"}
         </DialogDescription>
       </DialogHeader>
 
-      <form onSubmit={handleSubmit}>
-        <div className="space-y-4 py-4">
-          <div className="space-y-2">
-            <Label htmlFor="webhookName" className="text-foreground">
-              Name
-            </Label>
+      <DialogForm
+        onSubmit={handleSubmit}
+        disabled={isPending}
+        footer={
+          <DialogSubmitFooter
+            submitLabel={isEdit ? "Save Changes" : "Create Webhook"}
+            pendingLabel={isEdit ? "Saving..." : "Creating..."}
+            isPending={isPending}
+            onCancel={() => onOpenChange(false)}
+          />
+        }
+      >
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field
+            id="webhookName"
+            label="Name"
+          >
             <Input
               id="webhookName"
+              autoFocus
               placeholder="e.g. Ops Slack notifier"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="bg-background border-border text-foreground"
-              disabled={isPending}
-              autoFocus
             />
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="webhookUrl" className="text-foreground">
-              Endpoint URL
-            </Label>
-            <Input
-              id="webhookUrl"
-              placeholder="https://example.com/hooks/strato"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              className="bg-background border-border text-foreground font-mono"
-              disabled={isPending}
-            />
-            <p className="text-xs text-muted-foreground">
-              Events are POSTed to this URL as JSON, signed with the
-              webhook&apos;s secret.
-            </p>
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="webhookScope" className="text-foreground">
-              Scope
-            </Label>
+          </Field>
+          <Field
+            id="webhookScope"
+            label="Scope"
+            hint={isEdit ? "The scope can't change after creation." : undefined}
+          >
             {isEdit ? (
-              <>
-                <Input
-                  id="webhookScope"
-                  value={
-                    webhook?.projectId
-                      ? `Project: ${scopedProject?.name ?? webhook.projectId}`
-                      : "Entire organization"
-                  }
-                  className="bg-muted/50 text-muted-foreground"
-                  disabled
-                />
-                <p className="text-xs text-muted-foreground">
-                  The scope cannot be changed after creation.
-                </p>
-              </>
+              <Input
+                id="webhookScope"
+                value={
+                  webhook?.projectId
+                    ? `Project: ${scopedProject?.name ?? webhook.projectId}`
+                    : "Entire organization"
+                }
+                disabled
+              />
             ) : (
-              <>
-                <Select
-                  value={projectId}
-                  onValueChange={setProjectId}
-                  disabled={isPending}
-                >
-                  <SelectTrigger
-                    id="webhookScope"
-                    className="bg-background border-border text-foreground"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={ORG_SCOPE}>
-                      Entire organization
-                    </SelectItem>
-                    {projects.map((project) => (
-                      <SelectItem key={project.id} value={project.id}>
-                        {project.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <p className="text-xs text-muted-foreground">
-                  Limit notifications to a single project, or receive events
-                  from the whole organization.
-                </p>
-              </>
+              <NativeSelect
+                id="webhookScope"
+                value={projectId}
+                onChange={(e) => setProjectId(e.target.value)}
+              >
+                <option value={ORG_SCOPE}>Entire organization</option>
+                {projects.map((project) => (
+                  <option key={project.id} value={project.id}>
+                    {project.name}
+                  </option>
+                ))}
+              </NativeSelect>
             )}
-          </div>
-
-          <div className="space-y-2">
-            <Label className="text-foreground">Event Types</Label>
-            <div className="space-y-1.5 rounded-md border border-border bg-background p-3">
-              {WEBHOOK_EVENT_TYPES.map((event) => (
-                <label
-                  key={event.type}
-                  className="flex items-start gap-2 text-sm"
-                >
-                  <input
-                    type="checkbox"
-                    checked={selectedEvents.has(event.type)}
-                    onChange={() => toggleEvent(event.type)}
-                    disabled={isPending}
-                    className="mt-0.5 h-4 w-4 rounded border-input bg-background accent-blue-600"
-                  />
+          </Field>
+        </div>
+        <Field
+          id="webhookUrl"
+          label="Endpoint URL"
+          hint="Events are POSTed to this URL as JSON, signed with the webhook's secret."
+        >
+          <Input
+            id="webhookUrl"
+            placeholder="https://example.com/hooks/strato"
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            className="font-mono"
+          />
+        </Field>
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-medium">Event Types</legend>
+          <p className="text-xs text-muted-foreground">
+            Leave all unchecked to subscribe to every event type.
+          </p>
+          <div className="grid gap-x-4 gap-y-3 rounded-md border border-border p-4 sm:grid-cols-3">
+            {WEBHOOK_EVENT_TYPES.map((event) => (
+              <CheckboxField
+                key={event.type}
+                id={`webhookEvent-${event.type}`}
+                label={
                   <span>
-                    <span className="text-foreground">{event.label}</span>{" "}
-                    <span className="font-mono text-xs text-muted-foreground">
-                      ({event.type})
-                    </span>
-                    <span className="block text-xs text-muted-foreground">
-                      {event.description}
+                    {event.label}{" "}
+                    <span className="font-mono text-xs font-normal text-muted-foreground">
+                      {event.type}
                     </span>
                   </span>
-                </label>
-              ))}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Leave all unchecked to subscribe to every event type.
-            </p>
+                }
+                hint={event.description}
+                checked={selectedEvents.has(event.type)}
+                onCheckedChange={() => toggleEvent(event.type)}
+              />
+            ))}
           </div>
-
-          {isEdit && (
-            <div className="space-y-2">
-              <Label className="text-foreground">Delivery</Label>
-              <label className="flex items-center gap-2 text-sm text-foreground">
-                <input
-                  type="checkbox"
-                  checked={isActive}
-                  onChange={(e) => setIsActive(e.target.checked)}
-                  disabled={isPending}
-                  className="h-4 w-4 rounded border-input bg-background accent-blue-600"
-                />
-                Active
-              </label>
-              {webhook?.disabledReason && !isActive && (
-                <p className="text-xs text-warning">
+        </fieldset>
+        {isEdit && (
+          <CheckboxField
+            id="webhookActive"
+            label="Active"
+            hint={
+              webhook?.disabledReason && !isActive ? (
+                <span className="text-warning">
                   Automatically disabled: {webhook.disabledReason}. Re-enable
                   once the endpoint is fixed.
-                </p>
-              )}
-            </div>
-          )}
-        </div>
-
-        <DialogFooter>
-          <Button
-            type="button"
-            variant="outline"
-            className="border-input"
-            onClick={() => onOpenChange(false)}
-            disabled={isPending}
-          >
-            Cancel
-          </Button>
-          <Button
-            type="submit"
-            className="bg-primary hover:bg-primary/90"
-            disabled={isPending}
-          >
-            {isPending ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                {isEdit ? "Saving..." : "Creating..."}
-              </>
-            ) : isEdit ? (
-              "Save Changes"
-            ) : (
-              "Create Webhook"
-            )}
-          </Button>
-        </DialogFooter>
-      </form>
+                </span>
+              ) : undefined
+            }
+            checked={isActive}
+            onCheckedChange={setIsActive}
+          />
+        )}
+      </DialogForm>
     </>
   );
 }

@@ -69,10 +69,10 @@ export function VMNetworkInterfacesFields({
         </p>
       )}
       <div className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-3">
           <div>
             <Label className="text-foreground">Network interfaces</Label>
-            <p className="text-xs text-muted-foreground">
+            <p className="mt-1.5 text-xs text-muted-foreground">
               Add up to eight NICs. Duplicate network selections are allowed.
             </p>
           </div>
@@ -100,26 +100,14 @@ export function VMNetworkInterfacesFields({
             key={nic.key}
             className="space-y-3 rounded-md border border-border p-3"
           >
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-medium">net{index}</span>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                aria-label={`Remove net${index}`}
-                disabled={isLoading || networkInterfaces.length === 1}
-                onClick={() =>
-                  setNetworkInterfaces((rows) =>
-                    rows.filter((row) => row.key !== nic.key)
-                  )
-                }
-              >
-                <Trash2 className="h-4 w-4 text-destructive" />
-              </Button>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-[1fr_9rem]">
-              <div className="space-y-1">
-                <Label htmlFor={`network-${nic.key}`}>Network</Label>
+            <div className="grid grid-cols-[1fr_auto] items-end gap-3 sm:grid-cols-[1fr_10rem_auto]">
+              <div className="space-y-2">
+                <Label htmlFor={`network-${nic.key}`}>
+                  Network
+                  <span className="font-mono text-xs font-normal text-muted-foreground">
+                    net{index}
+                  </span>
+                </Label>
                 <NativeSelect
                   id={`network-${nic.key}`}
                   value={nic.networkId}
@@ -127,7 +115,6 @@ export function VMNetworkInterfacesFields({
                     updateNIC(nic.key, { networkId: event.target.value })
                   }
                   disabled={isLoading || networks.length === 0}
-                  required
                 >
                   <option value="" disabled>Select a network</option>
                   {networks.filter((network) => network.id).map((network) => (
@@ -137,7 +124,7 @@ export function VMNetworkInterfacesFields({
                   ))}
                 </NativeSelect>
               </div>
-              <div className="space-y-1">
+              <div className="order-last col-span-2 space-y-2 sm:order-none sm:col-span-1">
                 <Label htmlFor={`mtu-${nic.key}`}>MTU (optional)</Label>
                 <Input
                   id={`mtu-${nic.key}`}
@@ -152,24 +139,38 @@ export function VMNetworkInterfacesFields({
                   disabled={isLoading}
                 />
               </div>
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                aria-label={`Remove net${index}`}
+                disabled={isLoading || networkInterfaces.length === 1}
+                onClick={() =>
+                  setNetworkInterfaces((rows) =>
+                    rows.filter((row) => row.key !== nic.key)
+                  )
+                }
+              >
+                <Trash2 className="h-4 w-4 text-destructive" />
+              </Button>
             </div>
             {!nativeNAT && securityGroups.length > 0 && (
-              <div className="space-y-1">
-                <Label>Security groups</Label>
-                <div className="grid gap-1 rounded-md border border-border p-2 sm:grid-cols-2">
+              <fieldset className="space-y-2">
+                <legend className="text-sm font-medium">Security groups</legend>
+                <div className="grid gap-x-3 gap-y-1.5 sm:grid-cols-3">
                   {securityGroups.map((group) => {
                     const checked = nic.securityGroupIds.includes(group.id);
                     const atLimit =
                       !checked &&
                       nic.securityGroupIds.length >= MAX_SECURITY_GROUPS_PER_NIC;
                     return (
-                      <label key={group.id} className="flex items-center gap-2 text-sm">
+                      <label key={group.id} className="flex min-w-0 items-center gap-2 text-sm">
                         <input
                           type="checkbox"
                           checked={checked}
                           onChange={() => toggleSecurityGroup(nic.key, group.id)}
                           disabled={isLoading || atLimit}
-                          className="h-4 w-4 rounded border-input bg-background accent-blue-600"
+                          className="size-4 shrink-0 accent-primary"
                         />
                         <span className="truncate">{group.name}</span>
                       </label>
@@ -179,7 +180,7 @@ export function VMNetworkInterfacesFields({
                 <p className="text-xs text-muted-foreground">
                   Default group is used when none are selected.
                 </p>
-              </div>
+              </fieldset>
             )}
           </div>
         ))}

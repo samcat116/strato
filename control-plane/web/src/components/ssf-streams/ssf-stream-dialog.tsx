@@ -1,25 +1,18 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { DialogForm } from "@/components/ui/dialog-form";
+import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
+import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { NativeSelect } from "@/components/ui/native-select";
 import {
   useCreateSSFStream,
   useUpdateSSFStream,
@@ -44,7 +37,7 @@ export function SSFStreamDialog({
 }: SSFStreamDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="bg-card border-border text-foreground max-h-[85vh] overflow-y-auto">
+      <DialogContent size="xl">
         {/* Radix unmounts the content when closed, so the form below mounts
             fresh on every open and its useState initializers do the prefill. */}
         <StreamForm
@@ -151,65 +144,71 @@ function StreamForm({
         <DialogTitle>
           {isEdit ? `Edit ${stream?.name}` : "Add SSF Stream"}
         </DialogTitle>
-        <DialogDescription className="text-muted-foreground">
+        <DialogDescription>
           {isEdit
             ? "Update the receiver configuration for this stream"
             : "Receive CAEP/RISC security events (session revocation, credential change, ...) from your identity provider via the Shared Signals Framework"}
         </DialogDescription>
       </DialogHeader>
 
-      <form onSubmit={handleSubmit}>
-        <div className="space-y-4 py-4">
-          <div className="space-y-2">
-            <Label htmlFor="ssfName" className="text-foreground">
-              Display Name
-            </Label>
+      <DialogForm
+        onSubmit={handleSubmit}
+        disabled={isPending}
+        footer={
+          <DialogSubmitFooter
+            submitLabel={isEdit ? "Save Changes" : "Add Stream"}
+            pendingLabel={isEdit ? "Saving..." : "Creating..."}
+            isPending={isPending}
+            onCancel={() => onOpenChange(false)}
+          />
+        }
+      >
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field
+            id="ssfName"
+            label="Display Name"
+          >
             <Input
               id="ssfName"
               placeholder="e.g. Okta security events"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="bg-background border-border text-foreground"
-              disabled={isPending}
             />
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="ssfDescription" className="text-foreground">
-              Description (optional)
-            </Label>
+          </Field>
+          <Field
+            id="ssfDescription"
+            label="Description (optional)"
+          >
             <Input
               id="ssfDescription"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              className="bg-background border-border text-foreground"
-              disabled={isPending}
             />
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="ssfTransmitterURL" className="text-foreground">
-              Transmitter URL
-            </Label>
+          </Field>
+          <Field
+            id="ssfTransmitterURL"
+            label="Transmitter URL"
+            hint={isEdit
+              ? "The transmitter can't change after creation. Delete the stream and create a new one instead."
+              : "Its configuration is discovered at <URL>/.well-known/ssf-configuration."}
+          >
             <Input
               id="ssfTransmitterURL"
               placeholder="https://idp.example.com"
               value={transmitterURL}
               onChange={(e) => setTransmitterURL(e.target.value)}
-              className="bg-background border-border text-foreground"
-              disabled={isPending || isEdit}
+              disabled={isEdit}
             />
-            <p className="text-xs text-muted-foreground">
-              {isEdit
-                ? "The transmitter cannot be changed after creation — delete the stream and create a new one instead."
-                : "Base URL of the transmitter; its configuration is discovered at <URL>/.well-known/ssf-configuration."}
-            </p>
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="ssfAuthToken" className="text-foreground">
-              Management API Token{isEdit ? "" : " (optional)"}
-            </Label>
+          </Field>
+          <Field
+            id="ssfAuthToken"
+            label={
+              isEdit
+                ? "Management API Token"
+                : "Management API Token (optional)"
+            }
+            hint="Bearer token for the transmitter's stream-management API, from your identity provider."
+          >
             <Input
               id="ssfAuthToken"
               type="password"
@@ -217,143 +216,80 @@ function StreamForm({
               placeholder={isEdit ? "Leave blank to keep the current token" : ""}
               value={authToken}
               onChange={(e) => setAuthToken(e.target.value)}
-              className="bg-background border-border text-foreground font-mono"
-              disabled={isPending}
+              className="font-mono"
             />
-            <p className="text-xs text-muted-foreground">
-              Bearer token for the transmitter&apos;s stream-management API,
-              issued by your identity provider.
-            </p>
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="ssfDeliveryMethod" className="text-foreground">
-              Delivery Method
-            </Label>
-            {isEdit ? (
+          </Field>
+          <Field
+            id="ssfDeliveryMethod"
+            label="Delivery Method"
+            hint={
+              isEdit
+                ? "The delivery method can't change after creation."
+                : deliveryMethod === "push"
+                  ? "The transmitter delivers events to a Strato endpoint."
+                  : "Strato periodically fetches events from the transmitter."
+            }
+          >
+            <NativeSelect
+              id="ssfDeliveryMethod"
+              value={deliveryMethod}
+              onChange={(e) =>
+                setDeliveryMethod(e.target.value as "push" | "poll")
+              }
+              disabled={isEdit}
+            >
+              <option value="push">Push (RFC 8935)</option>
+              <option value="poll">Poll (RFC 8936)</option>
+            </NativeSelect>
+          </Field>
+          <Field
+            id="ssfExpectedIssuer"
+            label="Expected Issuer (optional)"
+            hint={
               <>
-                <Input
-                  id="ssfDeliveryMethod"
-                  value={deliveryMethod === "push" ? "Push (RFC 8935)" : "Poll (RFC 8936)"}
-                  className="bg-muted/50 text-muted-foreground"
-                  disabled
-                />
-                <p className="text-xs text-muted-foreground">
-                  The delivery method cannot be changed after creation.
-                </p>
+                The <code>iss</code> claim of received security event tokens.
               </>
-            ) : (
-              <>
-                <Select
-                  value={deliveryMethod}
-                  onValueChange={(value) =>
-                    setDeliveryMethod(value as "push" | "poll")
-                  }
-                  disabled={isPending}
-                >
-                  <SelectTrigger
-                    id="ssfDeliveryMethod"
-                    className="bg-background border-border text-foreground"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="push">Push (RFC 8935)</SelectItem>
-                    <SelectItem value="poll">Poll (RFC 8936)</SelectItem>
-                  </SelectContent>
-                </Select>
-                <p className="text-xs text-muted-foreground">
-                  Push: the transmitter delivers events to a Strato endpoint.
-                  Poll: Strato periodically fetches events from the
-                  transmitter.
-                </p>
-              </>
-            )}
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="ssfExpectedIssuer" className="text-foreground">
-              Expected Issuer (optional)
-            </Label>
+            }
+          >
             <Input
               id="ssfExpectedIssuer"
               placeholder="Defaults to the transmitter URL"
               value={expectedIssuer}
               onChange={(e) => setExpectedIssuer(e.target.value)}
-              className="bg-background border-border text-foreground"
-              disabled={isPending}
             />
-            <p className="text-xs text-muted-foreground">
-              Expected <code>iss</code> claim of received security event
-              tokens.
-            </p>
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="ssfExpectedAudience" className="text-foreground">
-              Expected Audience (optional)
-            </Label>
+          </Field>
+          <Field
+            id="ssfExpectedAudience"
+            label="Expected Audience (optional)"
+            hint={
+              <>
+                Accepted <code>aud</code> values, separated by spaces.
+              </>
+            }
+          >
             <Input
               id="ssfExpectedAudience"
               placeholder="https://strato.example.com"
               value={expectedAudience}
               onChange={(e) => setExpectedAudience(e.target.value)}
-              className="bg-background border-border text-foreground font-mono"
-              disabled={isPending}
+              className="font-mono"
             />
-            <p className="text-xs text-muted-foreground">
-              Space-separated <code>aud</code> values accepted in received
-              tokens.
-            </p>
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="ssfEventsRequested" className="text-foreground">
-              Requested Events (optional)
-            </Label>
+          </Field>
+          <Field
+            id="ssfEventsRequested"
+            label="Requested Events (optional)"
+            hint="Event type URIs, separated by spaces. Leave blank for the transmitter's defaults."
+          >
             <Input
               id="ssfEventsRequested"
               placeholder="https://schemas.openid.net/secevent/caep/event-type/session-revoked"
               value={eventsRequested}
               onChange={(e) => setEventsRequested(e.target.value)}
-              className="bg-background border-border text-foreground font-mono"
-              disabled={isPending}
+              className="font-mono"
             />
-            <p className="text-xs text-muted-foreground">
-              Space-separated event type URIs. Leave blank to accept the
-              transmitter&apos;s default set.
-            </p>
-          </div>
+          </Field>
         </div>
-
-        <DialogFooter>
-          <Button
-            type="button"
-            variant="outline"
-            className="border-input"
-            onClick={() => onOpenChange(false)}
-            disabled={isPending}
-          >
-            Cancel
-          </Button>
-          <Button
-            type="submit"
-            className="bg-primary hover:bg-primary/90"
-            disabled={isPending}
-          >
-            {isPending ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                {isEdit ? "Saving..." : "Creating..."}
-              </>
-            ) : isEdit ? (
-              "Save Changes"
-            ) : (
-              "Add Stream"
-            )}
-          </Button>
-        </DialogFooter>
-      </form>
+      </DialogForm>
     </>
   );
 }

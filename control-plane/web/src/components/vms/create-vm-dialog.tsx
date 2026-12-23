@@ -2,7 +2,7 @@
 
 import { useState, useMemo, useCallback } from "react";
 import Link from "next/link";
-import { Loader2, AlertTriangle } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -10,11 +10,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { DialogForm } from "@/components/ui/dialog-form";
 import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
 import { WorkloadResourceClassField, GUARANTEED_RESOURCE_CLASS_ID } from "@/components/ui/workload-resource-class-field";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Field } from "@/components/ui/field";
 import { NativeSelect } from "@/components/ui/native-select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { VMHardwareFields } from "@/components/vms/create-vm-hardware-fields";
 import {
   VMNetworkInterfacesFields,
   initialNIC,
@@ -32,12 +35,21 @@ import { useProjectContext, NO_PROJECT_DESCRIPTION } from "@/providers";
 import type { HypervisorType, MetadataSource, VolumeBlockMode } from "@/types/api";
 import { toast } from "sonner";
 
+type VMFormTab = "general" | "compute" | "networking" | "guest";
+
+const SIZE_FIELDS = [
+  { field: "cpu", label: "CPU cores", min: 1 },
+  { field: "memory", label: "Memory", min: 1 },
+  { field: "disk", label: "Disk", min: 10 },
+] as const;
+
+const TAB_PANEL = "space-y-4 sm:min-h-[24rem]";
+
 interface CreateVMDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onCreated?: () => void;
 }
-
 
 export function CreateVMDialog({
   open,
@@ -45,6 +57,7 @@ export function CreateVMDialog({
   onCreated,
 }: CreateVMDialogProps) {
   const { isLoading, run } = useAcceptedMutation();
+  const [tab, setTab] = useState<VMFormTab>("general");
   const [hypervisor, setHypervisor] = useState<HypervisorType | "">("");
   const [quotaError, setQuotaError] = useState<string | null>(null);
   const [formData, setFormData] = useState({
@@ -164,6 +177,14 @@ export function CreateVMDialog({
     [readyImages, metadataEnabled]
   );
 
+  /** Says what is wrong and takes the user to the field, whichever tab it's on. */
+  const reject = (tab: VMFormTab, fieldId: string, message: string) => {
+    toast.error(message);
+    setTab(tab);
+    // The field only exists once its tab has rendered.
+    requestAnimationFrame(() => document.getElementById(fieldId)?.focus());
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
@@ -185,18 +206,34 @@ export function CreateVMDialog({
     }
 
     if (!formData.name.trim()) {
-      toast.error("Please enter a VM name");
+      reject("general", "name", "Please enter a VM name");
       return;
     }
 
     if (!formData.imageId) {
-      toast.error("Please select an image");
+      reject("general", "image", "Please select an image");
       return;
     }
 
-    if (networkInterfaces.some((nic) => !nic.networkId)) {
-      toast.error("Select a network for every interface");
+    const unassigned = networkInterfaces.findIndex((nic) => !nic.networkId);
+    if (unassigned === 0) {
+      reject("general", "primaryNetwork", "Please select a network");
       return;
+    }
+    if (unassigned > 0) {
+      reject(
+        "networking",
+        `network-${networkInterfaces[unassigned].key}`,
+        "Select a network for every interface"
+      );
+      return;
+    }
+    for (const { field, label, min } of SIZE_FIELDS) {
+      const value = Number(formData[field]);
+      if (!Number.isInteger(value) || value < min) {
+        reject("general", field, `${label} must be a whole number, at least ${min}`);
+        return;
+      }
     }
     const invalidMTU = networkInterfaces.find((nic) => {
       if (!nic.mtu) return false;
@@ -204,7 +241,11 @@ export function CreateVMDialog({
       return !Number.isInteger(mtu) || mtu < 68 || mtu > 65535;
     });
     if (invalidMTU) {
-      toast.error("MTU must be a whole number from 68 to 65535");
+      reject(
+        "networking",
+        `mtu-${invalidMTU.key}`,
+        "MTU must be a whole number from 68 to 65535"
+      );
       return;
     }
 
@@ -214,11 +255,17 @@ export function CreateVMDialog({
     // error before submitting it.
     if (isFirecracker && hasUserData) {
       if (!metadataEnabled) {
-        toast.error("Firecracker user data requires instance metadata");
+        reject(
+          "guest",
+          "metadataEnabled",
+          "Firecracker user data requires instance metadata"
+        );
         return;
       }
       if (!hasFirecrackerMetadataNetwork) {
-        toast.error(
+        reject(
+          "networking",
+          `network-${networkInterfaces[0].key}`,
           "Firecracker user data requires a selected network with metadata and DHCP enabled"
         );
         return;
@@ -234,9 +281,9 @@ export function CreateVMDialog({
       projectId,
       imageId: formData.imageId,
       hypervisorType: hypervisor || undefined,
-      cpu: parseInt(formData.cpu) || 2,
-      memory: (parseInt(formData.memory) || 4) * GB,
-      disk: (parseInt(formData.disk) || 50) * GB,
+      cpu: Number(formData.cpu),
+      memory: Number(formData.memory) * GB,
+      disk: Number(formData.disk) * GB,
       blockMode: isQEMU ? formData.blockMode : undefined,
       poolId: selectedPoolId || undefined,
       networkInterfaces: networkInterfaces.map((nic) => ({
@@ -291,6 +338,7 @@ export function CreateVMDialog({
           sshPublicKey: "",
           userData: "",
         });
+        setTab("general");
         setHypervisor("");
         setSecureBoot(false);
         setTpm(false);
@@ -314,280 +362,342 @@ export function CreateVMDialog({
   };
 
 
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="bg-card border-border text-foreground sm:max-w-2xl max-h-[90vh] overflow-y-auto">
+      <DialogContent size="xl">
         <DialogHeader>
           <DialogTitle>Create Virtual Machine</DialogTitle>
-          <DialogDescription className="text-muted-foreground">
+          <DialogDescription>
             {currentProject
               ? `Configure your new virtual machine in ${currentProject.name}`
               : NO_PROJECT_DESCRIPTION}
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={handleSubmit}>
-          <div className="space-y-4 py-4">
-            <WorkloadResourceClassField siteID={formData.resourceClassSiteID} onChange={(siteID) => setFormData((current) => ({ ...current, resourceClassSiteID: siteID }))} disabled={isLoading} />
-            {quotaError && (
-              <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
-                <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
-                <div className="space-y-1">
-                  <p>{quotaError}</p>
-                  <Link
-                    href="/quotas"
-                    className="inline-block font-medium text-destructive underline hover:text-destructive"
-                  >
-                    Review resource quotas
-                  </Link>
-                </div>
-              </div>
-            )}
-            <div className="space-y-2">
-              <Label htmlFor="name" className="text-foreground">
-                VM Name
-              </Label>
-              <Input
-                id="name"
-                placeholder="my-vm"
-                value={formData.name}
-                onChange={(e) =>
-                  setFormData({ ...formData, name: e.target.value })
-                }
-                className="bg-background border-border text-foreground"
-                disabled={isLoading}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="description" className="text-foreground">
-                Description
-              </Label>
-              <Input
-                id="description"
-                placeholder="Production web server"
-                value={formData.description}
-                onChange={(e) =>
-                  setFormData({ ...formData, description: e.target.value })
-                }
-                className="bg-background border-border text-foreground"
-                disabled={isLoading}
-              />
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="sshPublicKey" className="text-foreground">
-                SSH Public Key{" "}
-                <span className="text-muted-foreground">(optional)</span>
-              </Label>
-              <Input
-                id="sshPublicKey"
-                placeholder="ssh-ed25519 AAAA... user@host"
-                value={formData.sshPublicKey}
-                onChange={(e) =>
-                  setFormData({ ...formData, sshPublicKey: e.target.value })
-                }
-                className="bg-background border-border text-foreground font-mono text-xs"
-                disabled={isLoading}
-              />
-              <p className="text-xs text-muted-foreground">
-                Authorized for the guest&apos;s default user via cloud-init.
-                Leave blank for no SSH login.
-              </p>
-            </div>
-
-            <VMImageSelector
-              projectId={projectId}
-              imagesLoading={imagesLoading}
-              readyImages={readyImages}
-              imageId={formData.imageId}
-              isLoading={isLoading}
-              onSelect={handleImageSelect}
-            />
-
-            <div className="space-y-2">
-              <Label htmlFor="hypervisor">Hypervisor</Label>
-              <NativeSelect id="hypervisor" value={hypervisor}
-                onChange={(event) => setHypervisor(event.target.value as HypervisorType | "")}
-                disabled={isLoading}>
-                <option value="">Automatic</option>
-                {compatible.map((backend) => (
-                  <option key={backend} value={backend}>
-                    {backend === "qemu" ? "QEMU" : backend === "firecracker" ? "Firecracker" : "Apple Virtualization (macOS)"}
-                  </option>
-                ))}
-              </NativeSelect>
-              {isAppleVirtualization && (
-                <p className="text-xs text-muted-foreground">
-                  Requires a Mac matching the image architecture. Uses NAT networking and seed ISO bootstrap.
-                </p>
-              )}
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="vmStoragePool" className="text-foreground">
-                Boot storage pool
-              </Label>
-              {poolsQuery.isLoading ? (
-                <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Loading storage pools...
-                </div>
-              ) : (
-                <NativeSelect
-                  id="vmStoragePool"
-                  value={selectedPoolId}
-                  onChange={(event) =>
-                    setFormData((current) => ({
-                      ...current,
-                      poolId: event.target.value,
-                      poolProjectId: projectId ?? "",
-                    }))
-                  }
-                  disabled={isLoading || !!poolsQuery.error}
-                >
-                  <option value="">Default local pool</option>
-                  {selectablePools.map((pool) => (
-                    <option key={pool.id} value={pool.id}>
-                      {pool.name}
-                      {pool.mode === "ceph"
-                        ? ` · Ceph ${pool.cephPoolName}/${pool.cephNamespace}`
-                        : ""}
-                    </option>
-                  ))}
-                </NativeSelect>
-              )}
-              <p className="text-xs text-muted-foreground">
-                {poolsQuery.error
-                  ? "Storage pools could not be loaded; VM creation is disabled."
-                  : selectedPool?.mode === "ceph"
-                    ? "The boot disk is an RBD image that can start on any configured Ceph client in this site."
-                    : "The boot disk stays pinned to the local agent that creates it."}
-              </p>
-            </div>
-
-            <div className="grid grid-cols-3 gap-4">
-              <div className="space-y-2">
-                <Label htmlFor="cpu" className="text-foreground">
-                  CPU Cores
-                </Label>
-                <Input
-                  id="cpu"
-                  type="number"
-                  min="1"
-                  value={formData.cpu}
-                  onChange={(e) =>
-                    setFormData({ ...formData, cpu: e.target.value })
-                  }
-                  className="bg-background border-border text-foreground"
-                  disabled={isLoading}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="memory" className="text-foreground">
-                  Memory (GiB)
-                </Label>
-                <Input
-                  id="memory"
-                  type="number"
-                  min="1"
-                  value={formData.memory}
-                  onChange={(e) =>
-                    setFormData({ ...formData, memory: e.target.value })
-                  }
-                  className="bg-background border-border text-foreground"
-                  disabled={isLoading}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="disk" className="text-foreground">
-                  Disk (GiB)
-                </Label>
-                <Input
-                  id="disk"
-                  type="number"
-                  min="10"
-                  value={formData.disk}
-                  onChange={(e) =>
-                    setFormData({ ...formData, disk: e.target.value })
-                  }
-                  className="bg-background border-border text-foreground"
-                  disabled={isLoading}
-                />
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="vmBlockMode" className="text-foreground">
-                Boot-disk QEMU I/O mode
-              </Label>
-              <NativeSelect
-                id="vmBlockMode"
-                value={formData.blockMode}
-                onChange={(event) =>
-                  setFormData({
-                    ...formData,
-                    blockMode: event.target.value as VolumeBlockMode,
-                  })
-                }
-                disabled={isLoading || !isQEMU}
-              >
-                <option value="conservative">Conservative (default)</option>
-                <option value="direct">Direct I/O when supported</option>
-                <option value="cachedShared">Cached shared base</option>
-              </NativeSelect>
-              <p className="text-xs text-muted-foreground">
-                {!isQEMU
-                  ? "Block-device policy is available only for QEMU."
-                  : "Direct I/O is probed on the selected storage before the VM is defined; a failed probe falls back without failing creation."}
-              </p>
-            </div>
-
-            <VMNetworkInterfacesFields
-              isLoading={isLoading}
-              nativeNAT={isAppleVirtualization}
-              networkInterfaces={networkInterfaces}
-              setNetworkInterfaces={setNetworkInterfaces}
-              networks={networks}
-              securityGroups={securityGroups}
-              securityGroupsFailed={securityGroupsFailed}
-            />
-
-            <VMGuestOptionsFields
-              isLoading={isLoading}
-              isFirecracker={isFirecracker}
-              isAppleVirtualization={isAppleVirtualization}
-              metadataEnabled={!isAppleVirtualization && metadataEnabled}
-              setMetadataEnabled={setMetadataEnabled}
-              metadataSource={metadataSource}
-              setMetadataSource={setMetadataSource}
-              metadataSourceForcedToISO={metadataSourceForcedToISO}
-              allSelectedNetworksDisableMetadata={allSelectedNetworksDisableMetadata}
-              selectedImage={selectedImage}
-              secureBoot={secureBoot}
-              setSecureBoot={setSecureBoot}
-              tpm={tpm}
-              setTpm={setTpm}
-              graphicsConsole={graphicsConsole}
-              setGraphicsConsole={setGraphicsConsole}
-              guestAgentEnabled={guestAgentEnabled}
-              setGuestAgentEnabled={setGuestAgentEnabled}
-              userData={formData.userData}
-              onUserDataChange={(userData) =>
-                setFormData({ ...formData, userData })
-              }
-            />
-          </div>
-          <DialogSubmitFooter
-            submitLabel="Create VM"
-            pendingLabel="Creating..."
-            isPending={isLoading}
-            disabled={!projectId || poolsQuery.isLoading || !!poolsQuery.error}
-            onCancel={() => {
+        <DialogForm
+          onSubmit={handleSubmit}
+          disabled={isLoading}
+          // Only the open tab is rendered, so the browser could check no more
+          // than that one. `handleSubmit` checks them all.
+          noValidate
+          footer={
+            <DialogSubmitFooter
+              submitLabel="Create VM"
+              pendingLabel="Creating..."
+              isPending={isLoading}
+              disabled={!projectId || poolsQuery.isLoading || !!poolsQuery.error}
+              onCancel={() => {
                 setQuotaError(null);
                 onOpenChange(false);
-            }}
-          />
-        </form>
+              }}
+            />
+          }
+        >
+          {quotaError && (
+            <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <p>
+                {quotaError}{" "}
+                <Link href="/quotas" className="font-medium underline">
+                  Review resource quotas
+                </Link>
+              </p>
+            </div>
+          )}
+          {poolsQuery.error && (
+            <p role="alert" className="text-sm text-destructive">
+              Storage pools could not be loaded; VM creation is disabled.
+            </p>
+          )}
+
+          <Tabs
+            value={tab}
+            onValueChange={(value) => setTab(value as VMFormTab)}
+            className="gap-4"
+          >
+            <TabsList className="h-auto w-full flex-wrap sm:h-9 sm:w-fit">
+              <TabsTrigger value="general">General</TabsTrigger>
+              <TabsTrigger value="compute">Compute &amp; Storage</TabsTrigger>
+              <TabsTrigger value="networking">
+                Networking
+                {networkInterfaces.length > 1 && (
+                  <span className="text-xs text-muted-foreground">
+                    {networkInterfaces.length}
+                  </span>
+                )}
+              </TabsTrigger>
+              <TabsTrigger value="guest">Guest Setup</TabsTrigger>
+            </TabsList>
+
+            {/* A shared minimum height keeps the dialog still between tabs. */}
+            <TabsContent value="general" className={TAB_PANEL}>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field id="name" label="Name">
+                  <Input
+                    id="name"
+                    placeholder="my-vm"
+                    value={formData.name}
+                    onChange={(e) =>
+                      setFormData({ ...formData, name: e.target.value })
+                    }
+                    autoFocus
+                  />
+                </Field>
+                <Field id="description" label="Description (optional)">
+                  <Input
+                    id="description"
+                    placeholder="Production web server"
+                    value={formData.description}
+                    onChange={(e) =>
+                      setFormData({ ...formData, description: e.target.value })
+                    }
+                  />
+                </Field>
+                <VMImageSelector
+                  projectId={projectId}
+                  imagesLoading={imagesLoading}
+                  readyImages={readyImages}
+                  imageId={formData.imageId}
+                  isLoading={isLoading}
+                  onSelect={handleImageSelect}
+                />
+                {/* The first interface's network, repeated here from the
+                    Networking tab so that everything required is on this one. */}
+                <Field
+                  id="primaryNetwork"
+                  label="Network"
+                  hint={
+                    networks.length === 0
+                      ? "This project has no networks yet. Create one before adding a VM."
+                      : "Security groups, MTU and more interfaces are under Networking."
+                  }
+                >
+                  <NativeSelect
+                    id="primaryNetwork"
+                    value={networkInterfaces[0].networkId}
+                    onChange={(event) => {
+                      const networkId = event.target.value;
+                      setNetworkInterfaces(([first, ...rest]) => [
+                        { ...first, networkId },
+                        ...rest,
+                      ]);
+                    }}
+                    disabled={networks.length === 0}
+                  >
+                    <option value="" disabled>
+                      Select a network
+                    </option>
+                    {networks
+                      .filter((network) => network.id)
+                      .map((network) => (
+                        <option key={network.id} value={network.id!}>
+                          {network.name} ({network.subnet})
+                        </option>
+                      ))}
+                  </NativeSelect>
+                </Field>
+              </div>
+              <div className="grid grid-cols-3 items-end gap-4">
+                <Field id="cpu" label="CPU Cores">
+                  <Input
+                    id="cpu"
+                    type="number"
+                    min="1"
+                    value={formData.cpu}
+                    onChange={(e) =>
+                      setFormData({ ...formData, cpu: e.target.value })
+                    }
+                  />
+                </Field>
+                <Field id="memory" label="Memory (GiB)">
+                  <Input
+                    id="memory"
+                    type="number"
+                    min="1"
+                    value={formData.memory}
+                    onChange={(e) =>
+                      setFormData({ ...formData, memory: e.target.value })
+                    }
+                  />
+                </Field>
+                <Field id="disk" label="Disk (GiB)">
+                  <Input
+                    id="disk"
+                    type="number"
+                    min="10"
+                    value={formData.disk}
+                    onChange={(e) =>
+                      setFormData({ ...formData, disk: e.target.value })
+                    }
+                  />
+                </Field>
+              </div>
+              <Field
+                id="sshPublicKey"
+                label="SSH Public Key (optional)"
+                hint="Authorized for the guest's default user via cloud-init. Leave blank for no SSH login."
+              >
+                <Input
+                  id="sshPublicKey"
+                  placeholder="ssh-ed25519 AAAA... user@host"
+                  value={formData.sshPublicKey}
+                  onChange={(e) =>
+                    setFormData({ ...formData, sshPublicKey: e.target.value })
+                  }
+                  className="font-mono text-xs md:text-xs"
+                />
+              </Field>
+            </TabsContent>
+
+            <TabsContent value="compute" className={TAB_PANEL}>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field
+                  id="hypervisor"
+                  label="Hypervisor"
+                  hint={
+                    isAppleVirtualization
+                      ? "Requires a Mac matching the image architecture. Uses NAT networking and seed ISO bootstrap."
+                      : selectedImage
+                        ? "Automatic picks one that can run the selected image."
+                        : "Select an image to see what can run it."
+                  }
+                >
+                  <NativeSelect
+                    id="hypervisor"
+                    value={hypervisor}
+                    onChange={(event) =>
+                      setHypervisor(event.target.value as HypervisorType | "")
+                    }
+                  >
+                    <option value="">Automatic</option>
+                    {compatible.map((backend) => (
+                      <option key={backend} value={backend}>
+                        {backend === "qemu"
+                          ? "QEMU"
+                          : backend === "firecracker"
+                            ? "Firecracker"
+                            : "Apple Virtualization (macOS)"}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </Field>
+                <WorkloadResourceClassField
+                  siteID={formData.resourceClassSiteID}
+                  onChange={(siteID) =>
+                    setFormData((current) => ({
+                      ...current,
+                      resourceClassSiteID: siteID,
+                    }))
+                  }
+                  disabled={isLoading}
+                />
+                <Field
+                  id="vmStoragePool"
+                  label="Boot storage pool"
+                  hint={
+                    selectedPool?.mode === "ceph"
+                      ? "The boot disk is an RBD image that can start on any configured Ceph client in this site."
+                      : "The boot disk stays pinned to the local agent that creates it."
+                  }
+                >
+                  <NativeSelect
+                    id="vmStoragePool"
+                    value={selectedPoolId}
+                    onChange={(event) =>
+                      setFormData((current) => ({
+                        ...current,
+                        poolId: event.target.value,
+                        poolProjectId: projectId ?? "",
+                      }))
+                    }
+                    disabled={poolsQuery.isLoading || !!poolsQuery.error}
+                  >
+                    <option value="">
+                      {poolsQuery.isLoading
+                        ? "Loading storage pools..."
+                        : "Default local pool"}
+                    </option>
+                    {selectablePools.map((pool) => (
+                      <option key={pool.id} value={pool.id}>
+                        {pool.name}
+                        {pool.mode === "ceph"
+                          ? ` · Ceph ${pool.cephPoolName}/${pool.cephNamespace}`
+                          : ""}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </Field>
+                <Field
+                  id="vmBlockMode"
+                  label="Boot-disk QEMU I/O mode"
+                  hint={
+                    isQEMU
+                      ? "Direct I/O is probed on the selected storage first, and falls back without failing creation."
+                      : "Block-device policy is available only for QEMU."
+                  }
+                >
+                  <NativeSelect
+                    id="vmBlockMode"
+                    value={formData.blockMode}
+                    onChange={(event) =>
+                      setFormData({
+                        ...formData,
+                        blockMode: event.target.value as VolumeBlockMode,
+                      })
+                    }
+                    disabled={!isQEMU}
+                  >
+                    <option value="conservative">Conservative (default)</option>
+                    <option value="direct">Direct I/O when supported</option>
+                    <option value="cachedShared">Cached shared base</option>
+                  </NativeSelect>
+                </Field>
+              </div>
+              <VMHardwareFields
+                isLoading={isLoading}
+                isQEMU={isQEMU}
+                secureBoot={secureBoot}
+                setSecureBoot={setSecureBoot}
+                tpm={tpm}
+                setTpm={setTpm}
+                graphicsConsole={graphicsConsole}
+                setGraphicsConsole={setGraphicsConsole}
+              />
+            </TabsContent>
+
+            <TabsContent value="networking" className={TAB_PANEL}>
+              <VMNetworkInterfacesFields
+                isLoading={isLoading}
+                nativeNAT={isAppleVirtualization}
+                networkInterfaces={networkInterfaces}
+                setNetworkInterfaces={setNetworkInterfaces}
+                networks={networks}
+                securityGroups={securityGroups}
+                securityGroupsFailed={securityGroupsFailed}
+              />
+            </TabsContent>
+
+            <TabsContent value="guest" className={TAB_PANEL}>
+              <VMGuestOptionsFields
+                isLoading={isLoading}
+                isFirecracker={isFirecracker}
+                isAppleVirtualization={isAppleVirtualization}
+                metadataEnabled={!isAppleVirtualization && metadataEnabled}
+                setMetadataEnabled={setMetadataEnabled}
+                metadataSource={metadataSource}
+                setMetadataSource={setMetadataSource}
+                metadataSourceForcedToISO={metadataSourceForcedToISO}
+                allSelectedNetworksDisableMetadata={allSelectedNetworksDisableMetadata}
+                selectedImage={selectedImage}
+                guestAgentEnabled={guestAgentEnabled}
+                setGuestAgentEnabled={setGuestAgentEnabled}
+                userData={formData.userData}
+                onUserDataChange={(userData) =>
+                  setFormData({ ...formData, userData })
+                }
+              />
+            </TabsContent>
+          </Tabs>
+        </DialogForm>
       </DialogContent>
     </Dialog>
   );

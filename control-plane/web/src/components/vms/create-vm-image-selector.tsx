@@ -47,6 +47,7 @@ export function VMImageSelector({
         </div>
       ) : (
         <NativeSelect
+          id="image"
           value={imageId}
           onChange={(event) => onSelect(event.target.value)}
           disabled={isLoading}

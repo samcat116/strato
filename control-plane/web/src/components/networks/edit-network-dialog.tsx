@@ -1,10 +1,7 @@
 "use client";
 
-import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
-
-import { errorMessage } from "@/lib/errors";
-
 import { useState } from "react";
+import { CheckboxField } from "@/components/ui/checkbox-field";
 import {
   Dialog,
   DialogContent,
@@ -12,18 +9,19 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { DialogForm } from "@/components/ui/dialog-form";
+import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
+import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { errorMessage } from "@/lib/errors";
 import { networksApi } from "@/lib/api/networks";
 import type { Network } from "@/types/api";
 import { toast } from "sonner";
 import {
-  DHCPFields,
+  NetworkServicesFields,
   parseDhcpForm,
   type DhcpFormState,
-} from "./dhcp-fields";
-import { MetadataField } from "./metadata-field";
-import { ResolverField } from "./resolver-field";
+} from "./network-services-fields";
 
 interface EditNetworkDialogProps {
   network: Network | null;
@@ -56,7 +54,7 @@ export function EditNetworkDialog({
 }: EditNetworkDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="bg-card border-border text-foreground">
+      <DialogContent size="xl">
         {network && (
           // Keyed on the network id so switching targets remounts the form with
           // fresh initial state — no effect needed to re-seed.
@@ -119,76 +117,67 @@ function EditNetworkForm({
     <>
       <DialogHeader>
         <DialogTitle>Edit {network.name}</DialogTitle>
-        <DialogDescription className="text-muted-foreground">
+        <DialogDescription>
           Update the gateway and DHCP configuration. Subnet {network.subnet} is
           fixed here.
         </DialogDescription>
       </DialogHeader>
-      <form onSubmit={handleSubmit}>
-        <div className="space-y-4 py-4">
-          <div className="space-y-2">
-            <Label htmlFor="editGateway" className="text-foreground">
-              Gateway
-            </Label>
+      <DialogForm
+        onSubmit={handleSubmit}
+        disabled={isLoading}
+        footer={
+          <DialogSubmitFooter
+            submitLabel="Save Changes"
+            pendingLabel="Saving..."
+            isPending={isLoading}
+            onCancel={() => onOpenChange(false)}
+          />
+        }
+      >
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field
+            id="editGateway"
+            label="Gateway"
+            hint="Changing the gateway only affects VMs created afterward."
+          >
             <Input
               id="editGateway"
               placeholder="10.0.0.1"
               value={gateway}
               onChange={(e) => setGateway(e.target.value)}
-              className="bg-background border-border text-foreground font-mono"
-              disabled={isLoading}
+              className="font-mono"
             />
-            <p className="text-xs text-muted-foreground">
-              Changing the gateway only affects VMs created afterward.
-            </p>
-          </div>
+          </Field>
           {network.subnet6 ? (
             <div className="space-y-2">
-              <Label className="text-foreground">IPv6 subnet</Label>
-              <p className="text-sm font-mono text-muted-foreground">
+              <p className="text-sm leading-none font-medium">IPv6 subnet</p>
+              <p className="flex min-h-9 items-center font-mono text-sm break-all text-muted-foreground">
                 {network.subnet6}
                 {network.gateway6 ? ` (gateway ${network.gateway6})` : ""}
               </p>
             </div>
           ) : (
-            <div className="flex items-center gap-2">
-              <input
+            <div className="space-y-2">
+              <p className="text-sm leading-none font-medium">IPv6</p>
+              <CheckboxField
                 id="editEnableIpv6"
-                type="checkbox"
+                label="Enable IPv6 (generate a unique local /64)"
                 checked={enableIpv6}
-                onChange={(e) => setEnableIpv6(e.target.checked)}
-                disabled={isLoading}
-                className="h-4 w-4 accent-primary"
+                onCheckedChange={setEnableIpv6}
+                className="min-h-9 items-center"
               />
-              <Label htmlFor="editEnableIpv6" className="text-foreground">
-                Enable IPv6 (generate a unique local /64)
-              </Label>
             </div>
           )}
-          <DHCPFields
-            value={dhcp}
-            onChange={setDhcp}
-            disabled={isLoading}
-            resolverEnabled={resolverEnabled}
-          />
-          <ResolverField
-            value={resolverEnabled}
-            onChange={setResolverEnabled}
-            disabled={isLoading}
-          />
-          <MetadataField
-            value={metadataEnabled}
-            onChange={setMetadataEnabled}
-            disabled={isLoading}
-          />
         </div>
-        <DialogSubmitFooter
-          submitLabel="Save Changes"
-          pendingLabel="Saving..."
-          isPending={isLoading}
-          onCancel={() => onOpenChange(false)}
+        <NetworkServicesFields
+          dhcp={dhcp}
+          onDhcpChange={setDhcp}
+          resolverEnabled={resolverEnabled}
+          onResolverEnabledChange={setResolverEnabled}
+          metadataEnabled={metadataEnabled}
+          onMetadataEnabledChange={setMetadataEnabled}
         />
-      </form>
+      </DialogForm>
     </>
   );
 }
