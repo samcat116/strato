@@ -105,6 +105,11 @@ struct FloatingIPController: RouteCollection {
     func visiblePools(req: Request) async throws -> [FloatingIPPoolResponse] {
         _ = try req.auth.require(User.self)
         let pools = try await FloatingIPPool.query(on: req.db).sort(\.$name).sort(\.$id).all()
+        guard !pools.isEmpty else {
+            // Nothing to decide, which the evaluator's batch path records.
+            _ = try await req.canFilter("floatingip:list", on: [])
+            return []
+        }
 
         // One filter for everyone: a scoped pool is an evaluator check on its
         // org/OU, which the tier-1 `platform-system-admin` policy answers for
@@ -124,9 +129,7 @@ struct FloatingIPController: RouteCollection {
             let check = Self.poolScopeCheck(scope, manage: false)
             nodesByAction[check.action, default: []].append(check.node)
         }
-        // Seeded from an empty batch so a page with no scoped pool on it still
-        // counts as scoped by the evaluator.
-        var readable = try await req.canFilter("org:read", on: [])
+        var readable: Set<IAMNode> = []
         // Sorted so the decision log records the two batches in a stable order.
         for (action, nodes) in nodesByAction.sorted(by: { $0.key < $1.key }) {
             readable.formUnion(try await req.canFilter(action, on: nodes))
