@@ -388,10 +388,21 @@ viewer   ⊂  operator  ⊂  editor  ⊂  admin
 
 | Role | Contains (illustrative) |
 |---|---|
-| `viewer` | all `*:read`, `*:list`, `image:download` |
+| `viewer` | `*:read` and `*:list` except the integration reads below, `image:download` |
 | `operator` | viewer + `vm:start/stop/restart/pause/resume`, `sandbox:exec` |
 | `editor` | operator + `*:create/update/delete`, `volume:attach/snapshot/…`, `vm:viewConsole` |
-| `admin` | editor + `iam:setPolicy`, `project:transfer`, `quota:manage`, `group:manage`, `folder:create`, `agent:manage` |
+| `admin` | editor + `iam:setPolicy`, `project:transfer`, `quota:manage`, `group:manage`, `folder:create`, `agent:manage`, `webhook:*`, `ssf:*`, `scim:*`, `registrycredential:manage` |
+
+**An organization's integrations have actions of their own (STR-410).**
+Webhooks, SSF streams, and SCIM tokens are not IAM nodes, so each decides
+`<service>:read` or `<service>:manage` on the organization. Their reads are in
+`admin`, not `viewer`: a webhook URL often embeds the receiver's token,
+delivery history carries payloads from every project, and the other two
+describe how accounts are provisioned and revoked. Registry pull secrets decide
+`registrycredential:read` (`viewer`, since only the host and username come
+back) and `registrycredential:manage` (`admin`) on the project. None of these
+is implied by `org:read`, `org:update`, or `iam:setPolicy`, so a custom role or
+restricted credential that relied on those needs the new action added.
 
 A few actions are deliberately in **no** seeded role: `project:create` (bare
 org membership grants it), the identity-plane `user:*` set and

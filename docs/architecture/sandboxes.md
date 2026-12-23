@@ -110,7 +110,7 @@ parallel imperative path (see [overview](./overview.md) for the loop itself):
 Private images need pull credentials agent-side (issue #414). Durable storage
 is control-plane-only: a project stores at most one credential per registry
 host under `/api/projects/:projectID/registry-credentials` (reads need
-`view_project`, mutations `manage_project`), with the secret **encrypted at
+`registrycredential:read`, mutations `registrycredential:manage`), with the secret **encrypted at
 rest** through the same `SecretsEncryptionService` machinery as OIDC client
 secrets and never echoed back by the API.
 

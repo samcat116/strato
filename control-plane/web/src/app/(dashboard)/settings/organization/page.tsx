@@ -64,6 +64,21 @@ function OrganizationSettingsContent() {
             action: "org:update",
             node: { type: "organization", id },
           },
+          {
+            key: "manage_scim",
+            action: "scim:manage",
+            node: { type: "organization", id },
+          },
+          {
+            key: "read_ssf",
+            action: "ssf:read",
+            node: { type: "organization", id },
+          },
+          {
+            key: "manage_ssf",
+            action: "ssf:manage",
+            node: { type: "organization", id },
+          },
         ]
       : []
   );
@@ -215,12 +230,18 @@ function OrganizationSettingsContent() {
 
         {/* SCIM Tab */}
         <TabsContent value="scim">
-          <SCIMTokensSection orgId={id} canManage={canManageMembers} />
+          <SCIMTokensSection orgId={id} canManage={permissions.manage_scim} />
         </TabsContent>
 
         {/* SSF Tab */}
         <TabsContent value="ssf">
-          <SSFStreamsSection orgId={id} canManage={canManageMembers} />
+          {permissions.read_ssf ? (
+            <SSFStreamsSection orgId={id} canManage={permissions.manage_ssf} />
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              You need admin rights to view Shared Signals streams.
+            </p>
+          )}
         </TabsContent>
       </Tabs>
     </PageShell>

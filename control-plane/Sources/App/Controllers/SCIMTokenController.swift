@@ -20,11 +20,7 @@ struct SCIMTokenController: RouteCollection {
 
     @Sendable
     func listTokens(req: Request) async throws -> [SCIMTokenResponse] {
-        _ = try req.auth.require(User.self)
-        let organizationID = try getOrganizationID(from: req)
-
-        // Verify user is admin of this organization
-        try await requireOrganizationAdmin(organizationID: organizationID, on: req)
+        let organizationID = try await authorizedOrganizationID("scim:read", on: req)
 
         let tokens = try await SCIMToken.query(on: req.db)
             .filter(\.$organization.$id == organizationID)
@@ -38,11 +34,8 @@ struct SCIMTokenController: RouteCollection {
 
     @Sendable
     func createToken(req: Request) async throws -> CreateSCIMTokenResponse {
-        let user = try req.auth.require(User.self)
-        let organizationID = try getOrganizationID(from: req)
-
-        // Verify user is admin of this organization
-        try await requireOrganizationAdmin(organizationID: organizationID, on: req)
+        let organizationID = try await authorizedOrganizationID("scim:manage", on: req)
+        let user = try req.requireActingUser("Creating a SCIM token")
 
         let request = try req.content.decodeValidated(CreateSCIMTokenRequest.self)
 
@@ -80,11 +73,7 @@ struct SCIMTokenController: RouteCollection {
 
     @Sendable
     func getToken(req: Request) async throws -> SCIMTokenResponse {
-        _ = try req.auth.require(User.self)
-        let organizationID = try getOrganizationID(from: req)
-
-        // Verify user is admin of this organization
-        try await requireOrganizationAdmin(organizationID: organizationID, on: req)
+        let organizationID = try await authorizedOrganizationID("scim:read", on: req)
 
         guard let tokenIDString = req.parameters.get("tokenID"),
             let tokenID = UUID(uuidString: tokenIDString)
@@ -108,11 +97,7 @@ struct SCIMTokenController: RouteCollection {
 
     @Sendable
     func updateToken(req: Request) async throws -> SCIMTokenResponse {
-        _ = try req.auth.require(User.self)
-        let organizationID = try getOrganizationID(from: req)
-
-        // Verify user is admin of this organization
-        try await requireOrganizationAdmin(organizationID: organizationID, on: req)
+        let organizationID = try await authorizedOrganizationID("scim:manage", on: req)
 
         guard let tokenIDString = req.parameters.get("tokenID"),
             let tokenID = UUID(uuidString: tokenIDString)
@@ -148,11 +133,7 @@ struct SCIMTokenController: RouteCollection {
 
     @Sendable
     func deleteToken(req: Request) async throws -> HTTPStatus {
-        _ = try req.auth.require(User.self)
-        let organizationID = try getOrganizationID(from: req)
-
-        // Verify user is admin of this organization
-        try await requireOrganizationAdmin(organizationID: organizationID, on: req)
+        let organizationID = try await authorizedOrganizationID("scim:manage", on: req)
 
         guard let tokenIDString = req.parameters.get("tokenID"),
             let tokenID = UUID(uuidString: tokenIDString)
@@ -185,13 +166,13 @@ struct SCIMTokenController: RouteCollection {
         return organizationID
     }
 
-    /// Managing SCIM tokens is org administration, gated through the
-    /// evaluator like the rest of the org-admin surface (the issue #482
-    /// pre-cutover audit's conversion pattern — previously an inline
-    /// organization-membership field read invisible to the decision log).
-    private func requireOrganizationAdmin(organizationID: UUID, on req: Request) async throws {
-        guard try await req.can("org:update", on: IAMNode(type: .organization, id: organizationID)) else {
-            throw Abort(.forbidden, reason: "Only organization admins can manage SCIM tokens")
-        }
+    /// The path's organization, once the caller may `action` on it. SCIM tokens
+    /// decide `scim:read` and `scim:manage` rather than the organization's own
+    /// `org:update` (STR-410).
+    private func authorizedOrganizationID(_ action: String, on req: Request) async throws -> UUID {
+        let organizationID = try getOrganizationID(from: req)
+        try await OrganizationAccessService.requireOrganizationAction(
+            action, organizationID: organizationID, on: req)
+        return organizationID
     }
 }
