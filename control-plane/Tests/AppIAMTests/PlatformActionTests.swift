@@ -76,6 +76,7 @@ struct PlatformActionTests {
     @Test("Each admin surface asks its own action and logs the answer, allowed or refused")
     func adminSurfacesLogDecisions() async throws {
         try await withTestApp { app in
+            app.iamDecisionLogConfig.recordDecisions = true
             let builder = TestDataBuilder(db: app.db)
             let admin = try await builder.createUser(
                 username: "platform-admin", email: "platform-admin@example.com", isSystemAdmin: true)
@@ -115,7 +116,7 @@ struct PlatformActionTests {
         }
     }
 
-    @Test("An unrestricted-by-node credential reaches only the admin reads it names")
+    @Test("A credential with an action list reaches only the admin reads it names")
     func restrictedCredentialOnAdminSurface() async throws {
         try await withTestApp { app in
             let admin = try await TestDataBuilder(db: app.db).createUser(
