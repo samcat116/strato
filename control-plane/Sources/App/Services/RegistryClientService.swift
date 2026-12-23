@@ -98,8 +98,9 @@ final class DistributionRegistryClient: RegistryClientProtocol {
     /// Registries occasionally omit `expires_in`; the spec's documented
     /// default is 60 seconds.
     private static let defaultTokenLifetime: TimeInterval = 60
-    /// Bound every registry round-trip: sync assembly runs on the agent
-    /// message path, so a wedged registry must not stall syncs indefinitely.
+    /// Bound every registry round-trip, so a wedged registry cannot occupy a
+    /// lookup slot indefinitely. How long a sync waits for the answer is
+    /// `sandboxRegistryWaitBudget`, which is shorter.
     private static let requestTimeout: TimeAmount = .seconds(15)
 
     private static let manifestAcceptTypes = [

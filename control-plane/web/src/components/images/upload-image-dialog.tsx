@@ -17,6 +17,7 @@ import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { UploadProgress } from "@/components/images/upload-progress";
 import { useCreateImageFromURL, useUploadImage } from "@/lib/hooks/use-images";
 import {
   CLOUD_IMAGE_DISTROS,
@@ -386,27 +387,7 @@ export function UploadImageDialog({
                 {architectureField("upload-arch")}
               </div>
 
-              {isSubmitting && uploadProgress > 0 && uploadProgress < 100 && (
-                <div className="space-y-1">
-                  <div className="flex justify-between text-xs text-muted-foreground">
-                    <span>Uploading…</span>
-                    <span>{uploadProgress}%</span>
-                  </div>
-                  <div
-                    role="progressbar"
-                    aria-label="Upload progress"
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={uploadProgress}
-                    className="h-2 overflow-hidden rounded-full bg-muted"
-                  >
-                    <div
-                      className="h-full bg-info transition-all duration-300"
-                      style={{ width: `${uploadProgress}%` }}
-                    />
-                  </div>
-                </div>
-              )}
+              {isSubmitting && <UploadProgress percent={uploadProgress} />}
             </TabsContent>
 
             <TabsContent value="url" className={TAB_PANEL}>

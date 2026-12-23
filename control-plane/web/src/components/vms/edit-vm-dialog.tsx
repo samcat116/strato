@@ -1,17 +1,10 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
 import { Field } from "@/components/ui/field";
+import { FormDialogFrame } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -25,6 +18,8 @@ const GIB = 1024 ** 3;
 // block every edit of a VM that is already smaller.
 const MIN_MEMORY_GIB = 1 / GIB;
 const MAX_MEMORY_GIB = 64 * 1024;
+// The API's floor, below which a guest might not stay up.
+const MIN_MEMORY_LIMIT_GIB = 1 / 8;
 
 interface EditVMDialogProps {
   vm: VM;
@@ -40,6 +35,7 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
     description: vm.description ?? "",
     cpu: vm.cpu,
     memory: vm.memory,
+    balloonTarget: vm.balloonTarget ?? null,
     metadataEnabled: vm.metadataEnabled !== false,
   });
   const [name, setName] = useState(initial.name);
@@ -47,6 +43,9 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
   const [description, setDescription] = useState(initial.description);
   const [cpu, setCPU] = useState(String(initial.cpu));
   const [memory, setMemory] = useState(String(initial.memory / GIB));
+  const [memoryLimit, setMemoryLimit] = useState(
+    initial.balloonTarget === null ? "" : String(initial.balloonTarget / GIB)
+  );
   const [metadataEnabled, setMetadataEnabled] = useState(
     initial.metadataEnabled
   );
@@ -62,6 +61,8 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
   const canResize = resizableStatuses.includes(vm.status);
   const resizesLive = isRunning && canResize;
   const supportsMetadata = !isApple;
+  // Only the QEMU backend can take memory back from a guest.
+  const supportsMemoryLimit = (vm.hypervisorType ?? "qemu") === "qemu";
 
   // Send only what changed: each field has its own preconditions, so echoing an
   // untouched one could fail an edit that has nothing to do with it.
@@ -71,12 +72,13 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
     description: description.trim(),
     cpu: Number(cpu),
     memory: Math.round(Number(memory) * GIB),
+    // `null` clears the limit, where leaving the field out keeps it.
+    balloonTarget: memoryLimit ? Math.round(Number(memoryLimit) * GIB) : null,
     metadataEnabled,
   });
   const hasChanges = Object.keys(changes).length > 0;
 
-  const handleSubmit = (event: FormEvent) => {
-    event.preventDefault();
+  const save = () => {
     const finish = () => {
       onSaved();
       onClose();
@@ -91,7 +93,11 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
       },
       errorMessage: "Failed to update VM",
       onSuccess: () => {
-        toast.success(`Resizing ${vm.name}`);
+        toast.success(
+          "cpu" in changes || "memory" in changes
+            ? `Resizing ${vm.name}`
+            : `Changing the memory limit of ${vm.name}`
+        );
         finish();
       },
       onUnchanged: () => {
@@ -102,124 +108,136 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
   };
 
   return (
-    <Dialog open onOpenChange={(open) => !open && !isLoading && onClose()}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>Edit VM</DialogTitle>
-          <DialogDescription>
-            {isRunning
-              ? "Changes apply without a restart."
-              : "A new size applies the next time the VM starts."}
-          </DialogDescription>
-        </DialogHeader>
-        <form onSubmit={handleSubmit}>
-          <fieldset disabled={isLoading} className="min-w-0 space-y-4 py-4">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field id="edit-vm-name" label="Name">
-                <Input
-                  id="edit-vm-name"
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  required
-                  autoFocus
-                />
-              </Field>
-              <Field
-                id="edit-vm-hostname"
-                label="Hostname"
-                hint="Its name in DNS. Renaming the VM doesn't change it."
-              >
-                <Input
-                  id="edit-vm-hostname"
-                  value={hostname}
-                  onChange={(event) => setHostname(event.target.value)}
-                  required={!!vm.hostname}
-                />
-              </Field>
-            </div>
-            <Field id="edit-vm-description" label="Description (optional)">
-              <Input
-                id="edit-vm-description"
-                value={description}
-                onChange={(event) => setDescription(event.target.value)}
-              />
-            </Field>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field
-                id="edit-vm-cpu"
-                label="CPU cores"
-                hint={
-                  resizesLive
-                    ? `Up to ${vm.maxCpu} while running. Stop the VM to go lower or higher.`
-                    : undefined
-                }
-              >
-                <Input
-                  id="edit-vm-cpu"
-                  type="number"
-                  min={isRunning ? initial.cpu : 1}
-                  max={isRunning ? vm.maxCpu : undefined}
-                  value={cpu}
-                  onChange={(event) => setCPU(event.target.value)}
-                  disabled={!canResize}
-                  required
-                />
-              </Field>
-              <Field
-                id="edit-vm-memory"
-                label="Memory (GiB)"
-                hint={
-                  resizesLive
-                    ? `Up to ${vm.maxMemory / GIB} GiB while running. Stop the VM to go higher.`
-                    : undefined
-                }
-              >
-                <Input
-                  id="edit-vm-memory"
-                  type="number"
-                  step="any"
-                  min={MIN_MEMORY_GIB}
-                  max={isRunning ? vm.maxMemory / GIB : MAX_MEMORY_GIB}
-                  value={memory}
-                  onChange={(event) => setMemory(event.target.value)}
-                  disabled={!canResize}
-                  required
-                />
-              </Field>
-            </div>
-            {!canResize && (
-              <p className="text-xs text-muted-foreground">
-                {isApple
-                  ? "Shut the VM down to change its CPU or memory."
-                  : "CPU and memory can be changed while the VM is running or stopped."}
-              </p>
-            )}
-            {supportsMetadata && (
-              <div className="flex items-center justify-between gap-4 rounded-lg border p-4">
-                <div>
-                  <Label htmlFor="edit-vm-metadata">Instance metadata</Label>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    Let software in the VM read its metadata and identity at
-                    169.254.169.254.
-                  </p>
-                </div>
-                <Switch
-                  id="edit-vm-metadata"
-                  checked={metadataEnabled}
-                  onClick={() => setMetadataEnabled((enabled) => !enabled)}
-                />
-              </div>
-            )}
-          </fieldset>
-          <DialogSubmitFooter
-            submitLabel="Save Changes"
-            pendingLabel="Saving…"
-            isPending={isLoading}
-            disabled={!hasChanges}
-            onCancel={onClose}
+    <FormDialogFrame
+      open
+      onOpenChange={(open) => !open && onClose()}
+      title="Edit VM"
+      description={
+        isRunning
+          ? "Changes apply without a restart."
+          : "A new size applies the next time the VM starts."
+      }
+      submitLabel="Save Changes"
+      isPending={isLoading}
+      disabled={!hasChanges}
+      onSubmit={save}
+      size="lg"
+    >
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field id="edit-vm-name" label="Name">
+          <Input
+            id="edit-vm-name"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            required
+            autoFocus
           />
-        </form>
-      </DialogContent>
-    </Dialog>
+        </Field>
+        <Field
+          id="edit-vm-hostname"
+          label="Hostname"
+          hint="Its name in DNS. Renaming the VM doesn't change it."
+        >
+          <Input
+            id="edit-vm-hostname"
+            value={hostname}
+            onChange={(event) => setHostname(event.target.value)}
+            required={!!vm.hostname}
+          />
+        </Field>
+      </div>
+      <Field id="edit-vm-description" label="Description (optional)">
+        <Input
+          id="edit-vm-description"
+          value={description}
+          onChange={(event) => setDescription(event.target.value)}
+        />
+      </Field>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field
+          id="edit-vm-cpu"
+          label="CPU cores"
+          hint={
+            resizesLive
+              ? `Up to ${vm.maxCpu} while running. Stop the VM to go lower or higher.`
+              : undefined
+          }
+        >
+          <Input
+            id="edit-vm-cpu"
+            type="number"
+            min={isRunning ? initial.cpu : 1}
+            max={isRunning ? vm.maxCpu : undefined}
+            value={cpu}
+            onChange={(event) => setCPU(event.target.value)}
+            disabled={!canResize}
+            required
+          />
+        </Field>
+        <Field
+          id="edit-vm-memory"
+          label="Memory (GiB)"
+          hint={
+            resizesLive
+              ? `Up to ${vm.maxMemory / GIB} GiB while running. Stop the VM to go higher.`
+              : undefined
+          }
+        >
+          <Input
+            id="edit-vm-memory"
+            type="number"
+            step="any"
+            min={MIN_MEMORY_GIB}
+            max={isRunning ? vm.maxMemory / GIB : MAX_MEMORY_GIB}
+            value={memory}
+            onChange={(event) => setMemory(event.target.value)}
+            disabled={!canResize}
+            required
+          />
+        </Field>
+      </div>
+      {supportsMemoryLimit && (
+        <Field
+          id="edit-vm-memory-limit"
+          label="Memory limit (GiB, optional)"
+          hint="Takes memory back from the running VM, down to this size. Quota still counts all of its memory. Leave it blank to give the memory back."
+        >
+          <Input
+            id="edit-vm-memory-limit"
+            type="number"
+            step="any"
+            min={MIN_MEMORY_LIMIT_GIB}
+            max={memory}
+            placeholder="No limit"
+            value={memoryLimit}
+            onChange={(event) => setMemoryLimit(event.target.value)}
+            disabled={!canResize}
+          />
+        </Field>
+      )}
+      {!canResize && (
+        <p className="text-xs text-muted-foreground">
+          {isApple
+            ? "Shut the VM down to change its CPU or memory."
+            : "CPU and memory can be changed while the VM is running or stopped."}
+        </p>
+      )}
+      {supportsMetadata && (
+        <div className="flex items-center justify-between gap-4 rounded-lg border p-4">
+          <div>
+            <Label htmlFor="edit-vm-metadata">Instance metadata</Label>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Let software in the VM read its metadata and identity at
+              169.254.169.254.
+            </p>
+          </div>
+          <Switch
+            id="edit-vm-metadata"
+            checked={metadataEnabled}
+            onClick={() => setMetadataEnabled((enabled) => !enabled)}
+          />
+        </div>
+      )}
+    </FormDialogFrame>
   );
 }

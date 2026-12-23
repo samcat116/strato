@@ -5,6 +5,11 @@ import { Field } from "@/components/ui/field";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
 import { useCreateGuardrail } from "@/lib/hooks/use-governance";
+import {
+  GuardrailMatchFields,
+  guardrailMatchDraft,
+  guardrailMatchValues,
+} from "./guardrail-match-fields";
 
 export function CreateGuardrailDialog({
   projectId,
@@ -16,7 +21,8 @@ export function CreateGuardrailDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const [name, setName] = useState("");
-  const [actions, setActions] = useState("");
+  const [description, setDescription] = useState("");
+  const [match, setMatch] = useState(() => guardrailMatchDraft());
   const create = useCreateGuardrail();
 
   return (
@@ -24,47 +30,45 @@ export function CreateGuardrailDialog({
       open
       onOpenChange={onOpenChange}
       title="Create Guardrail"
-      description={`Forbids actions in ${projectName} for everyone, whatever roles they hold.`}
+      description={`Forbids actions in ${projectName}, whatever roles people hold.`}
       submitLabel="Create Guardrail"
       pendingLabel="Creating…"
       successMessage={`Guardrail "${name.trim()}" created`}
       errorFallback="Failed to create guardrail"
+      size="lg"
       onSubmit={() =>
         create.mutateAsync({
           name: name.trim(),
+          description: description.trim() || undefined,
           nodeType: "project",
           nodeId: projectId,
-          actions: actions
-            .split(",")
-            .map((action) => action.trim())
-            .filter(Boolean),
+          ...guardrailMatchValues(match),
           enabled: true,
         })
       }
     >
-      <Field id="guardrail-name" label="Name">
-        <Input
-          id="guardrail-name"
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          placeholder="no-deletes"
-          required
-          autoFocus
-        />
-      </Field>
-      <Field
-        id="guardrail-actions"
-        label="Forbidden Actions"
-        hint="Separate actions with commas, or use vm:* for all of a service's. Leave blank to forbid every action."
-      >
-        <Input
-          id="guardrail-actions"
-          value={actions}
-          onChange={(event) => setActions(event.target.value)}
-          placeholder="vm:delete, volume:delete"
-          className="font-mono"
-        />
-      </Field>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field id="guardrail-name" label="Name">
+          <Input
+            id="guardrail-name"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="no-deletes"
+            maxLength={128}
+            required
+            autoFocus
+          />
+        </Field>
+        <Field id="guardrail-description" label="Description (optional)">
+          <Input
+            id="guardrail-description"
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+            maxLength={4096}
+          />
+        </Field>
+      </div>
+      <GuardrailMatchFields value={match} onChange={setMatch} />
     </FormDialog>
   );
 }

@@ -18,12 +18,11 @@ import StratoShared
 /// across calls is an in-memory cache of registry-minted pull tokens.
 public actor OCIRegistryClient {
     public struct Configuration: Sendable {
-        /// Attempts per network operation before giving up (matches
-        /// `ImageCacheService.maxDownloadAttempts`).
-        public var maxAttempts = 3
+        /// Attempts per network operation before giving up.
+        public var maxAttempts = TransferRetry.defaultMaxAttempts
         /// Backoff before retry N is `retryBaseDelay * 2^(N-2)`: 2s, 4s.
         /// Injectable so tests don't sleep.
-        public var retryBaseDelay: Duration = .seconds(2)
+        public var retryBaseDelay: Duration = TransferRetry.defaultBaseDelay
         /// Redirect hops to follow per request (registries bounce blob
         /// downloads to CDNs; one hop is typical).
         public var maxRedirects = 5
@@ -425,49 +424,36 @@ public actor OCIRegistryClient {
         }
     }
 
-    /// Retries transient failures with backoff, mirroring `ImageCacheService`:
-    /// thrown transport errors and retryable statuses (5xx, 408, 429) get
-    /// another attempt; terminal statuses are returned to the caller to
-    /// interpret; permanently-classified errors propagate immediately.
+    /// Retries transient failures with backoff: thrown transport errors and
+    /// retryable statuses (5xx, 408, 429) get another attempt; terminal
+    /// statuses are returned to the caller to interpret; permanently-classified
+    /// errors and cancellation propagate immediately.
     private func withRetry<R>(
         url: URL, statusOf: (R) -> Int, _ operation: () async throws -> R
     ) async throws -> R {
-        var lastError = OCIError.transferFailed(detail: "no attempt made")
-
-        for attempt in 1...configuration.maxAttempts {
-            if attempt > 1 {
-                let backoff = configuration.retryBaseDelay * (1 << (attempt - 2))
-                logger.warning(
-                    "Retrying registry request after transient failure",
-                    metadata: [
-                        "url": .string(url.absoluteString),
-                        "attempt": .stringConvertible(attempt),
-                        "error": .string(String(describing: lastError)),
-                    ])
-                try? await Task.sleep(for: backoff)
-            }
-
+        let retry = TransferRetry(
+            maxAttempts: configuration.maxAttempts, baseDelay: configuration.retryBaseDelay)
+        return try await retry.run(
+            "Retrying registry request after transient failure", url: url, logger: logger
+        ) {
             do {
                 let result = try await operation()
                 let status = statusOf(result)
-                if RetryClassification.isRetryableStatus(status) {
-                    lastError = .transferFailed(detail: "HTTP \(status) from \(url.absoluteString)")
-                    continue
+                guard !RetryClassification.isRetryableStatus(status) else {
+                    return .retry(OCIError.transferFailed(detail: "HTTP \(status) from \(url.absoluteString)"))
                 }
-                return result
+                return .success(result)
             } catch let error as OCIError {
                 guard error.failureClassification == .transient else { throw error }
-                lastError = error
+                return .retry(error)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
                 // Network-level errors (URLError and friends) are transient
                 // by nature.
-                lastError = .transferFailed(detail: String(describing: error))
+                return .retry(OCIError.transferFailed(detail: String(describing: error)))
             }
         }
-
-        throw lastError
     }
 
     private func followRedirectsBuffered(

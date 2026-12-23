@@ -4,6 +4,7 @@ import {
   serviceAccountsApi,
   type CreateRegistryPullSecretRequest,
   type ServiceAccount,
+  type UpdateRegistryPullSecretRequest,
 } from "@/lib/api/platform-services";
 import { useInvalidatingMutation } from "./use-invalidating-mutation";
 
@@ -18,6 +19,14 @@ export function useCreateRegistryCredential(projectId: string) {
   return useInvalidatingMutation(
     (data: CreateRegistryPullSecretRequest) =>
       registryCredentialsApi.create(projectId, data),
+    () => [["registry-credentials"]]
+  );
+}
+
+export function useRotateRegistryCredential(projectId: string) {
+  return useInvalidatingMutation(
+    ({ id, data }: { id: string; data: UpdateRegistryPullSecretRequest }) =>
+      registryCredentialsApi.update(projectId, id, data),
     () => [["registry-credentials"]]
   );
 }
@@ -41,6 +50,14 @@ export function useCreateServiceAccount(projectId: string) {
   return useInvalidatingMutation(
     (data: { name: string; description?: string }) =>
       serviceAccountsApi.create(projectId, data),
+    () => [["service-accounts"]]
+  );
+}
+
+export function useUpdateServiceAccount() {
+  return useInvalidatingMutation(
+    ({ id, description }: { id: string; description: string }) =>
+      serviceAccountsApi.update(id, { description }),
     () => [["service-accounts"]]
   );
 }

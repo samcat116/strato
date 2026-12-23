@@ -129,6 +129,17 @@ it. Public images work with no credential and zero configuration; sandboxes
 already pinned to a digest keep converging on it even if the credential is
 later deleted.
 
+Registry calls never hold a host's sync for long, because that message also
+carries every other change for the host. One assembly starts the lookups for
+all of its sandboxes together and waits at most five seconds for them
+(`sandboxRegistryWaitBudget`). A lookup that takes longer keeps running in the
+background, and the sync goes out without its result: the tag unpinned, and the
+stored credential in place of a minted token. The next sync carries the digest
+and token once they are known. `SandboxRegistryLookups` shares one lookup
+between sandboxes that use the same image and credential, runs at most four at
+a time against a registry, and does not wait again for a minute on a registry
+that used up the budget.
+
 ### Protocol versioning and placement gating
 
 Sandbox sync is wire protocol **version 5** (`WireProtocol.swift`). The

@@ -1,17 +1,6 @@
+import Dispatch
 import Foundation
 import Logging
-
-/// Shared by every copy of a cache value so detached eviction cannot unlink
-/// an entry while lookup is verifying and refreshing it.
-private final class WarmSnapshotCacheEntryAccess: @unchecked Sendable {
-    private let lock = NSLock()
-
-    func withLock<Result>(_ operation: () throws -> Result) rethrows -> Result {
-        lock.lock()
-        defer { lock.unlock() }
-        return try operation()
-    }
-}
 
 /// A warm-start snapshot's identity (issue #426): everything that must match
 /// for a template snapshot to be safely restored into a new sandbox.
@@ -115,15 +104,18 @@ public struct WarmSnapshotKey: Sendable, Equatable {
     }
 }
 
-/// A resolved warm cache entry: the artifact paths a restore stages from.
+/// A verified warm cache entry: the artifact paths a restore stages from, and
+/// the sidecar identifying which build they belong to.
 public struct WarmSnapshotEntry: Sendable, Equatable {
     public let directory: String
+    public let meta: WarmSandboxSnapshotCache.Meta
     public var memoryPath: String { directory + "/" + WarmSandboxSnapshotCache.memoryFile }
     public var vmstatePath: String { directory + "/" + WarmSandboxSnapshotCache.vmstateFile }
     public var rootfsPath: String { directory + "/" + WarmSandboxSnapshotCache.rootfsFile }
 
-    public init(directory: String) {
+    init(directory: String, meta: WarmSandboxSnapshotCache.Meta) {
         self.directory = directory
+        self.meta = meta
     }
 }
 
@@ -146,6 +138,18 @@ public struct WarmSnapshotEntry: Sendable, Equatable {
 /// directory, atomic rename) and delegates eviction to ``DiskCacheLRU`` with
 /// directory-mtime-as-last-use, so a `touch` on lookup keeps hot entries
 /// resident.
+///
+/// Verifying an entry reads its whole rootfs, so that work never runs on the
+/// caller's executor (STR-335). The rules that keep it safe there:
+///
+/// - Verification and removal share one serial queue. An entry cannot be swept
+///   or invalidated while it is being verified, and at most one rootfs is hashed
+///   for lookups at a time, however many sandboxes are being created.
+/// - An entry never changes in place. It is replaced only by being removed and
+///   published again, and each build has its own identity in `meta.json`. A
+///   restore therefore stages its copies and then asks ``isCurrent(_:)``: if the
+///   entry was replaced meanwhile, the copies may mix two builds.
+/// - A proof is shared only by lookups that overlap. A later lookup hashes again.
 public struct WarmSandboxSnapshotCache: Sendable {
     /// One abandoned staging path housekeeping could not inspect or remove.
     /// Staging debris consumes disk but cannot identify or authorize a live
@@ -158,7 +162,11 @@ public struct WarmSandboxSnapshotCache: Sendable {
     public static let metaFile = "meta.json"
 
     public let rootPath: String
-    private let entryAccess = WarmSnapshotCacheEntryAccess()
+    private let entryQueue = DispatchQueue(label: "strato.warm-snapshot-cache.entries")
+    /// Apart from `entryQueue` because hashing and synchronizing a new build's
+    /// guest memory can take seconds, and lookups need not wait for it.
+    private let publicationQueue = DispatchQueue(label: "strato.warm-snapshot-cache.publication")
+    private let verifications = SingleFlight<WarmSnapshotEntry?>()
     private let rootfsHasher: @Sendable (String) throws -> String
 
     public init(rootPath: String) {
@@ -235,9 +243,12 @@ public struct WarmSandboxSnapshotCache: Sendable {
     /// Read an entry's meta sidecar. Nil when missing or undecodable —
     /// callers treat that as "entry unusable" (the identity binding cannot
     /// be verified without it).
-    public func loadMeta(_ key: WarmSnapshotKey, fileManager: FileManager = .default) -> Meta? {
-        let path = entryDirectory(for: key) + "/" + Self.metaFile
-        guard let data = fileManager.contents(atPath: path) else { return nil }
+    public func loadMeta(_ key: WarmSnapshotKey) -> Meta? {
+        loadMeta(entryDirectory: entryDirectory(for: key))
+    }
+
+    private func loadMeta(entryDirectory: String) -> Meta? {
+        guard let data = FileManager.default.contents(atPath: entryDirectory + "/" + Self.metaFile) else { return nil }
         return try? JSONDecoder().decode(Meta.self, from: data)
     }
 
@@ -249,34 +260,69 @@ public struct WarmSandboxSnapshotCache: Sendable {
     /// partially deleted entry is treated as a miss; the meta sidecar is
     /// required because restores verify the template identity it carries).
     /// A hit refreshes the entry's LRU timestamp.
-    public func lookup(_ key: WarmSnapshotKey, fileManager: FileManager = .default) -> WarmSnapshotEntry? {
-        entryAccess.withLock {
-            let entry = WarmSnapshotEntry(directory: entryDirectory(for: key))
-            let metaPath = entry.directory + "/" + Self.metaFile
-            for required in [entry.memoryPath, entry.vmstatePath, entry.rootfsPath, metaPath] {
-                guard fileManager.fileExists(atPath: required) else {
-                    try? fileManager.removeItem(atPath: entry.directory)
-                    return nil
-                }
-            }
-            guard let meta = loadMeta(key, fileManager: fileManager),
-                let integrity = meta.artifactIntegrity,
-                integrity.memorySizeBytes >= 0,
-                integrity.vmstateSizeBytes >= 0,
-                integrity.rootfsSizeBytes >= 0,
-                integrity.rootfsSHA256.count == 64,
-                integrity.rootfsSHA256.allSatisfy({ $0.isHexDigit }),
-                fileSize(at: entry.memoryPath, fileManager: fileManager) == integrity.memorySizeBytes,
-                fileSize(at: entry.vmstatePath, fileManager: fileManager) == integrity.vmstateSizeBytes,
-                fileSize(at: entry.rootfsPath, fileManager: fileManager) == integrity.rootfsSizeBytes,
-                let rootfsSHA256 = try? rootfsHasher(entry.rootfsPath),
-                rootfsSHA256 == integrity.rootfsSHA256
-            else {
-                try? fileManager.removeItem(atPath: entry.directory)
-                return nil
-            }
-            DiskCacheLRU.touch(entryDirectory: entry.directory)
-            return entry
+    public func lookup(_ key: WarmSnapshotKey) async -> WarmSnapshotEntry? {
+        try? await verifications.run(key: key.directoryName) {
+            await Self.run(on: entryQueue) { verify(entryDirectory: entryDirectory(for: key)) }
+        }
+    }
+
+    /// Runs only on `entryQueue`.
+    private func verify(entryDirectory: String) -> WarmSnapshotEntry? {
+        // A publish can land at any time while nothing is here, so an absent
+        // entry must not be cleaned up. A present one cannot be replaced until
+        // this queue removes it.
+        guard FileManager.default.fileExists(atPath: entryDirectory) else { return nil }
+        guard let meta = loadMeta(entryDirectory: entryDirectory),
+            let integrity = meta.artifactIntegrity
+        else {
+            removeEntry(atPath: entryDirectory)
+            return nil
+        }
+        let entry = WarmSnapshotEntry(directory: entryDirectory, meta: meta)
+        guard
+            integrity.memorySizeBytes >= 0,
+            integrity.vmstateSizeBytes >= 0,
+            integrity.rootfsSizeBytes >= 0,
+            integrity.rootfsSHA256.count == 64,
+            integrity.rootfsSHA256.allSatisfy({ $0.isHexDigit }),
+            fileSize(at: entry.memoryPath) == integrity.memorySizeBytes,
+            fileSize(at: entry.vmstatePath) == integrity.vmstateSizeBytes,
+            fileSize(at: entry.rootfsPath) == integrity.rootfsSizeBytes,
+            let rootfsSHA256 = try? rootfsHasher(entry.rootfsPath),
+            rootfsSHA256 == integrity.rootfsSHA256
+        else {
+            removeEntry(atPath: entryDirectory)
+            return nil
+        }
+        DiskCacheLRU.touch(entryDirectory: entryDirectory)
+        return entry
+    }
+
+    /// Whether `entry` is still the build published at its path. False once it
+    /// was evicted, invalidated, or replaced.
+    public func isCurrent(_ entry: WarmSnapshotEntry) -> Bool {
+        loadMeta(entryDirectory: entry.directory) == entry.meta
+    }
+
+    /// Runs only on `entryQueue`. Renamed aside first, so the entry's path goes
+    /// from complete to absent and a publish never lands in a directory that is
+    /// being emptied. A crash in between leaves ordinary staging debris.
+    private func removeEntry(atPath path: String) {
+        let discarded = rootPath + "/.staging-" + UUID().uuidString.lowercased()
+        do {
+            try FileManager.default.moveItem(atPath: path, toPath: discarded)
+        } catch {
+            try? FileManager.default.removeItem(atPath: path)
+            return
+        }
+        try? FileManager.default.removeItem(atPath: discarded)
+    }
+
+    private static func run<Result: Sendable>(
+        on queue: DispatchQueue, _ operation: @escaping @Sendable () -> Result
+    ) async -> Result {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: operation()) }
         }
     }
 
@@ -294,23 +340,38 @@ public struct WarmSandboxSnapshotCache: Sendable {
     /// key), so the loser's staging is simply discarded.
     @discardableResult
     public func publish(
-        stagingDirectory: String, for key: WarmSnapshotKey, fileManager: FileManager = .default
-    ) throws -> WarmSnapshotEntry {
-        try fileManager.createDirectory(atPath: rootPath, withIntermediateDirectories: true)
-        let target = entryDirectory(for: key)
-        if lookup(key, fileManager: fileManager) != nil {
-            try fileManager.removeItem(atPath: stagingDirectory)
-            return WarmSnapshotEntry(directory: target)
+        stagingDirectory: String, for key: WarmSnapshotKey
+    ) async throws -> WarmSnapshotEntry {
+        try FileManager.default.createDirectory(atPath: rootPath, withIntermediateDirectories: true)
+        if let existing = await lookup(key) {
+            try FileManager.default.removeItem(atPath: stagingDirectory)
+            return existing
         }
 
-        let stagedEntry = WarmSnapshotEntry(directory: stagingDirectory)
+        do {
+            return try await Self.run(on: publicationQueue) {
+                Result { try publishStaged(stagingDirectory, to: entryDirectory(for: key)) }
+            }.get()
+        } catch let error as DurableFileWriteError {
+            // A concurrent publish can land between the check and the move;
+            // losing that rename race is fine. A later durability failure
+            // must still surface even though our renamed target is visible.
+            guard error.operation == "rename", let published = await lookup(key) else { throw error }
+            try FileManager.default.removeItem(atPath: stagingDirectory)
+            return published
+        }
+    }
+
+    /// Runs only on `publicationQueue`.
+    private func publishStaged(_ stagingDirectory: String, to target: String) throws -> WarmSnapshotEntry {
         let stagedMetaPath = stagingDirectory + "/" + Self.metaFile
-        let stagedMetaData = try Data(contentsOf: URL(fileURLWithPath: stagedMetaPath))
-        let stagedMeta = try JSONDecoder().decode(Meta.self, from: stagedMetaData)
+        let stagedMeta = try JSONDecoder().decode(
+            Meta.self, from: try Data(contentsOf: URL(fileURLWithPath: stagedMetaPath)))
+        let staged = WarmSnapshotEntry(directory: stagingDirectory, meta: stagedMeta)
         guard
-            let memorySizeBytes = fileSize(at: stagedEntry.memoryPath, fileManager: fileManager),
-            let vmstateSizeBytes = fileSize(at: stagedEntry.vmstatePath, fileManager: fileManager),
-            let rootfsSizeBytes = fileSize(at: stagedEntry.rootfsPath, fileManager: fileManager)
+            let memorySizeBytes = fileSize(at: staged.memoryPath),
+            let vmstateSizeBytes = fileSize(at: staged.vmstatePath),
+            let rootfsSizeBytes = fileSize(at: staged.rootfsPath)
         else {
             throw CocoaError(.fileNoSuchFile)
         }
@@ -320,35 +381,23 @@ public struct WarmSandboxSnapshotCache: Sendable {
                 memorySizeBytes: memorySizeBytes,
                 vmstateSizeBytes: vmstateSizeBytes,
                 rootfsSizeBytes: rootfsSizeBytes,
-                rootfsSHA256: try rootfsHasher(stagedEntry.rootfsPath)))
+                rootfsSHA256: try rootfsHasher(staged.rootfsPath)))
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         try encoder.encode(completedMeta).write(to: URL(fileURLWithPath: stagedMetaPath))
-
-        do {
-            try DurableFileWriter().publishDirectory(
-                stagingPath: stagingDirectory, to: target,
-                completionFileName: Self.metaFile)
-        } catch let error as DurableFileWriteError {
-            // A concurrent publish can land between the check and the move;
-            // losing that rename race is fine. A later durability failure
-            // must still surface even though our renamed target is visible.
-            if error.operation == "rename",
-                let published = lookup(key, fileManager: fileManager)
-            {
-                try fileManager.removeItem(atPath: stagingDirectory)
-                return published
-            } else {
-                throw error
-            }
-        }
-        return WarmSnapshotEntry(directory: target)
+        try DurableFileWriter().publishDirectory(
+            stagingPath: stagingDirectory, to: target,
+            completionFileName: Self.metaFile)
+        return WarmSnapshotEntry(directory: target, meta: completedMeta)
     }
 
-    /// Drop the entry for `key` (e.g. its restore failed — stale Firecracker
-    /// state, corrupt artifacts). Missing is fine.
-    public func invalidate(_ key: WarmSnapshotKey, fileManager: FileManager = .default) {
-        try? fileManager.removeItem(atPath: entryDirectory(for: key))
+    /// Drop `entry` (e.g. its restore failed: stale Firecracker state, corrupt
+    /// artifacts). Spares a build published at the same path since, and an
+    /// entry that is already gone is fine.
+    public func invalidate(_ entry: WarmSnapshotEntry) async {
+        await Self.run(on: entryQueue) {
+            if isCurrent(entry) { removeEntry(atPath: entry.directory) }
+        }
     }
 
     /// All published entry directories (staging directories excluded).
@@ -389,15 +438,17 @@ public struct WarmSandboxSnapshotCache: Sendable {
     /// Evict least-recently-used entries until the cache fits `budgetBytes`,
     /// honoring ``DiskCacheLRU``'s recent-use grace window.
     @discardableResult
-    public func sweep(budgetBytes: Int64, now: Date = Date(), logger: Logger) -> DiskCacheLRU.SweepResult {
-        entryAccess.withLock {
+    public func sweep(
+        budgetBytes: Int64, now: Date = Date(), logger: Logger
+    ) async -> DiskCacheLRU.SweepResult {
+        await Self.run(on: entryQueue) {
             DiskCacheLRU.sweep(
                 entryDirectories: entryDirectories(), budgetBytes: budgetBytes, now: now, logger: logger)
         }
     }
 
-    private func fileSize(at path: String, fileManager: FileManager) -> Int64? {
-        guard let attributes = try? fileManager.attributesOfItem(atPath: path),
+    private func fileSize(at path: String) -> Int64? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
             let size = attributes[.size] as? NSNumber
         else { return nil }
         return size.int64Value

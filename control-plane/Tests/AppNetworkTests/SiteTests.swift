@@ -384,8 +384,8 @@ final class SiteTests {
             try await site.save(on: app.db)
 
             // These successful deletions need acknowledged local ownership.
-            // An unknown socket owner deliberately reports 503 after durable
-            // cleanup; that refusal is covered by AgentRevocationTests.
+            // An unknown socket owner reports 202 after durable cleanup, which
+            // AgentRevocationTests covers.
             for name in ["dereg-ctl", "dereg-peer"] {
                 let key = AgentIdentity(trustDomain: PlatformTrustDomain.current, name: name).key
                 #expect(await app.replicaBridge.recordRoute(agentKey: key))

@@ -49,20 +49,24 @@ struct VMSpecBuilder {
     /// stricter of the pair.
     private static let maxCmdlineLength = 4096
 
-    private static func ensureSerialConsole(_ cmdline: String?) -> String {
-        // Sanitize before use: the cmdline is resolved by callers as
-        // `vm.cmdline ?? image.defaultCmdline`, and an image's defaultCmdline is
-        // settable through the image API — so this is the single sink that must
-        // hold for every source. Strip control characters (NUL, escapes, stray
-        // newlines the whitespace split below wouldn't neutralize) and cap the
-        // length, so a stored cmdline can't smuggle extra directives or
-        // unbounded data into the boot arguments. VM create additionally
-        // rejects these at the API for immediate feedback.
+    /// The one place every stored cmdline passes through on its way to an agent.
+    ///
+    /// Callers resolve it as `vm.cmdline ?? image.defaultCmdline`, and an
+    /// image's default is settable through the image API, so this must hold for
+    /// every source. Strips control characters (NUL, escapes, stray newlines)
+    /// and caps the length, so a stored cmdline can't smuggle extra directives
+    /// or unbounded data into the boot arguments. VM create additionally
+    /// rejects these at the API for immediate feedback.
+    private static func sanitized(_ cmdline: String?) -> String {
         let cleaned = (cmdline ?? "").unicodeScalars
             .filter { $0.value >= 0x20 && $0.value != 0x7f }
             .prefix(maxCmdlineLength)
-        let trimmed = String(String.UnicodeScalarView(cleaned))
+        return String(String.UnicodeScalarView(cleaned))
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func ensureSerialConsole(_ cmdline: String?) -> String {
+        let trimmed = sanitized(cmdline)
         if trimmed.isEmpty {
             return "console=tty0 console=ttyS0,115200 console=ttyAMA0,115200 console=hvc0"
         }
@@ -91,7 +95,14 @@ struct VMSpecBuilder {
     }
 
     /// Direct kernel boot when a kernel is specified, firmware (disk) boot otherwise.
+    ///
+    /// Firecracker always boots a kernel directly, but takes it from the image's
+    /// kernel artifact, so its VMs normally name no kernel path. A cmdline then
+    /// travels with an empty kernel, which the agent fills in from the image.
+    /// It is sent as written: the agent uses it in place of its own default, and
+    /// Firecracker has only the one serial console to add.
     private static func bootSource(
+        hypervisorType: HypervisorType,
         kernel: String?,
         initramfs: String?,
         cmdline: String?,
@@ -103,6 +114,12 @@ struct VMSpecBuilder {
                 initramfs: initramfs,
                 cmdline: ensureSerialConsole(cmdline)
             )
+        }
+        if hypervisorType == .firecracker {
+            let cmdline = sanitized(cmdline)
+            if !cmdline.isEmpty {
+                return .directKernel(kernel: "", initramfs: nil, cmdline: cmdline)
+            }
         }
         return .disk(firmware: firmware)
     }
@@ -261,6 +278,7 @@ struct VMSpecBuilder {
             sharedMemory: vm.sharedMemory,
             hugepages: vm.hugepages,
             boot: bootSource(
+                hypervisorType: vm.hypervisorType,
                 kernel: vm.kernelPath,
                 initramfs: vm.initramfsPath,
                 cmdline: vm.cmdline ?? image?.defaultCmdline,

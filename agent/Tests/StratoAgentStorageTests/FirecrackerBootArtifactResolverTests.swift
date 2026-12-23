@@ -65,4 +65,30 @@ struct FirecrackerBootArtifactResolverTests {
         #expect(resolved.initramfsPath == "/cache/initrd")
         #expect(resolved.cmdline == "console=ttyS0")
     }
+
+    @Test("A command line without a kernel path boots the image's kernel")
+    func commandLineWithImageKernel() async throws {
+        let imageInfo = ImageInfo(
+            imageId: UUID(), projectId: UUID(), architecture: .x86_64,
+            artifacts: [
+                ArtifactInfo(
+                    kind: .kernel, filename: "vmlinux", checksum: "kernel", size: 1,
+                    downloadURL: "/kernel"),
+                ArtifactInfo(
+                    kind: .rootfs, filename: "rootfs", checksum: "rootfs", size: 1,
+                    downloadURL: "/rootfs"),
+            ])
+        let source = StaticFirecrackerImageSource(
+            kernelPath: "/cache/vmlinux", initramfsPath: "/cache/initrd")
+        let spec = VMSpec(
+            cpus: 1, memoryBytes: 1 << 30,
+            boot: .directKernel(kernel: "", initramfs: nil, cmdline: "console=ttyS0 quiet"))
+
+        let resolved = try await FirecrackerBootArtifactResolver.resolve(
+            spec: spec, imageInfo: imageInfo, imageSource: source)
+
+        #expect(resolved.kernelPath == "/cache/vmlinux")
+        #expect(resolved.initramfsPath == nil)
+        #expect(resolved.cmdline == "console=ttyS0 quiet")
+    }
 }

@@ -19,6 +19,7 @@ import { networksApi } from "@/lib/api/networks";
 import { useSites } from "@/lib/hooks/use-sites";
 import { useProjectContext, NO_PROJECT_DESCRIPTION } from "@/providers";
 import { toast } from "sonner";
+import { ExternalAccessField } from "./external-access-field";
 import {
   NetworkServicesFields,
   emptyDhcpForm,
@@ -52,6 +53,7 @@ export function CreateNetworkDialog({
   });
   const [ipv6Enabled, setIpv6Enabled] = useState(true);
   const [dhcp, setDhcp] = useState<DhcpFormState>(emptyDhcpForm);
+  const [externalAccess, setExternalAccess] = useState(true);
   const [metadataEnabled, setMetadataEnabled] = useState(true);
   const [resolverEnabled, setResolverEnabled] = useState(true);
   const [siteId, setSiteId] = useState("");
@@ -69,6 +71,7 @@ export function CreateNetworkDialog({
     setFormData({ name: "", subnet: "", gateway: "", subnet6: "" });
     setIpv6Enabled(true);
     setDhcp(emptyDhcpForm);
+    setExternalAccess(true);
     setMetadataEnabled(true);
     setResolverEnabled(true);
     setSiteId("");
@@ -119,6 +122,7 @@ export function CreateNetworkDialog({
         projectId,
         siteId,
         ...parseDhcpForm(dhcp),
+        externalAccess,
         metadataEnabled,
         resolverEnabled,
       });
@@ -159,7 +163,7 @@ export function CreateNetworkDialog({
             />
           }
         >
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-3">
             <Field id="networkName" label="Name">
               <Input
                 id="networkName"
@@ -188,6 +192,10 @@ export function CreateNetworkDialog({
                 ))}
               </NativeSelect>
             </Field>
+            <ExternalAccessField
+              checked={externalAccess}
+              onCheckedChange={setExternalAccess}
+            />
           </div>
           <div className="grid gap-4 sm:grid-cols-3">
             <Field

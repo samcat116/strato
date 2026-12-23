@@ -738,6 +738,9 @@ struct VMDetailResponse: Content {
     let image: String
     let imageId: UUID?
     let projectId: UUID?
+    /// Which of the project's environments the VM is charged to. Volumes attach
+    /// only within the same one.
+    let environment: String
     let status: VMStatus
     let hypervisorType: HypervisorType
     let hypervisorId: String?
@@ -853,6 +856,7 @@ struct VMDetailResponse: Content {
         self.image = vm.image
         self.imageId = vm.$sourceImage.id
         self.projectId = vm.$project.id
+        self.environment = vm.environment
         self.status = vm.status
         self.hypervisorType = vm.hypervisorType
         self.hypervisorId = vm.hypervisorId
