@@ -15,6 +15,7 @@ import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
 import {
   EnvironmentField,
   selectedEnvironment,
+  type EnvironmentChoice,
 } from "@/components/projects/environment-field";
 import { WorkloadResourceClassField, GUARANTEED_RESOURCE_CLASS_ID } from "@/components/ui/workload-resource-class-field";
 import { Input } from "@/components/ui/input";
@@ -92,7 +93,7 @@ export function CreateVMDialog({
     // Blank means no headroom: the maximum is the starting size.
     maxCpu: "",
     maxMemory: "",
-    environment: "",
+    environment: null as EnvironmentChoice | null,
     cmdline: "",
     blockMode: "conservative" as VolumeBlockMode,
     poolId: "",
@@ -399,7 +400,7 @@ export function CreateVMDialog({
           disk: "50",
           maxCpu: "",
           maxMemory: "",
-          environment: "",
+          environment: null,
           cmdline: "",
           blockMode: "conservative",
           poolId: "",
