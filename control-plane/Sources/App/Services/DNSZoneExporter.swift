@@ -137,6 +137,12 @@ struct DNSZoneExporter: Service {
 /// The directory CoreDNS's `auto` plugin watches: one `<zone>.zone` per zone.
 struct DNSZoneFileDirectory: Sendable {
     static let suffix = ".zone"
+    private static let temporarySuffix = suffix + ".new"
+
+    /// A DNS name has up to 253 characters and a file name up to 255 bytes, so
+    /// the last few lengths leave no room for the suffix. Zones this long can't be
+    /// turned on: one that cannot be written would hold up every other zone.
+    static let longestZoneName = 255 - temporarySuffix.utf8.count
 
     let url: URL
 
@@ -157,7 +163,7 @@ struct DNSZoneFileDirectory: Sendable {
             let name = zone.name + Self.suffix
             let contents = Data(zone.contents.utf8)
             guard (try? Data(contentsOf: url.appending(path: name))) != contents else { continue }
-            try write(contents, to: name)
+            try write(contents, to: zone.name)
             changed.append(name)
         }
         for name in try fileNames().subtracting(zones.map { $0.name + Self.suffix }).sorted() {
@@ -193,13 +199,13 @@ struct DNSZoneFileDirectory: Sendable {
     /// CoreDNS may read at any moment, so a file appears whole or not at all.
     /// The temporary name does not end in `.zone`, and the file is readable by
     /// CoreDNS, which runs as another user, before it is renamed into place.
-    private func write(_ contents: Data, to name: String) throws {
-        let temporary = url.appending(path: name + ".new").path
+    private func write(_ contents: Data, to zone: String) throws {
+        let temporary = url.appending(path: zone + Self.temporarySuffix).path
         guard
             FileManager.default.createFile(
                 atPath: temporary, contents: contents, attributes: [.posixPermissions: 0o644])
         else { throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: temporary]) }
-        guard rename(temporary, url.appending(path: name).path) == 0 else {
+        guard rename(temporary, url.appending(path: zone + Self.suffix).path) == 0 else {
             throw IOError(errnoCode: errno, reason: "rename \(temporary)")
         }
     }

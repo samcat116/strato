@@ -180,6 +180,25 @@ struct DNSZoneInboundTests {
         }
     }
 
+    @Test("A name too long for the exported file can't be turned on, and the longest allowed one is written")
+    func longestName() async throws {
+        func name(_ length: Int) -> String {
+            let label = String(repeating: "a", count: 63) + "."
+            return String(String(repeating: label, count: 4).prefix(length - 1)) + "z"
+        }
+        let longest = DNSZoneFileDirectory.longestZoneName
+        try await withFixture { fixture in
+            let tooLong = try await fixture.setInbound(true, zone: fixture.zone(name(longest + 1)))
+            let allowed = try await fixture.setInbound(true, zone: fixture.zone(name(longest)))
+            #expect([tooLong.status, allowed.status] == [.badRequest, .ok])
+        }
+        let url = FileManager.default.temporaryDirectory.appending(path: "dns-names-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let written = try DNSZoneFileDirectory(url: url)
+            .replace(with: [.init(name: name(longest), serial: 1, contents: "zone")])
+        #expect(written == [name(longest) + ".zone"])
+    }
+
     @Test("Repeating a zone's old name doesn't undo a rename that is being committed")
     func staleNameIsNotWrittenBack() async throws {
         try await withFixture { fixture in
