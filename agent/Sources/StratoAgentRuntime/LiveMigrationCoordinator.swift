@@ -115,7 +115,9 @@ actor LiveMigrationCoordinator {
     }
 
     /// Replaces the address to listen on. A listener on the old one closes, as
-    /// soon as no guest is arriving through it.
+    /// soon as no guest is arriving through it. Nil keeps an open listener until
+    /// its migrations are over: a source may still have to ask what became of
+    /// its guest.
     func setListenEndpoint(_ endpoint: PeerEndpoint?) {
         listenEndpoint = endpoint
         updateListener()
@@ -210,6 +212,7 @@ actor LiveMigrationCoordinator {
             case .target: await settleTarget(id, reason: nil)
             }
             workers[id] = nil
+            updateListener()
         }
     }
 
@@ -492,11 +495,11 @@ actor LiveMigrationCoordinator {
     /// The port is open only while some migration is expected here.
     private func updateListener() {
         let needed = !stopped && records.values.contains { $0.role == .target }
-        let wanted = needed ? listenEndpoint : nil
+        let wanted = needed ? listenEndpoint ?? servedEndpoint : nil
         guard wanted != servedEndpoint else { return }
-        // A guest may be arriving through the one that is open. This runs
-        // again once it has.
-        guard !needed || incoming.isEmpty else { return }
+        // A guest may be arriving, or about to, through the one that is open.
+        // This runs again once it has.
+        guard !needed || !workers.keys.contains(where: { records[$0]?.role == .target }) else { return }
         listener?.cancel()
         listener = nil
         boundPort = nil
@@ -603,6 +606,8 @@ actor LiveMigrationCoordinator {
         let worker = Task {
             await runTarget(id, assignment: assignment, offer: offer, control: control)
             workers[id] = nil
+            // For an address that changed while the guest was arriving.
+            updateListener()
         }
         workers[id] = worker
         await withTaskCancellationHandler {
@@ -664,8 +669,6 @@ actor LiveMigrationCoordinator {
         }
         // If this does not get through, the source asks again.
         if let data = try? LiveMigrationEnvelope(answer).encoded() { try? await control.send(data) }
-        // For an address that changed while the guest was arriving.
-        updateListener()
     }
 
     /// Decides, once and for good, whether the guest ended up here. Runs in a
