@@ -567,6 +567,58 @@ The CLI uses the same exchange: `sandbox exec` selects multiplexed non-PTY
 output and preserves remote exit status, while `sandbox attach` selects raw PTY
 output and starts a fresh shell.
 
+## Connecting to ports (STR-318)
+
+A sandbox has outbound NAT and no address that can be reached from outside.
+Its TCP ports are reached through the control plane instead, so access follows
+the same permission as exec, `sandbox:exec`: whoever can run commands in a
+sandbox can reach its ports already. Any port works, without declaring it
+first, and a server may listen on `127.0.0.1` or `::1` only, as development
+servers do by default. It works in sandboxes without a network interface too.
+
+```bash
+strato sandbox forward <sandbox-id> 3000        # http://localhost:3000
+strato sandbox forward <sandbox-id> 8080:80     # another local port
+```
+
+Every TCP connection takes the same path, as one *sandbox stream*:
+
+```text
+client ─ WebSocket ─ control plane ─ agent's WebSocket ─ agent ─ vsock ─ guest init ─ TCP ─ server
+```
+
+- **Client to control plane.** `GET /api/sandboxes/:id/ports/:port/connect`
+  upgrades to a WebSocket that is one connection. Bytes are binary frames;
+  `SandboxPortFrame` lists the JSON text frames (`connected`, `window`, `end`,
+  `error`). A missing permission or a bad port is refused before the upgrade.
+- **Control plane to agent.** `SandboxStreamManager` opens a stream to a target
+  in the sandbox with the `sandbox_stream_*` messages
+  ([wire protocol](./wire-protocol.md#sandbox-streams-str-318)). It needs the
+  agent capability `sandbox/streams-v1`, and like exec the replica that holds
+  the agent's socket.
+- **Agent to guest.** The agent sends `connect_port` on a new vsock connection.
+  The guest init connects to the port on its loopback and copies bytes both
+  ways. A guest that does not list `connect_port` in its `pong` capabilities,
+  such as one frozen in an old checkpoint, is reported as unsupported.
+
+**Flow control.** Each hop allows at most 256 KiB of unread bytes per direction
+(`FlowControlledStream`), so a client that stops reading stops the server in
+the sandbox instead of filling memory along the way.
+
+**Ends.** Both directions end separately, as TCP's do: a client can finish its
+request and still read the answer. Firecracker's vsock has no half-close, so
+the guest and the agent mark the end of each direction in the data. A
+connection that is cut off is never passed on as one that ended normally.
+
+**Limits.** 128 connections per sandbox, 256 per agent and 1024 per replica.
+The gauge `strato_sandbox_streams` counts the open ones, and
+`strato_sandbox_stream_refusals_total` those refused for a limit.
+
+**Lifetime.** Open connections count as activity: the sandbox neither expires
+by TTL nor is suspended as idle while there are any. Stopping, suspending or
+snapshotting it follows the rules for exec sessions. Permission is checked when
+a connection opens, not again while it lasts.
+
 ## Snapshots, warm start, fork, and mobility
 
 Firecracker snapshots capture the guest **memory + VMM/device state** of a

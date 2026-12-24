@@ -34,6 +34,11 @@ struct MessageTypeTests {
         case .guestExecRecordedState: return "guest_exec_recorded_state"
         case .guestExecRecordedAck: return "guest_exec_recorded_ack"
         case .sandboxLog: return "sandbox_log"
+        case .sandboxStreamOpen: return "sandbox_stream_open"
+        case .sandboxStreamOpened: return "sandbox_stream_opened"
+        case .sandboxStreamData: return "sandbox_stream_data"
+        case .sandboxStreamWindow: return "sandbox_stream_window"
+        case .sandboxStreamClose: return "sandbox_stream_close"
         }
     }
 
@@ -46,6 +51,7 @@ struct MessageTypeTests {
         .guestExecResize, .guestExecExit, .guestExecClose, .guestExecClosed,
         .guestExecRecordedState, .guestExecRecordedAck,
         .sandboxLog,
+        .sandboxStreamOpen, .sandboxStreamOpened, .sandboxStreamData, .sandboxStreamWindow, .sandboxStreamClose,
     ]
 
     @Test("live wire strings stay compatible", arguments: liveTypes)

@@ -234,4 +234,52 @@ final class LoadBalancerControllerTests {
         }
     }
 
+    @Test("Deleting a VM or detaching its interface removes the backend, and address backends stay")
+    func backendsGoWithTheirInterface() async throws {
+        try await withLoadBalancerTestApp { app, organization, project, token in
+            let projectID = try project.requireID()
+            let site = Site(name: "backend-site", organizationScope: .organization(try organization.requireID()))
+            try await site.save(on: app.db)
+            let network = LogicalNetwork(
+                name: "backend-network", subnet: "10.50.0.0/24", gateway: "10.50.0.1",
+                projectID: projectID, siteID: try site.requireID())
+            try await network.save(on: app.db)
+            let loadBalancer = LoadBalancer(
+                name: "backend-api", projectID: projectID, logicalNetworkID: try network.requireID(),
+                vip: "10.50.0.10", protocolName: .tcp)
+            try await loadBalancer.save(on: app.db)
+            let loadBalancerID = try loadBalancer.requireID()
+
+            let builder = TestDataBuilder(db: app.db)
+            func addBackend(vmNamed name: String) async throws -> (VM, VMNetworkInterface) {
+                let vm = try await builder.createVM(name: name, project: project)
+                let nic = VMNetworkInterface(
+                    vmID: try vm.requireID(), logicalNetworkID: try network.requireID(),
+                    macAddress: MACAllocator.generateCandidate().description)
+                try await nic.save(on: app.db)
+                let backend = LoadBalancerBackend(
+                    loadBalancerID: loadBalancerID, interfaceID: try nic.requireID())
+                backend.healthStatus = .online
+                try await backend.save(on: app.db)
+                return (vm, nic)
+            }
+            let (deletedVM, _) = try await addBackend(vmNamed: "deleted")
+            let (_, detachedNIC) = try await addBackend(vmNamed: "detached")
+            let (keptVM, _) = try await addBackend(vmNamed: "kept")
+            try await LoadBalancerBackend(loadBalancerID: loadBalancerID, address: "10.50.0.20").save(on: app.db)
+
+            try await deletedVM.delete(on: app.db)
+            try await detachedNIC.delete(on: app.db)
+
+            let keptVMID = try keptVM.requireID()
+            try await app.test(.GET, "/api/load-balancers/\(loadBalancerID)/backends") { request in
+                request.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { response in
+                #expect(response.status == .ok)
+                let backends = try response.content.decode([LoadBalancerBackendResponse].self)
+                #expect(backends.map(\.vmId) == [keptVMID, nil])
+                #expect(backends.map(\.ipAddress) == [nil, "10.50.0.20"])
+            }
+        }
+    }
 }

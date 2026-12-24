@@ -109,6 +109,18 @@ extension MessageEnvelope {
         case .guestExecRecordedAck:
             key = try? decode(as: GuestExecRecordedAckMessage.self).sessionID
             prefix = "exec:"
+        case .sandboxStreamOpen:
+            key = try? decode(as: SandboxStreamOpenMessage.self).sessionID
+            prefix = "stream:"
+        case .sandboxStreamData:
+            key = try? decode(as: SandboxStreamDataMessage.self).sessionID
+            prefix = "stream:"
+        case .sandboxStreamWindow:
+            key = try? decode(as: SandboxStreamWindowMessage.self).sessionID
+            prefix = "stream:"
+        case .sandboxStreamClose:
+            key = try? decode(as: SandboxStreamCloseMessage.self).sessionID
+            prefix = "stream:"
         default:
             return [Self.unkeyedSerializationLane]
         }

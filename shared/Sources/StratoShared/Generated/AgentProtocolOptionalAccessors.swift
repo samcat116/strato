@@ -2806,6 +2806,199 @@ extension Strato_Agent_V1_GuestExecCloseMessage {
     }
 }
 
+extension Strato_Agent_V1_SandboxStreamPortTarget {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalPort: UInt32? {
+        get { hasPort ? port : nil }
+        set {
+            if let newValue { port = newValue } else { clearPort() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_SandboxStreamOpenMessage {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalRequestID: String? {
+        get { hasRequestID ? requestID : nil }
+        set {
+            if let newValue { requestID = newValue } else { clearRequestID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalTimestamp: SwiftProtobuf.Google_Protobuf_Timestamp? {
+        get { hasTimestamp ? timestamp : nil }
+        set {
+            if let newValue { timestamp = newValue } else { clearTimestamp() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalSessionID: String? {
+        get { hasSessionID ? sessionID : nil }
+        set {
+            if let newValue { sessionID = newValue } else { clearSessionID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalSandboxID: String? {
+        get { hasSandboxID ? sandboxID : nil }
+        set {
+            if let newValue { sandboxID = newValue } else { clearSandboxID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalTarget: Strato_Agent_V1_SandboxStreamTarget? {
+        get { hasTarget ? target : nil }
+        set {
+            if let newValue { target = newValue } else { clearTarget() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalWindow: UInt32? {
+        get { hasWindow ? window : nil }
+        set {
+            if let newValue { window = newValue } else { clearWindow() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_SandboxStreamOpenedMessage {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalRequestID: String? {
+        get { hasRequestID ? requestID : nil }
+        set {
+            if let newValue { requestID = newValue } else { clearRequestID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalTimestamp: SwiftProtobuf.Google_Protobuf_Timestamp? {
+        get { hasTimestamp ? timestamp : nil }
+        set {
+            if let newValue { timestamp = newValue } else { clearTimestamp() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalSessionID: String? {
+        get { hasSessionID ? sessionID : nil }
+        set {
+            if let newValue { sessionID = newValue } else { clearSessionID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalWindow: UInt32? {
+        get { hasWindow ? window : nil }
+        set {
+            if let newValue { window = newValue } else { clearWindow() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_SandboxStreamDataMessage {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalRequestID: String? {
+        get { hasRequestID ? requestID : nil }
+        set {
+            if let newValue { requestID = newValue } else { clearRequestID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalTimestamp: SwiftProtobuf.Google_Protobuf_Timestamp? {
+        get { hasTimestamp ? timestamp : nil }
+        set {
+            if let newValue { timestamp = newValue } else { clearTimestamp() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalSessionID: String? {
+        get { hasSessionID ? sessionID : nil }
+        set {
+            if let newValue { sessionID = newValue } else { clearSessionID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalData: Data? {
+        get { hasData ? data : nil }
+        set {
+            if let newValue { data = newValue } else { clearData() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalEnd: Bool? {
+        get { hasEnd ? end : nil }
+        set {
+            if let newValue { end = newValue } else { clearEnd() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_SandboxStreamWindowMessage {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalRequestID: String? {
+        get { hasRequestID ? requestID : nil }
+        set {
+            if let newValue { requestID = newValue } else { clearRequestID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalTimestamp: SwiftProtobuf.Google_Protobuf_Timestamp? {
+        get { hasTimestamp ? timestamp : nil }
+        set {
+            if let newValue { timestamp = newValue } else { clearTimestamp() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalSessionID: String? {
+        get { hasSessionID ? sessionID : nil }
+        set {
+            if let newValue { sessionID = newValue } else { clearSessionID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalBytes: UInt32? {
+        get { hasBytes ? bytes : nil }
+        set {
+            if let newValue { bytes = newValue } else { clearBytes() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_SandboxStreamCloseMessage {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalRequestID: String? {
+        get { hasRequestID ? requestID : nil }
+        set {
+            if let newValue { requestID = newValue } else { clearRequestID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalTimestamp: SwiftProtobuf.Google_Protobuf_Timestamp? {
+        get { hasTimestamp ? timestamp : nil }
+        set {
+            if let newValue { timestamp = newValue } else { clearTimestamp() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalSessionID: String? {
+        get { hasSessionID ? sessionID : nil }
+        set {
+            if let newValue { sessionID = newValue } else { clearSessionID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalReason: Strato_Agent_V1_SandboxStreamCloseReason? {
+        get { hasReason ? reason : nil }
+        set {
+            if let newValue { reason = newValue } else { clearReason() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalDetail: String? {
+        get { hasDetail ? detail : nil }
+        set {
+            if let newValue { detail = newValue } else { clearDetail() }
+        }
+    }
+}
+
 extension Strato_Agent_V1_GuestExecClosedMessage {
     /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
     public var optionalRequestID: String? {

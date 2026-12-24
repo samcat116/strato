@@ -1,6 +1,7 @@
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore
+import StratoShared
 
 /// Byte-bounded FIFO storage for authenticated agent WebSocket frames.
 /// The active frame is not retained here; at most one frame is active because
@@ -47,7 +48,9 @@ final class AgentWebSocketFrameProcessor: @unchecked Sendable {
         case closed
     }
 
-    static let defaultBufferLimitBytes = 1 << 25
+    /// 32 MiB, plus everything that sandbox streams may have on its way.
+    static let defaultBufferLimitBytes =
+        1 << 25 + SandboxStreamManager.maxStreamsPerAgent * SandboxStreamLimits.window
 
     private let lock = NIOLock()
     private let handler: @Sendable (Data) async -> Void

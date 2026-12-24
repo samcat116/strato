@@ -8,6 +8,7 @@ export type FloatingIPPool = Schema<"FloatingIPPool">;
 export type CreateFloatingIPPoolRequest = Schema<"CreateFloatingIPPoolRequest">;
 export type UpdateFloatingIPPoolRequest = Schema<"UpdateFloatingIPPoolRequest">;
 export type FloatingIP = Schema<"FloatingIP">;
+export type AttachFloatingIPRequest = Schema<"AttachFloatingIPRequest">;
 export type CreateFloatingIPRequest = Schema<"CreateFloatingIPRequest">;
 export type DNSZone = Schema<"DNSZone">;
 export type CreateDNSZoneRequest = Schema<"CreateDNSZoneRequest">;
@@ -85,11 +86,8 @@ export const floatingIPsApi = {
   allocate: (data: CreateFloatingIPRequest) =>
     api.post<FloatingIP>("/api/floating-ips", data),
   release: (id: string) => api.delete<void>(`/api/floating-ips/${id}`),
-  attach: (id: string, vmId: string, interfaceId?: string) =>
-    api.post<FloatingIP>(`/api/floating-ips/${id}/attach`, {
-      vmId,
-      ...(interfaceId ? { interfaceId } : {}),
-    }),
+  attach: (id: string, target: AttachFloatingIPRequest) =>
+    api.post<FloatingIP>(`/api/floating-ips/${id}/attach`, target),
   detach: (id: string) => api.post<FloatingIP>(`/api/floating-ips/${id}/detach`),
 };
 

@@ -256,6 +256,7 @@ extension AgentService {
         app.agentSessionRelay.agentLost(agentKey: agentKey, reason: "agent unregistered")
         await app.guestExecSessionManager.closeAllSessions(
             forAgent: agentKey, reason: "agent unregistered")
+        await app.sandboxStreams.closeAll(forAgent: agentKey, reason: "agent unregistered")
         await endObservedInventorySession(for: agentKey)
         presenceRefreshedAt.removeValue(forKey: agentKey)
         routeRefreshedAt.removeValue(forKey: agentKey)
@@ -323,6 +324,7 @@ extension AgentService {
         // that holds the socket can't be reached.
         await app.guestExecSessionManager.closeAllSessions(
             forAgent: agentKey, reason: "agent revoked", includingRelayed: true)
+        await app.sandboxStreams.closeAll(forAgent: agentKey, reason: "agent revoked")
         // Captured commands retain their terminal-event/deadline contract.
         await endObservedInventorySession(for: agentKey)
         presenceRefreshedAt.removeValue(forKey: agentKey)
