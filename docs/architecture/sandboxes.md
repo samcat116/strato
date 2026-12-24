@@ -666,7 +666,7 @@ guest" into "restore a snapshot": the agent boots one throwaway **template**
 microVM per (image, guest version, Firecracker build, machine shape) to the
 ready-to-launch point, snapshots it, and provisions subsequent sandboxes for
 that combination by restoring the template instead of cold-booting. Purely
-agent-internal — no control-plane API, no wire-protocol change — and every
+agent-internal — no control-plane API — and every
 warm failure falls back to a cold boot, so the feature trades only latency,
 never correctness. `sandbox_warm_start` (default true) gates it;
 `sandbox_warm_cache_max_size_gb` (default 20) bounds the template cache at
@@ -720,7 +720,8 @@ atomic rename, alongside a meta sidecar recording the template's id +
 nonce → tear the template down.
 
 **Warm provision + launch.** Create stages the new sandbox's jail with
-reflink clones of the template's rootfs/memory/vmstate and the sandbox's
+reflink clones of the template's rootfs/vmstate, its memory (see
+[Shared snapshot memory](#shared-snapshot-memory)) and the sandbox's
 *own* config drive, then `PUT /snapshot/load` without resuming — landing in
 `Paused`, exactly where a created-but-not-booted sandbox sits. For a networked
 sandbox the load carries `network_overrides`, pointing the template's device at
@@ -759,6 +760,33 @@ snapshot recorded, whatever document it carries; documents that exceed it
 are cold-only. Boot logs `bootPath=warm|cold` with `bootMillis`, which is
 the measurement hook for the cold-vs-warm latency comparison on strato-dev.
 
+### Shared snapshot memory
+
+Sandboxes that start from the same warm template, or are forked from the same
+checkpoint, load the same memory file, so the host keeps one copy of every page
+they have not changed (STR-273,
+[ADR 0019](../adr/0019-share-snapshot-memory-through-one-file.md)). Firecracker
+maps the file privately: pages load when the guest first touches them, and a
+write gives that guest its own page.
+
+`SandboxMemoryBaseStore` keeps the files in
+`<jailer chroot base>/.shared-memory/`, one per project and snapshot, owned by
+root and read-only. Each jail gets a hard link. The rules:
+
+- **Only within a project.** `SandboxSpec.memory_sharing_scope` carries the
+  project id. Without it, or on an unjailed runtime, nothing is shared.
+- **Never write to or `chown` the memory path in a jail.** It can be a link that
+  other sandboxes have mapped. To replace the file, unlink it first, which is
+  what `reflinkCopy` does.
+- **Unused files go by themselves.** A file no jail links is removed when a
+  sandbox is deleted, when the agent starts, and when its checkpoint is deleted.
+- **Sharing is an optimization.** If it fails, the sandbox gets a private copy
+  and the agent logs a warning. `sharesMemory` in the restore log says which one
+  it got.
+
+A sandbox that is suspended and started again loads its own checkpoint, so it no
+longer shares.
+
 ### Fork into a new sandbox
 
 `POST /api/sandboxes` accepts `restoreFrom: <snapshot UUID>` instead of an
@@ -785,9 +813,10 @@ sources; unjailed and legacy snapshots remain in-place-only because their
 Firecracker device paths cannot be reused under a new jail root. The runtime
 repeats the guest capability check after loading the checkpoint as defense in
 depth. The agent
-reflink-copies, or normally copies, `rootfs.ext4`, `memory.snap`,
-`vmstate.snap`, and `config.img` into a new jailed sandbox layout and loads
-the snapshot resumed. It first proves that the resumed guest has the source
+reflink-copies, or normally copies, `rootfs.ext4`, `vmstate.snap`, and
+`config.img` into a new jailed sandbox layout, stages the memory file (see
+[Shared snapshot memory](#shared-snapshot-memory)), and loads the snapshot
+resumed. It first proves that the resumed guest has the source
 sandbox id + nonce, then sends a one-shot `reidentify` request over the
 restored vsock listener. That request supplies a fresh target nonce,
 hostname, host entropy, wall clock, and — for a networked fork — the target's
@@ -1248,7 +1277,8 @@ establish those properties.
 - The warm-vs-cold boot-latency measurement on strato-dev (the
   `bootPath=warm|cold` / `bootMillis` boot logs are the measurement hook).
 - Diff snapshots via `track_dirty_pages` plus a periodic auto-checkpoint
-  policy; uffd lazy-load restore for fork latency; snapshot retention policies
+  policy, which would also let suspended sandboxes keep sharing the memory they
+  started from (ADR 0019); snapshot retention policies
   beyond delete-time cleanup (#428). SwiftFirecracker should regain either API
   only when this end-to-end policy has a consumer for it.
 - **Guest identity** (#496, design in [guest-identity](./guest-identity.md)):

@@ -11,7 +11,8 @@
 # Covers helpers with real logic and real consequences: the qemu.conf writer
 # (which edits a 0600 root-owned file that can hold VNC/TLS secrets), the
 # version comparison behind the libvirt floor, the default-off SPIRE delegate
-# grant, the one-token bootstrap response parser, and credential renewal.
+# grant, the one-token bootstrap response parser, credential renewal, and the
+# spire-agent upgrade.
 #
 #   bash deploy/agent/tests/install-sh-test.sh
 
@@ -59,6 +60,8 @@ HARNESS="$WORK_DIR/harness.sh"
   extract_function reset_spire_data_dir_if_reenrolling
   extract_function write_renewed_spire_conf
   extract_function renew_credentials
+  extract_function restart_spire_agent
+  extract_function upgrade_spire_agent
 } > "$HARNESS"
 # shellcheck source=/dev/null
 . "$HARNESS"
@@ -410,6 +413,77 @@ check "a node without SDN gets no FRR" 0 "$(printf '%s\n' "$PACKAGES" | grep -c 
 # shellcheck disable=SC2034  # read by functions sourced from install.sh
 NETWORK_MODE=ovn
 check "an SDN node gets FRR and its reload script" "frr frr-pythontools" "$(apt_packages | grep frr | xargs)"
+
+# --- upgrade_spire_agent -----------------------------------------------------
+
+echo "upgrade_spire_agent"
+UPGRADE_DIR="$WORK_DIR/upgrade"
+mkdir -p "$UPGRADE_DIR/stubs" "$UPGRADE_DIR/bin"
+export UPGRADE_LOG="$UPGRADE_DIR/systemctl.log"
+# A spire-agent that knows its version and whether it is healthy.
+fake_spire_agent() { # <path> <version> <healthy: 0|1> [accepts its config: 0|1]
+  cat > "$1" << EOF
+#!/bin/sh
+case "\$1" in
+  --version) echo "$2" ;;
+  healthcheck) [ "$3" = 1 ] ;;
+  validate) [ "${4:-1}" = 1 ] ;;
+esac
+EOF
+  chmod +x "$1"
+}
+printf '#!/bin/sh\necho "$*" >> "$UPGRADE_LOG"\n' > "$UPGRADE_DIR/stubs/systemctl"
+printf '#!/bin/sh\n' > "$UPGRADE_DIR/stubs/sleep"
+chmod +x "$UPGRADE_DIR/stubs"/*
+upgrade() { # <healthy now> <healthy after> <config accepted> — echoes the outcome
+  rm -f "$UPGRADE_DIR/bin"/*
+  fake_spire_agent "$UPGRADE_DIR/bin/spire-agent" 1.9.6 "$1"
+  run_upgrade 1.9.6 "$2" "$3"
+}
+run_upgrade() { # <version of the running process> <healthy after> <config accepted>
+  : > "$UPGRADE_LOG"
+  (
+    # shellcheck disable=SC2034  # read by functions sourced from install.sh
+    SPIRE_VERSION=1.16.1 SPIRE_CONF_DIR="$UPGRADE_DIR" SPIRE_UNIT_FILE="$UPGRADE_DIR/unit" SPIRE_SOCKET=/none
+    running_version="$1" healthy_after="$2" accepted="$3"
+    # shellcheck disable=SC2329  # called by upgrade_spire_agent
+    running_spire_agent_version() { echo "$running_version"; }
+    # shellcheck disable=SC2329  # called by upgrade_spire_agent
+    download_spire_agent() {
+      echo downloaded >> "$UPGRADE_LOG"
+      fake_spire_agent "$1/spire-agent" 1.16.1 "$healthy_after" "$accepted"
+    }
+    PATH="$UPGRADE_DIR/stubs:$PATH" upgrade_spire_agent
+  ) >/dev/null 2>&1 && echo upgraded || echo failed
+}
+running_version() { "$UPGRADE_DIR/bin/spire-agent" --version; }
+UPGRADE_RESTART="--job-mode=ignore-dependencies restart spire-agent.service"
+
+touch "$UPGRADE_DIR/agent.conf"
+check "a host without the installer's unit is refused" failed "$(upgrade 1 1 1)"
+echo "ExecStart=$UPGRADE_DIR/bin/spire-agent run -config $UPGRADE_DIR/agent.conf" > "$UPGRADE_DIR/unit"
+
+check "a healthy node is upgraded" upgraded "$(upgrade 1 1 1)"
+check "to the pinned version" 1.16.1 "$(running_version)"
+check "keeping the old binary" 1.9.6 "$("$UPGRADE_DIR/bin/spire-agent.prev" --version)"
+check "without restarting strato-agent, which requires the unit" "$UPGRADE_RESTART" \
+  "$(grep restart "$UPGRADE_LOG")"
+
+check "a second run succeeds" upgraded "$(run_upgrade 1.16.1 1 1)"
+check "and leaves the node alone" "" "$(cat "$UPGRADE_LOG")"
+check "a run after one that stopped before the restart succeeds" upgraded "$(run_upgrade 1.9.6 1 1)"
+check "and restarts without another download" "$UPGRADE_RESTART" "$(grep -v reset-failed "$UPGRADE_LOG")"
+check "keeping the old binary for a rollback" 1.9.6 "$("$UPGRADE_DIR/bin/spire-agent.prev" --version)"
+
+check "a new version that never gets healthy fails" failed "$(upgrade 1 0 1)"
+check "and the old one is back" 1.9.6 "$(running_version)"
+check "after a second restart" 2 "$(grep -c "^$UPGRADE_RESTART\$" "$UPGRADE_LOG")"
+
+check "a config the new version refuses fails" failed "$(upgrade 1 1 0)"
+check "before anything changes" "1.9.6 0" "$(running_version) $(grep -c restart "$UPGRADE_LOG")"
+
+check "a node that is already unhealthy fails" failed "$(upgrade 0 1 1)"
+check "before the download" "" "$(cat "$UPGRADE_LOG")"
 
 # --- uplink flags ------------------------------------------------------------
 

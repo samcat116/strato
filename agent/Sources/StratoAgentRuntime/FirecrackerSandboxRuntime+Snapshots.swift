@@ -460,6 +460,12 @@ extension FirecrackerSandboxRuntime {
                     "removing snapshot artifacts at \(directory) failed: \(error.localizedDescription)")
             }
         }
+        // Forks share a copy of the memory file, and it holds the same guest data.
+        do {
+            try memoryBases.removeSnapshot(id: snapshotId)
+        } catch {
+            throw SandboxRuntimeError.snapshotIOFailed(error.localizedDescription)
+        }
         // Any imported copy of the same snapshot goes too (a fork of it may
         // have run here); best-effort — the import cache is a re-downloadable
         // cache with its own LRU, unlike the accounted archive above.

@@ -6273,6 +6273,16 @@ extension Strato_Agent_V1_SandboxSpec {
             }
         }
     }
+    var _jsonMemorySharingScope: UUID? {
+        get { hasMemorySharingScope ? (legacyProtocolUUID(memorySharingScope)) : nil }
+        set {
+            if let value = newValue {
+                self.memorySharingScope = value.uuidString
+            } else {
+                clearMemorySharingScope()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_SandboxSuspensionEvidence {
