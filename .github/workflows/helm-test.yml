@@ -367,6 +367,46 @@ jobs:
           done
           echo "✅ Gateway API templates generated successfully"
 
+      - name: Assert outside DNS configuration
+        run: |
+          if grep -q 'component: outside-dns' /tmp/default-template.yaml; then
+            echo "❌ outside DNS must be off by default"
+            exit 1
+          fi
+          # An empty allowlist would answer everyone.
+          if helm template strato-dns helm/strato-control-plane/ \
+            --set outsideDNS.enabled=true > /dev/null 2> /tmp/dns-error.txt; then
+            echo "❌ outside DNS rendered without an allowlist"
+            exit 1
+          fi
+          grep -q 'outsideDNS.allowedClients is required' /tmp/dns-error.txt
+          helm template strato-dns helm/strato-control-plane/ \
+            --set outsideDNS.enabled=true \
+            --set 'outsideDNS.allowedClients={192.0.2.0/24}' \
+            --set 'outsideDNS.transferTo={192.0.2.53}' > /tmp/dns-template.yaml
+          python3 - <<'EOF'
+          import yaml
+
+          docs = [d for d in yaml.safe_load_all(open('/tmp/dns-template.yaml')) if d]
+          dns = {d['kind']: d for d in docs
+                 if d['metadata'].get('labels', {}).get('app.kubernetes.io/component') == 'outside-dns'}
+          corefile = dns['ConfigMap']['data']['Corefile']
+          assert 'allow net 192.0.2.0/24 192.0.2.53' in corefile, corefile
+          assert 'to 192.0.2.53' in corefile, corefile
+          assert dns['Service']['spec']['externalTrafficPolicy'] == 'Local'
+          assert {p['protocol'] for p in dns['Service']['spec']['ports']} == {'UDP', 'TCP'}
+
+          # The exporter and the control plane must read the same token.
+          pods = [d['spec']['template']['spec'] for d in docs if d['kind'] == 'Deployment']
+          tokens = {
+              (e['valueFrom']['secretKeyRef']['name'], e['valueFrom']['secretKeyRef']['key'])
+              for pod in pods for c in pod.get('initContainers', []) + pod['containers']
+              for e in c.get('env', []) if e['name'] == 'DNS_EXPORT_TOKEN'
+          }
+          assert tokens == {('strato-dns-strato-credentials', 'dns-export-token')}, tokens
+          print("✅ Outside DNS is off by default and needs an allowlist")
+          EOF
+
       - name: Validate generated YAML
         run: |
           # Parse every document of every render and reject duplicate mapping

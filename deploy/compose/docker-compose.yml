@@ -362,6 +362,9 @@ services:
       STRATO_SECRET_ENCRYPTION_KEY: ${STRATO_SECRET_ENCRYPTION_KEY:-}
       # Comma-separated decrypt-only keys used while rotating the primary.
       STRATO_SECRET_ENCRYPTION_KEYS_PREVIOUS: ${STRATO_SECRET_ENCRYPTION_KEYS_PREVIOUS:-}
+      # Lets the dns-exporter below read the zones that are on for outside
+      # clients. The endpoint does not exist while this is empty.
+      DNS_EXPORT_TOKEN: ${DNS_EXPORT_TOKEN:-}
       WEBAUTHN_RELYING_PARTY_ID: ${WEBAUTHN_RELYING_PARTY_ID}
       WEBAUTHN_RELYING_PARTY_NAME: ${WEBAUTHN_RELYING_PARTY_NAME:-Strato}
       WEBAUTHN_RELYING_PARTY_ORIGIN: ${WEBAUTHN_RELYING_PARTY_ORIGIN}
@@ -495,6 +498,82 @@ services:
     stop_grace_period: 60s
     restart: unless-stopped
 
+  # ---------------------------------------------------------------------------
+  # Outside DNS (off by default): answers clients on your own network for the
+  # DNS zones a system administrator has turned on for them. Set these in .env:
+  #
+  #   COMPOSE_PROFILES=dns
+  #   DNS_LISTEN_ADDRESSES=192.0.2.10          # this host's addresses, spaces between
+  #   DNS_ALLOWED_CLIENTS=192.0.2.0/24         # who may ask, spaces between
+  #   DNS_TRANSFER_TO=192.0.2.53               # optional: secondary DNS servers
+  #
+  # See docs/deployment/docker-compose.md.
+  # ---------------------------------------------------------------------------
+  # One-shot: a fresh named volume belongs to root, and the exporter runs as the
+  # control-plane image's user.
+  dns-zones-init:
+    image: alpine
+    profiles: ["dns"]
+    command: ["chown", "999:999", "/zones"]
+    volumes:
+      - dns_zones:/zones
+    restart: "no"
+
+  # Keeps the zone files current. Has no database access: it holds a request
+  # open against the control plane, which answers when a zone changes.
+  dns-exporter:
+    image: ghcr.io/samcat116/strato-control-plane:${STRATO_VERSION:-main}
+    profiles: ["dns"]
+    user: "999:999"
+    command:
+      - dns-export
+      - --env
+      - production
+      - --control-plane-url
+      - http://control-plane:8080
+      - --directory
+      - /zones
+    environment:
+      DNS_EXPORT_TOKEN: ${DNS_EXPORT_TOKEN:-}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      OTEL_SERVICE_NAME: strato-dns-exporter
+      OTEL_METRICS_ENABLED: ${OTEL_METRICS_ENABLED:-false}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-localhost:4317}
+      OTEL_LOGS_ENABLED: "false"
+      OTEL_TRACES_ENABLED: "false"
+    volumes:
+      - dns_zones:/zones
+    depends_on:
+      dns-zones-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # Uses the host's network so that it sees each client's own address, which the
+  # allowlist decides on, and so that it can listen on chosen addresses only. A
+  # hypervisor on this host already has a DNS server on its link-local ones.
+  dns:
+    image: coredns/coredns:1.15.0
+    profiles: ["dns"]
+    network_mode: host
+    command: ["-conf", "/Corefile"]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    # CoreDNS does not read these. Compose recreates a container when its
+    # environment changes, but not when only the text of a config does.
+    environment:
+      DNS_LISTEN_ADDRESSES: ${DNS_LISTEN_ADDRESSES:-}
+      DNS_ALLOWED_CLIENTS: ${DNS_ALLOWED_CLIENTS:-}
+      DNS_TRANSFER_TO: ${DNS_TRANSFER_TO:-}
+    configs:
+      - source: dns_corefile
+        target: /Corefile
+    volumes:
+      - dns_zones:/zones:ro
+    depends_on:
+      dns-zones-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
   # One-shot, manual: seed a first admin user + organization + project and
   # print an admin-scoped API key once. Hard-refuses when any user already
   # exists. Never started by `docker compose up` (profile-gated) — run it
@@ -592,3 +671,28 @@ volumes:
   spire_handoff:
   spire_agent_cp_data:
   spire_cp_sockets:
+  dns_zones:
+
+configs:
+  # The unset fallbacks are not addresses, so CoreDNS refuses to start and names
+  # the missing setting. An empty allowlist would otherwise answer everyone.
+  dns_corefile:
+    content: |
+      (transfer) {
+          transfer {
+              to ${DNS_TRANSFER_TO:-127.0.0.1}
+          }
+      }
+      . {
+          bind ${DNS_LISTEN_ADDRESSES:-DNS_LISTEN_ADDRESSES-is-not-set}
+          acl {
+              allow net ${DNS_ALLOWED_CLIENTS:-DNS_ALLOWED_CLIENTS-is-not-set} ${DNS_TRANSFER_TO:-}
+              block
+          }
+          auto {
+              directory /zones ^(.*)\.zone$$ {1}
+              reload 1s
+          }
+          ${DNS_TRANSFER_TO:+import transfer}
+          errors
+      }

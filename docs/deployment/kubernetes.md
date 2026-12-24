@@ -55,6 +55,7 @@ with:
 |---|---|
 | `db-password` | PostgreSQL and the control plane |
 | `postgres-admin-password` | PostgreSQL superuser |
+| `dns-export-token` | The control plane and the DNS exporter, with `outsideDNS.enabled` |
 
 The same values are reused on every upgrade, and the secret is kept on
 `helm uninstall` so a reinstall keeps matching a retained database volume.
@@ -204,6 +205,38 @@ you provide. The fields are all-or-nothing: `host` does not inherit the port or
 password from `externalValkey`, so set each one the endpoint needs. Pointing
 `host` at the coordination server with a different `database` is the cheap
 middle ground — separate keyspaces on one instance.
+
+### Resolving names from outside
+
+`outsideDNS` runs a CoreDNS that answers clients on your own network for the DNS
+zones a system administrator has turned on. Clients are given the VMs' private
+addresses, so they also need a route to those subnets.
+
+```yaml
+outsideDNS:
+  enabled: true
+  # Required: who may ask. Everyone else is refused.
+  allowedClients: ["192.0.2.0/24", "2001:db8:14::/64"]
+  # Optional: secondary DNS servers that may copy the zones.
+  transferTo: ["192.0.2.53"]
+  service:
+    annotations:
+      metallb.io/loadBalancerIPs: 192.0.2.10
+```
+
+- The Service is a `LoadBalancer` with UDP and TCP port 53. The allowlist decides
+  on each client's own address, so the load balancer has to keep it. The chart
+  sets `externalTrafficPolicy: Local` for that. A load balancer that proxies
+  connections hides the address, and clients are refused.
+- Two replicas run on different nodes when they can. A new pod waits for the
+  control plane before it starts to answer. A running pod keeps answering while
+  the control plane is down.
+- The control plane and the exporter share a generated token in the
+  `<release>-strato-credentials` Secret. Turning this on restarts the control
+  plane.
+- A notice of a change comes from a node's or pod's address, which a secondary
+  may not accept. It then picks up the change at its next refresh, within 5
+  minutes.
 
 ## Workload identity (SPIRE)
 

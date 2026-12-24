@@ -114,6 +114,9 @@ VALKEY_PASSWORD=$(openssl rand -hex 32)
 STRATO_SECRET_ENCRYPTION_KEY=$(openssl rand -hex 32)
 # Comma-separated decrypt-only keys. Empty until a rotation is in progress.
 STRATO_SECRET_ENCRYPTION_KEYS_PREVIOUS=
+# Lets the outside DNS exporter read the zones it serves. Only used with
+# COMPOSE_PROFILES=dns; see docs/deployment/docker-compose.md.
+DNS_EXPORT_TOKEN=$(openssl rand -hex 32)
 
 # --- Hostname / WebAuthn ---
 # The exact origin users visit in the browser. Passkey registration fails if

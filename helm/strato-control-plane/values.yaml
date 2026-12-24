@@ -489,6 +489,51 @@ podDisruptionBudget:
   minAvailable: 1
   # maxUnavailable: 1
 
+# DNS for clients outside Strato's networks (STR-41). A CoreDNS answers them for
+# the DNS zones a system administrator has turned on. See
+# docs/deployment/kubernetes.md.
+outsideDNS:
+  enabled: false
+  replicaCount: 2
+
+  # Required: the client networks that may ask, e.g. ["192.0.2.0/24"]. Everyone
+  # else is refused. These clients see the private addresses of your VMs.
+  allowedClients: []
+
+  # Secondary DNS servers that may copy whole zones and are told of changes, as
+  # plain IP addresses. They are allowed to ask without being listed above.
+  transferTo: []
+
+  image:
+    repository: coredns/coredns
+    tag: "1.15.0"
+    pullPolicy: IfNotPresent
+
+  # UDP and TCP port 53 on one address. The allowlist decides on the client's own
+  # address, so the load balancer must keep it: externalTrafficPolicy is always
+  # Local, and a load balancer that proxies connections will not work.
+  service:
+    type: LoadBalancer
+    # Where a load balancer implementation takes its address and pool from.
+    annotations: {}
+    loadBalancerClass: ""
+    # For NodePort only.
+    nodePort: null
+
+  resources:
+    limits:
+      memory: 128Mi
+    requests:
+      cpu: 50m
+      memory: 64Mi
+
+  exporterResources:
+    limits:
+      memory: 256Mi
+    requests:
+      cpu: 25m
+      memory: 96Mi
+
 # Network policies for security
 networkPolicy:
   enabled: true

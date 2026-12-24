@@ -1,0 +1,55 @@
+{{- if and .Values.outsideDNS.enabled .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "strato-control-plane.fullname" . }}-dns
+  labels:
+    {{- include "strato-control-plane.labels" . | nindent 4 }}
+    app.kubernetes.io/component: outside-dns
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "strato-control-plane.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: outside-dns
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Open to every address: CoreDNS's own allowlist answers REFUSED to the rest,
+    # which a client can tell apart from a server that is down.
+    - ports:
+        - protocol: UDP
+          port: 5353
+        - protocol: TCP
+          port: 5353
+        # Kubelet probes, for network plugins that do not exempt them.
+        - protocol: TCP
+          port: 8080
+        - protocol: TCP
+          port: 8181
+  egress:
+    # Resolving the control plane's name, and telling secondaries of a change.
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "strato-control-plane.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: control-plane
+      ports:
+        - protocol: TCP
+          port: {{ .Values.service.port }}
+    {{- if and .Values.opentelemetry.enabled .Values.opentelemetry.collector.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "strato-control-plane.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: otel-collector
+      ports:
+        - protocol: TCP
+          port: {{ .Values.opentelemetry.collector.service.grpcPort }}
+    {{- end }}
+{{- end }}
