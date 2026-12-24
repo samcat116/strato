@@ -83,6 +83,93 @@ message AgentHeartbeatMessage {
   // place.
   // Optional:
   AgentHeartbeatMessageHostAddressesSection host_addresses = 9;
+  // How the certificates of the guests on this host are doing. Absent from
+  // agents that don't report it, and while there was nothing to report since
+  // the agent started.
+  // Optional:
+  GuestIdentityHealth guest_identity_health = 10;
+}
+
+// Certificates of the guests on one host (STR-175). Numbers only: which guest
+// is in trouble is in the agent's log.
+message GuestIdentityHealth {
+  // Absent while no VM on this host has had anything to do with certificates.
+  // Optional:
+  GuestIdentityKindHealth vms = 1;
+  // Optional:
+  GuestIdentityKindHealth sandboxes = 2;
+}
+
+// Counts of guests are of those that the control plane assigned a certificate
+// to. Each is in one of ready, expiring, issuing and refused, and in one of the
+// three channel states. Totals start over with the agent.
+message GuestIdentityKindHealth {
+  // Has a valid certificate.
+  // Required:
+  optional int64 ready = 1;
+  // Has a valid one with less than a third of its lifetime left, which a
+  // working renewal never lets happen.
+  // Required:
+  optional int64 expiring = 2;
+  // Has none, and none was refused.
+  // Required:
+  optional int64 issuing = 3;
+  // Has none because the control plane refuses it to this host.
+  // Required:
+  optional int64 refused = 4;
+  // Guests whose last request failed, and that are waiting to try again.
+  // Required:
+  optional int64 failing = 5;
+  // How long the first of those has been failing. Zero without any.
+  // Required:
+  optional double longest_failure_seconds = 6;
+  // The time since the guest that has waited longest was given its trust
+  // bundle. Zero without any.
+  // Required:
+  optional double oldest_bundle_age_seconds = 7;
+  // Guests with an older bundle than another guest of the same trust domain.
+  // Required:
+  optional int64 outdated_bundles = 8;
+  // The guest's identity daemon, or a sandbox's own forwarder, can be reached.
+  // Required:
+  optional int64 channels_connected = 9;
+  // It speaks a version that this host doesn't.
+  // Required:
+  optional int64 channels_incompatible = 10;
+  // Required:
+  optional int64 channels_missing = 11;
+  // Open Workload API calls of programs in the guests.
+  // Required:
+  optional int64 open_streams = 12;
+  // Deliveries withheld because the host could not record them.
+  // Required:
+  optional int64 undelivered = 13;
+  // Requests of guests that had no certificate.
+  // Required:
+  GuestCertificateRequestCounts issues = 14;
+  // Requests to replace one that was still valid.
+  // Required:
+  GuestCertificateRequestCounts renewals = 15;
+}
+
+message GuestCertificateRequestCounts {
+  // Required:
+  optional int64 issued = 1;
+  // The control plane decided against it.
+  // Required:
+  optional int64 refused = 2;
+  // The control plane answered that it can't now.
+  // Required:
+  optional int64 unavailable = 3;
+  // No answer.
+  // Required:
+  optional int64 unreachable = 4;
+  // The answer was not a usable certificate for the guest.
+  // Required:
+  optional int64 rejected = 5;
+  // Time spent waiting for all of those answers.
+  // Required:
+  optional double seconds = 6;
 }
 
 message AgentHeartbeatMessageHostAddressesSection {

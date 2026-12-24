@@ -192,11 +192,17 @@ default at least 24 minutes are left for a VM, and 6 for a sandbox.
 
 **Metric:** `strato_guest_certificates_total`, with the labels `guest` (`vm` or
 `sandbox`) and `outcome`. `issued` counts successes. The others are reasons for a
-refusal, listed [below](#why-the-control-plane-refuses).
+refusal, listed [below](#why-the-control-plane-refuses). Each host also reports how
+its guests' certificates are doing. The
+[runbook](/deployment/observability#guest-certificates-are-failing) uses both to tell
+a failure of the key service, one organization's key, one host and one guest apart.
 
 **Audit events:** `identity.guest_svid_minted` and `identity.guest_svid_refused`,
-with the agent, the name and the reason, but never the key or the certificate. To
-see those of one guest:
+with the agent, the name and the reason, but never the key or the certificate. A
+renewal that ends like the last one isn't recorded. Other events tell when
+certificates were turned on or off, when a move or a deletion ended them, and when an
+organization got a new key: see the
+[audit log](/deployment/audit-logging#guest-identity). To see those of one guest:
 
 ```bash
 curl -G https://strato.example.com/api/audit-events \
@@ -269,7 +275,9 @@ On the host, `journalctl -u strato-agent`:
 
 ### Why the control plane refuses
 
-The metric's `outcome` and the audit event's `reason`:
+The metric's `outcome`, and the audit event's `reason`. `signer_unavailable`,
+`rate_limited`, `no_client_certificate` and `unauthenticated` appear only in the
+metric, since they say nothing about a guest:
 
 | Reason | What to do |
 | --- | --- |

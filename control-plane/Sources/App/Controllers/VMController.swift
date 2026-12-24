@@ -1060,11 +1060,10 @@ struct VMController: RouteCollection {
         let enabled = try req.content.decode(GuestCertificateIssuanceRequest.self).enabled
         let trustDomain =
             enabled
-            ? try await GuestCertificatePolicy.trustDomain(
-                forProject: vm.$project.id, authority: req.application.guestCertificateAuthority, on: req.db)
+            ? try await GuestCertificatePolicy.trustDomain(forProject: vm.$project.id, req: req)
             : nil
 
-        try await req.db.transaction { db in
+        let changed = try await req.db.transaction { db -> GuestIdentityAudit.Subject? in
             guard try await vm.lockAndRefresh(on: db), vm.desiredStatus != .absent else {
                 throw Abort(.conflict, reason: "VM is being deleted")
             }
@@ -1072,7 +1071,14 @@ struct VMController: RouteCollection {
                 let registration = try await WorkloadRegistration.query(on: db)
                     .filter(\.$vm.$id == vmID).first()
             else { throw Abort(.conflict, reason: "This VM's identity has been revoked") }
-            try await registration.setCertificateIssuance(inTrustDomain: trustDomain, on: db)
+            guard try await registration.setCertificateIssuance(inTrustDomain: trustDomain, on: db) else {
+                return nil
+            }
+            return try await GuestIdentityAudit.Subject(
+                .init(vm), spiffeID: registration.certificateSPIFFEID, on: db)
+        }
+        if let changed {
+            await GuestIdentityAudit.issuanceChanged(to: enabled, for: changed, req: req)
         }
         if let agentID = vm.hypervisorId {
             await req.application.agentService.syncDesiredState(agentId: agentID)

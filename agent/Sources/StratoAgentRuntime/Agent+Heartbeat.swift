@@ -189,6 +189,8 @@ extension Agent {
         let dependencyObservations = NodeDependencyObservation.reportable(
             await dependencyManager?.observations() ?? [], agreedCapabilities: agreement.capabilities)
 
+        let guestIdentityHealth = await guestCertificates?.health()
+
         let message = AgentHeartbeatMessage(
             agentId: effectiveAgentID,
             resources: resources,
@@ -196,7 +198,8 @@ extension Agent {
             hostResourceTelemetry: hostResourceTelemetry,
             chassisName: chassisName,
             uplinkReady: uplinkReady,
-            hostAddresses: hostAddresses
+            hostAddresses: hostAddresses,
+            guestIdentityHealth: guestIdentityHealth
         )
 
         guard protocolAgreement?.inventorySessionID == agreement.inventorySessionID else { return }

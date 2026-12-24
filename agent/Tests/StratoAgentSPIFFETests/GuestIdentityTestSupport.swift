@@ -6,6 +6,7 @@ import Logging
 import NIOConcurrencyHelpers
 import NIOCore
 import NIOPosix
+import StratoShared
 
 @testable import StratoAgentSPIFFE
 
@@ -48,6 +49,14 @@ struct GuestIdentityHarness: Sendable {
     let api: GuestWorkloadAPI
     let listener: GuestIdentityListener
     let path: String
+    let meter: GuestIdentityMeter
+
+    /// The numbers for this guest's kind.
+    var health: GuestIdentityKindHealth? {
+        let health = meter.health(
+            of: [.init(workload: guest, credential: nil, isRefused: false, failingSince: nil)], at: Date())
+        return guest.kind == .vm ? health?.vms : health?.sandboxes
+    }
 
     static func run<Result: Sendable>(
         guest: GuestWorkload = GuestWorkload(kind: .sandbox, id: UUID()),
@@ -58,12 +67,15 @@ struct GuestIdentityHarness: Sendable {
         let logger = Logger(label: "test.guest-identity")
         let source = FakeGuestCredentialSource()
         source.publish(state, for: guest)
-        let api = GuestWorkloadAPI(guest: guest, source: source, logger: logger, beforeDelivery: beforeDelivery)
+        let meter = GuestIdentityMeter()
+        let api = GuestWorkloadAPI(
+            guest: guest, source: source, meter: meter, logger: logger, beforeDelivery: beforeDelivery)
         await api.start()
         let path = "/tmp/strato-gi-\(UUID().uuidString.prefix(8)).sock"
         defer { try? FileManager.default.removeItem(atPath: path) }
         let listener = try await GuestIdentityListener.unix(path: path, api: api, logger: logger)
-        let harness = GuestIdentityHarness(guest: guest, source: source, api: api, listener: listener, path: path)
+        let harness = GuestIdentityHarness(
+            guest: guest, source: source, api: api, listener: listener, path: path, meter: meter)
         do {
             let result = try await body(harness)
             await listener.close()

@@ -240,7 +240,8 @@ struct VMMigrationService {
     ///   guest that was already handed over. If the target does run the guest,
     ///   both copies write to the same disks.
     func cancel(_ id: UUID, targetIsGone: Bool = false, on db: any Database) async throws -> VMMigration {
-        let cancelled = try await VMMigration.withLocked(id, on: db) { migration, vm, tx -> VMMigration in
+        let cancelled = try await VMMigration.withLocked(id, on: db) {
+            migration, vm, tx -> (migration: VMMigration, moved: GuestIdentityAudit.Subject?) in
             let instant = try await ClusterClock.read(on: tx)
             switch migration.status {
             case .running, .cancelling: break
@@ -255,10 +256,10 @@ struct VMMigrationService {
                 migration.targetPhase = .absent
             }
             migration.requestCancel(at: instant.date)
-            try await apply(migration, vm: vm, at: instant, on: tx)
-            return migration
+            return (migration, try await apply(migration, vm: vm, at: instant, on: tx))
         }
-        guard let cancelled else { throw Abort(.notFound, reason: "Migration not found") }
+        guard let (cancelled, moved) = cancelled else { throw Abort(.notFound, reason: "Migration not found") }
+        await audit(moved, by: cancelled)
         await settleReservation(cancelled)
         await ringDoorbells(cancelled)
         return cancelled
@@ -268,13 +269,20 @@ struct VMMigrationService {
 
     /// Re-evaluates a locked migration and saves it, moving the VM to the
     /// target if the guest has arrived there.
-    func apply(_ migration: VMMigration, vm: VM, at instant: ClusterInstant, on tx: any Database) async throws {
+    ///
+    /// Returns the identity that such a move took from the source, for `audit`
+    /// once the transaction has committed.
+    func apply(
+        _ migration: VMMigration, vm: VM, at instant: ClusterInstant, on tx: any Database
+    ) async throws -> GuestIdentityAudit.Subject? {
+        var moved: GuestIdentityAudit.Subject?
         if migration.advance(at: instant.date) {
             let source = migration.sourceAgentID.uuidString
             guard vm.hypervisorId == source else {
                 throw Abort(.internalServerError, reason: "A migrating VM was placed elsewhere in the meantime")
             }
             let target = migration.targetAgentID.uuidString
+            moved = try await GuestIdentityAudit.Subject.certified(.init(vm), on: tx)
             vm.hypervisorId = target
             try await vm.save(on: tx)
             for volume in try await Volume.query(on: tx).filter(\.$vm.$id == vm.requireID()).sort(\.$id).all() {
@@ -295,6 +303,13 @@ struct VMMigrationService {
                         "error": .string(migration.error ?? ""),
                     ], uniquingKeysWith: { _, new in new }))
         }
+        return moved
+    }
+
+    func audit(_ moved: GuestIdentityAudit.Subject?, by migration: VMMigration) async {
+        guard let moved else { return }
+        await GuestIdentityAudit.invalidated(
+            moved, because: .placementChanged, newAgentID: migration.targetAgentID.uuidString, app: app)
     }
 
     /// The reservation stands in for a guest that no report accounts for. Once
@@ -336,12 +351,13 @@ struct VMMigrationService {
         }
         for id in overdue {
             do {
-                let outcome = try await VMMigration.withLocked(id, on: app.db) { migration, vm, tx -> VMMigration? in
+                let outcome = try await VMMigration.withLocked(id, on: app.db) {
+                    migration, vm, tx -> (migration: VMMigration, moved: GuestIdentityAudit.Subject?)? in
                     guard migration.expire(at: instant.date) else { return nil }
-                    try await apply(migration, vm: vm, at: instant, on: tx)
-                    return migration
+                    return (migration, try await apply(migration, vm: vm, at: instant, on: tx))
                 }
-                guard let expired = outcome ?? nil else { continue }
+                guard let (expired, moved) = outcome ?? nil else { continue }
+                await audit(moved, by: expired)
                 await settleReservation(expired)
                 await ringDoorbells(expired)
             } catch {

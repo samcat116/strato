@@ -427,8 +427,7 @@ enum VMCreationWorkflow {
         // promised and never gets.
         let certificateTrustDomain =
             vm.guestIdentityEnabled
-            ? try await GuestCertificatePolicy.trustDomain(
-                forProject: projectId, authority: req.application.guestCertificateAuthority, on: req.db)
+            ? try await GuestCertificatePolicy.trustDomain(forProject: projectId, req: req)
             : nil
 
         // A VM's boot disk is a first-class managed volume from its first
@@ -438,7 +437,7 @@ enum VMCreationWorkflow {
         // Reserve quota and persist the VM and its create record in one
         // transaction: enforcement checks, both inserts, creator grants, and
         // attribution events all commit together or roll back together.
-        let accepted: ResourceMutation.Accepted
+        let committed: (accepted: ResourceMutation.Accepted, certified: GuestIdentityAudit.Subject?)
         do {
             // IPAM's unique (network, address) index is the backstop against
             // concurrent creates racing to the same address. A violation
@@ -446,7 +445,7 @@ enum VMCreationWorkflow {
             // transaction (not the insert): the loser re-reads the used set
             // and allocates the next free address.
             let initialGeneration = vm.generation
-            accepted = try await DatabaseTransactionRetry.retrying(
+            committed = try await DatabaseTransactionRetry.retrying(
                 on: req.db, uniqueConstraints: DatabaseTransactionRetry.workloadCreateConstraints
             ) {
                 // A retried attempt reuses this model after its insert was
@@ -773,9 +772,12 @@ enum VMCreationWorkflow {
                         configuration: req.controlPlaneConfiguration,
                         on: db
                     )
+                    var certified: GuestIdentityAudit.Subject?
                     if let certificateTrustDomain {
                         try await registration.setCertificateIssuance(
                             inTrustDomain: certificateTrustDomain, on: db)
+                        certified = try await GuestIdentityAudit.Subject(
+                            .init(vm), spiffeID: registration.certificateSPIFFEID, on: db)
                     }
 
                     let accepted = ResourceMutation.Accepted(
@@ -787,7 +789,7 @@ enum VMCreationWorkflow {
                         resourceID: vmID,
                         accepted: accepted,
                         on: db)
-                    return accepted
+                    return (accepted, certified)
                 }
             }
         } catch let error as IPAMService.IPAMError {
@@ -821,6 +823,10 @@ enum VMCreationWorkflow {
         }
 
         let vmID = try vm.requireID()
+        let accepted = committed.accepted
+        if let certified = committed.certified {
+            await GuestIdentityAudit.issuanceChanged(to: true, for: certified, req: req)
+        }
 
         // Place the VM in the background: the scheduler selects a hypervisor
         // and persists hypervisorId, and the desired-state sync carries the
