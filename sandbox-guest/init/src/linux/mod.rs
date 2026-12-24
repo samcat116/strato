@@ -144,6 +144,7 @@ fn bringup() -> Result<(), Box<dyn std::error::Error>> {
         network: Mutex::new(cfg.network.clone()),
         hostname: Mutex::new(cfg.hostname.clone()),
         identity: Mutex::new(None),
+        ports: strato_sandbox_init::port_forwarder::PortConnections::new(),
     });
     let vsock_port = cfg.vsock_port;
     {
