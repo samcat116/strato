@@ -68,6 +68,15 @@ message AgentHeartbeatMessage {
   // Absent before the first successful sampling pass; absence is not a zero-valued sample.
   // Optional:
   HostResourceTelemetry host_resource_telemetry = 6;
+  // What OVN calls this host (the `system-id` of its Open vSwitch). Absent
+  // without OVN networking and until the agent has read it.
+  // Optional:
+  optional string chassis_name = 7;
+  // Whether this host's connection to the site's outside network works, so that
+  // it can be a gateway host. Absent until the agent has checked it since it
+  // started, which leaves the last known value in place.
+  // Optional:
+  optional bool uplink_ready = 8;
 }
 
 message AgentRegisterMessage {
@@ -1439,11 +1448,34 @@ message DesiredSiteUplink {
   // announce anything else except host loopbacks.
   // Required:
   DesiredSiteUplinkAddressPoolsSection address_pools = 5;
-  // The hosts that may carry a project's outbound traffic. The control plane
-  // resolves "every host" to the site's current members, so an empty list means
-  // that no host may.
+  // The hosts that can carry a project's outbound traffic now. The control plane
+  // resolves "every host" to the site's current members, and leaves out a host
+  // that an operator took offline or whose uplink does not work. When the list is
+  // empty the network controller keeps the gateways where they are.
   // Required:
   DesiredSiteUplinkGatewayHostsSection gateway_hosts = 6;
+  // Every current host of the site, whether or not it can be a gateway, and what
+  // OVN calls it.
+  // Optional:
+  DesiredSiteUplinkHostsSection hosts = 7;
+}
+
+message DesiredSiteUplinkHostsSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated SiteUplinkHost values = 1;
+}
+
+message SiteUplinkHost {
+  // Required:
+  // Format: uuid.
+  optional string agent_id = 1;
+  // The agent's name, for logs.
+  // Required:
+  optional string name = 2;
+  // The host's `AgentHeartbeatMessage.chassis_name`. Absent until its agent has
+  // reported one. OVN objects can't be bound to the host until then.
+  // Optional:
+  optional string chassis_name = 3;
 }
 
 message DesiredSiteUplinkAddressPoolsSection {
@@ -3393,6 +3425,10 @@ message ObservedNetworkState {
   // the router has no uplink address of its own, or isn't connected.
   // Optional:
   ObservedUplinkSwitch uplink_switch = 7;
+  // The chassis that carries the outbound traffic of this network's router now,
+  // as OVN reports it. Absent when the router has no gateway.
+  // Optional:
+  optional string gateway_chassis = 8;
 }
 
 // The switch between a project router and the provider network (STR-439).

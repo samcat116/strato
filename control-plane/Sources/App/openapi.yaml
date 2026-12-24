@@ -17997,7 +17997,7 @@ components:
             format: uuid
     SiteUplink:
       type: object
-      required: [hosts, warnings]
+      required: [hosts, projectGateways, warnings]
       properties:
         type:
           $ref: "#/components/schemas/SiteUplinkType"
@@ -18016,7 +18016,7 @@ components:
           description: The site's hosts, ordered by name.
           items:
             type: object
-            required: [agentId, name, isGatewayHost, isSupported]
+            required: [agentId, name, isGatewayHost, isSupported, canCarryTraffic]
             properties:
               agentId:
                 type: string
@@ -18029,6 +18029,33 @@ components:
               isSupported:
                 type: boolean
                 description: False when the host's agent is too old to use the settings.
+              canCarryTraffic:
+                type: boolean
+                description: >-
+                  Whether the host can be a gateway now. False until its agent has
+                  reported a working uplink, and while an operator has forced the
+                  agent offline.
+        projectGateways:
+          type: array
+          description: >-
+            The projects with outbound traffic at this site and the host that
+            carries it now, ordered by project name.
+          items:
+            type: object
+            required: [projectId, projectName]
+            properties:
+              projectId:
+                type: string
+                format: uuid
+              projectName:
+                type: string
+              agentId:
+                type: string
+                format: uuid
+                description: Absent when the gateway is not a host of this site.
+              hostName:
+                type: string
+                description: Absent while the project has no gateway.
         warnings:
           type: array
           description: What keeps the settings from working on every host.

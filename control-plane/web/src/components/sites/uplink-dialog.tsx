@@ -114,7 +114,7 @@ export function UplinkDialog({ site, onClose }: { site: Site; onClose: () => voi
           <CheckboxField
             id="uplink-allow-all"
             label="Allow every host"
-            hint="Gateway hosts may carry outbound traffic for VMs that have no floating IP. For now, the network controller's host still carries all of it."
+            hint="Each project's VMs without a floating IP reach the outside through one of these hosts. If it fails, the next one takes over."
             checked={allowAll}
             onCheckedChange={setAllowAll}
           />
@@ -125,6 +125,7 @@ export function UplinkDialog({ site, onClose }: { site: Site; onClose: () => voi
                   key={host.agentId}
                   id={`uplink-host-${host.agentId}`}
                   label={host.name}
+                  hint={host.canCarryTraffic ? undefined : "Can't carry traffic right now"}
                   checked={hostIds.includes(host.agentId)}
                   onCheckedChange={(checked) =>
                     setHostIds(
@@ -138,6 +139,21 @@ export function UplinkDialog({ site, onClose }: { site: Site; onClose: () => voi
             </div>
           )}
         </fieldset>
+      )}
+      {!!data?.projectGateways.length && (
+        <section aria-labelledby="uplink-current-gateways">
+          <h3 id="uplink-current-gateways" className="mb-2 text-sm font-medium">
+            Current gateways
+          </h3>
+          <dl className="max-h-48 space-y-1 overflow-y-auto text-sm">
+            {data.projectGateways.map((gateway) => (
+              <div key={gateway.projectId} className="flex justify-between gap-4">
+                <dt className="truncate text-muted-foreground">{gateway.projectName}</dt>
+                <dd className="truncate">{gateway.hostName ?? "None"}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
       )}
     </FormDialog>
   );

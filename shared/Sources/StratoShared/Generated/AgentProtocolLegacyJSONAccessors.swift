@@ -55,6 +55,26 @@ extension Strato_Agent_V1_AgentHeartbeatMessage {
             }
         }
     }
+    var _jsonChassisName: String? {
+        get { hasChassisName ? (chassisName) : nil }
+        set {
+            if let value = newValue {
+                self.chassisName = value
+            } else {
+                clearChassisName()
+            }
+        }
+    }
+    var _jsonUplinkReady: Bool? {
+        get { hasUplinkReady ? (uplinkReady) : nil }
+        set {
+            if let value = newValue {
+                self.uplinkReady = value
+            } else {
+                clearUplinkReady()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_AgentRegisterMessage {
@@ -4452,6 +4472,16 @@ extension Strato_Agent_V1_ObservedNetworkState {
                 self.uplinkSwitch = value
             } else {
                 clearUplinkSwitch()
+            }
+        }
+    }
+    var _jsonGatewayChassis: String? {
+        get { hasGatewayChassis ? (gatewayChassis) : nil }
+        set {
+            if let value = newValue {
+                self.gatewayChassis = value
+            } else {
+                clearGatewayChassis()
             }
         }
     }

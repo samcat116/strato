@@ -15,6 +15,12 @@ protocol NetworkServiceProtocol: Sendable {
     func inspectDependencyHealth() async -> NetworkDependencyHealth
     /// This host's connection to its site's outside network (STR-434).
     func hostUplinkHealth() async -> HostUplinkStatus
+    /// Whether this host can carry the traffic of a project router to the outside.
+    /// Nil until the first sync since the agent started has checked it.
+    func uplinkReady() async -> Bool?
+    /// The chassis that is the gateway of each network with external access, by
+    /// network id. Empty unless this agent is the site's network controller.
+    func currentGateways() async -> [UUID: String]
 
     // VM Network Lifecycle
     /// Realizes one NIC for a workload on this host. `nicIndex` is the NIC's
@@ -120,6 +126,8 @@ protocol NetworkServiceProtocol: Sendable {
 extension NetworkServiceProtocol {
     func inspectDependencyHealth() async -> NetworkDependencyHealth { .healthy }
     func hostUplinkHealth() async -> HostUplinkStatus { .notNeeded }
+    func uplinkReady() async -> Bool? { nil }
+    func currentGateways() async -> [UUID: String] { [:] }
 
     func observedLoadBalancers() async -> [ObservedLoadBalancerState]? { nil }
 

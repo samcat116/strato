@@ -73,6 +73,20 @@ extension Strato_Agent_V1_AgentHeartbeatMessage {
             if let newValue { hostResourceTelemetry = newValue } else { clearHostResourceTelemetry() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalChassisName: String? {
+        get { hasChassisName ? chassisName : nil }
+        set {
+            if let newValue { chassisName = newValue } else { clearChassisName() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalUplinkReady: Bool? {
+        get { hasUplinkReady ? uplinkReady : nil }
+        set {
+            if let newValue { uplinkReady = newValue } else { clearUplinkReady() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_AgentRegisterMessage {
@@ -1740,6 +1754,37 @@ extension Strato_Agent_V1_DesiredSiteUplink {
         get { hasGatewayHosts ? gatewayHosts : nil }
         set {
             if let newValue { gatewayHosts = newValue } else { clearGatewayHosts() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalHosts: Strato_Agent_V1_DesiredSiteUplinkHostsSection? {
+        get { hasHosts ? hosts : nil }
+        set {
+            if let newValue { hosts = newValue } else { clearHosts() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_SiteUplinkHost {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalAgentID: String? {
+        get { hasAgentID ? agentID : nil }
+        set {
+            if let newValue { agentID = newValue } else { clearAgentID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalName: String? {
+        get { hasName ? name : nil }
+        set {
+            if let newValue { name = newValue } else { clearName() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalChassisName: String? {
+        get { hasChassisName ? chassisName : nil }
+        set {
+            if let newValue { chassisName = newValue } else { clearChassisName() }
         }
     }
 }
@@ -4177,6 +4222,13 @@ extension Strato_Agent_V1_ObservedNetworkState {
         get { hasUplinkSwitch ? uplinkSwitch : nil }
         set {
             if let newValue { uplinkSwitch = newValue } else { clearUplinkSwitch() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalGatewayChassis: String? {
+        get { hasGatewayChassis ? gatewayChassis : nil }
+        set {
+            if let newValue { gatewayChassis = newValue } else { clearGatewayChassis() }
         }
     }
 }

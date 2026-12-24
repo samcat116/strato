@@ -25,10 +25,16 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     /// from the last sync.
     let hostUplink: HostUplinkConfig?
     var siteUplink: DesiredSiteUplink?
-    /// The result of the last `reconcileHostUplink`.
-    var hostUplinkStatus = HostUplinkStatus.notNeeded
+    /// The result of the last `reconcileHostUplink`. Nil before the first.
+    var hostUplinkStatus: HostUplinkStatus?
+    /// The bridge that connects this host to the outside. Nil without an uplink.
+    var hostUplinkBridge: String?
+    var hostUplinkFailedAt: ContinuousClock.Instant?
     /// False after the host's firewall rules couldn't be read, to log that once.
     var canCheckFirewall = true
+    /// The external router ports of the networks with external access in the last
+    /// sync, by network id.
+    var uplinkPortNames: [UUID: String] = [:]
     /// Keeps VMs away from this host's own services at a routed site (STR-444).
     let uplinkFirewall: UplinkFirewall
     /// OVN native dynamic routing (issue #344): BGP advertisement of floating

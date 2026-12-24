@@ -679,6 +679,12 @@ struct ObservedStateApplier {
                     try await SiteUplinkAddressService.record(
                         uplinkSwitch, siteID: network.$site.id, projectID: network.$project.id, on: tx)
                 }
+                // Not a part of convergence: OVN moves a gateway by itself, also
+                // while the network's own state is old or failed.
+                if network.gatewayChassis != observed.optionalGatewayChassis {
+                    network.gatewayChassis = observed.optionalGatewayChassis
+                    try await network.save(on: tx)
+                }
                 guard observed.observedGeneration <= network.generation else { return }
                 if observed.status == .active {
                     guard observed.observedGeneration >= network.observedGeneration else { return }
