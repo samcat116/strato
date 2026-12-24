@@ -25,6 +25,14 @@ actor DesiredStatePollRegistry {
     /// moment, so this is a collection rather than a single slot.
     private var waiters: [String: [UUID: CheckedContinuation<Void, Never>]] = [:]
 
+    /// Parks polls whose answer depends on the whole fleet, not on one agent.
+    /// Not a legal agent key, so it cannot collide with one.
+    private static let anyAgentKey = CoordinationService.doorbellAllAgents
+
+    /// Rings heard so far. Read before assembling and passed to
+    /// `waitForAnyRing`, it closes the gap between reading state and parking.
+    private(set) var ringCount: UInt64 = 0
+
     /// Rings waiting to be delivered, and the task that will deliver them.
     /// See `coalesceWindow`.
     private var pendingKeys: Set<String> = []
@@ -75,7 +83,22 @@ actor DesiredStatePollRegistry {
     /// them by re-checking the clock.
     @discardableResult
     func wait(agentKey: String, until deadline: ContinuousClock.Instant) async -> ParkOutcome {
-        guard (waiters[agentKey]?.count ?? 0) < Self.maxParkedPollsPerAgent else {
+        await wait(agentKey: agentKey, until: deadline, limit: Self.maxParkedPollsPerAgent)
+    }
+
+    /// Park until the doorbell rings for any agent, or return at once if it has
+    /// since `ringCount` was `count`. Otherwise as `wait(agentKey:until:)`.
+    func waitForAnyRing(
+        after count: UInt64, until deadline: ContinuousClock.Instant, limit: Int
+    ) async -> ParkOutcome {
+        guard ringCount == count else { return .parked }
+        return await wait(agentKey: Self.anyAgentKey, until: deadline, limit: limit)
+    }
+
+    private func wait(
+        agentKey: String, until deadline: ContinuousClock.Instant, limit: Int
+    ) async -> ParkOutcome {
+        guard (waiters[agentKey]?.count ?? 0) < limit else {
             return .refused
         }
         let id = UUID()
@@ -112,7 +135,9 @@ actor DesiredStatePollRegistry {
     /// re-assembles and decides for itself whether anything actually changed,
     /// so a spurious ring costs one assembly and never a wrong answer.
     func ring(agentKey: String) {
+        ringCount += 1
         pendingKeys.insert(agentKey)
+        pendingKeys.insert(Self.anyAgentKey)
         scheduleFlush()
     }
 
@@ -122,6 +147,7 @@ actor DesiredStatePollRegistry {
     /// re-assembles and decides for itself, so the ones that were not actually
     /// affected simply park again.
     func ringAll() {
+        ringCount += 1
         pendingAll = true
         scheduleFlush()
     }

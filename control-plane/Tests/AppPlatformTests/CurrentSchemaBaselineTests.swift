@@ -81,8 +81,10 @@ struct CurrentSchemaBaselineTests {
             // Keep reviewed historical catalogs independent of later protocol
             // metadata, image storage durability, the STR-378 controller epoch,
             // STR-166 sandbox registrations, the STR-382 credential expiry, the
-            // STR-13 live migrations, the STR-424 renewal scope and the STR-426
-            // inbound DNS setting.
+            // STR-13 live migrations, the STR-424 renewal scope, the STR-426
+            // inbound DNS setting and the STR-427 zone serials.
+            let zoneSerials = CreateDNSZoneSerials()
+            try await zoneSerials.revert(on: app.db)
             let inboundDNS = AddInboundToDNSZone()
             try await inboundDNS.revert(on: app.db)
             let renewalScope = AddAgentEnrollmentRenewalScope()
@@ -111,6 +113,7 @@ struct CurrentSchemaBaselineTests {
             try await vmMigrations.prepare(on: app.db)
             try await renewalScope.prepare(on: app.db)
             try await inboundDNS.prepare(on: app.db)
+            try await zoneSerials.prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
             // due index) and three image_artifacts columns with a partial index.
@@ -122,10 +125,11 @@ struct CurrentSchemaBaselineTests {
             // foreign keys, two checks and four further indexes.
             // STR-424 adds one nullable agent_enrollments column.
             // STR-426 adds one dns_zones column with a partial unique index.
-            #expect(upgradedCounts.tables == 87)
-            #expect(upgradedCounts.columns == 1136)
-            #expect(upgradedCounts.constraints == 401)
-            #expect(upgradedCounts.indexes == 266)
+            // STR-427 adds one table (three columns, primary key, serial check).
+            #expect(upgradedCounts.tables == 88)
+            #expect(upgradedCounts.columns == 1139)
+            #expect(upgradedCounts.constraints == 403)
+            #expect(upgradedCounts.indexes == 267)
             #expect(upgradedCounts.enums == baselineCounts.enums)
             #expect(upgradedCounts.triggers == baselineCounts.triggers + 4)
             #expect(upgradedCounts.functions == baselineCounts.functions + 3)
@@ -143,6 +147,7 @@ struct CurrentSchemaBaselineTests {
     @Test("The Apple backend constraint is the only change from the reviewed pre-Apple catalog")
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
+            try await CreateDNSZoneSerials().revert(on: app.db)
             try await AddInboundToDNSZone().revert(on: app.db)
             try await AddAgentEnrollmentRenewalScope().revert(on: app.db)
             try await CreateVMMigrations().revert(on: app.db)
@@ -167,6 +172,7 @@ struct CurrentSchemaBaselineTests {
             // This historical fixture predates image storage durability, protocol
             // metadata, pool cleanup, and the Apple backend constraint; and the
             // STR-166 sandbox registration column, which it never reads.
+            try await CreateDNSZoneSerials().revert(on: app.db)
             try await AddInboundToDNSZone().revert(on: app.db)
             try await AddAgentEnrollmentRenewalScope().revert(on: app.db)
             try await CreateVMMigrations().revert(on: app.db)

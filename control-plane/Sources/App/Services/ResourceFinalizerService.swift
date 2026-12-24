@@ -348,6 +348,14 @@ extension VM: FinalizableResource {
                 kind: .vm)
             await app.coordination.releaseReservation(agentId: agentId, vmId: vmID.uuidString)
         }
+        // The VM's names leave DNS with its row. Its own agent has nothing left
+        // to do, but its site's network controller and the outside exporter
+        // answer for those names until they are told.
+        if let agentId = vm.hypervisorId {
+            await app.agentService.syncDesiredState(agentId: agentId)
+        } else {
+            await app.agentService.syncDesiredStateToFleet()
+        }
         return true
     }
 }

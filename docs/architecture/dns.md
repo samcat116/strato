@@ -16,8 +16,9 @@ Phase 4's resolver serves the **full record vocabulary** — CNAME, TXT and SRV,
 which the datapath cannot express — and **forwards everything else through the
 hypervisor's own egress**, which is what lets a guest on a network with no
 external access resolve a public name at all. For inbound resolution from outside
-the overlay (phase 5), a system administrator can turn a zone on, but nothing
-serves it yet; see "Resolving a zone from outside" below. External publication
+the overlay (phase 5), a system administrator can turn a zone on and an exporter
+writes its zone file, but no deployment runs a server for it yet; see "Resolving
+a zone from outside" below. External publication
 (phase 6) is untouched.
 
 ## How resolver settings reach a guest
@@ -612,8 +613,10 @@ host's own namespace answers for every network on the host.
 
 [ADR 0016](../adr/0016-outside-dns-served-from-exported-zones.md) has the design:
 a CoreDNS beside the control plane serves the zones that are on, from files an
-exporter writes, and gives clients the VMs' private addresses. Only the setting
-exists so far.
+exporter writes, and gives clients the VMs' private addresses. The setting and
+the exporter exist. Running them with CoreDNS from Compose or Helm is STR-428.
+
+### Turning a zone on
 
 A system administrator changes it with `PUT /api/dns-zones/{id}/inbound`, or
 `strato dns zone inbound enable` and `disable`. The decision is
@@ -630,6 +633,47 @@ because outside clients share one namespace across every organization.
 
 Each change is recorded as a `dns.inbound_enabled` or `dns.inbound_disabled` audit
 event.
+
+### Exporting the zones
+
+```
+zone, record or VM changes
+        |  agent:doorbell (Valkey)
+control plane   GET /dns-export/zones, held open
+        |  200 with every exported zone file, or 304
+App dns-export
+        |  <zone>.zone, written whole and renamed into place
+CoreDNS   auto plugin
+```
+
+`App dns-export --control-plane-url <url> --directory <dir>` is the control
+plane's own binary, started without a database or Valkey connection. With
+`--once` it fills the directory and exits, for an init container.
+
+- **Event driven.** The endpoint has the shape of `GET /agent/desired-state`: a
+  request whose `If-None-Match` is current parks until the desired-state doorbell
+  rings or its hold window ends in `304`. It uses the same doorbell because every
+  change to a zone's contents already rings it to update hypervisors. One request
+  renders at most once a second, however often the doorbell rings.
+- **One secret.** Both sides are given `DNS_EXPORT_TOKEN`. The endpoint answers
+  `404` when it is not set on the control plane. The token opens nothing else,
+  but it reads every zone that is on, so keep the endpoint off public listeners.
+- **What is exported.** Every zone with `inboundEnabled`, without the records in
+  the `external` view, and the reverse zones for the addresses in them. The zone
+  files come from `DNSZoneFileRenderer`, which the hypervisors' resolvers use too.
+- **Serials.** `dns_zone_serials` keeps each zone's serial and a hash of its
+  contents. A changed hash sets the serial to the larger of the old one plus one
+  and the current time. Rows outlive a zone that is turned off, so turning it on
+  again does not start lower. An advisory lock makes replicas take turns.
+- **Restoring the database** brings back older serials, and DNS servers ignore a
+  zone whose serial went down. The exporter compares each zone with the file it
+  has already written. When one went back, it requests the zones again with
+  `?serialsAbove=<serial>`, and the control plane moves them past it. An exporter
+  that starts with an empty directory has nothing to compare. If its secondaries
+  have seen later serials, change any record in the zone after the restore.
+- **When the control plane is down** the files stay as they are and CoreDNS keeps
+  answering. `strato_dns_export_last_success_timestamp_seconds` shows how old they
+  may be.
 
 ## Open questions
 
@@ -659,6 +703,12 @@ event.
 - CoreDNS realization: `agent/Sources/StratoAgentCore/CoreDNSZoneRenderer.swift`
   (pure), `ResolverSupervisionPolicy.swift` (pure),
   `agent/Sources/StratoAgentCore/ResolverSupervisor.swift` (processes)
+- Zone file text, for both CoreDNS servers:
+  `shared/Sources/StratoShared/DNSZoneFileRenderer.swift`
+- Outside export: `control-plane/Sources/App/Services/DNSZoneExport.swift` and
+  `Controllers/DNSZoneExportController.swift` (control plane),
+  `Services/DNSZoneExporter.swift` and `Commands/DNSExportCommand.swift`
+  (exporter)
 - Addresses: `shared/Sources/StratoShared/NetworkResolverEndpoint.swift`;
   allocation in `control-plane/Sources/App/Services/ResolverAddressAllocator.swift`
 - Host foot: `agent/Sources/StratoAgentCore/ResolverHostPortPlan.swift`, and

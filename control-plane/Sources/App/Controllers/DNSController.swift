@@ -249,6 +249,10 @@ struct DNSController: RouteCollection {
         req.logger.info(
             "DNS zone deleted",
             metadata: ["dnsZoneId": .string(zoneID.uuidString), "name": .string(zone.name)])
+        // No agent has an unattached zone, but the outside exporter may.
+        if zone.inboundEnabled {
+            await req.application.agentService.syncDesiredStateToFleet()
+        }
         return .noContent
     }
 
@@ -274,6 +278,12 @@ struct DNSController: RouteCollection {
             }
             guard zone.inboundEnabled != enabled else { return (zone, false) }
             if enabled {
+                guard zone.name.utf8.count <= DNSZoneFileDirectory.longestZoneName else {
+                    throw Abort(
+                        .badRequest,
+                        reason: "A zone for outside clients can have a name of at most "
+                            + "\(DNSZoneFileDirectory.longestZoneName) characters")
+                }
                 try await DNSZoneService.assertInboundNameAvailable(zone: zone, on: db)
             }
             zone.inboundEnabled = enabled
@@ -282,6 +292,7 @@ struct DNSController: RouteCollection {
         }
 
         if changed {
+            await req.application.agentService.syncDesiredStateToFleet()
             let event: AuditEventType = enabled ? .dnsInboundEnabled : .dnsInboundDisabled
             await req.audit.record(
                 AuditRecord(

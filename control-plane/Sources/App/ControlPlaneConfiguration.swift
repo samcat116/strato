@@ -266,6 +266,7 @@ enum ControlPlaneStringKey: String, CaseIterable, Sendable {
     case stratoSecretEncryptionKeysPrevious = "STRATO_SECRET_ENCRYPTION_KEYS_PREVIOUS"
     case iamDecisionLogMaxConcurrency = "IAM_DECISION_LOG_MAX_CONCURRENCY"
     case iamSymCCSolverPath = "IAM_SYMCC_SOLVER_PATH"
+    case dnsExportToken = "DNS_EXPORT_TOKEN"
 
     func defaultValue(for environment: Environment) -> String? {
         switch self {
@@ -298,7 +299,7 @@ enum ControlPlaneStringKey: String, CaseIterable, Sendable {
             .spiffeJWTAudience, .spireMetricsPrometheusURL, .guestIdentityAudiences,
             .ssfTransmitterAllowedHosts, .ssfTransmitterAllowedSuffixes, .ssfCallbackBaseURL,
             .stratoSecretEncryptionKey, .stratoSecretEncryptionKeysPrevious,
-            .iamDecisionLogMaxConcurrency, .iamSymCCSolverPath:
+            .iamDecisionLogMaxConcurrency, .iamSymCCSolverPath, .dnsExportToken:
             nil
         }
     }
@@ -323,7 +324,7 @@ enum ControlPlaneStringKey: String, CaseIterable, Sendable {
         switch self {
         case .databasePassword, .valkeyPassword, .sessionValkeyPassword,
             .imageS3AccessKeyID, .imageS3SecretAccessKey, .imageS3SessionToken,
-            .stratoSecretEncryptionKey, .stratoSecretEncryptionKeysPrevious:
+            .stratoSecretEncryptionKey, .stratoSecretEncryptionKeysPrevious, .dnsExportToken:
             true
         default:
             false

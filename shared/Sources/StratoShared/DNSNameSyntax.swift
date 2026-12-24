@@ -1,6 +1,6 @@
 import Foundation
 
-/// The RFC 1123 name grammar, agent-side.
+/// The RFC 1123 name grammar, for names about to be written into a document.
 ///
 /// The control plane validates these names on write (`DNSName`), so reaching a
 /// malformed one here means a row that predates the validation or a sender the

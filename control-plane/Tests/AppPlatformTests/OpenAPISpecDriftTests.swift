@@ -24,12 +24,14 @@ struct OpenAPISpecDriftTests {
     /// upgrades, which OpenAPI 3.0 cannot express, plus the agent control
     /// channel under `/agent/`, which is authenticated by SPIFFE SVID over the
     /// mTLS listener and consumed by agents built from `shared/` rather than by
-    /// clients generated from this spec. Both are documented as prose in the
-    /// spec's "Out of scope" section. Normalized as `METHOD /path` with `{}`
+    /// clients generated from this spec, and the DNS exporter's endpoint, which
+    /// only `App dns-export` calls. All are documented as prose in the spec's
+    /// "Out of scope" section. Normalized as `METHOD /path` with `{}`
     /// for every path parameter.
     private static let webSocketExceptions: Set<String> = [
         "GET /agent/ws",
         "GET /agent/desired-state",
+        "GET /dns-export/zones",
         "GET /agent/update/v1",
         "POST /agent/vms/{}/jwt-svid",
         "POST /agent/sandboxes/{}/idle-admission",
