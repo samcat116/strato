@@ -291,6 +291,18 @@ extension Sandbox {
         status == .running || status == .error
     }
 
+    /// The variables a command run in this sandbox gets on top of what the
+    /// guest already has; `requested` wins.
+    ///
+    /// A guest gives each command the environment its workload started with.
+    /// For a fork that is the source's, held in the checkpoint's memory, so the
+    /// fork's own variables have to come with the command (STR-321). Anywhere
+    /// else the guest has them all.
+    func execEnvironment(overlaying requested: [String: String]?) -> [String: String]? {
+        guard restoredFromSnapshotId != nil, !env.isEmpty else { return requested }
+        return env.merging(requested ?? [:]) { _, requested in requested }
+    }
+
     /// Idle expiry anchor. Creation is the initial activity for a never-used
     /// sandbox; admitted activity can only move the deadline forward.
     var expiresAt: Date? {

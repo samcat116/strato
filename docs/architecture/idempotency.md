@@ -24,7 +24,7 @@ semantics; the route declaration adds no replay or resource abstraction.
 ## Audited supported inventory
 
 This inventory was audited against main `7cb24c7b` for STR-359 / #1429.
-Placement retry was added in #1478 and guest configuration in #1441. The 34 operations below correspond to
+Placement retry was added in #1478 and guest configuration in #1441. The batch fork was added for STR-321. The 35 operations below correspond to
 OpenAPI `IdempotencyKey` parameters.
 
 | Method | Route | Claim path |
@@ -53,6 +53,7 @@ OpenAPI `IdempotencyKey` parameters.
 | POST | `/api/sandboxes/{sandboxID}/snapshots` | Snapshot capture transaction |
 | DELETE | `/api/sandboxes/{sandboxID}/snapshots/{snapshotID}` | SnapshotArtifactMutation → ResourceMutation |
 | POST | `/api/sandboxes/{sandboxID}/snapshots/{snapshotID}/restore` | ResourceMutation.accept |
+| POST | `/api/sandboxes/{sandboxID}/snapshots/{snapshotID}/fork` | sandbox creation, one claim for the whole batch |
 | POST | `/api/sandboxes/{sandboxID}/snapshots/{snapshotID}/export` | SnapshotArtifactMutation → ResourceMutation |
 | POST | `/api/volumes` | Controller reservation / ResourceMutation |
 | DELETE | `/api/volumes/{volumeId}` | ResourceMutation.accept |

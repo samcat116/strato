@@ -369,6 +369,15 @@ extension SandboxController {
         return try await SandboxController.acceptedResponse(for: sandbox, accepted, on: req)
     }
 
+    // MARK: - Fork
+
+    /// POST /api/sandboxes/:sandboxID/snapshots/:snapshotID/fork
+    func forkSnapshot(req: Request) async throws -> Response {
+        let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:read")
+        let snapshot = try await fetchSnapshot(req: req, sandbox: sandbox)
+        return try await SandboxCreationWorkflow.forkBatch(from: snapshot, req: req)
+    }
+
     // MARK: - Shared
 
     static func liveForkCount(from snapshotID: UUID, on db: any Database) async throws -> Int {

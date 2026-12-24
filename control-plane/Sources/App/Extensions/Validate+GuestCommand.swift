@@ -15,22 +15,26 @@ extension Validate {
         guard command.allSatisfy({ !$0.contains("\0") }) else {
             throw Abort(.badRequest, reason: "Entries in 'command' must not contain NUL characters")
         }
-        if let env {
-            for (key, value) in env {
-                guard
-                    !key.isEmpty, !key.contains("="), !key.contains("\0"),
-                    !value.contains("\0")
-                else {
-                    throw Abort(
-                        .badRequest,
-                        reason:
-                            "Environment keys must be non-empty and contain neither '=' nor NUL; values must not contain NUL"
-                    )
-                }
-            }
-        }
+        if let env { try guestEnvironment(env) }
         guard workingDir?.contains("\0") != true else {
             throw Abort(.badRequest, reason: "'workingDir' must not contain NUL characters")
+        }
+    }
+
+    /// Variables a guest can put in a process environment: `NAME=value`, ended
+    /// by a NUL.
+    static func guestEnvironment(_ env: [String: String]) throws {
+        for (key, value) in env {
+            guard
+                !key.isEmpty, !key.contains("="), !key.contains("\0"),
+                !value.contains("\0")
+            else {
+                throw Abort(
+                    .badRequest,
+                    reason:
+                        "Environment keys must be non-empty and contain neither '=' nor NUL; values must not contain NUL"
+                )
+            }
         }
     }
 
