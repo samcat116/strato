@@ -10,6 +10,7 @@ public actor VMGuestIdentityService {
     private let source: any GuestCredentialSource
     /// The VM that holds a context ID on this host, from the agent's allocator.
     private let vmForContextID: @Sendable (UInt32) async -> UUID?
+    private let meter: GuestIdentityMeter
     private let logger: Logger
     /// One per VM that has called, as a task so that calls arriving together
     /// wait for the same server to be ready.
@@ -18,11 +19,12 @@ public actor VMGuestIdentityService {
     private var isShutDown = false
 
     public init(
-        source: any GuestCredentialSource, logger: Logger,
+        source: any GuestCredentialSource, meter: GuestIdentityMeter, logger: Logger,
         vmForContextID: @escaping @Sendable (UInt32) async -> UUID?
     ) {
         self.source = source
         self.vmForContextID = vmForContextID
+        self.meter = meter
         self.logger = logger
     }
 
@@ -76,7 +78,7 @@ public actor VMGuestIdentityService {
         guard let vmID = await vmForContextID(contextID), !isShutDown else { return nil }
         if let existing = apis[vmID] { return await existing.value }
         let api = GuestWorkloadAPI(
-            guest: GuestWorkload(kind: GuestWorkload.Kind.vm, id: vmID), source: source, logger: logger)
+            guest: GuestWorkload(kind: GuestWorkload.Kind.vm, id: vmID), source: source, meter: meter, logger: logger)
         let starting = Task {
             await api.start()
             return api

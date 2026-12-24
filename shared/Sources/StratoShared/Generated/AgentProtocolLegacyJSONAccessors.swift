@@ -85,6 +85,16 @@ extension Strato_Agent_V1_AgentHeartbeatMessage {
             }
         }
     }
+    var _jsonGuestIdentityHealth: Strato_Agent_V1_GuestIdentityHealth? {
+        get { hasGuestIdentityHealth ? (guestIdentityHealth) : nil }
+        set {
+            if let value = newValue {
+                self.guestIdentityHealth = value
+            } else {
+                clearGuestIdentityHealth()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_AgentRegisterMessage {

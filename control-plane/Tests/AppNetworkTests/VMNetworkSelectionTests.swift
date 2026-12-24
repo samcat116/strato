@@ -1096,8 +1096,8 @@ private struct NamingCertificateAuthority: GuestCertificateAuthority {
         OrgTrustDomain.trustDomain(forOrganization: organizationID, platformTrustDomain: "strato.local")
     }
 
-    func prepare(organizationID: UUID, on db: any Database) async throws -> String {
-        Self.trustDomain(for: organizationID)
+    func prepare(organizationID: UUID, on db: any Database) async throws -> GuestSigner {
+        GuestSigner(trustDomain: Self.trustDomain(for: organizationID), bundleSequence: 1, change: nil)
     }
 
     func issue(_ order: GuestCertificateOrder, on db: any Database) async throws -> IssuedGuestCertificate {

@@ -298,7 +298,7 @@ extension VM: FinalizableResource {
     static func reap(_ vm: VM, on db: any Database, app: Application) async throws -> Bool {
         let vmID = try vm.requireID()
 
-        let reaped = try await db.transaction { tx in
+        let (reaped, certified) = try await db.transaction { tx -> (Bool, GuestIdentityAudit.Subject?) in
             // Attached data volumes are released, not deleted: they outlive
             // the VM. The canonical boot volume has already been reaped — its
             // finalizer is what allowed this VM to reach the claim. Necessary
@@ -325,8 +325,10 @@ extension VM: FinalizableResource {
             }
 
             guard try await ResourceFinalizerService.reapClaim(VM.self, id: vmID, in: tx) else {
-                return false
+                return (false, nil)
             }
+            // Before the row goes, which takes the registration with it.
+            let certified = try await GuestIdentityAudit.Subject.certified(.init(vm), on: tx)
             // Bindings first, unlike the delete-then-revoke order the other
             // controllers use: the revoke reads the VM's checkpoints, whose
             // rows the delete below cascades away (STR-112).
@@ -336,10 +338,13 @@ extension VM: FinalizableResource {
             try await ResourceFinalizerService.recordDeletionCompleted(vm, in: tx)
             try await vm.delete(on: tx)
             try await QuotaEnforcementService.release(for: vm, on: tx)
-            return true
+            return (true, certified)
         }
 
         guard reaped else { return false }
+        if let certified {
+            await GuestIdentityAudit.invalidated(certified, because: .deleted, app: app)
+        }
 
         if let agentId = vm.hypervisorId {
             Telemetry.removeWorkloadResourceTelemetry(
@@ -376,10 +381,11 @@ extension Sandbox: FinalizableResource {
         // no-op, which is what makes that safe.
         await SandboxController.cleanUpExportedSnapshotObjects(for: sandboxID, app: app)
 
-        let reaped = try await db.transaction { tx in
+        let (reaped, certified) = try await db.transaction { tx -> (Bool, GuestIdentityAudit.Subject?) in
             guard try await ResourceFinalizerService.reapClaim(Sandbox.self, id: sandboxID, in: tx) else {
-                return false
+                return (false, nil)
             }
+            let certified = try await GuestIdentityAudit.Subject.certified(.init(sandbox), on: tx)
             // Bindings first, for the same reason the exported objects go
             // first: the revoke reads the snapshot rows the delete cascades
             // away (STR-112).
@@ -387,10 +393,13 @@ extension Sandbox: FinalizableResource {
             try await ResourceFinalizerService.recordDeletionCompleted(sandbox, in: tx)
             try await sandbox.delete(on: tx)
             try await QuotaEnforcementService.release(for: sandbox, on: tx)
-            return true
+            return (true, certified)
         }
 
         guard reaped else { return false }
+        if let certified {
+            await GuestIdentityAudit.invalidated(certified, because: .deleted, app: app)
+        }
 
         if let agentId = sandbox.hypervisorId {
             Telemetry.removeWorkloadResourceTelemetry(

@@ -307,6 +307,28 @@ final class VMLiveMigrationTests {
         }
     }
 
+    @Test("A move ends the old host's right to the VM's certificates, and says so once")
+    func moveInvalidatesIdentity() async throws {
+        try await withLab { lab in
+            let registration = try await GuestIdentity.register(
+                vmID: lab.vmID, organizationID: nil, createdBy: nil, on: lab.app.db)
+            try await registration.setCertificateIssuance(inTrustDomain: "org-1.strato.local", on: lab.app.db)
+            let placement = try #require(try await lab.currentVM().placementGeneration)
+
+            let migration = try await lab.start()
+            for _ in 0..<2 { try await lab.report(lab.target, migration, .arrived, vmStatus: .running) }
+
+            let events = try await AuditEvent.query(on: lab.app.db)
+                .filter(\.$eventType == AuditEventType.guestIdentityInvalidated.rawValue).all()
+            #expect(events.count == 1)
+            let metadata = try #require(events.first?.metadata)
+            #expect(metadata["reason"] == "placement_changed")
+            #expect(metadata["agentId"] == lab.source)
+            #expect(metadata["newAgentId"] == lab.target)
+            #expect(metadata["placementGeneration"] == String(placement))
+        }
+    }
+
     @Test("A source that has let go early does not leave the VM without an owner")
     func releaseBeforeArrivalIsReported() async throws {
         try await withLab { lab in
