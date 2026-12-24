@@ -358,16 +358,19 @@ public struct DesiredRouter: Equatable, Sendable {
     public let dnatRules: [DesiredDNATRule]
     /// Whether the router joins the site's uplink switch or has an external
     /// switch to itself. See `NetworkReconciler.plan` for which one it gets.
-    public let usesUplinkSwitch: Bool
+    public var usesUplinkSwitch: Bool
     /// This router's own addresses on the uplink, from the site's range. Nil
     /// uses the ones in `[ovn_uplink]`, which only one router at a site can hold.
     public var uplinkAddress: String?
     public var uplinkAddress6: String?
+    /// Set when an operator asked to move the site's routers to the uplink
+    /// switch. See `UplinkSwitchMove`.
+    public let uplinkMoveAttempt: UInt32?
 
     public init(
         name: String, routerKey: String, ports: [DesiredRouterPort], snatSubnets: [String],
         dnatRules: [DesiredDNATRule] = [], uplinkAddress: String? = nil, uplinkAddress6: String? = nil,
-        usesUplinkSwitch: Bool = false
+        usesUplinkSwitch: Bool = false, uplinkMoveAttempt: UInt32? = nil
     ) {
         self.name = name
         self.routerKey = routerKey
@@ -377,6 +380,7 @@ public struct DesiredRouter: Equatable, Sendable {
         self.uplinkAddress = uplinkAddress
         self.uplinkAddress6 = uplinkAddress6
         self.usesUplinkSwitch = usesUplinkSwitch
+        self.uplinkMoveAttempt = uplinkMoveAttempt
     }
 
     /// Whether this router needs an external uplink attachment (any NAT — a
@@ -515,6 +519,9 @@ public struct ObservedNetworkTopology: Equatable, Sendable {
     /// The routers connected through an external switch of their own. Says how
     /// objects are connected rather than naming one, so teardown ignores it.
     public var routerKeysOnOwnSwitch: Set<String>
+    /// Moves to the uplink switch that aren't finished or failed, by router key.
+    /// Teardown ignores these too.
+    public var uplinkMoves: [String: UplinkMoveRecord]
 
     public init(
         routerNames: Set<String> = [],
@@ -525,7 +532,8 @@ public struct ObservedNetworkTopology: Equatable, Sendable {
         dnatRules: Set<DNATRuleKey> = [],
         serviceLocalPortNames: Set<String> = [],
         tenantSwitchNames: Set<String> = [],
-        routerKeysOnOwnSwitch: Set<String> = []
+        routerKeysOnOwnSwitch: Set<String> = [],
+        uplinkMoves: [String: UplinkMoveRecord] = [:]
     ) {
         self.routerNames = routerNames
         self.routerPortNames = routerPortNames
@@ -536,6 +544,7 @@ public struct ObservedNetworkTopology: Equatable, Sendable {
         self.serviceLocalPortNames = serviceLocalPortNames
         self.tenantSwitchNames = tenantSwitchNames
         self.routerKeysOnOwnSwitch = routerKeysOnOwnSwitch
+        self.uplinkMoves = uplinkMoves
     }
 
     public var isEmpty: Bool {
@@ -627,7 +636,7 @@ public enum NetworkReconciler {
     ///   switch. Without one it would claim the same address and MAC as other
     ///   routers there, so it gets an external switch to itself.
     /// * A router in `routerKeysOnOwnSwitch` stays on its own switch, address or
-    ///   not. Moving one that carries traffic is STR-439.
+    ///   not. `UplinkSwitchMove` moves one that carries traffic.
     public static func plan(
         networks: [DesiredNetworkState], routerKeysOnOwnSwitch: Set<String> = []
     ) -> NetworkTopologyPlan {
@@ -767,7 +776,8 @@ public enum NetworkReconciler {
                     dnatRules: dnatRules.sorted { $0.externalIP < $1.externalIP },
                     uplinkAddress: uplinkAddress,
                     uplinkAddress6: members.lazy.compactMap(\.optionalUplinkAddress6).first,
-                    usesUplinkSwitch: uplinkAddress != nil && !routerKeysOnOwnSwitch.contains(routerKey)))
+                    usesUplinkSwitch: uplinkAddress != nil && !routerKeysOnOwnSwitch.contains(routerKey),
+                    uplinkMoveAttempt: members.lazy.compactMap(\.optionalUplinkMoveAttempt).max()))
         }
 
         return NetworkTopologyPlan(switches: switches, routers: routers)
@@ -1262,6 +1272,15 @@ extension NetworkReconciler {
         }
 
         let observed = try await actuator.observeTopology()
+        // The way back for a router that hasn't been seen working on the uplink
+        // switch yet.
+        var protected = protected
+        for router in topology.routers
+        where router.usesUplinkSwitch && !withdrawnUplinks.contains(router.name)
+            && observed.uplinkMoves[router.routerKey]?.state == .checking
+        {
+            protected.externalSwitchNames.insert(OVNNaming.externalSwitchName(routerKey: router.routerKey))
+        }
         let actions = teardownActions(
             desired: topology, observed: observed, protected: protected, withdrawnUplinks: withdrawnUplinks)
         failures += await tearDown(actions, networks: networks, actuator: actuator, logger: logger)

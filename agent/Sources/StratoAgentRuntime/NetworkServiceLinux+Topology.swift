@@ -69,7 +69,8 @@ extension NetworkServiceLinux: NetworkActuator {
                     .map(\.name)
                     + dhcpRows.compactMap { DHCPRowIdentity.ownerNetworkID($0.external_ids) }
                     .map { OVNNaming.switchName(networkId: $0) }),
-            routerKeysOnOwnSwitch: Self.routerKeysOnOwnSwitch(switches: externalSwitches, ports: switchPorts))
+            routerKeysOnOwnSwitch: Self.routerKeysOnOwnSwitch(switches: externalSwitches, ports: switchPorts),
+            uplinkMoves: Self.uplinkMoves(switches: externalSwitches))
         #else
         return ObservedNetworkTopology()
         #endif
@@ -423,7 +424,7 @@ extension NetworkServiceLinux: NetworkActuator {
     }
 
     /// The uplink of `router`, from the site's settings and this host's own.
-    private func resolvedUplink(
+    func resolvedUplink(
         for router: DesiredRouter
     ) throws -> (uplink: OVNUplinkConfig, unusableIPv6: OVNUplinkAddressError?)? {
         try OVNUplinkConfig.resolved(for: router, site: siteUplink, configured: uplinkConfig, host: hostUplink)

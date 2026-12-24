@@ -27,6 +27,18 @@ final class SiteUplinkAddress: Model, @unchecked Sendable {
     @OptionalField(key: "address6")
     var address6: String?
 
+    /// Whether the router is on the site's shared uplink switch, as opposed to a
+    /// switch of its own. Nil until the network controller has said so.
+    @OptionalField(key: "on_uplink_switch")
+    var onUplinkSwitch: Bool?
+
+    /// The last `Site.uplinkMoveAttempt` that left the router where it was, and why.
+    @OptionalField(key: "failed_move_attempt")
+    var failedMoveAttempt: Int?
+
+    @OptionalField(key: "move_error")
+    var moveError: String?
+
     init() {}
 
     init(siteID: UUID, projectID: UUID, address: String, address6: String?) {
@@ -49,12 +61,26 @@ struct UpdateSiteUplinkAddressesRequest: Content, ValidatedRequestBody {
     }
 }
 
+/// How a project's router is connected to its site's uplink.
+enum UplinkSwitchState: String, Codable, Sendable {
+    /// Through a switch of its own, the layout before STR-436.
+    case own
+    /// Still through its own, but a move was requested.
+    case moving
+    /// Through the switch that the site's projects share.
+    case shared
+}
+
 struct SiteUplinkAddressesResponse: Content {
     struct Assignment: Content {
         let projectId: UUID
         let projectName: String
         let address: String
         let address6: String?
+        /// Nil until the site's network controller has reported it.
+        let uplinkSwitch: UplinkSwitchState?
+        /// Why the last move left the router on its own switch.
+        let moveError: String?
     }
 
     let cidr: String?

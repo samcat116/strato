@@ -46,6 +46,33 @@ describe("UplinkAddressesDialog", () => {
     });
   });
 
+  it("moves projects that are on their own switch, and says why one stayed", async () => {
+    const project = (projectId: string, uplinkSwitch: "own" | "moving" | "shared") => ({
+      projectId,
+      projectName: projectId,
+      address: "192.0.2.17",
+      uplinkSwitch,
+    });
+    open({
+      cidr: "192.0.2.16/28",
+      addresses: [
+        project("Shop", "shared"),
+        { ...project("Wiki", "own"), moveError: "Moved back: no answer from 192.0.2.40" },
+      ],
+    });
+    const move = vi.spyOn(sitesApi, "moveToUplinkSwitch").mockResolvedValue({
+      cidr: "192.0.2.16/28",
+      addresses: [project("Shop", "shared"), project("Wiki", "moving")],
+    });
+    await screen.findByText("Moved back: no answer from 192.0.2.40");
+    expect(screen.getAllByText("On its own switch")).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Move to Shared Switch" }));
+    await screen.findByText("Moving to the shared switch…");
+    expect(move).toHaveBeenCalledWith("s1");
+    expect(screen.queryByRole("button", { name: "Move to Shared Switch" })).toBeNull();
+  });
+
   it("removes a range by emptying it, and shows the server's warning", async () => {
     const { update } = open({
       cidr: "192.0.2.16/28",

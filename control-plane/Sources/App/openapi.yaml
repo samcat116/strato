@@ -6735,6 +6735,38 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /api/sites/{siteId}/uplink-addresses/move:
+    parameters:
+      - $ref: "#/components/parameters/SiteID"
+    post:
+      operationId: moveSiteToUplinkSwitch
+      summary: Move a site's project routers to its shared uplink switch
+      description: >-
+        For projects that had external access before their site shared one
+        uplink switch. The site's network controller moves them one at a time.
+        It keeps their uplink and floating IP addresses, and checks that those
+        still answer after the move. Traffic between a project and the outside
+        stops for up to a second. A project that does not answer moves back,
+        and no other project moves until the next request. The response returns
+        before the moves are done; poll `uplinkSwitch` and `moveError` for the
+        result. Repeating the request while projects move changes nothing.
+        Refused with `409` when the site has no range of uplink addresses or no
+        network controller, or when one of its agents does not support the
+        move. Requires `manage` on the site.
+      tags: [Sites]
+      responses:
+        "200":
+          description: The site's range and the addresses assigned from it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SiteUplinkAddresses"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
   /api/sites/{siteId}/ceph-cluster:
     parameters:
       - $ref: "#/components/parameters/SiteID"
@@ -18067,6 +18099,18 @@ components:
                 type: string
               address6:
                 type: string
+              uplinkSwitch:
+                type: string
+                enum: [own, moving, shared]
+                description: >-
+                  How the project's router is connected to the uplink: through
+                  the switch that the site's projects share (`shared`), through
+                  a switch of its own (`own`), or still through its own while a
+                  requested move is waiting or running (`moving`). Absent until
+                  the site's network controller has reported it.
+              moveError:
+                type: string
+                description: Why the last requested move left the router on its own switch.
         warning:
           type: string
           description: >-

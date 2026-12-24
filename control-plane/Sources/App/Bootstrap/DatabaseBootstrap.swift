@@ -294,5 +294,7 @@ extension Application {
         migrations.add(AddSiteUplinkSettings())
         // STR-438: which hosts can be a project's gateway, and which one is.
         migrations.add(AddGatewayHostState())
+        // STR-439: moving those routers to the site's shared uplink switch.
+        migrations.add(AddUplinkSwitchMoves())
     }
 }

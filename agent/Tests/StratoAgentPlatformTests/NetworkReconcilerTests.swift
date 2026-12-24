@@ -1165,7 +1165,7 @@ struct NetworkReconcilerTests {
 
 /// Records the calls the reconciler drives, for asserting orchestration order
 /// and content without a live OVSDB.
-private actor RecordingNetworkActuator: NetworkActuator {
+actor RecordingNetworkActuator: NetworkActuator {
     private(set) var calls: [String] = []
     private let observed: ObservedNetworkTopology
     private let uplink: UplinkState
