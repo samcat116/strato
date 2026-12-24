@@ -49,7 +49,7 @@ public struct ForwardFirewall: Sendable {
 
     /// The agent's own table, with the rules that keep VMs away from the hosts
     /// (STR-444).
-    static let ownTable = "strato_uplink"
+    static let ownTable = UplinkFirewallRules.table
 
     private var chains: [Table: [String: Chain]] = [:]
 

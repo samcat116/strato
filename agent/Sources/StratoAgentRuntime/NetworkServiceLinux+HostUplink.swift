@@ -40,6 +40,10 @@ extension NetworkServiceLinux {
             site: siteUplink, configured: uplinkConfig, host: hostUplink, chassis: chassisConfig)
         let plan = HostUplinkPlan(
             target: target, state: try await observeHostUplink(target: target), read: Self.readKernelSetting)
+        if let routed = plan.routed, let bridge = plan.bridge {
+            // First, because every step after it opens a way from VMs to this host.
+            try await uplinkFirewall.install(.init(bridge: bridge, uplink: routed, links: plan.uplinkDevices))
+        }
         try await apply(plan.before)
         if !plan.commands.isEmpty {
             // Without --no-wait, so Open vSwitch has applied it when this returns.
@@ -57,6 +61,7 @@ extension NetworkServiceLinux {
         if let routed = plan.routed, let bridge = plan.bridge, !plan.isEmpty {
             await announce(routed, on: bridge)
         }
+        if plan.routed == nil { try await uplinkFirewall.remove() }
         if let problem = plan.problem { return .failed(problem) }
         if let routed = plan.routed, let bridge = plan.bridge,
             let problem = await firewallProblem(routed, bridge: bridge, links: plan.uplinkDevices)

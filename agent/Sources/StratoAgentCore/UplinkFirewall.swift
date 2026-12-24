@@ -1,0 +1,146 @@
+import Foundation
+import Logging
+
+/// The host's packet filter, as `UplinkFirewall` uses it.
+public protocol UplinkFirewallHosting: Sendable {
+    /// The rules on disk, which the host loads when it starts. Nil without any.
+    func savedScript() async throws -> String?
+    /// Also makes sure that the host loads them when it starts.
+    func save(_ script: String) async throws
+    func removeSaved() async throws
+    /// Loads the rules on disk.
+    func load() async throws
+    func unload() async throws
+    /// The rules in the kernel, as `nft` prints them. Nil when there are none.
+    func listing() async throws -> String?
+    /// An element after each change that anyone makes to the packet filter.
+    func changes() async throws -> AsyncStream<Void>
+}
+
+/// Keeps `UplinkFirewallRules` loaded at a routed site (STR-444).
+///
+/// Reloading a host's firewall often clears every table, so this doesn't wait for
+/// the next sync: it puts the rules back as soon as the kernel reports a change.
+/// The saved copy covers the time between the host's start and the agent's.
+public actor UplinkFirewall {
+    private let host: any UplinkFirewallHosting
+    private let retryDelay: Duration
+    private let settleDelay: Duration
+    private let logger: Logger
+    private var script: String?
+    /// How `nft` printed `script` right after it was loaded.
+    private var listing: String?
+    private var watcher: Task<Void, Never>?
+    private var tail: Task<Void, Never>?
+
+    public init(
+        host: any UplinkFirewallHosting, retryDelay: Duration = .seconds(5),
+        settleDelay: Duration = .milliseconds(200), logger: Logger
+    ) {
+        self.host = host
+        self.retryDelay = retryDelay
+        self.settleDelay = settleDelay
+        self.logger = logger
+    }
+
+    /// Takes over the rules of an earlier agent process, without waiting for the
+    /// control plane to answer.
+    public func resume() async {
+        do {
+            try await inOrder { firewall in
+                guard firewall.script == nil, let saved = try await firewall.host.savedScript() else { return }
+                try await firewall.apply(saved)
+            }
+        } catch {
+            logger.error("Could not restore the uplink firewall rules: \(error)")
+        }
+    }
+
+    /// Called on every sync, before the host does anything else for a routed
+    /// uplink. When it throws, the host must not route traffic for VMs.
+    public func install(_ rules: UplinkFirewallRules) async throws {
+        try await inOrder { firewall in try await firewall.apply(rules.script) }
+    }
+
+    /// Called once the host no longer routes traffic for VMs.
+    public func remove() async throws {
+        try await inOrder { firewall in
+            guard try await firewall.host.savedScript() != nil || firewall.script != nil else { return }
+            firewall.watcher?.cancel()
+            firewall.watcher = nil
+            firewall.script = nil
+            firewall.listing = nil
+            try await firewall.host.unload()
+            // Last, because it is what tells a later process to clean up.
+            try await firewall.host.removeSaved()
+            firewall.logger.info("Removed the uplink firewall rules")
+        }
+    }
+
+    private func apply(_ new: String) async throws {
+        // Before the check, or a change right after it would go unnoticed.
+        if watcher == nil {
+            let changes = try await host.changes()
+            watcher = Task { [weak self] in
+                for await _ in changes { await self?.restore() }
+                await self?.watchEnded()
+            }
+        }
+        try await host.save(new)
+        if new == script, let listing, try await host.listing() == listing { return }
+        let isChange = new != script
+        // Set first, so that the watcher keeps trying when this fails.
+        script = new
+        listing = nil
+        try await host.load()
+        guard let loaded = try await host.listing() else { throw UplinkFirewallError.notKept }
+        listing = loaded
+        if isChange { logger.info("Loaded the uplink firewall rules") }
+    }
+
+    private func watchEnded() {
+        guard !Task.isCancelled else { return }
+        logger.warning("Lost track of changes to the host's firewall. The next sync starts watching again")
+        watcher = nil
+    }
+
+    private func restore() async {
+        var isRetry = false
+        while !Task.isCancelled {
+            do {
+                try await inOrder { [isRetry] firewall in
+                    try await firewall.restoreOnce(isRetry: isRetry)
+                }
+                // Another tool's reload is many changes in a row.
+                try? await Task.sleep(for: settleDelay)
+                return
+            } catch {
+                if !isRetry { logger.error("VMs may be able to reach this host's services: \(error)") }
+                isRetry = true
+                try? await Task.sleep(for: retryDelay)
+            }
+        }
+    }
+
+    private func restoreOnce(isRetry: Bool) async throws {
+        guard let script else { return }
+        if let listing, try await host.listing() == listing { return }
+        if !isRetry { logger.warning("Something changed the uplink firewall rules. Putting them back") }
+        listing = nil
+        try await apply(script)
+    }
+
+    /// Runs one operation at a time. An actor alone would let a restore start
+    /// between the steps of an install.
+    private func inOrder(
+        _ operation: @escaping @Sendable (isolated UplinkFirewall) async throws -> Void
+    ) async throws {
+        let previous = tail
+        let task = Task {
+            await previous?.value
+            try await operation(self)
+        }
+        tail = Task { _ = await task.result }
+        try await task.value
+    }
+}
