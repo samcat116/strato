@@ -32,7 +32,9 @@ struct HostUplinkPlanTests {
                     name: "br-ex", externalIDs: [HostUplinkPlan.bridgeKey: "true"],
                     ports: [
                         .init(name: "br-ex", interfaces: [.init(name: "br-ex", type: "internal")]),
-                        .init(name: "patch-ln", interfaces: [.init(name: "patch-ln", type: "patch")]),
+                        .init(
+                            name: "patch-ln", externalIDs: ["ovn-localnet-port": "ln"],
+                            interfaces: [.init(name: "patch-ln", type: "patch")]),
                         .init(
                             name: "eth1", externalIDs: [HostUplinkPlan.cardKey: before],
                             interfaces: [.init(name: "eth1", error: error)]),
@@ -146,6 +148,21 @@ struct HostUplinkPlanTests {
                 == true)
     }
 
+    @Test("A card that an operator attached counts while Open vSwitch can use one of its links")
+    func reportsOperatorsBrokenCard() {
+        let target = HostUplinkTarget(bridge: "br-ex", physnet: "physnet-strato", interface: nil)
+        func problem(_ interfaces: State.Interface...) -> String? {
+            let port = State.Port(name: "uplink", interfaces: interfaces)
+            return HostUplinkPlan(target: target, state: state(bridges: [.init(name: "br-ex", ports: [port])])).problem
+        }
+        let broken = State.Interface(name: "eth1", error: "could not open network device eth1 (No such device)")
+        #expect(problem(broken)?.hasPrefix("Open vSwitch can't use the network card eth1: could not open") == true)
+        #expect(problem(broken, .init(name: "eth2")) == nil)
+        // An operator's patch to the bridge that has the card.
+        #expect(problem(.init(name: "to-lan", type: "patch")) == nil)
+        #expect(problem(.init(name: "vlan5", type: "internal"))?.contains("no network card") == true)
+    }
+
     // MARK: - Putting the host back
 
     @Test("Without a target everything the agent added goes, and an operator's mapping stays")
@@ -168,12 +185,15 @@ struct HostUplinkPlanTests {
 
     @Test("The agent's bridge stays while something else uses it")
     func keepsBridgeInUse() {
-        let operatorsCard = State.Port(name: "eth2", interfaces: [.init(name: "eth2")])
-        let shared = HostUplinkPlan(target: nil, state: connected(extraPorts: [operatorsCard]))
+        // `del-br` would delete an operator's ports with the bridge.
+        let shared = ["", "internal", "patch"].map { type in
+            let port = State.Port(name: "extra", interfaces: [.init(name: "extra", type: type)])
+            return HostUplinkPlan(target: nil, state: connected(extraPorts: [port]))
+        }
         let mapped = HostUplinkPlan(
             target: nil,
             state: connected(externalIDs: ["ovn-bridge-mappings": "other:br-ex,physnet-strato:br-ex"]))
-        for plan in [shared, mapped] {
+        for plan in shared + [mapped] {
             #expect(commands(plan).first == "--if-exists del-port br-ex eth1")
             #expect(!commands(plan).contains { $0.contains("del-br") })
         }

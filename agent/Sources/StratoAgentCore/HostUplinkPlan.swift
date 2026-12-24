@@ -192,7 +192,7 @@ public struct HostUplinkPlan: Sendable, Equatable {
         for bridge in kept where bridge.externalIDs[Self.bridgeKey] != nil && bridge.name != self.bridge {
             let isMapped = mappings.contains { $0.bridge == bridge.name && $0 != ours }
             let isAddressed = state.devices[bridge.name].map { !$0.addresses.isEmpty } ?? false
-            guard !isMapped, !isAddressed, bridge.ports.allSatisfy({ $0.isInternal(to: bridge.name) }) else { continue }
+            guard !isMapped, !isAddressed, bridge.ports.allSatisfy({ $0.comes(with: bridge.name) }) else { continue }
             commands.append(["--if-exists", "del-br", bridge.name])
         }
         guard let target, let name = bridge else { return }
@@ -243,12 +243,14 @@ public struct HostUplinkPlan: Sendable, Equatable {
             return
         }
         guard let interface else {
-            let isConnected = current?.ports.contains { !$0.isInternal(to: name) } ?? false
-            if !isConnected {
-                problem =
-                    "The bridge \(name) has no network card. Set interface in the agent's [host_uplink] section to "
-                    + "the card that connects this host to the outside network."
-            }
+            let cards = (current?.ports ?? []).filter { !$0.comes(with: name) }.flatMap(\.interfaces)
+                .filter { $0.type != "internal" }
+            // One working card is enough, such as in a bond.
+            guard cards.allSatisfy({ $0.error?.isEmpty == false }) else { return }
+            problem =
+                cards.first.flatMap(Self.openError)
+                ?? "The bridge \(name) has no network card. Set interface in the agent's [host_uplink] section to "
+                + "the card that connects this host to the outside network."
             return
         }
         let port = current?.ports.first { $0.interfaces.contains { $0.name == interface } }
@@ -264,9 +266,12 @@ public struct HostUplinkPlan: Sendable, Equatable {
         }
         // An operator's own port is theirs to bring up.
         if !isUp, port.externalIDs[Self.cardKey] != nil { cardsUp.append(interface) }
-        if let error = port.interfaces.first(where: { $0.name == interface })?.error, !error.isEmpty {
-            problem = "Open vSwitch can't use the network card \(interface): \(error)"
-        }
+        problem = port.interfaces.first { $0.name == interface }.flatMap(Self.openError)
+    }
+
+    private static func openError(of card: HostUplinkState.Interface) -> String? {
+        guard let error = card.error, !error.isEmpty else { return nil }
+        return "Open vSwitch can't use the network card \(card.name): \(error)"
     }
 
     private mutating func set(_ key: String, to value: String?) {
@@ -307,10 +312,11 @@ public struct HostUplinkPlan: Sendable, Equatable {
 }
 
 extension HostUplinkState.Port {
-    /// Whether the port is the bridge's own or one that ovn-controller adds,
-    /// rather than something that leads outside.
-    func isInternal(to bridge: String) -> Bool {
-        name == bridge || interfaces.allSatisfy { $0.type == "patch" || $0.type == "internal" }
+    /// Whether the port is the bridge's own or one that ovn-controller added,
+    /// rather than an operator's.
+    func comes(with bridge: String) -> Bool {
+        name == bridge
+            || externalIDs["ovn-localnet-port"] != nil && interfaces.allSatisfy { $0.type == "patch" }
     }
 }
 
