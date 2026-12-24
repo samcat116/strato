@@ -1224,10 +1224,10 @@ single network within a site** (Phase 2).
   that is still there defers both to a later pass.
 - SNAT egress uses an external logical switch with a `localnet` port on a
   configured physnet, mapped to a provider bridge, plus a gateway router port and
-  a default route. The agent binds the gateway router port to its own chassis
-  with a `Gateway_Chassis` row (priority 1) — OVN only programs the centralized
-  SNAT on the chassis holding the gateway port, so without the binding the NAT
-  rule sits unprogrammed and traffic egresses un-NAT'd (issue #372). It requires an **operator-configured, dedicated
+  a default route. The agent binds the gateway router port to chassis with
+  `Gateway_Chassis` rows (its own, or the site's gateway hosts, below) — OVN only
+  programs the centralized SNAT on the chassis holding the gateway port, so
+  without a binding the NAT rule sits unprogrammed and traffic egresses un-NAT'd (issue #372). It requires an **operator-configured, dedicated
   external IP** (`[ovn_uplink] external_cidr` in the agent config) that the host
   does not own — the OVN router port claims that address, so auto-detecting and
   reusing the host's own IP would cause an ARP/address conflict. Without the
@@ -1335,6 +1335,40 @@ single network within a site** (Phase 2).
     working if such an agent becomes the network controller.
   - A logical switch named `ls-uplink` that Strato didn't create is an error on
     the networks that need it. Strato doesn't take it over.
+- **Gateway hosts (STR-438).** Traffic from VMs without a floating IP leaves
+  through one host per project, the project's gateway. At a site with uplink
+  settings, the network controller binds each project router to up to three gateway
+  hosts in priority order (`GatewayChassisPlan`). OVN uses the first one it can
+  reach. When that host fails, OVN moves the gateway to the next by itself, without
+  the agent or the control plane.
+  - **Which hosts.** The control plane sends the hosts that can carry traffic now in
+    `DesiredSiteUplink.gateway_hosts`. A host needs a working uplink, which its
+    agent checks every 15 seconds, including the link of the network card. After a
+    failure it has to work for a minute before the host is used again. Forcing an
+    agent offline takes its host out, and after a resume the agent checks the
+    uplink again first. An agent that is only disconnected changes nothing, because
+    OVN runs without it.
+  - **Which order.** Each router ranks the hosts by a hash of its own key and the
+    host's OVN name. That spreads the first choices. A host that joins or leaves
+    moves only the projects that it takes or had, and gets the same ones back when
+    it returns.
+  - The network controller's host comes last. The OVN databases run there, and
+    another host can't take over a gateway while they are down. A site with two
+    hosts therefore sends everything through the other one.
+  - Routers without an uplink address of their own share one address and MAC
+    address, so they all use the same host. Set a range of uplink addresses to
+    spread them.
+  - When no host is usable, the gateways stay where they are.
+  - Open connections break when a gateway moves, because OVN doesn't copy their
+    state between hosts.
+  - The uplink settings show each project's current gateway. OVN's northd writes it
+    to the router port (`hosting-chassis`), and the network controller reports it
+    as `ObservedNetworkState.gateway_chassis`.
+  - An operator's own `Gateway_Chassis` rows are left alone.
+  - A site without uplink settings still has one gateway, the network controller's
+    host. Replacing a failed network controller is manual. Before you take that host
+    down for maintenance, move the role to another host, or the gateways can't be
+    changed.
 - **Removing the uplink:** taking `[ovn_uplink]` out of the config and restarting
   the agent, at a site without uplink settings, tears down what it realized: SNAT
   and floating-IP rules, the default routes, the gateway router port, and the
@@ -1567,8 +1601,8 @@ verification on real multi-node hardware (recipe in
   `logical_ip` in place. Rules carry `logical_port` (`vm-<id>[-n]`) and a
   derived `external_mac` (`02:01:` + the floating address), making the NAT
   **distributed**: the VM's own chassis handles the floating IP and answers
-  external ARP, no gateway-chassis hairpin. The gateway port stays pinned to
-  the controller's chassis (`Gateway_Chassis`) as before for subnet SNAT.
+  external ARP, no gateway-chassis hairpin. The gateway port and its
+  hosts matter only for subnet SNAT.
 - **Dynamic routing (reachability tier 2):** opt-in `[ovn_dynamic_routing]`
   agent config (`enabled`, `redistribute` — default `connected,nat`, `nat` is
   what advertises floating IPs — `vrf_name`, `maintain_vrf`,

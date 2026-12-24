@@ -29,7 +29,7 @@ extension NetworkServiceLinux {
         let siteHosts = siteUplink?.gatewayChassisNames
         guard
             let targets = GatewayChassisPlan.targets(
-                routerKey: router.routerKey, siteHosts: siteHosts,
+                routerKey: router.uplinkAddress == nil ? nil : router.routerKey, siteHosts: siteHosts,
                 networkController: networkController, existing: existing)
         else {
             logger.warning(

@@ -55,9 +55,13 @@ public enum GatewayChassisPlan {
     ///
     /// The network controller's host comes last. OVN's databases run there, and
     /// no other host can take a gateway over while they are down.
-    public static func order(routerKey: String, hosts: Set<String>, networkController: String) -> [String] {
+    ///
+    /// - Parameter routerKey: Nil for a router without an uplink address of its
+    ///   own. Such routers share one address and MAC address, so they all have to
+    ///   be on one host.
+    public static func order(routerKey: String?, hosts: Set<String>, networkController: String) -> [String] {
         let ranked = hosts.subtracting([networkController])
-            .map { host in (host, Array(SHA256.hash(data: Data("\(routerKey)/\(host)".utf8)))) }
+            .map { host in (host, Array(SHA256.hash(data: Data("\(routerKey ?? "")/\(host)".utf8)))) }
             .sorted { $0.1.lexicographicallyPrecedes($1.1) }
             .map(\.0)
         return Array((ranked + hosts.intersection([networkController])).prefix(maxHosts))
@@ -69,7 +73,7 @@ public enum GatewayChassisPlan {
     ///   without uplink settings, where only the network controller's host is
     ///   known to have an uplink.
     public static func targets(
-        routerKey: String, siteHosts: Set<String>?, networkController: String, existing: [GatewayChassisBinding]
+        routerKey: String?, siteHosts: Set<String>?, networkController: String, existing: [GatewayChassisBinding]
     ) -> [GatewayChassisTarget]? {
         guard let siteHosts, !siteHosts.isEmpty else {
             // With settings but no usable host, moving the gateway can't help.

@@ -16,7 +16,8 @@ import Testing
     .enabled(if: RealNorthbound.isAvailable, "ovsdb-server and the OVN NB schema are not installed"))
 final class OVNGatewayHostsTests {
     private let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
-    private let router = DesiredRouter(name: "lr-a", routerKey: "a", ports: [], snatSubnets: ["10.1.0.0/24"])
+    private let router = DesiredRouter(
+        name: "lr-a", routerKey: "a", ports: [], snatSubnets: ["10.1.0.0/24"], uplinkAddress: "203.0.113.17")
 
     deinit {
         // Never `syncShutdownGracefully()` from a test's deinit.
@@ -49,8 +50,11 @@ final class OVNGatewayHostsTests {
     }
 
     /// Chassis by falling priority, with the rows that belong to nothing.
-    private func order(_ manager: OVNManager) async throws -> (chassis: [String], unreferenced: Int) {
-        let port = try #require(await manager.getLogicalRouterPort(named: router.externalRouterPortName))
+    private func order(
+        _ manager: OVNManager, of router: DesiredRouter? = nil
+    ) async throws -> (chassis: [String], unreferenced: Int) {
+        let name = (router ?? self.router).externalRouterPortName
+        let port = try #require(await manager.getLogicalRouterPort(named: name))
         let rows = try await manager.getGatewayChassis()
         let bound = rows.filter { (port.gateway_chassis ?? []).contains($0.uuid ?? "") }
         return (
@@ -91,6 +95,32 @@ final class OVNGatewayHostsTests {
 
             try await bind(nil)
             #expect(try await order(manager) == (["ovn-nc"], 0))
+        }
+    }
+
+    /// They share the MAC address as well, and the outside network would see it
+    /// on two hosts.
+    @Test("Routers that share an uplink address stay together on one host")
+    func sharedAddressStaysTogether() async throws {
+        try await withNorthbound { northbound in
+            let agent = try await northbound.agent()
+            let manager = try await northbound.manager()
+            await agent.setSiteUplink(site("b", "c", "d", "e", "f"))
+            func orders(uplinkAddress: String?) async throws -> Set<[String]> {
+                var orders: Set<[String]> = []
+                for key in ["p", "q", "r", "s"] {
+                    let router = DesiredRouter(
+                        name: "lr-\(key)", routerKey: key, ports: [], snatSubnets: [], uplinkAddress: uplinkAddress)
+                    try await agent.ensureRouter(router)
+                    try await agent.ensureExternalSwitch(for: router, physnet: "physnet-strato")
+                    try await agent.ensureGatewayPort(for: router, mac: "0a:00:00:00:00:01", cidrs: ["203.0.113.2/24"])
+                    try await agent.ensureGatewayChassis(for: router, networkController: "ovn-nc")
+                    orders.insert(try await order(manager, of: router).chassis)
+                }
+                return orders
+            }
+            #expect(try await orders(uplinkAddress: nil).count == 1)
+            #expect(try await orders(uplinkAddress: "203.0.113.17").count > 1)
         }
     }
 
