@@ -209,16 +209,14 @@ struct SiteUplinkAddressTests {
             #expect(try await fixture.setRange("192.0.2.16/28").status == .ok)
             let siteID = try fixture.site.requireID()
             let sql = try #require(fixture.app.db as? any SQLDatabase)
-            async let response: TestingHTTPResponse = {
-                // The request lists the site's networks, then waits for its lock.
-                try await Task.sleep(for: .milliseconds(200))
-                return try await fixture.setRange("192.0.2.32/28")
-            }()
-            let created = try await fixture.app.db.transaction { db in
+            let (created, request) = try await fixture.app.db.transaction { db in
                 // What creating a network does, held open before its commit.
                 let network = try await TestDataBuilder(db: db).createNetwork(
                     name: "raced", project: fixture.projects[0], site: fixture.site)
                 try await SiteUplinkAddressService.refresh(siteID: siteID, on: db)
+                // This holds the site's lock now, so the request lists the
+                // site's networks without the new one, then waits.
+                let request = Task { try await fixture.setRange("192.0.2.32/28") }
                 for _ in 0..<200 {
                     let waiting = try await sql.raw(
                         """
@@ -227,13 +225,13 @@ struct SiteUplinkAddressTests {
                           AND query ILIKE '%advisory%'
                         """
                     ).first(decodingColumn: "count", as: Int.self)
-                    if waiting ?? 0 > 0 { return network }
+                    if waiting ?? 0 > 0 { return (network, request) }
                     try await Task.sleep(for: .milliseconds(50))
                 }
                 Issue.record("The request never waited for the site's lock")
-                return network
+                return (network, request)
             }
-            #expect(try await response.status == .ok)
+            #expect(try await request.value.status == .ok)
             #expect(try await fixture.addresses() == ["A": "192.0.2.33"])
             let stored = try #require(try await LogicalNetwork.find(created.requireID(), on: fixture.app.db))
             #expect(stored.generation == created.generation + 1)

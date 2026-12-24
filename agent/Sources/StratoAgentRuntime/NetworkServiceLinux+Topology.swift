@@ -446,8 +446,9 @@ extension NetworkServiceLinux: NetworkActuator {
         }
         let routerName = router.name
         let uplink = try uplinkConfig?.addressed(for: router)
-        // SNAT to the router's external IP of the rule's own address family (reconcile only calls this after ensureUplink returned .ready, so
-        // the v4 uplink config is present/valid).
+        // SNAT to the router's external IP of the rule's own address family
+        // (reconcile only calls this after ensureUplink returned .ready, so the
+        // v4 uplink config is present/valid).
         let externalIP: String
         if IPv6CIDR(logicalIP) != nil {
             // An IPv6 uplink is optional and additive, so a dual-stack tenant
