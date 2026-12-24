@@ -593,6 +593,7 @@ extension Agent {
     /// and releasing it is always right.
     func releaseVsockCID(_ vmId: String) {
         guard let cid = vsockCIDs.release(vmId) else { return }
+        if let vmGuestIdentity, let id = UUID(uuidString: vmId) { Task { await vmGuestIdentity.remove(vmID: id) } }
         logger.debug(
             "Released vsock context ID", metadata: ["strato.vm.id": .string(vmId), "vsockCID": .stringConvertible(cid)])
     }

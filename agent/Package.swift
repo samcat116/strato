@@ -220,6 +220,7 @@ let package = Package(
         .testTarget(
             name: "StratoAgentSPIFFETests",
             dependencies: [
+                "StratoAgentCore",
                 "StratoAgentSPIFFE",
                 "StratoAgentSPIFFETestSupport",
                 .product(name: "AsyncHTTPClient", package: "async-http-client"),
