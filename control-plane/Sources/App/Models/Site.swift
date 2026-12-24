@@ -216,6 +216,7 @@ final class Site: Model, Content, @unchecked Sendable {
 
     /// The address of `uplinkGateway`.
     var gatewayAddress: IPv4Address? { uplinkGateway.flatMap(IPv4CIDR.init)?.base }
+    var gatewayAddress6: IPv6Address? { uplinkGateway6.flatMap(IPv6CIDR.init)?.base }
 
     func rootOrganizationID(on db: Database) async throws -> UUID? {
         try await organizationScope?.rootOrganizationID(on: db)
