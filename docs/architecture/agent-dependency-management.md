@@ -61,6 +61,10 @@ Gating is feature-scoped:
 - host storage, qemu-img, Firecracker, and the sandbox guest image gate the
   placement backends that need them (see below).
 
+`site_uplink` (STR-434) gates nothing. It reports whether the host is connected to
+its site's outside network, and is `disabled` on a host that needs no uplink. See
+[networking](networking.md).
+
 A dependency transition never deletes, stops, or migrates a running workload.
 It only changes admission of new work that needs the affected feature.
 

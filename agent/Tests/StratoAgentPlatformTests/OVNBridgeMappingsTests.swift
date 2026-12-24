@@ -6,35 +6,12 @@ import Testing
 @Suite("OVN Bridge Mappings")
 struct OVNBridgeMappingsTests {
 
-    @Test("merged adds a provider mapping to an empty or nil value")
-    func bridgeMappingAdd() {
-        #expect(
-            OVNBridgeMappings.merged(existing: nil, physnet: "physnet-strato", bridge: "br-ex")
-                == "physnet-strato:br-ex")
-        #expect(
-            OVNBridgeMappings.merged(existing: "", physnet: "physnet-strato", bridge: "br-ex")
-                == "physnet-strato:br-ex")
-    }
-
-    @Test("merged preserves other operators' mappings")
-    func bridgeMappingPreserves() {
-        let result = OVNBridgeMappings.merged(
-            existing: "physnet1:br0", physnet: "physnet-strato", bridge: "br-ex")
-        #expect(result == "physnet1:br0,physnet-strato:br-ex")
-    }
-
-    @Test("merged is a no-op when the mapping already matches")
-    func bridgeMappingIdempotent() {
-        #expect(
-            OVNBridgeMappings.merged(
-                existing: "physnet-strato:br-ex", physnet: "physnet-strato", bridge: "br-ex") == nil)
-    }
-
-    @Test("merged replaces a physnet pointing at a different bridge")
-    func bridgeMappingReplace() {
-        let result = OVNBridgeMappings.merged(
-            existing: "physnet-strato:br-old", physnet: "physnet-strato", bridge: "br-ex")
-        #expect(result == "physnet-strato:br-ex")
+    @Test("Mappings are read and written back, without entries that aren't a pair")
+    func roundTrip() {
+        let mappings = OVNBridgeMappings.parse("physnet1:br0, physnet-strato:br-ex,broken,:br1")
+        #expect(mappings.map(\.physnet) == ["physnet1", "physnet-strato"])
+        #expect(OVNBridgeMappings.format(mappings) == "physnet1:br0,physnet-strato:br-ex")
+        #expect(OVNBridgeMappings.parse(nil).isEmpty && OVNBridgeMappings.parse("").isEmpty)
     }
 }
 

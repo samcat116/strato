@@ -166,6 +166,11 @@ enum SiteUplinkService {
                 )
             }
         }
+        let agents = try await Agent.query(on: db).filter(\.$site.$id == siteID).sort(\.$name).all()
+        warnings += agents.compactMap { agent in
+            let uplink = agent.dependencyObservations.first { $0.id == .siteUplink }
+            return uplink?.optionalReason.map { "\(agent.name) has no working uplink: \($0.message)" }
+        }
         return SiteUplinkResponse(
             type: site.uplinkType, gateway: site.uplinkGateway, gateway6: site.uplinkGateway6,
             gatewayHostIds: site.uplinkGatewayHostIDs,

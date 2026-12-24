@@ -148,6 +148,19 @@ struct SiteUplinkTests {
             #expect(set.hosts.map(\.isGatewayHost) == [true, false])
             #expect(set.warnings.count == 1 && set.warnings[0].contains("old. Update"))
 
+            let agent = try #require(try await Agent.query(on: fixture.app.db).filter(\.$name == "old").first())
+            agent.dependencyObservations = [
+                NodeDependencyObservation(
+                    id: .siteUplink, role: .networking, desiredState: .required, ownership: .reconcile,
+                    supervisorState: .notApplicable, compatibility: .compatible, functionalState: .unhealthy,
+                    checkedAt: Date(), reason: .init(code: .functionalProbeFailed, message: "No card."),
+                    affectedCapabilities: [])
+            ]
+            try await agent.save(on: fixture.app.db)
+            #expect(try await fixture.current().warnings.last == "old has no working uplink: No card.")
+            agent.dependencyObservations = []
+            try await agent.save(on: fixture.app.db)
+
             try await Agent.query(on: fixture.app.db).filter(\.$id == new).delete()
             #expect(try await fixture.current().warnings.count == 2)
             let left = try #require(try await fixture.current().hosts.first)
