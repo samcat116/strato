@@ -56,6 +56,23 @@ struct LogFollowerTests {
         #expect(messages == server.map(\.message))
     }
 
+    @Test("A line that shows up late right after a full page is still returned")
+    func lateLineAfterFullPage() {
+        var server = (0..<1000).map { Self.entry(Double(90 + $0 / 100), "line \($0)") }
+        var follower = LogFollower(after: server, orFrom: Date(timeIntervalSince1970: 0))
+        #expect(follower.hasMore)
+        #expect(follower.take(Self.query(server, from: follower.start)).isEmpty)
+        server.append(Self.entry(98, "late"))
+        #expect(follower.take(Self.query(server, from: follower.start)).map(\.message) == ["late"])
+    }
+
+    @Test("Following starts after the newest page, without what was too old for it")
+    func startsAfterRecent() {
+        let server = (0..<1500).map { Self.entry(Double(98 + $0 / 500), "line \($0)") }
+        var follower = LogFollower(after: Array(server.suffix(1000)), orFrom: Date(timeIntervalSince1970: 0))
+        for _ in 0..<6 { #expect(follower.take(Self.query(server, from: follower.start)).isEmpty) }
+    }
+
     @Test("A second with more lines than a page does not stall the stream")
     func crowdedSecond() {
         var follower = LogFollower(start: Date(timeIntervalSince1970: 100))

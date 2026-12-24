@@ -24,6 +24,9 @@ public struct LogFollower: Sendable {
     }
 
     private var returned: [Line: Int] = [:]
+    private var newest: TimeInterval?
+    /// No query starts before this.
+    private let origin: TimeInterval
 
     /// Where the next query starts, as the API's `start`.
     public private(set) var start: TimeInterval
@@ -32,7 +35,19 @@ public struct LogFollower: Sendable {
 
     /// - Parameter start: where to begin while there are no lines at all.
     public init(start: Date) {
-        self.start = start.timeIntervalSince1970.rounded(.down)
+        origin = start.timeIntervalSince1970.rounded(.down)
+        self.start = origin
+    }
+
+    /// Continues after `recent`, the newest lines there are, oldest first. If
+    /// they fill a page, nothing older than them is returned.
+    public init(after recent: [LogEntry], orFrom start: Date) {
+        var start = start
+        if recent.count >= Self.pageLimit, let first = recent.first, let last = recent.last {
+            start = max(start, min(first.timestamp + 1, last.timestamp))
+        }
+        self.init(start: start)
+        _ = take(recent)
     }
 
     /// Takes the page queried from `start`, oldest line first, and returns the
@@ -50,17 +65,18 @@ public struct LogFollower: Sendable {
             }
         }
         hasMore = page.count >= Self.pageLimit
-        guard let newest = page.map(\.timestamp.timeIntervalSince1970).max()?.rounded(.down) else { return new }
-        if !hasMore {
-            start = max(start, newest - Self.overlap)
-        } else if newest > start {
-            start = newest
+        let last = page.map(\.timestamp.timeIntervalSince1970).max()?.rounded(.down)
+        newest = [newest, last].compactMap { $0 }.max()
+        guard let newest else { return new }
+        if hasMore, let last {
+            // On to the rest, without reaching back until it has been read. If
+            // the whole page is within one second, the rest of that second can't
+            // be addressed, and asking again would return the same page forever.
+            start = last > start ? last : start + 1
         } else {
-            // A whole page within one second. The rest of that second can't be
-            // addressed, and asking again would return the same page forever.
-            start += 1
+            start = max(origin, newest - Self.overlap)
         }
-        returned = returned.filter { $0.key.timestamp.timeIntervalSince1970 >= start }
+        returned = returned.filter { $0.key.timestamp.timeIntervalSince1970 >= newest - Self.overlap }
         return new
     }
 }
