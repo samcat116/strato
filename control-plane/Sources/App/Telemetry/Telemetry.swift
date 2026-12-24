@@ -66,6 +66,18 @@ enum Telemetry {
         recordGauge(label: "strato_interactive_output_queued_bytes", value: Double(queuedBytes), factory: factory)
     }
 
+    /// Byte streams into sandboxes open on this replica: forwarded ports.
+    static func recordSandboxStreams(_ count: Int, factory: (any MetricsFactory)? = nil) {
+        recordGauge(label: "strato_sandbox_streams", value: Double(count), factory: factory)
+    }
+
+    /// A stream refused because the replica, the agent or the sandbox already
+    /// has as many as it may.
+    static func sandboxStreamRefused(limit: String, factory: (any MetricsFactory)? = nil) {
+        incrementCounter(
+            label: "strato_sandbox_stream_refusals_total", dimensions: [("limit", limit)], count: 1, factory: factory)
+    }
+
     /// Browser-bound console and exec bytes queued or in flight on this
     /// replica. Published on every reservation and release, so a stalled
     /// browser's backlog is visible while it builds and clears once it drains.

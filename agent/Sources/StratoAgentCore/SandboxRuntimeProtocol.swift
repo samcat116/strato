@@ -14,7 +14,7 @@ import StratoShared
 /// re-drive any step whose effect was not yet observed. The exec/log surface
 /// (issue #423) is stream-shaped instead: sessions are keyed by the control
 /// plane's sessionId and end with exactly one terminal event.
-public protocol SandboxRuntimeService: Sendable {
+public protocol SandboxRuntimeService: SandboxStreamOpener {
     /// Durable shadow VMM capacity, retained until process death is proved.
     /// Unknown evidence must fail admission closed.
     func suspensionValidationReservations() async throws -> [String: HostReservation]
@@ -260,6 +260,13 @@ extension SandboxRuntimeService {
     public func suspendSandbox(sandboxId: String, fence: SandboxAutomaticSuspensionFence) async throws {
         throw SandboxRuntimeError.notSnapshottable("automatic suspension transport is not configured")
     }
+
+    public func openStream(
+        sandboxId: String, sessionId: String, target: SandboxStreamTarget
+    ) async throws -> any GuestByteStream {
+        throw SandboxStreamError(.unsupported)
+    }
+    public func closeStream(sessionId: String) async {}
 
     public func noteSandboxIntent(sandboxId: String, generation: Int64, desiredRunning: Bool) async {}
     public func suspendSandbox(sandboxId: String, generation: Int64, automatic: Bool) async throws {

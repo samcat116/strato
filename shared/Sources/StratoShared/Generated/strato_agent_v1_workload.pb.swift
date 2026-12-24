@@ -1010,6 +1010,74 @@ public nonisolated enum Strato_Agent_V1_GuestIdentityDaemonState: SwiftProtobuf.
 
 }
 
+/// Why a sandbox stream is over.
+public nonisolated enum Strato_Agent_V1_SandboxStreamCloseReason: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public typealias RawValue = Int
+  case unspecified // = 0
+
+  /// Everything both sides had to say was sent. Any other reason means the
+  /// bytes received so far may be incomplete.
+  case finished // = 1
+
+  /// The target turned the stream down, such as a port nobody listens on.
+  case refused // = 2
+
+  /// The sandbox is not running on this agent, or is about to stop.
+  case unavailable // = 3
+
+  /// The sandbox was started by a version that cannot serve this target.
+  case unsupported // = 4
+
+  /// The stream broke.
+  case failed // = 5
+
+  /// The control plane or its client has no more use for the stream.
+  case cancelled // = 6
+  case UNRECOGNIZED(Int)
+
+  public init() {
+    self = .unspecified
+  }
+
+  public init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .unspecified
+    case 1: self = .finished
+    case 2: self = .refused
+    case 3: self = .unavailable
+    case 4: self = .unsupported
+    case 5: self = .failed
+    case 6: self = .cancelled
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  public var rawValue: Int {
+    switch self {
+    case .unspecified: return 0
+    case .finished: return 1
+    case .refused: return 2
+    case .unavailable: return 3
+    case .unsupported: return 4
+    case .failed: return 5
+    case .cancelled: return 6
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  public static let allCases: [Strato_Agent_V1_SandboxStreamCloseReason] = [
+    .unspecified,
+    .finished,
+    .refused,
+    .unavailable,
+    .unsupported,
+    .failed,
+    .cancelled,
+  ]
+
+}
+
 /// The agent's current state for a recorded exec session.
 public nonisolated enum Strato_Agent_V1_GuestExecRecordedStatus: SwiftProtobuf.Enum, Swift.CaseIterable {
   public typealias RawValue = Int
@@ -3407,6 +3475,46 @@ public nonisolated struct Strato_Agent_V1_AgentEnvelope: Sendable {
     set {body = .observedStateReport(newValue)}
   }
 
+  public var sandboxStreamOpenMessage: Strato_Agent_V1_SandboxStreamOpenMessage {
+    get {
+      if case .sandboxStreamOpenMessage(let v)? = body {return v}
+      return Strato_Agent_V1_SandboxStreamOpenMessage()
+    }
+    set {body = .sandboxStreamOpenMessage(newValue)}
+  }
+
+  public var sandboxStreamOpenedMessage: Strato_Agent_V1_SandboxStreamOpenedMessage {
+    get {
+      if case .sandboxStreamOpenedMessage(let v)? = body {return v}
+      return Strato_Agent_V1_SandboxStreamOpenedMessage()
+    }
+    set {body = .sandboxStreamOpenedMessage(newValue)}
+  }
+
+  public var sandboxStreamDataMessage: Strato_Agent_V1_SandboxStreamDataMessage {
+    get {
+      if case .sandboxStreamDataMessage(let v)? = body {return v}
+      return Strato_Agent_V1_SandboxStreamDataMessage()
+    }
+    set {body = .sandboxStreamDataMessage(newValue)}
+  }
+
+  public var sandboxStreamWindowMessage: Strato_Agent_V1_SandboxStreamWindowMessage {
+    get {
+      if case .sandboxStreamWindowMessage(let v)? = body {return v}
+      return Strato_Agent_V1_SandboxStreamWindowMessage()
+    }
+    set {body = .sandboxStreamWindowMessage(newValue)}
+  }
+
+  public var sandboxStreamCloseMessage: Strato_Agent_V1_SandboxStreamCloseMessage {
+    get {
+      if case .sandboxStreamCloseMessage(let v)? = body {return v}
+      return Strato_Agent_V1_SandboxStreamCloseMessage()
+    }
+    set {body = .sandboxStreamCloseMessage(newValue)}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public nonisolated enum OneOf_Body: Equatable, Sendable {
@@ -3435,6 +3543,11 @@ public nonisolated struct Strato_Agent_V1_AgentEnvelope: Sendable {
     case sandboxLogMessage(Strato_Agent_V1_SandboxLogMessage)
     case desiredStateMessage(Strato_Agent_V1_DesiredStateMessage)
     case observedStateReport(Strato_Agent_V1_ObservedStateReport)
+    case sandboxStreamOpenMessage(Strato_Agent_V1_SandboxStreamOpenMessage)
+    case sandboxStreamOpenedMessage(Strato_Agent_V1_SandboxStreamOpenedMessage)
+    case sandboxStreamDataMessage(Strato_Agent_V1_SandboxStreamDataMessage)
+    case sandboxStreamWindowMessage(Strato_Agent_V1_SandboxStreamWindowMessage)
+    case sandboxStreamCloseMessage(Strato_Agent_V1_SandboxStreamCloseMessage)
 
   }
 
@@ -9264,6 +9377,408 @@ public nonisolated struct Strato_Agent_V1_GuestExecCloseMessage: Sendable {
   fileprivate var _timestamp: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
   fileprivate var _sessionID: String? = nil
   fileprivate var _reason: String? = nil
+}
+
+/// What a sandbox stream is connected to.
+public nonisolated struct Strato_Agent_V1_SandboxStreamTarget: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var kind: Strato_Agent_V1_SandboxStreamTarget.OneOf_Kind? = nil
+
+  public var port: Strato_Agent_V1_SandboxStreamPortTarget {
+    get {
+      if case .port(let v)? = kind {return v}
+      return Strato_Agent_V1_SandboxStreamPortTarget()
+    }
+    set {kind = .port(newValue)}
+  }
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public nonisolated enum OneOf_Kind: Equatable, Sendable {
+    case port(Strato_Agent_V1_SandboxStreamPortTarget)
+
+  }
+
+  public init() {}
+}
+
+/// A TCP server inside the sandbox (STR-318).
+public nonisolated struct Strato_Agent_V1_SandboxStreamPortTarget: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The port on the sandbox's loopback interface, 1 to 65535.
+  /// Required:
+  public var port: UInt32 {
+    get {_port ?? 0}
+    set {_port = newValue}
+  }
+  /// Returns true if `port` has been explicitly set.
+  public var hasPort: Bool {self._port != nil}
+  /// Clears the value of `port`. Subsequent reads from it will return its default value.
+  public mutating func clearPort() {self._port = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _port: UInt32? = nil
+}
+
+/// Control plane → agent: open a stream of raw bytes to something inside a
+/// running sandbox. Sent only to an agent with `sandbox/streams-v1`. The agent
+/// answers with ``SandboxStreamOpenedMessage`` or ``SandboxStreamCloseMessage``.
+///
+/// Each side may send only as many data bytes as the other has allowed: the
+/// `window` it gave when the stream opened, plus every later
+/// ``SandboxStreamWindowMessage``. That bounds what either side has to hold for
+/// a reader that is slower than the writer.
+public nonisolated struct Strato_Agent_V1_SandboxStreamOpenMessage: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Message identifier for tracing and logs.
+  /// Required:
+  public var requestID: String {
+    get {_requestID ?? String()}
+    set {_requestID = newValue}
+  }
+  /// Returns true if `requestID` has been explicitly set.
+  public var hasRequestID: Bool {self._requestID != nil}
+  /// Clears the value of `requestID`. Subsequent reads from it will return its default value.
+  public mutating func clearRequestID() {self._requestID = nil}
+
+  /// Sender timestamp for this message.
+  /// Required:
+  public var timestamp: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_timestamp ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_timestamp = newValue}
+  }
+  /// Returns true if `timestamp` has been explicitly set.
+  public var hasTimestamp: Bool {self._timestamp != nil}
+  /// Clears the value of `timestamp`. Subsequent reads from it will return its default value.
+  public mutating func clearTimestamp() {self._timestamp = nil}
+
+  /// Names the stream in every later message.
+  /// Required:
+  public var sessionID: String {
+    get {_sessionID ?? String()}
+    set {_sessionID = newValue}
+  }
+  /// Returns true if `sessionID` has been explicitly set.
+  public var hasSessionID: Bool {self._sessionID != nil}
+  /// Clears the value of `sessionID`. Subsequent reads from it will return its default value.
+  public mutating func clearSessionID() {self._sessionID = nil}
+
+  /// Required:
+  public var sandboxID: String {
+    get {_sandboxID ?? String()}
+    set {_sandboxID = newValue}
+  }
+  /// Returns true if `sandboxID` has been explicitly set.
+  public var hasSandboxID: Bool {self._sandboxID != nil}
+  /// Clears the value of `sandboxID`. Subsequent reads from it will return its default value.
+  public mutating func clearSandboxID() {self._sandboxID = nil}
+
+  /// Required:
+  public var target: Strato_Agent_V1_SandboxStreamTarget {
+    get {_target ?? Strato_Agent_V1_SandboxStreamTarget()}
+    set {_target = newValue}
+  }
+  /// Returns true if `target` has been explicitly set.
+  public var hasTarget: Bool {self._target != nil}
+  /// Clears the value of `target`. Subsequent reads from it will return its default value.
+  public mutating func clearTarget() {self._target = nil}
+
+  /// Bytes the agent may send before it is allowed more.
+  /// Required:
+  public var window: UInt32 {
+    get {_window ?? 0}
+    set {_window = newValue}
+  }
+  /// Returns true if `window` has been explicitly set.
+  public var hasWindow: Bool {self._window != nil}
+  /// Clears the value of `window`. Subsequent reads from it will return its default value.
+  public mutating func clearWindow() {self._window = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _requestID: String? = nil
+  fileprivate var _timestamp: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+  fileprivate var _sessionID: String? = nil
+  fileprivate var _sandboxID: String? = nil
+  fileprivate var _target: Strato_Agent_V1_SandboxStreamTarget? = nil
+  fileprivate var _window: UInt32? = nil
+}
+
+/// Agent → control plane: the stream is connected to its target.
+public nonisolated struct Strato_Agent_V1_SandboxStreamOpenedMessage: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Message identifier for tracing and logs.
+  /// Required:
+  public var requestID: String {
+    get {_requestID ?? String()}
+    set {_requestID = newValue}
+  }
+  /// Returns true if `requestID` has been explicitly set.
+  public var hasRequestID: Bool {self._requestID != nil}
+  /// Clears the value of `requestID`. Subsequent reads from it will return its default value.
+  public mutating func clearRequestID() {self._requestID = nil}
+
+  /// Sender timestamp for this message.
+  /// Required:
+  public var timestamp: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_timestamp ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_timestamp = newValue}
+  }
+  /// Returns true if `timestamp` has been explicitly set.
+  public var hasTimestamp: Bool {self._timestamp != nil}
+  /// Clears the value of `timestamp`. Subsequent reads from it will return its default value.
+  public mutating func clearTimestamp() {self._timestamp = nil}
+
+  /// Names the stream in every later message.
+  /// Required:
+  public var sessionID: String {
+    get {_sessionID ?? String()}
+    set {_sessionID = newValue}
+  }
+  /// Returns true if `sessionID` has been explicitly set.
+  public var hasSessionID: Bool {self._sessionID != nil}
+  /// Clears the value of `sessionID`. Subsequent reads from it will return its default value.
+  public mutating func clearSessionID() {self._sessionID = nil}
+
+  /// Bytes the control plane may send before it is allowed more.
+  /// Required:
+  public var window: UInt32 {
+    get {_window ?? 0}
+    set {_window = newValue}
+  }
+  /// Returns true if `window` has been explicitly set.
+  public var hasWindow: Bool {self._window != nil}
+  /// Clears the value of `window`. Subsequent reads from it will return its default value.
+  public mutating func clearWindow() {self._window = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _requestID: String? = nil
+  fileprivate var _timestamp: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+  fileprivate var _sessionID: String? = nil
+  fileprivate var _window: UInt32? = nil
+}
+
+/// Both directions: the next bytes of the stream.
+public nonisolated struct Strato_Agent_V1_SandboxStreamDataMessage: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Message identifier for tracing and logs.
+  /// Required:
+  public var requestID: String {
+    get {_requestID ?? String()}
+    set {_requestID = newValue}
+  }
+  /// Returns true if `requestID` has been explicitly set.
+  public var hasRequestID: Bool {self._requestID != nil}
+  /// Clears the value of `requestID`. Subsequent reads from it will return its default value.
+  public mutating func clearRequestID() {self._requestID = nil}
+
+  /// Sender timestamp for this message.
+  /// Required:
+  public var timestamp: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_timestamp ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_timestamp = newValue}
+  }
+  /// Returns true if `timestamp` has been explicitly set.
+  public var hasTimestamp: Bool {self._timestamp != nil}
+  /// Clears the value of `timestamp`. Subsequent reads from it will return its default value.
+  public mutating func clearTimestamp() {self._timestamp = nil}
+
+  /// Names the stream in every later message.
+  /// Required:
+  public var sessionID: String {
+    get {_sessionID ?? String()}
+    set {_sessionID = newValue}
+  }
+  /// Returns true if `sessionID` has been explicitly set.
+  public var hasSessionID: Bool {self._sessionID != nil}
+  /// Clears the value of `sessionID`. Subsequent reads from it will return its default value.
+  public mutating func clearSessionID() {self._sessionID = nil}
+
+  /// May be empty in a message that only ends the direction.
+  /// Required:
+  public var data: Data {
+    get {_data ?? Data()}
+    set {_data = newValue}
+  }
+  /// Returns true if `data` has been explicitly set.
+  public var hasData: Bool {self._data != nil}
+  /// Clears the value of `data`. Subsequent reads from it will return its default value.
+  public mutating func clearData() {self._data = nil}
+
+  /// The sender has nothing more to send. The other direction stays open.
+  /// Required:
+  public var end: Bool {
+    get {_end ?? false}
+    set {_end = newValue}
+  }
+  /// Returns true if `end` has been explicitly set.
+  public var hasEnd: Bool {self._end != nil}
+  /// Clears the value of `end`. Subsequent reads from it will return its default value.
+  public mutating func clearEnd() {self._end = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _requestID: String? = nil
+  fileprivate var _timestamp: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+  fileprivate var _sessionID: String? = nil
+  fileprivate var _data: Data? = nil
+  fileprivate var _end: Bool? = nil
+}
+
+/// Both directions: the receiver took bytes, so the sender may send as many more.
+public nonisolated struct Strato_Agent_V1_SandboxStreamWindowMessage: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Message identifier for tracing and logs.
+  /// Required:
+  public var requestID: String {
+    get {_requestID ?? String()}
+    set {_requestID = newValue}
+  }
+  /// Returns true if `requestID` has been explicitly set.
+  public var hasRequestID: Bool {self._requestID != nil}
+  /// Clears the value of `requestID`. Subsequent reads from it will return its default value.
+  public mutating func clearRequestID() {self._requestID = nil}
+
+  /// Sender timestamp for this message.
+  /// Required:
+  public var timestamp: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_timestamp ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_timestamp = newValue}
+  }
+  /// Returns true if `timestamp` has been explicitly set.
+  public var hasTimestamp: Bool {self._timestamp != nil}
+  /// Clears the value of `timestamp`. Subsequent reads from it will return its default value.
+  public mutating func clearTimestamp() {self._timestamp = nil}
+
+  /// Names the stream in every later message.
+  /// Required:
+  public var sessionID: String {
+    get {_sessionID ?? String()}
+    set {_sessionID = newValue}
+  }
+  /// Returns true if `sessionID` has been explicitly set.
+  public var hasSessionID: Bool {self._sessionID != nil}
+  /// Clears the value of `sessionID`. Subsequent reads from it will return its default value.
+  public mutating func clearSessionID() {self._sessionID = nil}
+
+  /// Required:
+  public var bytes: UInt32 {
+    get {_bytes ?? 0}
+    set {_bytes = newValue}
+  }
+  /// Returns true if `bytes` has been explicitly set.
+  public var hasBytes: Bool {self._bytes != nil}
+  /// Clears the value of `bytes`. Subsequent reads from it will return its default value.
+  public mutating func clearBytes() {self._bytes = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _requestID: String? = nil
+  fileprivate var _timestamp: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+  fileprivate var _sessionID: String? = nil
+  fileprivate var _bytes: UInt32? = nil
+}
+
+/// Both directions: the stream is over. The receiver still delivers the data
+/// that came before this message. Nothing follows it in either direction.
+public nonisolated struct Strato_Agent_V1_SandboxStreamCloseMessage: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Message identifier for tracing and logs.
+  /// Required:
+  public var requestID: String {
+    get {_requestID ?? String()}
+    set {_requestID = newValue}
+  }
+  /// Returns true if `requestID` has been explicitly set.
+  public var hasRequestID: Bool {self._requestID != nil}
+  /// Clears the value of `requestID`. Subsequent reads from it will return its default value.
+  public mutating func clearRequestID() {self._requestID = nil}
+
+  /// Sender timestamp for this message.
+  /// Required:
+  public var timestamp: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_timestamp ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_timestamp = newValue}
+  }
+  /// Returns true if `timestamp` has been explicitly set.
+  public var hasTimestamp: Bool {self._timestamp != nil}
+  /// Clears the value of `timestamp`. Subsequent reads from it will return its default value.
+  public mutating func clearTimestamp() {self._timestamp = nil}
+
+  /// Names the stream in every later message.
+  /// Required:
+  public var sessionID: String {
+    get {_sessionID ?? String()}
+    set {_sessionID = newValue}
+  }
+  /// Returns true if `sessionID` has been explicitly set.
+  public var hasSessionID: Bool {self._sessionID != nil}
+  /// Clears the value of `sessionID`. Subsequent reads from it will return its default value.
+  public mutating func clearSessionID() {self._sessionID = nil}
+
+  /// Required:
+  public var reason: Strato_Agent_V1_SandboxStreamCloseReason {
+    get {_reason ?? .unspecified}
+    set {_reason = newValue}
+  }
+  /// Returns true if `reason` has been explicitly set.
+  public var hasReason: Bool {self._reason != nil}
+  /// Clears the value of `reason`. Subsequent reads from it will return its default value.
+  public mutating func clearReason() {self._reason = nil}
+
+  /// What went wrong, for a person to read.
+  /// Optional:
+  public var detail: String {
+    get {_detail ?? String()}
+    set {_detail = newValue}
+  }
+  /// Returns true if `detail` has been explicitly set.
+  public var hasDetail: Bool {self._detail != nil}
+  /// Clears the value of `detail`. Subsequent reads from it will return its default value.
+  public mutating func clearDetail() {self._detail = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _requestID: String? = nil
+  fileprivate var _timestamp: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+  fileprivate var _sessionID: String? = nil
+  fileprivate var _reason: Strato_Agent_V1_SandboxStreamCloseReason? = nil
+  fileprivate var _detail: String? = nil
 }
 
 /// Agent → control plane: the exec session ended without an exit code — the
@@ -18675,6 +19190,10 @@ nonisolated extension Strato_Agent_V1_GuestIdentityDaemonState: SwiftProtobuf._P
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0GUEST_IDENTITY_DAEMON_STATE_UNSPECIFIED\0\u{1}GUEST_IDENTITY_DAEMON_STATE_UNKNOWN\0\u{1}GUEST_IDENTITY_DAEMON_STATE_ABSENT\0\u{1}GUEST_IDENTITY_DAEMON_STATE_CONNECTED\0\u{1}GUEST_IDENTITY_DAEMON_STATE_INCOMPATIBLE\0")
 }
 
+nonisolated extension Strato_Agent_V1_SandboxStreamCloseReason: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0SANDBOX_STREAM_CLOSE_REASON_UNSPECIFIED\0\u{1}SANDBOX_STREAM_CLOSE_REASON_FINISHED\0\u{1}SANDBOX_STREAM_CLOSE_REASON_REFUSED\0\u{1}SANDBOX_STREAM_CLOSE_REASON_UNAVAILABLE\0\u{1}SANDBOX_STREAM_CLOSE_REASON_UNSUPPORTED\0\u{1}SANDBOX_STREAM_CLOSE_REASON_FAILED\0\u{1}SANDBOX_STREAM_CLOSE_REASON_CANCELLED\0")
+}
+
 nonisolated extension Strato_Agent_V1_GuestExecRecordedStatus: SwiftProtobuf._ProtoNameProviding {
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0GUEST_EXEC_RECORDED_STATUS_UNSPECIFIED\0\u{1}GUEST_EXEC_RECORDED_STATUS_RUNNING\0\u{1}GUEST_EXEC_RECORDED_STATUS_EXITED\0\u{1}GUEST_EXEC_RECORDED_STATUS_CLOSED\0")
 }
@@ -18853,7 +19372,7 @@ nonisolated extension Strato_Agent_V1_WorkloadResourceClassKind: SwiftProtobuf._
 
 nonisolated extension Strato_Agent_V1_AgentEnvelope: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".AgentEnvelope"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}required_capabilities\0\u{4}\u{9}agent_register_message\0\u{3}agent_heartbeat_message\0\u{3}agent_unregister_message\0\u{3}agent_register_response_message\0\u{3}success_message\0\u{3}error_message\0\u{3}console_connect_message\0\u{3}console_disconnect_message\0\u{3}console_data_message\0\u{3}console_connected_message\0\u{3}console_disconnected_message\0\u{3}vm_log_message\0\u{3}guest_exec_start_message\0\u{3}guest_exec_recorded_state_message\0\u{3}guest_exec_recorded_ack_message\0\u{3}guest_exec_started_message\0\u{3}guest_exec_input_message\0\u{3}guest_exec_output_message\0\u{3}guest_exec_resize_message\0\u{3}guest_exec_exit_message\0\u{3}guest_exec_close_message\0\u{3}guest_exec_closed_message\0\u{3}sandbox_log_message\0\u{3}desired_state_message\0\u{3}observed_state_report\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}required_capabilities\0\u{4}\u{9}agent_register_message\0\u{3}agent_heartbeat_message\0\u{3}agent_unregister_message\0\u{3}agent_register_response_message\0\u{3}success_message\0\u{3}error_message\0\u{3}console_connect_message\0\u{3}console_disconnect_message\0\u{3}console_data_message\0\u{3}console_connected_message\0\u{3}console_disconnected_message\0\u{3}vm_log_message\0\u{3}guest_exec_start_message\0\u{3}guest_exec_recorded_state_message\0\u{3}guest_exec_recorded_ack_message\0\u{3}guest_exec_started_message\0\u{3}guest_exec_input_message\0\u{3}guest_exec_output_message\0\u{3}guest_exec_resize_message\0\u{3}guest_exec_exit_message\0\u{3}guest_exec_close_message\0\u{3}guest_exec_closed_message\0\u{3}sandbox_log_message\0\u{3}desired_state_message\0\u{3}observed_state_report\0\u{3}sandbox_stream_open_message\0\u{3}sandbox_stream_opened_message\0\u{3}sandbox_stream_data_message\0\u{3}sandbox_stream_window_message\0\u{3}sandbox_stream_close_message\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -19187,6 +19706,71 @@ nonisolated extension Strato_Agent_V1_AgentEnvelope: SwiftProtobuf.Message, Swif
           self.body = .observedStateReport(v)
         }
       }()
+      case 35: try {
+        var v: Strato_Agent_V1_SandboxStreamOpenMessage?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .sandboxStreamOpenMessage(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .sandboxStreamOpenMessage(v)
+        }
+      }()
+      case 36: try {
+        var v: Strato_Agent_V1_SandboxStreamOpenedMessage?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .sandboxStreamOpenedMessage(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .sandboxStreamOpenedMessage(v)
+        }
+      }()
+      case 37: try {
+        var v: Strato_Agent_V1_SandboxStreamDataMessage?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .sandboxStreamDataMessage(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .sandboxStreamDataMessage(v)
+        }
+      }()
+      case 38: try {
+        var v: Strato_Agent_V1_SandboxStreamWindowMessage?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .sandboxStreamWindowMessage(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .sandboxStreamWindowMessage(v)
+        }
+      }()
+      case 39: try {
+        var v: Strato_Agent_V1_SandboxStreamCloseMessage?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .sandboxStreamCloseMessage(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .sandboxStreamCloseMessage(v)
+        }
+      }()
       default: break
       }
     }
@@ -19300,6 +19884,26 @@ nonisolated extension Strato_Agent_V1_AgentEnvelope: SwiftProtobuf.Message, Swif
     case .observedStateReport?: try {
       guard case .observedStateReport(let v)? = self.body else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 34)
+    }()
+    case .sandboxStreamOpenMessage?: try {
+      guard case .sandboxStreamOpenMessage(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 35)
+    }()
+    case .sandboxStreamOpenedMessage?: try {
+      guard case .sandboxStreamOpenedMessage(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 36)
+    }()
+    case .sandboxStreamDataMessage?: try {
+      guard case .sandboxStreamDataMessage(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 37)
+    }()
+    case .sandboxStreamWindowMessage?: try {
+      guard case .sandboxStreamWindowMessage(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 38)
+    }()
+    case .sandboxStreamCloseMessage?: try {
+      guard case .sandboxStreamCloseMessage(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 39)
     }()
     case nil: break
     }
@@ -23997,6 +24601,351 @@ nonisolated extension Strato_Agent_V1_GuestExecCloseMessage: SwiftProtobuf.Messa
     if lhs._timestamp != rhs._timestamp {return false}
     if lhs._sessionID != rhs._sessionID {return false}
     if lhs._reason != rhs._reason {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_SandboxStreamTarget: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".SandboxStreamTarget"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}port\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try {
+        var v: Strato_Agent_V1_SandboxStreamPortTarget?
+        var hadOneofValue = false
+        if let current = self.kind {
+          hadOneofValue = true
+          if case .port(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.kind = .port(v)
+        }
+      }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if case .port(let v)? = self.kind {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_SandboxStreamTarget, rhs: Strato_Agent_V1_SandboxStreamTarget) -> Bool {
+    if lhs.kind != rhs.kind {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_SandboxStreamPortTarget: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".SandboxStreamPortTarget"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}port\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularUInt32Field(value: &self._port) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._port {
+      try visitor.visitSingularUInt32Field(value: v, fieldNumber: 1)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_SandboxStreamPortTarget, rhs: Strato_Agent_V1_SandboxStreamPortTarget) -> Bool {
+    if lhs._port != rhs._port {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_SandboxStreamOpenMessage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".SandboxStreamOpenMessage"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}timestamp\0\u{3}session_id\0\u{3}sandbox_id\0\u{1}target\0\u{1}window\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self._requestID) }()
+      case 2: try { try decoder.decodeSingularMessageField(value: &self._timestamp) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self._sessionID) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self._sandboxID) }()
+      case 5: try { try decoder.decodeSingularMessageField(value: &self._target) }()
+      case 6: try { try decoder.decodeSingularUInt32Field(value: &self._window) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._requestID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._timestamp {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._sessionID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 3)
+    } }()
+    try { if let v = self._sandboxID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 4)
+    } }()
+    try { if let v = self._target {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 5)
+    } }()
+    try { if let v = self._window {
+      try visitor.visitSingularUInt32Field(value: v, fieldNumber: 6)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_SandboxStreamOpenMessage, rhs: Strato_Agent_V1_SandboxStreamOpenMessage) -> Bool {
+    if lhs._requestID != rhs._requestID {return false}
+    if lhs._timestamp != rhs._timestamp {return false}
+    if lhs._sessionID != rhs._sessionID {return false}
+    if lhs._sandboxID != rhs._sandboxID {return false}
+    if lhs._target != rhs._target {return false}
+    if lhs._window != rhs._window {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_SandboxStreamOpenedMessage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".SandboxStreamOpenedMessage"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}timestamp\0\u{3}session_id\0\u{1}window\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self._requestID) }()
+      case 2: try { try decoder.decodeSingularMessageField(value: &self._timestamp) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self._sessionID) }()
+      case 4: try { try decoder.decodeSingularUInt32Field(value: &self._window) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._requestID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._timestamp {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._sessionID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 3)
+    } }()
+    try { if let v = self._window {
+      try visitor.visitSingularUInt32Field(value: v, fieldNumber: 4)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_SandboxStreamOpenedMessage, rhs: Strato_Agent_V1_SandboxStreamOpenedMessage) -> Bool {
+    if lhs._requestID != rhs._requestID {return false}
+    if lhs._timestamp != rhs._timestamp {return false}
+    if lhs._sessionID != rhs._sessionID {return false}
+    if lhs._window != rhs._window {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_SandboxStreamDataMessage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".SandboxStreamDataMessage"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}timestamp\0\u{3}session_id\0\u{1}data\0\u{1}end\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self._requestID) }()
+      case 2: try { try decoder.decodeSingularMessageField(value: &self._timestamp) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self._sessionID) }()
+      case 4: try { try decoder.decodeSingularBytesField(value: &self._data) }()
+      case 5: try { try decoder.decodeSingularBoolField(value: &self._end) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._requestID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._timestamp {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._sessionID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 3)
+    } }()
+    try { if let v = self._data {
+      try visitor.visitSingularBytesField(value: v, fieldNumber: 4)
+    } }()
+    try { if let v = self._end {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 5)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_SandboxStreamDataMessage, rhs: Strato_Agent_V1_SandboxStreamDataMessage) -> Bool {
+    if lhs._requestID != rhs._requestID {return false}
+    if lhs._timestamp != rhs._timestamp {return false}
+    if lhs._sessionID != rhs._sessionID {return false}
+    if lhs._data != rhs._data {return false}
+    if lhs._end != rhs._end {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_SandboxStreamWindowMessage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".SandboxStreamWindowMessage"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}timestamp\0\u{3}session_id\0\u{1}bytes\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self._requestID) }()
+      case 2: try { try decoder.decodeSingularMessageField(value: &self._timestamp) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self._sessionID) }()
+      case 4: try { try decoder.decodeSingularUInt32Field(value: &self._bytes) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._requestID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._timestamp {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._sessionID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 3)
+    } }()
+    try { if let v = self._bytes {
+      try visitor.visitSingularUInt32Field(value: v, fieldNumber: 4)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_SandboxStreamWindowMessage, rhs: Strato_Agent_V1_SandboxStreamWindowMessage) -> Bool {
+    if lhs._requestID != rhs._requestID {return false}
+    if lhs._timestamp != rhs._timestamp {return false}
+    if lhs._sessionID != rhs._sessionID {return false}
+    if lhs._bytes != rhs._bytes {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_SandboxStreamCloseMessage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".SandboxStreamCloseMessage"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}timestamp\0\u{3}session_id\0\u{1}reason\0\u{1}detail\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self._requestID) }()
+      case 2: try { try decoder.decodeSingularMessageField(value: &self._timestamp) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self._sessionID) }()
+      case 4: try { try decoder.decodeSingularEnumField(value: &self._reason) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self._detail) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._requestID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._timestamp {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._sessionID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 3)
+    } }()
+    try { if let v = self._reason {
+      try visitor.visitSingularEnumField(value: v, fieldNumber: 4)
+    } }()
+    try { if let v = self._detail {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 5)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_SandboxStreamCloseMessage, rhs: Strato_Agent_V1_SandboxStreamCloseMessage) -> Bool {
+    if lhs._requestID != rhs._requestID {return false}
+    if lhs._timestamp != rhs._timestamp {return false}
+    if lhs._sessionID != rhs._sessionID {return false}
+    if lhs._reason != rhs._reason {return false}
+    if lhs._detail != rhs._detail {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
