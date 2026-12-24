@@ -1,7 +1,7 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { AgentEnrollmentsCard } from "./agent-enrollments-card";
+import { AgentEnrollments } from "./agent-enrollments";
 
 const NOW = Date.parse("2026-12-22T12:00:00Z");
 const enrollment = (agentName: string, isValid: boolean, expiresAt: string) => ({
@@ -26,9 +26,9 @@ vi.mock("@/lib/hooks", () => ({
 
 afterEach(cleanup);
 
-describe("AgentEnrollmentsCard", () => {
+describe("AgentEnrollments", () => {
   it("tells a host that is still installing from an expired enrollment", () => {
-    render(<AgentEnrollmentsCard organizationId="org-1" />);
+    render(<AgentEnrollments organizationId="org-1" />);
     const row = (name: string) =>
       within(screen.getByText(name).closest("tr") as HTMLElement);
 
