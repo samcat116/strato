@@ -192,8 +192,8 @@ extension LoadBalancerListener: Content {}
 
 /// One backend address shared by every listener on a load balancer. A backend
 /// is either a VM NIC (`interface_id`) or an off-platform address (`address`).
-/// The NIC FK is SET NULL: deleting a VM removes the target from desired state
-/// without deleting the load balancer or losing the backend row's audit trail.
+/// The NIC FK cascades: deleting a VM or detaching the NIC removes the backend
+/// and leaves the load balancer in place.
 final class LoadBalancerBackend: Model, @unchecked Sendable {
     static let schema = "load_balancer_backends"
 
