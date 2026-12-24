@@ -126,8 +126,8 @@ export default defineConfig({
           {
             text: 'ADR 0018: A Key Service for Guest Certificates',
             link: '/adr/0018-key-service-for-guest-certificates',
-            },
-            {
+          },
+          {
             text: 'ADR 0019: Sandboxes Share Snapshot Memory Through One File',
             link: '/adr/0019-share-snapshot-memory-through-one-file',
           },

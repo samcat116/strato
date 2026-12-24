@@ -64,22 +64,27 @@ struct KeyServiceCertificateAuthority: GuestCertificateAuthority {
         let root = try Certificate(pemEncoded: issuer.certificate).serializeAsPEM().pemString
 
         guard let sql = db as? any SQLDatabase else { throw GuestCertificateAuthorityError.noSigner }
+        // Two statements, because the name is unique too: an upsert on the
+        // organization alone fails when another replica inserts at the same time.
+        try await sql.raw(
+            """
+            INSERT INTO org_trust_domains
+                (id, organization_id, trust_domain, phase, bundle_pem, created_at, updated_at)
+            VALUES (\(bind: UUID()), \(bind: organizationID), \(bind: trustDomain), 'active', \(bind: root), now(), now())
+            ON CONFLICT DO NOTHING
+            """
+        ).run()
         // The root changes only if the key service lost its data and made a new
         // one. The sequence then tells every host to replace its bundle.
         struct Row: Decodable { let trust_domain: String }
         let row = try await sql.raw(
             """
-            INSERT INTO org_trust_domains
-                (id, organization_id, trust_domain, phase, bundle_pem, created_at, updated_at)
-            VALUES (\(bind: UUID()), \(bind: organizationID), \(bind: trustDomain), 'active', \(bind: root), now(), now())
-            ON CONFLICT (organization_id) DO UPDATE SET
+            UPDATE org_trust_domains SET
                 phase = 'active',
-                bundle_sequence = org_trust_domains.bundle_sequence
-                    + CASE WHEN org_trust_domains.bundle_pem IS NOT NULL
-                        AND org_trust_domains.bundle_pem <> EXCLUDED.bundle_pem THEN 1 ELSE 0 END,
-                bundle_pem = EXCLUDED.bundle_pem,
+                bundle_sequence = bundle_sequence + CASE WHEN bundle_pem <> \(bind: root) THEN 1 ELSE 0 END,
+                bundle_pem = \(bind: root),
                 updated_at = now()
-            WHERE org_trust_domains.phase <> 'deleting'
+            WHERE organization_id = \(bind: organizationID) AND phase <> 'deleting'
             RETURNING trust_domain
             """
         ).first(decoding: Row.self)

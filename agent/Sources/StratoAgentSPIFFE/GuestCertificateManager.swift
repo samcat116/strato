@@ -85,7 +85,9 @@ public actor GuestCertificateManager: GuestCredentialSource {
         var isListed = true
     }
 
-    /// The newest that was heard about a guest.
+    /// The newest that was heard about a guest. Kept after the guest is gone,
+    /// like the reconciler's own generations, so that a late snapshot can't bring
+    /// it back.
     private struct Seen {
         var generation: Int64
         var placementGeneration: Int64
@@ -132,13 +134,9 @@ public actor GuestCertificateManager: GuestCredentialSource {
     /// asked right away: only a refusal withdraws it.
     public func reconcile(_ guests: [GuestWorkload: Desired]) {
         guard !isShutDown else { return }
-        for guest in seen.keys where guests[guest] == nil {
-            if records[guest] == nil {
-                seen[guest] = nil
-            } else if records[guest]?.isListed == true {
-                records[guest]?.isListed = false
-                maintain(guest)
-            }
+        for (guest, record) in records where record.isListed && guests[guest] == nil {
+            records[guest]?.isListed = false
+            maintain(guest)
         }
         for (guest, desired) in guests {
             var newest = seen[guest] ?? Seen(generation: .min, placementGeneration: .min)
