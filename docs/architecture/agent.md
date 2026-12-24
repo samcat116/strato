@@ -135,8 +135,13 @@ into `launchAgent`. Bootstrap resolves `AgentRuntimeConfiguration` once; the
   - `403`, `404` and `409` withdraw the certificate from the guest at once. Any
     other failure keeps it until it expires and retries, after 1 second at first
     and at most every 5 minutes.
-  - A changed placement generation starts over with a new key. A guest that is
-    gone from the desired state loses its certificate.
+  - A changed placement generation starts over with a new key. An older snapshot
+    that arrives late is ignored, by the guest's generation and its placement
+    generation.
+  - A deleted guest loses its certificate. A guest that a desired state only
+    leaves out keeps it, like everything else about an omitted guest, but the
+    agent asks for a new one right away. If the guest has moved to another host,
+    the refusal withdraws the certificate.
 
 ## Shutdown
 

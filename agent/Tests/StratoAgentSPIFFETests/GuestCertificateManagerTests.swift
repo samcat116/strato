@@ -14,10 +14,14 @@ struct GuestCertificateManagerTests {
     private static let domain = "org-0123456789abcdef.strato.local"
 
     private static func assignment(
-        _ guest: GuestWorkload, placement: Int64 = 1
-    ) -> GuestCertificateManager.Assignment {
+        _ guest: GuestWorkload, placement: Int64 = 1, generation: Int64 = 1
+    ) -> GuestCertificateManager.Desired {
         .init(
-            identity: SPIFFEIdentity(trustDomain: domain, path: guest.spiffePath), placementGeneration: placement)
+            generation: generation,
+            certificate: .assigned(
+                .init(
+                    identity: SPIFFEIdentity(trustDomain: domain, path: guest.spiffePath),
+                    placementGeneration: placement)))
     }
 
     private static func manager(
@@ -142,13 +146,77 @@ struct GuestCertificateManagerTests {
 
         var changes = manager.states(for: guest).makeAsyncIterator()
         #expect(await changes.next() == .issued(first))
+        authority.failure = GuestCertificateManager.Withdrawn(reason: .notPlaced)
         await manager.reconcile([:])
         #expect(await changes.next() == .withheld(.notPlaced))
+        #expect(authority.requests.count == 2)
+        // Settled: later syncs ask no more.
+        await manager.reconcile([:])
 
+        authority.failure = nil
         await manager.reconcile([guest: Self.assignment(guest, placement: 3)])
         let second = try await manager.credential(for: guest)
         #expect(second.privateKey != first.privateKey)
-        #expect(authority.requests.map(\.placementGeneration) == [1, 3])
+        #expect(authority.requests.map(\.placementGeneration) == [1, 1, 3])
+        await manager.shutdown()
+    }
+
+    @Test("A guest that a sync leaves out keeps its certificate until the control plane refuses it")
+    func omittedFromSync() async throws {
+        let authority = FakeAuthority()
+        let clock = ManualSleep()
+        let manager = Self.manager(authority, clock: clock)
+        let guest = GuestWorkload(kind: .vm, id: UUID())
+        await manager.reconcile([guest: Self.assignment(guest)])
+        let first = try await manager.credential(for: guest)
+        _ = try await clock.next()
+
+        // Asked right away, and only once, however many syncs leave it out.
+        authority.failure = Unreachable()
+        await manager.reconcile([:])
+        #expect(try await clock.next() == .seconds(1))
+        await manager.reconcile([:])
+        #expect(await manager.state(of: guest) == .issued(first))
+        #expect(authority.requests.count == 2)
+
+        // The control plane still wants it here, so renewal goes on.
+        authority.failure = nil
+        clock.wake()
+        let second = try await manager.credential(for: guest) { $0 != first }
+        _ = try await clock.next()
+
+        // Named again, nothing starts over.
+        await manager.reconcile([guest: Self.assignment(guest)])
+        #expect(await manager.state(of: guest) == .issued(second))
+        #expect(authority.requests.count == 3)
+        await manager.shutdown()
+    }
+
+    @Test("What an older snapshot says about a guest is ignored")
+    func staleSnapshots() async throws {
+        let authority = FakeAuthority()
+        let manager = Self.manager(authority)
+        let guest = GuestWorkload(kind: .sandbox, id: UUID())
+        await manager.reconcile([guest: Self.assignment(guest, placement: 3, generation: 5)])
+        let credential = try await manager.credential(for: guest)
+
+        for stale in [
+            GuestCertificateManager.Desired(generation: 4, certificate: .off),
+            .init(generation: 4, certificate: .guestRemoved),
+            Self.assignment(guest, placement: 3, generation: 4),
+            Self.assignment(guest, placement: 2, generation: 5),
+        ] {
+            await manager.reconcile([guest: stale])
+            #expect(await manager.state(of: guest) == .issued(credential))
+        }
+
+        // Turning certificates off moves no generation.
+        await manager.reconcile([guest: .init(generation: 5, certificate: .off)])
+        #expect(await manager.state(of: guest) == .withheld(.disabled))
+        // Deleted, then an older snapshot that still wants a certificate.
+        await manager.reconcile([guest: .init(generation: 6, certificate: .guestRemoved)])
+        await manager.reconcile([guest: Self.assignment(guest, placement: 3, generation: 5)])
+        #expect(authority.requests.count == 1)
         await manager.shutdown()
     }
 
@@ -161,7 +229,7 @@ struct GuestCertificateManagerTests {
         await manager.reconcile([guest: Self.assignment(guest)])
         while authority.requests.isEmpty { await Task.yield() }
 
-        await manager.reconcile([:])
+        await manager.reconcile([guest: .init(generation: 2, certificate: .guestRemoved)])
         authority.release()
         // Ends only once the task that asked has ended.
         await manager.shutdown()
@@ -170,7 +238,7 @@ struct GuestCertificateManagerTests {
         let other = Self.manager(authority)
         await other.reconcile([guest: Self.assignment(guest)])
         _ = try await other.credential(for: guest)
-        await other.reconcile([guest: nil])
+        await other.reconcile([guest: .init(generation: 1, certificate: .off)])
         #expect(await other.state(of: guest) == .withheld(.disabled))
         await other.shutdown()
     }
