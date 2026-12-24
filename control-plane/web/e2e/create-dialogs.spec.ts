@@ -81,7 +81,7 @@ async function fixture(page: Page) {
       await route.fulfill({ json: organization });
       return;
     }
-    if (url.pathname === "/api/vms/cpu-types") {
+    if (url.pathname === "/api/vm-cpu-types") {
       await route.fulfill({
         json: { default: "x86-64-v3", types: ["host", "x86-64-v2", "x86-64-v3", "x86-64-v4", "EPYC-Milan", "EPYC-Rome"] },
       });

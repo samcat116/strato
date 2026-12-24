@@ -128,26 +128,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/vms/cpu-types": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List the CPU types a VM can have
-         * @description The CPU types that at least one host in the fleet can run, and the one a new VM gets when it names none. A type that only some hosts offer limits where the VM can be placed and moved.
-         */
-        get: operations["listVMCPUTypes"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/vms/{vmID}": {
         parameters: {
             query?: never;
@@ -516,6 +496,26 @@ export interface paths {
          * @description Requires vm:exec, a running VM with the Strato guest agent enabled, and a hypervisor advertising guest exec support.
          */
         post: operations["createVMExecSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vm-cpu-types": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the CPU types a VM can have
+         * @description The CPU types that at least one host in the fleet can run, and the one a new VM gets when it names none. A type that only some hosts offer limits where the VM can be placed and moved.
+         */
+        get: operations["listVMCPUTypes"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6530,7 +6530,7 @@ export interface components {
              * @default false
              */
             guestIdentityEnabled: boolean;
-            /** @description The CPU the guest sees. A portable level (`x86-64-v2`, `x86-64-v3`, `x86-64-v4`) has the same features on every host that offers it, so the VM can live-migrate between different CPUs of one vendor. A QEMU model such as `EPYC-Milan` works the same way. `host` passes the host's own CPU through, with everything it can do, and the VM only live-migrates to an identical CPU. Omit it for the deployment's default, which applies to x86 QEMU VMs; all others get `host`, and accept nothing else. The VM is only placed on a host that offers its type; `GET /api/vms/cpu-types` lists them. */
+            /** @description The CPU the guest sees. A portable level (`x86-64-v2`, `x86-64-v3`, `x86-64-v4`) has the same features on every host that offers it, so the VM can live-migrate between different CPUs of one vendor. A QEMU model such as `EPYC-Milan` works the same way. `host` passes the host's own CPU through, with everything it can do, and the VM only live-migrates to an identical CPU. Omit it for the deployment's default, which applies to x86 QEMU VMs; all others get `host`, and accept nothing else. The VM is only placed on a host that offers its type; `GET /api/vm-cpu-types` lists them. */
             cpuType?: string;
             /**
              * @description Give the guest a display device and a VNC server, so its framebuffer can be driven from the web UI — what a graphical OS installer needs. Requires a QEMU VM placed on an agent new enough to realize it; rejected for firecracker, which emulates no display device. Fixed at creation: the display lives in the hypervisor process's arguments, so an existing VM cannot gain or lose one.
@@ -12060,27 +12060,6 @@ export interface operations {
             503: components["responses"]["ServiceUnavailable"];
         };
     };
-    listVMCPUTypes: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The CPU types. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VMCPUTypes"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-        };
-    };
     getVM: {
         parameters: {
             query?: never;
@@ -12687,6 +12666,27 @@ export interface operations {
                 content?: never;
             };
             503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    listVMCPUTypes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The CPU types. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VMCPUTypes"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
         };
     };
     prepareVMFleetRun: {

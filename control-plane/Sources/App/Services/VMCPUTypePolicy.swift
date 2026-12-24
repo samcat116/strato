@@ -71,7 +71,7 @@ extension Collection<HypervisorSupport> {
     }
 }
 
-/// `GET /api/vms/cpu-types`: what there is to choose from.
+/// `GET /api/vm-cpu-types`: what there is to choose from.
 struct VMCPUTypesResponse: Content {
     /// What an x86 QEMU VM gets when it names no type.
     let defaultType: String
@@ -94,10 +94,7 @@ struct VMCPUTypesResponse: Content {
 
 extension VMController {
     func cpuTypes(req: Request) async throws -> VMCPUTypesResponse {
-        _ = try req.requireActingPrincipal()
-        // What the fleet can do as a whole, with no row or host named.
-        req.markUndecidedRead()
-        return VMCPUTypesResponse(
+        VMCPUTypesResponse(
             configured: req.application.controlPlaneConfiguration.defaultVMCPUType,
             offered: VMCPUTypePolicy.offeredTypes(by: try await Agent.query(on: req.db).all()))
     }

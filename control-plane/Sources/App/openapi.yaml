@@ -409,23 +409,6 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
-  /api/vms/cpu-types:
-    get:
-      operationId: listVMCPUTypes
-      summary: List the CPU types a VM can have
-      description: >-
-        The CPU types that at least one host in the fleet can run, and the one a
-        new VM gets when it names none. A type that only some hosts offer limits
-        where the VM can be placed and moved.
-      tags: [Virtual Machines]
-      responses:
-        "200":
-          description: The CPU types.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/VMCPUTypes"
-        "401": { $ref: "#/components/responses/Unauthorized" }
   /api/vms/{vmID}:
     parameters:
       - $ref: "#/components/parameters/VMID"
@@ -923,6 +906,23 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
         "429": { description: VM concurrent exec session limit reached. }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/vm-cpu-types:
+    get:
+      operationId: listVMCPUTypes
+      summary: List the CPU types a VM can have
+      description: >-
+        The CPU types that at least one host in the fleet can run, and the one a
+        new VM gets when it names none. A type that only some hosts offer limits
+        where the VM can be placed and moved.
+      tags: [Virtual Machines]
+      responses:
+        "200":
+          description: The CPU types.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VMCPUTypes"
+        "401": { $ref: "#/components/responses/Unauthorized" }
   /api/vm-fleet-runs:
     post:
       operationId: prepareVMFleetRun
@@ -11265,7 +11265,7 @@ components:
             live-migrates to an identical CPU.
             Omit it for the deployment's default, which applies to x86 QEMU VMs;
             all others get `host`, and accept nothing else. The VM is only placed
-            on a host that offers its type; `GET /api/vms/cpu-types` lists them.
+            on a host that offers its type; `GET /api/vm-cpu-types` lists them.
         graphicsConsole:
           type: boolean
           default: false

@@ -210,6 +210,9 @@ final class VMCPUTypeTests {
     @Test("A portable VM can't be given more memory than its CPU can address")
     func resizeBeyondAddressing() async throws {
         try await withLab { lab in
+            lab.host.totalMemory = 4 << 40
+            lab.host.availableMemory = 4 << 40
+            try await lab.host.save(on: lab.app.db)
             let vm = try await lab.stoppedVM()
             vm.cpuType = .portable(.v3)
             try await vm.save(on: lab.app.db)
@@ -225,7 +228,7 @@ final class VMCPUTypeTests {
         try await withLab { lab in
             func list() async throws -> VMCPUTypesResponse {
                 var response: VMCPUTypesResponse?
-                try await lab.send(.GET, "/api/vms/cpu-types", [:]) { res in
+                try await lab.send(.GET, "/api/vm-cpu-types", [:]) { res in
                     #expect(res.status == .ok)
                     response = try res.content.decode(VMCPUTypesResponse.self)
                 }

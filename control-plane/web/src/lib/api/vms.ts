@@ -60,7 +60,7 @@ export const vmsApi = {
 
   /** The CPU types some host can run, and what a new VM gets by default. */
   cpuTypes(signal?: AbortSignal): Promise<VMCPUTypes> {
-    return api.get<VMCPUTypes>("/api/vms/cpu-types", undefined, signal);
+    return api.get<VMCPUTypes>("/api/vm-cpu-types", undefined, signal);
   },
 
   // Answers 202 only when a running VM has to converge on a new size; every

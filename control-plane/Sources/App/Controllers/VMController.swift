@@ -118,10 +118,11 @@ struct VMController: RouteCollection {
     }
 
     func boot(routes: any RoutesBuilder) throws {
+        // Not below /api/vms, where the second segment is always a VM.
+        routes.get("api", "vm-cpu-types", use: cpuTypes)
         let vms = routes.grouped("api", "vms")
         vms.get(use: index)
         vms.post(use: create).supportsIdempotency()
-        vms.get("cpu-types", use: cpuTypes)
         vms.group(":vmID") { vm in
             vm.get(use: show)
             vm.get("project-grant", use: projectGrant)
