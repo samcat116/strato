@@ -384,6 +384,35 @@ log_level = "info"
 # external_cidr6 = "2001:db8::2/64"  # dedicated router IPv6 on the provider net
 # gateway6 = "2001:db8::1"           # next hop for the router's ::/0 route
 
+# This host's connection to its site's outside network (Linux,
+# network_mode = "ovn" only)
+#
+# Set it on every host of a site, not only on the network controller: a floating
+# IP works only on a host that has its own connection. The agent creates the
+# bridge, attaches the card and maps the bridge in OVN. Whether that worked is the
+# agent's `site_uplink` dependency, and the site's Uplink dialog lists hosts where
+# it didn't.
+#
+# The host loses every address on a card that moves to a bridge. So the agent
+# refuses a card that has an address or a route, or that a bond, VLAN or Linux
+# bridge uses. Use a second card, or a VLAN interface that the host doesn't use
+# itself. Without this section you attach a card to the bridge yourself.
+#
+# Taking the section out and restarting the agent undoes what the agent added,
+# unless [ovn_uplink] or the site's settings still ask for a bridge.
+#
+# [host_uplink]
+# interface = "enp2s0"               # card on the outside network
+# bridge = "br-ex"                   # OVS provider bridge (default br-ex)
+# physnet = "physnet-strato"         # must be the same on every host of the site
+#
+# # At a BGP site, FRR uses these instead of a card. Docs: "Hosts with only routed
+# # links" in docs/deployment/agents.md.
+# loopback = "10.255.0.1"            # this host's own address, announced over BGP
+# loopback6 = "2001:db8:255::1"      # optional
+# links = ["enp1s0f0", "enp1s0f1=192.0.2.1"]  # to upstream routers; with =ADDRESS,
+#                                    # peer with that address, not over the link itself
+
 # Per-network DNS resolver (Linux, network_mode = "ovn" only)
 #
 # Each network with the resolver enabled gets a host-network CoreDNS listener

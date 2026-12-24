@@ -2,6 +2,8 @@
 
 **Management-NIC migration is not implemented.** Installing the agent or setting
 `[ovn_uplink]` does not safely move an existing management connection into OVS.
+With `[host_uplink] interface`, the agent attaches a second card or a VLAN
+interface, and refuses a card that carries one of the host's addresses.
 Do not run `ovs-vsctl add-port br-ex ens18` on a remotely managed host. A cutover
 can interrupt SSH, DHCP and IPv6 even when its command succeeds. No zero-outage
 claim is made.

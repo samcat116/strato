@@ -11,6 +11,9 @@ public struct NodeDependencyInspection: Sendable, Equatable {
     public let compatibility: NodeDependencyCompatibility
     public let functionalState: NodeDependencyFunctionalState
     public let reason: NodeDependencyFailureReason?
+    /// False when this host doesn't need the dependency at the moment. It is then
+    /// reported as disabled, whatever the module's own desired state.
+    public let isNeeded: Bool
 
     public init(
         supervisorState: NodeDependencySupervisorState,
@@ -18,7 +21,8 @@ public struct NodeDependencyInspection: Sendable, Equatable {
         daemonVersion: String? = nil,
         compatibility: NodeDependencyCompatibility,
         functionalState: NodeDependencyFunctionalState,
-        reason: NodeDependencyFailureReason? = nil
+        reason: NodeDependencyFailureReason? = nil,
+        isNeeded: Bool = true
     ) {
         self.supervisorState = supervisorState
         self.installedVersion = installedVersion
@@ -26,6 +30,7 @@ public struct NodeDependencyInspection: Sendable, Equatable {
         self.compatibility = compatibility
         self.functionalState = functionalState
         self.reason = reason
+        self.isNeeded = isNeeded
     }
 
     var isHealthy: Bool {
@@ -166,9 +171,10 @@ public actor NodeDependencyManager {
         let previous = state.observation
         var functionalState = inspection.functionalState
         var consecutiveFailures = previous.map { Int($0.consecutiveFailures) } ?? 0
+        let desiredState = inspection.isNeeded ? module.desiredState : .disabled
         var lastHealthyAt = previous.flatMap { $0.optionalLastHealthyAt?.date }
 
-        if module.desiredState == .disabled {
+        if desiredState == .disabled {
             functionalState = .healthy
             consecutiveFailures = 0
             state.recoverySuccesses = 0
@@ -206,7 +212,7 @@ public actor NodeDependencyManager {
         return NodeDependencyObservation(
             id: module.id,
             role: module.role,
-            desiredState: module.desiredState,
+            desiredState: desiredState,
             ownership: module.ownership,
             supervisorState: inspection.supervisorState,
             installedVersion: inspection.installedVersion,

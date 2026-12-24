@@ -145,6 +145,9 @@ extension Agent {
                 #if os(Linux)
                 registry.append(frrDependencyModule(systemd: systemd))
                 #endif
+                if let service {
+                    registry.append(SiteUplinkDependencyModule { await service.hostUplinkHealth() })
+                }
             }
             modules = registry
         }

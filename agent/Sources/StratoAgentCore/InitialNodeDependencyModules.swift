@@ -270,6 +270,33 @@ public struct LibvirtNodeDependencyModule: NodeDependencyModule {
     }
 }
 
+/// This host's connection to its site's outside network (STR-434). It affects no
+/// capability: a VM still runs here without one, but its floating IP doesn't work.
+public struct SiteUplinkDependencyModule: NodeDependencyModule {
+    public let id = NodeDependencyID.siteUplink
+    public let role = NodeDependencyRole.networking
+    public let ownership = NodeDependencyOwnership.reconcile
+    public let affectedCapabilities: [NodeCapability] = []
+
+    private let status: @Sendable () async -> HostUplinkStatus
+
+    public init(status: @escaping @Sendable () async -> HostUplinkStatus) {
+        self.status = status
+    }
+
+    public func inspect() async -> NodeDependencyInspection {
+        let status = await status()
+        var reason: NodeDependencyFailureReason?
+        if case .failed(let message) = status {
+            reason = NodeDependencyFailureReason(code: .functionalProbeFailed, message: message)
+        }
+        return NodeDependencyInspection(
+            supervisorState: .notApplicable, compatibility: .compatible,
+            functionalState: reason == nil ? .healthy : .unhealthy, reason: reason,
+            isNeeded: status != .notNeeded)
+    }
+}
+
 public struct OVNOVSNodeDependencyModule: NodeDependencyModule {
     public let id = NodeDependencyID.ovnOvs
     public let role = NodeDependencyRole.networking
