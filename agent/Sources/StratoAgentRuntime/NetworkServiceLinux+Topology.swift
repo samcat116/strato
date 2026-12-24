@@ -449,7 +449,8 @@ extension NetworkServiceLinux: NetworkActuator {
             throw NetworkError.notConnected("OVN manager not connected")
         }
         let routerName = router.name
-        let uplink = try uplinkConfig?.addressed(for: router).uplink
+        let addressed = try uplinkConfig?.addressed(for: router)
+        let uplink = addressed?.uplink
         // SNAT to the router's external IP of the rule's own address family
         // (reconcile only calls this after ensureUplink returned .ready, so the
         // v4 uplink config is present/valid).
@@ -461,9 +462,12 @@ extension NetworkServiceLinux: NetworkActuator {
             // subnet, so throwing wouldn't break v4 egress, but it would log an
             // error every pass for a site that simply has no IPv6 uplink.
             guard let externalIP6 = uplink?.externalIP6 else {
-                logger.warning(
-                    "IPv6 SNAT skipped: no external_cidr6 configured on the OVN uplink",
-                    metadata: ["router": .string(routerName), "logicalIP": .string(logicalIP)])
+                let unusableIPv6 = addressed?.unusableIPv6
+                if unusableIPv6 == nil {
+                    logger.warning(
+                        "IPv6 SNAT skipped: no external_cidr6 configured on the OVN uplink",
+                        metadata: ["router": .string(routerName), "logicalIP": .string(logicalIP)])
+                }
                 // Drop any rule an earlier, since-removed v6 uplink left behind.
                 // Teardown can't: the plan still *wants* this rule (planning is
                 // pure and can't see the uplink config), so the stale rule is
@@ -479,6 +483,9 @@ extension NetworkServiceLinux: NetworkActuator {
                 // would otherwise have its hand-authored rule deleted on every
                 // reconcile.
                 try await removeManagedSNAT(router: routerName, logicalIP: logicalIP)
+                // Here the site does want IPv6, so the network must not look
+                // converged. Only this subnet's rule fails: IPv4 is already up.
+                if let unusableIPv6 { throw unusableIPv6 }
                 return
             }
             externalIP = externalIP6

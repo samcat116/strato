@@ -1210,8 +1210,8 @@ single network within a site** (Phase 2).
   - Desired state carries the address on each network. The agent uses it for the
     gateway router port, its MAC and the SNAT rules, and takes the prefix and next
     hop from `[ovn_uplink]`. An IPv4 address outside that subnet, or equal to the
-    gateway, is an error on the network. For IPv6 the agent logs the error and
-    keeps the uplink IPv4-only.
+    gateway, is an error on the network, and so is such an IPv6 address on a
+    network with IPv6. IPv4 keeps working when only the IPv6 address is wrong.
   - An address can go to another project as soon as it is free. The agent takes
     obsolete routers off the uplink before it sets up any router, so two routers
     don't hold it at once.
