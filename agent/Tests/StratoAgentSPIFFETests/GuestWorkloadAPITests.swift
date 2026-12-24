@@ -209,7 +209,9 @@ struct GuestWorkloadAPITests {
     @Test("Shutdown returns at any point of the server's life")
     func shutdownIsSafeEarly() async throws {
         func makeAPI() -> GuestWorkloadAPI {
-            GuestWorkloadAPI(guest: guest, source: DisabledGuestCredentialSource(), logger: Logger(label: "test"))
+            GuestWorkloadAPI(
+                guest: guest, source: DisabledGuestCredentialSource(), meter: GuestIdentityMeter(),
+                logger: Logger(label: "test"))
         }
         await makeAPI().shutdown()
         for _ in 0..<20 {

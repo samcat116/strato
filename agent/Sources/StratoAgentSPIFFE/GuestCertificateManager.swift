@@ -128,7 +128,7 @@ public actor GuestCertificateManager: GuestCredentialSource {
     /// - Parameter concurrentRequests: How many guests may be asking at the same
     ///   time, for a restart on a host with hundreds of them.
     public init(
-        concurrentRequests: Int = 8, timing: Timing = Timing(), meter: GuestIdentityMeter = GuestIdentityMeter(),
+        concurrentRequests: Int = 8, timing: Timing = Timing(), meter: GuestIdentityMeter,
         logger: Logger, issuer: @escaping Issuer
     ) {
         self.freeRequests = concurrentRequests

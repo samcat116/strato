@@ -41,7 +41,7 @@ public actor SandboxIdentityChannel {
     ///   ``GuestIdentityChannelProtocol/port``.
     public init(
         guest: GuestWorkload, source: any GuestCredentialSource, socketPath: String,
-        owner: GuestIdentityListener.Owner?, meter: GuestIdentityMeter = GuestIdentityMeter(), logger: Logger,
+        owner: GuestIdentityListener.Owner?, meter: GuestIdentityMeter, logger: Logger,
         retryInterval: Duration = .seconds(5),
         recordDelivery: @escaping @Sendable (GuestCredential) throws -> Void,
         setGuestSocket: @escaping @Sendable (_ open: Bool) async throws -> Void

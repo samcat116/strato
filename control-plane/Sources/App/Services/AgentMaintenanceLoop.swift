@@ -13,6 +13,9 @@ actor AgentMaintenanceLoop {
     var idleSuspensionCursor: UUID?
     private var autoUpdateTargetOverride: String?
 
+    /// An agent that hasn't been heard for longer than this is offline.
+    static let staleHeartbeatSeconds = 60
+
     init(app: Application, interval: Duration) {
         self.app = app
         self.interval = interval
@@ -101,6 +104,7 @@ actor AgentMaintenanceLoop {
         }
 
         await checkStaleAgents(at: instant)
+        await app.agentService.forgetQuietGuestIdentityReports()
         try checkTickPreconditions()
         await app.replicaBridge.verifySubscriptions()
         try checkTickPreconditions()
@@ -173,7 +177,7 @@ actor AgentMaintenanceLoop {
         guard !isShutDown, !app.didShutdown else { return }
 
         let now = instant.date
-        let staleThreshold: TimeInterval = 60  // 60 seconds
+        let staleThreshold = TimeInterval(Self.staleHeartbeatSeconds)
 
         do {
             let onlineAgents = try await Agent.query(on: app.db)

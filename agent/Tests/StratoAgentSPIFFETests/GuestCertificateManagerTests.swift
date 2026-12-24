@@ -31,7 +31,8 @@ struct GuestCertificateManagerTests {
         timing.jitter = 1...1
         timing.sleep = { try await clock.sleep($0) }
         return GuestCertificateManager(
-            concurrentRequests: concurrentRequests, timing: timing, logger: Logger(label: "test")
+            concurrentRequests: concurrentRequests, timing: timing, meter: GuestIdentityMeter(),
+            logger: Logger(label: "test")
         ) { try await authority.issue($0, $1) }
     }
 

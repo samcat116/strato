@@ -482,7 +482,9 @@ extension AgentService {
             at: instant)
         guard !agent.administrativelyOffline else { return false }
         if let agentID = agent.id?.uuidString {
-            Telemetry.recordGuestIdentityHealth(agentID: agentID, health: message.optionalGuestIdentityHealth)
+            let health = message.optionalGuestIdentityHealth
+            Telemetry.recordGuestIdentityHealth(agentID: agentID, health: health)
+            guestIdentityReportedAt[agentID] = health == nil ? nil : .now
         }
         let changesUplink = applyUplinkFacts(message, to: agent)
         if stateChanged || changesUplink { try await saveActiveAgent(agent, on: db) }
@@ -493,6 +495,20 @@ extension AgentService {
 
         app.logger.debug("Agent heartbeat updated", metadata: ["strato.agent.id": .string(message.agentID)])
         return changesUplink
+    }
+
+    /// Forget what agents said about their guests' certificates once they have
+    /// been quiet for as long as makes an agent offline. A connection can hang
+    /// without closing, and the agent may be with another replica by then, or
+    /// have been marked offline by it.
+    func forgetQuietGuestIdentityReports(
+        at now: ContinuousClock.Instant = .now, factory: (any MetricsFactory)? = nil
+    ) {
+        for (agentID, reportedAt) in guestIdentityReportedAt
+        where now - reportedAt > .seconds(AgentMaintenanceLoop.staleHeartbeatSeconds) {
+            Telemetry.removeGuestIdentityHealth(agentID: agentID, factory: factory)
+            guestIdentityReportedAt[agentID] = nil
+        }
     }
 
     /// Absent means that the agent hasn't looked since it started, not that the

@@ -107,7 +107,7 @@ public final class GuestIdentityMeter: Sendable {
             let guests = guests.filter { $0.workload.kind == kind }
             guard !guests.isEmpty || state.counts[kind] != nil else { return nil }
             return Self.health(
-                of: guests, counts: state.counts[kind] ?? Counts(), channels: state.channels.values.map { $0 },
+                of: guests, counts: state.counts[kind] ?? Counts(), channels: Array(state.channels.values),
                 newestBundles: newest, at: now)
         }
         let vms = kind(.vm), sandboxes = kind(.sandbox)

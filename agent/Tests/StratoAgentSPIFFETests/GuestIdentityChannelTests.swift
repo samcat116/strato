@@ -159,7 +159,7 @@ struct GuestIdentityChannelTests {
     func bindsPrivately() async throws {
         let api = GuestWorkloadAPI(
             guest: GuestWorkload(kind: .sandbox, id: UUID()), source: DisabledGuestCredentialSource(),
-            logger: Logger(label: "test"))
+            meter: GuestIdentityMeter(), logger: Logger(label: "test"))
         try await withDirectory { directory in
             let path = directory + "/vsock.sock_1025"
             try Data().write(to: URL(fileURLWithPath: path))
@@ -177,7 +177,7 @@ struct GuestIdentityChannelTests {
     func bindsLongPath() async throws {
         let api = GuestWorkloadAPI(
             guest: GuestWorkload(kind: .sandbox, id: UUID()), source: DisabledGuestCredentialSource(),
-            logger: Logger(label: "test"))
+            meter: GuestIdentityMeter(), logger: Logger(label: "test"))
         try await withDirectory { directory in
             let deep = directory + "/" + String(repeating: "d", count: 120)
             try FileManager.default.createDirectory(atPath: deep, withIntermediateDirectories: true)
@@ -193,7 +193,7 @@ struct GuestIdentityChannelTests {
     func refusesSymlinkedDirectory() async throws {
         let api = GuestWorkloadAPI(
             guest: GuestWorkload(kind: .sandbox, id: UUID()), source: DisabledGuestCredentialSource(),
-            logger: Logger(label: "test"))
+            meter: GuestIdentityMeter(), logger: Logger(label: "test"))
         try await withDirectory { directory in
             try FileManager.default.createDirectory(
                 atPath: directory + "/elsewhere", withIntermediateDirectories: true)

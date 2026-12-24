@@ -342,7 +342,8 @@ The control plane's own view, summed across replicas (the bundle sequence with
 
 What each host reports in its heartbeat. Agents have no metrics endpoint, so the
 control plane exports these for them. A host that has had no guest with certificates
-since its agent started reports nothing, and a host's series end when it disconnects.
+since its agent started reports nothing, and a host's series end when it disconnects
+or sends no heartbeat for a minute.
 Totals are gauges that start over with the agent.
 
 | Metric | Type | Labels | Meaning |

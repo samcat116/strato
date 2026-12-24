@@ -46,7 +46,7 @@ public actor GuestWorkloadAPI {
     public init(
         guest: GuestWorkload,
         source: any GuestCredentialSource,
-        meter: GuestIdentityMeter = GuestIdentityMeter(),
+        meter: GuestIdentityMeter,
         logger: Logger,
         beforeDelivery: @escaping @Sendable (GuestCredential) throws -> Void = { _ in }
     ) {

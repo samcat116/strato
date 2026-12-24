@@ -19,7 +19,7 @@ public actor VMGuestIdentityService {
     private var isShutDown = false
 
     public init(
-        source: any GuestCredentialSource, meter: GuestIdentityMeter = GuestIdentityMeter(), logger: Logger,
+        source: any GuestCredentialSource, meter: GuestIdentityMeter, logger: Logger,
         vmForContextID: @escaping @Sendable (UInt32) async -> UUID?
     ) {
         self.source = source
