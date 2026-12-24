@@ -250,6 +250,41 @@ struct ResourceAdmissionTests {
             #expect(row.state.pending.map(\.reservationID) == [f.key])
         }
     }
+    @Test(
+        "a workload that left the host stops holding its growth, but only once the host agrees",
+        arguments: ["deleted", "migrated"])
+    func departedWorkloadReleasesItsGrowth(_ departure: String) async throws {
+        try await withTestApp { app in
+            let f = try await fixture(app)
+            let agentID = try f.agent.requireID()
+            if departure == "deleted" {
+                try await f.vm.delete(on: app.db)
+            } else {
+                f.vm.hypervisorId = UUID().uuidString
+                try await f.vm.save(on: app.db)
+            }
+            func accept(sequence: Int64, reported: Bool, complete: Bool) async throws -> [String] {
+                let outcome = try await ResourceAdmissionService.accept(
+                    try report(
+                        f, boot: boot, sequence: sequence, acknowledgements: [], complete: complete,
+                        missingObserved: !reported),
+                    agentID: agentID, sessionID: session, inventoryComplete: true, on: app.db)
+                guard case .accepted(let released) = outcome else {
+                    Issue.record("Expected accepted resource report"); return []
+                }
+                return released
+            }
+            let boot = UUID()
+            let session = UUID()
+            // Still running there, or an inventory that cannot prove it is gone.
+            #expect(try await accept(sequence: 0, reported: true, complete: true).isEmpty)
+            #expect(try await accept(sequence: 1, reported: false, complete: false).isEmpty)
+            #expect(try await accept(sequence: 2, reported: false, complete: true) == [f.key])
+            let state = try #require(try await AgentResourceAdmission.find(agentID, on: app.db)).state
+            #expect(state.pending.isEmpty)
+        }
+    }
+
     @Test func concurrentGrowthDoesNotOversubscribeDurableCapacity() async throws {
         try await withTestApp { app in
             let f = try await fixture(app)

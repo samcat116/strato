@@ -182,7 +182,7 @@ export function SiteFormDialog({
             <fieldset className="space-y-3 rounded-md border px-4 pt-1 pb-4">
               <legend className="px-1 text-sm font-medium">Workload resource classes</legend>
               <p className="text-xs text-muted-foreground">
-                Guaranteed is the fixed default, with 1:1 CPU and memory accounting. Burstable can&apos;t be assigned until runtime enforcement is verified. These bounds limit its policy; they do not recommend safe overcommit. Changes apply to new placement and growth, and keep existing grants.
+                Guaranteed is the fixed default, with 1:1 CPU and memory accounting. Burstable lets workloads share host CPUs, and memory above a ratio of 1. These settings set its policy; the allowed ranges are not a recommendation for safe overcommit. A workload above the memory high threshold is slowed down, to a near standstill on hosts without swap, so lower it only if you raise the memory ratio. Changes apply to new placement and growth, and existing workloads keep what they have.
               </p>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 {([

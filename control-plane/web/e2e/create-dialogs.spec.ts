@@ -40,6 +40,21 @@ const images = [
     artifacts: [{ kind: "kernel", status: "ready" }, { kind: "rootfs", status: "ready" }],
   },
 ];
+const GUARANTEED = "00000000-0000-0000-0000-000000000001";
+const BURSTABLE = "00000000-0000-0000-0000-000000000002";
+/** One site can run both kinds of workload as burstable, one only VMs, one neither. */
+const sites = [
+  { id: "00000000-0000-0000-0000-0000000000a1", name: "east", burstableBackends: ["qemuVM", "jailedFirecrackerSandbox"] },
+  { id: "00000000-0000-0000-0000-0000000000a2", name: "west", burstableBackends: ["qemuVM"] },
+  { id: "00000000-0000-0000-0000-0000000000a3", name: "lab", burstableBackends: [] },
+].map((site) => ({
+  ...site,
+  status: "active",
+  resourceClasses: [
+    { kind: "guaranteed", siteID: site.id, classID: GUARANTEED, revision: 1, cpuAllocationRatio: 1, memoryAllocationRatio: 1, cpuWeight: 100, memoryHighPercent: 80 },
+    { kind: "burstable", siteID: site.id, classID: BURSTABLE, revision: 2, cpuAllocationRatio: 4, memoryAllocationRatio: 1, cpuWeight: 100, memoryHighPercent: 80 },
+  ],
+}));
 const organization = { id: "e2e-org", name: "Dialog tests", description: "", userRole: "admin" };
 
 async function fixture(page: Page) {
@@ -70,7 +85,8 @@ async function fixture(page: Page) {
     if (url.pathname === "/api/organizations") items = [organization];
     else if (url.pathname.endsWith("/projects")) {
       items = [{ id: "e2e-project", name: "platform", organizationId: "e2e-org", environments: ["development", "production"], defaultEnvironment: "development" }];
-    } else if (url.pathname.endsWith("/networks")) items = networks;
+    } else if (url.pathname === "/api/sites") items = sites;
+    else if (url.pathname.endsWith("/networks")) items = networks;
     else if (url.pathname.endsWith("/images")) items = images;
     else if (url.pathname.endsWith("/security-groups")) items = securityGroups;
     const paged = url.searchParams.has("limit") || url.searchParams.has("cursor");
@@ -225,6 +241,57 @@ test("a Firecracker VM can replace its image's kernel command line", async ({ pa
   const request = page.waitForRequest((candidate) => candidate.method() === "POST" && candidate.url().endsWith("/api/vms"));
   await dialog.getByRole("button", { name: "Create VM" }).click();
   expect((await request).postDataJSON()).toMatchObject({ cmdline: "console=ttyS0 quiet", memory: 2 * 1024 ** 3 });
+});
+
+test("a VM is created as burstable at a site that can enforce it", async ({ page }) => {
+  await fixture(page);
+  const dialog = await openDialog(page, "/vms", "Create VM");
+  await dialog.getByLabel("Name", { exact: true }).fill("dev-1");
+  await dialog.getByLabel("Disk Image").selectOption("image-1");
+  await dialog.getByLabel("Network", { exact: true }).selectOption("net-1");
+  await dialog.getByRole("tab", { name: "Compute & Storage" }).click();
+  const resourceClass = dialog.getByLabel("Resource class");
+  await expect(resourceClass).toHaveText("Guaranteed · any site");
+  await resourceClass.click();
+  await expect(page.getByRole("option", { name: "Burstable · lab (unavailable)" })).toBeDisabled();
+  await page.getByRole("option", { name: "Burstable · west" }).click();
+  await expect(dialog.getByText("shares each host CPU between up to 4 vCPUs")).toBeVisible();
+  const request = page.waitForRequest((candidate) => candidate.method() === "POST" && candidate.url().endsWith("/api/vms"));
+  await dialog.getByRole("button", { name: "Create VM" }).click();
+  expect((await request).postDataJSON()).toMatchObject({
+    resourceClass: { siteID: "00000000-0000-0000-0000-0000000000a2", classID: BURSTABLE },
+  });
+});
+
+test("a Firecracker VM can't be burstable", async ({ page }) => {
+  await fixture(page);
+  const dialog = await openDialog(page, "/vms", "Create VM");
+  await dialog.getByLabel("Disk Image").selectOption("image-1");
+  await dialog.getByRole("tab", { name: "Compute & Storage" }).click();
+  await dialog.getByLabel("Resource class").click();
+  await page.getByRole("option", { name: "Burstable · east" }).click();
+  await dialog.getByRole("tab", { name: "General" }).click();
+  await dialog.getByLabel("Disk Image").selectOption("image-2");
+  await dialog.getByRole("tab", { name: "Compute & Storage" }).click();
+  await expect(dialog.getByText("Burstable needs a QEMU VM")).toBeVisible();
+  await dialog.getByLabel("Resource class").click();
+  await expect(page.getByRole("option", { name: "Burstable · east (unavailable)" })).toBeDisabled();
+  await expect(page.getByRole("option", { name: "Guaranteed · east" })).toBeEnabled();
+});
+
+test("a sandbox is burstable only where hosts can jail it", async ({ page }) => {
+  await fixture(page);
+  const dialog = await openDialog(page, "/sandboxes", "Create Sandbox");
+  await dialog.getByLabel("Name", { exact: true }).fill("job-1");
+  await dialog.getByLabel("Resource class").click();
+  await expect(page.getByRole("option", { name: "Burstable · west (unavailable)" })).toBeDisabled();
+  await page.getByRole("option", { name: "Burstable · east" }).click();
+  await dialog.getByLabel(/^(OCI )?Image/).first().fill("alpine:3");
+  const request = page.waitForRequest((candidate) => candidate.method() === "POST" && candidate.url().endsWith("/api/sandboxes"));
+  await dialog.getByRole("button", { name: "Create Sandbox" }).click();
+  expect((await request).postDataJSON()).toMatchObject({
+    resourceClass: { siteID: "00000000-0000-0000-0000-0000000000a1", classID: BURSTABLE },
+  });
 });
 
 test("a volume is created with its environment and I/O limits", async ({ page }) => {

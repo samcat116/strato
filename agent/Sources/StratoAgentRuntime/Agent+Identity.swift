@@ -222,6 +222,9 @@ extension Agent {
         // Windows-shaped placement.
         var hostPreflightReport: HostPreflight.Report? = nil
         var tpmAvailable = isSimulationMode
+        // Mock backends hold no cgroups to read back, so a simulated agent
+        // reports none and only ever receives guaranteed workloads.
+        var burstableSupport: [BurstableHostSupport] = []
         if isSimulationMode {
             hypervisors = Agent.simulatedHypervisorSupport()
         } else {
@@ -253,6 +256,8 @@ extension Agent {
             let versioned = HypervisorProbe.stampingFirecrackerVersion(
                 probed,
                 version: await HypervisorProbe.firecrackerVersion(binaryPath: configuration.firecrackerBinaryPath))
+            burstableSupport.append(
+                .qemu(libvirtUsable: versioned.contains { $0.type == .qemu && $0.available }))
             let liveMigrationEndpoint = await refreshLiveMigrationEndpoint(
                 qemuAvailable: versioned.contains { $0.type == .qemu && $0.available })
             hypervisors = versioned.map { support in
@@ -295,6 +300,13 @@ extension Agent {
             sandboxJailerUIDRangeBlockedReason = nil
         }
         await sandboxRuntime?.updateJailerBlockedReason(sandboxJailCreationBlockedReason)
+        if !isSimulationMode, sandboxRuntime != nil {
+            burstableSupport.append(
+                .jailedSandbox(
+                    jailsNewSandboxes: sandboxJailNewSandboxes,
+                    jailerBlockedReason: sandboxJailCreationBlockedReason))
+        }
+        await applyBurstableSupport(burstableSupport)
         let networkCapability = currentNetworkCapability()
 
         // Sandbox runtime: probed on the same cadence, gated on Firecracker
@@ -406,6 +418,7 @@ extension Agent {
             // tool gates. Reporting the initialized supervisor rather than the
             // config bit makes every failure path ineligible by default.
             metadataServiceCapable: metadataServers != nil,
+            resourceClassEnforcement: burstableSupport.map(\.enforcement),
             dependencyObservations: dependencyObservations
         )
 

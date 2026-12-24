@@ -414,12 +414,12 @@ public extension HypervisorService {
         vmId: String, application: ResourceEnforcementProducer.Application,
         desired: BurstableResourceLimits
     ) async -> WorkloadResourceLimitsEvidence {
-        .sample(limits: desired, ownedPath: nil, pageSize: BurstableCgroupEnforcement.hostPageSizeBytes)
+        .sample(limits: desired, boundary: nil, pageSize: BurstableCgroupEnforcement.hostPageSizeBytes)
     }
 
     func resourceLimitsEvidence(vmId: String, desired: BurstableResourceLimits) async -> WorkloadResourceLimitsEvidence
     {
-        .sample(limits: desired, ownedPath: nil, pageSize: BurstableCgroupEnforcement.hostPageSizeBytes)
+        .sample(limits: desired, boundary: nil, pageSize: BurstableCgroupEnforcement.hostPageSizeBytes)
     }
     func bootstrapWorkloadIDs() async -> Set<String>? { nil }
 

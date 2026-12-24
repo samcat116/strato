@@ -76,7 +76,11 @@ public enum DomainBurstableTuning {
             metadata.append(
                 DomainXMLNode(
                     "stratoResourceClass",
-                    [("guestBytes", effectiveGrant.map(String.init)), ("xmlns", metadataNamespace)], text: encoded))
+                    [
+                        ("guestBytes", effectiveGrant.map(String.init)),
+                        ("overheadBytes", effectiveGrant.map { String(limits.memoryMaxBytes - $0) }),
+                        ("xmlns", metadataNamespace),
+                    ], text: encoded))
             if domain.child(named: "metadata") == nil {
                 domain.insert(metadata, at: 0)
             } else {
@@ -110,6 +114,17 @@ public enum DomainBurstableTuning {
         guard let raw = node?.attribute("guestBytes") else { return nil }
         guard let bytes = Int64(raw), bytes > 0 else {
             throw DomainInventoryError.unparseable("Invalid admitted guest grant")
+        }
+        return bytes
+    }
+
+    /// The allowance for QEMU itself that the recorded limits were made with.
+    public static func acknowledgedOverhead(in xml: String) throws -> Int64? {
+        _ = try resourceClass(in: xml)
+        let node = try DomainXMLNode.parse(xml).child(named: "metadata")?.child(named: "stratoResourceClass")
+        guard let raw = node?.attribute("overheadBytes") else { return nil }
+        guard let bytes = Int64(raw), bytes >= 0 else {
+            throw DomainInventoryError.unparseable("Invalid admitted QEMU allowance")
         }
         return bytes
     }

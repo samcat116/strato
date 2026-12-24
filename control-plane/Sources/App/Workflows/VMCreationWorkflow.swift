@@ -204,6 +204,7 @@ enum VMCreationWorkflow {
             let compatible = image.compatibleHypervisors()
             chosenHypervisor = compatible.count == 1 ? compatible.first! : .qemu
         }
+        try WorkloadResourceClassService.requireEnforceable(resourceClass, hypervisorType: chosenHypervisor)
 
         let usesManagedNetworking = chosenHypervisor != .appleVirtualization
         if chosenHypervisor == .appleVirtualization {

@@ -25,7 +25,7 @@ extension FirecrackerSandboxRuntime {
         _ = try limits.kernelMemoryBytes(pageSize: pageSize)
         return { pid, ownedPath in
             try BurstableCgroupEnforcement.verify(
-                processID: pid, ownedPath: ownedPath, expectedPath: expectedPath,
+                processID: pid, boundary: .init(path: ownedPath), expected: .init(path: expectedPath),
                 limits: limits, pageSize: pageSize)
         }
     }
@@ -53,7 +53,7 @@ extension FirecrackerSandboxRuntime {
             }
             return evidence
         } catch {
-            return .sample(limits: desired, ownedPath: nil, pageSize: BurstableCgroupEnforcement.hostPageSizeBytes)
+            return .sample(limits: desired, boundary: nil, pageSize: BurstableCgroupEnforcement.hostPageSizeBytes)
         }
     }
 
@@ -65,11 +65,12 @@ extension FirecrackerSandboxRuntime {
         do {
             return try await client.readOwnedCgroup(vmId: sandboxId) { pid, path in
                 try BurstableCgroupEnforcement.verifyOwnership(
-                    processID: pid, ownedPath: path, expectedPath: expectedPath)
-                return .sample(limits: desired, ownedPath: path, pageSize: pageSize, ownershipVerified: true)
+                    processID: pid, boundary: .init(path: path), expected: .init(path: expectedPath))
+                return .sample(
+                    limits: desired, boundary: .init(path: path), pageSize: pageSize, ownershipVerified: true)
             }
         } catch {
-            return .sample(limits: desired, ownedPath: nil, pageSize: pageSize)
+            return .sample(limits: desired, boundary: nil, pageSize: pageSize)
         }
     }
 

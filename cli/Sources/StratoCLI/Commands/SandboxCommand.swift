@@ -59,6 +59,12 @@ struct SandboxCommand: AsyncParsableCommand {
                     table.addRow(["status", sandbox.status.rawValue])
                     table.addRow(["environment", sandbox.environment])
                     table.addRow(["cpus", String(sandbox.cpus)])
+                    table.addRow([
+                        "resource class",
+                        resourceClassSummary(
+                            kind: sandbox.resourceClassKind?.rawValue, reservation: sandbox.admittedReservation,
+                            effectiveMemoryBytes: sandbox.effectiveMemoryReservationBytes),
+                    ])
                     table.addRow(["exit code", sandbox.exitCode.map(String.init) ?? ""])
                     if let suspension = sandbox.suspension {
                         table.addRow(["checkpoint", suspension.checkpointId])
@@ -98,10 +104,10 @@ struct SandboxCommand: AsyncParsableCommand {
         var cpus: Int?
 
         @Option(
-            name: .long, help: "Resource class site UUID; use with --resource-class-id. Omission selects guaranteed.")
+            name: .long, help: "Resource class site UUID; use with --resource-class-id. Omit both for guaranteed.")
         var resourceClassSite: String?
 
-        @Option(name: .long, help: "Site-scoped class UUID. Burstable requires verified runtime enforcement.")
+        @Option(name: .long, help: "Class UUID, from `strato resource-class list`.")
         var resourceClassId: String?
 
         @Option(name: .long, help: "Guest memory in bytes.")

@@ -39,7 +39,9 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
     let logger: Logger
     let client: FirecrackerClient
     /// Supplied only by a validated backend capability owner; production defaults to unsupported.
-    let burstableEnforcement: WorkloadResourceClassEnforcement?
+    /// What this host can prove about burstable sandboxes. Set at registration,
+    /// like the jailer's state; until then burstable work is refused.
+    var burstableEnforcement: WorkloadResourceClassEnforcement?
     let imageService: SandboxImageService
     let socketDirectory: String
     let sandboxStoragePath: String
@@ -316,7 +318,6 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
         warmCacheBudgetBytes: Int64? = nil,
         snapshotTransfer: SnapshotArtifactTransfer? = nil,
         guestCredentials: any GuestCredentialSource = DisabledGuestCredentialSource(),
-        burstableEnforcement: WorkloadResourceClassEnforcement? = nil,
         suspensionRestoreLimit: Int = 2,
         suspensionRestoreTimeoutSeconds: Int = StageBudget.checkpointSeconds,
         idlePolicy: SandboxIdlePolicy = SandboxIdlePolicy.defaults,
@@ -337,8 +338,6 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
         self.restoreAdmission = admission
         self.logger = logger
         self.client = client
-        self.burstableEnforcement =
-            burstableEnforcement?.backend == .jailedFirecrackerSandbox ? burstableEnforcement : nil
         self.imageService = imageService
         self.socketDirectory = socketDirectory
         self.sandboxStoragePath = sandboxStoragePath
@@ -444,6 +443,10 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
 
     func updateJailerBlockedReason(_ reason: String?) async {
         jailerBlockedReason = reason
+    }
+
+    func updateBurstableEnforcement(_ enforcement: WorkloadResourceClassEnforcement) async {
+        burstableEnforcement = enforcement.backend == .jailedFirecrackerSandbox ? enforcement : nil
     }
 
     /// In-flight import downloads, keyed by snapshot id, so a fork fan-out

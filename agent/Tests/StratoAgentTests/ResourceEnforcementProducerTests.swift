@@ -52,7 +52,9 @@ struct ResourceEnforcementProducerTests {
             path + "/cpu.weight": String(limits.cpuWeight), path + "/cpu.max": "max 100000",
         ]
         mutate(&files)
-        return .sample(limits: limits, ownedPath: path, pageSize: 4096, ownershipVerified: owner) { files[$0] }
+        return .sample(limits: limits, boundary: .init(path: path), pageSize: 4096, ownershipVerified: owner) {
+            files[$0]
+        }
     }
     private func finish(
         _ producer: inout ResourceEnforcementProducer, _ application: ResourceEnforcementProducer.Application,

@@ -9981,8 +9981,10 @@ export interface components {
         /** @description An availability zone: the agents that share one OVN deployment, so a logical network pinned to the site can span its nodes. */
         SiteDetail: {
             resourceClasses?: components["schemas"]["WorkloadResourceClassSnapshot"][];
-            /** @description False until verified STR272 runtime enforcement is available. */
+            /** @description Whether an online host in this site can enforce the burstable class, for at least one kind of workload. Placement still refuses hosts that are under pressure or full. */
             burstableAdmissionAvailable?: boolean;
+            /** @description Kinds of workload that an online host in this site can run in the burstable class: QEMU VMs, and sandboxes that run in the jailer. */
+            burstableBackends?: ("qemuVM" | "jailedFirecrackerSandbox")[];
             /** Format: uuid */
             id: string;
             name: string;
@@ -11466,14 +11468,14 @@ export interface components {
                 [key: string]: string;
             };
         };
-        /** @description Site-scoped class selection. Omission preserves guaranteed placement; burstable assignment currently fails closed. */
+        /** @description Site-scoped class selection, which pins placement to that site. Omission means guaranteed. Burstable works for QEMU VMs and sandboxes, on hosts that can enforce its limits and are not under pressure. */
         WorkloadResourceClassReference: {
             /** Format: uuid */
             siteID: string;
             /** Format: uuid */
             classID: string;
         };
-        /** @description Configuration ceilings are policy bounds, not recommendations for safe overcommit. Guaranteed is immutable at 1:1; burstable is explicit and requires verified runtime enforcement. Catalog changes affect new placement and growth only, never existing grants or generations. */
+        /** @description Configuration ceilings are policy bounds, not recommendations for safe overcommit. Guaranteed is immutable at 1:1; burstable is explicit and needs a host that can enforce its limits. Catalog changes affect new placement and growth only, never existing grants or generations. */
         WorkloadResourceClassPolicy: {
             /** @enum {string} */
             kind: "guaranteed" | "burstable";
@@ -11482,7 +11484,7 @@ export interface components {
             /** Format: double */
             memoryAllocationRatio: number;
             cpuWeight: number;
-            /** @description Guaranteed requires 100; burstable requires 1 through 99. Denominator is current guest grant, before backend overhead. */
+            /** @description Guaranteed requires 100; burstable requires 1 through 99 and defaults to 99. Above this share of its memory, the host slows the workload down, on hosts without swap to a near standstill. Lower it only together with a memory ratio above 1. The denominator is the current guest grant, before backend overhead. */
             memoryHighPercent: number;
             /** @enum {string} */
             hardLimitPolicy: "guestAndBackend";

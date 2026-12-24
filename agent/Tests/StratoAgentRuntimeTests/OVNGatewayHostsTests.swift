@@ -8,6 +8,46 @@ import Testing
 
 @testable import StratoAgentRuntime
 
+/// STR-438: what the agent asks for on the outside network before it takes a
+/// gateway over.
+@Suite("Gateway probes")
+struct GatewayProbeTests {
+    private func port(_ name: String, _ network: String, mac: String = "02:00:00:00:00:01") -> OVNLogicalRouterPort {
+        OVNLogicalRouterPort(name: name, mac: mac, networks: [network])
+    }
+
+    @Test("An answer on a shared address stands for every router that uses it")
+    func sharedAddress() {
+        let probes = NetworkServiceLinux.gatewayProbes(
+            for: [
+                port("lrp-ext-a", "203.0.113.2/24"), port("lrp-ext-b", "203.0.113.2/24"),
+                port("lrp-ext-c", "203.0.113.17/24", mac: "02:00:00:00:00:03"),
+            ], among: [])
+        #expect(
+            probes == [
+                nil: [
+                    UplinkProbeTarget(address: "203.0.113.2", mac: "02:00:00:00:00:01"): ["lrp-ext-a", "lrp-ext-b"],
+                    UplinkProbeTarget(address: "203.0.113.17", mac: "02:00:00:00:00:03"): ["lrp-ext-c"],
+                ]
+            ])
+    }
+
+    @Test("A router on its own untagged switch isn't asked for in the VLAN of the shared switch")
+    func untaggedOwnSwitch() {
+        let probes = NetworkServiceLinux.gatewayProbes(
+            for: [
+                port("lrp-ext-a", "203.0.113.2/24"), port("lrp-ext-b", "203.0.113.3/24"),
+                port("lrp-ext-c", "203.0.113.4/24"),
+            ],
+            among: [
+                OVNLogicalSwitchPort(name: "ln-uplink", tag: 40), OVNLogicalSwitchPort(name: "ln-ext-a"),
+                OVNLogicalSwitchPort(name: "ln-ext-b", tag: 50),
+            ])
+        let ports = probes.mapValues { Set($0.values.joined()) }
+        #expect(ports == [nil: ["lrp-ext-a"], 50: ["lrp-ext-b"], 40: ["lrp-ext-c"]])
+    }
+}
+
 /// STR-438: the rows that bind a project router to its gateway hosts, against a
 /// real `ovsdb-server`. Skipped without the packages that
 /// `OVNTopologyHandoverFenceTests` needs.
@@ -89,12 +129,126 @@ final class OVNGatewayHostsTests {
 
             // The first choice is drained, and then the last usable host.
             try await bind(site("nc", String(three.chassis[1].dropFirst("ovn-".count))))
-            #expect(try await order(manager) == ([three.chassis[1], "ovn-nc"], 0))
+            #expect(try await order(manager) == ([three.chassis[1]], 0))
             try await bind(site())
-            #expect(try await order(manager) == ([three.chassis[1], "ovn-nc"], 0))
+            #expect(try await order(manager) == ([three.chassis[1]], 0))
 
             try await bind(nil)
             #expect(try await order(manager) == (["ovn-nc"], 0))
+        }
+    }
+
+    // MARK: - Two hosts
+
+    /// An agent on the host `ovn-nc`, at a site where `ovn-b` is the other one.
+    private func withTwoHosts(
+        _ body: (NetworkServiceLinux, OVNManager) async throws -> Void
+    ) async throws {
+        try await withNorthbound { northbound in
+            let agent = try await northbound.agent()
+            try await agent.ensureRouter(router)
+            try await agent.ensureExternalSwitch(for: router, physnet: "physnet-strato")
+            try await agent.ensureGatewayPort(for: router, mac: "0a:00:00:00:00:01", cidrs: ["203.0.113.17/24"])
+            await agent.setSiteUplink(site("nc", "b"))
+            try await agent.ensureGatewayChassis(for: router, networkController: "ovn-nc")
+            try await body(agent, try await northbound.manager())
+        }
+    }
+
+    @Test("With two hosts, the agent moves the gateway when its host stops answering, and later back")
+    func twoHostFailover() async throws {
+        try await withTwoHosts { agent, manager in
+            let start = ContinuousClock.now
+            func check(_ up: Set<String>, after seconds: Int) async throws -> [String] {
+                try await agent.checkGateways(
+                    networkController: "ovn-nc", up: up, at: start + .seconds(seconds), inUse: { _ in [] })
+                return try await order(manager).chassis
+            }
+            #expect(try await check(["ovn-b"], after: 0) == ["ovn-b"])
+            #expect(try await check([], after: 5) == ["ovn-nc"])
+            let rows = try await manager.getGatewayChassis()
+            #expect(rows.map(\.name) == ["lrp-ext-a-ovn-nc"])
+            // The next sync doesn't undo it.
+            try await agent.ensureGatewayChassis(for: router, networkController: "ovn-nc")
+            #expect(try await order(manager).chassis == ["ovn-nc"])
+            #expect(try await check(["ovn-b"], after: 10) == ["ovn-nc"])
+            #expect(try await check(["ovn-b"], after: 69) == ["ovn-nc"])
+            #expect(try await check(["ovn-b"], after: 70) == ["ovn-b"])
+        }
+    }
+
+    @Test("A host that only lost its tunnels keeps the gateway for as long as it answers outside")
+    func unreachableButInUse() async throws {
+        try await withTwoHosts { agent, manager in
+            let start = ContinuousClock.now
+            func check(_ up: Set<String>, after seconds: Int, inUse: Set<String>) async throws -> [String] {
+                try await agent.checkGateways(
+                    networkController: "ovn-nc", up: up, at: start + .seconds(seconds),
+                    inUse: { ports in inUse.intersection(ports.map(\.name)) })
+                return try await order(manager).chassis
+            }
+            let before = try await check(["ovn-b"], after: 0, inUse: [])
+            let cutOff = try await check([], after: 5, inUse: [router.externalRouterPortName])
+            let gone = try await check([], after: 6, inUse: [])
+            #expect([before, cutOff, gone] == [["ovn-b"], ["ovn-b"], ["ovn-nc"]])
+        }
+    }
+
+    @Test("A gateway that an operator binds to another host while the agent asks outside stays as it is")
+    func operatorBindsMeanwhile() async throws {
+        try await withTwoHosts { agent, manager in
+            let start = ContinuousClock.now
+            let port = router.externalRouterPortName
+            try await agent.checkGateways(networkController: "ovn-nc", up: ["ovn-b"], at: start, inUse: { _ in [] })
+            try await agent.checkGateways(networkController: "ovn-nc", up: [], at: start + .seconds(5)) { _ in
+                _ = try await manager.createGatewayChassis(
+                    OVNGatewayChassis(name: "operator", chassis_name: "ovn-other", priority: 1), onRouterPort: port)
+                return []
+            }
+            #expect(try await order(manager).chassis == ["ovn-b", "ovn-other"])
+        }
+    }
+
+    @Test("A replaced network controller can't move a gateway anymore")
+    func replacedControllerMovesNothing() async throws {
+        try await withTwoHosts { agent, manager in
+            #expect(await agent.admitTopologyWriter(epoch: 1) == .fenced(epoch: 1))
+            await agent.setTopologyEpoch(1)
+            _ = try await manager.claimWriterEpoch(2, key: NetworkServiceLinux.topologyEpochKey)
+            let start = ContinuousClock.now
+            try await agent.checkGateways(
+                networkController: "ovn-nc", up: ["ovn-b"], at: start, inUse: { _ in [] })
+            await #expect(throws: (any Error).self) {
+                try await agent.checkGateways(
+                    networkController: "ovn-nc", up: [], at: start + .seconds(5), inUse: { _ in [] })
+            }
+            #expect(try await order(manager).chassis == ["ovn-b"])
+        }
+    }
+
+    @Test("The router that keeps an eye on the tunnels follows the hosts, and the network plan leaves it alone")
+    func gatewayProbe() async throws {
+        try await withTwoHosts { agent, manager in
+            func probed() async throws -> Set<String> {
+                let port = try #require(await manager.getLogicalRouterPort(named: "lrp-gateway-probe"))
+                let refs = try #require(port.gateway_chassis)
+                return Set(
+                    try await manager.getGatewayChassis().filter { refs.contains($0.uuid ?? "") }.map(\.chassis_name))
+            }
+            try await agent.ensureGatewayProbe(hosts: ["ovn-b", "ovn-nc"])
+            #expect(try await probed() == ["ovn-b", "ovn-nc"])
+            let uuid = try await manager.getLogicalRouter(named: "lr-gateway-probe")?.uuid
+            try await agent.ensureGatewayProbe(hosts: ["ovn-c", "ovn-nc"])
+            #expect(try await probed() == ["ovn-c", "ovn-nc"])
+            #expect(try await manager.getLogicalRouter(named: "lr-gateway-probe")?.uuid == uuid)
+
+            let observed = try await agent.observeTopology()
+            #expect(observed.routerNames == ["lr-a"] && !observed.routerPortNames.contains("lrp-gateway-probe"))
+
+            // One gateway host is left.
+            await agent.setSiteUplink(site("nc"))
+            try await agent.reconcileGatewayWatch()
+            #expect(try await manager.getLogicalRouters().map(\.name) == ["lr-a"])
         }
     }
 
@@ -124,6 +278,40 @@ final class OVNGatewayHostsTests {
         }
     }
 
+    /// The outside network still reaches the others there, or they were moved.
+    @Test("A new router that shares an uplink address goes to the host that has the address now")
+    func newRouterFollowsSharedAddress() async throws {
+        try await withNorthbound { northbound in
+            let agent = try await northbound.agent()
+            let manager = try await northbound.manager()
+            await agent.setSiteUplink(site("nc", "b"))
+            func add(_ key: String) async throws -> [String] {
+                let router = DesiredRouter(name: "lr-\(key)", routerKey: key, ports: [], snatSubnets: [])
+                try await agent.ensureRouter(router)
+                try await agent.ensureExternalSwitch(for: router, physnet: "physnet-strato")
+                try await agent.ensureGatewayPort(for: router, mac: "0a:00:00:00:00:01", cidrs: ["203.0.113.2/24"])
+                try await agent.ensureGatewayChassis(for: router, networkController: "ovn-nc")
+                return try await order(manager, of: router).chassis
+            }
+            // Relative to the clock, which decides about new routers.
+            let now = ContinuousClock.now
+            func check(_ up: Set<String>, secondsAgo: Int, inUse: Set<String> = []) async throws {
+                try await agent.checkGateways(
+                    networkController: "ovn-nc", up: up, at: now - .seconds(secondsAgo),
+                    inUse: { ports in inUse.intersection(ports.map(\.name)) })
+            }
+            #expect(try await add("p") == ["ovn-b"])
+            try await check(["ovn-b"], secondsAgo: 40)
+            try await check([], secondsAgo: 30, inUse: ["lrp-ext-p"])
+            // Only the tunnels are gone.
+            #expect(try await add("q") == ["ovn-b"])
+            try await check([], secondsAgo: 20)
+            // The host is back, but not for long.
+            try await check(["ovn-b"], secondsAgo: 10)
+            #expect(try await add("r") == ["ovn-nc"])
+        }
+    }
+
     @Test("The current gateway is what OVN reports, for the networks of that router")
     func currentGateway() async throws {
         try await withNorthbound { northbound in
@@ -145,6 +333,7 @@ final class OVNGatewayHostsTests {
 
 extension NetworkServiceLinux {
     fileprivate func setSiteUplink(_ settings: DesiredSiteUplink?) { siteUplink = settings }
+    fileprivate func setTopologyEpoch(_ epoch: UInt64) { topologyEpoch = epoch }
     fileprivate func setUplinkPortNames(_ names: [UUID: String]) { uplinkPortNames = names }
 }
 #endif
