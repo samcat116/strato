@@ -157,6 +157,7 @@ The same holds for everything else that ends a certificate:
 | Moved to another host | The new host gets a new key, and the old host is refused | The old one is valid until it expires |
 | Project moved to another organization | Stops until you turn it on again, then under a new name | Valid until they expire |
 | `strato-agent` restarts | Every guest on the host gets a new key and certificate | Valid until they expire |
+| Host's agent [forced offline](#a-host-is-compromised) | No more renewals for any guest on it. The host stops serving each certificate when its renewal is refused | Valid until they expire |
 | Host unreachable | It can't renew, but goes on serving what it has | Valid until they expire |
 | Restored in place from a snapshot | Continues with the same name | A restored guest may hold a key from the time of the snapshot |
 
@@ -260,7 +261,7 @@ On the host, `journalctl -u strato-agent`:
 | `Obtained a guest certificate`, `Renewed a guest certificate` | Healthy |
 | `Could not obtain a guest certificate` | It retries by itself, at least every few minutes. `servingUntil` says how long the guest is still fine |
 | `Guest identity expired before it was renewed` | The guest has no certificate now |
-| `Guest identity withheld` | The control plane said no. `reason` is `disabled` or `not_placed` |
+| `Guest identity withheld` | The control plane said no. `not_placed` means that the guest is stopped, deleted or on another host. `disabled` means that certificates are off, its project moved to another organization, or this agent is forced offline |
 | `Cannot listen for VM guest identity connections yet` | `/dev/vhost-vsock` is missing. Load the module |
 | `This sandbox's guest is too old to receive an identity` | Update the sandbox guest image on the host, then create the sandbox again |
 | `Could not switch the sandbox identity channel yet` | The sandbox didn't answer. It retries |
@@ -279,7 +280,7 @@ The metric's `outcome` and the audit event's `reason`:
 | `not_running` | Normal while a guest stops |
 | `organization_mismatch` | The project moved to another organization. Turn certificates off and on again |
 | `guest_not_found` | The guest was deleted |
-| `no_client_certificate`, `unauthenticated`, `unknown_agent` | The agent didn't prove who it is. Check its [enrollment](/deployment/agents) and SPIRE agent. If you don't know the caller, treat it as an attack |
+| `no_client_certificate`, `unauthenticated`, `unknown_agent` | The agent couldn't prove who it is, or it is forced offline or deregistered. Check its [enrollment](/deployment/agents) and SPIRE agent. If you don't know the caller, treat it as an attack |
 | `rate_limited` | One agent asks far too often |
 | `invalid_request` | The agent and the control plane are too far apart in version |
 
@@ -330,19 +331,18 @@ notify the host, which can take up to a minute to notice.
 
 The host holds the keys of every guest on it.
 
-1. Turn certificates off for each of those guests. The control plane then refuses
-   to renew them, whatever the host does.
-2. Remove their names from the services that accept them, at least until the last
-   certificate has expired.
-3. Hold the agent offline with `POST /api/agents/<agent ID>/actions/force-offline`,
-   so that the host gets no new guests.
-4. Cut the host off from the network, or deregister its agent.
-5. Create the guests again on another host.
+1. Hold its agent offline. From then on, the control plane refuses it
+   certificates and JWTs for all of its guests, and gives it no new ones:
 
-Step 3 alone isn't enough. An agent that is held offline can still ask for
-certificates and JWTs of the guests placed on it. Deregistering takes away its own
-identity and so stops both, but it also deletes the record that its VMs are placed
-on, so do it only for a host that you are giving up.
+   ```bash
+   curl -X POST https://strato.example.com/api/agents/<agent ID>/actions/force-offline \
+     -H "Authorization: Bearer $STRATO_API_KEY"
+   ```
+
+2. Remove the names of its guests from the services that accept them, at least
+   until the last certificate has expired.
+3. Create the guests again on another host. They get new names.
+4. Don't resume the agent. Reinstall the host and enroll it as a new one.
 
 ### An organization's signing key is compromised
 
