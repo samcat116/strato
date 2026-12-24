@@ -328,9 +328,11 @@ struct ResolverHostPortReconcilerTests {
     private let b = UUID(uuidString: "BBBBBBBB-0000-0000-0000-000000000002")!
     private let pair = ["169.254.1.0", "fd00:ec2:1::100"]
 
-    private func observed(_ networkId: UUID, addresses: [String]) -> ObservedResolverHostPort {
+    private func observed(
+        _ networkId: UUID, addresses: [String], isIntact: Bool = true
+    ) -> ObservedResolverHostPort {
         ObservedResolverHostPort(
-            networkId: networkId, interfaceName: "rsvaaaa00000000", addresses: addresses)
+            networkId: networkId, interfaceName: "rsvaaaa00000000", addresses: addresses, isIntact: isIntact)
     }
 
     @Test("A network with no foot is realized")
@@ -346,6 +348,17 @@ struct ResolverHostPortReconcilerTests {
             ResolverHostPortReconciler.actions(
                 desired: [a: pair], observed: [observed(a, addresses: pair)]
             ).isEmpty)
+    }
+
+    @Test("A foot that a host restart left without its addresses is realized again")
+    func lostStateRebuilds() {
+        // Open vSwitch brings the port back with the stamp it had, so the
+        // stamped addresses still match.
+        #expect(
+            ResolverHostPortReconciler.actions(
+                desired: [a: pair, b: pair],
+                observed: [observed(a, addresses: pair, isIntact: false), observed(b, addresses: pair)])
+                == [.realize(networkId: a, addresses: pair)])
     }
 
     @Test("A foot built for a different pair is realized again")
@@ -391,5 +404,89 @@ struct ResolverHostPortReconcilerTests {
                 .realize(networkId: a, addresses: pair),
                 .realize(networkId: b, addresses: pair),
             ])
+    }
+}
+
+/// Whether a foot still has what it was built with. The JSON is what iproute2
+/// 6.19 printed on Ubuntu 26.04.
+@Suite("Resolver Host Network")
+struct ResolverHostNetworkTests {
+    private let networkId = UUID(uuidString: "3F2504E0-4F89-11D3-9A0C-0305E82C3301")!
+    private let device = "rsv3f2504e04f89"
+    private let pair = ["169.254.1.0", "fd00:ec2:1::100"]
+
+    private func link(up: Bool = true, addresses: String) -> String {
+        """
+        [{"ifindex":7,"ifname":"\(device)","flags":["BROADCAST","MULTICAST"\(up ? #","UP","LOWER_UP""# : "")],\
+        "mtu":1500,"operstate":"UNKNOWN","link_type":"ether","address":"02:03:9a:0c:03:05",\
+        "addr_info":[\(addresses)]}]
+        """
+    }
+    private let bothAddresses = """
+        {"family":"inet","local":"169.254.1.0","prefixlen":32,"scope":"global","label":"rsv3f2504e04f89"},\
+        {"family":"inet6","local":"fd00:ec2:1::100","prefixlen":128,"scope":"global"},\
+        {"family":"inet6","local":"fe80::3:9aff:fe0c:305","prefixlen":64,"scope":"link"}
+        """
+    private func rules(_ source: String) -> String {
+        """
+        [{"priority":0,"src":"all","table":"local"},{"priority":32765,"src":"\(source)","table":"20256"},\
+        {"priority":32766,"src":"all","table":"main"}]
+        """
+    }
+    private func routes(_ source: String) -> String {
+        """
+        [{"dst":"default","dev":"\(device)","table":"20256","scope":"link","prefsrc":"\(source)","flags":[]},\
+        {"dst":"default","gateway":"192.0.2.1","dev":"eth0","flags":[]}]
+        """
+    }
+
+    private func isIntact(
+        link: String? = nil, rules4: String? = nil, rules6: String? = nil, routes4: String? = nil,
+        routes6: String? = nil, addresses: [String]? = nil
+    ) throws -> Bool {
+        try ResolverHostNetwork(
+            addressJSON: link ?? self.link(addresses: bothAddresses),
+            ruleJSON: rules4 ?? rules(pair[0]), ruleJSON6: rules6 ?? rules(pair[1]),
+            routeJSON: routes4 ?? routes(pair[0]), routeJSON6: routes6 ?? routes(pair[1])
+        ).isIntact(device, networkId: networkId, addresses: addresses ?? pair)
+    }
+
+    @Test("A foot with its addresses, rules and routes is intact")
+    func complete() throws {
+        #expect(try isIntact())
+    }
+
+    @Test("The device that Open vSwitch makes after a host restart is not")
+    func afterHostRestart() throws {
+        #expect(try !isIntact(link: link(up: false, addresses: ""), rules4: "[]", rules6: "", routes4: "", routes6: ""))
+        #expect(try !isIntact(link: "[]"))
+    }
+
+    @Test("Losing any one part is noticed")
+    func partlyLost() throws {
+        let v4Only = #"{"family":"inet","local":"169.254.1.0","prefixlen":32,"scope":"global"}"#
+        #expect(try !isIntact(link: link(up: false, addresses: bothAddresses)))
+        #expect(try !isIntact(link: link(addresses: v4Only)))
+        #expect(try !isIntact(rules4: "[]"))
+        #expect(try !isIntact(rules6: "[]"))
+        #expect(try !isIntact(routes4: "[]"))
+        #expect(try !isIntact(routes6: "[]"))
+    }
+
+    @Test("Rules and routes for something else don't count")
+    func foreignRouting() throws {
+        #expect(try !isIntact(rules4: rules("169.254.1.1")))
+        #expect(try !isIntact(rules4: #"[{"priority":9,"src":"169.254.1.0","srclen":24,"table":"20256"}]"#))
+        #expect(try !isIntact(rules4: #"[{"priority":9,"src":"169.254.1.0","table":"main"}]"#))
+        #expect(try !isIntact(routes4: #"[{"dst":"default","dev":"eth0","table":"20256","flags":[]}]"#))
+    }
+
+    @Test("A host without IPv6 only needs the IPv4 half")
+    func withoutIPv6() throws {
+        let network = try ResolverHostNetwork(
+            addressJSON: link(addresses: bothAddresses), ruleJSON: rules(pair[0]), ruleJSON6: nil,
+            routeJSON: routes(pair[0]), routeJSON6: nil)
+        #expect(network.isIntact(device, networkId: networkId, addresses: [pair[0]]))
+        #expect(!network.isIntact(device, networkId: networkId, addresses: pair))
     }
 }
