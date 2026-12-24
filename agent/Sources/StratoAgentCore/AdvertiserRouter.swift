@@ -44,9 +44,11 @@ public struct AdvertiserRouter: Equatable, Sendable {
             // Without a host to live on, OVN installs no routes for a router.
             "chassis": chassis,
             "dynamic-routing": "true",
-            // Floating IPs, and the addresses that project routers translate to.
-            // OVN reads both from the other routers on the switch.
-            "dynamic-routing-redistribute": "nat",
+            // Floating IPs, the addresses that project routers translate to, and
+            // the addresses of load balancers. OVN reads them from the other
+            // routers on the switch. It adds load balancers' addresses inside a
+            // project too, which FRR's filter doesn't let out.
+            "dynamic-routing-redistribute": "lb,nat",
             // Only what lives on this host.
             "dynamic-routing-redistribute-local-only": "true",
             // Routes that FRR learned are the kernel's, not OVN's.

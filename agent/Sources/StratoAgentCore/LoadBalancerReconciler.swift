@@ -123,8 +123,11 @@ public enum LoadBalancerBackendHealthMapper {
 /// OVN or requiring an OVSDB daemon.
 public protocol LoadBalancerActuator: Sendable {
     func observeManagedLoadBalancers() async throws -> [ManagedLoadBalancerObservation]
+    /// `outsideAddresses` are the floating IPs that lead to the load balancer.
+    /// It answers on them as it does on its own address.
     func ensureLoadBalancer(
         _ desired: DesiredLoadBalancer,
+        outsideAddresses: [String],
         networkID: UUID,
         routerName: String,
         switchNames: Set<String>,
@@ -154,6 +157,7 @@ public struct LoadBalancerReconcileOutcome: Sendable {
 public enum LoadBalancerReconciler {
     private struct Placement: Sendable {
         let desired: DesiredLoadBalancer
+        let outsideAddresses: [String]
         let networkID: UUID
         let routerName: String
         let switchNames: Set<String>
@@ -186,6 +190,7 @@ public enum LoadBalancerReconciler {
                 switches.insert(OVNNaming.switchName(networkId: validatedProtocolUUID(network.networkID)))
                 placements[validatedProtocolUUID(desired.id)] = Placement(
                     desired: desired,
+                    outsideAddresses: outsideAddresses(of: desired, in: network),
                     networkID: validatedProtocolUUID(network.networkID),
                     routerName: OVNNaming.routerName(routerKey: network.routerKey),
                     switchNames: switches)
@@ -219,6 +224,7 @@ public enum LoadBalancerReconciler {
             do {
                 let retained = try await actuator.ensureLoadBalancer(
                     placement.desired,
+                    outsideAddresses: placement.outsideAddresses,
                     networkID: placement.networkID,
                     routerName: placement.routerName,
                     switchNames: placement.switchNames,
@@ -298,6 +304,16 @@ public enum LoadBalancerReconciler {
         return LoadBalancerReconcileOutcome(
             observations: results,
             networkFailures: networkFailures)
+    }
+
+    /// OVN can't translate a floating IP to a load balancer's address: that
+    /// address belongs to no port, so the packet has nowhere to go after the
+    /// translation. The load balancer has to know the floating IP itself.
+    private static func outsideAddresses(
+        of loadBalancer: DesiredLoadBalancer, in network: DesiredNetworkState
+    ) -> [String] {
+        guard network.externalAccess else { return [] }
+        return network.floatingIPs.values.filter { $0.logicalIp == loadBalancer.vip }.map(\.externalIp).sorted()
     }
 
     private static func failure(for desired: DesiredLoadBalancer, error: String)

@@ -957,6 +957,25 @@ struct NetworkReconcilerTests {
             plan.expectedTopology.dnatRules == [DNATRuleKey(router: "lr-p", externalIP: "203.0.113.10")])
     }
 
+    @Test("A floating IP that leads to a load balancer gets no NAT rule")
+    func loadBalancerFloatingIPHasNoDNAT() {
+        var web = network(
+            name: "web", subnet: "192.168.1.0/24", gateway: "192.168.1.1", routerKey: "p",
+            floatingIPs: [
+                DesiredFloatingIP(externalIP: "203.0.113.50", logicalIP: "192.168.1.250"),
+                DesiredFloatingIP(externalIP: "203.0.113.10", logicalIP: "192.168.1.5", vmId: UUID(), nicIndex: 0),
+            ])
+        web.loadBalancers.values = [
+            DesiredLoadBalancer(
+                id: UUID(), name: "lb", vip: "192.168.1.250", protocolName: "tcp", generation: 1,
+                healthCheck: .init(
+                    enabled: false, intervalSeconds: 5, timeoutSeconds: 1, successThreshold: 1, failureThreshold: 1),
+                listeners: [], backends: [])
+        ]
+        let plan = NetworkReconciler.plan(networks: [web])
+        #expect(plan.routers[0].dnatRules.map(\.externalIP) == ["203.0.113.10"])
+    }
+
     @Test("A secondary NIC's floating IP names the index-suffixed port")
     func floatingIPSecondaryNICPort() {
         let vmId = UUID()
