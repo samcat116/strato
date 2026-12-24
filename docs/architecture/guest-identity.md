@@ -334,11 +334,9 @@ sent their opening line.
 
 ### Per-hypervisor status
 
-- **Sandboxes: ready.** vsock carries the exact current control protocol
-  (`shared/Sources/StratoShared/SandboxGuestControlProtocol.swift`,
-  `currentVersion = 4`) and guest PID 1 is ours (`sandbox-guest/init/`, Rust).
-  Every health handshake now requires the sandbox identity, nonce, and protocol
-  version before the host trusts the guest.
+- **Sandboxes: ready** from control protocol 6
+  ([below](#the-sandbox-channel)). Guest PID 1 is ours (`sandbox-guest/init/`,
+  Rust), and the forwarder is part of it.
 - **VM transport: ready behind an opt-in.** A VM created with
   `guestAgentEnabled` receives a fixed-CID `<vsock model='virtio'>` device from
   `DomainXMLBuilder`; VMs that do not opt in keep their existing PCI topology.
@@ -381,6 +379,29 @@ knows which guest dialed from the transport.
 - `presence` is one silent connection that a VM daemon holds open. It lets the
   host tell a missing or incompatible daemon apart from an issuance or renewal
   failure, even when nothing in the VM is asking for an identity.
+
+### The sandbox channel
+
+In a sandbox the agent decides when the socket exists. It sends
+`set_identity_channel` over the control connection, and the guest's init creates
+or removes `/run/spire/sockets/agent.sock` before it answers. The agent asks for
+it when both are true: the sandbox's identity is on, and the guest has answered
+under the sandbox's own ID and nonce. `SandboxIdentityChannel` keeps the two
+sides in step and retries every 5 seconds.
+
+- **The channel is closed before every pause**: a stop, a checkpoint, a
+  suspension or a restore. Firecracker cannot snapshot a vsock device that has
+  live connections. The agent opens it again once the guest is running. Clients
+  see a broken stream and reconnect.
+- **An agent restart** ends the connections but leaves the guest's socket. The
+  new agent sets it again, whatever state it was in.
+- **Guests that cannot have it** are left alone. A guest from before version 6
+  keeps running without an identity until the sandbox is recreated from a newer
+  guest image, and the agent logs that once. So does a guest built with the
+  idle policy (version 5), whose activity accounting does not cover identity
+  connections.
+- **The workload may start first.** The socket appears shortly after the guest
+  is up, so a client has to retry its first connection, as the standard ones do.
 
 ### The VM daemon
 
@@ -456,12 +477,12 @@ afterwards.
      Restore *in place* is unaffected: it is the same principal. Short SVID TTLs
      for sandboxes shorten the wait.
 
-     **What delivery (items 5 to 7 below) still owes this.** It must call
-     `recordDelivery` before each SVID reaches the guest, and not deliver if
-     that fails. It must open a fork's identity channel only once `reidentify`
-     has succeeded, with selectors derived from the **fork's** id, so the
-     channel can only ever yield the fork's identity. And if a sandbox can ever
-     move to another host, its ledger has to move with it.
+     Delivery keeps its side of this (STR-170). The Workload API server calls
+     `recordDelivery` before each SVID it writes, and sends nothing if that
+     fails. `reidentify` first closes any socket the checkpoint carried, and the
+     agent opens the fork's channel only once it has succeeded, with a server
+     created for the **fork's** ID. If a sandbox can ever move to another host,
+     its ledger has to move with it.
 
 ## Trust and blast radius
 
@@ -785,7 +806,8 @@ Filed under [#496](https://github.com/samcat116/strato/issues/496):
    and deduping re-sends across reconnects.
 6. ~~Agent: minimal Workload API server, one identity per connection.~~
    **Done** (STR-169), with nothing to serve until item 5.
-7. Sandbox guest control protocol v4 identity channel + in-guest forwarder.
+7. ~~Sandbox guest control protocol identity channel + in-guest forwarder.~~
+   **Done** — STR-170, as control protocol 6.
 8. ~~QEMU `vhost-vsock-pci` and host preflight.~~ **Done** — STR-76 (host-global
    CID allocation landed in STR-72).
 9. `strato-guest-identity` daemon for VMs, installed by cloud-init (STR-172). The
@@ -793,8 +815,8 @@ Filed under [#496](https://github.com/samcat116/strato/issues/496):
    delivers the installer does not yet.
 10. Fork/clone identity safety (STR-173). **Done** for registration and archive
     state: forks are new principals and the archive is pinned credential-free.
-    The guest-memory fence is done too (STR-382). The fork-side channel, and
-    recording each delivery in the ledger, ride on items 5 to 7.
+    The guest-memory fence is done too, with the fork-side channel and the
+    record of each delivery (STR-382).
 11. Audit events and metrics for guest identity issuance and refusal. **Done for
     the STR-57 JWT path**; the future delegated X.509 path still needs its own
     lifecycle signals.

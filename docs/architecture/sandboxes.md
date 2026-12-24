@@ -278,9 +278,12 @@ protocol v2 added the exec and log-follow stream modes (#423 — see
 `sync_clock`, the warm-start `launch` request and `held`
 state, the fork `reidentify` request, and a versioned `pong`; and v4 (STR-104)
 put a `network` block on `launch` and `reidentify` so a guest restored from
-someone else's checkpoint can be re-addressed in place. Guests
+someone else's checkpoint can be re-addressed in place. v5 is the optional
+idle-policy build, and v6 (STR-170) added `set_identity_channel`, which opens
+and closes the guest's
+[SPIFFE Workload API socket](./guest-identity.md#the-sandbox-channel). Guests
 advertise their control-protocol version and identity on every health
-handshake. The host accepts exactly v4 for create, warm start, checkpoint,
+handshake. The host accepts v4 to v6 for create, warm start, checkpoint,
 restore, and fork (see [Snapshots](#snapshots-warm-start-fork-and-mobility)).
 
 **On-disk layout & capability gating.** The two artifacts install as a directory
@@ -776,7 +779,7 @@ then any compatible agent is a candidate (see
 [Snapshot mobility](#snapshot-mobility)). The agent
 also captures the checkpointed guest's own control-protocol version from its
 versioned `pong` and persists it on the snapshot. Fork admission and placement
-require guest control protocol v4. An upgraded agent therefore cannot mistake
+require guest control protocol v4 or later. An upgraded agent therefore cannot mistake
 an older guest frozen in memory for one that satisfies the current identity,
 networking, and re-identification contract; legacy or unknown snapshots remain
 visible only for inventory and deletion. Snapshot creation also persists a
@@ -1150,8 +1153,8 @@ cancellation tombstone. Unknown thaw keeps admission closed. STR-312 persists
 intent before RPCs, validates capture, rechecks CP ownership before destruction,
 and confirms release after rollback or identity-verified restore before exec.
 
-Published/default guest artifacts and bootstrap remain control protocol v4. An
-explicit `idle-policy-v5` Cargo build advertises v5 only if its cgroup monitor is
+Published/default guest artifacts use control protocol v6, which has no idle
+policy. An explicit `idle-policy-v5` Cargo build advertises v5 only if its cgroup monitor is
 available; peers are negotiated from the actual handshake. Initial positive
 eligibility is restricted to no-NIC guests whose non-root workload processes are
 fully contained in the monitored cgroup. CPU and I/O counters, runnable tasks,
@@ -1222,7 +1225,7 @@ the control plane. Exec start and closure advance
 local activity; the clock cannot move backward with an older observation. Snapshot,
 restore, boot, and stop requests invalidate idle proofs. Reconnect clears proofs
 and prepared claims, and a new runtime uses a new activity incarnation. Published
-v4 guests remain ineligible; v5 no-NIC monitor coverage is negotiated explicitly.
+v4 and v6 guests remain ineligible; v5 no-NIC monitor coverage is negotiated explicitly.
 
 `prepareIdleSuspension(sandboxId:policy:)` only prepares eligibility: it never
 calls the runtime's suspend driver. Automatic suspension requires that claim at

@@ -155,13 +155,14 @@ retries: the device is found by the *new* MAC first (an already-applied retry),
 then the previously applied one, then — with exactly one non-loopback interface
 present — that one.
 
-### vsock control protocol (v4)
+### vsock control protocol (v6)
 
 Newline-delimited JSON, host connects to the guest port; one guest thread per
 connection. See [`init/src/protocol.rs`](init/src/protocol.rs). `pong` carries
 `control_protocol_version`, which is how a host tells a new guest from an older
 init frozen inside a checkpoint — v3 added `sync_clock`, `launch` and
-`reidentify`; v4 ([STR-104]) put a `network` block on the latter two. The
+`reidentify`; v4 ([STR-104]) put a `network` block on the latter two; v5 is the
+optional `idle-policy-v5` build; v6 (STR-170) added `set_identity_channel`. The
 **first request on a connection determines its role**:
 
 - **Control** — `{"type":"ping"}` → `{"type":"pong",…}`;
@@ -172,6 +173,11 @@ init frozen inside a checkpoint — v3 added `sync_clock`, `launch` and
   snapshot/resume (phase 4, [#426]). Every response variant carries `nonce`,
   including exec and log stream records, so the host can pin a whole connection
   to one guest generation.
+  `{"type":"set_identity_channel","enabled":true}` →
+  `{"type":"identity_channel","nonce":…,"enabled":true}` creates the
+  [SPIFFE Workload API socket](../docs/architecture/guest-identity.md#the-sandbox-channel)
+  at `/run/spire/sockets/agent.sock`, and `false` removes it and ends its
+  connections before the answer is sent.
 - **Exec session** ([#423]) —
   `{"type":"exec","argv":[…],"env":{…},"cwd":…,"tty":…,"rows":…,"cols":…}`
   runs a command in the workload's context (its resolved env with the
