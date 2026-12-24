@@ -26,10 +26,8 @@ final class WebSocketManager: @unchecked Sendable {
 
     private let lock = NIOLock()
     /// Keyed by the agent's identity key — its full SPIFFE ID
-    /// (`spiffe://<trust-domain>/agent/<name>`), never the bare name. Two
-    /// organizations may each enroll an `agent-1` once per-org trust domains
-    /// are on (issue #613); a name-keyed map would give one org's socket the
-    /// other's desired state.
+    /// (`spiffe://<trust-domain>/agent/<name>`), never the bare name,
+    /// which is unique only within a trust domain (issue #613).
     private var connections: [String: Connection] = [:]
 
     /// Store the connection for an agent, returning the frame processor it

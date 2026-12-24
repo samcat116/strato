@@ -24,17 +24,13 @@ public struct X509SVID: Sendable {
     /// federates with, keyed by bare trust domain name (`strato.local`, not
     /// `spiffe://strato.local`). PEM-encoded, as `trustBundle` is.
     ///
-    /// Populated from `X509SVIDResponse.federated_bundles`. Once an agent
-    /// lives in its organization's own trust domain (issue #600) the control
-    /// plane is a *foreign* workload — its SVID is issued by the platform
-    /// domain's CA, which `trustBundle` knows nothing about — so these are the
-    /// only roots that can verify it.
+    /// Populated from `X509SVIDResponse.federated_bundles`. These are the only
+    /// roots that can verify a control plane in another trust domain.
     ///
     /// Deliberately kept separate from `trustBundle` rather than merged into
     /// one pile: verification always selects the roots of the peer's own trust
     /// domain (`roots(forTrustDomain:)`). A union would let any federated
-    /// domain's CA vouch for a peer in any other, which is exactly the
-    /// cross-tenant confusion per-org trust domains exist to prevent.
+    /// domain's CA vouch for a peer in any other.
     public let federatedBundles: [String: [String]]
 
     /// Certificate expiration time

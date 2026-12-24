@@ -345,38 +345,25 @@ struct GuestJWTSVIDMintTests {
         }
     }
 
-    @Test("An org-domain name collision cannot reach a platform agent's VM")
-    func crossOrgNameCollision() async throws {
+    @Test("A same-named agent in another trust domain cannot reach an agent's VM")
+    func crossDomainNameCollision() async throws {
         try await withRunningMintApp { app, port in
             let fixture = try await fixture(on: app)
             let builder = TestDataBuilder(db: app.db)
             let collisionOrg = try await builder.createOrganization(name: "Collision Mint Org")
-            let orgID = try collisionOrg.requireID()
-            let orgDomain = "org-aaaaaaaaaaaa.strato.local"
-            let pki = try TestPKI()
-            app.spireService = SPIREService(
-                config: SPIREServiceConfig(enabled: true, trustDomain: "strato.local"),
-                logger: app.logger,
-                httpClient: app.client,
-                orgTrustDomainSource: StaticOrgTrustDomainSource(snapshots: [
-                    OrgTrustDomainSnapshot(
-                        organizationID: orgID,
-                        trustDomain: orgDomain,
-                        bundlePEM: pki.caPEM)
-                ]))
-
+            let otherDomain = "other.example"
             _ = try await builder.createAgent(
                 named: "mint-agent",
-                trustDomain: orgDomain,
+                trustDomain: otherDomain,
                 hostname: "mint-agent.test",
-                organizationScope: .organization(orgID))
+                organizationScope: .organization(try collisionOrg.requireID()))
             let response = try await mint(
                 app: app,
                 port: port,
                 vmID: try fixture.vm.requireID().uuidString,
-                identity: "spiffe://\(orgDomain)/agent/mint-agent")
+                identity: "spiffe://\(otherDomain)/agent/mint-agent")
 
-            #expect(response.status == .notFound)
+            #expect(response.status == .forbidden)
             #expect(await fixture.fake.mintedJWTSVIDs.isEmpty)
         }
     }

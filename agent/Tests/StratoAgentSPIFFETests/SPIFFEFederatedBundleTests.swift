@@ -216,8 +216,7 @@ private struct FederationTestPKI {
     let orgCAPEM: String
     let orgCADER: Data
 
-    /// An agent in the org domain, federated with the platform domain — what
-    /// enrollment provisions once per-org trust domains are on.
+    /// An agent in one trust domain, federated with the platform domain.
     let orgAgentSVID: X509SVID
     /// An agent in the platform domain with no federation — the pre-#600 shape.
     let platformAgentSVID: X509SVID

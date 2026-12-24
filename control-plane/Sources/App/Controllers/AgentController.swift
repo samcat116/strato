@@ -91,24 +91,23 @@ struct AgentController: RouteCollection {
             metadata: ["action": .string(action)])
     }
 
-    /// The SPIRE instance that issued `trustDomain`'s identities, or nil when
+    /// The SPIRE server that issued `trustDomain`'s identities, or nil when
     /// the operator has explicitly accepted that its entries cannot be removed.
     ///
     /// The unknown-domain case is genuinely unrecoverable rather than
-    /// transient: once an `org_trust_domains` row is gone — teardown completed,
-    /// or it was never recorded — while an agent or enrollment still names that
-    /// domain, no retry brings it back. Without an escape hatch the resource
+    /// transient: while an agent or enrollment names a domain other than the
+    /// configured one (for example after `SPIRE_TRUST_DOMAIN` changed), no
+    /// retry brings its server back. Without an escape hatch the resource
     /// would be permanently undeletable, so this is the one deprovisioning
     /// failure `?skipSpireDeprovision=true` may override. "Server unreachable"
     /// deliberately still fails hard, because there retrying *is* the remedy.
     private func spireServiceForDeprovisioning(
         _ req: Request,
-        registry: OrgSPIREClientRegistry,
+        service: SPIRERegistrationService,
         trustDomain: String,
-        action: String,
-        on db: any Database
-    ) async throws -> SPIRERegistrationService? {
-        if let service = try await registry.service(forTrustDomain: trustDomain, on: db) {
+        action: String
+    ) throws -> SPIRERegistrationService? {
+        if service.trustDomain == trustDomain {
             return service
         }
         guard req.query[Bool.self, at: "skipSpireDeprovision"] == true else {
@@ -247,13 +246,10 @@ struct AgentController: RouteCollection {
                     .unauthorized, reason: "Enrollment token is invalid, expired, or already used")
             }
 
-            guard let registry = OrgSPIREClientRegistry.fromApplication(req.application) else {
+            guard let spire = req.application.spireRegistrationService else {
                 throw Abort(.serviceUnavailable, reason: "Agent enrollment requires SPIRE")
             }
-            guard
-                let selection = try await registry.bootstrapSelection(
-                    forTrustDomain: lockedEnrollment.trustDomain, on: db)
-            else {
+            guard spire.trustDomain == lockedEnrollment.trustDomain else {
                 throw Abort(
                     .serviceUnavailable,
                     reason: "The SPIRE instance for this enrollment is no longer available")
@@ -275,9 +271,9 @@ struct AgentController: RouteCollection {
                 // A used enrollment is a registered node renewing its
                 // credentials. The new identity replaces the old one.
                 if lockedEnrollment.isUsed {
-                    try await selection.service.withdrawNodeIdentity(named: lockedEnrollment.agentName)
+                    try await spire.withdrawNodeIdentity(named: lockedEnrollment.agentName)
                 }
-                joinToken = try await selection.service.mintAgentJoinToken(
+                joinToken = try await spire.mintAgentJoinToken(
                     named: lockedEnrollment.agentName, ttlSeconds: ttlSeconds)
             } catch {
                 req.logger.error(
@@ -300,9 +296,9 @@ struct AgentController: RouteCollection {
                 controlPlaneURL: "\(webSocketBaseURL(req: req))/agent/ws",
                 agentName: lockedEnrollment.agentName,
                 joinToken: joinToken.value,
-                spireServerAddress: selection.service.registrationConfig.serverPublicAddress,
+                spireServerAddress: spire.serverPublicAddress,
                 trustDomain: lockedEnrollment.trustDomain,
-                controlPlaneSPIFFEID: selection.controlPlaneSPIFFEID
+                controlPlaneSPIFFEID: spire.controlPlaneSPIFFEID
             )
             var headers = HTTPHeaders()
             headers.replaceOrAdd(name: .contentType, value: AgentBootstrapBundle.mediaType)
@@ -319,7 +315,7 @@ struct AgentController: RouteCollection {
         // SPIRE server means there is no way to enroll an agent at all. Fail
         // naming the missing configuration rather than with an opaque 502 out
         // of the provisioning call below.
-        guard let registry = OrgSPIREClientRegistry.fromApplication(req.application) else {
+        guard let spire = req.application.spireRegistrationService else {
             throw Abort(
                 .serviceUnavailable,
                 reason:
@@ -333,26 +329,8 @@ struct AgentController: RouteCollection {
         try await scope.validateExists(on: req.db)
         try await requireManageAgents(req, scope: scope)
 
-        // Which SPIRE instance owns this organization's identities. With
-        // per-org trust domains (issue #615) that is the organization's own
-        // instance; otherwise — and while its domain is still being
-        // provisioned, if legacy enrollments are allowed — the platform one.
-        let selection = try await registry.resolve(scope: scope, on: req.db)
-        let spire = selection.service
-        if let fallback = selection.platformFallback {
-            req.logger.info(
-                "Enrolling into the platform trust domain",
-                metadata: [
-                    "strato.agent.name": .string(createRequest.agentName),
-                    "reason": .string(fallback.label),
-                ])
-        }
-
-        // Names are unique per trust domain, not globally (issue #613): with a
-        // trust domain per organization, two organizations may each enroll an
-        // `agent-1` without either shadowing the other. Until per-org domains
-        // are switched on this is the single platform domain, so the checks are
-        // exactly as global as they were.
+        // Names are unique per trust domain (issue #613). New enrollments all
+        // land in the configured one.
         let trustDomain = spire.trustDomain
 
         // Check if agent name is already in use by an existing agent
@@ -421,8 +399,7 @@ struct AgentController: RouteCollection {
         let provisioning: SPIREAgentConfiguration
         do {
             provisioning = try await spire.prepareAgent(
-                named: createRequest.agentName,
-                federatesWith: selection.federatesWith
+                named: createRequest.agentName
             )
         } catch let error as SPIRERegistrationError {
             throw Abort(.badRequest, reason: error.localizedDescription)
@@ -622,22 +599,20 @@ struct AgentController: RouteCollection {
                 try await requireSPIREDeprovisioningOrOverride(req, action: "agent enrollment", grantKnown: true)
             }
 
-            // Withdraw the grant from the SPIRE instance that actually issued it —
-            // the enrollment records its trust domain, which with per-org domains
-            // (issue #615) may not be the platform one. Deprovisioning against the
-            // wrong server deletes nothing and reports success, leaving the node
-            // able to keep renewing SVIDs.
-            if enrollmentOwnsGrant, let registry = OrgSPIREClientRegistry.fromApplication(req.application) {
+            // Withdraw the grant only from the SPIRE server that issued it: the
+            // enrollment records its trust domain. Deprovisioning against another
+            // domain's server deletes nothing and reports success, leaving the
+            // node able to keep renewing SVIDs.
+            if enrollmentOwnsGrant, let service = req.application.spireRegistrationService {
                 // Resolved outside the catch below so an unknown trust domain
                 // reaches the operator as itself — and is overridable — rather than
                 // as a generic "retry when the server is reachable". The remedies
                 // are different, and only one of them can ever succeed.
-                let spire = try await spireServiceForDeprovisioning(
+                let spire = try spireServiceForDeprovisioning(
                     req,
-                    registry: registry,
+                    service: service,
                     trustDomain: enrollment.trustDomain,
-                    action: "agent enrollment",
-                    on: db)
+                    action: "agent enrollment")
                 do {
                     try await spire?.deprovisionAgent(named: enrollment.agentName)
                 } catch {
@@ -1026,19 +1001,17 @@ struct AgentController: RouteCollection {
             // the registration API is not set up at all.
             try await requireSPIREDeprovisioningOrOverride(req, action: "agent")
 
-            // Against the SPIRE instance that issued this agent's identity: the
-            // agent row records its trust domain, which with per-org domains
-            // (issue #615) may not be the platform one.
-            if let registry = OrgSPIREClientRegistry.fromApplication(req.application) {
+            // Only against the SPIRE server that issued this agent's identity:
+            // the agent row records its trust domain.
+            if let service = req.application.spireRegistrationService {
                 // Resolved outside the catch below so an unknown trust domain is
                 // reported as itself — and is overridable — rather than as an
                 // unreachable server that retrying would fix.
-                let spire = try await spireServiceForDeprovisioning(
+                let spire = try spireServiceForDeprovisioning(
                     req,
-                    registry: registry,
+                    service: service,
                     trustDomain: agent.trustDomain,
-                    action: "agent",
-                    on: database)
+                    action: "agent")
                 do {
                     try await spire?.deprovisionAgent(named: agent.name)
                 } catch {
@@ -1186,17 +1159,14 @@ struct AgentController: RouteCollection {
         // configuration of everything placed there. See the action's registry entry.
         try await req.requireAgentAction("agent:renewCredentials", on: agent)
 
-        guard let registry = OrgSPIREClientRegistry.fromApplication(req.application) else {
+        guard let spire = req.application.spireRegistrationService else {
             throw Abort(
                 .serviceUnavailable,
                 reason:
                     "Renewing agent credentials requires SPIRE. Set SPIRE_ENABLED=true and SPIRE_SERVER_API_ADDRESS on the control plane."
             )
         }
-        guard
-            let selection = try await registry.bootstrapSelection(
-                forTrustDomain: agent.trustDomain, on: req.db)
-        else {
+        guard spire.trustDomain == agent.trustDomain else {
             throw Abort(
                 .serviceUnavailable,
                 reason: "No SPIRE instance is known for trust domain '\(agent.trustDomain)'")
@@ -1213,8 +1183,7 @@ struct AgentController: RouteCollection {
 
             let configuration: SPIREAgentConfiguration
             do {
-                configuration = try await selection.service.prepareAgent(
-                    named: agent.name, federatesWith: selection.federatesWith)
+                configuration = try await spire.prepareAgent(named: agent.name)
             } catch {
                 req.logger.error(
                     "SPIRE provisioning failed while renewing agent credentials",

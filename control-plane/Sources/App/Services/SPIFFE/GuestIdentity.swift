@@ -45,9 +45,8 @@ enum GuestIdentity {
     ///   Cedar entity ids (`CedarEntityUID`), role and policy descriptors, and
     ///   every OVN name the agent builds.
     /// * The authority half is already lowercase —
-    ///   `OrgTrustDomain.trustDomain(forOrganization:)` lowercases the whole
-    ///   domain because SPIFFE requires it — so an uppercase `uuidString` would
-    ///   make the URI half-and-half.
+    ///   SPIFFE requires it — so an uppercase `uuidString` would make the URI
+    ///   half-and-half.
     static func path(forVM vmID: UUID) -> String {
         "\(vmPathPrefix)\(vmID.uuidString.lowercased())"
     }
@@ -58,47 +57,6 @@ enum GuestIdentity {
     /// leading-slash rule stays in the one place that already owns it.
     static func spiffeID(forVM vmID: UUID, trustDomain: String) -> String {
         SPIFFEIdentity(trustDomain: trustDomain, path: path(forVM: vmID)).uri
-    }
-
-    /// The trust domain a guest of `organizationID` is minted into.
-    ///
-    /// The predicate mirrors `DatabaseOrgTrustDomainSource.loadOrgTrustDomains`
-    /// exactly — the feature flag, `phase == .active`, and a cached bundle — and
-    /// that is not duplication to be tidied away. That source decides which
-    /// domains the control plane will *accept* identities from; a VM minted into
-    /// a domain it rejects would hold an identity its own control plane refuses
-    /// to authenticate. The two must move together.
-    ///
-    /// Falling back to the platform domain is a **degraded** mode, not an
-    /// equivalent one (`docs/architecture/guest-identity.md`, "Naming"): every
-    /// tenant's guests are then issued under the one CA that also signs Strato's
-    /// own infrastructure. It is the only option while per-org trust domains
-    /// ship dark, and the fallback is deliberate rather than a failure.
-    ///
-    /// The choice is made **once**, when the row is written, and the resulting
-    /// URI never moves. Turning `SPIRE_ORG_TRUST_DOMAINS_ENABLED` on later
-    /// leaves existing VMs on the platform domain; re-issuing them is a
-    /// migration of its own, not something this resolver does behind an
-    /// operator's back.
-    static func trustDomain(
-        forOrganization organizationID: UUID?,
-        configuration: ControlPlaneConfiguration,
-        on db: any Database
-    ) async throws -> String {
-        let platform = configuration.requiredString(.spireTrustDomain)
-        guard configuration.bool(.spireOrgTrustDomainsEnabled) == true, let organizationID else {
-            return platform
-        }
-
-        guard
-            let row = try await OrgTrustDomain.query(on: db)
-                .filter(\.$organizationID == organizationID)
-                .filter(\.$phase == .active)
-                .first(),
-            row.acceptsIdentities
-        else { return platform }
-
-        return row.trustDomain
     }
 
     /// Create the registry row that makes a VM a principal.
@@ -123,8 +81,7 @@ enum GuestIdentity {
         configuration: ControlPlaneConfiguration,
         on db: any Database
     ) async throws -> WorkloadRegistration {
-        let trustDomain = try await trustDomain(
-            forOrganization: organizationID, configuration: configuration, on: db)
+        let trustDomain = configuration.requiredString(.spireTrustDomain)
         let registration = WorkloadRegistration(
             spiffeID: spiffeID(forVM: vmID, trustDomain: trustDomain),
             kind: .workload,
@@ -268,8 +225,7 @@ enum GuestIdentity {
         configuration: ControlPlaneConfiguration,
         on db: any Database
     ) async throws -> WorkloadRegistration {
-        let trustDomain = try await trustDomain(
-            forOrganization: organizationID, configuration: configuration, on: db)
+        let trustDomain = configuration.requiredString(.spireTrustDomain)
         let registration = WorkloadRegistration(
             spiffeID: spiffeID(forSandbox: sandboxID, trustDomain: trustDomain),
             kind: .workload,

@@ -61,7 +61,7 @@ struct AgentGuestIdentityController: RouteCollection {
                 authenticatedAgent: authenticatedAgent,
                 agentID: nil,
                 resourceID: rawVMID,
-                organizationID: authenticatedAgent.organizationID,
+                organizationID: nil,
                 audiences: [],
                 spiffeID: nil,
                 ttlSeconds: nil,
@@ -84,11 +84,9 @@ struct AgentGuestIdentityController: RouteCollection {
                 req: req,
                 authenticatedAgent: authenticatedAgent,
                 resourceID: rawVMID,
-                organizationID: authenticatedAgent.organizationID)
+                organizationID: nil)
         }
-        let agentOrganizationID =
-            (try? await agentRow.rootOrganizationID(on: req.db))
-            ?? authenticatedAgent.organizationID
+        let agentOrganizationID = try? await agentRow.rootOrganizationID(on: req.db)
 
         guard let vmID = UUID(uuidString: rawVMID) else {
             throw await refusal(
@@ -227,7 +225,7 @@ struct AgentGuestIdentityController: RouteCollection {
         let ttlSeconds = config.resolvedTTL(requested: mintRequest.ttlSeconds)
         guard
             let identity = SPIFFEIdentity(uri: registeredSPIFFEID),
-            let registry = OrgSPIREClientRegistry.fromApplication(req.application)
+            let spire = req.application.spireRegistrationService
         else {
             throw await refusal(
                 .spireUnconfigured,
@@ -244,20 +242,11 @@ struct AgentGuestIdentityController: RouteCollection {
                 expiresAt: nil)
         }
 
-        let spire: SPIRERegistrationService
-        do {
-            guard
-                let resolved = try await registry.service(
-                    forTrustDomain: identity.trustDomain, on: req.db)
-            else {
-                throw Abort(
-                    .serviceUnavailable,
-                    reason: "No SPIRE service is configured for trust domain \(identity.trustDomain)")
-            }
-            spire = resolved
-        } catch {
-            _ = await refusalRecord(
+        guard spire.trustDomain == identity.trustDomain else {
+            throw await refusal(
                 .spireUnconfigured,
+                status: .serviceUnavailable,
+                reason: "No SPIRE service is configured for trust domain \(identity.trustDomain)",
                 req: req,
                 authenticatedAgent: authenticatedAgent,
                 agentID: agentID,
@@ -266,9 +255,7 @@ struct AgentGuestIdentityController: RouteCollection {
                 audiences: audiences,
                 spiffeID: registeredSPIFFEID,
                 ttlSeconds: Int(ttlSeconds),
-                expiresAt: nil,
-                status: Int(HTTPResponseStatus.serviceUnavailable.code))
-            throw error
+                expiresAt: nil)
         }
 
         let svid: SPIREJWTSVID

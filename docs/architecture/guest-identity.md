@@ -106,7 +106,7 @@ So the chain runs like this:
    ```
 
    This is the same `BatchCreateEntry` call
-   `SPIRERegistrationService.provisionAgent` already makes for node identities
+   `SPIRERegistrationService.prepareAgent` already makes for node identities
    (`control-plane/Sources/App/Services/SPIFFE/SPIRERegistrationService.swift`).
 
    **Both IDs are in one trust domain, and that is a constraint rather than a
@@ -141,11 +141,11 @@ So the chain runs like this:
 ### The placement prerequisite
 
 Because an entry cannot span trust domains, the guest's identity and its hosting
-node's identity must live in the same one — and enrollment resolves a node to
-exactly one SPIRE instance (`OrgSPIREClientRegistry`, see
-[control-plane](./control-plane.md)). A node attested to organization A's server
-has a node ID in A's domain and a cache holding only A's entries. **So a guest
-can only get an identity on a node that belongs to its own organization.**
+node's identity must live in the same one — and a node attests to exactly one
+SPIRE server. If each organization had its own, a node attested to organization
+A's server would have a node ID in A's domain and a cache holding only A's
+entries. **So a guest could only get an identity on a node that belongs to its
+own organization.**
 
 That is not true today. `Agent.hostsForeignWorkloads`
 (`control-plane/Sources/App/Models/Agent.swift`) exists precisely because it
@@ -157,10 +157,9 @@ isn't:
 For such a guest there is no server that can create an entry parented to its
 hosting node, and both properties this design leans hardest on — node scoping
 falling out of entry sync, and the delegate reading *this node's* cache — stop
-applying. This is a hard dependency, not a feature flag, and it is why
-`SPIRE_ORG_TRUST_DOMAINS_ENABLED` being off leaves guests on the platform domain
-in a **degraded** mode rather than an equivalent one: on the platform domain the
-entry composes, but every tenant's guests are then issued by one CA.
+applying. This is a hard dependency. Today every node and guest is in the
+platform domain, which is a **degraded** mode rather than an equivalent one: the
+entry composes, but every tenant's guests are issued by one CA.
 
 Two ways forward, and the choice materially changes staging items 1 and 5:
 
@@ -230,27 +229,21 @@ consumer of it — role bindings, audit logs, a peer's authorization policy —
 would silently follow the rename.
 
 **The organization's trust domain, not the platform's.** Guest identities belong
-in `org-<16 hex>.<platform td>` (`control-plane/Sources/App/Models/OrgTrustDomain.swift`),
+in a domain of the organization's own,
 so a customer's workloads mTLS with each other without ever chaining to the
-platform CA that also signs Strato's own infrastructure. When
-`SPIRE_ORG_TRUST_DOMAINS_ENABLED` is off, guests fall back to the platform
-domain — that is a **degraded** mode, not an equivalent one, and the feature
-should say so rather than quietly cross-signing tenants under one root.
-
-STR-55's `GuestIdentity.trustDomain(forOrganization:on:)` implements exactly
-that rule, and mirrors `DatabaseOrgTrustDomainSource`'s acceptance predicate
-(flag on, `phase = active`, cached bundle) deliberately: that source decides
-which domains the control plane will *accept* identities from, so a VM minted
-into a domain it rejects would hold an identity its own control plane refuses.
-The two must move together.
+platform CA that also signs Strato's own infrastructure. That is not built: a
+first version was removed unused (see
+[control-plane](./control-plane.md#trust-domain)), and STR-55 and STR-166 register
+every guest in the platform domain. That is a **degraded** mode, not an
+equivalent one, and the feature should say so rather than quietly cross-signing
+tenants under one root.
 
 **The choice is frozen at create.** The URI is composed once, when the
 registration row is written, and never moves — a SPIFFE ID that can be re-pointed
-is the same lie a mutable name would be. Turning
-`SPIRE_ORG_TRUST_DOMAINS_ENABLED` on later therefore leaves a fleet split between
-platform-domain (degraded) VMs and org-domain ones, with no re-issue path. A
-later migration can rewrite `spiffe_id` while the row is still the only artifact;
-once SVIDs are actually issued under these names, it cannot.
+is the same lie a mutable name would be. Every guest registered today is in the
+platform domain, so moving to organization domains needs a migration that
+rewrites `spiffe_id`, and that is only possible for names no SVID has been issued
+under.
 
 Both prefixes are reserved in `WorkloadRegistry.validateRegistrable` exactly as
 `/agent/` is, so a system administrator cannot hand-register a URI that a guest

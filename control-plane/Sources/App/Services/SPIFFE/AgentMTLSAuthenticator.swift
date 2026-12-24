@@ -2,16 +2,9 @@ import Fluent
 import Foundation
 import Vapor
 
-/// An agent that has authenticated over the mTLS sidecar: its identity (trust
-/// domain + name), and the organization its trust domain resolves to.
-///
-/// `organizationID` is nil for the platform trust domain — where every agent
-/// lives until per-org trust domains are switched on. It is a registry lookup
-/// that scopes a Cedar principal, never an authorization claim in itself
-/// (`docs/architecture/iam.md`, issue #491).
+/// An agent that has authenticated over the mTLS sidecar.
 struct AuthenticatedAgent: Sendable {
     let identity: AgentIdentity
-    let organizationID: UUID?
 
     /// The agent's name within its trust domain. Safe for display and for the
     /// register response; **not** a key — use `identity.key` for that.
@@ -51,14 +44,9 @@ enum AgentMTLSAuthenticator {
     /// require its SAN URI to match the `URI=` field. This means a compromised or
     /// misconfigured proxy cannot assert an identity it does not hold a
     /// SPIRE-issued certificate for. Returns nil (after logging why) on any failure.
-    ///
-    /// The returned organization is the one the certificate's trust domain
-    /// belongs to, or nil for the platform trust domain. When no bundle is
-    /// available to verify against, the org is resolved from the claimed
-    /// domain alone — Envoy has already verified the certificate in that case.
     static func extractVerifiedSPIFFEID(
         req: Request, spireService: SPIREService
-    ) async -> (identity: SPIFFEIdentity, organizationID: UUID?)? {
+    ) async -> SPIFFEIdentity? {
         guard let xfcc = req.headers.first(name: "X-Forwarded-Client-Cert") else {
             return nil
         }
@@ -82,24 +70,24 @@ enum AgentMTLSAuthenticator {
                 req.logger.warning(
                     "XFCC forwarded a client certificate but no SPIRE trust bundle is configured; relying on Envoy's verification only"
                 )
-                return (claimedID, await spireService.organization(forTrustDomain: claimedID.trustDomain))
+                return claimedID
             }
 
             do {
                 let verified = try await spireService.validateCertificate(certificatePEM)
-                guard verified.identity == claimedID else {
+                guard verified == claimedID else {
                     req.logger.error(
                         "XFCC URI does not match the SAN URI of the forwarded client certificate",
                         metadata: [
                             "claimed": .string(claimedID.uri),
-                            "verified": .string(verified.identity.uri),
+                            "verified": .string(verified.uri),
                         ])
                     return nil
                 }
                 req.logger.debug(
                     "Extracted SPIFFE ID from XFCC",
                     metadata: ["strato.agent.identity": .string(claimedID.uri)])
-                return (claimedID, verified.organizationID)
+                return claimedID
             } catch {
                 req.logger.error(
                     "Forwarded client certificate failed verification against the SPIRE trust bundle: \(error)",
@@ -111,14 +99,13 @@ enum AgentMTLSAuthenticator {
         req.logger.debug(
             "Extracted SPIFFE ID from XFCC",
             metadata: ["strato.agent.identity": .string(claimedID.uri)])
-        return (claimedID, await spireService.organization(forTrustDomain: claimedID.trustDomain))
+        return claimedID
     }
 
     /// The full HTTP-flavored authentication path: loopback provenance check,
     /// XFCC extraction and re-verification, then agent-identity validation.
-    /// Returns the authenticated agent's identity and resolved organization;
-    /// throws an `Abort` suitable for returning from an HTTP route on any
-    /// failure. WebSocket callers compose the granular pieces above instead,
+    /// Returns the authenticated agent; throws an `Abort` suitable for returning
+    /// from an HTTP route on any failure. WebSocket callers compose the granular pieces above instead,
     /// because their failures are reported as close codes rather than HTTP
     /// statuses.
     static func authenticateAgent(req: Request) async throws -> AuthenticatedAgent {
@@ -145,19 +132,19 @@ enum AgentMTLSAuthenticator {
         }
 
         do {
-            _ = try await spireService.validateAgentIdentity(verified.identity)
+            _ = try await spireService.validateAgentIdentity(verified)
         } catch {
             req.logger.error("SPIFFE ID validation failed: \(error)")
             throw Abort(.forbidden, reason: "SPIFFE identity validation failed")
         }
 
-        guard let identity = verified.identity.agentIdentity else {
+        guard let identity = verified.agentIdentity else {
             throw Abort(.forbidden, reason: "SPIFFE identity validation failed")
         }
         // The workload registry is authoritative for the *mapping* (issue
         // #491): a URI registered to a different principal is rejected even
         // with a valid agent path, and a first-seen identity is registered.
         try await WorkloadRegistry.requireAgentRegistration(identity: identity, on: req.db)
-        return AuthenticatedAgent(identity: identity, organizationID: verified.organizationID)
+        return AuthenticatedAgent(identity: identity)
     }
 }

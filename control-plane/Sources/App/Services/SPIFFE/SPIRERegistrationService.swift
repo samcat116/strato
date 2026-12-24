@@ -41,15 +41,12 @@ public struct SPIRERegistrationService: Sendable {
     /// The trust domain SPIFFE IDs are issued under.
     public var trustDomain: String { config.trustDomain }
 
-    /// The configuration this service was built from.
-    ///
-    /// Exposed so a per-organization instance can inherit the settings that are
-    /// platform-wide rather than domain-specific — the attestation selectors,
-    /// the SVID TTL, and which Workload API socket supplies the control plane's
-    /// own SVID (`OrgSPIREClientRegistry`). Deriving those by re-reading the
-    /// environment instead would give the installed service and its org
-    /// siblings two different sources of truth.
-    public var registrationConfig: SPIRERegistrationConfig { config }
+    /// The address (host:port) nodes dial for attestation, carried by the
+    /// bootstrap bundle.
+    public var serverPublicAddress: String { config.serverPublicAddress }
+
+    /// The control plane's own identity, which agents pin.
+    public var controlPlaneSPIFFEID: String { "spiffe://\(config.trustDomain)/control-plane" }
 
     /// List every workload registration entry known to the SPIRE server.
     /// Read-only; backs the Workload Identity view.
@@ -90,47 +87,11 @@ public struct SPIRERegistrationService: Sendable {
             spiffeID: spiffeID, audience: audience, ttlSeconds: ttlSeconds)
     }
 
-    /// Provision a node in SPIRE: mint a join token and create the workload
-    /// entry. An entry identical to an existing one is reused (idempotent
-    /// re-issue after a token expired unredeemed).
-    ///
-    /// - Parameter federatesWith: Trust domains the workload entry federates
-    ///   with. For an agent in its organization's own trust domain this is the
-    ///   platform domain, and it is what makes the agent's Workload API deliver
-    ///   the platform roots alongside its SVID — without them the agent holds
-    ///   nothing that can verify the control plane (issue #615).
-    public func provisionAgent(
-        named agentName: String,
-        joinTokenTTLSeconds: Int32,
-        federatesWith: [String] = []
-    ) async throws -> SPIREAgentProvisioning {
-        // Preserve the historical ordering: a join token minted before an
-        // entry-creation failure is harmless because there is no workload
-        // grant behind it. The one-token enrollment path calls these two
-        // operations at different times instead: prepare at operator creation,
-        // mint at host redemption.
-        let joinToken = try await mintAgentJoinToken(
-            named: agentName, ttlSeconds: joinTokenTTLSeconds)
-        let configuration = try await prepareAgent(
-            named: agentName, federatesWith: federatesWith)
-
-        return SPIREAgentProvisioning(
-            joinToken: joinToken.value,
-            joinTokenExpiresAt: joinToken.expiresAt,
-            spiffeID: configuration.spiffeID,
-            nodeID: configuration.nodeID,
-            trustDomain: configuration.trustDomain,
-            serverAddress: configuration.serverAddress,
-            federatesWith: configuration.federatesWith
-        )
-    }
-
     /// Create or reconcile the durable workload grant without minting a node
     /// attestation token. Enrollment creation uses this so the SPIRE bearer
     /// secret does not exist until a host presents its bootstrap token.
     public func prepareAgent(
-        named agentName: String,
-        federatesWith: [String] = []
+        named agentName: String
     ) async throws -> SPIREAgentConfiguration {
         guard Self.isValidAgentName(agentName) else {
             throw SPIRERegistrationError.invalidAgentName(agentName)
@@ -145,14 +106,9 @@ public struct SPIRERegistrationService: Sendable {
                 spiffeID: spiffeID,
                 parentID: nodeID,
                 selectors: config.agentSelectors,
-                x509SVIDTTLSeconds: Int32(config.svidTTLSeconds),
-                federatesWith: federatesWith,
-                admin: false
+                x509SVIDTTLSeconds: Int32(config.svidTTLSeconds)
             )
         } catch {
-            // No workload grant exists. In the compatibility `provisionAgent`
-            // path a join token may already have been minted, but without this
-            // entry it cannot yield the strato-agent identity.
             logger.error(
                 "SPIRE workload entry creation failed",
                 metadata: [
@@ -165,33 +121,6 @@ public struct SPIRERegistrationService: Sendable {
         let entryReused: Bool
         if case .alreadyExists = entryResult { entryReused = true } else { entryReused = false }
 
-        // A reused entry keeps whatever federation it was created with. SPIRE
-        // identifies an entry by (spiffeID, parentID, selectors) — `federatesWith`
-        // is *not* part of that identity — so an entry predating federation is
-        // reported as `alreadyExists` and our requested set is silently dropped.
-        // The damage lands far from here: the agent enrolls cleanly, receives an
-        // SVID carrying no platform roots, and then fails every handshake with
-        // `noRootsForTrustDomain`. Reconcile it explicitly.
-        if entryReused, !federatesWith.isEmpty {
-            do {
-                _ = try await api.updateEntries([
-                    SPIREEntryUpdate(id: entryResult.entryID, federatesWith: federatesWith)
-                ])
-            } catch {
-                // Fail the provisioning rather than hand back a bootstrap
-                // command for an identity that cannot verify the control plane.
-                logger.error(
-                    "Failed to reconcile federation on a reused SPIRE entry",
-                    metadata: [
-                        "strato.agent.name": .string(agentName),
-                        "entryID": .string(entryResult.entryID),
-                        "federatesWith": .string(federatesWith.joined(separator: ",")),
-                        "error": .string("\(error)"),
-                    ])
-                throw error
-            }
-        }
-
         logger.info(
             "Provisioned agent in SPIRE",
             metadata: [
@@ -199,17 +128,13 @@ public struct SPIRERegistrationService: Sendable {
                 "strato.agent.identity": .string(spiffeID),
                 "entryID": .string(entryResult.entryID),
                 "entryReused": .string(entryReused ? "yes" : "no"),
-                // The set now in effect on the entry, not merely the one asked
-                // for — the reused case above is exactly when they can differ.
-                "federatesWith": .string(federatesWith.joined(separator: ",")),
             ])
 
         return SPIREAgentConfiguration(
             spiffeID: spiffeID,
             nodeID: nodeID,
             trustDomain: config.trustDomain,
-            serverAddress: config.serverPublicAddress,
-            federatesWith: federatesWith
+            serverAddress: config.serverPublicAddress
         )
     }
 
@@ -339,60 +264,23 @@ public struct SPIRERegistrationService: Sendable {
 
 // MARK: - Provisioning result
 
-/// Everything a new hypervisor node needs to attest to SPIRE. The compatibility
-/// provisioning method returns this as one value; the enrollment flow now
-/// prepares the configuration and mints the join token at separate times.
-public struct SPIREAgentProvisioning: Sendable {
-    public let joinToken: String
-    public let joinTokenExpiresAt: Date
-    public let spiffeID: String
-    public let nodeID: String
-    public let trustDomain: String
-    /// The SPIRE server address (host:port) nodes dial for attestation.
-    public let serverAddress: String
-    /// Foreign trust domains the workload entry federates with — the platform
-    /// domain when this node was provisioned in its organization's own domain.
-    public let federatesWith: [String]
-
-    public init(
-        joinToken: String,
-        joinTokenExpiresAt: Date,
-        spiffeID: String,
-        nodeID: String,
-        trustDomain: String,
-        serverAddress: String,
-        federatesWith: [String] = []
-    ) {
-        self.joinToken = joinToken
-        self.joinTokenExpiresAt = joinTokenExpiresAt
-        self.spiffeID = spiffeID
-        self.nodeID = nodeID
-        self.trustDomain = trustDomain
-        self.serverAddress = serverAddress
-        self.federatesWith = federatesWith
-    }
-}
-
 /// Non-secret server-selected facts for a prepared agent workload grant.
 public struct SPIREAgentConfiguration: Sendable {
     public let spiffeID: String
     public let nodeID: String
     public let trustDomain: String
     public let serverAddress: String
-    public let federatesWith: [String]
 
     public init(
         spiffeID: String,
         nodeID: String,
         trustDomain: String,
-        serverAddress: String,
-        federatesWith: [String] = []
+        serverAddress: String
     ) {
         self.spiffeID = spiffeID
         self.nodeID = nodeID
         self.trustDomain = trustDomain
         self.serverAddress = serverAddress
-        self.federatesWith = federatesWith
     }
 }
 

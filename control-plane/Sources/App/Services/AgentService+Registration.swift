@@ -35,7 +35,6 @@ extension AgentService {
         _ message: AgentRegisterMessage,
         agentName: String,
         trustDomain: String = PlatformTrustDomain.current,
-        identityOrganizationID: UUID? = nil,
         siteID: UUID? = nil,
         organizationScope: OrganizationScope? = nil,
         inventorySessionID: UUID? = nil
@@ -43,7 +42,6 @@ extension AgentService {
         try await registerAgent(
             message,
             identity: AgentIdentity(trustDomain: trustDomain, name: agentName),
-            identityOrganizationID: identityOrganizationID,
             siteID: siteID,
             organizationScope: organizationScope,
             inventorySessionID: inventorySessionID
@@ -51,18 +49,9 @@ extension AgentService {
     }
 
     /// Registers an agent by its full identity (trust domain + name).
-    ///
-    /// `identityOrganizationID` is the organization the agent's *trust domain*
-    /// resolves to — nil for the platform domain, which is every agent until
-    /// per-org trust domains are switched on (issue #613). It is not an
-    /// authorization claim: it only supplies the owning scope when the
-    /// enrollment carries none, and refuses a registration whose enrollment
-    /// scope belongs to a different organization than the CA that vouched for
-    /// the node.
     func registerAgent(
         _ message: AgentRegisterMessage,
         identity: AgentIdentity,
-        identityOrganizationID: UUID? = nil,
         siteID: UUID? = nil,
         organizationScope: OrganizationScope? = nil,
         inventorySessionID: UUID? = nil,
@@ -110,7 +99,7 @@ extension AgentService {
                     ) { connection in
                         try await connection.transaction { tx in
                             try await self.persistAgentRegistration(
-                                message, identity: identity, identityOrganizationID: identityOrganizationID,
+                                message, identity: identity,
                                 siteID: siteID, organizationScope: organizationScope,
                                 targetAgentID: targetAgentID, capturedAgentID: capturedAgentID,
                                 expectation: registrationExpectation, session: session,
@@ -689,7 +678,7 @@ extension AgentService {
     /// Metadata, designation, enrollment and inventory ownership commit together.
     /// Check the predecessor before any registration-derived durable write.
     private func persistAgentRegistration(
-        _ message: AgentRegisterMessage, identity: AgentIdentity, identityOrganizationID: UUID?,
+        _ message: AgentRegisterMessage, identity: AgentIdentity,
         siteID: UUID?, organizationScope: OrganizationScope?, targetAgentID: UUID,
         capturedAgentID: UUID?, expectation: InventorySessionExpectation, session: UUID,
         afterCheckingRegistrationPredecessor: (@Sendable () async -> Void)?, on db: any Database
@@ -774,23 +763,6 @@ extension AgentService {
                 .first()
             if organizationScope == nil { organizationScope = enrollment?.organizationScope }
             if siteID == nil { siteID = enrollment?.siteID }
-
-            // An org trust domain is a cryptographic statement about *whose*
-            // node this is, so it must agree with the enrollment's scope: a
-            // node attested by org A's CA may not join org B's capacity, and a
-            // node whose enrollment carries no scope at all inherits its
-            // domain's org rather than being refused.
-            if let identityOrganizationID {
-                if let scope = organizationScope {
-                    let owner = try await scope.rootOrganizationID(on: db)
-                    guard owner == identityOrganizationID else {
-                        Telemetry.agentRegistrationFailed(reason: "organization_scope_mismatch")
-                        throw AgentServiceError.missingOrganizationScope(agentName: agentName)
-                    }
-                } else {
-                    organizationScope = .organization(identityOrganizationID)
-                }
-            }
 
             guard organizationScope != nil else {
                 Telemetry.agentRegistrationFailed(reason: "missing_organization_scope")
