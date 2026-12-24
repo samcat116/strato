@@ -1,0 +1,214 @@
+import Foundation
+import Logging
+import StratoAgentCore
+import StratoShared
+
+#if os(Linux)
+import SwiftOVN
+#endif
+
+/// Failover at a site with two usable gateway hosts, which OVN can't do by itself
+/// (STR-438, see `GatewayHostWatch`). Only the site's network controller does this:
+/// the databases run on its host, so it can still write when the other one is gone.
+extension NetworkServiceLinux {
+    static let gatewayProbeRoleValue = "gateway-probe"
+
+    func stopGatewayWatch() {
+        gatewayWatchTask?.cancel()
+        gatewayWatchTask = nil
+        gatewayWatch = GatewayHostWatch()
+        watchedGateways = [:]
+        settledGatewayHosts = nil
+    }
+
+    #if os(Linux)
+    /// A router that carries no traffic. It is bound to all the hosts to watch, and
+    /// that makes OVN run BFD on the tunnels between them. With one row per
+    /// project router it wouldn't.
+    private static let gatewayProbe = (
+        router: "lr-gateway-probe", port: "lrp-gateway-probe", mac: "02:05:00:00:00:01",
+        // The schema wants an address. The port is on no switch, so nobody sees it.
+        address: "169.254.255.1/32"
+    )
+
+    /// Runs after the project routers have their rows.
+    func reconcileGatewayWatch() async throws {
+        let hosts = siteUplink?.gatewayChassisNames
+        let ports = Set(uplinkPortNames.values)
+        watchedGateways = watchedGateways.filter { ports.contains($0.key) }
+        guard GatewayChassisPlan.needsWatch(hosts), let hosts, !watchedGateways.isEmpty else {
+            stopGatewayWatch()
+            try await removeGatewayProbe()
+            return
+        }
+        settledGatewayHosts = nil
+        let local = try await localChassisSystemID()
+        try await ensureGatewayProbe(hosts: hosts.union([local]))
+        guard gatewayWatchTask == nil else { return }
+        gatewayWatchTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.checkGateways(networkController: local)
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    func ensureGatewayProbe(hosts: Set<String>) async throws {
+        guard let ovnManager else {
+            throw NetworkError.notConnected("OVN manager not connected")
+        }
+        let probe = Self.gatewayProbe
+        let externalIDs = [Self.managedKey: Self.managedValue, Self.externalRoleKey: Self.gatewayProbeRoleValue]
+        let router = try await ovnManager.getLogicalRouter(named: probe.router)
+        if router == nil {
+            _ = try await ovnManager.createLogicalRouter(
+                OVNLogicalRouter(name: probe.router, external_ids: externalIDs))
+        }
+        var port = try await ovnManager.getLogicalRouterPort(named: probe.port)
+        if port?.uuid.map({ router?.ports?.contains($0) == true }) != true {
+            if port != nil { try await removeRouterPort(name: probe.port) }
+            _ = try await ovnManager.createLogicalRouterPort(
+                OVNLogicalRouterPort(
+                    name: probe.port, mac: probe.mac, networks: [probe.address], external_ids: externalIDs),
+                onRouter: probe.router)
+            port = try await ovnManager.getLogicalRouterPort(named: probe.port)
+        }
+        guard let port else { throw NetworkError.ovnError("router port \(probe.port) not found") }
+        let targets = hosts.sorted().enumerated().map {
+            GatewayChassisTarget(chassisName: $1, priority: hosts.count - $0, isFromSite: true)
+        }
+        try await apply(
+            GatewayChassisPlan.steps(targets: targets, existing: try await gatewayChassisBindings(of: port)),
+            toPort: probe.port)
+    }
+
+    private func removeGatewayProbe() async throws {
+        guard let router = try await ovnManager?.getLogicalRouter(named: Self.gatewayProbe.router),
+            Self.isManaged(router.external_ids)
+        else { return }
+        // Takes the port and its rows with it.
+        try await removeRouter(name: router.name)
+    }
+
+    private func checkGateways(networkController: String) async {
+        guard isConnected, topologyAuthority, let hosts = siteUplink?.gatewayChassisNames else { return }
+        do {
+            let output = try await run(
+                "ovs-vsctl", ["--timeout=\(Self.ovsCommandTimeoutSeconds)"] + GatewayHostWatch.tunnelArguments)
+            try await checkGateways(
+                networkController: networkController,
+                up: try GatewayHostWatch.hostsWithTunnel(among: hosts, output: output),
+                inUse: { try await self.gatewaysInUse($0) })
+        } catch {
+            guard !Task.isCancelled else { return }
+            logger.warning(
+                "Could not check the site's gateway hosts; retrying",
+                metadata: ["error": .string(error.localizedDescription)])
+        }
+    }
+
+    /// - Parameters:
+    ///   - up: The hosts to which a tunnel works.
+    ///   - inUse: Which of these router ports still answer on the outside network.
+    func checkGateways(
+        networkController: String, up: Set<String>, at now: ContinuousClock.Instant = .now,
+        inUse: ([OVNLogicalRouterPort]) async throws -> Set<String>
+    ) async throws {
+        let others = Set(watchedGateways.values.joined()).subtracting([networkController])
+        gatewayWatch.observe(hosts: others, up: up, at: now)
+        var hosts = Dictionary(uniqueKeysWithValues: others.map { ($0, gatewayWatch.reachability(of: $0, at: now)) })
+        hosts[networkController] = .reachable
+        guard hosts != settledGatewayHosts, let ovnManager else { return }
+
+        let ports = try await ovnManager.getLogicalRouterPorts().filter { watchedGateways[$0.name] != nil }
+        let rows = Dictionary(
+            try await ovnManager.getGatewayChassis().compactMap { row in row.uuid.map { ($0, row.chassis_name) } },
+            uniquingKeysWith: { first, _ in first })
+        var moves: [(port: OVNLogicalRouterPort, from: String, to: String)] = []
+        for port in ports {
+            // With several rows, an operator has bound it to another host too.
+            guard let order = watchedGateways[port.name], let refs = port.gateway_chassis, refs.count == 1,
+                let current = rows[refs[0]]
+            else { continue }
+            let next = GatewayHostWatch.gateway(order: order, current: current) { hosts[$0] ?? .unknown }
+            if next != current { moves.append((port, current, next)) }
+        }
+        let lost = moves.filter { hosts[$0.from] == .unreachable }
+        let used = lost.isEmpty ? [] : try await inUse(lost.map(\.port))
+        if !used.isEmpty, !isUnreachableGatewayInUse {
+            logger.warning(
+                "A gateway host doesn't answer to this one, but it still serves the outside network; leaving it",
+                metadata: ["chassis": .string(Set(lost.map(\.from)).sorted().joined(separator: ", "))])
+        }
+        isUnreachableGatewayInUse = !used.isEmpty
+        moves.removeAll { used.contains($0.port.name) }
+
+        // Whether this is still the site's network controller is up to the database.
+        try await withTopologyFence(topologyEpoch) {
+            for move in moves {
+                // A sync or an operator may have changed it since.
+                guard let port = try await ovnManager.getLogicalRouterPort(named: move.port.name) else { continue }
+                let existing = try await gatewayChassisBindings(of: port)
+                guard existing.count == 1, existing[0].managed, existing[0].target.chassisName == move.from else {
+                    continue
+                }
+                let target = GatewayChassisTarget(
+                    chassisName: move.to, priority: GatewayChassisPlan.maxHosts, isFromSite: true)
+                try await apply(
+                    GatewayChassisPlan.steps(targets: [target], existing: existing), toPort: move.port.name)
+                logger.notice(
+                    hosts[move.from] == .unreachable
+                        ? "A gateway host stopped answering; moved its gateway to the other one"
+                        : "Moved a gateway back to its first choice",
+                    metadata: [
+                        "port": .string(move.port.name), "from": .string(move.from), "to": .string(move.to),
+                    ])
+            }
+        }
+        settledGatewayHosts = used.isEmpty ? hosts : nil
+    }
+
+    /// Which routers another host still answers for.
+    ///
+    /// A host whose tunnels are cut can be fine otherwise. If this host took over
+    /// too, both would use the same address and MAC address on one network. At a
+    /// routed site there is no such network, and the tunnels take the same links as
+    /// the traffic.
+    private func gatewaysInUse(_ ports: [OVNLogicalRouterPort]) async throws -> Set<String> {
+        guard siteUplink?.uplinkType == .lan, let bridgeName = hostUplinkBridge,
+            let bridge = try await observeBridges().first(where: { $0.name == bridgeName })
+        else { return [] }
+        let cards = bridge.cards.filter { $0.isLinkUp != false }.map(\.name)
+        let probes = Self.gatewayProbes(for: ports, among: try await ovnManager?.getLogicalSwitchPorts() ?? [])
+        var used: Set<String> = []
+        for card in cards {
+            for (vlan, targets) in probes {
+                let answering = try await OVNUplinkPath.answering(Array(targets.keys), behind: card, vlan: vlan)
+                used.formUnion(answering.flatMap { targets[$0] ?? [] })
+            }
+        }
+        return used
+    }
+
+    /// What to ask for on each VLAN, and the router ports each answer stands for.
+    /// Routers without an uplink address of their own share one.
+    static func gatewayProbes(
+        for ports: [OVNLogicalRouterPort], among switchPorts: [OVNLogicalSwitchPort]
+    ) -> [UInt16?: [UplinkProbeTarget: Set<String>]] {
+        let switchPorts = Dictionary(switchPorts.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        var probes: [UInt16?: [UplinkProbeTarget: Set<String>]] = [:]
+        for port in ports {
+            guard let address = port.networks.compactMap({ IPv4CIDR($0) }).first else { continue }
+            // A router is on its own external switch or on the shared one. Its
+            // own can be untagged while the shared one has a tag.
+            let own = OVNNaming.routerKey(fromExternalRouterPortName: port.name)
+                .flatMap { switchPorts[OVNNaming.localnetPortName(routerKey: $0)] }
+            let localnet = own ?? switchPorts[OVNNaming.uplinkLocalnetPortName]
+            let vlan = localnet?.tag.flatMap(UInt16.init(exactly:))
+            let target = UplinkProbeTarget(address: "\(address.base)", mac: port.mac)
+            probes[vlan, default: [:]][target, default: []].insert(port.name)
+        }
+        return probes
+    }
+    #endif
+}

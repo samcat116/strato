@@ -19,6 +19,7 @@ public enum GuestAgentBootstrap {
                 "'systemdUnitPath': 'strato-guest-agent.service'",
             ],
             requiredCapability: guestConfigCapability,
+            socketPath: nil,
             outcome: "root exec daemon enabled"
         ).script(release: release)
     }
@@ -43,6 +44,7 @@ public enum GuestIdentityBootstrap {
                 "'systemdUnitPaths': ['strato-guest-identity.socket', 'strato-guest-identity.service']",
             ],
             requiredCapability: nil,
+            socketPath: "/run/spire/sockets/agent.sock",
             outcome: "Workload API at /run/spire/sockets/agent.sock"
         ).script(release: release)
     }
@@ -59,6 +61,10 @@ struct GuestDaemonInstaller {
     /// Python dict entries the manifest's asset must match exactly.
     let layout: [String]
     let requiredCapability: String?
+    /// The socket the daemon serves, if another program could own it. When one
+    /// does at installation, the units stay disabled. Their own check cannot
+    /// decide that later: /run is empty at boot, and they start first.
+    let socketPath: String?
     let outcome: String
 
     func script(release: String) -> String {
@@ -77,6 +83,15 @@ struct GuestDaemonInstaller {
                     capabilities = manifest.get('capabilities')
                     if not isinstance(capabilities, list) or '\(capability)' not in capabilities:
                         raise ValueError('\(label) release does not support \(capability)')
+                """
+            } ?? ""
+        let ownershipCheck =
+            socketPath.map { path in
+                """
+
+                    if os.path.lexists('\(path)'):
+                        print('\(label) is installed but not enabled: another program in this VM owns \(path)')
+                        raise SystemExit(0)
                 """
             } ?? ""
         let unitList = units.map { "'\($0)'" }.joined(separator: ", ")
@@ -164,7 +179,7 @@ struct GuestDaemonInstaller {
                         for stage, target in staged:
                             if os.path.exists(stage):
                                 os.unlink(stage)
-                subprocess.run(['systemctl', 'daemon-reload'], check=True)
+                subprocess.run(['systemctl', 'daemon-reload'], check=True)\(ownershipCheck)
                 subprocess.run(['systemctl', 'enable', '--now'] + units, check=True)
                 print('Installed \(label) ' + manifest['version'] + ' (' + arch + '); \(outcome)')
             STRATO_GUEST_DAEMON_PY

@@ -40,10 +40,11 @@ public struct GatewayChassisTarget: Equatable, Sendable {
 ///
 /// OVN only programs centralized SNAT on the chassis holding the router's
 /// distributed gateway port, and that requires a `Gateway_Chassis` row on the
-/// external port (issue #372). With several rows OVN moves the port by itself
-/// when the host that holds it stops answering.
+/// external port (issue #372). With three rows OVN moves the port by itself when
+/// the host that holds it stops answering. With two hosts it can't, so the port
+/// gets one row, and `GatewayHostWatch` says when to change it.
 public enum GatewayChassisPlan {
-    /// Two hosts can be down before a project loses its way out.
+    /// OVN covers the loss of one of them. The last one left doesn't take over.
     public static let maxHosts = 3
 
     /// The hosts for one router, first choice first.
@@ -69,23 +70,39 @@ public enum GatewayChassisPlan {
 
     /// The bindings that the router's port should have. Nil leaves what it has.
     ///
-    /// - Parameter siteHosts: The site's usable gateway hosts. Nil at a site
-    ///   without uplink settings, where only the network controller's host is
-    ///   known to have an uplink.
+    /// - Parameters:
+    ///   - siteHosts: The site's usable gateway hosts. Nil at a site without
+    ///     uplink settings, where only the network controller's host is known to
+    ///     have an uplink.
+    ///   - current: The host that is the router's gateway now, if it is known.
+    ///   - unreachable: The hosts that don't answer. Only matters with two hosts.
     public static func targets(
-        routerKey: String?, siteHosts: Set<String>?, networkController: String, existing: [GatewayChassisBinding]
+        routerKey: String?, siteHosts: Set<String>?, networkController: String, existing: [GatewayChassisBinding],
+        current: String? = nil, unreachable: Set<String> = []
     ) -> [GatewayChassisTarget]? {
         guard let siteHosts, !siteHosts.isEmpty else {
             // With settings but no usable host, moving the gateway can't help.
             if siteHosts != nil, !existing.isEmpty { return nil }
             return [.init(chassisName: networkController, priority: 1, isFromSite: false)]
         }
-        return order(routerKey: routerKey, hosts: siteHosts, networkController: networkController)
-            .enumerated().map { rank, host in
-                // From the top, so that losing the last host changes no other row.
-                .init(chassisName: host, priority: maxHosts - rank, isFromSite: true)
-            }
+        var order = order(routerKey: routerKey, hosts: siteHosts, networkController: networkController)
+        if needsWatch(siteHosts) {
+            let bound = existing.filter { order.contains($0.target.chassisName) }
+                .max { $0.target.priority < $1.target.priority }?.target.chassisName
+            // The watch moves it from there if need be.
+            let host =
+                current.flatMap { order.contains($0) ? $0 : nil } ?? bound
+                ?? order.first { !unreachable.contains($0) } ?? order[0]
+            order = [host]
+        }
+        return order.enumerated().map { rank, host in
+            // From the top, so that losing the last host changes no other row.
+            .init(chassisName: host, priority: maxHosts - rank, isFromSite: true)
+        }
     }
+
+    /// Whether these gateway hosts need Strato to fail over between them.
+    public static func needsWatch(_ siteHosts: Set<String>?) -> Bool { siteHosts?.count == 2 }
 
     public enum Step: Equatable, Sendable {
         case delete(uuid: String)
@@ -103,6 +120,11 @@ public enum GatewayChassisPlan {
     /// between no third host has the highest priority, so the gateway moves at
     /// most once.
     public static func steps(targets: [GatewayChassisTarget], existing: [GatewayChassisBinding]) -> [Step] {
+        if targets.count == 1, existing.count == 1, existing[0].managed {
+            // One step, so that OVN never has two hosts to choose from. It would
+            // take neither if they don't reach each other.
+            return existing[0].target == targets[0] ? [] : [.update(uuid: existing[0].uuid, targets[0])]
+        }
         let operators = Set(existing.filter { !$0.managed }.map(\.target.chassisName))
         var rows: [String: GatewayChassisBinding] = [:]
         var stale: [Step] = []

@@ -1,6 +1,7 @@
 "use client";
 
 import { formatDateTime } from "@/lib/format-time";
+import { resourceClassSummary } from "@/lib/resource-class-summary";
 
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
@@ -384,7 +385,7 @@ export function VMDetailPage({ id }: { id: string }) {
                 <dd className="mt-1">
                   <span className="capitalize">{vm.resourceClassKind ?? "guaranteed"}</span>
                   <span className="text-muted-foreground">
-                    {" · "}{vm.resourceClass ? `Revision ${vm.resourceClass.revision}` : "Immutable default · 1:1"}
+                    {" · "}{resourceClassSummary(vm)}
                   </span>
                 </dd>
               </div>

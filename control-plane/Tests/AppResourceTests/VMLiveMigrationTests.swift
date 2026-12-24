@@ -182,6 +182,27 @@ final class VMLiveMigrationTests {
         }
     }
 
+    /// Lets a host prove that it can run burstable VMs, as its heartbeats would.
+    private func reportBurstableSupport(_ agentID: String, on app: Application) async throws {
+        let calm = PressureStallTelemetry.available(
+            some: .init(average10: 0, average60: 0, average300: 0, totalMicroseconds: 0), full: nil)
+        let agent = try #require(try await Agent.find(UUID(uuidString: agentID), on: app.db))
+        let now = try await ClusterClock.read(on: app.db).date
+        agent.resourceClassEnforcement = [
+            .init(
+                backend: .qemuVM, controllersDelegated: true, stableOwnership: true,
+                preExecutionEnforcement: true, effectiveReadback: true)
+        ]
+        agent.resourceTelemetry = HostResourceTelemetry(
+            sampledAt: now, health: .healthy, cpuPressure: calm, memoryPressure: calm,
+            ioPressure: .unavailable, swapTotalBytes: .unavailable, swapUsedBytes: .unavailable,
+            zswapStoredBytes: .unavailable, zswapPoolBytes: .unavailable, zramUsedBytes: .unavailable,
+            majorFaultsTotal: .unavailable, reclaimScannedPagesTotal: .unavailable,
+            reclaimReclaimedPagesTotal: .unavailable, oomKillsTotal: .unavailable, mglruEnabled: .unavailable)
+        agent.resourceTelemetryReceivedAt = now
+        try await agent.save(on: app.db)
+    }
+
     // MARK: - The whole way
 
     @Test("A VM moves to the other host and is only then its own")
@@ -257,6 +278,32 @@ final class VMLiveMigrationTests {
             // And back again.
             let back = try await lab.start()
             #expect(back.targetAgentID.uuidString == lab.source)
+        }
+    }
+
+    @Test("A burstable VM reserves on the other host what it was admitted with")
+    func burstableMoveKeepsItsAdmission() async throws {
+        try await withLab { lab in
+            try await reportBurstableSupport(lab.target, on: lab.app)
+            let vm = try await lab.currentVM()
+            let memory = WorkloadMemoryReservation(guestBytes: vm.memory, backendOverheadBytes: 128 << 20)
+            let early = try WorkloadResourceClassPolicy(
+                kind: .burstable, cpuAllocationRatio: 2, memoryAllocationRatio: 1, memoryHighPercent: 99)
+            // One CPU at 2:1 and one more at 4:1. Today's class alone says half a CPU.
+            let admitted = WorkloadAdmittedReservation(cpus: 1, memory: memory, policy: early)
+                .growing(cpus: 2, memory: memory, policy: .burstable)
+            vm.cpu = 2
+            vm.resourceClass = try WorkloadResourceClassSnapshot(
+                classID: WorkloadResourceClassSnapshot.burstableID, siteID: try lab.site.requireID(), revision: 4,
+                policy: .burstable)
+            vm.admittedReservation = admitted
+            try await vm.save(on: lab.app.db)
+
+            _ = try await lab.start()
+            let reserved = await lab.reservations.reservedTotal(
+                agentKey: CoordinationService.reservationKey(agentId: lab.target))
+            #expect(reserved.cpuMicroUnits == 750_000)
+            #expect(reserved.memory == admitted.effectiveMemoryBytes)
         }
     }
 

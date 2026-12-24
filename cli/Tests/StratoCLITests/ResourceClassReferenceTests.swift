@@ -1,4 +1,5 @@
 import Foundation
+import StratoAPIClient
 import Testing
 @testable import StratoCLICore
 
@@ -13,5 +14,21 @@ struct ResourceClassReferenceTests {
         let parsed = try #require(try parseResourceClassReference(site: site, classID: classID))
         #expect(parsed.siteID == site)
         #expect(parsed.classID == classID)
+    }
+
+    @Test func availabilityNamesTheWorkloadsASiteCanRunAsBurstable() {
+        #expect(burstableAvailability([]) == "nothing (no capable host online)")
+        #expect(burstableAvailability(["qemuVM"]) == "QEMU VMs")
+        #expect(burstableAvailability(["jailedFirecrackerSandbox", "qemuVM"]) == "QEMU VMs, sandboxes")
+    }
+
+    @Test func summaryShowsTheAdmittedReservation() {
+        #expect(resourceClassSummary(kind: nil, reservation: nil, effectiveMemoryBytes: nil) == "guaranteed")
+        let reservation = Components.Schemas.WorkloadAdmittedReservation(
+            grantedCPUs: 1, guestCommitmentBytes: 2_147_483_648, cpuMicroUnits: 250_000,
+            discountedGuestBytes: 2_147_483_648, backendOverheadBytes: 268_435_456)
+        #expect(
+            resourceClassSummary(kind: "burstable", reservation: reservation, effectiveMemoryBytes: 2_415_919_104)
+                == "burstable (0.25 CPU, 2304 MiB)")
     }
 }
