@@ -11,9 +11,10 @@ enum SiteUplinkService {
     // MARK: - Desired state
 
     /// Nil when nobody has set a type for the site.
-    static func desired(for site: Site, on db: any Database) async throws -> DesiredSiteUplink? {
-        guard let kind = site.uplinkType, let gateway = site.uplinkGateway else { return nil }
-        let siteID = try site.requireID()
+    static func desired(siteID: UUID, on db: any Database) async throws -> DesiredSiteUplink? {
+        guard let site = try await Site.find(siteID, on: db), let kind = site.uplinkType,
+            let gateway = site.uplinkGateway
+        else { return nil }
         let pools = try await FloatingIPPool.query(on: db).filter(\.$site.$id == siteID).all().map(\.cidr)
         let ranges = [site.uplinkCIDR, site.uplinkCIDR6].compactMap { $0 }
         return DesiredSiteUplink(

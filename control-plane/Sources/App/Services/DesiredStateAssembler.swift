@@ -92,8 +92,8 @@ struct DesiredStateAssembler {
             sandboxes.flatMap { $0.networkInterfaces.map(\.logicalNetworkID) })
         let requiredNetworkIDs =
             ownVMNetworkIDs.union(sandboxNetworkIDs).union(scope.networkIDs)
-        let (networksByID, uplinkAddresses) = try await networksAndUplinkAddresses(
-            ids: requiredNetworkIDs, on: db)
+        let (networksByID, uplinkAddresses, siteUplink) = try await networkSnapshot(
+            ids: requiredNetworkIDs, siteID: site.requireID(), on: db)
 
         // Whether this agent can realize a sandbox NIC at all (STR-103), which
         // is what decides if `SandboxSpec.network` goes on the wire to it.
@@ -547,7 +547,7 @@ struct DesiredStateAssembler {
             snapshots: snapshots,
             cephCredentialRevocations: cephCredentialRevocations,
             dnsZones: dnsZones,
-            siteUplink: try await SiteUplinkService.desired(for: site, on: db))
+            siteUplink: siteUplink)
         message.migrations.values = liveMigrations
         return message
     }
