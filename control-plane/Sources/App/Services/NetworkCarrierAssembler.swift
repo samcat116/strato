@@ -447,9 +447,9 @@ extension DesiredStateAssembler {
                     interface.detachGeneration == nil,
                     let address = interface.ipv4Address?.address
                 else {
-                    // SET NULL on NIC deletion deliberately leaves the backend
-                    // record as history, but it no longer participates in the
-                    // desired OVN set.
+                    // A NIC that is being detached leaves the desired OVN set
+                    // now. Its backend goes with the NIC's row, once the agent
+                    // confirms the detach.
                     continue
                 }
                 let backendNetworkID = interface.logicalNetworkID

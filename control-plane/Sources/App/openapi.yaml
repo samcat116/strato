@@ -2973,18 +2973,23 @@ paths:
       - $ref: "#/components/parameters/FloatingIPID"
     post:
       operationId: attachFloatingIP
-      summary: Attach a floating IP to a VM NIC
+      summary: Attach a floating IP to a VM NIC or a load balancer
       description: >-
-        Requires `update` on the floating IP and on the VM. Refused with `400`
-        when the two belong to different projects — the status every
-        cross-project refusal answers with.
+        Name exactly one target: `vmId`, or `loadBalancerId` to send traffic to
+        the load balancer's virtual IP.
+
+
+        Requires `update` on the floating IP and on the target. Refused with
+        `400` when the two belong to different projects — the status every
+        cross-project refusal answers with. Refused with `409` unless the
+        target's network has external access and is at the pool's site.
 
 
         A `vmId` this caller cannot reach is answered `404`, whether no such VM
         exists or the caller merely lacks `update` on it: the two are
         deliberately indistinguishable, so the endpoint cannot be used to probe
         which VM ids exist. `403` on this endpoint therefore refers to the
-        floating IP, never to the VM.
+        floating IP or the load balancer, never to the VM.
       tags: [Floating IPs]
       requestBody:
         required: true
@@ -3009,7 +3014,7 @@ paths:
       - $ref: "#/components/parameters/FloatingIPID"
     post:
       operationId: detachFloatingIP
-      summary: Detach a floating IP from its VM NIC
+      summary: Detach a floating IP from its VM NIC or load balancer
       tags: [Floating IPs]
       responses:
         "200":
@@ -13844,12 +13849,18 @@ components:
           format: uuid
     AttachFloatingIPRequest:
       type: object
-      required: [vmId]
+      description: Exactly one of vmId / loadBalancerId must be present.
       properties:
         vmId:
           type: string
           format: uuid
         interfaceId:
+          type: string
+          format: uuid
+          description: >-
+            The VM NIC to attach to, only valid with `vmId`. Defaults to the
+            VM's first interface.
+        loadBalancerId:
           type: string
           format: uuid
     FloatingIP:
@@ -13875,10 +13886,14 @@ components:
           format: uuid
         fixedIP:
           type: string
+        loadBalancerId:
+          type: string
+          format: uuid
+          description: The load balancer that the address is attached to, if any.
         networkId:
           type: string
           format: uuid
-          description: Network of the attached NIC.
+          description: Network of the attached NIC or load balancer.
         networkName:
           type: string
           description: >-

@@ -6,6 +6,7 @@ import { Plus } from "lucide-react";
 import {
   AllocateFloatingIPDialog,
   AttachFloatingIPDialog,
+  attachableLoadBalancers,
   FloatingIPPoolDialog,
   FloatingIPPoolTable,
   FloatingIPTable,
@@ -27,11 +28,18 @@ import {
   useResourceList,
 } from "@/components/ui/resource-list-controls";
 import type { FloatingIP, FloatingIPPool } from "@/lib/api/platform-services";
-import { usePermissions, useSites, useVisibleSites, useVMs } from "@/lib/hooks";
+import {
+  useNetworks,
+  usePermissions,
+  useSites,
+  useVisibleSites,
+  useVMs,
+} from "@/lib/hooks";
 import {
   useFloatingIPPools,
   useFloatingIPs,
   useInvalidateFloatingIPs,
+  useLoadBalancers,
 } from "@/lib/hooks/use-networking-services";
 import { useOrganization, useProjectContext } from "@/providers";
 import type { ActionCheckItem } from "@/types/api";
@@ -60,6 +68,9 @@ export default function FloatingIPsPage() {
     () => (vms ?? []).filter((vm) => vm.projectId === projectId),
     [vms, projectId]
   );
+  const loadBalancersQuery = useLoadBalancers(projectId);
+  const { data: loadBalancers = [] } = loadBalancersQuery;
+  const { data: networks = [] } = useNetworks(projectId);
   const invalidate = useInvalidateFloatingIPs();
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
 
@@ -84,8 +95,12 @@ export default function FloatingIPsPage() {
     (address: FloatingIP) =>
       `${address.address} ${address.fixedIP ?? ""} ${address.networkName ?? ""} ${
         projectVMs.find((vm) => vm.id === address.vmId)?.name ?? ""
+      } ${
+        (loadBalancersQuery.data ?? []).find(
+          (item) => item.id === address.loadBalancerId
+        )?.name ?? ""
       }`,
-    [projectVMs]
+    [projectVMs, loadBalancersQuery.data]
   );
   const list = useResourceList(floatingIPs, searchText);
   const close = () => setDialog(null);
@@ -98,7 +113,7 @@ export default function FloatingIPsPage() {
         description={
           currentProject
             ? `Public addresses in ${currentProject.name}`
-            : "Public addresses you can move between VMs"
+            : "Public addresses you can move between VMs and load balancers"
         }
         actions={
           permissions.allocate && (
@@ -122,6 +137,12 @@ export default function FloatingIPsPage() {
         hasData={vmsQuery.data !== undefined}
         onRetry={() => void vmsQuery.refetch()}
       />
+      <QueryErrorNotice
+        resource="load balancers"
+        error={loadBalancersQuery.error}
+        hasData={loadBalancersQuery.data !== undefined}
+        onRetry={() => void loadBalancersQuery.refetch()}
+      />
 
       <Card>
         <CardContent>
@@ -134,6 +155,7 @@ export default function FloatingIPsPage() {
                 floatingIPs={list.pageItems}
                 pools={pools}
                 vms={projectVMs}
+                loadBalancers={loadBalancers}
                 isLoading={floatingIPsQuery.isLoading || projectsLoading}
                 onAttach={(address) => setDialog({ kind: "attach", address })}
                 onChanged={refresh}
@@ -207,6 +229,12 @@ export default function FloatingIPsPage() {
         <AttachFloatingIPDialog
           address={dialog.address}
           vms={projectVMs}
+          loadBalancers={attachableLoadBalancers(dialog.address, {
+            loadBalancers,
+            networks,
+            pools,
+            floatingIPs,
+          })}
           onClose={close}
           onSaved={refresh}
         />
