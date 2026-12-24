@@ -409,7 +409,7 @@ struct GuestControlProtocolHardeningTests {
             return checkStdio(stream, data)
         case .execStarted(let nonce), .logEof(let nonce), .clockSynced(let nonce),
             .launched(let nonce), .reidentified(let nonce), .identityChannel(let nonce, _),
-            .portConnected(let nonce):
+            .portConnected(let nonce), .transferStarted(let nonce):
             return checkIdentity(nonce, "nonce")
         }
     }
@@ -432,6 +432,7 @@ struct GuestControlProtocolHardeningTests {
         #"{"type":"clock_synced","nonce":"n"}"#,
         #"{"type":"identity_channel","nonce":"n","enabled":true}"#,
         #"{"type":"port_connected","nonce":"n"}"#,
+        #"{"type":"transfer_started","nonce":"n"}"#,
         #"{"type":"port_unavailable","nonce":"n","reason":"refused","message":"connection refused"}"#,
         #"{"type":"launched","nonce":"n"}"#,
         #"{"type":"reidentified","nonce":"n"}"#,

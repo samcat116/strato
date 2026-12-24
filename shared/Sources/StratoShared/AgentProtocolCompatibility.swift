@@ -12,7 +12,7 @@ public enum AgentProtocolCompatibility {
         offer.major = major
         offer.capabilities = [
             hostRuntimeDependencies, siteUplinkDependency, siteUplink, uplinkAddresses, uplinkSwitchMove, peeredSite,
-            bgpSite, vmGuestIdentity, sandboxStreams,
+            bgpSite, vmGuestIdentity, sandboxStreams, sandboxFiles,
         ]
         return offer
     }
@@ -65,6 +65,9 @@ public enum AgentProtocolCompatibility {
     /// to a port there (STR-318). An agent without this capability would reject
     /// the message.
     public static let sandboxStreams = "sandbox/streams-v1"
+
+    /// The agent also opens those streams to files in the sandbox (STR-314).
+    public static let sandboxFiles = "sandbox/files-v1"
 
     /// Errors intentionally contain no remote values: callers can log them
     /// without leaking arbitrary peer-controlled contents.

@@ -2186,6 +2186,10 @@ message GuestExecCloseMessage {
 message SandboxStreamTarget {
   oneof kind {
     SandboxStreamPortTarget port = 1;
+    // Sent only to an agent with `sandbox/files-v1`.
+    SandboxStreamWriteFilesTarget write_files = 2;
+    // Sent only to an agent with `sandbox/files-v1`.
+    SandboxStreamReadFilesTarget read_files = 3;
   }
 }
 
@@ -2194,6 +2198,31 @@ message SandboxStreamPortTarget {
   // The port on the sandbox's loopback interface, 1 to 65535.
   // Required:
   optional uint32 port = 1;
+}
+
+// Files to store in the sandbox (STR-314). The control plane sends their bytes.
+// The sandbox answers with one line of JSON, a `SandboxFileTransferReply`, once
+// they are in place or as soon as it knows that they will not be.
+message SandboxStreamWriteFilesTarget {
+  // Absolute path of the file, or of the directory to unpack into.
+  // Required:
+  optional string path = 1;
+  // The bytes are a tar archive for the directory, not the file's contents.
+  // Required:
+  optional bool archive = 2;
+  // Permission bits of a single file. Without them a file that exists keeps
+  // its own.
+  // Optional:
+  optional uint32 mode = 3;
+}
+
+// Files to fetch from the sandbox (STR-314). The sandbox sends a
+// `SandboxFileTransferReply` as one line of JSON, and after it the contents of
+// the file, or a tar archive of the directory.
+message SandboxStreamReadFilesTarget {
+  // Absolute path of the file or directory.
+  // Required:
+  optional string path = 1;
 }
 
 // Control plane → agent: open a stream of raw bytes to something inside a

@@ -9067,10 +9067,32 @@ public nonisolated struct Strato_Agent_V1_SandboxStreamTarget: Sendable {
     set {kind = .port(newValue)}
   }
 
+  /// Sent only to an agent with `sandbox/files-v1`.
+  public var writeFiles: Strato_Agent_V1_SandboxStreamWriteFilesTarget {
+    get {
+      if case .writeFiles(let v)? = kind {return v}
+      return Strato_Agent_V1_SandboxStreamWriteFilesTarget()
+    }
+    set {kind = .writeFiles(newValue)}
+  }
+
+  /// Sent only to an agent with `sandbox/files-v1`.
+  public var readFiles: Strato_Agent_V1_SandboxStreamReadFilesTarget {
+    get {
+      if case .readFiles(let v)? = kind {return v}
+      return Strato_Agent_V1_SandboxStreamReadFilesTarget()
+    }
+    set {kind = .readFiles(newValue)}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public nonisolated enum OneOf_Kind: Equatable, Sendable {
     case port(Strato_Agent_V1_SandboxStreamPortTarget)
+    /// Sent only to an agent with `sandbox/files-v1`.
+    case writeFiles(Strato_Agent_V1_SandboxStreamWriteFilesTarget)
+    /// Sent only to an agent with `sandbox/files-v1`.
+    case readFiles(Strato_Agent_V1_SandboxStreamReadFilesTarget)
 
   }
 
@@ -9099,6 +9121,83 @@ public nonisolated struct Strato_Agent_V1_SandboxStreamPortTarget: Sendable {
   public init() {}
 
   fileprivate var _port: UInt32? = nil
+}
+
+/// Files to store in the sandbox (STR-314). The control plane sends their bytes.
+/// The sandbox answers with one line of JSON, a `SandboxFileTransferReply`, once
+/// they are in place or as soon as it knows that they will not be.
+public nonisolated struct Strato_Agent_V1_SandboxStreamWriteFilesTarget: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Absolute path of the file, or of the directory to unpack into.
+  /// Required:
+  public var path: String {
+    get {_path ?? String()}
+    set {_path = newValue}
+  }
+  /// Returns true if `path` has been explicitly set.
+  public var hasPath: Bool {self._path != nil}
+  /// Clears the value of `path`. Subsequent reads from it will return its default value.
+  public mutating func clearPath() {self._path = nil}
+
+  /// The bytes are a tar archive for the directory, not the file's contents.
+  /// Required:
+  public var archive: Bool {
+    get {_archive ?? false}
+    set {_archive = newValue}
+  }
+  /// Returns true if `archive` has been explicitly set.
+  public var hasArchive: Bool {self._archive != nil}
+  /// Clears the value of `archive`. Subsequent reads from it will return its default value.
+  public mutating func clearArchive() {self._archive = nil}
+
+  /// Permission bits of a single file. Without them a file that exists keeps
+  /// its own.
+  /// Optional:
+  public var mode: UInt32 {
+    get {_mode ?? 0}
+    set {_mode = newValue}
+  }
+  /// Returns true if `mode` has been explicitly set.
+  public var hasMode: Bool {self._mode != nil}
+  /// Clears the value of `mode`. Subsequent reads from it will return its default value.
+  public mutating func clearMode() {self._mode = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _path: String? = nil
+  fileprivate var _archive: Bool? = nil
+  fileprivate var _mode: UInt32? = nil
+}
+
+/// Files to fetch from the sandbox (STR-314). The sandbox sends a
+/// `SandboxFileTransferReply` as one line of JSON, and after it the contents of
+/// the file, or a tar archive of the directory.
+public nonisolated struct Strato_Agent_V1_SandboxStreamReadFilesTarget: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Absolute path of the file or directory.
+  /// Required:
+  public var path: String {
+    get {_path ?? String()}
+    set {_path = newValue}
+  }
+  /// Returns true if `path` has been explicitly set.
+  public var hasPath: Bool {self._path != nil}
+  /// Clears the value of `path`. Subsequent reads from it will return its default value.
+  public mutating func clearPath() {self._path = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _path: String? = nil
 }
 
 /// Control plane → agent: open a stream of raw bytes to something inside a
@@ -24002,7 +24101,7 @@ nonisolated extension Strato_Agent_V1_GuestExecCloseMessage: SwiftProtobuf.Messa
 
 nonisolated extension Strato_Agent_V1_SandboxStreamTarget: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SandboxStreamTarget"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}port\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}port\0\u{3}write_files\0\u{3}read_files\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -24023,6 +24122,32 @@ nonisolated extension Strato_Agent_V1_SandboxStreamTarget: SwiftProtobuf.Message
           self.kind = .port(v)
         }
       }()
+      case 2: try {
+        var v: Strato_Agent_V1_SandboxStreamWriteFilesTarget?
+        var hadOneofValue = false
+        if let current = self.kind {
+          hadOneofValue = true
+          if case .writeFiles(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.kind = .writeFiles(v)
+        }
+      }()
+      case 3: try {
+        var v: Strato_Agent_V1_SandboxStreamReadFilesTarget?
+        var hadOneofValue = false
+        if let current = self.kind {
+          hadOneofValue = true
+          if case .readFiles(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.kind = .readFiles(v)
+        }
+      }()
       default: break
       }
     }
@@ -24033,9 +24158,21 @@ nonisolated extension Strato_Agent_V1_SandboxStreamTarget: SwiftProtobuf.Message
     // allocates stack space for every if/case branch local when no optimizations
     // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
     // https://github.com/apple/swift-protobuf/issues/1182
-    try { if case .port(let v)? = self.kind {
+    switch self.kind {
+    case .port?: try {
+      guard case .port(let v)? = self.kind else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
-    } }()
+    }()
+    case .writeFiles?: try {
+      guard case .writeFiles(let v)? = self.kind else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    }()
+    case .readFiles?: try {
+      guard case .readFiles(let v)? = self.kind else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 3)
+    }()
+    case nil: break
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -24075,6 +24212,84 @@ nonisolated extension Strato_Agent_V1_SandboxStreamPortTarget: SwiftProtobuf.Mes
 
   public static func ==(lhs: Strato_Agent_V1_SandboxStreamPortTarget, rhs: Strato_Agent_V1_SandboxStreamPortTarget) -> Bool {
     if lhs._port != rhs._port {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_SandboxStreamWriteFilesTarget: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".SandboxStreamWriteFilesTarget"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}path\0\u{1}archive\0\u{1}mode\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self._path) }()
+      case 2: try { try decoder.decodeSingularBoolField(value: &self._archive) }()
+      case 3: try { try decoder.decodeSingularUInt32Field(value: &self._mode) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._path {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._archive {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._mode {
+      try visitor.visitSingularUInt32Field(value: v, fieldNumber: 3)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_SandboxStreamWriteFilesTarget, rhs: Strato_Agent_V1_SandboxStreamWriteFilesTarget) -> Bool {
+    if lhs._path != rhs._path {return false}
+    if lhs._archive != rhs._archive {return false}
+    if lhs._mode != rhs._mode {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_SandboxStreamReadFilesTarget: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".SandboxStreamReadFilesTarget"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}path\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self._path) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._path {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_SandboxStreamReadFilesTarget, rhs: Strato_Agent_V1_SandboxStreamReadFilesTarget) -> Bool {
+    if lhs._path != rhs._path {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
