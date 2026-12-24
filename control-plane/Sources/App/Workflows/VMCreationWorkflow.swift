@@ -60,6 +60,9 @@ enum VMCreationWorkflow {
             // Strato guest agent (STR-76), distinct from QEMU's qga. Default
             // off; when enabled the QEMU domain gets a fixed-CID vsock device.
             let guestAgentEnabled: Bool?
+            // Strato's identity daemon (STR-172). Default off, and also fixed at
+            // create, because it needs the same vsock device.
+            let guestIdentityEnabled: Bool?
             // Graphics console (issue #566): whether the guest boots with a
             // display device whose framebuffer the web UI can attach to.
             // Defaults false — headless, today's behavior. Fixed at create,
@@ -340,6 +343,7 @@ enum VMCreationWorkflow {
             secureBoot: createRequest.secureBoot ?? false,
             tpmEnabled: createRequest.tpm ?? false,
             guestAgentEnabled: createRequest.guestAgentEnabled ?? false,
+            guestIdentityEnabled: createRequest.guestIdentityEnabled ?? false,
             graphicsConsole: createRequest.graphicsConsole ?? false,
             metadataEnabled: metadataEnabled,
             metadataSource: metadataSource
@@ -389,6 +393,12 @@ enum VMCreationWorkflow {
                 reason: "'guestAgentEnabled' is not supported for \(vm.hypervisorType.protocolValue) VMs; use qemu")
         }
 
+        if vm.guestIdentityEnabled, vm.hypervisorType != .qemu {
+            throw Abort(
+                .badRequest,
+                reason: "'guestIdentityEnabled' is not supported for \(vm.hypervisorType.protocolValue) VMs; use qemu")
+        }
+
         // Firecracker emulates no display device at all — it boots a kernel
         // directly and its only console is a serial port. Same reasoning as
         // Secure Boot above: returning 202 for a VM whose Display tab could
@@ -400,6 +410,17 @@ enum VMCreationWorkflow {
         }
 
         let userID = try user.requireID()
+
+        // A VM with the identity daemon starts with certificates switched on, or
+        // the daemon would have nothing to serve. This can wait for the key
+        // service, so it happens before the create transaction, and a create
+        // fails here rather than leaving a VM that asks for an identity it was
+        // promised and never gets.
+        let certificateTrustDomain =
+            vm.guestIdentityEnabled
+            ? try await GuestCertificatePolicy.trustDomain(
+                forProject: projectId, authority: req.application.guestCertificateAuthority, on: req.db)
+            : nil
 
         // A VM's boot disk is a first-class managed volume from its first
         // committed state. Explicit Ceph selection is project-scoped above;
@@ -736,13 +757,17 @@ enum VMCreationWorkflow {
                     // retry wrapper answers by redrawing the VM's id and
                     // therefore its identity, exactly as it answers an IPAM
                     // address race.
-                    try await GuestIdentity.register(
+                    let registration = try await GuestIdentity.register(
                         vmID: vmID,
                         organizationID: rootOrganizationID,
                         createdBy: userID,
                         configuration: req.controlPlaneConfiguration,
                         on: db
                     )
+                    if let certificateTrustDomain {
+                        try await registration.setCertificateIssuance(
+                            inTrustDomain: certificateTrustDomain, on: db)
+                    }
 
                     let accepted = ResourceMutation.Accepted(
                         mutationID: try event.requireID(), targetGeneration: vm.generation)

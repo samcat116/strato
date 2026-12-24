@@ -83,6 +83,7 @@ extension InstanceMetadata {
             userData: vm.userData,
             vendorData: nil,
             guestAgentRelease: vm.guestAgentEnabled ? GuestAgentBootstrap.defaultRelease : nil,
+            guestIdentityRelease: vm.guestIdentityEnabled ? GuestIdentityBootstrap.defaultRelease : nil,
             tags: vm.tags,
             identity: instanceSPIFFEID.map {
                 IdentityPolicy(

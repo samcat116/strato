@@ -1514,6 +1514,50 @@ final class DesiredStateReconciliationTests {
         }
     }
 
+    @Test("Reports carry what the host knows of the identity daemon, for VMs that have it")
+    func identityDaemonObservation() async throws {
+        try await withVMTestApp { app, _, vm, _ in
+            vm.setFixtureDesiredStatus(.running)
+            let agentId = try await self.registerAgent(
+                app: app, vm: vm, protocolMajor: Int(AgentProtocolCompatibility.major))
+            let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+            func stored(
+                after observation: GuestIdentityObservation?, status: VMStatus = .running
+            ) async throws -> GuestIdentityObservation? {
+                let envelope = try self.report(
+                    agentId: agentId,
+                    vms: [
+                        ObservedVMState(
+                            vmId: vm.id!, status: status, observedGeneration: vm.generation,
+                            guestIdentityObservation: observation)
+                    ])
+                await app.agentService.applyObservedStateReport(envelope, fromAgentKey: agentKey("recon-agent"))
+                return try await VM.find(vm.id, on: app.db)?.guestIdentityObservation
+            }
+            func seen(_ daemon: GuestIdentityDaemonState, _ version: String? = nil, at offset: TimeInterval)
+                -> GuestIdentityObservation
+            {
+                GuestIdentityObservation(
+                    daemon: daemon, daemonVersion: version, checkedAt: start.addingTimeInterval(offset))
+            }
+
+            #expect(try await stored(after: seen(.connected, at: 0)) == nil, "The VM did not opt in")
+            let current = try #require(try await VM.find(vm.id, on: app.db))
+            current.guestIdentityEnabled = true
+            try await current.save(on: app.db)
+
+            #expect(try await stored(after: seen(.absent, at: 0)) == seen(.absent, at: 0))
+            // The same state again soon after is not worth a write, a change is.
+            #expect(try await stored(after: seen(.absent, at: 10)) == seen(.absent, at: 0))
+            #expect(try await stored(after: seen(.connected, "0.4.1", at: 11)) == seen(.connected, "0.4.1", at: 11))
+            #expect(try await stored(after: seen(.absent, at: 5)) == seen(.connected, "0.4.1", at: 11))
+            #expect(try await stored(after: seen(.connected, "0.4.1", at: 41)) == seen(.connected, "0.4.1", at: 41))
+            #expect(try await stored(after: nil) == seen(.connected, "0.4.1", at: 41))
+            #expect(try await stored(after: nil, status: .shutdown) == nil)
+        }
+    }
+
     @Test("A nil guestInfo on a stopped VM clears the stale qga view")
     func guestInfoClearedWhenNotRunning() async throws {
         try await withVMTestApp { app, _, vm, _ in

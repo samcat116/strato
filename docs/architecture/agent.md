@@ -1262,7 +1262,8 @@ waiting to happen — at best a failed VM start, at worst a host process reachin
 the wrong guest's control agent. `VsockCIDAllocator` (`StratoAgentCore`) hands
 them out instead, and every assignment is written to the VM manifest as
 `VMManifestEntry.vsockCID` so a restarted agent cannot re-issue a live VM's CID.
-Only QEMU VMs whose persisted `VMSpec.guestAgentEnabled` is true claim a CID;
+Only QEMU VMs whose persisted `VMSpec.guestAgentEnabled` or `guestIdentityEnabled`
+is true claim a CID (`VMSpec.needsGuestVsock`);
 older or disabled typed manifests ignore stale values, while quarantined entries
 still reserve every salvageable CID because their full spec cannot be trusted.
 Allocation is idempotent per VM (the re-create-an-orphan path runs the same code
@@ -1359,7 +1360,9 @@ It is separate from `strato-guest-agent` because it needs none of that daemon's
 privilege: it runs as a dynamic user that can open only Unix and vsock sockets.
 See [guest identity](./guest-identity.md#the-vm-daemon) for the channel, and
 `GuestIdentityBootstrap` for the first-boot installer, which follows the same
-rules as the guest agent's.
+rules as the guest agent's. `guestIdentityEnabled` delivers that installer as its
+own MIME part, so a VM can have either daemon, both, or neither.
+`InstanceMetadata.guestIdentityRelease` carries the release pin for IMDS.
 
 ## Networking
 

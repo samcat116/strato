@@ -57,6 +57,7 @@ public struct CloudInitProvisioner: Sendable {
         at isoPath: String, vmId: String, hostname: String? = nil, sshAuthorizedKeys: [String] = [],
         userData: String? = nil,
         guestAgentRelease: String? = nil,
+        guestIdentityRelease: String? = nil,
         metadataSource: MetadataSource = .iso,
         noCloudSeedToken: UUID? = nil,
         networkAttachments: [ResolvedNetworkAttachment] = []
@@ -98,7 +99,7 @@ public struct CloudInitProvisioner: Sendable {
                 }
                 if let userData, CloudInitUserDataFormat.detect(userData) == .mime {
                     logger.info(
-                        "VM user data is caller-composed MIME; preserving it (console/SSH provisioning skipped; explicit guest-agent opt-in still applies)"
+                        "VM user data is caller-composed MIME; preserving it (console/SSH provisioning skipped; explicit guest daemon opt-ins still apply)"
                     )
                 }
             }
@@ -111,7 +112,8 @@ public struct CloudInitProvisioner: Sendable {
                 sshAuthorizedKeys: sshAuthorizedKeys,
                 userData: userData,
                 networkAttachments: networkAttachments,
-                guestAgentRelease: guestAgentRelease)
+                guestAgentRelease: guestAgentRelease,
+                guestIdentityRelease: guestIdentityRelease)
             for (filename, contents) in documents.sorted(by: { $0.key < $1.key }) {
                 let path = (documentsDirectory as NSString).appendingPathComponent(filename)
                 try DurableFileWriter().write(Data(contents.utf8), to: path, permissions: 0o600)
@@ -187,7 +189,8 @@ public struct CloudInitProvisioner: Sendable {
         sshAuthorizedKeys: [String],
         userData: String?,
         networkAttachments: [ResolvedNetworkAttachment],
-        guestAgentRelease: String? = nil
+        guestAgentRelease: String? = nil,
+        guestIdentityRelease: String? = nil
     ) throws -> [String: String] {
         var documents: [String: String]
         switch metadataSource {
@@ -195,7 +198,8 @@ public struct CloudInitProvisioner: Sendable {
             documents = [
                 "meta-data": metaDataDocument(vmId: vmId, hostname: hostname),
                 "user-data": userDataDocument(
-                    sshAuthorizedKeys: sshAuthorizedKeys, userData: userData, guestAgentRelease: guestAgentRelease),
+                    sshAuthorizedKeys: sshAuthorizedKeys, userData: userData,
+                    guestAgentRelease: guestAgentRelease, guestIdentityRelease: guestIdentityRelease),
             ]
         case .imds:
             guard let noCloudSeedToken else {
@@ -347,23 +351,34 @@ public struct CloudInitProvisioner: Sendable {
     ///   in caller-supplied cloud-config can never replace — and silently
     ///   drop — the console setup.
     /// - Caller payload is itself a complete MIME document: used verbatim
-    ///   replacing console/SSH provisioning. Explicit guest-agent opt-in nests
-    ///   this document alongside its separate installer script.
+    ///   replacing console/SSH provisioning. Opting in to a Strato guest daemon
+    ///   nests this document alongside that daemon's separate installer script.
     public static func userDataDocument(
-        sshAuthorizedKeys: [String], userData: String?, guestAgentRelease: String? = nil
+        sshAuthorizedKeys: [String], userData: String?, guestAgentRelease: String? = nil,
+        guestIdentityRelease: String? = nil
     ) -> String {
+        var installers: [MIMEPart] = []
         if let guestAgentRelease {
-            let installer = MIMEPart(
-                mimeType: "text/x-shellscript", filename: "strato-guest-agent-install.sh",
-                content: GuestAgentBootstrap.installScript(release: guestAgentRelease))
+            installers.append(
+                MIMEPart(
+                    mimeType: "text/x-shellscript", filename: "strato-guest-agent-install.sh",
+                    content: GuestAgentBootstrap.installScript(release: guestAgentRelease)))
+        }
+        if let guestIdentityRelease {
+            installers.append(
+                MIMEPart(
+                    mimeType: "text/x-shellscript", filename: "strato-guest-identity-install.sh",
+                    content: GuestIdentityBootstrap.installScript(release: guestIdentityRelease)))
+        }
+        if !installers.isEmpty {
             let baseline = userDataDocument(sshAuthorizedKeys: sshAuthorizedKeys, userData: userData)
             // Cloud-init walks nested MIME parts. Preserve the caller document and
-            // keep our root-daemon installer as a separate, inspectable script.
+            // keep each of our installers as a separate, inspectable script.
             let baselinePart = MIMEPart(
                 mimeType: CloudInitUserDataFormat.detect(baseline)?.mimeType ?? "text/plain",
                 filename: "user-data", content: baseline,
                 rawMIME: CloudInitUserDataFormat.detect(baseline) == .mime)
-            return multipartDocument(parts: [baselinePart, installer])
+            return multipartDocument(parts: [baselinePart] + installers)
         }
         let keys =
             sshAuthorizedKeys
@@ -426,7 +441,8 @@ public struct CloudInitProvisioner: Sendable {
         userDataDocument(
             sshAuthorizedKeys: metadata.sshAuthorizedKeys.values,
             userData: metadata.optionalUserData,
-            guestAgentRelease: metadata.optionalGuestAgentRelease)
+            guestAgentRelease: metadata.optionalGuestAgentRelease,
+            guestIdentityRelease: metadata.optionalGuestIdentityRelease)
     }
 
     /// A part of a multipart `user-data` document.

@@ -29,4 +29,19 @@ struct StoredObservationJSONCompatibilityTests {
         let json = #"{"reachable":true,"checkedAt":"not-a-date"}"#
         #expect(throws: DecodingError.self) { try decodeJSON(GuestAgentObservation.self, from: json) }
     }
+
+    @Test("A stored identity daemon observation keeps its state and a bounded version")
+    func identityDaemon() throws {
+        let observation = GuestIdentityObservation(
+            daemon: .connected, daemonVersion: String(repeating: "9", count: 500), checkedAt: Fixtures.timestamp)
+        #expect(observation.daemonVersion.count == 64)
+        #expect(try decodeJSON(GuestIdentityObservation.self, from: encodeJSON(observation)) == observation)
+        for state in ["absent", "connected", "incompatible", "unknown"] {
+            let json = #"{"daemon":"\#(state)","checkedAt":"2023-11-14T22:13:20Z"}"#
+            #expect(try decodeJSON(GuestIdentityObservation.self, from: json).daemon.protocolValue == state)
+        }
+        let report = ObservedVMState(
+            vmId: Fixtures.uuidA, status: .running, observedGeneration: 1, guestIdentityObservation: observation)
+        #expect(try throughProtobuf(report).guestIdentityObservation == observation)
+    }
 }

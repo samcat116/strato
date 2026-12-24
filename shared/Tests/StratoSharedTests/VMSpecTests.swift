@@ -119,6 +119,24 @@ struct VMSpecTests {
         #expect(try decodeJSON(VMSpec.self, from: json)._jsonGuestAgentEnabled == false)
     }
 
+    @Test("The identity daemon gets a vsock device of its own accord and is off in older specs")
+    func guestIdentityOptIn() throws {
+        func spec(agent: Bool, identity: Bool) -> VMSpec {
+            VMSpec(
+                cpus: 1, memoryBytes: 268_435_456, boot: .disk(firmware: nil),
+                guestAgentEnabled: agent, guestIdentityEnabled: identity)
+        }
+        #expect(try roundTrip(spec(agent: false, identity: true)).guestIdentityEnabled)
+        #expect(try decodeJSON(VMSpec.self, from: encodeJSON(spec(agent: false, identity: true))).guestIdentityEnabled)
+        #expect(spec(agent: false, identity: true).needsGuestVsock)
+        #expect(spec(agent: true, identity: false).needsGuestVsock)
+        #expect(!spec(agent: false, identity: false).needsGuestVsock)
+        // A stored spec from before the setting equals one with it off, so it causes no work.
+        #expect(!spec(agent: false, identity: false).hasGuestIdentityEnabled)
+        let resized = spec(agent: false, identity: true).withSizing(from: spec(agent: false, identity: false))
+        #expect(resized.guestIdentityEnabled)
+    }
+
     @Test func metadataSourceRoundTrips() throws {
         let spec = VMSpec(
             cpus: 1, memoryBytes: 268_435_456, boot: .disk(firmware: nil),

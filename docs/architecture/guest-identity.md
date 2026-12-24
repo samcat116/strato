@@ -42,7 +42,8 @@ spiffe-helper work unmodified.
 
 ## Certificates
 
-Certificates are off for every guest until someone turns them on. Then:
+Certificates are off for every guest until someone turns them on. Creating a VM
+with [the identity daemon](#the-vm-daemon) turns them on for that VM. Then:
 
 1. **The organization gets a certificate authority**, if it has none. Its key is
    created in the [key service](../deployment/key-service.md) and never leaves it
@@ -390,8 +391,8 @@ sent their opening line.
   ([below](#the-sandbox-channel)). Guest PID 1 is ours (`sandbox-guest/init/`,
   Rust), and the forwarder is part of it.
 - **VM transport: ready behind an opt-in.** A VM created with
-  `guestAgentEnabled` receives a fixed-CID `<vsock model='virtio'>` device from
-  `DomainXMLBuilder`; VMs that do not opt in keep their existing PCI topology.
+  `guestAgentEnabled` or `guestIdentityEnabled` receives a fixed-CID
+  `<vsock model='virtio'>` device from `DomainXMLBuilder`; VMs that do not opt in keep their existing PCI topology.
   `VsockCIDAllocator` assigns from the host-global namespace and the VM manifest
   persists each assignment, so collisions across re-adoption and restart are
   handled — see [agent](./agent.md#vsock-context-ids-str-72). Linux preflight
@@ -430,7 +431,9 @@ knows which guest dialed from the transport.
   call fails with `UNAVAILABLE`, which standard clients retry.
 - `presence` is one silent connection that a VM daemon holds open. It lets the
   host tell a missing or incompatible daemon apart from an issuance or renewal
-  failure, even when nothing in the VM is asking for an identity.
+  failure, even when nothing in the VM is asking for an identity. It stays open
+  while identity is switched off, so an installed daemon never reads as missing.
+  Only a `stream` is refused as `disabled`.
 
 ### The sandbox channel
 
@@ -470,6 +473,26 @@ A release publishes `strato-guest-identity-<arch>.tar.gz` and
 `guest-identity-manifest.json`. `GuestIdentityBootstrap` renders the installer,
 which verifies the SHA-256 for a pinned release and never updates the daemon
 afterwards.
+
+`guestIdentityEnabled` on a VM installs the daemon at first boot. It is off by
+default, fixed when the VM is created (it adds a vsock device), and needs a QEMU
+host whose agent offers `workload/vm-guest-identity-v1`. It says only that the VM
+has the daemon. Whether the VM may be issued [certificates](#certificates) is a
+separate setting on its workload registration. Creating the VM turns that on too,
+so the create answers `503` while the key service is missing or unreachable.
+`PUT /api/vms/{id}/certificate-issuance` changes it later without touching the VM.
+
+The hosting agent reports the presence connection as
+`guestIdentityObservation { daemon, daemonVersion, checkedAt }`. Daemon trouble
+therefore never looks like an issuance failure:
+
+| `daemon` | Meaning |
+|---|---|
+| `connected` | The daemon is running, and `daemonVersion` says which one |
+| `absent` | No daemon is connected: still booting, not installed, or stopped. Also for up to a minute after the agent restarts |
+| `incompatible` | A daemon connected with a channel version the host doesn't speak |
+
+Clients show an observation older than 90 seconds, or none, as Unknown.
 
 ## Rotation, revocation, migration, and forks
 
@@ -864,9 +887,8 @@ Filed under [#496](https://github.com/samcat116/strato/issues/496):
    **Done** — STR-170, as control protocol 6.
 8. ~~QEMU `vhost-vsock-pci` and host preflight.~~ **Done** — STR-76 (host-global
    CID allocation landed in STR-72).
-9. `strato-guest-identity` daemon for VMs, installed by cloud-init (STR-172). The
-   daemon, its release package and its installer exist. The VM setting that
-   delivers the installer does not yet.
+9. ~~`strato-guest-identity` daemon for VMs, installed by cloud-init, and the VM
+   setting that delivers it.~~ **Done** — STR-172.
 10. Fork/clone identity safety (STR-173). **Done** for registration and archive
     state: forks are new principals and the archive is pinned credential-free.
     The guest-memory fence is done too, with the fork-side channel and the

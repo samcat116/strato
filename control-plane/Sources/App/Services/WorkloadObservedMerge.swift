@@ -166,6 +166,17 @@ extension ObservedStateApplier {
             try await vm.update(on: db)
         }
 
+        if vm.guestIdentityEnabled, observed.status == .running,
+            let observation = observed.optionalGuestIdentityObservation,
+            Self.replaces(vm.guestIdentityObservation, with: observation)
+        {
+            vm.guestIdentityObservation = observation
+            try await vm.update(on: db)
+        } else if observed.status != .running, vm.guestIdentityObservation != nil {
+            vm.guestIdentityObservation = nil
+            try await vm.update(on: db)
+        }
+
         if let guestInfo = observed.optionalGuestInfo {
             try await persistGuestInfo(vm: vm, guestInfo: guestInfo, interfaces: interfaces, on: db)
         } else if Self.guestInfoClearedByStatus.contains(observed.status) {
@@ -546,6 +557,16 @@ extension ObservedStateApplier {
     /// transient probe miss, and nil-preserves-last-known keeps the UI stable.
     /// The balloon memory stats (issue #567) share this contract.
     static let guestInfoClearedByStatus: Set<VMStatus> = [.shutdown, .created, .error]
+
+    /// Whether to store `new`. An unchanged state is stored again only every 30
+    /// seconds, which keeps it from looking stale without a write per report.
+    static func replaces(_ stored: GuestIdentityObservation?, with new: GuestIdentityObservation) -> Bool {
+        guard let stored else { return true }
+        let age = new.checkedAt.date.timeIntervalSince(stored.checkedAt.date)
+        guard age > 0 else { return false }
+        return age >= 30 || stored.daemon != new.daemon
+            || stored.optionalDaemonVersion != new.optionalDaemonVersion
+    }
 
     /// Clears a VM's observed guest-agent state (hostname, availability, and all
     /// per-NIC observed addresses). Short-circuits when there's nothing recorded

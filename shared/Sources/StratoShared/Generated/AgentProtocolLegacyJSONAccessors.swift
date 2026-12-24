@@ -3827,6 +3827,16 @@ extension Strato_Agent_V1_InstanceMetadata {
             self.serviceEnabled = value
         }
     }
+    var _jsonGuestIdentityRelease: String? {
+        get { hasGuestIdentityRelease ? (guestIdentityRelease) : nil }
+        set {
+            if let value = newValue {
+                self.guestIdentityRelease = value
+            } else {
+                clearGuestIdentityRelease()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_MachineProfile {
@@ -5377,6 +5387,16 @@ extension Strato_Agent_V1_ObservedVMState {
             }
         }
     }
+    var _jsonGuestIdentityObservation: Strato_Agent_V1_GuestIdentityObservation? {
+        get { hasGuestIdentityObservation ? (guestIdentityObservation) : nil }
+        set {
+            if let value = newValue {
+                self.guestIdentityObservation = value
+            } else {
+                clearGuestIdentityObservation()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_ObservedVolumeState {
@@ -6673,6 +6693,16 @@ extension Strato_Agent_V1_VMSpec {
         set {
             let value = newValue
             self.metadataSource = value
+        }
+    }
+    var _jsonGuestIdentityEnabled: Bool? {
+        get { hasGuestIdentityEnabled ? (guestIdentityEnabled) : nil }
+        set {
+            if let value = newValue {
+                self.guestIdentityEnabled = value
+            } else {
+                clearGuestIdentityEnabled()
+            }
         }
     }
 }

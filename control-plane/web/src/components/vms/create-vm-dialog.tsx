@@ -110,6 +110,7 @@ export function CreateVMDialog({
   // later, so this is the only chance to ask for it.
   const [graphicsConsole, setGraphicsConsole] = useState(false);
   const [guestAgentEnabled, setGuestAgentEnabled] = useState(false);
+  const [guestIdentityEnabled, setGuestIdentityEnabled] = useState(false);
   // On by default: IMDS-backed bootstrap needs the listener, while ISO-backed
   // VMs can still use it as a guest metadata API.
   const [metadataEnabled, setMetadataEnabled] = useState(true);
@@ -367,6 +368,7 @@ export function CreateVMDialog({
       secureBoot: isQEMU && secureBoot,
       tpm: isQEMU && tpm,
       guestAgentEnabled: isQEMU && guestAgentEnabled,
+      guestIdentityEnabled: isQEMU && guestIdentityEnabled,
       graphicsConsole: isQEMU && graphicsConsole,
       metadataEnabled: !isAppleVirtualization && metadataEnabled,
       // Keep the selected source explicit so the request matches what the
@@ -414,6 +416,7 @@ export function CreateVMDialog({
         setTpm(false);
         setGraphicsConsole(false);
         setGuestAgentEnabled(false);
+        setGuestIdentityEnabled(false);
         setMetadataEnabled(true);
         setMetadataSource("imds");
         setNetworkInterfaces([initialNIC()]);
@@ -835,6 +838,8 @@ export function CreateVMDialog({
                 selectedImage={selectedImage}
                 guestAgentEnabled={guestAgentEnabled}
                 setGuestAgentEnabled={setGuestAgentEnabled}
+                guestIdentityEnabled={guestIdentityEnabled}
+                setGuestIdentityEnabled={setGuestIdentityEnabled}
                 userData={formData.userData}
                 onUserDataChange={(userData) =>
                   setFormData({ ...formData, userData })

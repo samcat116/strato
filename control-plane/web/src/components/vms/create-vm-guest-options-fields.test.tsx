@@ -4,23 +4,25 @@ import { VMGuestOptionsFields } from "./create-vm-guest-options-fields";
 
 function fields(isFirecracker = false, isAppleVirtualization = false) {
   const setGuestAgentEnabled = vi.fn();
+  const setGuestIdentityEnabled = vi.fn();
   render(<VMGuestOptionsFields
     isLoading={false} isFirecracker={isFirecracker} isAppleVirtualization={isAppleVirtualization}
     metadataEnabled metadataSource="iso" metadataSourceForcedToISO={false}
     allSelectedNetworksDisableMetadata={false} guestAgentEnabled={false}
     setMetadataEnabled={vi.fn()} setMetadataSource={vi.fn()}
     setGuestAgentEnabled={setGuestAgentEnabled}
+    guestIdentityEnabled={false} setGuestIdentityEnabled={setGuestIdentityEnabled}
     userData={"#!/bin/sh\necho tenant"} onUserDataChange={vi.fn()}
   />);
-  return setGuestAgentEnabled;
+  return { setGuestAgentEnabled, setGuestIdentityEnabled };
 }
 describe("Guest-agent opt-in", () => {
   afterEach(cleanup);
   it("starts off, discloses root execution and recreation, and allows explicit opt-in", () => {
-    const change = fields();
+    const { setGuestAgentEnabled: change } = fields();
     const option = screen.getByRole("checkbox", { name: /Install Strato guest agent/ });
     expect(option).not.toBeChecked();
-    expect(screen.getByText(/Recreation is required/)).toBeInTheDocument();
+    expect(screen.getAllByText(/Recreation is required/)).toHaveLength(2);
     fireEvent.click(option);
     expect(change).toHaveBeenCalledWith(true);
     expect(screen.getByLabelText(/Cloud-init user data/)).toHaveValue("#!/bin/sh\necho tenant");
@@ -28,6 +30,17 @@ describe("Guest-agent opt-in", () => {
   it("does not offer installation for Firecracker", () => {
     fields(true);
     expect(screen.getByRole("checkbox", { name: /Install Strato guest agent/ })).toBeDisabled();
+  });
+  it("offers the identity daemon on its own, and only on QEMU", () => {
+    const { setGuestAgentEnabled, setGuestIdentityEnabled } = fields();
+    const option = screen.getByRole("checkbox", { name: /Install Strato identity daemon/ });
+    expect(option).not.toBeChecked();
+    fireEvent.click(option);
+    expect(setGuestIdentityEnabled).toHaveBeenCalledWith(true);
+    expect(setGuestAgentEnabled).not.toHaveBeenCalled();
+    cleanup();
+    fields(true);
+    expect(screen.getByRole("checkbox", { name: /Install Strato identity daemon/ })).toBeDisabled();
   });
   it("keeps link-local metadata off for Apple while retaining ISO user data", () => {
     fields(false, true);

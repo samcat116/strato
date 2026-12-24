@@ -708,6 +708,17 @@ struct VMSpecBuilderTests {
         #expect(specWithVolumes.guestAgentEnabled)
     }
 
+    @Test("VMSpecBuilder carries the VM's identity daemon setting")
+    func testGuestIdentityPassthrough() throws {
+        let vm = createTestVM()
+        #expect(
+            !VMSpecBuilder.buildVMSpec(from: vm, image: createTestImage(), networkInterfaces: []).guestIdentityEnabled)
+        vm.guestIdentityEnabled = true
+        let spec = VMSpecBuilder.buildVMSpec(from: vm, image: createTestImage(), networkInterfaces: [])
+        #expect(spec.guestIdentityEnabled)
+        #expect(!spec.guestAgentEnabled)
+    }
+
     @Test("VMSpecBuilder carries the VM's graphics console intent")
     func testGraphicsConsolePassthrough() throws {
         let image = createTestImage()

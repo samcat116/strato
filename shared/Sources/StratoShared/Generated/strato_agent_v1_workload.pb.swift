@@ -958,6 +958,58 @@ public nonisolated enum Strato_Agent_V1_GraphicsMode: SwiftProtobuf.Enum, Swift.
 
 }
 
+/// Whether the host hears from the identity daemon in a VM (STR-172).
+/// Open: an unrecognized value from a newer peer decodes as GUEST_IDENTITY_DAEMON_STATE_UNKNOWN.
+public nonisolated enum Strato_Agent_V1_GuestIdentityDaemonState: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public typealias RawValue = Int
+  case unspecified // = 0
+  case unknown // = 1
+
+  /// No daemon is connected: it is not installed, not started yet, or stopped.
+  case absent // = 2
+  case connected // = 3
+
+  /// The daemon called, but speaks a channel version that the host does not.
+  case incompatible // = 4
+  case UNRECOGNIZED(Int)
+
+  public init() {
+    self = .unspecified
+  }
+
+  public init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .unspecified
+    case 1: self = .unknown
+    case 2: self = .absent
+    case 3: self = .connected
+    case 4: self = .incompatible
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  public var rawValue: Int {
+    switch self {
+    case .unspecified: return 0
+    case .unknown: return 1
+    case .absent: return 2
+    case .connected: return 3
+    case .incompatible: return 4
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  public static let allCases: [Strato_Agent_V1_GuestIdentityDaemonState] = [
+    .unspecified,
+    .unknown,
+    .absent,
+    .connected,
+    .incompatible,
+  ]
+
+}
+
 /// The agent's current state for a recorded exec session.
 public nonisolated enum Strato_Agent_V1_GuestExecRecordedStatus: SwiftProtobuf.Enum, Swift.CaseIterable {
   public typealias RawValue = Int
@@ -8573,6 +8625,53 @@ public nonisolated struct Strato_Agent_V1_GuestAgentObservation: Sendable {
   fileprivate var _checkedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
 }
 
+/// What the host knows of the identity daemon in a VM. It says nothing about the
+/// VM's certificate, which can be missing while the daemon is connected.
+public nonisolated struct Strato_Agent_V1_GuestIdentityObservation: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Required:
+  public var daemon: Strato_Agent_V1_GuestIdentityDaemonState {
+    get {_daemon ?? .unspecified}
+    set {_daemon = newValue}
+  }
+  /// Returns true if `daemon` has been explicitly set.
+  public var hasDaemon: Bool {self._daemon != nil}
+  /// Clears the value of `daemon`. Subsequent reads from it will return its default value.
+  public mutating func clearDaemon() {self._daemon = nil}
+
+  /// The version a connected daemon gave. Informational: the guest chooses it.
+  /// Optional:
+  public var daemonVersion: String {
+    get {_daemonVersion ?? String()}
+    set {_daemonVersion = newValue}
+  }
+  /// Returns true if `daemonVersion` has been explicitly set.
+  public var hasDaemonVersion: Bool {self._daemonVersion != nil}
+  /// Clears the value of `daemonVersion`. Subsequent reads from it will return its default value.
+  public mutating func clearDaemonVersion() {self._daemonVersion = nil}
+
+  /// Required:
+  public var checkedAt: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_checkedAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_checkedAt = newValue}
+  }
+  /// Returns true if `checkedAt` has been explicitly set.
+  public var hasCheckedAt: Bool {self._checkedAt != nil}
+  /// Clears the value of `checkedAt`. Subsequent reads from it will return its default value.
+  public mutating func clearCheckedAt() {self._checkedAt = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _daemon: Strato_Agent_V1_GuestIdentityDaemonState? = nil
+  fileprivate var _daemonVersion: String? = nil
+  fileprivate var _checkedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+}
+
 /// Permission for the hosting agent to request X.509 certificates for one guest
 /// (STR-167). The control plane checks every request again, so this block tells
 /// an agent what to expect and is never what authorizes it.
@@ -11139,6 +11238,19 @@ public nonisolated struct Strato_Agent_V1_InstanceMetadata: @unchecked Sendable 
   /// Clears the value of `serviceEnabled`. Subsequent reads from it will return its default value.
   public mutating func clearServiceEnabled() {_uniqueStorage()._serviceEnabled = nil}
 
+  /// Absence leaves Strato's identity daemon out of the bootstrap; a release tag
+  /// pins first-boot installation (STR-172). Never a credential: the daemon gets
+  /// those from its host after it starts.
+  /// Optional:
+  public var guestIdentityRelease: String {
+    get {_storage._guestIdentityRelease ?? String()}
+    set {_uniqueStorage()._guestIdentityRelease = newValue}
+  }
+  /// Returns true if `guestIdentityRelease` has been explicitly set.
+  public var hasGuestIdentityRelease: Bool {_storage._guestIdentityRelease != nil}
+  /// Clears the value of `guestIdentityRelease`. Subsequent reads from it will return its default value.
+  public mutating func clearGuestIdentityRelease() {_uniqueStorage()._guestIdentityRelease = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -13679,6 +13791,19 @@ public nonisolated struct Strato_Agent_V1_ObservedVMState: @unchecked Sendable {
   /// Clears the value of `appliedNetworkInterfaceIds`. Subsequent reads from it will return its default value.
   public mutating func clearAppliedNetworkInterfaceIds() {_uniqueStorage()._appliedNetworkInterfaceIds = nil}
 
+  /// Absence for a VM without `VMSpec.guest_identity_enabled`, and from an agent
+  /// that does not serve identities to VMs. Informational: it never participates
+  /// in convergence.
+  /// Optional:
+  public var guestIdentityObservation: Strato_Agent_V1_GuestIdentityObservation {
+    get {_storage._guestIdentityObservation ?? Strato_Agent_V1_GuestIdentityObservation()}
+    set {_uniqueStorage()._guestIdentityObservation = newValue}
+  }
+  /// Returns true if `guestIdentityObservation` has been explicitly set.
+  public var hasGuestIdentityObservation: Bool {_storage._guestIdentityObservation != nil}
+  /// Clears the value of `guestIdentityObservation`. Subsequent reads from it will return its default value.
+  public mutating func clearGuestIdentityObservation() {_uniqueStorage()._guestIdentityObservation = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -16007,6 +16132,21 @@ public nonisolated struct Strato_Agent_V1_VMSpec: @unchecked Sendable {
   /// Clears the value of `metadataSource`. Subsequent reads from it will return its default value.
   public mutating func clearMetadataSource() {_uniqueStorage()._metadataSource = nil}
 
+  /// Whether Strato's identity daemon is installed in this VM at first boot
+  /// (STR-172). Like `guest_agent_enabled`, it is default-off and fixes at
+  /// creation whether the domain gets a virtio-vsock device. It says nothing
+  /// about whether the host may issue a certificate for the VM. Absence means
+  /// off.
+  /// Optional:
+  public var guestIdentityEnabled: Bool {
+    get {_storage._guestIdentityEnabled ?? false}
+    set {_uniqueStorage()._guestIdentityEnabled = newValue}
+  }
+  /// Returns true if `guestIdentityEnabled` has been explicitly set.
+  public var hasGuestIdentityEnabled: Bool {_storage._guestIdentityEnabled != nil}
+  /// Clears the value of `guestIdentityEnabled`. Subsequent reads from it will return its default value.
+  public mutating func clearGuestIdentityEnabled() {_uniqueStorage()._guestIdentityEnabled = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -18201,6 +18341,10 @@ nonisolated extension Strato_Agent_V1_DiskFormat: SwiftProtobuf._ProtoNameProvid
 
 nonisolated extension Strato_Agent_V1_GraphicsMode: SwiftProtobuf._ProtoNameProviding {
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0GRAPHICS_MODE_UNSPECIFIED\0\u{1}GRAPHICS_MODE_HEADLESS\0\u{1}GRAPHICS_MODE_VNC\0")
+}
+
+nonisolated extension Strato_Agent_V1_GuestIdentityDaemonState: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0GUEST_IDENTITY_DAEMON_STATE_UNSPECIFIED\0\u{1}GUEST_IDENTITY_DAEMON_STATE_UNKNOWN\0\u{1}GUEST_IDENTITY_DAEMON_STATE_ABSENT\0\u{1}GUEST_IDENTITY_DAEMON_STATE_CONNECTED\0\u{1}GUEST_IDENTITY_DAEMON_STATE_INCOMPATIBLE\0")
 }
 
 nonisolated extension Strato_Agent_V1_GuestExecRecordedStatus: SwiftProtobuf._ProtoNameProviding {
@@ -23002,6 +23146,50 @@ nonisolated extension Strato_Agent_V1_GuestAgentObservation: SwiftProtobuf.Messa
   }
 }
 
+nonisolated extension Strato_Agent_V1_GuestIdentityObservation: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".GuestIdentityObservation"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}daemon\0\u{3}daemon_version\0\u{3}checked_at\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularEnumField(value: &self._daemon) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self._daemonVersion) }()
+      case 3: try { try decoder.decodeSingularMessageField(value: &self._checkedAt) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._daemon {
+      try visitor.visitSingularEnumField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._daemonVersion {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._checkedAt {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 3)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_GuestIdentityObservation, rhs: Strato_Agent_V1_GuestIdentityObservation) -> Bool {
+    if lhs._daemon != rhs._daemon {return false}
+    if lhs._daemonVersion != rhs._daemonVersion {return false}
+    if lhs._checkedAt != rhs._checkedAt {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
 nonisolated extension Strato_Agent_V1_GuestCertificateAssignment: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".GuestCertificateAssignment"
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}spiffe_id\0\u{3}placement_generation\0")
@@ -24679,7 +24867,7 @@ nonisolated extension Strato_Agent_V1_ImageInfo: SwiftProtobuf.Message, SwiftPro
 
 nonisolated extension Strato_Agent_V1_InstanceMetadata: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".InstanceMetadata"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}instance_id\0\u{1}hostname\0\u{3}project_id\0\u{1}environment\0\u{1}region\0\u{3}availability_zone\0\u{1}nics\0\u{3}ssh_authorized_keys\0\u{3}user_data\0\u{3}vendor_data\0\u{3}guest_agent_release\0\u{1}tags\0\u{1}identity\0\u{3}no_cloud_seed_token\0\u{3}service_enabled\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}instance_id\0\u{1}hostname\0\u{3}project_id\0\u{1}environment\0\u{1}region\0\u{3}availability_zone\0\u{1}nics\0\u{3}ssh_authorized_keys\0\u{3}user_data\0\u{3}vendor_data\0\u{3}guest_agent_release\0\u{1}tags\0\u{1}identity\0\u{3}no_cloud_seed_token\0\u{3}service_enabled\0\u{3}guest_identity_release\0")
 
   fileprivate class _StorageClass {
     var _instanceID: String? = nil
@@ -24697,6 +24885,7 @@ nonisolated extension Strato_Agent_V1_InstanceMetadata: SwiftProtobuf.Message, S
     var _identity: Strato_Agent_V1_IdentityPolicy? = nil
     var _noCloudSeedToken: String? = nil
     var _serviceEnabled: Bool? = nil
+    var _guestIdentityRelease: String? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -24722,6 +24911,7 @@ nonisolated extension Strato_Agent_V1_InstanceMetadata: SwiftProtobuf.Message, S
       _identity = source._identity
       _noCloudSeedToken = source._noCloudSeedToken
       _serviceEnabled = source._serviceEnabled
+      _guestIdentityRelease = source._guestIdentityRelease
     }
   }
 
@@ -24755,6 +24945,7 @@ nonisolated extension Strato_Agent_V1_InstanceMetadata: SwiftProtobuf.Message, S
         case 13: try { try decoder.decodeSingularMessageField(value: &_storage._identity) }()
         case 14: try { try decoder.decodeSingularStringField(value: &_storage._noCloudSeedToken) }()
         case 15: try { try decoder.decodeSingularBoolField(value: &_storage._serviceEnabled) }()
+        case 16: try { try decoder.decodeSingularStringField(value: &_storage._guestIdentityRelease) }()
         default: break
         }
       }
@@ -24812,6 +25003,9 @@ nonisolated extension Strato_Agent_V1_InstanceMetadata: SwiftProtobuf.Message, S
       try { if let v = _storage._serviceEnabled {
         try visitor.visitSingularBoolField(value: v, fieldNumber: 15)
       } }()
+      try { if let v = _storage._guestIdentityRelease {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 16)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -24836,6 +25030,7 @@ nonisolated extension Strato_Agent_V1_InstanceMetadata: SwiftProtobuf.Message, S
         if _storage._identity != rhs_storage._identity {return false}
         if _storage._noCloudSeedToken != rhs_storage._noCloudSeedToken {return false}
         if _storage._serviceEnabled != rhs_storage._serviceEnabled {return false}
+        if _storage._guestIdentityRelease != rhs_storage._guestIdentityRelease {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -26586,7 +26781,7 @@ nonisolated extension Strato_Agent_V1_ObservedTeardownRefusal: SwiftProtobuf.Mes
 
 nonisolated extension Strato_Agent_V1_ObservedVMState: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ObservedVMState"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}vm_id\0\u{1}status\0\u{3}observed_generation\0\u{3}convergence_phase\0\u{3}last_error\0\u{3}failed_generation\0\u{3}failure_classification\0\u{3}guest_info\0\u{3}guest_agent_observation\0\u{3}guest_config_observation\0\u{3}guest_config_failed_generation\0\u{3}memory_stats\0\u{3}resource_telemetry\0\u{3}applied_network_interface_ids\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}vm_id\0\u{1}status\0\u{3}observed_generation\0\u{3}convergence_phase\0\u{3}last_error\0\u{3}failed_generation\0\u{3}failure_classification\0\u{3}guest_info\0\u{3}guest_agent_observation\0\u{3}guest_config_observation\0\u{3}guest_config_failed_generation\0\u{3}memory_stats\0\u{3}resource_telemetry\0\u{3}applied_network_interface_ids\0\u{3}guest_identity_observation\0")
 
   fileprivate class _StorageClass {
     var _vmID: String? = nil
@@ -26603,6 +26798,7 @@ nonisolated extension Strato_Agent_V1_ObservedVMState: SwiftProtobuf.Message, Sw
     var _memoryStats: Strato_Agent_V1_VMMemoryStats? = nil
     var _resourceTelemetry: Strato_Agent_V1_WorkloadResourceTelemetry? = nil
     var _appliedNetworkInterfaceIds: Strato_Agent_V1_ObservedVMStateAppliedNetworkInterfaceIdsSection? = nil
+    var _guestIdentityObservation: Strato_Agent_V1_GuestIdentityObservation? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -26627,6 +26823,7 @@ nonisolated extension Strato_Agent_V1_ObservedVMState: SwiftProtobuf.Message, Sw
       _memoryStats = source._memoryStats
       _resourceTelemetry = source._resourceTelemetry
       _appliedNetworkInterfaceIds = source._appliedNetworkInterfaceIds
+      _guestIdentityObservation = source._guestIdentityObservation
     }
   }
 
@@ -26659,6 +26856,7 @@ nonisolated extension Strato_Agent_V1_ObservedVMState: SwiftProtobuf.Message, Sw
         case 12: try { try decoder.decodeSingularMessageField(value: &_storage._memoryStats) }()
         case 13: try { try decoder.decodeSingularMessageField(value: &_storage._resourceTelemetry) }()
         case 14: try { try decoder.decodeSingularMessageField(value: &_storage._appliedNetworkInterfaceIds) }()
+        case 15: try { try decoder.decodeSingularMessageField(value: &_storage._guestIdentityObservation) }()
         default: break
         }
       }
@@ -26713,6 +26911,9 @@ nonisolated extension Strato_Agent_V1_ObservedVMState: SwiftProtobuf.Message, Sw
       try { if let v = _storage._appliedNetworkInterfaceIds {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 14)
       } }()
+      try { if let v = _storage._guestIdentityObservation {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 15)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -26736,6 +26937,7 @@ nonisolated extension Strato_Agent_V1_ObservedVMState: SwiftProtobuf.Message, Sw
         if _storage._memoryStats != rhs_storage._memoryStats {return false}
         if _storage._resourceTelemetry != rhs_storage._resourceTelemetry {return false}
         if _storage._appliedNetworkInterfaceIds != rhs_storage._appliedNetworkInterfaceIds {return false}
+        if _storage._guestIdentityObservation != rhs_storage._guestIdentityObservation {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -28474,7 +28676,7 @@ nonisolated extension Strato_Agent_V1_VMMemoryStats: SwiftProtobuf.Message, Swif
 
 nonisolated extension Strato_Agent_V1_VMSpec: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".VMSpec"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}admitted_reservation\0\u{3}resource_class\0\u{1}cpus\0\u{3}max_cpus\0\u{3}memory_bytes\0\u{3}max_memory_bytes\0\u{3}balloon_target_bytes\0\u{3}disk_bytes\0\u{3}shared_memory\0\u{1}hugepages\0\u{1}boot\0\u{1}machine\0\u{3}guest_agent_enabled\0\u{1}volumes\0\u{1}networks\0\u{1}console\0\u{3}ssh_authorized_keys\0\u{3}user_data\0\u{3}metadata_source\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}admitted_reservation\0\u{3}resource_class\0\u{1}cpus\0\u{3}max_cpus\0\u{3}memory_bytes\0\u{3}max_memory_bytes\0\u{3}balloon_target_bytes\0\u{3}disk_bytes\0\u{3}shared_memory\0\u{1}hugepages\0\u{1}boot\0\u{1}machine\0\u{3}guest_agent_enabled\0\u{1}volumes\0\u{1}networks\0\u{1}console\0\u{3}ssh_authorized_keys\0\u{3}user_data\0\u{3}metadata_source\0\u{3}guest_identity_enabled\0")
 
   fileprivate class _StorageClass {
     var _admittedReservation: Strato_Agent_V1_WorkloadAdmittedReservation? = nil
@@ -28496,6 +28698,7 @@ nonisolated extension Strato_Agent_V1_VMSpec: SwiftProtobuf.Message, SwiftProtob
     var _sshAuthorizedKeys: Strato_Agent_V1_VMSpecSshAuthorizedKeysSection? = nil
     var _userData: String? = nil
     var _metadataSource: Strato_Agent_V1_MetadataSource? = nil
+    var _guestIdentityEnabled: Bool? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -28525,6 +28728,7 @@ nonisolated extension Strato_Agent_V1_VMSpec: SwiftProtobuf.Message, SwiftProtob
       _sshAuthorizedKeys = source._sshAuthorizedKeys
       _userData = source._userData
       _metadataSource = source._metadataSource
+      _guestIdentityEnabled = source._guestIdentityEnabled
     }
   }
 
@@ -28562,6 +28766,7 @@ nonisolated extension Strato_Agent_V1_VMSpec: SwiftProtobuf.Message, SwiftProtob
         case 17: try { try decoder.decodeSingularMessageField(value: &_storage._sshAuthorizedKeys) }()
         case 18: try { try decoder.decodeSingularStringField(value: &_storage._userData) }()
         case 19: try { try decoder.decodeSingularEnumField(value: &_storage._metadataSource) }()
+        case 20: try { try decoder.decodeSingularBoolField(value: &_storage._guestIdentityEnabled) }()
         default: break
         }
       }
@@ -28631,6 +28836,9 @@ nonisolated extension Strato_Agent_V1_VMSpec: SwiftProtobuf.Message, SwiftProtob
       try { if let v = _storage._metadataSource {
         try visitor.visitSingularEnumField(value: v, fieldNumber: 19)
       } }()
+      try { if let v = _storage._guestIdentityEnabled {
+        try visitor.visitSingularBoolField(value: v, fieldNumber: 20)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -28659,6 +28867,7 @@ nonisolated extension Strato_Agent_V1_VMSpec: SwiftProtobuf.Message, SwiftProtob
         if _storage._sshAuthorizedKeys != rhs_storage._sshAuthorizedKeys {return false}
         if _storage._userData != rhs_storage._userData {return false}
         if _storage._metadataSource != rhs_storage._metadataSource {return false}
+        if _storage._guestIdentityEnabled != rhs_storage._guestIdentityEnabled {return false}
         return true
       }
       if !storagesAreEqual {return false}

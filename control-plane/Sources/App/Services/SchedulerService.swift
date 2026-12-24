@@ -61,6 +61,9 @@ struct SchedulableAgent: Sendable {
     /// Whether this agent's QEMU backend can attach a host-backed
     /// virtio-vsock device for the Strato guest agent.
     let supportsVsock: Bool
+    /// Whether this agent installs Strato's identity daemon in a VM that asks
+    /// for it (STR-172). An agent that doesn't would start the VM without it.
+    let supportsVMGuestIdentity: Bool
     /// What the host reported about burstable limits and pressure. Nil refuses
     /// burstable work and changes nothing for guaranteed work.
     let burstableEvidence: BurstableHostEvidence?
@@ -89,6 +92,7 @@ struct SchedulableAgent: Sendable {
         supportsSandboxNetworking: Bool = false,
         supportsVTPM: Bool = false,
         supportsVsock: Bool = false,
+        supportsVMGuestIdentity: Bool = false,
         burstableEvidence: BurstableHostEvidence? = nil,
         availableCPUMicroUnits: Int64? = nil
     ) {
@@ -117,6 +121,7 @@ struct SchedulableAgent: Sendable {
         self.supportsSandboxNetworking = supportsSandboxNetworking
         self.supportsVTPM = supportsVTPM
         self.supportsVsock = supportsVsock
+        self.supportsVMGuestIdentity = supportsVMGuestIdentity
         self.burstableEvidence = burstableEvidence
     }
 
@@ -181,6 +186,7 @@ struct SchedulableAgent: Sendable {
             supportsSandboxNetworking: supportsSandboxNetworking,
             supportsVTPM: supportsVTPM,
             supportsVsock: supportsVsock,
+            supportsVMGuestIdentity: supportsVMGuestIdentity,
             burstableEvidence: burstableEvidence,
             availableCPUMicroUnits: remainingCPU
         )
@@ -259,10 +265,14 @@ struct VMPlacementRequirements: Sendable, Equatable {
     /// silently loses its TPM fails Windows setup with nothing in the API
     /// explaining why.
     let requiresVTPM: Bool
-    /// Whether the VM enables the Strato guest agent and therefore requires
-    /// a host-backed virtio-vsock device. Hard constraint: without it the VM
-    /// cannot start.
+    /// Whether the VM enables one of Strato's guest daemons and therefore
+    /// requires a host-backed virtio-vsock device. Hard constraint: without it
+    /// the VM cannot start.
     let requiresVsock: Bool
+    /// Whether the VM enables Strato's identity daemon (STR-172). Hard
+    /// constraint: an older agent ignores the setting, and the VM would run
+    /// without an identity for good.
+    let requiresVMGuestIdentity: Bool
     init(
         cpu: Int,
         memory: Int64,
@@ -277,6 +287,7 @@ struct VMPlacementRequirements: Sendable, Equatable {
         requiresSandboxNetworking: Bool = false,
         requiresVTPM: Bool = false,
         requiresVsock: Bool = false,
+        requiresVMGuestIdentity: Bool = false,
         resourceClass: WorkloadResourceClassSnapshot? = nil,
         admittedReservation: WorkloadAdmittedReservation? = nil
     ) {
@@ -295,6 +306,7 @@ struct VMPlacementRequirements: Sendable, Equatable {
         self.requiresSandboxNetworking = requiresSandboxNetworking
         self.requiresVTPM = requiresVTPM
         self.requiresVsock = requiresVsock
+        self.requiresVMGuestIdentity = requiresVMGuestIdentity
     }
 }
 
@@ -311,6 +323,7 @@ enum SchedulerError: Error, CustomStringConvertible, Sendable {
     case sandboxNetworkingUnsatisfied(eligibleAgents: Int)
     case vtpmUnsatisfied(eligibleAgents: Int)
     case vsockUnsatisfied(eligibleAgents: Int)
+    case vmGuestIdentityUnsatisfied(eligibleAgents: Int)
     case siteUnsatisfied(requiredSiteID: UUID)
     case insufficientResources(required: VMPlacementRequirements, available: [SchedulableAgent])
 
@@ -359,6 +372,10 @@ enum SchedulerError: Error, CustomStringConvertible, Sendable {
             return
                 "No eligible QEMU agent can provide virtio-vsock (\(eligibleAgents) agent(s) checked) — load the "
                 + "vhost_vsock kernel module, ensure /dev/vhost-vsock exists, and let the agent re-register"
+        case .vmGuestIdentityUnsatisfied(let eligibleAgents):
+            return
+                "No eligible agent can install the identity daemon in a VM (\(eligibleAgents) agent(s) checked) — "
+                + "update the agents, or create the VM without `guestIdentityEnabled`"
         case .siteUnsatisfied(let requiredSiteID):
             return
                 "No online agent belongs to site \(requiredSiteID) required by the VM's network pinning"
@@ -441,7 +458,8 @@ final class SchedulerService: Sendable {
             requiresMetadataService: vm.metadataSource == .imds,
             siteID: siteID,
             requiresVTPM: vm.tpmEnabled,
-            requiresVsock: vm.guestAgentEnabled,
+            requiresVsock: vm.guestAgentEnabled || vm.guestIdentityEnabled,
+            requiresVMGuestIdentity: vm.guestIdentityEnabled,
             resourceClass: vm.resourceClass,
             admittedReservation: keepingAdmission ? vm.admittedReservation : nil
         )
@@ -705,7 +723,7 @@ final class SchedulerService: Sendable {
             machineCapable = tpmCapable
         }
 
-        // The Strato guest agent communicates over virtio-vsock. QEMU cannot
+        // Strato's guest daemons communicate over virtio-vsock. QEMU cannot
         // start a domain containing that device unless the host exposes the
         // vhost-vsock backend, so this is a placement constraint rather than
         // merely an agent-side warning.
@@ -715,6 +733,14 @@ final class SchedulerService: Sendable {
                 throw SchedulerError.vsockUnsatisfied(eligibleAgents: machineCapable.count)
             }
             machineCapable = vsockCapable
+        }
+
+        if requirements.requiresVMGuestIdentity {
+            let identityCapable = machineCapable.filter { $0.supportsVMGuestIdentity }
+            guard !identityCapable.isEmpty else {
+                throw SchedulerError.vmGuestIdentityUnsatisfied(eligibleAgents: machineCapable.count)
+            }
+            machineCapable = identityCapable
         }
 
         // An agent with unknown architecture cannot prove it satisfies an

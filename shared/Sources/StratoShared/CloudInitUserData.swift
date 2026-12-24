@@ -22,7 +22,7 @@ public enum CloudInitUserDataFormat: String, CaseIterable, Sendable {
     case jinjaTemplate = "text/jinja2"
     /// A complete MIME document the caller composed themselves (single part or
     /// multipart). The agent preserves it verbatim, or nests it alongside the
-    /// explicit Strato guest-agent installer when that feature is opted in.
+    /// installer of each Strato guest daemon that the VM opted in to.
     case mime
 
     /// The MIME content type the payload should be labeled with when embedded

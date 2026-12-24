@@ -2081,6 +2081,30 @@ message GuestAgentObservation {
   google.protobuf.Timestamp checked_at = 2;
 }
 
+// Whether the host hears from the identity daemon in a VM (STR-172).
+// Open: an unrecognized value from a newer peer decodes as GUEST_IDENTITY_DAEMON_STATE_UNKNOWN.
+enum GuestIdentityDaemonState {
+  GUEST_IDENTITY_DAEMON_STATE_UNSPECIFIED = 0;
+  GUEST_IDENTITY_DAEMON_STATE_UNKNOWN = 1;
+  // No daemon is connected: it is not installed, not started yet, or stopped.
+  GUEST_IDENTITY_DAEMON_STATE_ABSENT = 2;
+  GUEST_IDENTITY_DAEMON_STATE_CONNECTED = 3;
+  // The daemon called, but speaks a channel version that the host does not.
+  GUEST_IDENTITY_DAEMON_STATE_INCOMPATIBLE = 4;
+}
+
+// What the host knows of the identity daemon in a VM. It says nothing about the
+// VM's certificate, which can be missing while the daemon is connected.
+message GuestIdentityObservation {
+  // Required:
+  optional GuestIdentityDaemonState daemon = 1;
+  // The version a connected daemon gave. Informational: the guest chooses it.
+  // Optional:
+  optional string daemon_version = 2;
+  // Required:
+  google.protobuf.Timestamp checked_at = 3;
+}
+
 // Permission for the hosting agent to request X.509 certificates for one guest
 // (STR-167). The control plane checks every request again, so this block tells
 // an agent what to expect and is never what authorizes it.
@@ -2959,6 +2983,11 @@ message InstanceMetadata {
   // nothing, so there is nothing for a guest to read this out of.
   // Required:
   optional bool service_enabled = 15;
+  // Absence leaves Strato's identity daemon out of the bootstrap; a release tag
+  // pins first-boot installation (STR-172). Never a credential: the daemon gets
+  // those from its host after it starts.
+  // Optional:
+  optional string guest_identity_release = 16;
 }
 
 message GuestConfigItemFailure {
@@ -3992,6 +4021,11 @@ message ObservedVMState {
   // Optional:
   // Format: uuid.
   ObservedVMStateAppliedNetworkInterfaceIdsSection applied_network_interface_ids = 14;
+  // Absence for a VM without `VMSpec.guest_identity_enabled`, and from an agent
+  // that does not serve identities to VMs. Informational: it never participates
+  // in convergence.
+  // Optional:
+  GuestIdentityObservation guest_identity_observation = 15;
 }
 
 // One volume's state as actually observed on an agent (ADR 0001 stage 5,
@@ -4904,6 +4938,13 @@ message VMSpec {
   // fetch it from.
   // Required:
   optional MetadataSource metadata_source = 19;
+  // Whether Strato's identity daemon is installed in this VM at first boot
+  // (STR-172). Like `guest_agent_enabled`, it is default-off and fixes at
+  // creation whether the domain gets a virtio-vsock device. It says nothing
+  // about whether the host may issue a certificate for the VM. Absence means
+  // off.
+  // Optional:
+  optional bool guest_identity_enabled = 20;
 }
 
 // Observed VM lifecycle state. Legacy JSON decoding retains its historical

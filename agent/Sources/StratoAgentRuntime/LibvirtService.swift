@@ -752,7 +752,7 @@ actor LibvirtService: HypervisorService {
             var cloudInitISOPath: String?
             let isoPath = VMDirectoryLayout.cloudInitISO(vmDirectory: vmDirectory)
             let needsSeed =
-                spec.guestAgentEnabled || !spec.sshAuthorizedKeys.values.isEmpty || spec.hasUserData
+                spec.needsGuestVsock || !spec.sshAuthorizedKeys.values.isEmpty || spec.hasUserData
                 || metadata?.hasHostname == true || spec.metadataSource == .imds
                 || CloudInitProvisioner.networkConfigYAML(
                     for: networkAttachments, renameInterfaces: spec.metadataSource == .iso) != nil
@@ -763,6 +763,7 @@ actor LibvirtService: HypervisorService {
                         sshAuthorizedKeys: spec.sshAuthorizedKeys.values,
                         userData: spec.optionalUserData,
                         guestAgentRelease: spec.guestAgentEnabled ? GuestAgentBootstrap.defaultRelease : nil,
+                        guestIdentityRelease: spec.guestIdentityEnabled ? GuestIdentityBootstrap.defaultRelease : nil,
                         metadataSource: spec.metadataSource,
                         noCloudSeedToken: metadata.flatMap {
                             $0.hasNoCloudSeedToken ? UUID(uuidString: $0.noCloudSeedToken) : nil
@@ -982,6 +983,7 @@ actor LibvirtService: HypervisorService {
                     at: isoPath, vmId: vmId, hostname: metadata.optionalHostname,
                     sshAuthorizedKeys: spec.sshAuthorizedKeys.values, userData: spec.optionalUserData,
                     guestAgentRelease: spec.guestAgentEnabled ? GuestAgentBootstrap.defaultRelease : nil,
+                    guestIdentityRelease: spec.guestIdentityEnabled ? GuestIdentityBootstrap.defaultRelease : nil,
                     metadataSource: spec.metadataSource,
                     noCloudSeedToken: try UUID(protocolString: metadata.noCloudSeedToken),
                     networkAttachments: networkAttachments)

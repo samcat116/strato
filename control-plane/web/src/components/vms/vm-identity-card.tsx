@@ -10,6 +10,7 @@ import {
   ShieldOff,
   Trash2,
 } from "lucide-react";
+import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -32,6 +33,61 @@ import {
 import { warnAboutGrantCeilings } from "@/lib/grant-ceilings";
 import type { VM } from "@/types/api";
 import { toast } from "sonner";
+
+/** What the VM's host knows of the identity daemon inside it. */
+export function identityDaemonStatus(vm: VM, now: number): string {
+  if (!vm.guestIdentityEnabled) return "Not installed";
+  if (vm.status !== "Running") return "Not running";
+  const observation = vm.guestIdentityObservation;
+  const age = observation ? now - Date.parse(observation.checkedAt) : NaN;
+  if (!Number.isFinite(age) || age < -5000 || age >= 90_000) return "Unknown";
+  switch (observation?.daemon) {
+    case "connected":
+      return "Connected";
+    case "absent":
+      return "Not connected";
+    case "incompatible":
+      return "Incompatible";
+    default:
+      return "Unknown";
+  }
+}
+
+const identityDaemonHints: Record<string, string> = {
+  "Not installed":
+    "Programs in this VM have no SPIFFE socket. Create a new VM with the identity daemon to get one.",
+  "Not connected":
+    "The VM's host has no connection from the daemon. First-boot setup may still be running, or it may have failed. Check the output of cloud-init in the VM.",
+  Incompatible:
+    "The daemon and this host's agent have no protocol version in common. Update the older one.",
+  Connected:
+    "Programs get this VM's certificate from /run/spire/sockets/agent.sock. If they get none, the daemon is not the cause.",
+};
+
+function IdentityDaemonStatus({ vm }: { vm: VM }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 10_000);
+    return () => clearInterval(timer);
+  }, []);
+  const status = identityDaemonStatus(vm, now);
+  const version =
+    status === "Connected" && vm.guestIdentityObservation?.daemonVersion;
+  return (
+    <div className="space-y-1">
+      <p className="text-sm text-muted-foreground">Identity daemon</p>
+      <p className="text-sm font-medium text-foreground">
+        {status}
+        {version ? ` (version ${version})` : ""}
+      </p>
+      {identityDaemonHints[status] && (
+        <p className="text-xs text-muted-foreground">
+          {identityDaemonHints[status]}
+        </p>
+      )}
+    </div>
+  );
+}
 
 interface VMIdentityCardProps {
   vm: VM;
@@ -163,10 +219,12 @@ export function VMIdentityCard({ vm }: VMIdentityCardProps) {
             {vm.metadataEnabled === false && (
               <p className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm text-warning">
                 Instance metadata is disabled, so software in this VM cannot
-                currently request identity credentials. The principal and its
+                currently request identity tokens from it. The principal and its
                 role assignment still exist.
               </p>
             )}
+
+            <IdentityDaemonStatus vm={vm} />
 
             <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
               <div className="flex-1 space-y-1.5">

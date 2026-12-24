@@ -305,6 +305,17 @@ struct VsockCIDAllocatorTests {
         #expect(try allocator.allocate(for: "vm-new") == 12)
     }
 
+    @Test("A VM with only the identity daemon reclaims its CID")
+    func identityVMReservesCID() {
+        var allocator = VsockCIDAllocator()
+        let entry = VMManifestEntry(
+            hypervisorType: .qemu,
+            spec: VMSpec(cpus: 1, memoryBytes: 1024, boot: .disk(firmware: nil), guestIdentityEnabled: true),
+            vsockCID: 10)
+        #expect(allocator.reserveAll(entries: ["vm-a": entry], quarantined: [:]).isEmpty)
+        #expect(allocator.holder(of: 10) == "vm-a")
+    }
+
     @Test("A disabled typed VM does not reclaim a stale pre-STR-76 CID")
     func disabledVMDoesNotReserveCID() throws {
         var allocator = VsockCIDAllocator()

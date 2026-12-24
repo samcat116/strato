@@ -629,6 +629,8 @@ extension Agent {
                     guestInfo: guestInfoCache[vmId],
                     guestAgentObservation: status == .running && entry.spec.guestAgentEnabled
                         ? guestAgentObservationCache[vmId] : nil,
+                    guestIdentityObservation: await guestIdentityObservation(
+                        for: uuid, spec: entry.spec, status: status),
                     guestConfigObservation: guestConfigObservation(
                         for: vmId, status: status, observedGeneration: facts.observedGeneration,
                         failedGeneration: facts.failedGeneration),

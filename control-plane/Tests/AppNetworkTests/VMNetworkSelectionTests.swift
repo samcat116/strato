@@ -44,6 +44,7 @@ final class VMNetworkSelectionTests {
         var userData: String? = nil
         var hypervisorType: String? = nil
         var guestAgentEnabled: Bool? = nil
+        var guestIdentityEnabled: Bool? = nil
         var metadataEnabled: Bool? = nil
         var metadataSource: String? = nil
     }
@@ -496,6 +497,61 @@ final class VMNetworkSelectionTests {
             let defaulted = try await VM.query(on: app.db).filter(\.$name == "guest-agent-off").first()
             #expect(optedIn?.guestAgentEnabled == true)
             #expect(defaulted?.guestAgentEnabled == false)
+        }
+    }
+
+    @Test("POST /api/vms persists an explicit identity daemon opt-in and defaults it off")
+    func createWithGuestIdentityFlag() async throws {
+        try await withApp { app, _, _, project, image, token in
+            app.guestCertificateAuthority = NamingCertificateAuthority()
+            for (name, enabled) in [("identity-on", true), ("identity-off", nil)] {
+                try await app.test(.POST, "/api/vms") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(
+                        CreateVMBody(
+                            name: name, imageId: image.id, projectId: project.id,
+                            environment: "development", cpu: 1, memory: gb(1), disk: gb(10),
+                            networkId: nil, networkName: "default", guestIdentityEnabled: enabled))
+                } afterResponse: { res in
+                    #expect(res.status == .accepted)
+                    #expect(res.body.string.contains("\"guestIdentityEnabled\":\(enabled ?? false)"))
+                }
+                let vm = try #require(try await VM.query(on: app.db).filter(\.$name == name).first())
+                #expect(vm.guestIdentityEnabled == (enabled ?? false))
+                #expect(vm.guestAgentEnabled == false)
+
+                // The daemon comes with certificates switched on, in the trust
+                // domain of the project's organization.
+                let vmID = try vm.requireID()
+                let registration = try #require(
+                    try await WorkloadRegistration.query(on: app.db).filter(\.$vm.$id == vmID).first())
+                #expect(registration.certificateIssuanceEnabled == (enabled ?? false))
+                let organizationID = try #require(try await project.getRootOrganizationId(on: app.db))
+                #expect(
+                    registration.certificateSPIFFEID
+                        == (enabled == true
+                            ? "spiffe://\(NamingCertificateAuthority.trustDomain(for: organizationID))"
+                                + GuestIdentity.path(forVM: vmID)
+                            : nil))
+            }
+        }
+    }
+
+    @Test("Without a key service, a VM with the identity daemon is refused and nothing is created")
+    func createWithGuestIdentityWithoutKeyService() async throws {
+        try await withApp { app, _, _, project, image, token in
+            try await app.test(.POST, "/api/vms") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                try req.content.encode(
+                    CreateVMBody(
+                        name: "identity-refused", imageId: image.id, projectId: project.id,
+                        environment: "development", cpu: 1, memory: gb(1), disk: gb(10),
+                        networkId: nil, networkName: "default", guestIdentityEnabled: true))
+            } afterResponse: { res in
+                #expect(res.status == .serviceUnavailable)
+                #expect(res.body.string.contains("no key service"))
+            }
+            #expect(try await VM.query(on: app.db).filter(\.$name == "identity-refused").count() == 0)
         }
     }
 
@@ -1031,5 +1087,20 @@ final class VMNetworkSelectionTests {
                 }
             }
         }
+    }
+}
+
+/// Names trust domains and signs nothing, which is all that a VM create asks for.
+private struct NamingCertificateAuthority: GuestCertificateAuthority {
+    static func trustDomain(for organizationID: UUID) -> String {
+        OrgTrustDomain.trustDomain(forOrganization: organizationID, platformTrustDomain: "strato.local")
+    }
+
+    func prepare(organizationID: UUID, on db: any Database) async throws -> String {
+        Self.trustDomain(for: organizationID)
+    }
+
+    func issue(_ order: GuestCertificateOrder, on db: any Database) async throws -> IssuedGuestCertificate {
+        throw GuestCertificateAuthorityError.noSigner
     }
 }

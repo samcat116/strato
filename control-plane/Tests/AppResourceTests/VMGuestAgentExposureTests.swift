@@ -44,6 +44,27 @@ struct VMGuestAgentExposureTests {
         #expect(VMDetailResponse(from: vm).guestAgentObservation == nil)
     }
 
+    @Test("The identity daemon's setting, installer and observation do not depend on the guest agent's")
+    func identityDaemonExposure() {
+        let vm = vm()
+        func metadata() -> InstanceMetadata {
+            InstanceMetadata.build(
+                vm: vm, vmId: vm.id!, resolvedInterfaces: [], region: nil,
+                availabilityZone: nil, instanceSPIFFEID: nil)
+        }
+        #expect(!metadata().hasGuestIdentityRelease)
+        vm.guestIdentityEnabled = true
+        #expect(metadata().guestIdentityRelease == GuestIdentityBootstrap.defaultRelease)
+        #expect(!metadata().hasGuestAgentRelease)
+
+        vm.status = .running
+        vm.guestIdentityObservation = GuestIdentityObservation(daemon: .absent, checkedAt: Date())
+        #expect(VMDetailResponse(from: vm).guestIdentityEnabled)
+        #expect(VMDetailResponse(from: vm).guestIdentityObservation?.daemon == .absent)
+        vm.status = .shutdown
+        #expect(VMDetailResponse(from: vm).guestIdentityObservation == nil)
+    }
+
     @Test func observationMigrationPreservesExistingVMsAndReverts() async throws {
         let app = try await Application.makeForBareDatabaseTesting()
         do {

@@ -247,7 +247,7 @@ extension Agent: LiveMigrationHost {
             reservation, desiredWorkloadReservation: reservation, snapshot: await rawHostCapacitySnapshot(),
             agentName: initialAgentID, workloadID: vmId)
         defer { capacityAdmissionLedger.release(claim) }
-        let lease = try vsockCIDs.lease(for: vmId, needsHostCID: spec.guestAgentEnabled)
+        let lease = try vsockCIDs.lease(for: vmId, needsHostCID: spec.needsGuestVsock)
         managedVMs[vmId] = entry(cid: lease.cid)
         guard persistManifest() else {
             managedVMs[vmId] = nil

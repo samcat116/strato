@@ -514,8 +514,9 @@ actor WorkloadPlacementService {
                 .all()
             async let groupedCounts = runningVMCountsFromDatabase(on: db)
             async let clusterInstant = ClusterClock.read(on: db)
-            let (agents, runningVMCounts, instant) = try await (
-                onlineAgents, groupedCounts, clusterInstant
+            async let identityCapable = vmGuestIdentityAgents(on: db)
+            let (agents, runningVMCounts, instant, identityAgentIDs) = try await (
+                onlineAgents, groupedCounts, clusterInstant, identityCapable
             )
             // Read after the rows, so telemetry they carry is never in its future.
             let evidenceInstant = try await ClusterClock.read(on: db)
@@ -566,6 +567,7 @@ actor WorkloadPlacementService {
                     supportsSandboxNetworking: agent.effectiveSandboxNetworkingCapable(at: instant),
                     supportsVTPM: agent.tpmCapable,
                     supportsVsock: agent.supportsVsock,
+                    supportsVMGuestIdentity: agent.id.map(identityAgentIDs.contains) ?? false,
                     burstableEvidence: BurstableHostEvidence(agent: agent, evaluatedAt: evidenceInstant.date),
                     availableCPUMicroUnits: capacity.cpuMicroUnits
                 )
@@ -574,6 +576,21 @@ actor WorkloadPlacementService {
             app.logger.error("Failed to load schedulable agents from database: \(error)")
             return []
         }
+    }
+
+    /// The agents that offer to install the identity daemon in a VM.
+    private func vmGuestIdentityAgents(on db: any Database) async throws -> Set<UUID> {
+        guard let sql = db as? SQLDatabase else {
+            throw Abort(.internalServerError, reason: "Scheduler placement requires an SQL database")
+        }
+        struct Row: Decodable { let id: UUID }
+        let rows = try await sql.raw(
+            """
+            SELECT id FROM agents WHERE protocol_capabilities::jsonb
+                @> to_jsonb(\(bind: AgentProtocolCompatibility.vmGuestIdentity)::text)
+            """
+        ).all(decoding: Row.self)
+        return Set(rows.map(\.id))
     }
 
     /// Count placed VMs per agent without hydrating every VM in the cluster.

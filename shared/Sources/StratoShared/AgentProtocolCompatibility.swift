@@ -12,7 +12,7 @@ public enum AgentProtocolCompatibility {
         offer.major = major
         offer.capabilities = [
             hostRuntimeDependencies, siteUplinkDependency, siteUplink, uplinkAddresses, uplinkSwitchMove, peeredSite,
-            bgpSite,
+            bgpSite, vmGuestIdentity,
         ]
         return offer
     }
@@ -54,6 +54,12 @@ public enum AgentProtocolCompatibility {
     /// site (STR-448). An agent without this capability ignores those networks,
     /// and as the network controller it takes their routers' settings off again.
     public static let bgpSite = "network/bgp-site-v1"
+
+    /// The agent gives a VM with `VMSpec.guest_identity_enabled` a vsock device
+    /// and installs the identity daemon in it (STR-172). An agent without this
+    /// capability ignores the field and starts the VM without either, so the
+    /// control plane must not place such a VM there.
+    public static let vmGuestIdentity = "workload/vm-guest-identity-v1"
 
     /// Errors intentionally contain no remote values: callers can log them
     /// without leaking arbitrary peer-controlled contents.

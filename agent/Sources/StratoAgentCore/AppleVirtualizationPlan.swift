@@ -31,6 +31,7 @@ public struct AppleVirtualizationPlan: Sendable {
             try unsupported("Secure Boot and TPM")
         }
         if spec.guestAgentEnabled { try unsupported("guest execution") }
+        if spec.guestIdentityEnabled { try unsupported("guest identity") }
         if spec.hasConsole && spec.console.effectiveGraphics == .vnc { try unsupported("VNC graphics") }
         if spec.metadataSource != .iso { try unsupported("IMDS; select ISO metadata") }
         if spec.hugepages || spec.sharedMemory { try unsupported("huge pages or shared memory") }

@@ -70,6 +70,7 @@ extension Strato_Agent_V1_VMSpec: Codable {
         boot: BootSource,
         machine: MachineProfile? = nil,
         guestAgentEnabled: Bool = false,
+        guestIdentityEnabled: Bool = false,
         volumes: [VolumeSpec] = [],
         networks: [NetworkSpec] = [],
         console: ConsoleSpec? = nil,
@@ -93,6 +94,8 @@ extension Strato_Agent_V1_VMSpec: Codable {
         self._jsonBoot = boot
         self._jsonMachine = machine
         self._jsonGuestAgentEnabled = guestAgentEnabled
+        // Off is absent, so a spec from before the setting existed is equal to one with it off.
+        self._jsonGuestIdentityEnabled = guestIdentityEnabled ? true : nil
         self._jsonVolumes = volumes
         self._jsonNetworks = networks
         self._jsonConsole = console
@@ -103,13 +106,14 @@ extension Strato_Agent_V1_VMSpec: Codable {
 
     private enum CodingKeys: String, CodingKey {
         case cpus, maxCpus, memoryBytes, maxMemoryBytes, balloonTargetBytes, diskBytes
-        case sharedMemory, hugepages, boot, machine, guestAgentEnabled
+        case sharedMemory, hugepages, boot, machine, guestAgentEnabled, guestIdentityEnabled
         case volumes, networks, console, sshAuthorizedKeys, userData, metadataSource, resourceClass, admittedReservation
     }
 
-    /// `guestAgentEnabled` and `metadataSource` were added after VMSpec became
-    /// durable in the agent manifest. Their missing values preserve the old,
-    /// safe behavior: no Strato guest agent and a complete seed ISO. Every
+    /// `guestAgentEnabled`, `guestIdentityEnabled` and `metadataSource` were
+    /// added after VMSpec became durable in the agent manifest. Their missing
+    /// values preserve the old, safe behavior: no Strato daemons and a complete
+    /// seed ISO. Every
     /// pre-existing required field remains strict rather than acquiring a
     /// compatibility default here.
     public init(from decoder: any Swift.Decoder) throws {
@@ -126,6 +130,7 @@ extension Strato_Agent_V1_VMSpec: Codable {
             boot: try c.decode(BootSource.self, forKey: .boot),
             machine: try c.decodeIfPresent(MachineProfile.self, forKey: .machine),
             guestAgentEnabled: try c.decodeIfPresent(Bool.self, forKey: .guestAgentEnabled) ?? false,
+            guestIdentityEnabled: try c.decodeIfPresent(Bool.self, forKey: .guestIdentityEnabled) ?? false,
             volumes: try c.decode([VolumeSpec].self, forKey: .volumes),
             networks: try c.decode([NetworkSpec].self, forKey: .networks),
             console: try c.decodeIfPresent(ConsoleSpec.self, forKey: .console),
@@ -139,6 +144,10 @@ extension Strato_Agent_V1_VMSpec: Codable {
     /// The machine profile to realize. Nil selects the explicit both-off
     /// default.
     public var effectiveMachine: MachineProfile { _jsonMachine ?? .default }
+
+    /// Whether a QEMU VM gets a virtio-vsock device, and with it a host-global
+    /// context ID. Each of Strato's in-guest daemons talks to the host over it.
+    public var needsGuestVsock: Bool { guestAgentEnabled || guestIdentityEnabled }
 
     /// A copy whose volume list records the attachments this agent has realized.
     public func withVolumes(_ volumes: [VolumeSpec]) -> VMSpec {
@@ -185,6 +194,7 @@ extension Strato_Agent_V1_VMSpec: Codable {
         try container.encode(_jsonBoot, forKey: .boot)
         try container.encodeIfPresent(_jsonMachine, forKey: .machine)
         try container.encode(_jsonGuestAgentEnabled, forKey: .guestAgentEnabled)
+        try container.encodeIfPresent(_jsonGuestIdentityEnabled, forKey: .guestIdentityEnabled)
         try container.encode(_jsonVolumes, forKey: .volumes)
         try container.encode(_jsonNetworks, forKey: .networks)
         try container.encodeIfPresent(_jsonConsole, forKey: .console)

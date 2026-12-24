@@ -1007,6 +1007,7 @@ extension Strato_Agent_V1_ObservedVMState {
         failureClassification: ObservedFailureClassification? = nil,
         guestInfo: GuestInfo? = nil,
         guestAgentObservation: GuestAgentObservation? = nil,
+        guestIdentityObservation: GuestIdentityObservation? = nil,
         guestConfigObservation: GuestConfigObservation? = nil,
         guestConfigFailedGeneration: Int64? = nil,
         memoryStats: VMMemoryStats? = nil,
@@ -1023,6 +1024,7 @@ extension Strato_Agent_V1_ObservedVMState {
         self._jsonFailureClassification = failureClassification
         self._jsonGuestInfo = guestInfo
         self._jsonGuestAgentObservation = guestAgentObservation
+        self.optionalGuestIdentityObservation = guestIdentityObservation
         self._jsonGuestConfigObservation = guestConfigObservation
         self._jsonGuestConfigFailedGeneration = guestConfigFailedGeneration
         self._jsonMemoryStats = memoryStats

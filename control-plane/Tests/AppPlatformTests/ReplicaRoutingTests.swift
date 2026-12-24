@@ -121,7 +121,8 @@ final class ReplicaRoutingAgentServiceTests {
 
     private func registerAgent(
         app: Application,
-        named agentName: String = "routed-agent"
+        named agentName: String = "routed-agent",
+        protocolCapabilities: [String] = []
     ) async throws -> String {
         let orgID: UUID
         if let existing = try await Organization.query(on: app.db).sort(\.$createdAt).first() {
@@ -132,7 +133,7 @@ final class ReplicaRoutingAgentServiceTests {
             orgID = try org.requireID()
         }
         return try await TestDataBuilder(db: app.db).registerAgent(
-            on: app, named: agentName, hostname: "test-host",
+            on: app, named: agentName, hostname: "test-host", protocolCapabilities: protocolCapabilities,
             organizationScope: .organization(orgID))
     }
 
@@ -255,6 +256,18 @@ final class ReplicaRoutingAgentServiceTests {
             #expect(entry.name == "routed-agent")
             #expect(entry.availableCPU == 16)
             #expect(entry.runningVMCount == 0)
+        }
+    }
+
+    @Test("Only an agent that offers the identity daemon capability is schedulable for it")
+    func identityDaemonCapabilityReachesTheScheduler() async throws {
+        try await withApp { app, _, _ in
+            _ = try await self.registerAgent(app: app, named: "older")
+            _ = try await self.registerAgent(
+                app: app, named: "current", protocolCapabilities: [AgentProtocolCompatibility.vmGuestIdentity])
+            let schedulable = await app.workloadPlacement.schedulableAgentsFromDatabase()
+            #expect(schedulable.filter(\.supportsVMGuestIdentity).map(\.name) == ["current"])
+            #expect(schedulable.count == 2)
         }
     }
 }

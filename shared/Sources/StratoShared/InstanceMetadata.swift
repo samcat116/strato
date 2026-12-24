@@ -80,6 +80,7 @@ extension Strato_Agent_V1_InstanceMetadata: Codable {
         userData: String? = nil,
         vendorData: String? = nil,
         guestAgentRelease: String? = nil,
+        guestIdentityRelease: String? = nil,
         tags: [String: String] = [:],
         identity: IdentityPolicy? = nil,
         noCloudSeedToken: UUID? = nil,
@@ -97,6 +98,7 @@ extension Strato_Agent_V1_InstanceMetadata: Codable {
         self._jsonUserData = userData
         self._jsonVendorData = vendorData
         self._jsonGuestAgentRelease = guestAgentRelease
+        self._jsonGuestIdentityRelease = guestIdentityRelease
         self._jsonTags = tags
         self._jsonIdentity = identity
         self._jsonNoCloudSeedToken = noCloudSeedToken
@@ -125,6 +127,7 @@ extension Strato_Agent_V1_InstanceMetadata: Codable {
         _jsonUserData = try c.decodeIfPresent(String.self, forKey: .userData)
         _jsonVendorData = try c.decodeIfPresent(String.self, forKey: .vendorData)
         _jsonGuestAgentRelease = try c.decodeIfPresent(String.self, forKey: .guestAgentRelease)
+        _jsonGuestIdentityRelease = try c.decodeIfPresent(String.self, forKey: .guestIdentityRelease)
         _jsonTags = try c.decodeIfPresent([String: String].self, forKey: .tags) ?? [:]
         _jsonIdentity = try c.decodeIfPresent(IdentityPolicy.self, forKey: .identity)
         _jsonNoCloudSeedToken = try c.decodeIfPresent(UUID.self, forKey: .noCloudSeedToken)
@@ -134,7 +137,7 @@ extension Strato_Agent_V1_InstanceMetadata: Codable {
     private enum CodingKeys: String, CodingKey {
         case instanceId; case hostname; case projectId; case environment; case region; case availabilityZone; case nics;
         case sshAuthorizedKeys; case userData; case vendorData; case guestAgentRelease; case tags; case identity;
-        case noCloudSeedToken; case serviceEnabled
+        case noCloudSeedToken; case serviceEnabled; case guestIdentityRelease
     }
 
     public func encode(to encoder: any Swift.Encoder) throws {
@@ -151,6 +154,7 @@ extension Strato_Agent_V1_InstanceMetadata: Codable {
         try container.encodeIfPresent(_jsonUserData, forKey: .userData)
         try container.encodeIfPresent(_jsonVendorData, forKey: .vendorData)
         try container.encodeIfPresent(_jsonGuestAgentRelease, forKey: .guestAgentRelease)
+        try container.encodeIfPresent(_jsonGuestIdentityRelease, forKey: .guestIdentityRelease)
         try container.encode(_jsonTags, forKey: .tags)
         try container.encodeIfPresent(_jsonIdentity, forKey: .identity)
         try container.encodeIfPresent(_jsonNoCloudSeedToken, forKey: .noCloudSeedToken)

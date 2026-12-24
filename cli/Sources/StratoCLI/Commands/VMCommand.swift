@@ -89,6 +89,7 @@ struct VMCommand: AsyncParsableCommand {
                             ? "Not running"
                             : !recent ? "Unknown" : observation?.reachable == true ? "Reachable" : "Unreachable"
                     table.addRow(["guest-agent reachability", reachability])
+                    table.addRow(["identity daemon", identityDaemonState(of: vm, now: Date())])
                     table.addRow(["created", formatDate(vm.createdAt)])
                     return table
                 }
@@ -145,6 +146,13 @@ struct VMCommand: AsyncParsableCommand {
         )
         var guestAgent = false
 
+        @Flag(
+            name: .long,
+            help:
+                "Install Strato’s identity daemon at first boot, so that programs in the VM can get its SPIFFE certificate (Linux/QEMU with cloud-init and systemd). Off by default; existing VMs require recreation. No automatic updates."
+        )
+        var guestIdentity = false
+
         @Option(name: .long, help: "Guest bootstrap source: iso or imds (x86 QEMU default: imds).")
         var metadataSource: String?
 
@@ -192,7 +200,8 @@ struct VMCommand: AsyncParsableCommand {
                             blockMode: requestedBlockMode,
                             environment: environment, cpu: cpu, memory: memory, disk: disk,
                             networkId: network, sshPublicKey: sshPublicKey,
-                            guestAgentEnabled: guestAgent, metadataSource: guestBootstrapSource))
+                            guestAgentEnabled: guestAgent, guestIdentityEnabled: guestIdentity,
+                            metadataSource: guestBootstrapSource))
                 ).accepted.body.json
                 try await handleMutation(
                     AcceptedMutation(id: accepted.mutationId), client: client, noWait: noWait,
@@ -285,5 +294,20 @@ extension VMCommand {
         @OptionGroup var global: GlobalOptions
         @Argument(help: "VM id.") var id: String
         @Flag(name: .long, help: "Return immediately instead of waiting.") var noWait = false
+    }
+}
+
+/// Whether the VM's host hears from the identity daemon, for `strato vm get`.
+func identityDaemonState(of vm: Components.Schemas.VMDetail, now: Date) -> String {
+    guard vm.guestIdentityEnabled == true else { return "Not installed (recreation required to change)" }
+    guard vm.status == .running else { return "Not running" }
+    guard let observation = vm.guestIdentityObservation else { return "Unknown" }
+    let age = now.timeIntervalSince(observation.checkedAt)
+    guard age >= -5, age < 90 else { return "Unknown" }
+    switch observation.daemon {
+    case .connected: return observation.daemonVersion.map { "Connected (version \($0))" } ?? "Connected"
+    case .absent: return "Not connected"
+    case .incompatible: return "Incompatible with this host"
+    case .unknown: return "Unknown"
     }
 }

@@ -1006,7 +1006,7 @@ extension Agent {
         // driver runs and — like the NICs below — given back if the driver
         // never created the VM. Exhaustion fails the create rather than reusing
         // a CID, since a second guest on one CID is an isolation failure, not a
-        // degraded VM. Only a QEMU VM opted into Strato's guest agent consumes
+        // degraded VM. Only a QEMU VM with one of Strato's guest daemons consumes
         // this namespace; Firecracker's UDS-backed device is process-local.
         //
         // The durable record is written *after* the driver succeeds, so a crash
@@ -1023,7 +1023,7 @@ extension Agent {
         let lease = try vsockCIDs.lease(
             for: item.id,
             needsHostCID: desired.hypervisorType.usesHostVsockNamespace
-                && realizedSpec.guestAgentEnabled)
+                && realizedSpec.needsGuestVsock)
 
         // The orchestrator realizes the VM's NICs on this host before the
         // driver runs, and rolls them back if the driver never created the VM.
