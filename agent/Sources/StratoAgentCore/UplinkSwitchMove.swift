@@ -108,6 +108,9 @@ public enum UplinkSwitchMove {
 
 /// ARP probes (RFC 5227): requests from `0.0.0.0`, so that nobody stores the
 /// sender. They go to the owner's MAC address instead of to everyone.
+///
+/// A request can carry a VLAN tag. Answers come without one, because the kernel
+/// takes it off before it hands a frame to a socket.
 public enum ARPProbe {
     private static let header: [UInt8] = [
         0x08, 0x06,  // EtherType ARP
@@ -115,10 +118,15 @@ public enum ARPProbe {
     ]
     private static let frameSize = 42
 
-    public static func request(for target: UplinkProbeTarget, from source: MACAddress) -> [UInt8]? {
+    public static func request(
+        for target: UplinkProbeTarget, from source: MACAddress, vlan: UInt16? = nil
+    ) -> [UInt8]? {
         guard let address = IPv4Address(target.address), let mac = MACAddress(target.mac) else { return nil }
-        return bytes(mac) + bytes(source) + header + [0x00, 0x01] + bytes(source) + [0, 0, 0, 0]
-            + [UInt8](repeating: 0, count: 6) + bytes(address)
+        var frame = bytes(mac) + bytes(source)
+        if let vlan { frame += [0x81, 0x00, UInt8(vlan >> 8 & 0x0f), UInt8(vlan & 0xff)] }
+        frame += header + [0x00, 0x01] + bytes(source) + [0, 0, 0, 0]
+        frame += [UInt8](repeating: 0, count: 6) + bytes(address)
+        return frame
     }
 
     /// Whether `frame` is an answer from the owner of `target`.

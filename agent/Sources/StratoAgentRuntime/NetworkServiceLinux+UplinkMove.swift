@@ -117,7 +117,8 @@ extension NetworkServiceLinux {
             refusal = try await settingsLostByMoving(from: move.ownSwitch, router: move.router)
             if refusal == nil {
                 _ = try await move.path.waitUntilApplied(for: move.router)
-                answering = try await move.path.answering(move.targets, bridge: move.uplink.bridge)
+                answering = try await move.path.answering(
+                    move.targets, bridge: move.uplink.bridge, vlan: try await uplinkVLAN(of: move.router))
                 if move.targets.first.map(answering.contains) != true {
                     refusal =
                         "the router's uplink address does not answer on the provider network now, "
@@ -180,7 +181,8 @@ extension NetworkServiceLinux {
                             && target.logicalPort.map { served?.contains($0) == true } ?? true
                 }.map(\.element)
                 let missing = Set(expected).subtracting(
-                    try await move.path.answering(expected, bridge: move.uplink.bridge))
+                    try await move.path.answering(
+                        expected, bridge: move.uplink.bridge, vlan: try await uplinkVLAN(of: move.router)))
                 if missing.isEmpty { return nil }
                 problem =
                     "no answer from \(missing.map(\.address).sorted().joined(separator: ", ")) on the provider network"
@@ -190,6 +192,13 @@ extension NetworkServiceLinux {
             try await Task.sleep(for: .milliseconds(200))
         } while ContinuousClock.now < deadline
         return problem
+    }
+
+    /// The VLAN tag that an operator set on the localnet port of the router's own
+    /// switch. After a move too: the router has to answer in the same VLAN.
+    private func uplinkVLAN(of router: DesiredRouter) async throws -> UInt16? {
+        let name = OVNNaming.localnetPortName(routerKey: router.routerKey)
+        return try await ovnManager?.getLogicalSwitchPort(named: name)?.tag.flatMap(UInt16.init(exactly:))
     }
 
     /// What an operator set on a router's own switch that it would lose on the

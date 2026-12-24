@@ -17,6 +17,8 @@ extension OVNUplinkSwitchTests {
         var silent: Set<String> = []
         /// VMs whose host serves them. Nil for all of them.
         var boundPorts: Set<String>?
+        /// The VLAN that every router is in.
+        var vlan: UInt16?
         /// Called when a moved router is checked.
         var whenChecking: @Sendable () async throws -> Void = {}
         let manager: OVNManager
@@ -26,7 +28,10 @@ extension OVNUplinkSwitchTests {
             return boundPorts ?? Set(router.dnatRules.compactMap(\.logicalPort))
         }
 
-        func answering(_ targets: [UplinkProbeTarget], bridge: String) async throws -> Set<UplinkProbeTarget> {
+        func answering(
+            _ targets: [UplinkProbeTarget], bridge: String, vlan: UInt16?
+        ) async throws -> Set<UplinkProbeTarget> {
+            guard vlan == self.vlan else { return [] }
             var answers = Set(targets.filter { !silent.contains($0.address) })
             for port in ["lsp-ext-a-router", "lsp-ext-b-router"] where try await isMoved(port) {
                 answers = answers.filter { !brokenOnUplinkSwitch.contains($0.address) }
@@ -157,7 +162,7 @@ extension OVNUplinkSwitchTests {
             let uuid = try #require(port.uuid)
             try await manager.updateLogicalSwitchPort(uuid: uuid, OVNLogicalSwitchPort(name: port.name, tag: 7))
             let networks = [a.network(17, moveAttempt: 1), b.network(18, moveAttempt: 1)]
-            await move(networks, agent: agent, path: Path(manager: manager))
+            await move(networks, agent: agent, path: Path(vlan: 7, manager: manager))
             let observed = await agent.observeUplinkSwitches(networks)
             #expect(observed["a"]?.isShared == true)
             #expect(try await manager.getLogicalSwitchPort(named: "ln-uplink")?.tag == 7)

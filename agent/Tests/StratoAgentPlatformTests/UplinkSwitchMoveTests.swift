@@ -89,6 +89,9 @@ struct UplinkSwitchMoveTests {
         #expect(
             request == theirs + ours + arp + [0, 1] + ours + [0, 0, 0, 0] + [0, 0, 0, 0, 0, 0] + address)
         #expect(!ARPProbe.isReply(request, from: target))
+        let tag: [UInt8] = [0x81, 0, 0x01, 0x2c]
+        let tagged = Array(request.prefix(12)) + tag + Array(request.dropFirst(12))
+        #expect(ARPProbe.request(for: target, from: source, vlan: 300) == tagged)
 
         let reply = ours + theirs + arp + [0, 2] + theirs + address + ours + [0, 0, 0, 0]
         #expect(ARPProbe.isReply(reply + [UInt8](repeating: 0, count: 18), from: target))

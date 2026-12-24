@@ -14,7 +14,9 @@ protocol UplinkPath: Sendable {
     /// ports that a host is serving.
     func waitUntilApplied(for router: DesiredRouter) async throws -> Set<String>
     /// The targets that answer on the provider network, as seen from `bridge`.
-    func answering(_ targets: [UplinkProbeTarget], bridge: String) async throws -> Set<UplinkProbeTarget>
+    func answering(
+        _ targets: [UplinkProbeTarget], bridge: String, vlan: UInt16?
+    ) async throws -> Set<UplinkProbeTarget>
 }
 
 struct OVNUplinkPath: UplinkPath {
@@ -42,15 +44,19 @@ struct OVNUplinkPath: UplinkPath {
     /// The bridge is where the router's traffic enters and leaves OVN. A probe
     /// from there passes everything that changes when a router moves, and doesn't
     /// depend on the provider network or its gateway.
-    func answering(_ targets: [UplinkProbeTarget], bridge: String) async throws -> Set<UplinkProbeTarget> {
+    func answering(
+        _ targets: [UplinkProbeTarget], bridge: String, vlan: UInt16?
+    ) async throws -> Set<UplinkProbeTarget> {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(with: Result { try Self.probe(targets, on: bridge) })
+                continuation.resume(with: Result { try Self.probe(targets, on: bridge, vlan: vlan) })
             }
         }
     }
 
-    private static func probe(_ targets: [UplinkProbeTarget], on interface: String) throws -> Set<UplinkProbeTarget> {
+    private static func probe(
+        _ targets: [UplinkProbeTarget], on interface: String, vlan: UInt16?
+    ) throws -> Set<UplinkProbeTarget> {
         let arp = UInt16(0x0806).bigEndian
         let index = if_nametoindex(interface)
         guard index != 0,
@@ -76,7 +82,7 @@ struct OVNUplinkPath: UplinkPath {
         var waiting = Set(targets)
         for _ in 0..<3 where !waiting.isEmpty {
             for target in waiting {
-                guard let request = ARPProbe.request(for: target, from: source) else { continue }
+                guard let request = ARPProbe.request(for: target, from: source, vlan: vlan) else { continue }
                 guard send(descriptor, request, request.count, 0) == request.count else {
                     throw failure("send on", interface)
                 }
