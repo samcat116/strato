@@ -1003,6 +1003,49 @@ spire:
         cpu: 100m
         memory: 64Mi
 
+# Service that holds the keys behind the X.509 certificates of VMs and
+# sandboxes: one key per organization, which never leaves it. The bundled one is
+# a single OpenBao server on its own volume. Read docs/deployment/key-service.md
+# before you rely on it, above all about backing up its unseal key.
+keyService:
+  enabled: true
+  # Secret to use in place of the generated one. Needed for pipelines that
+  # render with `helm template` (Argo CD and the like), where the chart can't
+  # read back what it generated. Keys: control-plane-secret, and for the bundled
+  # server also unseal-key (base64 of 32 bytes), operator-password, tls.crt,
+  # tls.key and ca.crt, with a certificate for <fullname>-key-service.
+  existingSecret: ""
+  # An OpenBao or HashiCorp Vault that runs elsewhere, set up with the rules in
+  # files/key-service.hcl. Needs existingSecret.
+  external:
+    # For example https://bao.example.com:8200. Replaces the bundled server.
+    address: ""
+    # Trust the CA in existingSecret's ca.crt, not the public ones.
+    privateCA: false
+  # Lifetimes of guest certificates, from 300 to 86400. Agents renew at half.
+  certificateTTLSeconds:
+    vm: 3600
+    sandbox: 900
+  image:
+    repository: docker.io/openbao/openbao
+    tag: "2.7.4"
+    pullPolicy: IfNotPresent
+  # `seal` stanza that replaces the one that unseals with the key in the Secret,
+  # for example to use a cloud KMS. Choose before the first install.
+  seal: ""
+  # Extra container-env entries for the server, such as credentials for `seal`.
+  extraEnv: []
+  persistence:
+    size: 1Gi
+    storageClass: ""
+  resources:
+    limits:
+      cpu: 500m
+      memory: 512Mi
+    requests:
+      cpu: 50m
+      memory: 128Mi
+
 # Shared deadline for coordination and distributed rate-limit operations.
 coordination:
   storeDeadlineMs: 2000

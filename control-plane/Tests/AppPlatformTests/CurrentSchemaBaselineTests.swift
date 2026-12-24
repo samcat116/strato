@@ -85,9 +85,12 @@ struct CurrentSchemaBaselineTests {
             // inbound DNS setting, the STR-427 zone serials, the STR-425 uplink
             // addresses, the STR-433 uplink settings, the STR-438 gateway state,
             // the STR-439 uplink switch moves, the STR-447 peering, the STR-448
-            // network announcements and the STR-172 identity daemon.
+            // network announcements, the STR-167 guest certificates and the
+            // STR-172 identity daemon.
             let identityDaemon = AddVMGuestIdentityDaemon()
             try await identityDaemon.revert(on: app.db)
+            let guestCertificates = AddGuestCertificateIssuance()
+            try await guestCertificates.revert(on: app.db)
             let announcements = AddNetworkAnnouncements()
             try await announcements.revert(on: app.db)
             let peering = AddSiteUplinkPeering()
@@ -137,6 +140,7 @@ struct CurrentSchemaBaselineTests {
             try await uplinkSwitchMoves.prepare(on: app.db)
             try await peering.prepare(on: app.db)
             try await announcements.prepare(on: app.db)
+            try await guestCertificates.prepare(on: app.db)
             try await identityDaemon.prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
@@ -158,14 +162,18 @@ struct CurrentSchemaBaselineTests {
             // STR-447 adds one agents column and three sites columns with a check.
             // STR-448 adds one logical_networks column and one
             // site_uplink_addresses column with a unique constraint.
+            // STR-167 adds one column and one trigger each to vms and sandboxes
+            // with their function, two workload_registrations columns with a
+            // unique constraint and a check, and two org_trust_domains columns
+            // with a check.
             // STR-172 adds two vms columns.
             #expect(upgradedCounts.tables == 89)
-            #expect(upgradedCounts.columns == 1166)
-            #expect(upgradedCounts.constraints == 412)
-            #expect(upgradedCounts.indexes == 272)
+            #expect(upgradedCounts.columns == 1172)
+            #expect(upgradedCounts.constraints == 415)
+            #expect(upgradedCounts.indexes == 273)
             #expect(upgradedCounts.enums == baselineCounts.enums)
-            #expect(upgradedCounts.triggers == baselineCounts.triggers + 4)
-            #expect(upgradedCounts.functions == baselineCounts.functions + 3)
+            #expect(upgradedCounts.triggers == baselineCounts.triggers + 6)
+            #expect(upgradedCounts.functions == baselineCounts.functions + 4)
             let logs = try await MigrationLog.query(on: app.db).sort(\.$batch).all()
             #expect(logs.first?.name == CurrentSchemaBaseline().name)
             #expect(logs.count > 1, "the equivalence check must exercise the forward chain")
@@ -181,6 +189,7 @@ struct CurrentSchemaBaselineTests {
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
             try await AddVMGuestIdentityDaemon().revert(on: app.db)
+            try await AddGuestCertificateIssuance().revert(on: app.db)
             try await AddNetworkAnnouncements().revert(on: app.db)
             try await AddSiteUplinkPeering().revert(on: app.db)
             try await AddUplinkSwitchMoves().revert(on: app.db)
@@ -211,7 +220,9 @@ struct CurrentSchemaBaselineTests {
         try await withTestApp { app in
             // This historical fixture predates image storage durability, protocol
             // metadata, pool cleanup, and the Apple backend constraint; and the
-            // STR-166 sandbox registration column, which it never reads.
+            // STR-166 sandbox registration and STR-167 certificate columns, which it
+            // never reads.
+            try await AddGuestCertificateIssuance().revert(on: app.db)
             try await CreateDNSZoneSerials().revert(on: app.db)
             try await AddInboundToDNSZone().revert(on: app.db)
             try await AddAgentEnrollmentRenewalScope().revert(on: app.db)

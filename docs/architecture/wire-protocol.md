@@ -500,6 +500,13 @@ The rest of the package is vocabulary used on both sides:
   shared header-detection table: the control plane validates user data
   starts with a header cloud-init dispatches on, and the agent labels the
   payload's MIME part with the matching content type.
+- **`GuestCertificateAssignment`** (`guest_certificate` on `DesiredVMState` and
+  `DesiredSandboxState`, STR-167) — present while this host should hold an X.509
+  certificate for the guest: its SPIFFE ID and the placement generation to quote
+  in `POST /agent/{vms,sandboxes}/{id}/x509-svid`. Absent means that it must not
+  hold one, whatever the reason. No key or certificate crosses the sync. Turning
+  certificates on or off moves no generation. See
+  [guest identity](./guest-identity.md#certificates).
 - **`InstanceMetadata`** (`InstanceMetadata.swift`) — what a VM's link-local
   metadata service tells the guest about itself (STR-48): instance/project
   ids, hostname, environment, `region`/`availabilityZone` placement keys,

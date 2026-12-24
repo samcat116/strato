@@ -124,6 +124,10 @@ info:
       contacts the guest, which may be paused for checkpoint validation.
     - `POST /agent/vms/{vmID}/jwt-svid` — placement-checked guest JWT-SVID
       issuance for the hosting agent (SPIFFE mTLS).
+    - `POST /agent/vms/{vmID}/x509-svid` and
+      `POST /agent/sandboxes/{sandboxID}/x509-svid` — placement-checked guest
+      certificates for the hosting agent (SPIFFE mTLS). See
+      `docs/architecture/guest-identity.md`.
     - `GET /dns-export/zones` — the zone files for outside DNS clients, read by
       the DNS exporter. Authenticated by the deployment's `DNS_EXPORT_TOKEN` as
       a bearer token, `404` when none is set. A long-poll like
@@ -604,6 +608,46 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/vms/{vmID}/certificate-issuance:
+    parameters:
+      - $ref: "#/components/parameters/VMID"
+    put:
+      operationId: setVMCertificateIssuance
+      summary: Turn a VM's X.509 certificates on or off
+      description: >-
+        While on, the hosting agent obtains a short-lived certificate for the
+        VM under a name in its organization's own trust domain, reported as
+        `certificateSpiffeId`, and renews it. Turning them off stops renewal
+        and withdraws the certificate from the VM; a copy taken before
+        that stays valid until it expires. Turning them on again after the
+        VM's project moved to another organization gives it a name in that
+        organization's domain. Needs a key service.
+      tags: [Virtual Machines]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CertificateIssuanceRequest"
+      responses:
+        "200":
+          description: The VM, with `certificateSpiffeId` set or absent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VMDetail"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503":
+          description: >-
+            The installation has no key service, or it did not answer.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /api/vms/{vmID}/start:
     parameters:
       - $ref: "#/components/parameters/VMID"
@@ -1335,6 +1379,46 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+  /api/sandboxes/{sandboxID}/certificate-issuance:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    put:
+      operationId: setSandboxCertificateIssuance
+      summary: Turn a sandbox's X.509 certificates on or off
+      description: >-
+        While on, the hosting agent obtains a short-lived certificate for the
+        sandbox under a name in its organization's own trust domain, reported as
+        `certificateSpiffeId`, and renews it. Turning them off stops renewal
+        and withdraws the certificate from the sandbox; a copy taken before
+        that stays valid until it expires. Turning them on again after the
+        sandbox's project moved to another organization gives it a name in that
+        organization's domain. Needs a key service.
+      tags: [Sandboxes]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CertificateIssuanceRequest"
+      responses:
+        "200":
+          description: The sandbox, with `certificateSpiffeId` set or absent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SandboxDetail"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503":
+          description: >-
+            The installation has no key service, or it did not answer.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /api/sandboxes/{sandboxID}/start:
     parameters:
       - $ref: "#/components/parameters/SandboxID"
@@ -11526,6 +11610,13 @@ components:
             The workload-registration row id and IAM principal id for this
             instance identity. Use it as the subject of a project workload
             grant. Absent together with `spiffeId` after identity revocation.
+        certificateSpiffeId:
+          type: string
+          description: >-
+            The name in the VM's X.509 certificates,
+            `spiffe://<organization trust domain>/vm/<id>`. Present only while
+            certificates are turned on. It differs from `spiffeId`, which names
+            the same VM to Strato itself.
         instanceIdentityStatus:
           $ref: "#/components/schemas/InstanceIdentityStatus"
         conditions:
@@ -11944,6 +12035,13 @@ components:
             `spiffe://<trust-domain>/sandbox/<sandbox-id>`. A name, not a
             credential. A fork's identity is its own, never its source's.
             Absent after an administrator revokes the registration.
+        certificateSpiffeId:
+          type: string
+          description: >-
+            The name in the sandbox's X.509 certificates,
+            `spiffe://<organization trust domain>/sandbox/<id>`. Present only while
+            certificates are turned on. It differs from `spiffeId`, which names
+            the same sandbox to Strato itself.
         status:
           $ref: "#/components/schemas/SandboxStatus"
         exitCode:
@@ -15917,6 +16015,13 @@ components:
           description: >-
             The group belongs to another organization — a cross-org grant,
             which UIs should render prominently.
+
+    CertificateIssuanceRequest:
+      type: object
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
 
     ProjectWorkloadGrant:
       type: object

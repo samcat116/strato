@@ -143,6 +143,7 @@ fn bringup() -> Result<(), Box<dyn std::error::Error>> {
         // it (STR-104). A warm template starts with neither.
         network: Mutex::new(cfg.network.clone()),
         hostname: Mutex::new(cfg.hostname.clone()),
+        identity: Mutex::new(None),
     });
     let vsock_port = cfg.vsock_port;
     {

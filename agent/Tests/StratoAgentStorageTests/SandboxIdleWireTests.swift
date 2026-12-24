@@ -122,6 +122,7 @@ struct SandboxIdleWireTests {
         let new = GuestControlProtocol.Request.exec(.init(argv: ["true"], sessionId: UUID()))
         #expect(String(decoding: new.encodedLine(), as: UTF8.self).contains("session_id"))
         #expect(SandboxGuestControlProtocol.supports(4) && SandboxGuestControlProtocol.supports(5))
-        #expect(!SandboxGuestControlProtocol.supports(6))
+        #expect(SandboxGuestControlProtocol.supports(SandboxGuestControlProtocol.identityVersion))
+        #expect(!SandboxGuestControlProtocol.supports(7))
     }
 }

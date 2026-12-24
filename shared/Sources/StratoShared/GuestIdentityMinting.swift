@@ -65,3 +65,45 @@ public struct GuestJWTSVIDResponse: Codable, Sendable, Equatable {
         self.issuedAt = issuedAt
     }
 }
+
+/// What an agent sends to `POST /agent/{vms,sandboxes}/{id}/x509-svid` to get or
+/// renew a guest's certificate (STR-167). It names no identity, organization or
+/// signer: the control plane takes all of those from its own records.
+public struct GuestCertificateRequest: Codable, Sendable, Equatable {
+    /// `GuestCertificateAssignment.placement_generation`, repeated.
+    public let placementGeneration: Int64
+    /// DER PKCS#10. Only its public key is used, once its signature proves that
+    /// the agent holds the private half.
+    public let certificateSigningRequest: Data
+
+    public init(placementGeneration: Int64, certificateSigningRequest: Data) {
+        self.placementGeneration = placementGeneration
+        self.certificateSigningRequest = certificateSigningRequest
+    }
+}
+
+/// An issued guest certificate with the bundle that was current when it was
+/// signed.
+public struct GuestCertificateResponse: Codable, Sendable, Equatable {
+    public let spiffeId: String
+    public let placementGeneration: Int64
+    /// DER, leaf first, without the root.
+    public let certificateChain: [Data]
+    /// DER roots of the SPIFFE ID's trust domain.
+    public let trustBundle: [Data]
+    /// Rises whenever `trustBundle` changes.
+    public let bundleSequence: Int64
+    public let expiresAt: Date
+
+    public init(
+        spiffeId: String, placementGeneration: Int64, certificateChain: [Data], trustBundle: [Data],
+        bundleSequence: Int64, expiresAt: Date
+    ) {
+        self.spiffeId = spiffeId
+        self.placementGeneration = placementGeneration
+        self.certificateChain = certificateChain
+        self.trustBundle = trustBundle
+        self.bundleSequence = bundleSequence
+        self.expiresAt = expiresAt
+    }
+}

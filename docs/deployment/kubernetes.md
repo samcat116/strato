@@ -211,6 +211,21 @@ password from `externalValkey`, so set each one the endpoint needs. Pointing
 `host` at the coordination server with a different `database` is the cheap
 middle ground — separate keyspaces on one instance.
 
+### Key service
+
+The chart runs an OpenBao server that keeps the keys behind VM and sandbox
+certificates. Copy its unseal key somewhere safe after the first install:
+
+```bash
+kubectl get secret <release>-strato-control-plane-key-service \
+  -o jsonpath='{.data.unseal-key}' | base64 -d
+```
+
+If you deploy with Argo CD or `helm template`, set `keyService.existingSecret`,
+or every render brings a new unseal key that can't open the volume.
+[Key service](/deployment/key-service) covers this, using your own OpenBao, and
+backups.
+
 ### Resolving names from outside
 
 `outsideDNS` runs a CoreDNS that answers clients on your own network for the DNS

@@ -1420,6 +1420,13 @@ extension Strato_Agent_V1_DesiredSandboxState {
             if let newValue { idlePendingCommandCount = newValue } else { clearIdlePendingCommandCount() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalGuestCertificate: Strato_Agent_V1_GuestCertificateAssignment? {
+        get { hasGuestCertificate ? guestCertificate : nil }
+        set {
+            if let newValue { guestCertificate = newValue } else { clearGuestCertificate() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredSecurityGroup {
@@ -2103,6 +2110,13 @@ extension Strato_Agent_V1_DesiredVMState {
             if let newValue { guestConfigFailedGeneration = newValue } else { clearGuestConfigFailedGeneration() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalGuestCertificate: Strato_Agent_V1_GuestCertificateAssignment? {
+        get { hasGuestCertificate ? guestCertificate : nil }
+        set {
+            if let newValue { guestCertificate = newValue } else { clearGuestCertificate() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredVolumeAttachment {
@@ -2473,6 +2487,23 @@ extension Strato_Agent_V1_GuestIdentityObservation {
         get { hasCheckedAt ? checkedAt : nil }
         set {
             if let newValue { checkedAt = newValue } else { clearCheckedAt() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_GuestCertificateAssignment {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalSpiffeID: String? {
+        get { hasSpiffeID ? spiffeID : nil }
+        set {
+            if let newValue { spiffeID = newValue } else { clearSpiffeID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalPlacementGeneration: Int64? {
+        get { hasPlacementGeneration ? placementGeneration : nil }
+        set {
+            if let newValue { placementGeneration = newValue } else { clearPlacementGeneration() }
         }
     }
 }

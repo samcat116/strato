@@ -1091,6 +1091,11 @@ message DesiredSandboxState {
   optional int64 idle_control_plane_revision = 11;
   // Optional:
   optional int64 idle_pending_command_count = 12;
+  // The X.509 identity to obtain and renew for this guest while it runs here
+  // (STR-167). Absence is authoritative: stop renewing, and stop serving any
+  // credential already held.
+  // Optional:
+  GuestCertificateAssignment guest_certificate = 13;
 }
 
 // The state the control plane wants a sandbox to be in. Same contract as
@@ -1743,6 +1748,11 @@ message DesiredVMState {
   // Durable control-plane verdict. A matching generation must never reissue guest work after restart.
   // Optional:
   optional int64 guest_config_failed_generation = 11;
+  // The X.509 identity to obtain and renew for this guest while it runs here
+  // (STR-167). Absence is authoritative: stop renewing, and stop serving any
+  // credential already held.
+  // Optional:
+  GuestCertificateAssignment guest_certificate = 12;
 }
 
 // The state the control plane wants a VM to be in. Distinct from `VMStatus`,
@@ -2093,6 +2103,21 @@ message GuestIdentityObservation {
   optional string daemon_version = 2;
   // Required:
   google.protobuf.Timestamp checked_at = 3;
+}
+
+// Permission for the hosting agent to request X.509 certificates for one guest
+// (STR-167). The control plane checks every request again, so this block tells
+// an agent what to expect and is never what authorizes it.
+message GuestCertificateAssignment {
+  // The SPIFFE ID every issued certificate must name. The agent never sends it
+  // back: it compares it with what the authority returned.
+  // Required:
+  optional string spiffe_id = 1;
+  // Counts how often the guest has changed hosts. A request must repeat it, so
+  // an agent that lost the guest cannot renew with an old assignment, not even
+  // after the guest comes back. A new value calls for a new private key.
+  // Required:
+  optional int64 placement_generation = 2;
 }
 
 // Small, level-triggered guest intent (STR-90), guarded by DesiredVMState.generation.

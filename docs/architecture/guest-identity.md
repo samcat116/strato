@@ -1,6 +1,10 @@
 # Guest Identity (Proposal)
 
-**Status: design proposal, with the VM principal and JWT path shipped.** The node-side attestation
+**Status: design proposal, with the VM principal, the JWT path and certificate
+issuance built.** Certificates come from the control plane and a key service
+([Certificates](#certificates), STR-167 and STR-168), not from SPIRE's delegated
+identity API as this page first proposed. Where the two differ, that section is
+current. Serving them inside a guest is STR-169 to STR-172. The node-side attestation
 mechanism has been proven against a real SPIRE 1.9.6 server and agent with a
 spike (`strato-agent spiffe-delegated-probe` — see
 [What the spike proved](#what-the-spike-proved)). The **principal half for VMs**
@@ -35,6 +39,57 @@ to a customer is between "we hand you a certificate" and "your workloads speak
 SPIFFE and it just works": the first means writing Strato-specific rotation
 handling into every service, the second means Envoy, go-spiffe, java-spiffe, and
 spiffe-helper work unmodified.
+
+## Certificates
+
+Certificates are off for every guest until someone turns them on. Then:
+
+1. **The organization gets a certificate authority**, if it has none. Its key is
+   created in the [key service](../deployment/key-service.md) and never leaves it
+   ([ADR 0018](../adr/0018-key-service-for-guest-certificates.md)).
+2. **The guest gets a name** in the organization's trust domain,
+   `spiffe://org-<16 hex digits>.<platform domain>/vm/<id>` or `/sandbox/<id>`.
+   Turning certificates off and on again keeps it.
+3. **The host is told** in the next desired state, in the guest's
+   `guest_certificate`: the name, and the guest's *placement generation*.
+4. **The host asks for a certificate**: `POST /agent/vms/{id}/x509-svid` or
+   `/agent/sandboxes/{id}/x509-svid` on the agent mTLS listener, with the
+   placement generation and a signing request for a key that it has just made.
+5. **It renews** at about half of the lifetime, each time with a new key.
+
+### Who may be issued one
+
+The control plane checks its own database on every request. The host supplies only
+the guest's ID, the generation and a public key.
+
+| Check | Answer if it fails | The host then |
+| --- | --- | --- |
+| The guest exists, is placed on this host, and is registered | `404`, always the same text | Withdraws |
+| The generation is the guest's current one | `409` | Withdraws |
+| The guest is meant to be running (a VM may be paused) | `409` | Withdraws |
+| Certificates are on, and the name is in the domain of the organization that owns the guest's project now | `403` | Withdraws |
+| The key service signs | `503` | Keeps the last certificate and tries again |
+
+**The placement generation** (`vms.placement_generation` and its sandbox twin)
+goes up each time a guest's host changes. A database trigger keeps it, so no code
+path that moves a guest can forget. A host that lost a guest and got it back can't
+use what it knew from the first time.
+
+A project that moves to another organization stops getting certificates until
+someone turns them on again, which gives each guest a name in the new domain.
+Every request leaves an audit event with the action `mint_x509_svid`, and counts
+in `strato_guest_certificates_total{guest,outcome}`.
+
+### What a certificate looks like
+
+One URI name and nothing else: no subject, digital signature only, not an
+authority. It lives an hour for a VM and 15 minutes for a sandbox, and the root is
+sent beside it as the trust bundle. The bundle has a sequence number that goes up
+when the root changes.
+
+A certificate can't be revoked. Turning certificates off, stopping the guest or
+moving it stops renewal and withdraws it from the guest, but a copy taken before
+that works until it expires.
 
 ## The invariant this inherits
 
@@ -231,19 +286,16 @@ would silently follow the rename.
 **The organization's trust domain, not the platform's.** Guest identities belong
 in a domain of the organization's own,
 so a customer's workloads mTLS with each other without ever chaining to the
-platform CA that also signs Strato's own infrastructure. That is not built: a
-first version was removed unused (see
-[control-plane](./control-plane.md#trust-domain)), and STR-55 and STR-166 register
-every guest in the platform domain. That is a **degraded** mode, not an
-equivalent one, and the feature should say so rather than quietly cross-signing
-tenants under one root.
+platform CA that also signs Strato's own infrastructure. A guest's
+[certificate](#certificates) is in that domain. Its registration, which STR-55 and
+STR-166 write, keeps a name in the platform domain, and that is the one Strato
+authorizes and puts in JWT-SVIDs.
 
 **The choice is frozen at create.** The URI is composed once, when the
 registration row is written, and never moves — a SPIFFE ID that can be re-pointed
-is the same lie a mutable name would be. Every guest registered today is in the
-platform domain, so moving to organization domains needs a migration that
-rewrites `spiffe_id`, and that is only possible for names no SVID has been issued
-under.
+is the same lie a mutable name would be. The certificate name is composed when
+certificates are turned on, and changes only if the guest's project has moved to
+another organization by the next time.
 
 Both prefixes are reserved in `WorkloadRegistry.validateRegistrable` exactly as
 `/agent/` is, so a system administrator cannot hand-register a URI that a guest
@@ -317,8 +369,8 @@ change, and nothing else:
 | JWT-SVID calls | `UNIMPLEMENTED`; VMs get those tokens from the metadata service |
 
 Certificates come from a `GuestCredentialSource`, which reports `issuing`,
-`issued` or `withheld` for a guest. Until issuance is built, the agent uses a
-source that withholds every identity.
+`issued` or `withheld` for a guest. The agent uses
+`GuestCertificateManager`, which obtains and renews them.
 
 `GuestIdentityListener` accepts the connections and decides whose they are from
 the transport alone:
@@ -334,11 +386,9 @@ sent their opening line.
 
 ### Per-hypervisor status
 
-- **Sandboxes: ready.** vsock carries the exact current control protocol
-  (`shared/Sources/StratoShared/SandboxGuestControlProtocol.swift`,
-  `currentVersion = 4`) and guest PID 1 is ours (`sandbox-guest/init/`, Rust).
-  Every health handshake now requires the sandbox identity, nonce, and protocol
-  version before the host trusts the guest.
+- **Sandboxes: ready** from control protocol 6
+  ([below](#the-sandbox-channel)). Guest PID 1 is ours (`sandbox-guest/init/`,
+  Rust), and the forwarder is part of it.
 - **VM transport: ready behind an opt-in.** A VM created with
   `guestAgentEnabled` or `guestIdentityEnabled` receives a fixed-CID
   `<vsock model='virtio'>` device from `DomainXMLBuilder`; VMs that do not opt in keep their existing PCI topology.
@@ -383,6 +433,29 @@ knows which guest dialed from the transport.
   failure, even when nothing in the VM is asking for an identity. It stays open
   while identity is switched off, so an installed daemon never reads as missing.
   Only a `stream` is refused as `disabled`.
+
+### The sandbox channel
+
+In a sandbox the agent decides when the socket exists. It sends
+`set_identity_channel` over the control connection, and the guest's init creates
+or removes `/run/spire/sockets/agent.sock` before it answers. The agent asks for
+it when both are true: the sandbox's identity is on, and the guest has answered
+under the sandbox's own ID and nonce. `SandboxIdentityChannel` keeps the two
+sides in step and retries every 5 seconds.
+
+- **The channel is closed before every pause**: a stop, a checkpoint, a
+  suspension or a restore. Firecracker cannot snapshot a vsock device that has
+  live connections. The agent opens it again once the guest is running. Clients
+  see a broken stream and reconnect.
+- **An agent restart** ends the connections but leaves the guest's socket. The
+  new agent sets it again, whatever state it was in.
+- **Guests that cannot have it** are left alone. A guest from before version 6
+  keeps running without an identity until the sandbox is recreated from a newer
+  guest image, and the agent logs that once. So does a guest built with the
+  idle policy (version 5), whose activity accounting does not cover identity
+  connections.
+- **The workload may start first.** The socket appears shortly after the guest
+  is up, so a client has to retry its first connection, as the standard ones do.
 
 ### The VM daemon
 
@@ -478,12 +551,12 @@ Clients show an observation older than 90 seconds, or none, as Unknown.
      Restore *in place* is unaffected: it is the same principal. Short SVID TTLs
      for sandboxes shorten the wait.
 
-     **What delivery (items 5 to 7 below) still owes this.** It must call
-     `recordDelivery` before each SVID reaches the guest, and not deliver if
-     that fails. It must open a fork's identity channel only once `reidentify`
-     has succeeded, with selectors derived from the **fork's** id, so the
-     channel can only ever yield the fork's identity. And if a sandbox can ever
-     move to another host, its ledger has to move with it.
+     Delivery keeps its side of this (STR-170). The Workload API server calls
+     `recordDelivery` before each SVID it writes, and sends nothing if that
+     fails. `reidentify` first closes any socket the checkpoint carried, and the
+     agent opens the fork's channel only once it has succeeded, with a server
+     created for the **fork's** ID. If a sandbox can ever move to another host,
+     its ledger has to move with it.
 
 ## Trust and blast radius
 
@@ -802,20 +875,20 @@ Filed under [#496](https://github.com/samcat116/strato/issues/496):
    sandbox twin of #789, unconditional for the same reason.
 4. Guest SPIRE entry lifecycle parented to the hosting node, including
    re-parenting on placement change.
-5. Agent: per-guest delegated-identity subscription manager — passing
-   `expecting:` so a subscription can only ever yield its own guest's identity,
-   and deduping re-sends across reconnects.
+5. ~~Agent: per-guest certificates.~~ **Done** (STR-168), from the control plane
+   and not through SPIRE's delegated identity API as first planned.
 6. ~~Agent: minimal Workload API server, one identity per connection.~~
-   **Done** (STR-169), with nothing to serve until item 5.
-7. Sandbox guest control protocol v4 identity channel + in-guest forwarder.
+   **Done** — STR-169.
+7. ~~Sandbox guest control protocol identity channel + in-guest forwarder.~~
+   **Done** — STR-170, as control protocol 6.
 8. ~~QEMU `vhost-vsock-pci` and host preflight.~~ **Done** — STR-76 (host-global
    CID allocation landed in STR-72).
 9. ~~`strato-guest-identity` daemon for VMs, installed by cloud-init, and the VM
    setting that delivers it.~~ **Done** — STR-172.
 10. Fork/clone identity safety (STR-173). **Done** for registration and archive
     state: forks are new principals and the archive is pinned credential-free.
-    The guest-memory fence is done too (STR-382). The fork-side channel, and
-    recording each delivery in the ledger, ride on items 5 to 7.
+    The guest-memory fence is done too, with the fork-side channel and the
+    record of each delivery (STR-382).
 11. Audit events and metrics for guest identity issuance and refusal. **Done for
     the STR-57 JWT path**; the future delegated X.509 path still needs its own
     lifecycle signals.

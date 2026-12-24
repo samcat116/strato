@@ -86,6 +86,19 @@ final class WorkloadRegistration: Model, Content, @unchecked Sendable {
     @OptionalParent(key: "sandbox_id")
     var sandbox: Sandbox?
 
+    /// Whether this guest may be issued X.509 certificates right now (STR-167).
+    /// Off by default, and switchable for the guest's whole life. It says
+    /// nothing about the registration itself, which exists either way.
+    @Field(key: "certificate_issuance_enabled")
+    var certificateIssuanceEnabled: Bool
+
+    /// The SPIFFE ID in this guest's certificates, in its *organization's* trust
+    /// domain. `spiffeID` stays the platform-domain name that JWT-SVIDs carry
+    /// and that authenticates to Strato's API. Written when issuance is first
+    /// turned on.
+    @OptionalField(key: "certificate_spiffe_id")
+    var certificateSPIFFEID: String?
+
     /// Operator-facing label for `kind == .workload` registrations.
     @OptionalField(key: "display_name")
     var displayName: String?
@@ -120,5 +133,6 @@ final class WorkloadRegistration: Model, Content, @unchecked Sendable {
         self.createdBy = createdBy
         self.$vm.id = vmID
         self.$sandbox.id = sandboxID
+        self.certificateIssuanceEnabled = false
     }
 }

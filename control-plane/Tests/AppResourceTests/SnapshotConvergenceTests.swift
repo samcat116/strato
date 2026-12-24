@@ -312,7 +312,7 @@ final class SnapshotConvergenceTests {
         // every checkpoint taken before the ledger existed.
         snapshot.guestCredentialNotAfter = nil
         #expect(snapshot.forkCredentialFence(at: notAfter) == .open)
-        for version in [SandboxGuestControlProtocol.idlePolicyVersion + 1, nil] {
+        for version in [SandboxGuestControlProtocol.identityVersion, nil] {
             snapshot.guestControlProtocolVersion = version
             #expect(snapshot.forkCredentialFence(at: notAfter) == .unrecorded)
             let unrecorded = #expect(throws: Abort.self) {

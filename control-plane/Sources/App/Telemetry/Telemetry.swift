@@ -1277,6 +1277,13 @@ enum Telemetry {
         ).increment()
     }
 
+    static func recordGuestCertificate(kind: String, outcome: String) {
+        Counter(
+            label: "strato_guest_certificates_total",
+            dimensions: [("guest", kind), ("outcome", outcome)]
+        ).increment()
+    }
+
     /// When the DNS zone exporter last confirmed that its files match the
     /// control plane. Changed or not: a stale value means it cannot reach it.
     static func recordDNSExportSuccess(at date: Date = Date(), factory: (any MetricsFactory)? = nil) {

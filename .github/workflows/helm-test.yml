@@ -12,6 +12,8 @@ on:
       - "deploy/compose/nginx.conf"
       - ".github/scripts/test-control-plane-route-parity.py"
       - "deploy/compose/tests/envoy-key-exchange-test.sh"
+      - "deploy/compose/tests/key-service-test.sh"
+      - "deploy/compose/key-service/strato.hcl"
       - ".github/workflows/helm-test.yml"
   pull_request:
     branches: [main]
@@ -21,6 +23,8 @@ on:
       - "deploy/compose/nginx.conf"
       - ".github/scripts/test-control-plane-route-parity.py"
       - "deploy/compose/tests/envoy-key-exchange-test.sh"
+      - "deploy/compose/tests/key-service-test.sh"
+      - "deploy/compose/key-service/strato.hcl"
       - ".github/workflows/helm-test.yml"
   workflow_dispatch:
 
@@ -337,6 +341,53 @@ jobs:
             bash deploy/compose/tests/envoy-key-exchange-test.sh \
               /tmp/envoy-sidecar.yaml "$(cat /tmp/envoy-sidecar-image)"
           done
+
+      - name: Start the key service's config and sign with it
+        run: |
+          # Also inside a ConfigMap string, with a certificate that the chart
+          # generated, so only a real start shows that they fit together.
+          python3 -c 'import yaml' 2>/dev/null || pip install --quiet pyyaml
+          python3 - <<'EOF'
+          import base64, os, yaml
+          docs = [d for d in yaml.safe_load_all(open('/tmp/default-template.yaml')) if d]
+          name = 'strato-test-strato-control-plane-key-service'
+          found = {d['kind']: d for d in docs if d['metadata']['name'] == name}
+          assert {'Secret', 'ConfigMap', 'Service', 'StatefulSet', 'NetworkPolicy'} <= set(found), set(found)
+          assert found['Secret']['metadata']['annotations']['helm.sh/resource-policy'] == 'keep'
+          secret = {k: base64.b64decode(v) for k, v in found['Secret']['data'].items()}
+          assert len(base64.b64decode(secret['unseal-key'])) == 32
+          os.makedirs('/tmp/key-service/config'), os.makedirs('/tmp/key-service/tls')
+          for file, text in found['ConfigMap']['data'].items():
+              open(f'/tmp/key-service/config/{file}', 'w').write(text)
+          for file in ('tls.crt', 'tls.key', 'ca.crt'):
+              open(f'/tmp/key-service/tls/{file}', 'wb').write(secret[file])
+
+          # The control plane gets the CA and its own secret, and nothing else.
+          pod = next(d for d in docs if d['kind'] == 'Deployment'
+                     and d['metadata']['name'] == 'strato-test-strato-control-plane')['spec']['template']['spec']
+          mounted = next(v for v in pod['volumes'] if v['name'] == 'key-service-ca')['secret']['items']
+          assert [i['key'] for i in mounted] == ['ca.crt'], mounted
+          image = found['StatefulSet']['spec']['template']['spec']['containers'][0]['image']
+          open('/tmp/key-service/image', 'w').write(image)
+          EOF
+          TLS_DIR=/tmp/key-service/tls bash deploy/compose/tests/key-service-test.sh \
+            /tmp/key-service/config "$(cat /tmp/key-service/image)"
+
+          # An outside one replaces it, and needs a Secret to sign in with.
+          if helm template strato-bao helm/strato-control-plane/ \
+              --set keyService.external.address=https://bao.example.com:8200 >/dev/null 2>&1; then
+            echo "❌ an external key service without a Secret must be refused"
+            exit 1
+          fi
+          helm template strato-bao helm/strato-control-plane/ \
+            --set keyService.external.address=https://bao.example.com:8200 \
+            --set keyService.existingSecret=bao > /tmp/external-key-service.yaml
+          grep -A 1 'name: KEY_SERVICE_ADDRESS' /tmp/external-key-service.yaml \
+            | grep -q 'value: "https://bao.example.com:8200"'
+          if grep -q 'openbao' /tmp/external-key-service.yaml; then
+            echo "❌ the bundled key service was rendered next to an external one"
+            exit 1
+          fi
 
       - name: Assert the bundled database can start and SPIRE can use it
         run: |

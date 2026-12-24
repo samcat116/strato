@@ -1226,6 +1226,7 @@ extension Strato_Agent_V1_DesiredSandboxState {
         if hasSuspensionAfterSnapshotID { try requireProtocolField(UUID(uuidString: suspensionAfterSnapshotID) != nil) }
         if hasSuspensionCheckpointID { try requireProtocolField(UUID(uuidString: suspensionCheckpointID) != nil) }
         if hasAutomaticSuspensionFence { try automaticSuspensionFence.validateProtocol() }
+        if hasGuestCertificate { try guestCertificate.validateProtocol() }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
@@ -1236,6 +1237,7 @@ extension Strato_Agent_V1_DesiredSandboxState {
         if hasSuspensionAfterSnapshotID { suspensionAfterSnapshotID = try UUID(protocolString: suspensionAfterSnapshotID).uuidString }
         if hasSuspensionCheckpointID { suspensionCheckpointID = try UUID(protocolString: suspensionCheckpointID).uuidString }
         if hasAutomaticSuspensionFence { try automaticSuspensionFence.normalizeProtocolValues() }
+        if hasGuestCertificate { try guestCertificate.normalizeProtocolValues() }
     }
 }
 
@@ -1546,6 +1548,7 @@ extension Strato_Agent_V1_DesiredVMState {
         if hasMetadata { try metadata.validateProtocol() }
         if hasRestore { try restore.validateProtocol() }
         if hasGuestConfig { try guestConfig.validateProtocol() }
+        if hasGuestCertificate { try guestCertificate.validateProtocol() }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
@@ -1555,6 +1558,7 @@ extension Strato_Agent_V1_DesiredVMState {
         if hasMetadata { try metadata.normalizeProtocolValues() }
         if hasRestore { try restore.normalizeProtocolValues() }
         if hasGuestConfig { try guestConfig.normalizeProtocolValues() }
+        if hasGuestCertificate { try guestCertificate.normalizeProtocolValues() }
     }
 }
 
@@ -1780,6 +1784,16 @@ extension Strato_Agent_V1_GuestIdentityObservation {
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
         if case .UNRECOGNIZED = daemon { daemon.normalizeProtocolValue() }
+    }
+}
+
+extension Strato_Agent_V1_GuestCertificateAssignment {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasSpiffeID)
+        try requireProtocolField(hasPlacementGeneration)
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
     }
 }
 

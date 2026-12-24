@@ -22,15 +22,18 @@ use std::io::{BufReader, Write};
 use std::mem;
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::io::AsRawFd;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use strato_sandbox_init::config::{
     self, ImageConfig, NetworkConfig, ProcessOverrides, ResolvedProcess,
 };
+use strato_sandbox_init::identity_channel::WORKLOAD_API_SOCKET_PATH;
+use strato_sandbox_init::identity_forwarder::{dial_host, Forwarder};
 use strato_sandbox_init::logbuf::LogBuffer;
 use strato_sandbox_init::protocol::{
     decode_base64, decode_request, encode_line, read_request_line, Request, Response,
-    WorkloadState, CONTROL_PROTOCOL_VERSION,
+    WorkloadState, IDENTITY_PROTOCOL_VERSION,
 };
 
 use super::exec::{self, ExecRequest};
@@ -75,6 +78,8 @@ pub struct GuestState {
     /// The hostname currently in effect, for the `/etc/hosts` entries that map
     /// it to the NIC's addresses.
     pub hostname: Mutex<Option<String>>,
+    /// The Workload API socket, while the host has it open (STR-170).
+    pub identity: Mutex<Option<Forwarder>>,
 }
 
 /// Bind the guest vsock port and serve connections forever, one thread each.
@@ -177,6 +182,7 @@ fn handle_connection(conn: OwnedFd, state: &GuestState) -> std::io::Result<()> {
             | Request::ReleaseIdle { .. }
             | Request::GetStatus
             | Request::SyncClock { .. }
+            | Request::SetIdentityChannel { .. }
             | Request::Launch { .. }
             | Request::Reidentify { .. }),
         ) => serve_control(req, reader, writer, state),
@@ -257,12 +263,13 @@ fn serve_control(
             | Request::ReleaseIdle { .. }
             | Request::GetStatus
                 | Request::SyncClock { .. }
+                | Request::SetIdentityChannel { .. }
                 | Request::Launch { .. }
                 | Request::Reidentify { .. }),
             ) => control_response(req, state),
             Ok(_) => Response::Error {
                 nonce: current_nonce(state),
-                message: "only ping/get_status/sync_clock/launch/reidentify are valid on a control connection"
+                message: "only ping/get_status/sync_clock/set_identity_channel/launch/reidentify are valid on a control connection"
                     .to_string(),
             },
             Err(e) => Response::Error {
@@ -290,6 +297,16 @@ fn control_response(request: Request, state: &GuestState) -> Response {
             Err(e) => Response::Error {
                 nonce: current_nonce(state),
                 message: format!("clock_settime failed: {e}"),
+            },
+        },
+        Request::SetIdentityChannel { enabled } => match set_identity_channel(state, enabled) {
+            Ok(()) => Response::IdentityChannel {
+                nonce: current_nonce(state),
+                enabled,
+            },
+            Err(message) => Response::Error {
+                nonce: current_nonce(state),
+                message,
             },
         },
         Request::Launch {
@@ -353,12 +370,51 @@ fn control_response(request: Request, state: &GuestState) -> Response {
                 control_protocol_version: if state.idle.lock().expect("idle poisoned").supported() {
                     5
                 } else {
-                    CONTROL_PROTOCOL_VERSION
+                    IDENTITY_PROTOCOL_VERSION
                 },
                 capabilities: vec![],
             }
         }
     }
+}
+
+/// Bring the Workload API socket to the state the host asked for. The identity
+/// behind it is the host's choice alone: this guest only forwards bytes.
+fn set_identity_channel(state: &GuestState, enabled: bool) -> Result<(), String> {
+    if enabled {
+        // An idle-policy guest is suspended whenever it looks quiet, which open
+        // identity streams would neither show up in nor survive.
+        if state.idle.lock().expect("idle poisoned").supported() {
+            return Err("the identity channel is not available with the idle policy".to_string());
+        }
+        // A template is nobody yet, and whatever it had open would be cloned
+        // into every sandbox launched from it.
+        if state.status.lock().expect("status poisoned").state == WorkloadState::Held {
+            return Err("the identity channel is not available before launch".to_string());
+        }
+    }
+    let mut forwarder = state.identity.lock().expect("identity poisoned");
+    match (enabled, forwarder.take()) {
+        (true, None) => {
+            let started = Forwarder::start(
+                Path::new(WORKLOAD_API_SOCKET_PATH),
+                Arc::new(dial_host),
+                |line| eprintln!("[sandbox-init] identity: {line}"),
+            )
+            .map_err(|e| format!("open {WORKLOAD_API_SOCKET_PATH}: {e}"))?;
+            *forwarder = Some(started);
+        }
+        (true, running) => *forwarder = running,
+        (false, Some(running)) => {
+            // Every connection is gone even if this reports an error, which can
+            // only be about the socket file or the accept thread.
+            if let Err(e) = running.stop() {
+                eprintln!("[sandbox-init] identity: closing the socket: {e}");
+            }
+        }
+        (false, None) => {}
+    }
+    Ok(())
 }
 
 fn current_nonce(state: &GuestState) -> String {
@@ -582,6 +638,15 @@ fn handle_reidentify(state: &GuestState, args: ReidentifyArgs) -> Response {
                 ),
             };
         }
+    }
+
+    // The host closes this before every checkpoint, so it is normally closed
+    // already. A fork must not serve anyone over a connection its source had.
+    if let Err(message) = set_identity_channel(state, false) {
+        return Response::Error {
+            nonce: current_nonce(state),
+            message,
+        };
     }
 
     let entropy_bytes = match reseed_entropy(&entropy) {

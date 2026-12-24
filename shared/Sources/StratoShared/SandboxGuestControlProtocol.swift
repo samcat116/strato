@@ -8,20 +8,26 @@ public enum SandboxGuestControlProtocol {
     /// v4 adds in-place NIC reconfiguration, which is what lets a restored
     /// guest take the target sandbox's address instead of the source's
     /// (STR-104).
+    ///
+    /// This is the oldest version still accepted, and what the VM guest agent
+    /// speaks. The two below add to it; neither includes the other.
     public static let currentVersion = 4
-    /// Experimental idle control is negotiated from an actual guest handshake.
-    /// The published/default guest and bootstrap continue to use v4.
+    /// Experimental idle control, negotiated from an actual guest handshake.
     public static let idlePolicyVersion = 5
-    public static func supports(_ version: Int) -> Bool { version == currentVersion || version == idlePolicyVersion }
+    /// The guest identity channel (STR-170), which is what the published guest
+    /// image speaks.
+    public static let identityVersion = 6
+    public static func supports(_ version: Int) -> Bool {
+        version == currentVersion || version == idlePolicyVersion || version == identityVersion
+    }
 
     /// Whether a guest at `version` could have been handed an identity
     /// credential, and so could hold a live private key in checkpointed memory
     /// (STR-382).
     ///
     /// v4 and v5 have no identity channel, so nothing could have been
-    /// delivered to them. Every other version answers yes without being
-    /// listed: the protocol bump that adds the channel (STR-170) then arms the
-    /// fork fence by itself, rather than relying on someone remembering to.
+    /// delivered to them. Every other version answers yes without being listed,
+    /// so a later one is fenced without anyone having to remember to.
     public static func canHoldIdentityCredential(_ version: Int) -> Bool {
         !versionsWithoutIdentityChannel.contains(version)
     }

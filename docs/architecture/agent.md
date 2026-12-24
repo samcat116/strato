@@ -123,6 +123,26 @@ into `launchAgent`. Bootstrap resolves `AgentRuntimeConfiguration` once; the
   token cache land separately; until then the desired-state sync does not
   advertise audiences or a TTL to guests.
 
+- **Guest certificates** (`GuestCertificateManager`, STR-168). Every desired state
+  says which guests should have an X.509 certificate, and the manager keeps one
+  task for each of those. The task makes a key, has it signed over the mTLS
+  listener, and renews at about half of the lifetime with a new key.
+  - Keys and certificates are only ever in memory. A restarted agent gets new
+    ones after its first desired state.
+  - An answer is used only if it names the assigned identity and placement,
+    holds the agent's own key, and is signed by a root in the bundle that came
+    with it.
+  - `403`, `404` and `409` withdraw the certificate from the guest at once. Any
+    other failure keeps it until it expires and retries, after 1 second at first
+    and at most every 5 minutes.
+  - A changed placement generation starts over with a new key. An older snapshot
+    that arrives late is ignored, by the guest's generation and its placement
+    generation.
+  - A deleted guest loses its certificate. A guest that a desired state only
+    leaves out keeps it, like everything else about an omitted guest, but the
+    agent asks for a new one right away. If the guest has moved to another host,
+    the refusal withdraws the certificate.
+
 ## Shutdown
 
 Before permission migration or manifest access, startup takes a nonblocking
