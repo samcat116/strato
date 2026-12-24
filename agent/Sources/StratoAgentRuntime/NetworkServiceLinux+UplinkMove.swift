@@ -226,7 +226,7 @@ extension NetworkServiceLinux {
         }
         // Nobody uses the uplink switch yet, so it takes them over.
         try await ovnManager.updateLogicalSwitchPort(
-            uuid: sharedID, OVNLogicalSwitchPort(name: shared.name, tag: own.tag, options: own.options))
+            uuid: sharedID, OVNLogicalSwitchPort(name: shared.name, options: own.options, tag: own.tag))
         return nil
     }
 

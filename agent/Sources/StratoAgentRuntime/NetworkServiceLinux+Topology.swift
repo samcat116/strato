@@ -322,11 +322,6 @@ extension NetworkServiceLinux: NetworkActuator {
             return .unavailable
         }
 
-        // Provider bridge + physnet mapping. The operator connects the bridge to
-        // the external network out of band; the agent only wires the OVN side.
-        try await ensureProviderBridge(uplink.bridge)
-        try await ensureBridgeMapping(physnet: uplink.physnet, bridge: uplink.bridge)
-
         // The logical switch + localnet port (the provider attachment).
         try await ensureExternalSwitch(for: router, physnet: uplink.physnet)
 

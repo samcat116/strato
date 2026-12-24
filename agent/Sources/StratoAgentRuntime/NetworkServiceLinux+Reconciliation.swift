@@ -34,6 +34,7 @@ extension NetworkServiceLinux {
             for network in networks { try network.validateProtocol() }
             for group in securityGroups ?? [] { try group.validateProtocol() }
             for zone in dnsZones ?? [] { try zone.validateProtocol() }
+            try siteUplink?.validateProtocol()
         } catch {
             logger.error("Invalid network desired state; skipping reconciliation")
             return .noOpinion
@@ -83,6 +84,12 @@ extension NetworkServiceLinux {
                     failedMembershipObservation($0, error: reason)
                 })
         }
+        #endif
+
+        // This host's connection to the outside network, for the same reason
+        // before the authority guard: every host needs one.
+        #if os(Linux)
+        await reconcileHostUplink()
         #endif
 
         // The chassis half of the link-local services — instance metadata

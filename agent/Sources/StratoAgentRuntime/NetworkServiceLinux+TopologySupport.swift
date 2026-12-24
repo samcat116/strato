@@ -93,26 +93,6 @@ extension NetworkServiceLinux {
         return natUUIDs.compactMap { byUUID[$0] }
     }
 
-    /// Ensure the external provider bridge exists, mirroring `ensureIntegrationBridge`.
-    func ensureProviderBridge(_ bridgeName: String) async throws {
-        guard let ovsManager else {
-            throw NetworkError.notConnected("OVS manager not connected")
-        }
-        if try await ovsManager.getBridge(named: bridgeName) == nil {
-            let bridge = OVSBridge(
-                name: bridgeName,
-                external_ids: ["description": "Strato OVN external/provider bridge"])
-            do {
-                _ = try await ovsManager.createBridge(bridge)
-                logger.info("Created provider bridge", metadata: ["bridge": .string(bridgeName)])
-            } catch {
-                if try await ovsManager.getBridge(named: bridgeName) == nil { throw error }
-            }
-        }
-        try await ensureBridgeLocalPort(bridgeName)
-        await warnIfBridgeNetdevMissing(bridgeName)
-    }
-
     /// Ensure the bridge-named internal `Port`/`Interface` pair exists.
     /// SwiftOVN's `createBridge` inserts only the `Bridge` row; without this
     /// pair `ovs-vswitchd` never instantiates the bridge's Linux netdev, so
@@ -134,27 +114,6 @@ extension NetworkServiceLinux {
             // Tolerate a concurrent creator that won the check→insert race.
             if try await ovsManager.getPort(named: bridgeName) == nil { throw error }
         }
-    }
-
-    /// Log loudly when the bridge netdev hasn't materialized shortly after its
-    /// OVSDB rows converged — the rows committing does not prove that
-    /// `ovs-vswitchd` realized the datapath (issue #371's silent failure mode,
-    /// where the operator cannot address the bridge or attach the physical
-    /// NIC). Warning-only: OVSDB is the desired state and vswitchd may just be
-    /// catching up; usually the first probe succeeds and this costs one exec.
-    fileprivate func warnIfBridgeNetdevMissing(_ bridgeName: String) async {
-        for _ in 0..<10 {
-            if let probe = try? await runProcess("ip", ["link", "show", "dev", bridgeName]),
-                probe.status == 0
-            {
-                return
-            }
-            try? await Task.sleep(nanoseconds: 200_000_000)
-        }
-        let message =
-            "Provider bridge exists in OVSDB but its netdev did not appear; "
-            + "host-side uplink wiring (addressing the bridge, attaching the external NIC) will fail"
-        logger.warning("\(message)", metadata: ["bridge": .string(bridgeName)])
     }
 
     /// Bind the router's external gateway port to the local chassis (the OVS
@@ -208,9 +167,7 @@ extension NetworkServiceLinux {
     /// still pinned to the previous controller, which keeps carrying its
     /// traffic: that uplink is left alone. Otherwise this host was the gateway
     /// and its operator removed the section, so the reconciler tears the uplink
-    /// down. The `ovn-bridge-mappings` entry and the provider bridge stay: an
-    /// operator may have set up either, and neither does anything without the
-    /// external switch.
+    /// down. `HostUplinkPlan` handles the bridge and its mapping.
     func unconfiguredUplinkState(for router: DesiredRouter) async throws -> UplinkState {
         guard let ovnManager else {
             throw NetworkError.notConnected("OVN manager not connected")
@@ -251,25 +208,6 @@ extension NetworkServiceLinux {
                     + "configuration or set external_ids:system-id on the OVS.")
         }
         return systemID
-    }
-
-    /// Ensure the local OVS carries `ovn-bridge-mappings=<physnet>:<bridge>` for
-    /// the provider network, merged with any mappings already present.
-    func ensureBridgeMapping(physnet: String, bridge: String) async throws {
-        let current = try await runProcess(
-            "ovs-vsctl",
-            ["--timeout=\(Self.ovsCommandTimeoutSeconds)", "get", "open_vswitch", ".", "external_ids"])
-        let existing = OVNChassisBootstrap.parseExternalIDs(current.output)["ovn-bridge-mappings"]
-        guard let merged = OVNBridgeMappings.merged(existing: existing, physnet: physnet, bridge: bridge) else {
-            return  // already mapped
-        }
-        try await run(
-            "ovs-vsctl",
-            [
-                "--timeout=\(Self.ovsCommandTimeoutSeconds)", "set", "open_vswitch", ".",
-                "external_ids:ovn-bridge-mappings=\(merged)",
-            ])
-        logger.info("Set OVN bridge mapping", metadata: ["mapping": .string(merged)])
     }
 
     /// Install (or update) the logical router's default route to the uplink next

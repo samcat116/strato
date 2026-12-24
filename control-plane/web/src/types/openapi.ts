@@ -9209,7 +9209,7 @@ export interface components {
         };
         NodeDependencyObservation: {
             /** @enum {string} */
-            id: "spire" | "libvirt" | "ovn_ovs" | "frr" | "ceph_client" | "ceph_cluster" | "host_memory_profile" | "host_storage" | "qemu_img" | "firecracker" | "sandbox_guest_image";
+            id: "spire" | "libvirt" | "ovn_ovs" | "frr" | "ceph_client" | "ceph_cluster" | "host_memory_profile" | "host_storage" | "qemu_img" | "firecracker" | "sandbox_guest_image" | "site_uplink";
             /** @enum {string} */
             role: "identity" | "compute" | "networking" | "routing" | "storage";
             /** @enum {string} */

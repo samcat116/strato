@@ -3182,6 +3182,10 @@ enum NodeDependencyID {
   NODE_DEPENDENCY_ID_FIRECRACKER = 10;
   // The sandbox guest base image on disk.
   NODE_DEPENDENCY_ID_SANDBOX_GUEST_IMAGE = 11;
+  // The host's connection to its site's outside network: the provider bridge,
+  // its network card and OVN's mapping to it. Sent only under the
+  // `node-dependency/site-uplink-v1` protocol capability.
+  NODE_DEPENDENCY_ID_SITE_UPLINK = 12;
 }
 
 // The latest level-triggered observation of one node dependency.

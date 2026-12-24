@@ -142,6 +142,9 @@ extension Agent {
                             }
                             return await service.inspectDependencyHealth()
                         }))
+                if let service {
+                    registry.append(SiteUplinkDependencyModule { await service.hostUplinkHealth() })
+                }
             }
             modules = registry
         }

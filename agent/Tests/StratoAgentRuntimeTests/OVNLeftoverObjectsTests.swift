@@ -44,6 +44,23 @@ final class OVNLeftoverObjectsTests {
             metadataNetworks: nil, resolverNetworks: nil, dnsZones: nil, siteUplink: nil)
     }
 
+    // MARK: - Host uplink
+
+    @Test("The status of the host's uplink reaches callers through the service protocol")
+    func hostUplinkStatus() async throws {
+        try await withNorthbound { northbound in
+            let agent = try await northbound.agent()
+            let service: any NetworkServiceProtocol = agent
+            #expect(await service.hostUplinkHealth() == .notNeeded)
+            // No Open vSwitch here, so the host step has to fail.
+            _ = await reconcile([], on: agent)
+            guard case .failed = await service.hostUplinkHealth() else {
+                Issue.record("a failed host step was not reported")
+                return
+            }
+        }
+    }
+
     // MARK: - Deleted network
 
     @Test("Deleting a network removes its switch and DHCP rows and leaves its sibling's")

@@ -57,6 +57,7 @@ observed status needs no capability. The first such capability is
 `host_storage`, `qemu_img`, `firecracker`, and `sandbox_guest_image` dependency
 IDs and the `firecracker_placement` and `sandbox_placement` capabilities on
 heartbeats. Registration precedes the agreement, so it never carries them.
+`node-dependency/site-uplink-v1` (STR-434) does the same for `site_uplink`.
 `network/uplink-addresses-v1` (STR-425) says the agent applies a network's
 `uplink_address` fields. An agent without it ignores them, so the control plane
 reports the shared address as such instead of the assigned one.

@@ -581,12 +581,11 @@ between gateway hosts and routed uplinks need the shared one.
 
 The site's network controller moves one project at a time. Uplink addresses and
 floating IPs stay the same. Traffic between the project and the outside, and to
-other projects, stopped for 0.3 to 0.5 seconds in a lab with emulated hosts, and an
-open TCP connection survived. Expect up to a second. Traffic inside a project isn't
-affected.
+other projects, stops briefly: up to 0.5 seconds in a lab with emulated hosts, where
+an open TCP connection survived. Traffic inside a project isn't affected.
 
 Each project is checked after its move. If one of its addresses stops answering, the
-project goes back to its own switch after about 5 seconds, the dialog shows the
+project goes back to its own switch after 5 to 10 seconds, the dialog shows the
 reason, and the remaining projects wait. Fix the cause and choose **Move to shared
 switch** again. An agent that restarts, or a new network controller, finishes or
 takes back a move that was under way.

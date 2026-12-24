@@ -1227,16 +1227,35 @@ single network within a site** (Phase 2).
   a default route. The agent binds the gateway router port to its own chassis
   with a `Gateway_Chassis` row (priority 1) — OVN only programs the centralized
   SNAT on the chassis holding the gateway port, so without the binding the NAT
-  rule sits unprogrammed and traffic egresses un-NAT'd (issue #372). It also
-  ensures the provider bridge's bridge-named internal port exists so
-  `ovs-vswitchd` materializes the Linux netdev (issue #371), and warns when the
-  netdev still fails to appear. It requires an **operator-configured, dedicated
+  rule sits unprogrammed and traffic egresses un-NAT'd (issue #372). It requires an **operator-configured, dedicated
   external IP** (`[ovn_uplink] external_cidr` in the agent config) that the host
   does not own — the OVN router port claims that address, so auto-detecting and
   reusing the host's own IP would cause an ARP/address conflict. Without the
   uplink config, routers and east-west are realized but no SNAT
-  (`externalAccess` has no effect). The operator connects the provider bridge to
-  the external network out of band.
+  (`externalAccess` has no effect).
+- **The uplink bridge on every host (STR-434).** OVN handles a floating IP on the
+  host that runs the VM, so every host needs its own connection to the outside
+  network, not only the network controller's. `HostUplinkPlan` compares the host
+  with what is asked for on every sync, before the topology authority check:
+
+  - It creates the provider bridge, maps it in `ovn-bridge-mappings`, and attaches
+    the card from `[host_uplink] interface`. Without that setting, the operator
+    attaches a card. The physnet name must be the same on every host of a site.
+  - It sets `ovn-monitor-all=true`, unless the operator has set a value. Without
+    it, a host can keep answering for a floating IP whose VM has moved away.
+  - A host asks for this when its site has uplink settings, or when it has
+    `[ovn_uplink]` or `[host_uplink] interface`.
+  - The agent never attaches a card that carries an address or a route, or that a
+    bond, VLAN or Linux bridge uses, because the host would lose it. If an attached
+    card gets an address later, the agent takes it off the bridge again.
+  - A physnet that an operator has mapped to another bridge is left alone.
+  - The `site_uplink` dependency says whether the host is connected, and why not.
+    The site's uplink settings repeat it as a warning. It doesn't affect placement:
+    a VM on such a host runs, but its floating IP doesn't work.
+  - What the agent adds is marked in OVS (`strato-uplink-*` in `external_ids`). Once
+    nothing asks for an uplink, it removes exactly that, and takes a card down that
+    was down before. Its bridge stays while it has another port, an address, a VLAN or
+    another mapping.
 - **One uplink address per project (STR-425).** Every project with external access
   at a site has a router, and a router needs an address of its own there. Routers
   that share one also share the MAC derived from it, so the provider bridge sends
@@ -1353,8 +1372,8 @@ single network within a site** (Phase 2).
   Two cases keep the live uplink instead: an invalid `external_cidr` (a typo must
   not cut traffic), and a gateway port bound to another chassis (the site's
   network controller moved to a host without an uplink, while the previous one
-  still carries the traffic). The provider bridge and the `ovn-bridge-mappings`
-  entry stay, because the operator may have created either. To remove them:
+  still carries the traffic). A bridge or mapping that an agent from before STR-434
+  added has no mark, so it stays. To remove them:
 
   ```bash
   ovs-vsctl get open_vswitch . external_ids:ovn-bridge-mappings

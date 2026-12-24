@@ -1579,6 +1579,11 @@ public nonisolated enum Strato_Agent_V1_NodeDependencyID: SwiftProtobuf.Enum, Sw
 
   /// The sandbox guest base image on disk.
   case sandboxGuestImage // = 11
+
+  /// The host's connection to its site's outside network: the provider bridge,
+  /// its network card and OVN's mapping to it. Sent only under the
+  /// `node-dependency/site-uplink-v1` protocol capability.
+  case siteUplink // = 12
   case UNRECOGNIZED(Int)
 
   public init() {
@@ -1599,6 +1604,7 @@ public nonisolated enum Strato_Agent_V1_NodeDependencyID: SwiftProtobuf.Enum, Sw
     case 9: self = .qemuImg
     case 10: self = .firecracker
     case 11: self = .sandboxGuestImage
+    case 12: self = .siteUplink
     default: self = .UNRECOGNIZED(rawValue)
     }
   }
@@ -1617,6 +1623,7 @@ public nonisolated enum Strato_Agent_V1_NodeDependencyID: SwiftProtobuf.Enum, Sw
     case .qemuImg: return 9
     case .firecracker: return 10
     case .sandboxGuestImage: return 11
+    case .siteUplink: return 12
     case .UNRECOGNIZED(let i): return i
     }
   }
@@ -1635,6 +1642,7 @@ public nonisolated enum Strato_Agent_V1_NodeDependencyID: SwiftProtobuf.Enum, Sw
     .qemuImg,
     .firecracker,
     .sandboxGuestImage,
+    .siteUplink,
   ]
 
 }
@@ -17797,7 +17805,7 @@ nonisolated extension Strato_Agent_V1_NodeDependencyFunctionalState: SwiftProtob
 }
 
 nonisolated extension Strato_Agent_V1_NodeDependencyID: SwiftProtobuf._ProtoNameProviding {
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0NODE_DEPENDENCY_ID_UNSPECIFIED\0\u{1}NODE_DEPENDENCY_ID_SPIRE\0\u{1}NODE_DEPENDENCY_ID_LIBVIRT\0\u{1}NODE_DEPENDENCY_ID_OVN_OVS\0\u{1}NODE_DEPENDENCY_ID_FRR\0\u{1}NODE_DEPENDENCY_ID_CEPH_CLIENT\0\u{1}NODE_DEPENDENCY_ID_CEPH_CLUSTER\0\u{1}NODE_DEPENDENCY_ID_HOST_MEMORY_PROFILE\0\u{1}NODE_DEPENDENCY_ID_HOST_STORAGE\0\u{1}NODE_DEPENDENCY_ID_QEMU_IMG\0\u{1}NODE_DEPENDENCY_ID_FIRECRACKER\0\u{1}NODE_DEPENDENCY_ID_SANDBOX_GUEST_IMAGE\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0NODE_DEPENDENCY_ID_UNSPECIFIED\0\u{1}NODE_DEPENDENCY_ID_SPIRE\0\u{1}NODE_DEPENDENCY_ID_LIBVIRT\0\u{1}NODE_DEPENDENCY_ID_OVN_OVS\0\u{1}NODE_DEPENDENCY_ID_FRR\0\u{1}NODE_DEPENDENCY_ID_CEPH_CLIENT\0\u{1}NODE_DEPENDENCY_ID_CEPH_CLUSTER\0\u{1}NODE_DEPENDENCY_ID_HOST_MEMORY_PROFILE\0\u{1}NODE_DEPENDENCY_ID_HOST_STORAGE\0\u{1}NODE_DEPENDENCY_ID_QEMU_IMG\0\u{1}NODE_DEPENDENCY_ID_FIRECRACKER\0\u{1}NODE_DEPENDENCY_ID_SANDBOX_GUEST_IMAGE\0\u{1}NODE_DEPENDENCY_ID_SITE_UPLINK\0")
 }
 
 nonisolated extension Strato_Agent_V1_NodeDependencyOwnership: SwiftProtobuf._ProtoNameProviding {
