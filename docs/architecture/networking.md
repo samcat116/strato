@@ -1134,6 +1134,11 @@ OVN gained native dynamic routing in **25.03** (experimental; latest docs
 Implication: floating-IP advertisement is OVN config (router/router-port
 options) + shipping FRR on egress hosts, not a custom agent.
 
+[ADR 0017](../adr/0017-routed-site-uplinks.md) replaces the per-project setup
+described under Phase 3 with one uplink layout per site. Every host gets the
+uplink and announces its own addresses, and gateways fail over between hosts. It
+is accepted but not built yet.
+
 ## Phased roadmap
 
 Ordered by dependency. Priorities noted; the top product ask is **multi-node
