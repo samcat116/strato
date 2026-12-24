@@ -675,6 +675,10 @@ struct ObservedStateApplier {
                         .first(),
                     network.site.$networkControllerAgent.id == reporterID
                 else { return }
+                if let uplinkSwitch = observed.optionalUplinkSwitch {
+                    try await SiteUplinkAddressService.record(
+                        uplinkSwitch, siteID: network.$site.id, projectID: network.$project.id, on: tx)
+                }
                 guard observed.observedGeneration <= network.generation else { return }
                 if observed.status == .active {
                     guard observed.observedGeneration >= network.observedGeneration else { return }

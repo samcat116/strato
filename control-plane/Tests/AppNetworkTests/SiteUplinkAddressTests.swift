@@ -422,6 +422,83 @@ struct SiteUplinkAddressTests {
         }
     }
 
+    @Test("Projects on old switches move when asked, and a failure is shown until the next request")
+    func movesToTheUplinkSwitch() async throws {
+        try await withFixture { fixture in
+            func requestMove(token: String? = nil) async throws -> TestingHTTPResponse {
+                try await fixture.send(.POST, fixture.path + "/move", token: token, body: String?.none)
+            }
+            func refusal() async throws -> String {
+                let response = try await requestMove()
+                #expect(response.status == .conflict)
+                return try response.content.decode(ErrorBody.self).reason
+            }
+            #expect(try await requestMove(token: fixture.memberToken).status == .forbidden)
+
+            var networks: [UUID] = []
+            for index in 0..<2 {
+                let network = try await fixture.createNetwork("n\(index)", index + 1, project: index)
+                networks.append(try #require(try network.content.decode(NetworkResponse.self).id))
+            }
+            #expect(try await refusal().contains("range"))
+            #expect(try await fixture.setRange("192.0.2.16/28").status == .ok)
+            #expect(try await refusal().contains("no network controller"))
+
+            let builder = TestDataBuilder(db: fixture.app.db)
+            let siteID = try fixture.site.requireID()
+            let current = [
+                AgentProtocolCompatibility.uplinkAddresses, AgentProtocolCompatibility.uplinkSwitchMove,
+            ]
+            let controller = try await builder.registerAgent(
+                on: fixture.app, named: "controller", protocolCapabilities: current, siteID: siteID)
+            _ = try await builder.registerAgent(on: fixture.app, named: "old-agent", siteID: siteID)
+            #expect(try await refusal().contains("old-agent"))
+            _ = try await builder.registerAgent(
+                on: fixture.app, named: "old-agent", protocolCapabilities: current, siteID: siteID)
+
+            func report(_ states: [ObservedUplinkSwitch], from agentID: String) async throws {
+                let observations = zip(networks, states).map { networkID, state in
+                    var observed = ObservedNetworkState(id: networkID, observedGeneration: 0, status: .active)
+                    observed.optionalUplinkSwitch = state
+                    return observed
+                }
+                try await ObservedStateApplier(app: fixture.app).applyObservedNetworks(
+                    observations, reportedBy: agentID, at: .testing(Date()), on: fixture.app.db)
+            }
+            func states() async throws -> [UplinkSwitchState?] {
+                try await fixture.current().addresses.map(\.uplinkSwitch)
+            }
+            func sentAttempts() async throws -> Set<UInt32?> {
+                let state = try await DesiredStateAssembler(app: fixture.app).assemble(agentId: controller)
+                return Set(state.networks.values.map(\.optionalUplinkMoveAttempt))
+            }
+            let own = ObservedUplinkSwitch(isShared: false)
+            let shared = ObservedUplinkSwitch(isShared: true)
+            #expect(try await states() == [nil, nil])
+            try await report([own, own], from: controller)
+            #expect(try await states() == [.own, .own])
+            #expect(try await sentAttempts() == [nil])
+
+            // The second request falls into the first move.
+            for _ in 0..<2 { #expect(try await requestMove().status == .ok) }
+            #expect(try await states() == [.moving, .moving])
+            #expect(try await sentAttempts() == [1])
+
+            let failed = ObservedUplinkSwitch(isShared: false, failedMoveAttempt: 1, moveError: "no answer")
+            try await report([shared, failed], from: controller)
+            try await report([own, shared], from: UUID().uuidString)
+            #expect(try await states() == [.shared, .own])
+            #expect(try await fixture.current().addresses.map(\.moveError) == [nil, "no answer"])
+
+            #expect(try await requestMove().status == .ok)
+            #expect(try await states() == [.shared, .moving])
+            #expect(try await fixture.current().addresses.map(\.moveError) == [nil, nil])
+            #expect(try await sentAttempts() == [2])
+            try await report([shared, shared], from: controller)
+            #expect(try await states() == [.shared, .shared])
+        }
+    }
+
     @Test("Bad ranges are refused, and only a site's managers see or set one")
     func validationAndAccess() async throws {
         try await withFixture { fixture in

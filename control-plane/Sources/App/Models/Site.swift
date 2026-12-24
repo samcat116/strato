@@ -132,6 +132,12 @@ final class Site: Model, Content, @unchecked Sendable {
     @OptionalField(key: "uplink_cidr6")
     var uplinkCIDR6: String?
 
+    /// How often an operator asked to move the site's project routers to the
+    /// shared uplink switch. The network controller tries once for each.
+    /// Written only by `SiteUplinkAddressService.requestMove`.
+    @Field(key: "uplink_move_attempt")
+    var uplinkMoveAttempt: Int
+
     /// Owning organization (exactly one of organization / organizational
     /// unit). All agents in a site must share the site's root organization —
     /// a site is one OVN deployment, and dedicated capacity must not mix
@@ -175,6 +181,7 @@ final class Site: Model, Content, @unchecked Sendable {
         self.$networkControllerAgent.id = networkControllerAgentID
         self.$organization.id = organizationScope?.organizationID
         self.$organizationalUnit.id = organizationScope?.organizationalUnitID
+        self.uplinkMoveAttempt = 0
     }
 
     /// The site's org-or-OU owner; nil only for rows that predate mandatory

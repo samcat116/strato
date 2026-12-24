@@ -82,8 +82,10 @@ struct CurrentSchemaBaselineTests {
             // metadata, image storage durability, the STR-378 controller epoch,
             // STR-166 sandbox registrations, the STR-382 credential expiry, the
             // STR-13 live migrations, the STR-424 renewal scope, the STR-426
-            // inbound DNS setting, the STR-427 zone serials and the STR-425 uplink
-            // addresses.
+            // inbound DNS setting, the STR-427 zone serials, the STR-425 uplink
+            // addresses and the STR-439 uplink switch moves.
+            let uplinkSwitchMoves = AddUplinkSwitchMoves()
+            try await uplinkSwitchMoves.revert(on: app.db)
             let uplinkAddresses = CreateSiteUplinkAddresses()
             try await uplinkAddresses.revert(on: app.db)
             let zoneSerials = CreateDNSZoneSerials()
@@ -118,6 +120,7 @@ struct CurrentSchemaBaselineTests {
             try await inboundDNS.prepare(on: app.db)
             try await zoneSerials.prepare(on: app.db)
             try await uplinkAddresses.prepare(on: app.db)
+            try await uplinkSwitchMoves.prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
             // due index) and three image_artifacts columns with a partial index.
@@ -132,8 +135,9 @@ struct CurrentSchemaBaselineTests {
             // STR-427 adds one table (three columns, primary key, serial check).
             // STR-425 adds two sites columns and one table (five columns, primary
             // key, two foreign keys, three unique constraints).
+            // STR-439 adds one column to the first and three to the second.
             #expect(upgradedCounts.tables == 89)
-            #expect(upgradedCounts.columns == 1146)
+            #expect(upgradedCounts.columns == 1150)
             #expect(upgradedCounts.constraints == 409)
             #expect(upgradedCounts.indexes == 271)
             #expect(upgradedCounts.enums == baselineCounts.enums)
@@ -153,6 +157,7 @@ struct CurrentSchemaBaselineTests {
     @Test("The Apple backend constraint is the only change from the reviewed pre-Apple catalog")
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
+            try await AddUplinkSwitchMoves().revert(on: app.db)
             try await CreateSiteUplinkAddresses().revert(on: app.db)
             try await CreateDNSZoneSerials().revert(on: app.db)
             try await AddInboundToDNSZone().revert(on: app.db)
@@ -200,6 +205,7 @@ struct CurrentSchemaBaselineTests {
             // It also predates the STR-378 controller epoch and the STR-425 uplink
             // range, reverted only once the fixture rows exist: the Site model
             // reads those columns.
+            try await AddUplinkSwitchMoves().revert(on: app.db)
             try await CreateSiteUplinkAddresses().revert(on: app.db)
             try await AddSiteNetworkControllerEpoch().revert(on: app.db)
             let full = try await self.catalogMD5(on: app.db)

@@ -264,6 +264,7 @@ struct DesiredStateAssembler {
             networkIDs: scope.networkIDs, on: db)
         let networkACLsByNetwork = try await desiredNetworkACLs(
             networkIDs: scope.networkIDs, on: db)
+        let uplinkMoveAttempt = site.uplinkMoveAttempt > 0 ? UInt32(site.uplinkMoveAttempt) : nil
         // Sorted by id: names are no longer unique, so only the id gives the
         // topology list a stable, total order.
         let networkStates =
@@ -298,7 +299,8 @@ struct DesiredStateAssembler {
                     // ACLs, while the schema limits this list to one entry.
                     networkACLs: networkACLsByNetwork[networkId].map { [$0] } ?? [],
                     uplinkAddress: uplink?.address,
-                    uplinkAddress6: uplink?.address6
+                    uplinkAddress6: uplink?.address6,
+                    uplinkMoveAttempt: uplinkMoveAttempt
                 )
             }
 

@@ -84,14 +84,18 @@ public enum UplinkSwitchMove {
             guard let record = records[router.routerKey], record.state != .checking else { return true }
             return record.attempt < requested
         }
-        let isStopped = routers.contains { router in
+        guard !isStopped(among: routers, records: records) else { return nil }
+        return waiting.first { records[$0.routerKey] == nil } ?? waiting.first
+    }
+
+    /// Whether a router had to be moved back in the attempt that was requested last.
+    public static func isStopped(among routers: [DesiredRouter], records: [String: UplinkMoveRecord]) -> Bool {
+        routers.contains { router in
             guard let requested = router.uplinkMoveAttempt, !router.usesUplinkSwitch,
                 let record = records[router.routerKey], record.state == .movedBack
             else { return false }
             return record.attempt >= requested
         }
-        guard !isStopped else { return nil }
-        return waiting.first { records[$0.routerKey] == nil } ?? waiting.first
     }
 
     /// Where to ask for `router`'s addresses: the one it has on the uplink

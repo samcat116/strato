@@ -112,7 +112,8 @@ extension OVNUplinkSwitchTests {
             let observed = await agent.observeUplinkSwitches(networks)
             #expect(observed["a"]?.optionalFailedMoveAttempt == 1)
             #expect(observed["a"]?.moveError.contains("203.0.113.101") == true)
-            #expect(observed["b"] == ObservedUplinkSwitch(isShared: false))
+            #expect(observed["b"]?.optionalFailedMoveAttempt == 1)
+            #expect(observed["b"]?.moveError.contains("another project") == true)
 
             // The same attempt isn't repeated, whatever the path does now.
             try await reconcile(networks, on: Uplink(agent: agent))
@@ -182,7 +183,8 @@ extension OVNUplinkSwitchTests {
                 [a.network(17, moveAttempt: 1), b.network(18, moveAttempt: 1)], agent: agent,
                 path: Path(manager: manager),
                 failures: failed
-                    ? [ReconcileStepFailure(message: "no", classification: .transient, affectedNetworkIds: [a.id])] : [],
+                    ? [ReconcileStepFailure(message: "no", classification: .transient, affectedNetworkIds: [a.id])]
+                    : [],
                 protected: failed
                     ? ProtectedTopology() : NetworkReconciler.protectedTopology(forStale: [a.network(17)]))
             let switches = try await externalSwitches(manager)
