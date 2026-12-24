@@ -216,7 +216,7 @@ struct GuestStreamChunkTests {
     }
 
     @Test("bytes survive being split anywhere", arguments: [1, 2, 3, 5, 7, 64])
-    func splits(size: Int) throws {
+    func splits(size: Int) {
         let parts = [Data("one".utf8), Data(repeating: 9, count: 300), Data("three".utf8)]
         let wire = parts.reduce(Data()) { $0 + GuestStreamChunk.encode($1) } + GuestStreamChunk.end
         var decoder = GuestStreamChunk.Decoder()
@@ -224,18 +224,28 @@ struct GuestStreamChunkTests {
         var rest = wire[...]
         while !rest.isEmpty {
             #expect(!decoder.ended)
-            output.append(try decoder.decode(Data(rest.prefix(size))))
+            output.append(decoder.decode(Data(rest.prefix(size))))
             rest = rest.dropFirst(size)
         }
         #expect(decoder.ended)
         #expect(output == parts.reduce(Data(), +))
-        #expect(throws: GuestControlError.self) { try decoder.decode(Data([1])) }
+    }
+
+    @Test("the guest's probes are not part of the stream, nor is anything after its end")
+    func probes() {
+        let probe = Data([255, 255, 255, 255])
+        var decoder = GuestStreamChunk.Decoder()
+        #expect(decoder.decode(probe + GuestStreamChunk.encode(Data("hi".utf8)) + probe) == Data("hi".utf8))
+        #expect(!decoder.ended)
+        #expect(decoder.decode(GuestStreamChunk.end + probe).isEmpty)
+        #expect(decoder.ended)
+        #expect(decoder.decode(probe).isEmpty)
     }
 
     @Test("a huge claimed length reserves nothing")
-    func hugeLength() throws {
+    func hugeLength() {
         var decoder = GuestStreamChunk.Decoder()
-        #expect(try decoder.decode(Data([255, 255, 255, 255, 1])) == Data([1]))
+        #expect(decoder.decode(Data([255, 255, 255, 254, 1])) == Data([1]))
         #expect(!decoder.ended)
     }
 
