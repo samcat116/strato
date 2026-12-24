@@ -571,8 +571,8 @@ struct GuestExecAttachIntegrationTests {
                 #expect(app.guestExecSessionManager.getSession(sessionId: session.sessionId) == nil)
                 #expect(try await VMExecSessionLimits.list(vmID: vmID, on: app.db).isEmpty)
                 // An agent terminal report after the operator claim is idempotent.
-                await app.guestExecSessionManager.handleExit(
-                    sessionId: session.sessionId, fromAgentKey: "spiffe://strato.local/agent/\(agentName)", exitCode: 0)
+                try await app.guestExecSessionManager.agentExited(
+                    session.sessionId, from: "spiffe://strato.local/agent/\(agentName)", exitCode: 0)
                 await app.audit.flush()
                 let ended = try await AuditEvent.query(on: app.db).filter(\.$eventType == "vm.exec.ended").all()
                 #expect(ended.count == 1)
