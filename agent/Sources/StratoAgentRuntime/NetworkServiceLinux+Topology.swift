@@ -24,9 +24,9 @@ extension NetworkServiceLinux: NetworkActuator {
         // `strato-managed` external-id it stamps on everything it creates — never
         // a name prefix, so an operator's or another feature's `lr-*`/`ls-ext-*`
         // objects are never mistaken for Strato's and torn down.
-        // Advertiser routers have a reconciler of their own.
+        // Advertiser routers and the gateway probe have reconcilers of their own.
         let managedRouters = routers.filter {
-            Self.isManaged($0.external_ids) && !Self.isAdvertiser($0.external_ids)
+            Self.isManaged($0.external_ids) && !Self.hasOwnReconciler($0.external_ids)
         }
         let natByUUID = Dictionary(uniqueKeysWithValues: nats.compactMap { nat in nat.uuid.map { ($0, nat) } })
         var snatRules = Set<SNATRuleKey>()
@@ -47,7 +47,7 @@ extension NetworkServiceLinux: NetworkActuator {
         return ObservedNetworkTopology(
             routerNames: Set(managedRouters.map(\.name)),
             routerPortNames: Set(
-                routerPorts.filter { Self.isManaged($0.external_ids) && !Self.isAdvertiser($0.external_ids) }
+                routerPorts.filter { Self.isManaged($0.external_ids) && !Self.hasOwnReconciler($0.external_ids) }
                     .map(\.name)),
             switchRouterPortNames: Set(
                 switchPorts.filter {

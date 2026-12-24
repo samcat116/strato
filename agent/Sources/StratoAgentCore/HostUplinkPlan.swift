@@ -622,9 +622,13 @@ extension HostUplinkState.Port {
 }
 
 extension HostUplinkState.Bridge {
+    /// The network cards on the bridge.
+    public var cards: [HostUplinkState.Interface] {
+        ports.flatMap(\.interfaces).filter { $0.type.isEmpty || $0.type == "system" }
+    }
+
     /// Why no traffic gets out, when every card on the bridge has lost its link.
     public var linkProblem: String? {
-        let cards = ports.flatMap(\.interfaces).filter { $0.type.isEmpty || $0.type == "system" }
         guard !cards.isEmpty, cards.allSatisfy({ $0.isLinkUp == false }) else { return nil }
         return "No link on \(cards.map(\.name).joined(separator: ", ")), so the bridge \(name) can't reach the "
             + "outside network. Check the cable and the switch."
