@@ -23,6 +23,10 @@ actor AgentService {
     /// timestamps separate so a missing cross-replica socket route retries on
     /// the next frame instead of waiting for the presence throttle window.
     var routeRefreshedAt: [String: ContinuousClock.Instant] = [:]
+    /// When each agent last told this replica about its guests' certificates,
+    /// by agent ID. Its numbers are this replica's to forget, whoever notices
+    /// that the agent is gone.
+    var guestIdentityReportedAt: [String: ContinuousClock.Instant] = [:]
     static let presenceRefreshInterval: Duration =
         .seconds(Int64(CoordinationService.presenceTTLSeconds / 2))
 

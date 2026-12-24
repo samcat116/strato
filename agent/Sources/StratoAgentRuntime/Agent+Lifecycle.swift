@@ -399,6 +399,7 @@ extension Agent {
                     warmCacheBudgetBytes: configuration.sandboxWarmCacheMaxSizeBytes,
                     snapshotTransfer: snapshotTransfer,
                     guestCredentials: guestCertificates,
+                    guestIdentityMeter: guestIdentityMeter,
                     suspensionRestoreTimeoutSeconds: configuration.sandboxSuspensionRestoreTimeoutSeconds,
                     idlePolicy: configuration.sandboxIdlePolicy,
                     automaticSuspensionTransport: SandboxIdleFenceTransport(
@@ -521,8 +522,9 @@ extension Agent {
 
         #if os(Linux)
         if !isSimulationMode {
-            let vmGuestIdentity = VMGuestIdentityService(source: guestCertificates, logger: logger) {
-                [weak self] contextID in
+            let vmGuestIdentity = VMGuestIdentityService(
+                source: guestCertificates, meter: guestIdentityMeter, logger: logger
+            ) { [weak self] contextID in
                 await self?.vsockCIDs.holder(of: contextID).flatMap(UUID.init(uuidString:))
             }
             self.vmGuestIdentity = vmGuestIdentity

@@ -72,12 +72,16 @@ final class OrgTrustDomain: Model, @unchecked Sendable {
     }
 
     /// Stop signing for an organization that is being deleted. Certificates
-    /// already issued stay valid until they expire.
-    static func retire(organizationID: UUID, on db: any Database) async throws {
+    /// already issued stay valid until they expire. Returns the signer that this
+    /// retired, or nil if there was none.
+    @discardableResult
+    static func retire(organizationID: UUID, on db: any Database) async throws -> GuestSigner? {
         guard let domain = try await query(on: db).filter(\.$organizationID == organizationID).first()
-        else { return }
+        else { return nil }
         domain.phase = .deleting
         domain.deletedAt = Date()
         try await domain.save(on: db)
+        return GuestSigner(
+            trustDomain: domain.trustDomain, bundleSequence: domain.bundleSequence, change: .retired)
     }
 }

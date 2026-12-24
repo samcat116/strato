@@ -323,6 +323,42 @@ CPU `some` 10%, memory `some` 5% or `full` 0.5%, and I/O `some` 10% or `full`
 the full availability-bearing snapshot plus a control-plane receipt timestamp;
 freshness decisions must use that receipt time, not the agent's wall clock.
 
+### Guest identity
+
+`guest` is `vm` or `sandbox`. No label names a guest or a SPIFFE ID: for those, use
+the logs and the [audit trail](/deployment/audit-logging#guest-identity).
+
+The control plane's own view, summed across replicas (the bundle sequence with
+`max`):
+
+| Metric | Type | Labels | Meaning |
+|--------|------|--------|---------|
+| `strato_guest_certificates_total` | counter | `guest`, `outcome` = `issued` or the reason for a refusal: `not_placed_here` \| `stale_placement` \| `not_running` \| `issuance_disabled` \| `identity_revoked` \| `organization_mismatch` \| `guest_not_found` \| `unknown_agent` \| `invalid_request` \| `rate_limited` \| `signer_unavailable` \| `no_client_certificate` \| `unauthenticated` | A host's request for a guest's certificate was answered |
+| `strato_guest_certificate_duration_seconds` | timer | `guest`, `outcome` | How long the answer took, with the key service's part |
+| `strato_guest_signer_requests_total` | counter | `organization_id`, `operation` = `prepare` \| `sign`, `result` = `ok` \| `no_signer` \| `trust_domain_mismatch` \| `key_service_refused` \| `key_service_error` \| `key_service_unreachable` \| `internal_error` | An organization's signer was used, or prepared because someone turned certificates on |
+| `strato_guest_signer_request_duration_seconds` | timer | `operation`, `result` | The same, without the organization |
+| `strato_guest_trust_bundle_sequence` | gauge | `organization_id` | The revision of the organization's roots. It rises if the key service had to make a new signer |
+| `strato_guest_identity_mints_total` | counter | `outcome` | A guest JWT-SVID was minted or refused |
+
+What each host reports in its heartbeat. Agents have no metrics endpoint, so the
+control plane exports these for them. A host that has had no guest with certificates
+since its agent started reports nothing, and a host's series end when it disconnects
+or sends no heartbeat for a minute.
+Totals are gauges that start over with the agent.
+
+| Metric | Type | Labels | Meaning |
+|--------|------|--------|---------|
+| `strato_agent_guest_identities` | gauge | `agent_id`, `guest`, `state` = `ready` \| `expiring` \| `issuing` \| `refused` | Guests that should have a certificate. `expiring`: it has less than a third of its lifetime left, which a working renewal never lets happen. `issuing` and `refused` have none. **Alert on `expiring` and `issuing`** |
+| `strato_agent_guest_certificates_failing` | gauge | `agent_id`, `guest` | Guests whose last request failed. Each tries again after 1 second, then twice as long each time up to 5 minutes |
+| `strato_agent_guest_certificate_longest_failure_seconds` | gauge | `agent_id`, `guest` | How long the first of those has been failing |
+| `strato_agent_guest_certificate_requests_total` | gauge | `agent_id`, `guest`, `operation` = `issue` \| `renew`, `outcome` = `issued` \| `refused` \| `unavailable` \| `unreachable` \| `rejected` | Requests as the host saw them end. `unavailable`: the control plane answered that it can't now. `unreachable`: no answer. `rejected`: the answer was not a usable certificate for the guest |
+| `strato_agent_guest_certificate_request_seconds_total` | gauge | `agent_id`, `guest`, `operation` | Time spent on those requests. Divide its increase by the increase in requests for the average |
+| `strato_agent_guest_trust_bundle_age_seconds` | gauge | `agent_id`, `guest` | Time since the guest that has waited longest was given its trust bundle. Every renewal brings the current one |
+| `strato_agent_guest_trust_bundles_outdated` | gauge | `agent_id`, `guest` | Guests with an older bundle than another guest of the same organization on this host |
+| `strato_agent_guest_identity_channels` | gauge | `agent_id`, `guest`, `state` = `connected` \| `incompatible` \| `missing` | Whether the host can reach the part inside the guest that serves the certificate. A VM without the identity daemon is `missing` for as long as its certificates are on |
+| `strato_agent_guest_identity_streams` | gauge | `agent_id`, `guest` | Open Workload API calls of programs in the guests |
+| `strato_agent_guest_identity_undelivered_total` | gauge | `agent_id`, `guest` | Certificates withheld from a sandbox because the host could not record the delivery first |
+
 ### Teardown safety & site networking
 
 | Metric | Type | Labels | Meaning |
@@ -666,6 +702,43 @@ Thresholds are starting points; tune to your fleet size and SLOs.
   control plane? Look at `strato_agent_registration_failures_total` (an agent
   stuck in a reconnect loop that keeps being rejected shows rising
   registration failures with the `reason` naming why).
+
+### Guest certificates are failing
+
+- **Condition:** guests that should have a certificate have none, or will soon:
+
+  ```promql
+  sum by (agent_id, guest) (
+    strato_agent_guest_identities{state=~"expiring|issuing"}
+  ) > 0
+  ```
+
+  for 5 minutes. A working renewal starts long before a certificate counts as
+  `expiring`, and a new guest is `issuing` for seconds. Alert on
+  `state="refused"` separately: the control plane decided that, so it is a
+  question about policy and not an outage.
+- **Severity:** warning. Page if it covers several hosts, since a sandbox
+  certificate lives 15 minutes and a VM's an hour.
+- **First checks:** find out how far it reaches.
+
+  | What you see | What is broken | Then |
+  |---|---|---|
+  | `strato_guest_signer_requests_total` with a `result` other than `ok` for **every** organization | The key service, for everyone. `key_service_unreachable`: it is down or the network is. `key_service_error`: it is sealed or broken. `key_service_refused`: the control plane's secret is wrong. `no_signer`: this control plane has no `KEY_SERVICE_ADDRESS` | [When the key service is down](/deployment/key-service#when-it-is-down) |
+  | The same for **one** `organization_id`, with others `ok` | That organization's signer. `no_signer`: it was never made, or the organization was deleted. `key_service_error`: the key service has lost it | Turn certificates on again for one of its guests, which makes the signer again |
+  | Signers are `ok`, and **one** `agent_id` has guests `issuing` or `expiring` with `strato_agent_guest_certificate_requests_total{outcome="unreachable"}` rising | That host can't reach the control plane | The agent's log, `Could not obtain a guest certificate` |
+  | Certificates are `ready` on a host, but `strato_agent_guest_identity_channels{state="missing"}` or `{state="incompatible"}` isn't 0 | Delivery into the guest: the identity daemon isn't running in the VM, or the guest is too old | `guestIdentityObservation` of the VM; the agent's log for a sandbox |
+  | `strato_agent_guest_identity_undelivered_total` rising | The host can't record what it hands to sandboxes, so it hands them nothing | Disk space and errors where the agent keeps its sandboxes |
+  | `strato_agent_guest_identities{state="refused"}` is above 0 and nothing else is wrong | Policy, for those guests | `strato_guest_certificates_total` by `outcome` for the reason, then the audit events `identity.guest_svid_refused` for the guest |
+  | `strato_guest_certificates_total{outcome="unauthenticated"}` rising | A host can't sign in: it was forced offline or deregistered, or its SPIRE agent has no valid certificate. Such a host may be disconnected and then has no `strato_agent_*` series | Whether that was intended, then the host's [enrollment](/deployment/agents) |
+  | No refusals and no failures, but guests of one organization refuse **each other**, and its `strato_guest_trust_bundle_sequence` rose | Its signer was replaced (audit event `identity.guest_signer_replaced`). Guests that have renewed trust only the new root, and the others only the old one | It ends when all have renewed, which takes less than one certificate lifetime. Services outside Strato need the [new bundle](/deployment/key-service#if-the-data-is-lost) |
+
+  To see the signers at a glance:
+
+  ```promql
+  sum by (organization_id, result) (
+    rate(strato_guest_signer_requests_total{result!="ok"}[10m])
+  ) > 0
+  ```
 
 ### Desired-state full refetch is stale
 

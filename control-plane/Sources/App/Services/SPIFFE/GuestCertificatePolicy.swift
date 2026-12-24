@@ -135,7 +135,11 @@ extension WorkloadRegistration {
     /// another organization the guest gets a name in the new one. Turning it off
     /// keeps the name reserved; certificates already issued stay valid until they
     /// expire.
-    func setCertificateIssuance(inTrustDomain trustDomain: String?, on db: any Database) async throws {
+    ///
+    /// Returns whether that changed anything.
+    @discardableResult
+    func setCertificateIssuance(inTrustDomain trustDomain: String?, on db: any Database) async throws -> Bool {
+        let before = (certificateIssuanceEnabled, certificateSPIFFEID)
         if let trustDomain {
             let path: String
             if let vmID = $vm.id {
@@ -149,6 +153,7 @@ extension WorkloadRegistration {
         }
         certificateIssuanceEnabled = trustDomain != nil
         try await save(on: db)
+        return before != (certificateIssuanceEnabled, certificateSPIFFEID)
     }
 }
 
@@ -156,23 +161,46 @@ extension GuestCertificatePolicy {
     /// The trust domain for a new certificate name in this project, whose
     /// organization gets a signer if it has none. Call it before opening the
     /// transaction that uses the answer.
-    static func trustDomain(
+    static func trustDomain(forProject projectID: UUID, req: Request) async throws -> String {
+        let (organizationID, signer) = try await signer(
+            forProject: projectID, authority: req.application.guestCertificateAuthority, on: req.db)
+        if let change = signer.change {
+            await GuestIdentityAudit.signerChanged(
+                change, organizationID: organizationID, trustDomain: signer.trustDomain,
+                bundleSequence: signer.bundleSequence, req: req)
+        }
+        return signer.trustDomain
+    }
+
+    static func signer(
         forProject projectID: UUID, authority: any GuestCertificateAuthority, on db: any Database
-    ) async throws -> String {
+    ) async throws -> (organizationID: UUID, signer: GuestSigner) {
         guard
             let organizationID = try await Project.find(projectID, on: db)?.getRootOrganizationId(on: db)
         else {
             throw Abort(
                 .conflict, reason: "Certificates are signed by an organization, and this project belongs to none")
         }
+        let started = ContinuousClock.now
         do {
-            return try await authority.prepare(organizationID: organizationID, on: db)
-        } catch let error where !(error is any AbortError) {
+            let signer = try await authority.prepare(organizationID: organizationID, on: db)
+            Telemetry.recordGuestSignerRequest(
+                .prepare, organizationID: organizationID, result: .ok, elapsed: .now - started)
+            return (organizationID, signer)
+        } catch {
+            Telemetry.recordGuestSignerRequest(
+                .prepare, organizationID: organizationID, result: GuestSignerResult(error), elapsed: .now - started)
             db.logger.error(
                 "Could not prepare an organization's certificate signer",
                 metadata: [
                     "organizationId": .string(organizationID.uuidString), "error": .string(String(reflecting: error)),
                 ])
+            guard error as? GuestCertificateAuthorityError != .notConfigured else {
+                throw Abort(
+                    .serviceUnavailable,
+                    reason: "This installation has no key service, which certificates need. "
+                        + "Set KEY_SERVICE_ADDRESS and KEY_SERVICE_SECRET")
+            }
             throw Abort(.serviceUnavailable, reason: "The key service could not be used. Try again later")
         }
     }

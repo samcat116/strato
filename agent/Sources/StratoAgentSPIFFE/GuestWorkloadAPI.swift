@@ -21,6 +21,8 @@ public actor GuestWorkloadAPI {
     /// Runs before a private key is written to a client. Throwing withholds it.
     private let beforeDelivery: @Sendable (GuestCredential) throws -> Void
     private let source: any GuestCredentialSource
+    private nonisolated let meter: GuestIdentityMeter
+    private nonisolated let meterID = UUID()
     private let logger: Logger
 
     /// Already filtered: an issued credential here names this guest and had not
@@ -44,11 +46,13 @@ public actor GuestWorkloadAPI {
     public init(
         guest: GuestWorkload,
         source: any GuestCredentialSource,
+        meter: GuestIdentityMeter,
         logger: Logger,
         beforeDelivery: @escaping @Sendable (GuestCredential) throws -> Void = { _ in }
     ) {
         self.guest = guest
         self.source = source
+        self.meter = meter
         self.beforeDelivery = beforeDelivery
         var logger = logger
         logger[metadataKey: "strato.guest"] = .string(guest.description)
@@ -85,6 +89,7 @@ public actor GuestWorkloadAPI {
     /// vsock device with live connections.
     public func shutdown() async {
         isShutDown = true
+        reportPresence()
         reportFirstState()
         following?.cancel()
         expiry?.cancel()
@@ -120,6 +125,10 @@ public actor GuestWorkloadAPI {
 
     var subscriberCount: Int { subscribers.count }
 
+    /// A client's subscription, as opposed to a sandbox channel's own.
+    nonisolated func streamOpened() { meter.streamOpened(for: guest) }
+    nonisolated func streamClosed() { meter.streamClosed(for: guest) }
+
     public func unsubscribe(_ id: UInt64) {
         subscribers.removeValue(forKey: id)?.finish()
     }
@@ -136,6 +145,7 @@ public actor GuestWorkloadAPI {
             GuestIdentityChannelProtocol.Role(rawValue: hello.role) != nil
         else {
             refusedVersion = hello.protocolVersion
+            reportPresence()
             return .unsupportedVersion
         }
         refusedVersion = nil
@@ -155,6 +165,7 @@ public actor GuestWorkloadAPI {
         if isPresence {
             presenceConnections[key] = .some(hello.forwarderVersion)
         }
+        reportPresence()
         channel.closeFuture.whenComplete { _ in Task { await self.forget(key) } }
         return nil
     }
@@ -168,6 +179,19 @@ public actor GuestWorkloadAPI {
     private func forget(_ key: ObjectIdentifier) {
         connections.removeValue(forKey: key)
         presenceConnections.removeValue(forKey: key)
+        reportPresence()
+    }
+
+    /// A sandbox's way in is reported by its ``SandboxIdentityChannel``.
+    private func reportPresence() {
+        guard guest.kind == .vm else { return }
+        let state: GuestIdentityMeter.ChannelState? =
+            switch presence() {
+            case .connected: .connected
+            case .incompatible: .incompatible
+            case .absent: nil
+            }
+        meter.channel(meterID, of: guest, is: isShutDown ? nil : state)
     }
 
     /// Whether a VM's daemon is there. A sandbox never opens a presence
@@ -248,6 +272,7 @@ public actor GuestWorkloadAPI {
         do {
             try beforeDelivery(credential)
         } catch {
+            meter.deliveryFailed(for: guest)
             logger.error(
                 "Withholding a guest identity that could not be recorded",
                 metadata: ["error": .string("\(error)")])
@@ -317,6 +342,8 @@ struct GuestWorkloadAPIService: RegistrableRPCService {
         mayWrite: @Sendable (GuestCredential) async throws -> Bool = { _ in true }
     ) async throws {
         let (id, states) = await api.states()
+        api.streamOpened()
+        defer { api.streamClosed() }
         do {
             try await withRPCCancellationHandler {
                 var last: Message?
