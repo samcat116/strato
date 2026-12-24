@@ -2,6 +2,7 @@ import AsyncHTTPClient
 import Crypto
 import Fluent
 import Foundation
+import NIOConcurrencyHelpers
 import Testing
 import Vapor
 import X509
@@ -155,6 +156,42 @@ struct KeyServiceTests {
                     order(organizationID, "org-1.strato.local", Self.request()), on: app.db)
             }
         }
+    }
+
+    @Test(
+        "A key service that refuses or is down is not asked to create a signer",
+        arguments: [400, 403, 429, 502, 503, 504])
+    func outageCreatesNothing(status: Int) async throws {
+        var environment = Environment.testing
+        environment.arguments = ["vapor"]
+        let server = try await Application.make(environment)
+        let created = NIOLockedValueBox(0)
+        server.post("v1", "auth", "approle", "login") { _ in
+            #"{"auth":{"client_token":"t","lease_duration":900}}"#
+        }
+        server.get("v1", "guest-pki", "issuer", ":name", "json") { _ in
+            Response(status: .init(statusCode: status))
+        }
+        server.post("v1", "guest-pki", "issuers", "generate", "root", "internal") { _ in
+            created.withLockedValue { $0 += 1 }
+            return #"{"data":{"certificate":"another root"}}"#
+        }
+        do {
+            try await server.server.start(address: .hostname("127.0.0.1", port: 0))
+            let port = try #require(server.http.server.shared.localAddress?.port)
+            let client = KeyServiceClient(
+                configuration: .init(
+                    address: URL(string: "http://127.0.0.1:\(port)")!, secret: Self.secret, trustRoots: nil),
+                http: HTTPClient.shared)
+            await #expect(throws: KeyServiceClient.Failure.self) {
+                _ = try await client.issuer(named: "org-1", trustDomain: "org-1.strato.local", lifetime: 3600)
+            }
+            #expect(created.withLockedValue { $0 } == 0)
+        } catch {
+            Issue.record(error)
+        }
+        await server.server.shutdown()
+        try await server.asyncShutdown()
     }
 
     @Test("The address must be encrypted unless it stays on this host, and needs a secret")

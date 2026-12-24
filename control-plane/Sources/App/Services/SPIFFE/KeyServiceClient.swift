@@ -61,8 +61,9 @@ actor KeyServiceClient {
     func issuer(named name: String, trustDomain: String, lifetime: TimeInterval) async throws -> Issuer {
         do {
             return try await send(.GET, "\(Self.engine)/issuer/\(name)/json")
-        } catch Failure.status(let code, _) where code != 403 && code != 503 {
-            // OpenBao has no distinct answer for "no such issuer".
+        } catch Failure.status(let code, _) where code == 500 || code == 404 {
+            // OpenBao answers 500 for "no such issuer", as it does for its own
+            // faults. Creating is safe either way: it refuses a name in use.
         }
 
         struct Root: Encodable {
