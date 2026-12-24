@@ -10,6 +10,10 @@ struct CephClusterLook {
         let labels: [String]
         /// Empty while nothing is wrong.
         let status: String
+
+        /// Whether Ceph takes its daemons away, and starts no more there.
+        var isLeaving: Bool { labels.contains("_no_schedule") }
+        var isOffline: Bool { status.lowercased() == "offline" }
     }
 
     var orchestratorKey = ""
@@ -21,6 +25,8 @@ struct CephClusterLook {
     var mutedChecks: Set<String> = []
     /// Without one Ceph answers nothing about hosts, disks and usage.
     var hasManager = false
+    /// Whether everything in it can be read and written.
+    var isDataAvailable = false
     var hosts: [Host] = []
     var osds: [ObservedCephOsd] = []
     var pools: [ObservedCephPool] = []
@@ -38,6 +44,7 @@ struct CephClusterLook {
         look.status = try CephOutput.status(basics[1])
         look.mutedChecks = try CephOutput.mutedChecks(basics[1])
         look.hasManager = try CephOutput.hasManager(basics[1])
+        look.isDataAvailable = try CephOutput.isDataAvailable(basics[1])
         guard look.hasManager else { return look }
         let details = try await host.read(
             [
@@ -73,6 +80,7 @@ struct CephClusterSettings {
     var monitorNetworks: Set<String>
     var pools: [String: Pool]
     var identities: [String: Identity]
+    var work: CephClusterWork
 
     static func read(on host: any CephClusterHosting, fsid: String) async throws -> CephClusterSettings {
         let output = try await host.read(
@@ -81,11 +89,55 @@ struct CephClusterSettings {
                 ["ceph", "config", "get", "mon", "public_network"],
                 ["ceph", "osd", "pool", "ls", "detail", "--format", "json"],
                 ["ceph", "auth", "ls", "--format", "json"],
-            ], fsid: fsid)
+            ] + CephClusterWork.commands, fsid: fsid)
         let networks = String(decoding: output[1], as: UTF8.self).split { $0 == "," || $0.isWhitespace }
         return CephClusterSettings(
             services: try CephOutput.services(output[0]), monitorNetworks: Set(networks.map(String.init)),
-            pools: try CephOutput.poolSettings(output[2]), identities: try CephOutput.identities(output[3]))
+            pools: try CephOutput.poolSettings(output[2]), identities: try CephOutput.identities(output[3]),
+            work: try CephClusterWork(output: Array(output[4...])))
+    }
+}
+
+/// What a cluster's orchestrator runs, and what it is busy with (STR-159).
+struct CephClusterWork {
+    /// The names are Ceph's.
+    struct Daemon: Decodable {
+        let daemon_type: String
+        let daemon_id: String
+        let hostname: String?
+        var name: String { "\(daemon_type).\(daemon_id)" }
+    }
+    struct Upgrade: Decodable {
+        let progress: String?
+        let message: String?
+        let is_paused: Bool?
+    }
+
+    /// Where the storage controller notes which upgrade it started. The cluster
+    /// keeps it, so that another controller finds it too.
+    static let upgradeKey = "strato/upgrade"
+    static let commands = [
+        ["ceph", "orch", "osd", "rm", "status", "--format", "json"], ["ceph", "orch", "ps", "--format", "json"],
+        ["ceph", "orch", "upgrade", "status", "--format", "json"], ["ceph", "versions", "--format", "json"],
+        ["ceph", "config-key", "dump", "strato/", "--format", "json"],
+    ]
+
+    /// The OSDs that Ceph takes away, with the placement groups they still have.
+    let removalQueue: [Int64: Int64]
+    let daemons: [Daemon]
+    /// Nil when Ceph isn't changing its version.
+    let upgrade: Upgrade?
+    /// More than one during an upgrade.
+    let versions: [String]
+    let startedUpgrade: String?
+
+    /// - Parameter output: What `commands` printed.
+    init(output: [Data]) throws {
+        removalQueue = try CephOutput.removalQueue(output[0])
+        daemons = try CephOutput.daemons(output[1])
+        upgrade = try CephOutput.upgrade(output[2])
+        versions = try CephOutput.versions(output[3])
+        startedUpgrade = try CephOutput.configKeys(output[4])[Self.upgradeKey]
     }
 }
 

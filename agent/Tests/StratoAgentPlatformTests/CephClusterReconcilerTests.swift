@@ -215,6 +215,7 @@ final class FakeCephHost: CephClusterHosting, @unchecked Sendable {
     func address() async -> CephHostAddress? { CephHostAddress(ip: "10.0.0.1", network: "10.0.0.0/24") }
     func authorizedOrchestratorKey() async throws -> String? { key }
     func authorizeOrchestrator(key: String) async throws { self.key = key }
+    func revokeOrchestrator() async throws { key = nil }
     func bootstrapRecord() async throws -> CephBootstrapRecord? { record }
     func save(_ record: CephBootstrapRecord?) async throws { self.record = record }
     func localClusters() async throws -> Set<String> { clusters }

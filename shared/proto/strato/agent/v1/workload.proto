@@ -1610,6 +1610,10 @@ message DesiredCephCluster {
   // keyring and is the only agent that gives Ceph orders.
   // Optional:
   DesiredCephController controller = 5;
+  // Set for a host that an operator took out of the cluster, once it is out.
+  // Root then no longer accepts the orchestrator's key.
+  // Optional:
+  optional bool is_excluded = 6;
 }
 
 message DesiredCephController {
@@ -1625,8 +1629,8 @@ message DesiredCephController {
   // a second cluster under the same identity.
   // Required:
   optional bool needs_bootstrap = 3;
-  // The hosts that belong to the cluster. One that isn't listed anymore stays in
-  // it: leaving takes its data somewhere else first.
+  // The hosts that belong to the cluster. One that is in neither this list nor
+  // `departures` stays as it is.
   // Required:
   DesiredCephControllerHostsSection hosts = 4;
   // The pool that holds volumes. Absent until enough hosts have disks.
@@ -1635,6 +1639,61 @@ message DesiredCephController {
   // The projects' identities. One of Strato's own that isn't listed is removed.
   // Required:
   DesiredCephControllerClientsSection clients = 6;
+  // The hosts that are to leave the cluster.
+  // Optional:
+  DesiredCephControllerDeparturesSection departures = 7;
+  // The OSDs that are to go, apart from those of the hosts in `departures`.
+  // Optional:
+  DesiredCephControllerOsdRemovalsSection osd_removals = 8;
+  // Absent unless Ceph is to change its version.
+  // Optional:
+  DesiredCephUpgrade upgrade = 9;
+}
+
+// Collection presence is separate from its contents; the enclosing field
+// defines whether absence is permitted.
+message DesiredCephControllerDeparturesSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated DesiredCephDeparture values = 1;
+}
+
+// Collection presence is separate from its contents; the enclosing field
+// defines whether absence is permitted.
+message DesiredCephControllerOsdRemovalsSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated DesiredCephOsdRemoval values = 1;
+}
+
+// A host that is to leave the cluster. Ceph moves its data to the others first.
+message DesiredCephDeparture {
+  // Required:
+  optional string hostname = 1;
+  // The host won't come back, so nothing can be moved off it. Its copies are
+  // written off, as long as others of everything are left.
+  // Required:
+  optional bool is_lost = 2;
+}
+
+// An OSD that is to go. While its daemon runs, Ceph moves its data to others and
+// then erases its disk. Otherwise its copies are written off, as long as others
+// of everything are left.
+message DesiredCephOsdRemoval {
+  // Required:
+  optional int64 osd_id = 1;
+  // Whether the next disk of the same host gets the OSD's number, and with it its
+  // place in the cluster.
+  // Required:
+  optional bool keeps_id = 2;
+}
+
+message DesiredCephUpgrade {
+  // The container image to move all of Ceph's daemons to.
+  // Required:
+  optional string image = 1;
+  // Tells one request from the next, also when both name the same image. A new
+  // one makes Ceph go on after it stopped at an error.
+  // Required:
+  optional int64 attempt = 2;
 }
 
 // Collection presence is separate from its contents; the enclosing field
@@ -1758,6 +1817,30 @@ message ObservedCephController {
   // The names of the identities in `DesiredCephController.clients` that work.
   // Required:
   ObservedCephControllerClientsSection clients = 8;
+  // The version of Ceph that the daemons run, or several with commas in between
+  // during an upgrade. Absent when it isn't known.
+  // Optional:
+  optional string version = 9;
+  // How far `DesiredCephController.upgrade` got.
+  // Optional:
+  ObservedCephUpgrade upgrade = 10;
+}
+
+message ObservedCephUpgrade {
+  // That of the request this is about.
+  // Required:
+  optional int64 attempt = 1;
+  // Required:
+  optional bool is_done = 2;
+  // In Ceph's words, such as "3/9 daemons upgraded".
+  // Optional:
+  optional string progress = 3;
+  // What Ceph is doing.
+  // Optional:
+  optional string message = 4;
+  // Why it stopped. It goes on only after a new request.
+  // Optional:
+  optional string error = 5;
 }
 
 // Collection presence is separate from its contents; the enclosing field
@@ -1791,6 +1874,9 @@ message ObservedCephHost {
   // What is wrong with it: why it couldn't be added, or that it is offline.
   // Optional:
   optional string issue = 3;
+  // How many of Ceph's daemons are still on a host that is leaving.
+  // Optional:
+  optional int64 remaining_daemons = 4;
 }
 
 // One disk's daemon.
@@ -1815,6 +1901,13 @@ message ObservedCephOsd {
   optional int64 capacity_bytes = 7;
   // Required:
   optional int64 used_bytes = 8;
+  // Whether only its number is left, for the next disk of the same host.
+  // Optional:
+  optional bool is_destroyed = 9;
+  // How many placement groups are still on it. Set while Ceph moves its data
+  // away for good.
+  // Optional:
+  optional int64 remaining_groups = 10;
 }
 
 // How full the pool for volumes is, from `ceph df`.
@@ -1903,6 +1996,24 @@ message ObservedCephStatus {
   optional int64 capacity_bytes = 8;
   // Required:
   optional int64 used_bytes = 9;
+  // Absent while every copy is where it belongs.
+  // Optional:
+  ObservedCephRecovery recovery = 10;
+}
+
+// Data that Ceph is moving or copying. All objects are counted once for each of
+// their copies.
+message ObservedCephRecovery {
+  // Required:
+  optional int64 total_copies = 1;
+  // Copies that are missing, because a disk or host is.
+  // Required:
+  optional int64 missing_copies = 2;
+  // Copies that exist, but are to move to another disk.
+  // Required:
+  optional int64 misplaced_copies = 3;
+  // Required:
+  optional int64 bytes_per_second = 4;
 }
 
 message ObservedCephStatusChecksSection {

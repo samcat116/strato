@@ -7,7 +7,7 @@ extension Strato_Agent_V1_DesiredCephCluster {
 
     public init(
         clusterId: UUID, fsid: UUID, generation: Int64, orchestratorKey: String? = nil,
-        controller: DesiredCephController? = nil
+        controller: DesiredCephController? = nil, isExcluded: Bool = false
     ) {
         self.init()
         self.clusterID = clusterId.uuidString
@@ -15,6 +15,7 @@ extension Strato_Agent_V1_DesiredCephCluster {
         self.generation = generation
         self.optionalOrchestratorKey = orchestratorKey
         self.optionalController = controller
+        if isExcluded { self.isExcluded = true }
     }
 
 }
@@ -25,7 +26,8 @@ extension Strato_Agent_V1_DesiredCephController {
 
     public init(
         containerImage: String, clusterNetwork: String? = nil, needsBootstrap: Bool, hosts: [DesiredCephHost] = [],
-        pool: DesiredCephPool? = nil, clients: [DesiredCephClient] = []
+        pool: DesiredCephPool? = nil, clients: [DesiredCephClient] = [], departures: [DesiredCephDeparture] = [],
+        osdRemovals: [DesiredCephOsdRemoval] = [], upgrade: DesiredCephUpgrade? = nil
     ) {
         self.init()
         self.needsBootstrap = needsBootstrap
@@ -34,6 +36,45 @@ extension Strato_Agent_V1_DesiredCephController {
         self.hosts.values = hosts
         self.optionalPool = pool
         self.clients.values = clients
+        self.departures.values = departures
+        self.osdRemovals.values = osdRemovals
+        self.optionalUpgrade = upgrade
+    }
+
+}
+
+/// A host that is to leave a cluster (STR-159).
+public typealias DesiredCephDeparture = Strato_Agent_V1_DesiredCephDeparture
+extension Strato_Agent_V1_DesiredCephDeparture {
+
+    public init(hostname: String, isLost: Bool) {
+        self.init()
+        self.hostname = hostname
+        self.isLost = isLost
+    }
+
+}
+
+/// An OSD that is to go (STR-159).
+public typealias DesiredCephOsdRemoval = Strato_Agent_V1_DesiredCephOsdRemoval
+extension Strato_Agent_V1_DesiredCephOsdRemoval {
+
+    public init(osdId: Int64, keepsId: Bool) {
+        self.init()
+        self.osdID = osdId
+        self.keepsID = keepsId
+    }
+
+}
+
+/// A request to move Ceph's daemons to another image (STR-159).
+public typealias DesiredCephUpgrade = Strato_Agent_V1_DesiredCephUpgrade
+extension Strato_Agent_V1_DesiredCephUpgrade {
+
+    public init(image: String, attempt: Int64) {
+        self.init()
+        self.image = image
+        self.attempt = attempt
     }
 
 }
@@ -127,7 +168,7 @@ extension Strato_Agent_V1_ObservedCephController {
     public init(
         fsid: String, orchestratorKey: String, monEndpoints: [String], status: ObservedCephStatus? = nil,
         hosts: [ObservedCephHost] = [], osds: [ObservedCephOsd] = [], pool: ObservedCephPool? = nil,
-        clients: [String] = []
+        clients: [String] = [], version: String? = nil, upgrade: ObservedCephUpgrade? = nil
     ) {
         self.init()
         self.fsid = fsid
@@ -138,6 +179,25 @@ extension Strato_Agent_V1_ObservedCephController {
         self.osds.values = osds
         self.optionalPool = pool
         self.clients.values = clients
+        self.optionalVersion = version
+        self.optionalUpgrade = upgrade
+    }
+
+}
+
+/// How far an upgrade of a cluster got.
+public typealias ObservedCephUpgrade = Strato_Agent_V1_ObservedCephUpgrade
+extension Strato_Agent_V1_ObservedCephUpgrade {
+
+    public init(
+        attempt: Int64, isDone: Bool, progress: String? = nil, message: String? = nil, error: String? = nil
+    ) {
+        self.init()
+        self.attempt = attempt
+        self.isDone = isDone
+        self.optionalProgress = progress
+        self.optionalMessage = message
+        self.optionalError = error
     }
 
 }
@@ -146,11 +206,12 @@ extension Strato_Agent_V1_ObservedCephController {
 public typealias ObservedCephHost = Strato_Agent_V1_ObservedCephHost
 extension Strato_Agent_V1_ObservedCephHost {
 
-    public init(hostname: String, isEnrolled: Bool, issue: String? = nil) {
+    public init(hostname: String, isEnrolled: Bool, issue: String? = nil, remainingDaemons: Int64? = nil) {
         self.init()
         self.hostname = hostname
         self.isEnrolled = isEnrolled
         self.optionalIssue = issue
+        self.optionalRemainingDaemons = remainingDaemons
     }
 
 }
@@ -161,7 +222,7 @@ extension Strato_Agent_V1_ObservedCephOsd {
 
     public init(
         id: Int64, hostname: String? = nil, devicePath: String? = nil, deviceId: String? = nil, isUp: Bool,
-        isIn: Bool, capacityBytes: Int64, usedBytes: Int64
+        isIn: Bool, capacityBytes: Int64, usedBytes: Int64, isDestroyed: Bool = false, remainingGroups: Int64? = nil
     ) {
         self.init()
         self.id = id
@@ -172,6 +233,8 @@ extension Strato_Agent_V1_ObservedCephOsd {
         self.isIn = isIn
         self.capacityBytes = capacityBytes
         self.usedBytes = usedBytes
+        if isDestroyed { self.isDestroyed = true }
+        self.optionalRemainingGroups = remainingGroups
     }
 
 }
@@ -218,6 +281,20 @@ extension Strato_Agent_V1_ObservedCephObserver {
         self.init()
         self.clusterID = clusterId
         self.lastError = lastError
+    }
+
+}
+
+/// Data that a cluster is moving or copying.
+public typealias ObservedCephRecovery = Strato_Agent_V1_ObservedCephRecovery
+extension Strato_Agent_V1_ObservedCephRecovery {
+
+    public init(totalCopies: Int64, missingCopies: Int64, misplacedCopies: Int64, bytesPerSecond: Int64) {
+        self.init()
+        self.totalCopies = totalCopies
+        self.missingCopies = missingCopies
+        self.misplacedCopies = misplacedCopies
+        self.bytesPerSecond = bytesPerSecond
     }
 
 }

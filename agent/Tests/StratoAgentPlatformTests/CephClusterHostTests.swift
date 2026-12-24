@@ -41,6 +41,10 @@ struct CephClusterHostTests {
                 # mine too
 
                 """)
+
+        try await host.revokeOrchestrator()
+        #expect(try await host.authorizedOrchestratorKey() == nil)
+        #expect(try String(contentsOfFile: path, encoding: .utf8) == mine + "# mine too\n")
     }
 
     @Test("A key without a line break before it and a block without its end stay intact")
@@ -147,6 +151,10 @@ struct CephClusterHostTests {
         #expect(status.usedBytes == 100)
         #expect(try CephOutput.mutedChecks(CephSamples.status) == ["MUTED"])
         #expect(try CephOutput.hasManager(CephSamples.status))
+        #expect(try CephOutput.isDataAvailable(CephSamples.status))
+        #expect(
+            status.recovery
+                == ObservedCephRecovery(totalCopies: 24, missingCopies: 8, misplacedCopies: 0, bytesPerSecond: 2048))
         #expect(throws: CephClusterError.self) { try CephOutput.status(Data("{}".utf8)) }
     }
 

@@ -18,7 +18,25 @@ enum CephOutput {
         status.osdInCount = Int64(output.osdmap.num_in_osds)
         status.capacityBytes = output.pgmap.bytes_total
         status.usedBytes = output.pgmap.bytes_used
+        let pgmap = output.pgmap
+        if let total = pgmap.degraded_total ?? pgmap.misplaced_total {
+            status.recovery = ObservedCephRecovery(
+                totalCopies: total, missingCopies: pgmap.degraded_objects ?? 0,
+                misplacedCopies: pgmap.misplaced_objects ?? 0, bytesPerSecond: pgmap.recovering_bytes_per_sec ?? 0)
+        }
         return status
+    }
+
+    /// Whether `ceph status` shows that everything can be read and written, so
+    /// that no disk that is gone holds the last copy of something.
+    static func isDataAvailable(_ json: Data) throws -> Bool {
+        let pgmap = try decode(Status.self, from: json).pgmap
+        return (pgmap.unfound_objects ?? 0) == 0
+            && pgmap.pgs_by_state.allSatisfy { state in
+                let words = state.state_name.split(separator: "+")
+                // A stale one was active when an OSD last spoke of it.
+                return words.contains("active") && !words.contains("stale")
+            }
     }
 
     /// `ceph mon dump`: the monitors' messenger v2 addresses, as `v2:host:port`.
@@ -65,7 +83,7 @@ enum CephOutput {
             return ObservedCephOsd(
                 id: osd.id, hostname: detail?.hostname, devicePath: device.map { "/dev/" + $0 },
                 deviceId: deviceID.flatMap { $0.isEmpty ? nil : $0 }, isUp: osd.status == "up", isIn: osd.reweight > 0,
-                capacityBytes: osd.kb * 1024, usedBytes: osd.kb_used * 1024)
+                capacityBytes: osd.kb * 1024, usedBytes: osd.kb_used * 1024, isDestroyed: osd.status == "destroyed")
         }.sorted { $0.id < $1.id }
     }
 
@@ -98,6 +116,39 @@ enum CephOutput {
     static func rbdNamespaces(_ json: Data) throws -> Set<String> {
         Set(try decode([RBDNamespace].self, from: json).map(\.name))
     }
+
+    /// `ceph orch osd rm status`: how many placement groups each OSD in the queue
+    /// still has.
+    static func removalQueue(_ json: Data) throws -> [Int64: Int64] {
+        // It says so in words when the queue is empty.
+        guard json.first == UInt8(ascii: "[") else { return [:] }
+        return Dictionary(
+            try decode([Removal].self, from: json).map { ($0.osd_id, Int64($0.pg_count) ?? 0) }
+        ) { first, _ in first }
+    }
+
+    /// `ceph orch ps`.
+    static func daemons(_ json: Data) throws -> [CephClusterWork.Daemon] {
+        try decode([CephClusterWork.Daemon].self, from: json)
+    }
+
+    /// `ceph orch upgrade status`. Nil when there is none.
+    static func upgrade(_ json: Data) throws -> CephClusterWork.Upgrade? {
+        guard json.first == UInt8(ascii: "{") else { return nil }
+        return try decode(CephClusterWork.Upgrade.self, from: json)
+    }
+
+    /// `ceph versions`: the versions that daemons run, like `20.2.6`.
+    static func versions(_ json: Data) throws -> [String] {
+        // "ceph version 20.2.6 (9303…) tentacle (stable)", with how many run it.
+        let names = try decode([String: [String: Int]].self, from: json)["overall"]?.keys.compactMap { name in
+            name.split(separator: " ").dropFirst(2).first.map(String.init)
+        }
+        return Set(names ?? []).sorted()
+    }
+
+    /// `ceph config-key dump`.
+    static func configKeys(_ json: Data) throws -> [String: String] { try decode([String: String].self, from: json) }
 
     /// `ceph cephadm get-pub-key`, as one line of an `authorized_keys` file.
     static func orchestratorKey(_ text: Data) throws -> String {
@@ -148,8 +199,17 @@ enum CephOutput {
             let num_in_osds: Int
         }
         struct PGMap: Decodable {
+            struct State: Decodable { let state_name: String }
+            let pgs_by_state: [State]
             let bytes_total: Int64
             let bytes_used: Int64
+            // Only there while they aren't zero.
+            let degraded_objects: Int64?
+            let degraded_total: Int64?
+            let misplaced_objects: Int64?
+            let misplaced_total: Int64?
+            let recovering_bytes_per_sec: Int64?
+            let unfound_objects: Int64?
         }
         let health: Health
         let quorum: [Int]
@@ -205,6 +265,12 @@ enum CephOutput {
         let pools: [Pool]
     }
 
+    private struct Removal: Decodable {
+        let osd_id: Int64
+        /// `n/a` when Ceph can't tell.
+        let pg_count: String
+    }
+
     private struct AuthDump: Decodable { let auth_dump: [CephClusterSettings.Identity] }
     private struct RBDNamespace: Decodable { let name: String }
 }
@@ -239,6 +305,14 @@ enum OrchestratorKeyFile {
             lines += wanted
         }
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// The file without the orchestrator's key.
+    static func removingKey(from text: String) -> String {
+        var lines = lines(of: text)
+        guard let block = block(in: lines) else { return text }
+        lines.removeSubrange(block)
+        return lines.map { $0 + "\n" }.joined()
     }
 
     private static func lines(of text: String) -> [String] {
