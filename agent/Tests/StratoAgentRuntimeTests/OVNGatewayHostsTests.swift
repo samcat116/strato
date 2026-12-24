@@ -194,6 +194,21 @@ final class OVNGatewayHostsTests {
         }
     }
 
+    @Test("A gateway that an operator binds to another host while the agent asks outside stays as it is")
+    func operatorBindsMeanwhile() async throws {
+        try await withTwoHosts { agent, manager in
+            let start = ContinuousClock.now
+            let port = router.externalRouterPortName
+            try await agent.checkGateways(networkController: "ovn-nc", up: ["ovn-b"], at: start, inUse: { _ in [] })
+            try await agent.checkGateways(networkController: "ovn-nc", up: [], at: start + .seconds(5)) { _ in
+                _ = try await manager.createGatewayChassis(
+                    OVNGatewayChassis(name: "operator", chassis_name: "ovn-other", priority: 1), onRouterPort: port)
+                return []
+            }
+            #expect(try await order(manager).chassis == ["ovn-b", "ovn-other"])
+        }
+    }
+
     @Test("A replaced network controller can't move a gateway anymore")
     func replacedControllerMovesNothing() async throws {
         try await withTwoHosts { agent, manager in

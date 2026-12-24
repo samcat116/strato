@@ -146,8 +146,9 @@ extension NetworkServiceLinux {
         // Whether this is still the site's network controller is up to the database.
         try await withTopologyFence(topologyEpoch) {
             for move in moves {
-                // A sync may have changed it since.
-                let existing = try await gatewayChassisBindings(of: move.port)
+                // A sync or an operator may have changed it since.
+                guard let port = try await ovnManager.getLogicalRouterPort(named: move.port.name) else { continue }
+                let existing = try await gatewayChassisBindings(of: port)
                 guard existing.count == 1, existing[0].managed, existing[0].target.chassisName == move.from else {
                     continue
                 }
