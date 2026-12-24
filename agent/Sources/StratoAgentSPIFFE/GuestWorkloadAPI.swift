@@ -265,7 +265,7 @@ public actor GuestWorkloadAPI {
 
 /// What the host knows of the identity daemon inside a guest.
 public enum GuestIdentityPresence: Equatable, Sendable {
-    /// Not installed, not running, or refused because identity is off.
+    /// Not installed or not running.
     case absent
     case connected(forwarderVersion: String?)
     /// The last one to call speaks a channel version this host does not.
