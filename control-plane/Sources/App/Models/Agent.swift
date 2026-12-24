@@ -162,6 +162,11 @@ final class Agent: Model, Content, @unchecked Sendable {
     @OptionalField(key: "host_addresses")
     var hostAddresses: [String]?
 
+    /// The network ports of the host's cards, for operators to look at. Nil until
+    /// the agent has reported them.
+    @OptionalField(key: "network_ports")
+    var networkPorts: [HostNetworkPort]?
+
     /// Latest pressure/reclaim/swap snapshot reported by the agent. Every
     /// signal embeds availability, so nil is reserved for "no v59 sample has
     /// arrived yet" rather than overloading zero.
@@ -862,6 +867,14 @@ struct AgentResponse: Content {
     /// Descriptive hardware/platform/OS details for operator display; nil for
     /// agents that registered before host-info reporting.
     let hostInfo: HostInfo?
+    /// The network ports of the host's cards. Nil until the agent has reported
+    /// them, as with one too old to do it.
+    let networkPorts: [HostNetworkPort]?
+    /// The addresses of the host's own network devices, with their prefixes.
+    let hostAddresses: [String]?
+    /// Whether the host's connection to the site's outside network worked when
+    /// the agent last checked.
+    let uplinkReady: Bool?
     let siteId: UUID
     let organizationId: UUID?
     let organizationalUnitId: UUID?
@@ -967,6 +980,9 @@ struct AgentResponse: Content {
         self.memoryAccounting = agent.memoryAccounting
         self.resourceTelemetryReceivedAt = agent.resourceTelemetryReceivedAt
         self.hostInfo = agent.hostInfo
+        self.networkPorts = agent.networkPorts
+        self.hostAddresses = agent.hostAddresses
+        self.uplinkReady = agent.uplinkReady
         self.siteId = agent.$site.id
         self.organizationId = agent.$organization.id
         self.organizationalUnitId = agent.$organizationalUnit.id

@@ -95,6 +95,16 @@ extension Strato_Agent_V1_AgentHeartbeatMessage {
             }
         }
     }
+    var _jsonNetworkPorts: [Strato_Agent_V1_HostNetworkPort]? {
+        get { hasNetworkPorts ? (networkPorts.values) : nil }
+        set {
+            if let value = newValue {
+                self.networkPorts = Strato_Agent_V1_AgentHeartbeatMessageNetworkPortsSection.with { $0.values = value }
+            } else {
+                clearNetworkPorts()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_AgentRegisterMessage {
