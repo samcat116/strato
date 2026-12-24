@@ -24,8 +24,8 @@ semantics; the route declaration adds no replay or resource abstraction.
 ## Audited supported inventory
 
 This inventory was audited against main `7cb24c7b` for STR-359 / #1429.
-Placement retry was added in #1478 and guest configuration in #1441. The batch fork was added for STR-321. The 35 operations below correspond to
-OpenAPI `IdempotencyKey` parameters.
+Placement retry was added in #1478 and guest configuration in #1441. The 35 operations
+below correspond to OpenAPI `IdempotencyKey` parameters.
 
 | Method | Route | Claim path |
 | --- | --- | --- |

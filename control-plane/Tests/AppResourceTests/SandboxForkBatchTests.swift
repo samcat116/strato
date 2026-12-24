@@ -294,4 +294,26 @@ struct SandboxForkBatchTests {
         #expect(sandbox.execEnvironment(overlaying: nil) == ["TASK": "a", "MODEL": "m"])
         #expect(sandbox.execEnvironment(overlaying: ["TASK": "b"]) == ["TASK": "b", "MODEL": "m"])
     }
+
+    /// The size check has to see what the guest will be sent, not only what
+    /// the request carried.
+    @Test("A command is refused when the fork's variables push it past the guest frame")
+    func commandFrameCountsForkVariables() async throws {
+        struct Exec: Content { let command: [String] }
+        try await withFixture { fixture in
+            #expect(try await fixture.fork(Body(count: 1)).status == .accepted)
+            let fork = try #require(try await fixture.storedForks().first)
+            // Each slash is escaped on the wire, so this is about 1.6 MiB.
+            let slashes = String(repeating: "/", count: 4096)
+            fork.env = Dictionary(uniqueKeysWithValues: (0..<200).map { ("K\($0)", slashes) })
+            try await fork.save(on: fixture.app.db)
+            try await fixture.app.test(.POST, "/api/sandboxes/\(fork.requireID())/exec") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+                try req.content.encode(Exec(command: ["/bin/true"]))
+            } afterResponse: { response in
+                #expect(response.status == .badRequest)
+                #expect(response.body.string.contains("encode to"))
+            }
+        }
+    }
 }
