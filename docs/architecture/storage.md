@@ -598,6 +598,35 @@ backing chain. (The QGA freeze/thaw plumbing this section used to point at
 went with the process-QEMU driver in STR-136; a future implementation would
 drive quiescing through libvirt, which owns the guest-agent channel.)
 
+### Restoring a volume from a snapshot
+
+`POST /api/volumes/:id/snapshots/:snapshotId/restore` replaces a volume's data
+with the snapshot's, in both pool modes (STR-12). It needs `volume:restore` on
+the volume. The snapshot stays, and so do the volume's other snapshots. What was
+written since the snapshot is lost, unless another snapshot holds it.
+
+A restore is an edge, like a VM reboot: the volume is `available` before and
+after. So it is a counter, `restore_generation`, beside the snapshot's id
+(`DesiredVolumeState.restore`). The agent stores the last count it applied beside
+the data: in `<volumeId>/.restored-generation` for a `local` volume, in the image
+metadata of an RBD image. It restores when the wanted count is higher, and
+reports the stored count. Only that report completes the request.
+
+- **The VM must be shut down.** The API answers `409` otherwise, and the agent
+  holds the VM's lane for the whole restore. If somebody starts the VM meanwhile,
+  the start waits. It also waits after a failed restore, until one succeeds: the
+  data may be a mix of old and restored.
+- **The size stays.** A volume that grew since the snapshot keeps its size, with
+  empty space at the end.
+- **A snapshot that is being restored can't be deleted**, and a volume can't be
+  restored while a snapshot or clone of it is being made.
+- **A `local` restore writes a new file** and renames it over the volume, so it
+  needs free space for a second copy, and one that is cut short changes nothing.
+  It is refused for a volume that holds
+  [full-VM checkpoints](#full-vm-checkpoints), which live inside the replaced file.
+- **The agent must offer** `storage/volume-restore-v1`. An older one would ignore
+  the request, so the API refuses it.
+
 ### Full-VM checkpoints
 
 Volume snapshots above are disk-only. A **checkpoint** (issue #564) captures

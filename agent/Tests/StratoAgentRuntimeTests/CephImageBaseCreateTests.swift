@@ -14,6 +14,7 @@ private actor ImageBaseStorage: CephStorageBackend {
     private(set) var imports: [String] = []
     private(set) var snapshots: [String] = []
     private(set) var copies: [String] = []
+    private(set) var restores: [String] = []
     private var existing: Set<String> = []
 
     func addBase(_ id: String) { bases.insert(id) }
@@ -50,6 +51,11 @@ private actor ImageBaseStorage: CephStorageBackend {
         return "/unused"
     }
     func deleteSnapshot(volumeId _: String, snapshotId _: String) async throws {}
+    func restoreSnapshot(
+        volumeId _: String, snapshotId: String, attachment _: DiskAttachment, sizeBytes: Int64, generation: Int64
+    ) async throws {
+        restores.append("\(snapshotId) \(sizeBytes) \(generation)")
+    }
     func cloneVolume(
         sourceVolumeId _: String, sourceAttachment _: DiskAttachment, targetVolumeId: String
     ) async throws -> DiskAttachment {
@@ -122,6 +128,32 @@ struct CephImageBaseCreateTests {
         #expect(await storage.copies == [clone.volumeID])
     }
 
+    @Test("A volume is restored only when no VM can be writing it")
+    func restoreNeedsAStoppedVM() async throws {
+        let (agent, storage) = await makeAgent()
+        let (volume, snapshot) = (UUID(), UUID())
+        await storage.addVolume(volume.uuidString)
+        let desired = DesiredVolumeState(
+            volumeId: volume, desiredStatus: .present, generation: 2, sizeBytes: 7, format: "raw", storage: ceph(),
+            restore: DesiredRestore(generation: 3, snapshotId: snapshot))
+        let item = ReconcileWorkItem(
+            kind: .volume, id: volume.uuidString, generation: 2, steps: [.restore], target: .volume(desired))
+
+        // Its VM's state can't be read, so it may be running.
+        let holder = UUID()
+        await agent.recordCephVolumeInUse(desired, holder: holder)
+        await #expect {
+            try await agent.volumeReconcileRestore(item)
+        } throws: { error in
+            if case ConvergenceError.blocked = error { true } else { false }
+        }
+        #expect(await storage.restores.isEmpty)
+
+        await agent.forgetVM(holder)
+        try await agent.volumeReconcileRestore(item)
+        #expect(await storage.restores == ["\(snapshot.uuidString) 7 3"])
+    }
+
     private func ceph() -> DesiredVolumeStorage {
         .ceph(
             CephVolumeStorage(
@@ -164,6 +196,8 @@ extension Agent {
                     attachment: .file(path: "/unused/disk.raw", format: .raw))
             ]))
     }
+
+    fileprivate func forgetVM(_ id: UUID) { managedVMs[id.uuidString] = nil }
 
     fileprivate func installCephBackend(_ backend: any CephStorageBackend) {
         storageBackends = StorageBackendRegistry(

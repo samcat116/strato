@@ -25,7 +25,8 @@ struct VolumeReconciliationTests {
         format: String = "qcow2",
         source: DesiredVolumeSource? = nil,
         attachment: DesiredVolumeAttachment? = nil,
-        ioLimits: VolumeIOLimits? = nil
+        ioLimits: VolumeIOLimits? = nil,
+        restore: DesiredRestore? = nil
     ) -> DesiredVolumeState {
         DesiredVolumeState(
             volumeId: volumeId,
@@ -35,7 +36,8 @@ struct VolumeReconciliationTests {
             format: format,
             source: source,
             attachment: attachment,
-            ioLimits: ioLimits
+            ioLimits: ioLimits,
+            restore: restore
         )
     }
 
@@ -45,11 +47,13 @@ struct VolumeReconciliationTests {
         sizeBytes: Int64? = 10 << 30,
         attachedVMId: String? = nil,
         deviceName: String? = nil,
-        ioLimits: VolumeIOLimits? = VolumeIOLimits()
+        ioLimits: VolumeIOLimits? = VolumeIOLimits(),
+        restoredGeneration: Int64? = nil
     ) -> ObservedVolumeFacts {
         ObservedVolumeFacts(
             attachment: .file(path: path, format: format), sizeBytes: sizeBytes,
-            attachedVMId: attachedVMId, deviceName: deviceName, ioLimits: ioLimits)
+            attachedVMId: attachedVMId, deviceName: deviceName, ioLimits: ioLimits,
+            restoredGeneration: restoredGeneration)
     }
 
     /// Actuator double that holds volumes and records the steps driven at them.
@@ -751,6 +755,55 @@ struct VolumeReconciliationTests {
     func unwantedAttachmentIsDetached() {
         let observed = Self.facts(attachedVMId: UUID().uuidString, deviceName: "disk1")
         #expect(Reconciler.volumeSteps(desired: Self.desired(UUID()), observed: observed) == [.detach])
+    }
+
+    // MARK: - Restore (STR-12)
+
+    @Test("A restore comes after a detach, and before a resize or an attach")
+    func restoreOrder() {
+        let vm = UUID()
+        let restore = DesiredRestore(generation: 2, snapshotId: UUID())
+        let attachment = DesiredVolumeAttachment(vmId: vm, deviceName: .disk(1))
+        func steps(_ desired: DesiredVolumeState, _ observed: ObservedVolumeFacts) -> [ReconcileStep] {
+            Reconciler.volumeSteps(desired: desired, observed: observed)
+        }
+
+        let detached = Self.desired(UUID(), restore: restore)
+        #expect(steps(detached, Self.facts(attachedVMId: vm.uuidString, deviceName: "disk1")) == [.detach])
+        #expect(steps(detached, Self.facts(restoredGeneration: 1)) == [.restore])
+        #expect(steps(detached, Self.facts()) == [.restore], "an unread record is no proof of a restore")
+        #expect(steps(detached, Self.facts(restoredGeneration: 2)).isEmpty)
+
+        let attached = Self.desired(UUID(), sizeBytes: 20 << 30, attachment: attachment, restore: restore)
+        #expect(steps(attached, Self.facts(restoredGeneration: 0)) == [.restore])
+        #expect(!steps(attached, Self.facts(restoredGeneration: 2)).contains(.restore))
+    }
+
+    @Test("A VM does not start while one of its volumes waits for a restore")
+    func restoreHoldsTheVM() {
+        let (vm, boot, data) = (UUID(), UUID(), UUID())
+        let spec = VMSpec(
+            cpus: 1, memoryBytes: 1 << 30, boot: .disk(firmware: nil),
+            volumes: [
+                VolumeSpec(volumeId: boot, deviceName: .disk(0), readonly: false, bootOrder: 0),
+                VolumeSpec(volumeId: data, deviceName: .disk(1), readonly: false),
+            ])
+        func reason(dataRestored: Int64) -> String? {
+            VMBootVolumeDependency.pendingReason(
+                vmId: vm.uuidString, spec: spec,
+                desiredVolumes: [
+                    boot.uuidString: Self.desired(boot),
+                    data.uuidString: Self.desired(
+                        data, restore: DesiredRestore(generation: 1, snapshotId: UUID())),
+                ],
+                observedVolumes: [
+                    boot.uuidString: Self.facts(attachedVMId: vm.uuidString, deviceName: "disk0"),
+                    data.uuidString: Self.facts(
+                        attachedVMId: vm.uuidString, deviceName: "disk1", restoredGeneration: dataRestored),
+                ])
+        }
+        #expect(reason(dataRestored: 0)?.contains("being restored") == true)
+        #expect(reason(dataRestored: 1) == nil)
     }
 
     // MARK: - The blast-radius guard is per kind

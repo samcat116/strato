@@ -5,7 +5,7 @@ import { ResourceTable } from "@/components/ui/resource-table";
 import { formatDateTime } from "@/lib/format-time";
 
 import { useMemo } from "react";
-import { Trash2 } from "lucide-react";
+import { RotateCcw, Trash2 } from "lucide-react";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { volumesApi } from "@/lib/api/volumes";
 import { useAcceptedMutation } from "@/lib/hooks/use-accepted-mutation";
@@ -31,16 +31,48 @@ export function SnapshotTable({
   showVolumeColumn = true,
 }: SnapshotTableProps) {
   const { busyKey, run } = useAcceptedMutation();
-  const { permissions } = usePermissions(snapshots.filter((snapshot) => snapshot.id).map((snapshot) => ({
-    key: `delete:${snapshot.id}`,
-    action: "volume:snapshot",
-    node: { type: "volume_snapshot" as const, id: snapshot.id! },
-  })));
+  const { permissions } = usePermissions([
+    ...snapshots.filter((snapshot) => snapshot.id).map((snapshot) => ({
+      key: `delete:${snapshot.id}`,
+      action: "volume:snapshot",
+      node: { type: "volume_snapshot" as const, id: snapshot.id! },
+    })),
+    // Restoring overwrites the volume, so the volume decides who may do it.
+    ...[...new Set(snapshots.flatMap((snapshot) => snapshot.volumeId ?? []))].map((id) => ({
+      key: `restore:${id}`,
+      action: "volume:restore",
+      node: { type: "volume" as const, id },
+    })),
+  ]);
 
   const volumesById = useMemo(
     () => new Map(volumes.filter((v) => v.id).map((v) => [v.id!, v])),
     [volumes]
   );
+
+  const handleRestore = async (snapshot: VolumeSnapshot) => {
+    const { id, volumeId, name } = snapshot;
+    if (!id || !volumeId) return;
+    const volume = volumesById.get(volumeId);
+    const volumeName = volume?.name ?? "the volume";
+    const confirmed = await confirmAction({
+      title: `Restore ${volumeName} from ${name}?`,
+      description:
+        `Everything written to ${volumeName} since this snapshot is lost. To keep it, take another snapshot first.` +
+        (volume?.vmId ? " The VM that uses the volume must be shut down, and can start again when the restore is done." : ""),
+      confirmLabel: "Restore",
+    });
+    if (!confirmed) return;
+    await run({
+      intentKey: JSON.stringify(["POST", `/api/volumes/${volumeId}/snapshots/${id}/restore`, null]),
+      request: (idempotencyKey) => volumesApi.restoreSnapshot(volumeId, id, idempotencyKey),
+      watch: { kind: "restore", resourceKind: "volume", resourceName: volumeName },
+      errorMessage: "Failed to restore snapshot",
+      successMessage: `Restoring ${volumeName} from ${name}`,
+      onSuccess: () => onRefresh?.(),
+      busyKey: `restore:${id}`,
+    });
+  };
 
   const handleDelete = async (snapshot: VolumeSnapshot) => {
     const { id, volumeId, name } = snapshot;
@@ -136,6 +168,16 @@ export function SnapshotTable({
                 : "—"}
             </TableCell>
             <TableCell className="text-right">
+              {permissions[`restore:${snapshot.volumeId}`] && (
+                <RowAction
+                  icon={RotateCcw}
+                  label={`Restore ${snapshot.name}`}
+                  title="Restore"
+                  onClick={() => handleRestore(snapshot)}
+                  disabled={snapshot.status !== "available" || busyKey !== null}
+                  busy={busyKey === `restore:${snapshot.id}`}
+                />
+              )}
               {permissions[`delete:${snapshot.id}`] && (
                 <RowAction
                   icon={Trash2}

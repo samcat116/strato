@@ -1611,6 +1611,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/volumes/{volumeId}/snapshots/{snapshotId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The volume's id. */
+                volumeId: components["parameters"]["VolumeID"];
+                /** @description The volume snapshot's id. */
+                snapshotId: components["parameters"]["VolumeSnapshotID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore a volume from a snapshot
+         * @description Replaces the volume's data with the snapshot's. Everything written since the snapshot is lost, unless another snapshot holds it. The volume keeps its current size, its attachment and its other snapshots. If a VM uses the volume, it has to be shut down first, and it can't start again until the restore is done. Asynchronous: refetch the volume and read its `conditions`.
+         */
+        post: operations["restoreVolumeSnapshot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/networks": {
         parameters: {
             query?: never;
@@ -14317,6 +14342,31 @@ export interface operations {
         requestBody?: never;
         responses: {
             202: components["responses"]["AcceptedVolumeSnapshotMutation"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    restoreVolumeSnapshot: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Opaque caller-generated token for replay-safe mutation retries on this explicitly participating operation only. Unsupported mutation routes reject this header with `400` before handler side effects. Scoped to the authenticated principal and retained for 24 hours. Reuse with a different method, path, or JSON body is rejected with `422`. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The volume's id. */
+                volumeId: components["parameters"]["VolumeID"];
+                /** @description The volume snapshot's id. */
+                snapshotId: components["parameters"]["VolumeSnapshotID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: components["responses"]["AcceptedVolumeMutation"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];

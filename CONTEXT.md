@@ -284,13 +284,15 @@ use in code, tests, docs, and review. Architecture-level maps live in
 
 - **Edge nonce** — a monotonic count of how many times a verb with no durable
   state delta was requested (`DesiredVMState.rebootGeneration`,
-  `DesiredVMState.restore`, `DesiredSandboxState.restore`). It is separate from
-  the resource generation because replaying an edge is a second disruption.
+  `DesiredVMState.restore`, `DesiredSandboxState.restore`,
+  `DesiredVolumeState.restore`). It is separate from the resource generation
+  because replaying an edge is a second disruption.
 
 - **Applied-nonce record** — the edges the agent has consumed for a workload,
-  stored durably in `VMManifestStore`. No record is not zero: the desired
-  nonces are **adopted** without execution so registration cannot replay old
-  disruptive actions.
+  stored durably in `VMManifestStore`. A volume's is stored beside its data, and
+  there no record does mean zero. For workloads no record is not zero: the
+  desired nonces are **adopted** without execution so registration cannot replay
+  old disruptive actions.
 
 - **Superseded** — a reboot edge consumed without execution because a later
   stop or a boot made it moot. Restore edges are never superseded; they remain

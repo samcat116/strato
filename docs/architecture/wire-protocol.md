@@ -64,6 +64,8 @@ none, and ignores a volume source's `image_base_volume_id`: it imports the image
 `storage/ceph-live-clone-v1` (STR-12) says the agent clones a Ceph volume while a
 VM writes it. An agent without it would wait for that VM to be shut down, so the
 control plane refuses the clone instead.
+`storage/volume-restore-v1` (STR-12) says the agent applies a volume's `restore`.
+An agent without it ignores the field, so the control plane refuses the restore.
 `network/uplink-addresses-v1` (STR-425) says the agent applies a network's
 `uplink_address` fields. An agent without it ignores them, so the control plane
 reports the shared address as such instead of the assigned one.
@@ -302,6 +304,12 @@ are projected twice — here, and into `VMSpec.volumes` — so the two projectio
 of one fact cannot disagree; the volume lane is authoritative for realizing an
 attachment, and `VMSpec.volumes` is the boot-time convenience that rebuilds the
 same disk set.
+
+`restore` (STR-12) is a volume's edge nonce: a `DesiredRestore` of a count and the
+snapshot to put the data back to. The agent restores when the count is higher
+than the one stored beside the data, and reports the stored one as
+`restore_generation`. A report without the wanted count doesn't satisfy the
+volume's generation. See [storage.md](storage.md#restoring-a-volume-from-a-snapshot).
 
 `ObservedVolumeState` reports presence, the agent-chosen `DiskAttachment`, the
 volume's actual `sizeBytes` (v38+), the VM attachment, and the usual convergence

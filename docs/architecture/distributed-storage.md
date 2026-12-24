@@ -447,10 +447,17 @@ most 16 and every ancestor takes space until its last clone is gone.
 During an upgrade, an agent from before STR-12 can't delete a volume that has
 clones. The deletion waits until the agent is upgraded or the clones are gone.
 
-The parts still to come:
+**Restore** puts a volume's data back to one of its snapshots, with
+`rbd snap rollback`. Unlike a snapshot or a clone it copies data, so it takes
+longer the larger the volume is, and the VM must be shut down. `local` pools
+support it too; the rules that both share are in
+[storage.md](storage.md#restoring-a-volume-from-a-snapshot). A rollback also
+takes back the size that the volume had, so the agent grows it again afterwards.
+A rollback that is cut short leaves a mix of old and restored data. The agent
+does it again, and keeps the VM off until it has finished.
 
-- **Restore** — `rbd snap rollback`, which finally gives the modeled-but-
-  unimplemented `.restoring` status an agent operation behind it (#352).
+Still to come:
+
 - **Off-node backup** — `rbd export-diff` / `import-diff` to S3-compatible
   storage, incremental after the first full export. This closes the "the
   agent dies and its snapshots die with it" gap for good.

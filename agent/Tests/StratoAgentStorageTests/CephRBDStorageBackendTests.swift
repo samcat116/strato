@@ -84,6 +84,7 @@ private actor CephCommandRecorder {
     var failNextSnapshotCreateAfterMutation = false
     var failNextImportAfterMutation = false
     var failNextMove = false
+    var failNextMetadataSet = false
     var failNextSecretUndefine = false
     var failNextSecretSet = false
 
@@ -137,6 +138,10 @@ private actor CephCommandRecorder {
                 guard metadataIndex.advanced(by: 4) < arguments.endIndex else {
                     return failure("missing image metadata value")
                 }
+                if failNextMetadataSet {
+                    failNextMetadataSet = false
+                    return failure("metadata refused")
+                }
                 imageMetadata[image, default: [:]][key] =
                     arguments[metadataIndex.advanced(by: 4)]
                 return success()
@@ -163,8 +168,11 @@ private actor CephCommandRecorder {
                 guard allImagesExist || images.contains(image) || !names.isEmpty else {
                     return failure("rbd: error opening image: No such file or directory", status: 2)
                 }
-                let payload = names.map {
-                    ["name": $0, "protected": protectedSnapshots.contains("\(image)@\($0)") ? "true" : "false"]
+                let payload: [[String: Any]] = names.map {
+                    [
+                        "name": $0, "size": 2_097_152,
+                        "protected": protectedSnapshots.contains("\(image)@\($0)") ? "true" : "false",
+                    ]
                 }
                 let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("[]".utf8)
                 return ProcessResult(
@@ -292,6 +300,7 @@ private actor CephCommandRecorder {
     func failSnapshotCreateAfterMutation() { failNextSnapshotCreateAfterMutation = true }
     func failImportAfterMutation() { failNextImportAfterMutation = true }
     func failMoveOnce() { failNextMove = true }
+    func refuseNextMetadata() { failNextMetadataSet = true }
     func failSecretSetOnce() { failNextSecretSet = true }
     func failSecretUndefineOnce() { failNextSecretUndefine = true }
 
@@ -867,6 +876,36 @@ struct CephRBDStorageBackendTests {
                 Array($0.arguments.dropFirst(scope.count)) == ["rm", coordinate]
             })
         #expect(sourcePurge < sourceRemove)
+    }
+
+    @Test("A restore whose record was not written is done again")
+    func restoreIsRepeatedUntilRecorded() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ceph-restore-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let recorder = CephCommandRecorder()
+        let backend = makeBackend(root: root, recorder: recorder)
+        let snapshotId = "22222222-3333-4444-8555-666666666666"
+        let attachment = try await backend.createVolume(
+            volumeId: Self.volumeId, sizeBytes: 2 * 1024 * 1024, format: .raw)
+        _ = try await backend.createSnapshot(
+            volumeId: Self.volumeId, snapshotId: snapshotId, attachment: attachment)
+        func restore() async throws {
+            try await backend.restoreSnapshot(
+                volumeId: Self.volumeId, snapshotId: snapshotId, attachment: attachment,
+                sizeBytes: 2 * 1024 * 1024, generation: 4)
+        }
+
+        await recorder.refuseNextMetadata()
+        await #expect(throws: StorageBackendError.self) { try await restore() }
+        #expect(try await backend.restoredGeneration(volumeId: Self.volumeId) == 0)
+        try await restore()
+        try await restore()
+
+        #expect(try await backend.restoredGeneration(volumeId: Self.volumeId) == 4)
+        let calls = await recorder.invocations.map(\.arguments)
+        #expect(calls.count { $0.contains("rollback") } == 2)
+        #expect(!calls.contains { $0.contains("resize") }, "the snapshot is as large as the volume")
     }
 
     @Test("Clone replay resumes deterministic staging before publishing the target")

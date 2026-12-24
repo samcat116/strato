@@ -138,6 +138,61 @@ struct CephRBDClusterTests {
         #expect(try lab.images().isEmpty)
     }
 
+    @Test("Restoring a snapshot brings back its data once, at the size the volume has now")
+    func restoreSnapshot() async throws {
+        let lab = try CephLab()
+        defer { lab.cleanUp() }
+        let agent = lab.makeBackend()
+        let (volume, clone) = (UUID().uuidString, UUID().uuidString)
+        let (first, second) = (UUID().uuidString, UUID().uuidString)
+        let source = try await agent.createVolume(volumeId: volume, sizeBytes: CephLab.imageBytes, format: .raw)
+        func write() async throws -> UInt64 {
+            let writer = try lab.startWriter(volume)
+            try await Task.sleep(for: .milliseconds(200))
+            writer.stop()
+            return try lab.lastWrite(volume)
+        }
+        let atFirst = try await write()
+        _ = try await agent.createSnapshot(volumeId: volume, snapshotId: first, attachment: source)
+        try await agent.resizeVolume(attachment: source, newSizeBytes: 2 * CephLab.imageBytes)
+        let atSecond = try await write()
+        try #require(atSecond != atFirst)
+        _ = try await agent.createSnapshot(volumeId: volume, snapshotId: second, attachment: source)
+        func restore(_ snapshot: String, generation: Int64) async throws {
+            try await agent.restoreSnapshot(
+                volumeId: volume, snapshotId: snapshot, attachment: source,
+                sizeBytes: 2 * CephLab.imageBytes, generation: generation)
+        }
+        #expect(try await agent.restoredGeneration(volumeId: volume) == 0)
+
+        try await restore(first, generation: 1)
+        #expect(try lab.lastWrite(volume) == atFirst)
+        #expect(try await agent.volumeInfo(attachment: source).virtualSize == 2 * CephLab.imageBytes)
+        // Another host reads the record with the volume.
+        #expect(try await lab.makeBackend().restoredGeneration(volumeId: volume) == 1)
+
+        // Its VM wrote the volume again. A repeat of the same request keeps that.
+        let afterRestore = try await write()
+        try await restore(first, generation: 1)
+        #expect(try lab.lastWrite(volume) == afterRestore)
+
+        // A clone copies the metadata of its source, but was never restored.
+        _ = try await agent.cloneVolume(sourceVolumeId: volume, sourceAttachment: source, targetVolumeId: clone)
+        #expect(try await agent.restoredGeneration(volumeId: clone) == 0)
+
+        try await restore(second, generation: 2)
+        #expect(try lab.lastWrite(volume) == atSecond)
+        #expect(try lab.lastWrite(clone) == afterRestore)
+        await #expect(throws: StorageBackendError.self) {
+            try await restore(UUID().uuidString, generation: 3)
+        }
+        #expect(try await agent.restoredGeneration(volumeId: volume) == 2)
+
+        try await agent.deleteVolume(volumeId: volume)
+        try await agent.deleteVolume(volumeId: clone)
+        #expect(try lab.images().isEmpty)
+    }
+
     @Test("A long chain of clones ends in a full copy")
     func longCloneChainIsCut() async throws {
         let lab = try CephLab()

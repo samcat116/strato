@@ -258,8 +258,8 @@ enum SnapshotArtifactMutation {
 ///
 /// Shared by the API delete handlers and the retention sweep so an artifact
 /// that a fork depends on is refused identically whether a human or a clock
-/// asked. The only rule today is the sandbox lineage guard (issue #427); the
-/// other two families have no dependents.
+/// asked: a sandbox snapshot with live forks (issue #427), and a volume
+/// snapshot that its volume is being restored from (STR-12).
 enum SnapshotDeletionGuard {
     static func blocker<A: SnapshotArtifactResource>(
         for artifact: A, on db: any Database
