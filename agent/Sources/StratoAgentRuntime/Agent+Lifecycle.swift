@@ -393,6 +393,7 @@ extension Agent {
                     warmStartEnabled: configuration.sandboxWarmStart,
                     warmCacheBudgetBytes: configuration.sandboxWarmCacheMaxSizeBytes,
                     snapshotTransfer: snapshotTransfer,
+                    guestCredentials: guestCredentials,
                     suspensionRestoreTimeoutSeconds: configuration.sandboxSuspensionRestoreTimeoutSeconds,
                     idlePolicy: configuration.sandboxIdlePolicy,
                     automaticSuspensionTransport: SandboxIdleFenceTransport(

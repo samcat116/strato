@@ -88,8 +88,22 @@ struct GuestIdentityHarness: Sendable {
     func withClient<Result: Sendable>(
         _ body: @Sendable (GuestWorkloadAPIClient) async throws -> Result
     ) async throws -> Result {
+        try await GuestWorkloadAPIClient.run(path: path, body)
+    }
+}
+
+/// The two RPCs, as any SPIFFE client calls them.
+struct GuestWorkloadAPIClient: Sendable {
+    let client: GRPCClient<HTTP2ClientTransport.WrappedChannel>
+
+    static let securityHeader: Metadata = ["workload.spiffe.io": "true"]
+
+    /// Connect to the host's end of an identity channel and run `body`.
+    static func run<Result: Sendable>(
+        path: String, _ body: @Sendable (GuestWorkloadAPIClient) async throws -> Result
+    ) async throws -> Result {
         let transport = try await HTTP2ClientTransport.WrappedChannel.wrapping { configure in
-            let connection = try await connect()
+            let connection = try await GuestSideConnection.open(path: path)
             let reply = try await connection.hello(.init(role: .stream, forwarderVersion: "test"))
             guard reply == .ready else { throw GuestSideConnection.Unexpected.reply(reply) }
             let configured = try await connection.channel.eventLoop.flatSubmit {
@@ -100,13 +114,10 @@ struct GuestIdentityHarness: Sendable {
         }
         return try await withGRPCClient(transport: transport) { try await body(GuestWorkloadAPIClient(client: $0)) }
     }
-}
 
-/// The two RPCs, as any SPIFFE client calls them.
-struct GuestWorkloadAPIClient: Sendable {
-    let client: GRPCClient<HTTP2ClientTransport.WrappedChannel>
-
-    static let securityHeader: Metadata = ["workload.spiffe.io": "true"]
+    static func firstSVID(path: String) async throws -> Workload_X509SVID? {
+        try await run(path: path) { try await $0.firstSVID() }
+    }
 
     func fetchX509SVID<Result: Sendable>(
         metadata: Metadata = securityHeader,

@@ -338,7 +338,7 @@ extension FirecrackerSandboxRuntime {
                 // failures before destruction preserve the original guest.
                 if capturePaused && originalWasRunning {
                     try await managed.manager.resume()
-                    startLogFollow(sandboxId: sandboxId)
+                    await openGuestStreams(sandboxId: sandboxId)
                 }
                 if automatic {
                     // Resolve a possibly lost prepare response before removing
@@ -500,12 +500,13 @@ extension FirecrackerSandboxRuntime {
             guard identityMatches(response, sandboxId: sandboxId, expectedNonce: managed.identityNonce) else {
                 throw SandboxSuspensionGuard.GateError.stale
             }
+            sandboxes[sandboxId]?.guestControlProtocolVersion = response.controlProtocolVersion
             record = try await releaseAutomaticSuspensionFence(record)
             recordIdleResidency(sandboxId: sandboxId)
             record.phase = .resumed
             record.lastRestoreFailure = nil
             try saveSuspension(record)
-            startLogFollow(sandboxId: sandboxId)
+            await openGuestStreams(sandboxId: sandboxId)
             return
         }
         record.phase = .restoring

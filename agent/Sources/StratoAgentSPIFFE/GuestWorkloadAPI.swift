@@ -112,6 +112,12 @@ public actor GuestWorkloadAPI {
         return (id, stream)
     }
 
+    /// Whether the guest is meant to have a Workload API at all, issued or not.
+    var isOffering: Bool {
+        if case .withheld = state { return false }
+        return !isShutDown
+    }
+
     public func unsubscribe(_ id: UInt64) {
         subscribers.removeValue(forKey: id)?.finish()
     }
@@ -226,7 +232,13 @@ public actor GuestWorkloadAPI {
         await receive(.issuing)
     }
 
-    nonisolated func authorizeDelivery(_ credential: GuestCredential) throws {
+    /// Whether `credential` may be written to a client now, having recorded
+    /// that it is about to be. False once something newer has replaced it.
+    ///
+    /// On this actor so that records are made one at a time: two streams
+    /// recording an old and a new credential at once could leave the old expiry.
+    func authorizeDelivery(_ credential: GuestCredential) throws -> Bool {
+        guard !isShutDown, state == .issued(credential) else { return false }
         do {
             try beforeDelivery(credential)
         } catch {
@@ -235,6 +247,7 @@ public actor GuestWorkloadAPI {
                 metadata: ["error": .string("\(error)")])
             throw RPCError(code: .unavailable, message: "the host could not record this delivery")
         }
+        return true
     }
 
     private static var transportConfig: HTTP2ServerTransport.Custom<GuestConnectionIntake>.Config {
@@ -274,7 +287,7 @@ struct GuestWorkloadAPIService: RegistrableRPCService {
         ) { request, _ in
             try Self.requireSecurityHeader(request.metadata)
             return StreamingServerResponse { writer in
-                try await stream(to: writer, Self.svidResponse, beforeWrite: { try api.authorizeDelivery($0) })
+                try await stream(to: writer, Self.svidResponse, mayWrite: { try await api.authorizeDelivery($0) })
                 return [:]
             }
         }
@@ -295,7 +308,7 @@ struct GuestWorkloadAPIService: RegistrableRPCService {
     /// changes it, until the credential is withdrawn or the client leaves.
     private func stream<Message: Sendable & Equatable>(
         to writer: RPCWriter<Message>, _ message: @Sendable (GuestCredential) -> Message,
-        beforeWrite: @Sendable (GuestCredential) throws -> Void = { _ in }
+        mayWrite: @Sendable (GuestCredential) async throws -> Bool = { _ in true }
     ) async throws {
         let (id, states) = await api.states()
         try await withRPCCancellationHandler {
@@ -309,7 +322,7 @@ struct GuestWorkloadAPIService: RegistrableRPCService {
                 // A renewal does not change the bundles, and a source that
                 // reconnected may repeat itself. Neither is news to a client.
                 guard next != last else { continue }
-                try beforeWrite(credential)
+                guard try await mayWrite(credential) else { continue }
                 try await writer.write(next)
                 last = next
             }

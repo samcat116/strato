@@ -114,6 +114,24 @@ struct GuestControlProtocolTests {
         #expect(object.count == 2)
     }
 
+    @Test("The identity channel is switched by name, and the guest says which way it went")
+    func identityChannel() throws {
+        for enabled in [true, false] {
+            let line = GuestControlProtocol.Request.setIdentityChannel(enabled: enabled).encodedLine()
+            let object = try #require(try JSONSerialization.jsonObject(with: line) as? [String: Any])
+            #expect(object["type"] as? String == "set_identity_channel")
+            #expect(object["enabled"] as? Bool == enabled)
+            #expect(object.count == 2)
+            #expect(
+                try GuestControlProtocol.Response.decode(
+                    line: #"{"type":"identity_channel","nonce":"n","enabled":\#(enabled)}"#)
+                    == .identityChannel(nonce: "n", enabled: enabled))
+        }
+        #expect(throws: GuestControlError.self) {
+            try GuestControlProtocol.Response.decode(line: #"{"type":"identity_channel","nonce":"n"}"#)
+        }
+    }
+
     @Test("clock_synced decodes")
     func clockSyncedDecodes() throws {
         let response = try GuestControlProtocol.Response.decode(line: #"{"type":"clock_synced","nonce":"n"}"#)

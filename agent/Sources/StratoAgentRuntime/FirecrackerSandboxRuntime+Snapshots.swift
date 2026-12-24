@@ -112,7 +112,7 @@ extension FirecrackerSandboxRuntime {
         // could not serve them anyway. Exec sessions end terminally; the log
         // follow keeps its seq state for the resume.
         await closeExecSessions(sandboxId: sandboxId, reason: "sandbox checkpoint")
-        await stopLogFollow(sandboxId: sandboxId, retire: false)
+        await drainGuestStreams(sandboxId: sandboxId)
 
         let wasRunning = info.state == .running
         if wasRunning {
@@ -126,7 +126,7 @@ extension FirecrackerSandboxRuntime {
                 // Unconditionally send the idempotent Resumed transition to
                 // every vCPU before surfacing the checkpoint failure (STR-205).
                 await resumeAfterFailedPause(managed: managed, sandboxId: sandboxId)
-                startLogFollow(sandboxId: sandboxId)
+                await openGuestStreams(sandboxId: sandboxId)
                 throw error
             }
         }
@@ -170,14 +170,14 @@ extension FirecrackerSandboxRuntime {
             try? FileManager.default.removeItem(atPath: archiveDir)
             if wasRunning {
                 try? await managed.manager.resume()
-                startLogFollow(sandboxId: sandboxId)
+                await openGuestStreams(sandboxId: sandboxId)
             }
             throw error
         }
 
         if mode == .resume, wasRunning {
             try await managed.manager.resume()
-            startLogFollow(sandboxId: sandboxId)
+            await openGuestStreams(sandboxId: sandboxId)
         }
         // `mode == .stop` leaves the microVM paused — exactly the state a
         // control-plane stop produces, so the sandbox converges to `stopped`
@@ -306,7 +306,7 @@ extension FirecrackerSandboxRuntime {
 
         // The current guest is about to be replaced wholesale.
         await closeExecSessions(sandboxId: sandboxId, reason: "sandbox restore")
-        await stopLogFollow(sandboxId: sandboxId, retire: false)
+        await drainGuestStreams(sandboxId: sandboxId)
 
         // Tear down the current Firecracker process. For a jailed sandbox
         // this removes the whole chroot subtree, which the staging below
@@ -437,7 +437,7 @@ extension FirecrackerSandboxRuntime {
         await resyncGuestClock(sandboxId: sandboxId, udsPath: managed.vsockUdsPath)
 
         recordIdleResidency(sandboxId: sandboxId)
-        startLogFollow(sandboxId: sandboxId)
+        await openGuestStreams(sandboxId: sandboxId)
         logger.info(
             "Sandbox restored from snapshot",
             metadata: ["strato.sandbox.id": .string(sandboxId), "snapshotId": .string(snapshotId)])

@@ -813,7 +813,7 @@ extension FirecrackerSandboxRuntime {
                 guestControlProtocolVersion: health.controlProtocolVersion,
                 jail: plan, networkAttachments: networkAttachments,
                 manager: manager, lastExitCode: nil)
-            startLogFollow(sandboxId: sandboxId)
+            await openGuestStreams(sandboxId: sandboxId)
             logger.info(
                 "Sandbox fork restored and re-identified",
                 metadata: [
@@ -1011,7 +1011,7 @@ extension FirecrackerSandboxRuntime {
         // The guest is confirmed up: ship its workload output from here on
         // (resuming from the last seq this host saw, so a pause/resume cycle
         // doesn't drop or duplicate lines).
-        startLogFollow(sandboxId: sandboxId)
+        await openGuestStreams(sandboxId: sandboxId)
     }
 
     /// Launch the real workload into a warm-held guest (issue #426): resync
@@ -1160,7 +1160,7 @@ extension FirecrackerSandboxRuntime {
         // the latter. The log follow keeps its seq/partial-line state so a
         // later boot resumes cleanly.
         await closeExecSessions(sandboxId: sandboxId, reason: "sandbox stopped")
-        await stopLogFollow(sandboxId: sandboxId, retire: false)
+        await drainGuestStreams(sandboxId: sandboxId)
 
         // Firecracker cannot stop-and-keep-state, so a "stopped" sandbox is a
         // paused microVM. Only a running one needs pausing; a not-started or
@@ -1239,6 +1239,7 @@ extension FirecrackerSandboxRuntime {
                 }
                 sandboxes[sandboxId]?.guestControlProtocolVersion =
                     capability.controlProtocolVersion
+                await openGuestStreams(sandboxId: sandboxId)
             }
             return status
         }
@@ -1363,7 +1364,7 @@ extension FirecrackerSandboxRuntime {
             // final output is still buffered guest-side). Seq state from a
             // previous incarnation is gone, so this resumes from the oldest
             // retained ring-buffer record.
-            startLogFollow(sandboxId: sandboxId)
+            await openGuestStreams(sandboxId: sandboxId)
         }
         logger.info(
             "Sandbox re-adopted",

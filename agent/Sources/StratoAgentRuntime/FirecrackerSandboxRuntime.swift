@@ -1,6 +1,7 @@
 import Foundation
 import Logging
 import StratoAgentCore
+import StratoAgentSPIFFE
 import StratoShared
 
 #if os(Linux)
@@ -240,8 +241,13 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
     var suspensionStore: SandboxSuspensionStore {
         SandboxSuspensionStore(directory: sandboxStoragePath + "/suspension-records")
     }
-    /// What identity credentials each sandbox has been handed (STR-382).
-    /// Identity delivery (STR-170) must record here before it delivers.
+    /// Where sandboxes' identities come from (STR-168).
+    let guestCredentials: any GuestCredentialSource
+    /// Open while a sandbox's guest can be talked to; see `openGuestStreams`.
+    /// The nonce is the guest's, so a replacement is not taken for it.
+    var identityChannels: [String: (identityNonce: String, channel: SandboxIdentityChannel)] = [:]
+    /// What identity credentials each sandbox has been handed (STR-382). The
+    /// identity channel records here before it delivers.
     var credentialLedger: SandboxCredentialLedger {
         SandboxCredentialLedger(directory: sandboxStoragePath + "/credential-records")
     }
@@ -309,6 +315,7 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
         warmStartEnabled: Bool = true,
         warmCacheBudgetBytes: Int64? = nil,
         snapshotTransfer: SnapshotArtifactTransfer? = nil,
+        guestCredentials: any GuestCredentialSource = DisabledGuestCredentialSource(),
         burstableEnforcement: WorkloadResourceClassEnforcement? = nil,
         suspensionRestoreLimit: Int = 2,
         suspensionRestoreTimeoutSeconds: Int = StageBudget.checkpointSeconds,
@@ -345,6 +352,7 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
         self.requiresJailUID = jailNewSandboxes
         self.jailerBlockedReason = jailerBlockedReason
         self.snapshotTransfer = snapshotTransfer
+        self.guestCredentials = guestCredentials
         // Unjailed warm start cannot work (see `warmStartActive`); requesting
         // it on an unjailed runtime silently degrades to cold boots.
         self.warmStartActive = warmStartEnabled && jailNewSandboxes
@@ -407,6 +415,7 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
 
     func prepareJailUIDRelease(for sandboxId: String, jailUID: UInt32?) async throws {
         let plan = try jailUID.map { try jailPlan(for: sandboxId, recordedUID: $0) }
+        await closeIdentityChannel(sandboxId: sandboxId, guestIsLive: false)
         do {
             try await client.destroyVM(vmId: sandboxId)
         } catch FirecrackerError.vmNotFound {
@@ -426,6 +435,7 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
         if let plan {
             try await removeJailArtifactsForUIDRelease(plan)
         }
+        try? FileManager.default.removeItem(atPath: identitySocketPath(vsockUdsPath: vsockUDSPath(sandboxId)))
         // A failed create ends here and never reaches `deleteSandbox`.
         try credentialLedger.removeIfNoneHeld(sandboxId: sandboxId)
         sandboxes.removeValue(forKey: sandboxId)

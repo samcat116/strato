@@ -11,7 +11,7 @@ import Testing
 struct SandboxCredentialLedgerTests {
     private let sandboxId = UUID().uuidString
     /// A guest protocol that could carry identity; none ships yet.
-    private let identityCapable = SandboxGuestControlProtocol.idlePolicyVersion + 1
+    private let identityCapable = SandboxGuestControlProtocol.identityVersion
 
     private func withLedger(_ body: (SandboxCredentialLedger, String) throws -> Void) throws {
         let directory = NSTemporaryDirectory() + "credential-ledger-" + UUID().uuidString

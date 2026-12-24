@@ -69,6 +69,11 @@ pub const MAX_IDENTITY_BYTES: usize = 256;
 /// carries that sandbox's address in kernel memory, and re-addressing it in
 /// place is what makes warm start and fork work for networked sandboxes.
 pub const CONTROL_PROTOCOL_VERSION: u32 = 4;
+/// v6 (STR-170) adds [`Request::SetIdentityChannel`]. Only the sandbox init
+/// speaks it: a VM's identity daemon is a process of its own. The host reads
+/// the version as "this guest may be handed credentials", which is what makes
+/// it hold back forks of its checkpoints.
+pub const IDENTITY_PROTOCOL_VERSION: u32 = 6;
 pub const GUEST_CONFIG_CAPABILITY: &str = "guest_config_convergence";
 
 /// Default for [`Request::Exec`]'s `tty` when the host omits it.
@@ -162,6 +167,12 @@ pub enum Request {
     SyncClock {
         /// Current host wall-clock time as nanoseconds since the Unix epoch.
         unix_nanos: i64,
+    },
+    /// Open or close the guest's Workload API socket (v6, STR-170). The host
+    /// opens it once it knows which sandbox this guest is, and closes it
+    /// before a checkpoint. Answered with [`Response::IdentityChannel`].
+    SetIdentityChannel {
+        enabled: bool,
     },
     /// Launch the workload in a guest booted with `warm_hold` (v4, issue
     /// #426 warm start). Sent by the host after restoring a warm-template
@@ -341,6 +352,9 @@ pub enum Response {
     /// Reply to [`Request::Reidentify`]. All later identity-bearing responses
     /// echo the target sandbox id and nonce.
     Reidentified { nonce: String },
+    /// Reply to [`Request::SetIdentityChannel`]. After a close, no identity
+    /// connection is left in either direction.
+    IdentityChannel { nonce: String, enabled: bool },
     /// The request could not be decoded, is not valid for the connection's
     /// role, or the exec spawn failed.
     Error { nonce: String, message: String },
@@ -363,6 +377,7 @@ impl Response {
             | Response::ClockSynced { nonce }
             | Response::Launched { nonce }
             | Response::Reidentified { nonce }
+            | Response::IdentityChannel { nonce, .. }
             | Response::IdleError { nonce, .. }
             | Response::IdleActivity { nonce, .. }
             | Response::IdleFence { nonce, .. }
@@ -645,6 +660,26 @@ mod tests {
             .trim(),
             r#"{"type":"reidentified","nonce":"new"}"#
         );
+    }
+
+    #[test]
+    fn identity_channel_round_trips() {
+        for enabled in [true, false] {
+            let line = format!(r#"{{"type":"set_identity_channel","enabled":{enabled}}}"#);
+            let request = decode_request(&line).expect("decode");
+            assert_eq!(request, Request::SetIdentityChannel { enabled });
+            let response = Response::IdentityChannel {
+                nonce: "n-1".into(),
+                enabled,
+            };
+            assert_eq!(response.nonce(), "n-1");
+            assert_eq!(
+                encode_line(&response).trim(),
+                format!(r#"{{"type":"identity_channel","nonce":"n-1","enabled":{enabled}}}"#)
+            );
+        }
+        // Which way to switch is never assumed.
+        assert!(decode_request(r#"{"type":"set_identity_channel"}"#).is_err());
     }
 
     /// The fork target's own addressing rides the same request that rotates
