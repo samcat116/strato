@@ -238,7 +238,8 @@ Used for:
 - Release ARM64 Swift binaries + Docker images (`ubuntu-24.04-arm`; the arm64
   Swift build runs inside the pinned `swift:6.4.0-noble` container so it links
   against the same runtime the Dockerfiles ship)
-- macOS binary builds (`macos-15`, with the Swift 6.4.0 release toolchain)
+- macOS binary builds (`macos-26`, whose default Xcode has the macOS 26 SDK that
+  swift-certificates needs, with the Swift 6.4.0 release toolchain)
 
 This hybrid approach:
 - Lets Swift jobs scale out on the ARC runner set instead of queueing on one machine
