@@ -237,7 +237,7 @@ jobs:
   # bump's first-ever run (v0.1.1) was the first time any of it executed, and
   # it failed, after the release was already public.
   #
-  # This leg closes that: render the LAST STABLE RELEASE's real formula and run
+  # This leg closes that: render the LAST COMPLETE STABLE RELEASE's real formula and run
   # the same two scripts the release job runs, against real assets. A macOS
   # runner is required for brew and gives the macos-arm64 leg — the asset most
   # brew users install. Nothing is published; the push script is not called.
@@ -255,25 +255,36 @@ jobs:
       # Prereleases are skipped for the same reason the release job skips them:
       # the tap only ever carries stable versions, so an rc is not what this
       # should be proving against.
-      - name: Resolve the last stable release
+      - name: Resolve the last complete stable release
         id: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
-          tag="$(gh release list --exclude-drafts --exclude-pre-releases \
-            --limit 1 --json tagName --jq '.[0].tagName // empty')"
+          # The newest stable release that has every CLI file. A release whose
+          # build failed for one platform never reaches the tap, so there is no
+          # formula of it to install.
+          tag=""
+          while read -r candidate; do
+            assets="$(gh release view "$candidate" --json assets --jq '.assets[].name')"
+            missing=""
+            for platform in macos-arm64 linux-x86_64 linux-arm64; do
+              grep -qx "strato-cli-${platform}.tar.gz.sha256" <<< "$assets" \
+                || missing+=" ${platform}"
+            done
+            if [ -z "$missing" ]; then
+              tag="$candidate"
+              break
+            fi
+            echo "::warning::${candidate} has no CLI files for:${missing}; trying the release before it"
+          done < <(gh release list --exclude-drafts --exclude-pre-releases \
+            --limit 10 --json tagName --jq '.[].tagName')
 
-          # Neither case is a failure: a repo with no stable release yet, or
-          # one whose latest predates the strato-cli-* assets (STR-45), has
-          # nothing to install. Warn rather than skip quietly — a permanently
-          # green job that tests nothing is worse than a visible gap.
+          # Not a failure: a repo with no such release yet has nothing to
+          # install. Warn rather than skip quietly — a permanently green job
+          # that tests nothing is worse than a visible gap.
           if [ -z "$tag" ]; then
-            echo "::warning::no stable release to smoke-test the formula against"
-          elif ! gh release view "$tag" --json assets --jq '.assets[].name' \
-              | grep -q '^strato-cli-.*\.tar\.gz\.sha256$'; then
-            echo "::warning::${tag} predates the strato-cli-* assets; skipping the install smoke test"
-            tag=""
+            echo "::warning::no complete stable release to smoke-test the formula against"
           fi
 
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"

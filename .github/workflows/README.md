@@ -70,8 +70,8 @@ coverage. The workflows below do not repeat them.
 Runs on pull requests, for what Dagger does not cover:
 - Shell scripts (`deploy/agent/**`, `deploy/compose/**/*.sh`): syntax, shellcheck
   and behavioral tests, including a real handshake with the Compose Envoy config
-- Homebrew formula: render the template, then install the last stable release's
-  formula on macOS
+- Homebrew formula: render the template, then install the formula of the last
+  stable release that has every CLI file, on macOS
 - `Package.resolved` macOS drift check (`macos-15`, ~90s, compiles nothing) —
   the one gating step of the deleted macOS agent job. The manifest gates
   Linux-only products with `.when(platforms:)` rather than `#if os(Linux)`, so
