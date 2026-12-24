@@ -334,6 +334,25 @@ spec:
               value: "{{ .Values.spire.controlPlane.guestIdentity.defaultTTLSeconds }}"
             - name: GUEST_IDENTITY_JWT_MAX_TTL
               value: "{{ .Values.spire.controlPlane.guestIdentity.maximumTTLSeconds }}"
+            {{- with include "strato-control-plane.keyServiceAddress" . }}
+            # Where the keys behind guest certificates are. Unset, no
+            # certificate can be turned on for a guest.
+            - name: KEY_SERVICE_ADDRESS
+              value: {{ . | quote }}
+            - name: KEY_SERVICE_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "strato-control-plane.keyServiceSecretName" $ }}
+                  key: control-plane-secret
+            {{- if include "strato-control-plane.keyServiceCA" $ }}
+            - name: KEY_SERVICE_CA_CERT_PATH
+              value: /etc/strato/key-service/ca.crt
+            {{- end }}
+            - name: GUEST_CERTIFICATE_TTL
+              value: "{{ $.Values.keyService.certificateTTLSeconds.vm }}"
+            - name: GUEST_SANDBOX_CERTIFICATE_TTL
+              value: "{{ $.Values.keyService.certificateTTLSeconds.sandbox }}"
+            {{- end }}
             {{- if .Values.spire.controlPlane.serverPublicAddress }}
             # Public address remote nodes dial for attestation (explicit override).
             - name: SPIRE_SERVER_PUBLIC_ADDRESS
@@ -419,11 +438,16 @@ spec:
           {{- include "strato-control-plane.probe" (dict "probe" .Values.readinessProbe "kind" "readiness" "defaultPath" "/health/ready" "defaults" (dict "initialDelaySeconds" 5 "periodSeconds" 5 "timeoutSeconds" 5 "successThreshold" 1 "failureThreshold" 3)) | nindent 10 }}
           {{- $spireBundle := and .Values.spire.enabled .Values.spire.notifier.k8sbundle.enabled }}
           {{- $workloadApi := and .Values.spire.enabled .Values.spire.controlPlane.workloadApi.enabled }}
-          {{- if or .Values.strato.database.tlsCACert $spireBundle $workloadApi }}
+          {{- if or .Values.strato.database.tlsCACert $spireBundle $workloadApi (include "strato-control-plane.keyServiceCA" .) }}
           volumeMounts:
             {{- if .Values.strato.database.tlsCACert }}
             - name: db-tls-ca
               mountPath: /etc/strato/db-tls
+              readOnly: true
+            {{- end }}
+            {{- if include "strato-control-plane.keyServiceCA" . }}
+            - name: key-service-ca
+              mountPath: /etc/strato/key-service
               readOnly: true
             {{- end }}
             {{- if $spireBundle }}
@@ -441,7 +465,7 @@ spec:
           {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
-      {{- if or (and .Values.spire.enabled .Values.spire.envoy.enabled) .Values.strato.database.tlsCACert $spireBundle $workloadApi }}
+      {{- if or (and .Values.spire.enabled .Values.spire.envoy.enabled) .Values.strato.database.tlsCACert $spireBundle $workloadApi (include "strato-control-plane.keyServiceCA" .) }}
       volumes:
         {{- if and .Values.spire.enabled .Values.spire.envoy.enabled }}
         - name: envoy-config
@@ -470,6 +494,15 @@ spec:
         - name: db-tls-ca
           secret:
             secretName: {{ include "strato-control-plane.fullname" . }}-db-tls-ca
+        {{- end }}
+        {{- if include "strato-control-plane.keyServiceCA" . }}
+        # Only the CA: the unseal key in the same Secret is not this pod's.
+        - name: key-service-ca
+          secret:
+            secretName: {{ include "strato-control-plane.keyServiceSecretName" . }}
+            items:
+              - key: ca.crt
+                path: ca.crt
         {{- end }}
       {{- end }}
       {{- with .Values.nodeSelector }}

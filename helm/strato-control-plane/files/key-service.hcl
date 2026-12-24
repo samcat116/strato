@@ -1,0 +1,1 @@
+../../../deploy/compose/key-service/strato.hcl

@@ -1,6 +1,10 @@
 # Guest Identity (Proposal)
 
-**Status: design proposal, with the VM principal and JWT path shipped.** The node-side attestation
+**Status: design proposal, with the VM principal, the JWT path and certificate
+issuance built.** Certificates come from the control plane and a key service
+([Certificates](#certificates), STR-167 and STR-168), not from SPIRE's delegated
+identity API as this page first proposed. Where the two differ, that section is
+current. Serving them inside a guest is STR-169 to STR-172. The node-side attestation
 mechanism has been proven against a real SPIRE 1.9.6 server and agent with a
 spike (`strato-agent spiffe-delegated-probe` — see
 [What the spike proved](#what-the-spike-proved)). The **principal half for VMs**
@@ -35,6 +39,57 @@ to a customer is between "we hand you a certificate" and "your workloads speak
 SPIFFE and it just works": the first means writing Strato-specific rotation
 handling into every service, the second means Envoy, go-spiffe, java-spiffe, and
 spiffe-helper work unmodified.
+
+## Certificates
+
+Certificates are off for every guest until someone turns them on. Then:
+
+1. **The organization gets a certificate authority**, if it has none. Its key is
+   created in the [key service](../deployment/key-service.md) and never leaves it
+   ([ADR 0018](../adr/0018-key-service-for-guest-certificates.md)).
+2. **The guest gets a name** in the organization's trust domain,
+   `spiffe://org-<16 hex digits>.<platform domain>/vm/<id>` or `/sandbox/<id>`.
+   Turning certificates off and on again keeps it.
+3. **The host is told** in the next desired state, in the guest's
+   `guest_certificate`: the name, and the guest's *placement generation*.
+4. **The host asks for a certificate**: `POST /agent/vms/{id}/x509-svid` or
+   `/agent/sandboxes/{id}/x509-svid` on the agent mTLS listener, with the
+   placement generation and a signing request for a key that it has just made.
+5. **It renews** at about half of the lifetime, each time with a new key.
+
+### Who may be issued one
+
+The control plane checks its own database on every request. The host supplies only
+the guest's ID, the generation and a public key.
+
+| Check | Answer if it fails | The host then |
+| --- | --- | --- |
+| The guest exists, is placed on this host, and is registered | `404`, always the same text | Withdraws |
+| The generation is the guest's current one | `409` | Withdraws |
+| The guest is meant to be running (a VM may be paused) | `409` | Withdraws |
+| Certificates are on, and the name is in the domain of the organization that owns the guest's project now | `403` | Withdraws |
+| The key service signs | `503` | Keeps the last certificate and tries again |
+
+**The placement generation** (`vms.placement_generation` and its sandbox twin)
+goes up each time a guest's host changes. A database trigger keeps it, so no code
+path that moves a guest can forget. A host that lost a guest and got it back can't
+use what it knew from the first time.
+
+A project that moves to another organization stops getting certificates until
+someone turns them on again, which gives each guest a name in the new domain.
+Every request leaves an audit event with the action `mint_x509_svid`, and counts
+in `strato_guest_certificates_total{guest,outcome}`.
+
+### What a certificate looks like
+
+One URI name and nothing else: no subject, digital signature only, not an
+authority. It lives an hour for a VM and 15 minutes for a sandbox, and the root is
+sent beside it as the trust bundle. The bundle has a sequence number that goes up
+when the root changes.
+
+A certificate can't be revoked. Turning certificates off, stopping the guest or
+moving it stops renewal and withdraws it from the guest, but a copy taken before
+that works until it expires.
 
 ## The invariant this inherits
 
@@ -231,19 +286,16 @@ would silently follow the rename.
 **The organization's trust domain, not the platform's.** Guest identities belong
 in a domain of the organization's own,
 so a customer's workloads mTLS with each other without ever chaining to the
-platform CA that also signs Strato's own infrastructure. That is not built: a
-first version was removed unused (see
-[control-plane](./control-plane.md#trust-domain)), and STR-55 and STR-166 register
-every guest in the platform domain. That is a **degraded** mode, not an
-equivalent one, and the feature should say so rather than quietly cross-signing
-tenants under one root.
+platform CA that also signs Strato's own infrastructure. A guest's
+[certificate](#certificates) is in that domain. Its registration, which STR-55 and
+STR-166 write, keeps a name in the platform domain, and that is the one Strato
+authorizes and puts in JWT-SVIDs.
 
 **The choice is frozen at create.** The URI is composed once, when the
 registration row is written, and never moves — a SPIFFE ID that can be re-pointed
-is the same lie a mutable name would be. Every guest registered today is in the
-platform domain, so moving to organization domains needs a migration that
-rewrites `spiffe_id`, and that is only possible for names no SVID has been issued
-under.
+is the same lie a mutable name would be. The certificate name is composed when
+certificates are turned on, and changes only if the guest's project has moved to
+another organization by the next time.
 
 Both prefixes are reserved in `WorkloadRegistry.validateRegistrable` exactly as
 `/agent/` is, so a system administrator cannot hand-register a URI that a guest

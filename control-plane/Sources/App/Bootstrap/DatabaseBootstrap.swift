@@ -300,5 +300,8 @@ extension Application {
         migrations.add(AddSiteUplinkPeering())
         // STR-448: announcing a network's private subnets at a BGP site.
         migrations.add(AddNetworkAnnouncements())
+        // STR-167: guest certificates, the organization roots they chain to, and
+        // the placement count that fences them.
+        migrations.add(AddGuestCertificateIssuance())
     }
 }

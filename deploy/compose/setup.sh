@@ -2,8 +2,9 @@
 #
 # First-run setup for the Strato single-host deployment.
 # Generates a .env file with strong random secrets. Idempotent: if .env
-# already exists it is left untouched (regenerating the database password
-# would strand the already-initialized PostgreSQL volume).
+# already exists nothing in it is changed (regenerating the database password
+# would strand the already-initialized PostgreSQL volume). Secrets that a newer
+# version needs are added at its end.
 #
 # Usage:
 #   ./setup.sh                            # localhost, port 80
@@ -30,7 +31,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     -h|--help)
-      sed -n '3,11p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '3,12p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -40,8 +41,28 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+key_service_secrets() {
+  cat <<EOF
+# --- Key service (signs VM and sandbox certificates) ---
+# Encrypts the key service's volume. If it is lost, so is every organization's
+# signing key: back it up together with the volume, but not in the same place.
+KEY_SERVICE_UNSEAL_KEY=$(openssl rand -hex 32)
+# How the control plane signs in to it, and how an operator does. Both are read
+# only when it first starts, so changing them here later has no effect.
+KEY_SERVICE_SECRET=$(openssl rand -hex 32)
+KEY_SERVICE_OPERATOR_PASSWORD=$(openssl rand -hex 32)
+EOF
+}
+
 if [[ -f .env ]]; then
-  echo ".env already exists — leaving it untouched."
+  echo ".env already exists — leaving its settings untouched."
+  # The one thing it adds: a .env from before the key service existed has none
+  # of its secrets, and the stack refuses to start without them.
+  if ! grep -q '^KEY_SERVICE_UNSEAL_KEY=' .env; then
+    command -v openssl >/dev/null 2>&1 || { echo "Error: openssl is required to generate secrets." >&2; exit 1; }
+    { echo; key_service_secrets; } >> .env
+    echo "Added the key service's secrets to .env. Back up the new KEY_SERVICE_UNSEAL_KEY."
+  fi
   echo "To reconfigure non-secret settings, edit .env directly."
   # Upgrade guard: agents now authenticate over Envoy mTLS on :${AGENT_MTLS_PORT},
   # so EXTERNAL_HOSTNAME must carry that port. A .env generated before this
@@ -117,6 +138,8 @@ STRATO_SECRET_ENCRYPTION_KEYS_PREVIOUS=
 # Lets the outside DNS exporter read the zones it serves. Only used with
 # COMPOSE_PROFILES=dns; see docs/deployment/docker-compose.md.
 DNS_EXPORT_TOKEN=$(openssl rand -hex 32)
+
+$(key_service_secrets)
 
 # --- Hostname / WebAuthn ---
 # The exact origin users visit in the browser. Passkey registration fails if

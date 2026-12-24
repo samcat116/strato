@@ -34,6 +34,8 @@ struct OpenAPISpecDriftTests {
         "GET /dns-export/zones",
         "GET /agent/update/v1",
         "POST /agent/vms/{}/jwt-svid",
+        "POST /agent/vms/{}/x509-svid",
+        "POST /agent/sandboxes/{}/x509-svid",
         "POST /agent/sandboxes/{}/idle-admission",
         "GET /api/vms/{}/console",
         "POST /api/vms/{}/console/vnc",

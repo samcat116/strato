@@ -170,10 +170,11 @@ directly and run `docker compose up -d`.
 | `db` | PostgreSQL 16 | Control-plane DB (durable truth, including authorization data) |
 | `valkey` | Coordination + sessions | Required by the control plane (agent presence, sweep locks, scheduler reservations); password-protected. Backs both stores by default — see [Splitting session storage](#splitting-session-storage) |
 | `control-plane` | API + core | Runs DB migrations automatically at startup |
+| `key-service` | OpenBao | Creates and keeps the keys that sign VM and sandbox certificates. Its volume and `KEY_SERVICE_UNSEAL_KEY` [need a backup](/deployment/key-service#back-up) |
 | `frontend` | Web UI | Next.js |
 | `proxy` | nginx | Browser-facing entry point |
 | `envoy` | Agent mTLS front | Terminates agent mTLS on `:8443`; reaches the control plane over loopback |
-| `control-plane-netns` | Shared network namespace | Runs nothing but `sleep`; `control-plane`, `envoy` and `spire-api-bridge` live in its network namespace (see [Restarts and health](#restarts-and-health)) |
+| `control-plane-netns` | Shared network namespace | Runs nothing but `sleep`; `control-plane`, `envoy`, `key-service` and `spire-api-bridge` live in its network namespace (see [Restarts and health](#restarts-and-health)) |
 | `spire-server`, `spire-bootstrap`, `spire-agent-cp`, `spire-api-bridge`, `spire-bundle-refresher` | SPIRE stack | Issues the X.509 SVIDs agents authenticate with; `spire-bootstrap` is one-shot, `spire-agent-cp` attests again on every start, `spire-api-bridge` shares the control plane's network namespace |
 | `prometheus`, `loki` | Host telemetry + VM logs | Reached only through Envoy's `/ingest/*` routes (and, for Loki, the control plane); no published ports |
 | `image-storage-init` | One-shot volume chown | Makes the image volume writable by the control plane's non-root user; runs on every `up` |
@@ -208,6 +209,12 @@ internal network.
   automatically at the next startup.
 - `STRATO_SECRET_ENCRYPTION_KEYS_PREVIOUS` — comma-separated decrypt-only keys
   used temporarily while rotating the primary. It is empty normally.
+- `KEY_SERVICE_UNSEAL_KEY`, `KEY_SERVICE_SECRET`,
+  `KEY_SERVICE_OPERATOR_PASSWORD` — for the
+  [key service](/deployment/key-service). Do not change or lose the unseal key:
+  without it, every certificate authority in the key service and its backups is
+  gone. On an install whose `.env` predates these, run `./setup.sh` again before
+  the next `docker compose up -d`. It adds them and leaves the rest alone.
 - `DNS_EXPORT_TOKEN` — lets the outside DNS exporter read the zones it serves.
   Only used with the `dns` profile.
 

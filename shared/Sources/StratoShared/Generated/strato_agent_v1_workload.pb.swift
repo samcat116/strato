@@ -6228,6 +6228,19 @@ public nonisolated struct Strato_Agent_V1_DesiredSandboxState: @unchecked Sendab
   /// Clears the value of `idlePendingCommandCount`. Subsequent reads from it will return its default value.
   public mutating func clearIdlePendingCommandCount() {_uniqueStorage()._idlePendingCommandCount = nil}
 
+  /// The X.509 identity to obtain and renew for this guest while it runs here
+  /// (STR-167). Absence is authoritative: stop renewing, and stop serving any
+  /// credential already held.
+  /// Optional:
+  public var guestCertificate: Strato_Agent_V1_GuestCertificateAssignment {
+    get {_storage._guestCertificate ?? Strato_Agent_V1_GuestCertificateAssignment()}
+    set {_uniqueStorage()._guestCertificate = newValue}
+  }
+  /// Returns true if `guestCertificate` has been explicitly set.
+  public var hasGuestCertificate: Bool {_storage._guestCertificate != nil}
+  /// Clears the value of `guestCertificate`. Subsequent reads from it will return its default value.
+  public mutating func clearGuestCertificate() {_uniqueStorage()._guestCertificate = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -7733,6 +7746,19 @@ public nonisolated struct Strato_Agent_V1_DesiredVMState: @unchecked Sendable {
   /// Clears the value of `guestConfigFailedGeneration`. Subsequent reads from it will return its default value.
   public mutating func clearGuestConfigFailedGeneration() {_uniqueStorage()._guestConfigFailedGeneration = nil}
 
+  /// The X.509 identity to obtain and renew for this guest while it runs here
+  /// (STR-167). Absence is authoritative: stop renewing, and stop serving any
+  /// credential already held.
+  /// Optional:
+  public var guestCertificate: Strato_Agent_V1_GuestCertificateAssignment {
+    get {_storage._guestCertificate ?? Strato_Agent_V1_GuestCertificateAssignment()}
+    set {_uniqueStorage()._guestCertificate = newValue}
+  }
+  /// Returns true if `guestCertificate` has been explicitly set.
+  public var hasGuestCertificate: Bool {_storage._guestCertificate != nil}
+  /// Clears the value of `guestCertificate`. Subsequent reads from it will return its default value.
+  public mutating func clearGuestCertificate() {_uniqueStorage()._guestCertificate = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -8546,6 +8572,47 @@ public nonisolated struct Strato_Agent_V1_GuestAgentObservation: Sendable {
 
   fileprivate var _reachable: Bool? = nil
   fileprivate var _checkedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+}
+
+/// Permission for the hosting agent to request X.509 certificates for one guest
+/// (STR-167). The control plane checks every request again, so this block tells
+/// an agent what to expect and is never what authorizes it.
+public nonisolated struct Strato_Agent_V1_GuestCertificateAssignment: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The SPIFFE ID every issued certificate must name. The agent never sends it
+  /// back: it compares it with what the authority returned.
+  /// Required:
+  public var spiffeID: String {
+    get {_spiffeID ?? String()}
+    set {_spiffeID = newValue}
+  }
+  /// Returns true if `spiffeID` has been explicitly set.
+  public var hasSpiffeID: Bool {self._spiffeID != nil}
+  /// Clears the value of `spiffeID`. Subsequent reads from it will return its default value.
+  public mutating func clearSpiffeID() {self._spiffeID = nil}
+
+  /// Counts how often the guest has changed hosts. A request must repeat it, so
+  /// an agent that lost the guest cannot renew with an old assignment, not even
+  /// after the guest comes back. A new value calls for a new private key.
+  /// Required:
+  public var placementGeneration: Int64 {
+    get {_placementGeneration ?? 0}
+    set {_placementGeneration = newValue}
+  }
+  /// Returns true if `placementGeneration` has been explicitly set.
+  public var hasPlacementGeneration: Bool {self._placementGeneration != nil}
+  /// Clears the value of `placementGeneration`. Subsequent reads from it will return its default value.
+  public mutating func clearPlacementGeneration() {self._placementGeneration = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _spiffeID: String? = nil
+  fileprivate var _placementGeneration: Int64? = nil
 }
 
 /// Small, level-triggered guest intent (STR-90), guarded by DesiredVMState.generation.
@@ -20772,7 +20839,7 @@ nonisolated extension Strato_Agent_V1_DesiredRestore: SwiftProtobuf.Message, Swi
 
 nonisolated extension Strato_Agent_V1_DesiredSandboxState: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DesiredSandboxState"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}sandbox_id\0\u{1}spec\0\u{3}desired_status\0\u{1}generation\0\u{3}registry_credential\0\u{1}restore\0\u{3}suspension_storage_budget_bytes\0\u{3}suspension_after_snapshot_id\0\u{3}suspension_checkpoint_id\0\u{3}automatic_suspension_fence\0\u{3}idle_control_plane_revision\0\u{3}idle_pending_command_count\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}sandbox_id\0\u{1}spec\0\u{3}desired_status\0\u{1}generation\0\u{3}registry_credential\0\u{1}restore\0\u{3}suspension_storage_budget_bytes\0\u{3}suspension_after_snapshot_id\0\u{3}suspension_checkpoint_id\0\u{3}automatic_suspension_fence\0\u{3}idle_control_plane_revision\0\u{3}idle_pending_command_count\0\u{3}guest_certificate\0")
 
   fileprivate class _StorageClass {
     var _sandboxID: String? = nil
@@ -20787,6 +20854,7 @@ nonisolated extension Strato_Agent_V1_DesiredSandboxState: SwiftProtobuf.Message
     var _automaticSuspensionFence: Strato_Agent_V1_SandboxAutomaticSuspensionFence? = nil
     var _idleControlPlaneRevision: Int64? = nil
     var _idlePendingCommandCount: Int64? = nil
+    var _guestCertificate: Strato_Agent_V1_GuestCertificateAssignment? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -20809,6 +20877,7 @@ nonisolated extension Strato_Agent_V1_DesiredSandboxState: SwiftProtobuf.Message
       _automaticSuspensionFence = source._automaticSuspensionFence
       _idleControlPlaneRevision = source._idleControlPlaneRevision
       _idlePendingCommandCount = source._idlePendingCommandCount
+      _guestCertificate = source._guestCertificate
     }
   }
 
@@ -20839,6 +20908,7 @@ nonisolated extension Strato_Agent_V1_DesiredSandboxState: SwiftProtobuf.Message
         case 10: try { try decoder.decodeSingularMessageField(value: &_storage._automaticSuspensionFence) }()
         case 11: try { try decoder.decodeSingularInt64Field(value: &_storage._idleControlPlaneRevision) }()
         case 12: try { try decoder.decodeSingularInt64Field(value: &_storage._idlePendingCommandCount) }()
+        case 13: try { try decoder.decodeSingularMessageField(value: &_storage._guestCertificate) }()
         default: break
         }
       }
@@ -20887,6 +20957,9 @@ nonisolated extension Strato_Agent_V1_DesiredSandboxState: SwiftProtobuf.Message
       try { if let v = _storage._idlePendingCommandCount {
         try visitor.visitSingularInt64Field(value: v, fieldNumber: 12)
       } }()
+      try { if let v = _storage._guestCertificate {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 13)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -20908,6 +20981,7 @@ nonisolated extension Strato_Agent_V1_DesiredSandboxState: SwiftProtobuf.Message
         if _storage._automaticSuspensionFence != rhs_storage._automaticSuspensionFence {return false}
         if _storage._idleControlPlaneRevision != rhs_storage._idleControlPlaneRevision {return false}
         if _storage._idlePendingCommandCount != rhs_storage._idlePendingCommandCount {return false}
+        if _storage._guestCertificate != rhs_storage._guestCertificate {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -22000,7 +22074,7 @@ nonisolated extension Strato_Agent_V1_ObservedStateReportMigrationsSection: Swif
 
 nonisolated extension Strato_Agent_V1_DesiredVMState: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DesiredVMState"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}vm_id\0\u{3}hypervisor_type\0\u{1}spec\0\u{3}desired_status\0\u{1}generation\0\u{3}image_info\0\u{1}metadata\0\u{3}reboot_generation\0\u{1}restore\0\u{3}guest_config\0\u{3}guest_config_failed_generation\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}vm_id\0\u{3}hypervisor_type\0\u{1}spec\0\u{3}desired_status\0\u{1}generation\0\u{3}image_info\0\u{1}metadata\0\u{3}reboot_generation\0\u{1}restore\0\u{3}guest_config\0\u{3}guest_config_failed_generation\0\u{3}guest_certificate\0")
 
   fileprivate class _StorageClass {
     var _vmID: String? = nil
@@ -22014,6 +22088,7 @@ nonisolated extension Strato_Agent_V1_DesiredVMState: SwiftProtobuf.Message, Swi
     var _restore: Strato_Agent_V1_DesiredRestore? = nil
     var _guestConfig: Strato_Agent_V1_GuestConfig? = nil
     var _guestConfigFailedGeneration: Int64? = nil
+    var _guestCertificate: Strato_Agent_V1_GuestCertificateAssignment? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -22035,6 +22110,7 @@ nonisolated extension Strato_Agent_V1_DesiredVMState: SwiftProtobuf.Message, Swi
       _restore = source._restore
       _guestConfig = source._guestConfig
       _guestConfigFailedGeneration = source._guestConfigFailedGeneration
+      _guestCertificate = source._guestCertificate
     }
   }
 
@@ -22064,6 +22140,7 @@ nonisolated extension Strato_Agent_V1_DesiredVMState: SwiftProtobuf.Message, Swi
         case 9: try { try decoder.decodeSingularMessageField(value: &_storage._restore) }()
         case 10: try { try decoder.decodeSingularMessageField(value: &_storage._guestConfig) }()
         case 11: try { try decoder.decodeSingularInt64Field(value: &_storage._guestConfigFailedGeneration) }()
+        case 12: try { try decoder.decodeSingularMessageField(value: &_storage._guestCertificate) }()
         default: break
         }
       }
@@ -22109,6 +22186,9 @@ nonisolated extension Strato_Agent_V1_DesiredVMState: SwiftProtobuf.Message, Swi
       try { if let v = _storage._guestConfigFailedGeneration {
         try visitor.visitSingularInt64Field(value: v, fieldNumber: 11)
       } }()
+      try { if let v = _storage._guestCertificate {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 12)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -22129,6 +22209,7 @@ nonisolated extension Strato_Agent_V1_DesiredVMState: SwiftProtobuf.Message, Swi
         if _storage._restore != rhs_storage._restore {return false}
         if _storage._guestConfig != rhs_storage._guestConfig {return false}
         if _storage._guestConfigFailedGeneration != rhs_storage._guestConfigFailedGeneration {return false}
+        if _storage._guestCertificate != rhs_storage._guestCertificate {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -22901,6 +22982,45 @@ nonisolated extension Strato_Agent_V1_GuestAgentObservation: SwiftProtobuf.Messa
   public static func ==(lhs: Strato_Agent_V1_GuestAgentObservation, rhs: Strato_Agent_V1_GuestAgentObservation) -> Bool {
     if lhs._reachable != rhs._reachable {return false}
     if lhs._checkedAt != rhs._checkedAt {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_GuestCertificateAssignment: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".GuestCertificateAssignment"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}spiffe_id\0\u{3}placement_generation\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self._spiffeID) }()
+      case 2: try { try decoder.decodeSingularInt64Field(value: &self._placementGeneration) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._spiffeID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._placementGeneration {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 2)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_GuestCertificateAssignment, rhs: Strato_Agent_V1_GuestCertificateAssignment) -> Bool {
+    if lhs._spiffeID != rhs._spiffeID {return false}
+    if lhs._placementGeneration != rhs._placementGeneration {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
