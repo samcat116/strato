@@ -137,8 +137,12 @@ public actor GuestWorkloadAPI {
             return .unsupportedVersion
         }
         refusedVersion = nil
+        let isPresence = hello.role == GuestIdentityChannelProtocol.Role.presence.rawValue
         switch state {
-        case .withheld(.disabled): return .disabled
+        case .withheld(.disabled):
+            // Presence carries no identity, and without it a daemon would look
+            // missing on every VM whose identity is off.
+            if !isPresence { return .disabled }
         case .withheld(.notPlaced): return .notPlaced
         case .issuing, .issued: break
         }
@@ -146,7 +150,7 @@ public actor GuestWorkloadAPI {
 
         let key = ObjectIdentifier(channel)
         connections[key] = channel
-        if hello.role == GuestIdentityChannelProtocol.Role.presence.rawValue {
+        if isPresence {
             presenceConnections[key] = .some(hello.forwarderVersion)
         }
         channel.closeFuture.whenComplete { _ in Task { await self.forget(key) } }
@@ -172,8 +176,8 @@ public actor GuestWorkloadAPI {
         return .absent
     }
 
-    private func closeConnections() async {
-        for channel in connections.values {
+    private func closeConnections(keepingPresence: Bool = false) async {
+        for (key, channel) in connections where !(keepingPresence && presenceConnections[key] != nil) {
             // Already closed is as good as closed.
             try? await channel.close().get()
         }
@@ -206,7 +210,7 @@ public actor GuestWorkloadAPI {
         for subscriber in subscribers.values { subscriber.yield(accepted) }
         if case .withheld(let reason) = accepted {
             logger.info("Guest identity withheld", metadata: ["reason": .string(reason.rawValue)])
-            await closeConnections()
+            await closeConnections(keepingPresence: reason == .disabled)
         }
     }
 

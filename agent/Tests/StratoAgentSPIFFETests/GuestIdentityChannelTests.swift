@@ -90,6 +90,32 @@ struct GuestIdentityChannelTests {
         }
     }
 
+    @Test("Switching identity off leaves the daemon's presence, and losing the guest ends it")
+    func keepsPresenceWhileDisabled() async throws {
+        try await GuestIdentityHarness.run(state: .issuing) { harness async throws in
+            let open = GuestIdentityChannelProtocol.Hello(role: .presence, forwarderVersion: "0.5.0")
+            let stream = try await harness.connect()
+            #expect(try await stream.hello(.init(role: .stream, forwarderVersion: nil)) == .ready)
+            let presence = try await harness.connect()
+            #expect(try await presence.hello(open) == .ready)
+
+            harness.source.publish(.withheld(.disabled), for: harness.guest)
+            try await stream.waitUntilClosed()
+            #expect(await harness.api.presence() == .connected(forwarderVersion: "0.5.0"))
+
+            // A daemon that starts while identity is off counts too.
+            await presence.close()
+            while await harness.api.presence() != .absent { try await Task.sleep(for: .milliseconds(10)) }
+            let restarted = try await harness.connect()
+            #expect(try await restarted.hello(open) == .ready)
+            #expect(await harness.api.presence() == .connected(forwarderVersion: "0.5.0"))
+
+            harness.source.publish(.withheld(.notPlaced), for: harness.guest)
+            try await restarted.waitUntilClosed()
+            #expect(try await harness.connect().hello(open) == .refused(.notPlaced))
+        }
+    }
+
     @Test("A guest over its connection limit is told so, and gets the room back")
     func limitsConnections() async throws {
         try await GuestIdentityHarness.run(state: .issuing) { harness async throws in
@@ -115,12 +141,11 @@ struct GuestIdentityChannelTests {
     func limitsSilentConnections() async throws {
         try await GuestIdentityHarness.run(state: .issuing) { harness async throws in
             var silent: [GuestSideConnection] = []
-            for _ in 0..<(2 * Channel.maximumConnectionsPerGuest) { silent.append(try await harness.connect()) }
-            let extra = try await harness.connect()
-            await #expect(throws: (any Error).self) {
-                _ = try await extra.hello(.init(role: .stream, forwarderVersion: nil))
-            }
-            #expect(silent.filter { !$0.channel.isActive }.isEmpty)
+            for _ in 0...(2 * Channel.maximumConnectionsPerGuest) { silent.append(try await harness.connect()) }
+            // Accepted on several event loops at once, so any of them can be
+            // the one there is no room for.
+            while silent.allSatisfy(\.channel.isActive) { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(silent.filter { !$0.channel.isActive }.count == 1)
         }
     }
 
