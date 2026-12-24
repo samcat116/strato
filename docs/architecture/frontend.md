@@ -193,6 +193,12 @@ The most involved pieces:
   `websocketPath` returned by `/api/vms/{id}/exec` or
   `/api/sandboxes/{id}/exec`). The hooks memoize callbacks by ref so 5-second
   polling re-renders don't tear down live sockets.
+- **Agent page** (`components/agents/host-drawing.tsx`): one outline of the
+  host instead of cards. `host-capacity.tsx` draws a square for each core and a
+  few gibibytes; `host-ports.tsx` puts the network ports from the agent's
+  `networkPorts` on the bottom edge. `host-model.ts` holds the arithmetic and
+  the wording. Workloads fill the squares in list order, which says how much
+  each takes, not which cores it runs on.
 - **Overview dashboard** (`components/overview/`): hand-rolled capacity/
   health charts — there is deliberately no chart library dependency.
 - **Workload identity** (`components/workload-identity/`): the SPIFFE/SPIRE

@@ -9437,6 +9437,12 @@ export interface components {
              */
             resourceTelemetryReceivedAt?: string;
             hostInfo?: components["schemas"]["AgentHostInfo"];
+            /** @description The network ports of the host's cards, by card and then by name. Absent until the agent has reported them. */
+            networkPorts?: components["schemas"]["HostNetworkPort"][];
+            /** @description The addresses of the host's own network devices with their prefixes, without loopback and link-local ones. */
+            hostAddresses?: string[];
+            /** @description Whether the host's connection to the site's outside network worked when the agent last checked. Absent until it has checked. */
+            uplinkReady?: boolean;
             /**
              * Format: uuid
              * @description The site (OVN deployment) this agent belongs to.
@@ -9747,6 +9753,49 @@ export interface components {
             machineModel?: string | null;
             /** Format: date-time */
             bootTime?: string | null;
+        };
+        /** @description One network port of a card in a hypervisor host. For operators to look at; placement does not use it. */
+        HostNetworkPort: {
+            /** @description The network device, such as `enp5s0f0np0`. */
+            name: string;
+            /** @description Whether the port has a link. */
+            linkUp: boolean;
+            /**
+             * Format: int64
+             * @description Speed of the link. Absent without a link, and where the driver does not report it.
+             */
+            speedMbps?: number;
+            /** @description What plugs into the port: `twisted_pair`, `fibre`, `direct_attach`, `wireless`, or `other`. More values can follow. */
+            connector?: string;
+            macAddress?: string;
+            /** Format: int64 */
+            mtu?: number;
+            driver?: string;
+            /** @description The card's PCI address without the function. Ports of one card have the same one. */
+            cardAddress?: string;
+            cardModel?: string;
+            /** @description The bridge or bond that the port belongs to. */
+            attachedTo?: string;
+            /** @description The port's own addresses with their prefixes. Absent when the agent could not read them. */
+            addresses?: string[];
+            /** @description Whether traffic between VMs and the site's outside network uses the port. */
+            carriesVmUplink: boolean;
+            /** @description Whether the tunnels to other hosts use the port. */
+            carriesTunnels: boolean;
+            /** @description Whether a default route of the host uses the port. */
+            carriesDefaultRoute: boolean;
+            /**
+             * Format: int64
+             * @description Average since the agent's previous sample.
+             */
+            receivedBitsPerSecond?: number;
+            /** Format: int64 */
+            sentBitsPerSecond?: number;
+            /**
+             * Format: int64
+             * @description Packets with errors in either direction since the host started.
+             */
+            errorCount?: number;
         };
         /** @description Mutable agent properties. */
         UpdateAgentRequest: {
