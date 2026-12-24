@@ -3602,11 +3602,323 @@ public nonisolated struct Strato_Agent_V1_AgentHeartbeatMessage: @unchecked Send
   /// Clears the value of `hostAddresses`. Subsequent reads from it will return its default value.
   public mutating func clearHostAddresses() {_uniqueStorage()._hostAddresses = nil}
 
+  /// How the certificates of the guests on this host are doing. Absent from
+  /// agents that don't report it, and while there was nothing to report since
+  /// the agent started.
+  /// Optional:
+  public var guestIdentityHealth: Strato_Agent_V1_GuestIdentityHealth {
+    get {_storage._guestIdentityHealth ?? Strato_Agent_V1_GuestIdentityHealth()}
+    set {_uniqueStorage()._guestIdentityHealth = newValue}
+  }
+  /// Returns true if `guestIdentityHealth` has been explicitly set.
+  public var hasGuestIdentityHealth: Bool {_storage._guestIdentityHealth != nil}
+  /// Clears the value of `guestIdentityHealth`. Subsequent reads from it will return its default value.
+  public mutating func clearGuestIdentityHealth() {_uniqueStorage()._guestIdentityHealth = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _storage = _StorageClass.defaultInstance
+}
+
+/// Certificates of the guests on one host (STR-175). Numbers only: which guest
+/// is in trouble is in the agent's log.
+public nonisolated struct Strato_Agent_V1_GuestIdentityHealth: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Absent while no VM on this host has had anything to do with certificates.
+  /// Optional:
+  public var vms: Strato_Agent_V1_GuestIdentityKindHealth {
+    get {_vms ?? Strato_Agent_V1_GuestIdentityKindHealth()}
+    set {_vms = newValue}
+  }
+  /// Returns true if `vms` has been explicitly set.
+  public var hasVms: Bool {self._vms != nil}
+  /// Clears the value of `vms`. Subsequent reads from it will return its default value.
+  public mutating func clearVms() {self._vms = nil}
+
+  /// Optional:
+  public var sandboxes: Strato_Agent_V1_GuestIdentityKindHealth {
+    get {_sandboxes ?? Strato_Agent_V1_GuestIdentityKindHealth()}
+    set {_sandboxes = newValue}
+  }
+  /// Returns true if `sandboxes` has been explicitly set.
+  public var hasSandboxes: Bool {self._sandboxes != nil}
+  /// Clears the value of `sandboxes`. Subsequent reads from it will return its default value.
+  public mutating func clearSandboxes() {self._sandboxes = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _vms: Strato_Agent_V1_GuestIdentityKindHealth? = nil
+  fileprivate var _sandboxes: Strato_Agent_V1_GuestIdentityKindHealth? = nil
+}
+
+/// Counts of guests are of those that the control plane assigned a certificate
+/// to. Each is in one of ready, expiring, issuing and refused, and in one of the
+/// three channel states. Totals start over with the agent.
+public nonisolated struct Strato_Agent_V1_GuestIdentityKindHealth: @unchecked Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Has a valid certificate.
+  /// Required:
+  public var ready: Int64 {
+    get {_storage._ready ?? 0}
+    set {_uniqueStorage()._ready = newValue}
+  }
+  /// Returns true if `ready` has been explicitly set.
+  public var hasReady: Bool {_storage._ready != nil}
+  /// Clears the value of `ready`. Subsequent reads from it will return its default value.
+  public mutating func clearReady() {_uniqueStorage()._ready = nil}
+
+  /// Has a valid one with less than a third of its lifetime left, which a
+  /// working renewal never lets happen.
+  /// Required:
+  public var expiring: Int64 {
+    get {_storage._expiring ?? 0}
+    set {_uniqueStorage()._expiring = newValue}
+  }
+  /// Returns true if `expiring` has been explicitly set.
+  public var hasExpiring: Bool {_storage._expiring != nil}
+  /// Clears the value of `expiring`. Subsequent reads from it will return its default value.
+  public mutating func clearExpiring() {_uniqueStorage()._expiring = nil}
+
+  /// Has none, and none was refused.
+  /// Required:
+  public var issuing: Int64 {
+    get {_storage._issuing ?? 0}
+    set {_uniqueStorage()._issuing = newValue}
+  }
+  /// Returns true if `issuing` has been explicitly set.
+  public var hasIssuing: Bool {_storage._issuing != nil}
+  /// Clears the value of `issuing`. Subsequent reads from it will return its default value.
+  public mutating func clearIssuing() {_uniqueStorage()._issuing = nil}
+
+  /// Has none because the control plane refuses it to this host.
+  /// Required:
+  public var refused: Int64 {
+    get {_storage._refused ?? 0}
+    set {_uniqueStorage()._refused = newValue}
+  }
+  /// Returns true if `refused` has been explicitly set.
+  public var hasRefused: Bool {_storage._refused != nil}
+  /// Clears the value of `refused`. Subsequent reads from it will return its default value.
+  public mutating func clearRefused() {_uniqueStorage()._refused = nil}
+
+  /// Guests whose last request failed, and that are waiting to try again.
+  /// Required:
+  public var failing: Int64 {
+    get {_storage._failing ?? 0}
+    set {_uniqueStorage()._failing = newValue}
+  }
+  /// Returns true if `failing` has been explicitly set.
+  public var hasFailing: Bool {_storage._failing != nil}
+  /// Clears the value of `failing`. Subsequent reads from it will return its default value.
+  public mutating func clearFailing() {_uniqueStorage()._failing = nil}
+
+  /// How long the first of those has been failing. Zero without any.
+  /// Required:
+  public var longestFailureSeconds: Double {
+    get {_storage._longestFailureSeconds ?? 0}
+    set {_uniqueStorage()._longestFailureSeconds = newValue}
+  }
+  /// Returns true if `longestFailureSeconds` has been explicitly set.
+  public var hasLongestFailureSeconds: Bool {_storage._longestFailureSeconds != nil}
+  /// Clears the value of `longestFailureSeconds`. Subsequent reads from it will return its default value.
+  public mutating func clearLongestFailureSeconds() {_uniqueStorage()._longestFailureSeconds = nil}
+
+  /// The time since the guest that has waited longest was given its trust
+  /// bundle. Zero without any.
+  /// Required:
+  public var oldestBundleAgeSeconds: Double {
+    get {_storage._oldestBundleAgeSeconds ?? 0}
+    set {_uniqueStorage()._oldestBundleAgeSeconds = newValue}
+  }
+  /// Returns true if `oldestBundleAgeSeconds` has been explicitly set.
+  public var hasOldestBundleAgeSeconds: Bool {_storage._oldestBundleAgeSeconds != nil}
+  /// Clears the value of `oldestBundleAgeSeconds`. Subsequent reads from it will return its default value.
+  public mutating func clearOldestBundleAgeSeconds() {_uniqueStorage()._oldestBundleAgeSeconds = nil}
+
+  /// Guests with an older bundle than another guest of the same trust domain.
+  /// Required:
+  public var outdatedBundles: Int64 {
+    get {_storage._outdatedBundles ?? 0}
+    set {_uniqueStorage()._outdatedBundles = newValue}
+  }
+  /// Returns true if `outdatedBundles` has been explicitly set.
+  public var hasOutdatedBundles: Bool {_storage._outdatedBundles != nil}
+  /// Clears the value of `outdatedBundles`. Subsequent reads from it will return its default value.
+  public mutating func clearOutdatedBundles() {_uniqueStorage()._outdatedBundles = nil}
+
+  /// The guest's identity daemon, or a sandbox's own forwarder, can be reached.
+  /// Required:
+  public var channelsConnected: Int64 {
+    get {_storage._channelsConnected ?? 0}
+    set {_uniqueStorage()._channelsConnected = newValue}
+  }
+  /// Returns true if `channelsConnected` has been explicitly set.
+  public var hasChannelsConnected: Bool {_storage._channelsConnected != nil}
+  /// Clears the value of `channelsConnected`. Subsequent reads from it will return its default value.
+  public mutating func clearChannelsConnected() {_uniqueStorage()._channelsConnected = nil}
+
+  /// It speaks a version that this host doesn't.
+  /// Required:
+  public var channelsIncompatible: Int64 {
+    get {_storage._channelsIncompatible ?? 0}
+    set {_uniqueStorage()._channelsIncompatible = newValue}
+  }
+  /// Returns true if `channelsIncompatible` has been explicitly set.
+  public var hasChannelsIncompatible: Bool {_storage._channelsIncompatible != nil}
+  /// Clears the value of `channelsIncompatible`. Subsequent reads from it will return its default value.
+  public mutating func clearChannelsIncompatible() {_uniqueStorage()._channelsIncompatible = nil}
+
+  /// Required:
+  public var channelsMissing: Int64 {
+    get {_storage._channelsMissing ?? 0}
+    set {_uniqueStorage()._channelsMissing = newValue}
+  }
+  /// Returns true if `channelsMissing` has been explicitly set.
+  public var hasChannelsMissing: Bool {_storage._channelsMissing != nil}
+  /// Clears the value of `channelsMissing`. Subsequent reads from it will return its default value.
+  public mutating func clearChannelsMissing() {_uniqueStorage()._channelsMissing = nil}
+
+  /// Open Workload API calls of programs in the guests.
+  /// Required:
+  public var openStreams: Int64 {
+    get {_storage._openStreams ?? 0}
+    set {_uniqueStorage()._openStreams = newValue}
+  }
+  /// Returns true if `openStreams` has been explicitly set.
+  public var hasOpenStreams: Bool {_storage._openStreams != nil}
+  /// Clears the value of `openStreams`. Subsequent reads from it will return its default value.
+  public mutating func clearOpenStreams() {_uniqueStorage()._openStreams = nil}
+
+  /// Deliveries withheld because the host could not record them.
+  /// Required:
+  public var undelivered: Int64 {
+    get {_storage._undelivered ?? 0}
+    set {_uniqueStorage()._undelivered = newValue}
+  }
+  /// Returns true if `undelivered` has been explicitly set.
+  public var hasUndelivered: Bool {_storage._undelivered != nil}
+  /// Clears the value of `undelivered`. Subsequent reads from it will return its default value.
+  public mutating func clearUndelivered() {_uniqueStorage()._undelivered = nil}
+
+  /// Requests of guests that had no certificate.
+  /// Required:
+  public var issues: Strato_Agent_V1_GuestCertificateRequestCounts {
+    get {_storage._issues ?? Strato_Agent_V1_GuestCertificateRequestCounts()}
+    set {_uniqueStorage()._issues = newValue}
+  }
+  /// Returns true if `issues` has been explicitly set.
+  public var hasIssues: Bool {_storage._issues != nil}
+  /// Clears the value of `issues`. Subsequent reads from it will return its default value.
+  public mutating func clearIssues() {_uniqueStorage()._issues = nil}
+
+  /// Requests to replace one that was still valid.
+  /// Required:
+  public var renewals: Strato_Agent_V1_GuestCertificateRequestCounts {
+    get {_storage._renewals ?? Strato_Agent_V1_GuestCertificateRequestCounts()}
+    set {_uniqueStorage()._renewals = newValue}
+  }
+  /// Returns true if `renewals` has been explicitly set.
+  public var hasRenewals: Bool {_storage._renewals != nil}
+  /// Clears the value of `renewals`. Subsequent reads from it will return its default value.
+  public mutating func clearRenewals() {_uniqueStorage()._renewals = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _storage = _StorageClass.defaultInstance
+}
+
+public nonisolated struct Strato_Agent_V1_GuestCertificateRequestCounts: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Required:
+  public var issued: Int64 {
+    get {_issued ?? 0}
+    set {_issued = newValue}
+  }
+  /// Returns true if `issued` has been explicitly set.
+  public var hasIssued: Bool {self._issued != nil}
+  /// Clears the value of `issued`. Subsequent reads from it will return its default value.
+  public mutating func clearIssued() {self._issued = nil}
+
+  /// The control plane decided against it.
+  /// Required:
+  public var refused: Int64 {
+    get {_refused ?? 0}
+    set {_refused = newValue}
+  }
+  /// Returns true if `refused` has been explicitly set.
+  public var hasRefused: Bool {self._refused != nil}
+  /// Clears the value of `refused`. Subsequent reads from it will return its default value.
+  public mutating func clearRefused() {self._refused = nil}
+
+  /// The control plane answered that it can't now.
+  /// Required:
+  public var unavailable: Int64 {
+    get {_unavailable ?? 0}
+    set {_unavailable = newValue}
+  }
+  /// Returns true if `unavailable` has been explicitly set.
+  public var hasUnavailable: Bool {self._unavailable != nil}
+  /// Clears the value of `unavailable`. Subsequent reads from it will return its default value.
+  public mutating func clearUnavailable() {self._unavailable = nil}
+
+  /// No answer.
+  /// Required:
+  public var unreachable: Int64 {
+    get {_unreachable ?? 0}
+    set {_unreachable = newValue}
+  }
+  /// Returns true if `unreachable` has been explicitly set.
+  public var hasUnreachable: Bool {self._unreachable != nil}
+  /// Clears the value of `unreachable`. Subsequent reads from it will return its default value.
+  public mutating func clearUnreachable() {self._unreachable = nil}
+
+  /// The answer was not a usable certificate for the guest.
+  /// Required:
+  public var rejected: Int64 {
+    get {_rejected ?? 0}
+    set {_rejected = newValue}
+  }
+  /// Returns true if `rejected` has been explicitly set.
+  public var hasRejected: Bool {self._rejected != nil}
+  /// Clears the value of `rejected`. Subsequent reads from it will return its default value.
+  public mutating func clearRejected() {self._rejected = nil}
+
+  /// Time spent waiting for all of those answers.
+  /// Required:
+  public var seconds: Double {
+    get {_seconds ?? 0}
+    set {_seconds = newValue}
+  }
+  /// Returns true if `seconds` has been explicitly set.
+  public var hasSeconds: Bool {self._seconds != nil}
+  /// Clears the value of `seconds`. Subsequent reads from it will return its default value.
+  public mutating func clearSeconds() {self._seconds = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _issued: Int64? = nil
+  fileprivate var _refused: Int64? = nil
+  fileprivate var _unavailable: Int64? = nil
+  fileprivate var _unreachable: Int64? = nil
+  fileprivate var _rejected: Int64? = nil
+  fileprivate var _seconds: Double? = nil
 }
 
 public nonisolated struct Strato_Agent_V1_AgentHeartbeatMessageHostAddressesSection: Sendable {
@@ -20660,7 +20972,7 @@ nonisolated extension Strato_Agent_V1_AgentEnvelope: SwiftProtobuf.Message, Swif
 
 nonisolated extension Strato_Agent_V1_AgentHeartbeatMessage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".AgentHeartbeatMessage"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}timestamp\0\u{3}agent_id\0\u{1}resources\0\u{3}dependency_observations\0\u{3}host_resource_telemetry\0\u{3}chassis_name\0\u{3}uplink_ready\0\u{3}host_addresses\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}timestamp\0\u{3}agent_id\0\u{1}resources\0\u{3}dependency_observations\0\u{3}host_resource_telemetry\0\u{3}chassis_name\0\u{3}uplink_ready\0\u{3}host_addresses\0\u{3}guest_identity_health\0")
 
   fileprivate class _StorageClass {
     var _requestID: String? = nil
@@ -20672,6 +20984,7 @@ nonisolated extension Strato_Agent_V1_AgentHeartbeatMessage: SwiftProtobuf.Messa
     var _chassisName: String? = nil
     var _uplinkReady: Bool? = nil
     var _hostAddresses: Strato_Agent_V1_AgentHeartbeatMessageHostAddressesSection? = nil
+    var _guestIdentityHealth: Strato_Agent_V1_GuestIdentityHealth? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -20691,6 +21004,7 @@ nonisolated extension Strato_Agent_V1_AgentHeartbeatMessage: SwiftProtobuf.Messa
       _chassisName = source._chassisName
       _uplinkReady = source._uplinkReady
       _hostAddresses = source._hostAddresses
+      _guestIdentityHealth = source._guestIdentityHealth
     }
   }
 
@@ -20718,6 +21032,7 @@ nonisolated extension Strato_Agent_V1_AgentHeartbeatMessage: SwiftProtobuf.Messa
         case 7: try { try decoder.decodeSingularStringField(value: &_storage._chassisName) }()
         case 8: try { try decoder.decodeSingularBoolField(value: &_storage._uplinkReady) }()
         case 9: try { try decoder.decodeSingularMessageField(value: &_storage._hostAddresses) }()
+        case 10: try { try decoder.decodeSingularMessageField(value: &_storage._guestIdentityHealth) }()
         default: break
         }
       }
@@ -20757,6 +21072,9 @@ nonisolated extension Strato_Agent_V1_AgentHeartbeatMessage: SwiftProtobuf.Messa
       try { if let v = _storage._hostAddresses {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 9)
       } }()
+      try { if let v = _storage._guestIdentityHealth {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 10)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -20775,10 +21093,277 @@ nonisolated extension Strato_Agent_V1_AgentHeartbeatMessage: SwiftProtobuf.Messa
         if _storage._chassisName != rhs_storage._chassisName {return false}
         if _storage._uplinkReady != rhs_storage._uplinkReady {return false}
         if _storage._hostAddresses != rhs_storage._hostAddresses {return false}
+        if _storage._guestIdentityHealth != rhs_storage._guestIdentityHealth {return false}
         return true
       }
       if !storagesAreEqual {return false}
     }
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_GuestIdentityHealth: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".GuestIdentityHealth"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}vms\0\u{1}sandboxes\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularMessageField(value: &self._vms) }()
+      case 2: try { try decoder.decodeSingularMessageField(value: &self._sandboxes) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._vms {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._sandboxes {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_GuestIdentityHealth, rhs: Strato_Agent_V1_GuestIdentityHealth) -> Bool {
+    if lhs._vms != rhs._vms {return false}
+    if lhs._sandboxes != rhs._sandboxes {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_GuestIdentityKindHealth: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".GuestIdentityKindHealth"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ready\0\u{1}expiring\0\u{1}issuing\0\u{1}refused\0\u{1}failing\0\u{3}longest_failure_seconds\0\u{3}oldest_bundle_age_seconds\0\u{3}outdated_bundles\0\u{3}channels_connected\0\u{3}channels_incompatible\0\u{3}channels_missing\0\u{3}open_streams\0\u{1}undelivered\0\u{1}issues\0\u{1}renewals\0")
+
+  fileprivate class _StorageClass {
+    var _ready: Int64? = nil
+    var _expiring: Int64? = nil
+    var _issuing: Int64? = nil
+    var _refused: Int64? = nil
+    var _failing: Int64? = nil
+    var _longestFailureSeconds: Double? = nil
+    var _oldestBundleAgeSeconds: Double? = nil
+    var _outdatedBundles: Int64? = nil
+    var _channelsConnected: Int64? = nil
+    var _channelsIncompatible: Int64? = nil
+    var _channelsMissing: Int64? = nil
+    var _openStreams: Int64? = nil
+    var _undelivered: Int64? = nil
+    var _issues: Strato_Agent_V1_GuestCertificateRequestCounts? = nil
+    var _renewals: Strato_Agent_V1_GuestCertificateRequestCounts? = nil
+
+      // This property is used as the initial default value for new instances of the type.
+      // The type itself is protecting the reference to its storage via CoW semantics.
+      // This will force a copy to be made of this reference when the first mutation occurs;
+      // hence, it is safe to mark this as `nonisolated(unsafe)`.
+      static nonisolated(unsafe) let defaultInstance = _StorageClass()
+
+    private init() {}
+
+    init(copying source: _StorageClass) {
+      _ready = source._ready
+      _expiring = source._expiring
+      _issuing = source._issuing
+      _refused = source._refused
+      _failing = source._failing
+      _longestFailureSeconds = source._longestFailureSeconds
+      _oldestBundleAgeSeconds = source._oldestBundleAgeSeconds
+      _outdatedBundles = source._outdatedBundles
+      _channelsConnected = source._channelsConnected
+      _channelsIncompatible = source._channelsIncompatible
+      _channelsMissing = source._channelsMissing
+      _openStreams = source._openStreams
+      _undelivered = source._undelivered
+      _issues = source._issues
+      _renewals = source._renewals
+    }
+  }
+
+  fileprivate mutating func _uniqueStorage() -> _StorageClass {
+    if !isKnownUniquelyReferenced(&_storage) {
+      _storage = _StorageClass(copying: _storage)
+    }
+    return _storage
+  }
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    _ = _uniqueStorage()
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      while let fieldNumber = try decoder.nextFieldNumber() {
+        // The use of inline closures is to circumvent an issue where the compiler
+        // allocates stack space for every case branch when no optimizations are
+        // enabled. https://github.com/apple/swift-protobuf/issues/1034
+        switch fieldNumber {
+        case 1: try { try decoder.decodeSingularInt64Field(value: &_storage._ready) }()
+        case 2: try { try decoder.decodeSingularInt64Field(value: &_storage._expiring) }()
+        case 3: try { try decoder.decodeSingularInt64Field(value: &_storage._issuing) }()
+        case 4: try { try decoder.decodeSingularInt64Field(value: &_storage._refused) }()
+        case 5: try { try decoder.decodeSingularInt64Field(value: &_storage._failing) }()
+        case 6: try { try decoder.decodeSingularDoubleField(value: &_storage._longestFailureSeconds) }()
+        case 7: try { try decoder.decodeSingularDoubleField(value: &_storage._oldestBundleAgeSeconds) }()
+        case 8: try { try decoder.decodeSingularInt64Field(value: &_storage._outdatedBundles) }()
+        case 9: try { try decoder.decodeSingularInt64Field(value: &_storage._channelsConnected) }()
+        case 10: try { try decoder.decodeSingularInt64Field(value: &_storage._channelsIncompatible) }()
+        case 11: try { try decoder.decodeSingularInt64Field(value: &_storage._channelsMissing) }()
+        case 12: try { try decoder.decodeSingularInt64Field(value: &_storage._openStreams) }()
+        case 13: try { try decoder.decodeSingularInt64Field(value: &_storage._undelivered) }()
+        case 14: try { try decoder.decodeSingularMessageField(value: &_storage._issues) }()
+        case 15: try { try decoder.decodeSingularMessageField(value: &_storage._renewals) }()
+        default: break
+        }
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every if/case branch local when no optimizations
+      // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+      // https://github.com/apple/swift-protobuf/issues/1182
+      try { if let v = _storage._ready {
+        try visitor.visitSingularInt64Field(value: v, fieldNumber: 1)
+      } }()
+      try { if let v = _storage._expiring {
+        try visitor.visitSingularInt64Field(value: v, fieldNumber: 2)
+      } }()
+      try { if let v = _storage._issuing {
+        try visitor.visitSingularInt64Field(value: v, fieldNumber: 3)
+      } }()
+      try { if let v = _storage._refused {
+        try visitor.visitSingularInt64Field(value: v, fieldNumber: 4)
+      } }()
+      try { if let v = _storage._failing {
+        try visitor.visitSingularInt64Field(value: v, fieldNumber: 5)
+      } }()
+      try { if let v = _storage._longestFailureSeconds {
+        try visitor.visitSingularDoubleField(value: v, fieldNumber: 6)
+      } }()
+      try { if let v = _storage._oldestBundleAgeSeconds {
+        try visitor.visitSingularDoubleField(value: v, fieldNumber: 7)
+      } }()
+      try { if let v = _storage._outdatedBundles {
+        try visitor.visitSingularInt64Field(value: v, fieldNumber: 8)
+      } }()
+      try { if let v = _storage._channelsConnected {
+        try visitor.visitSingularInt64Field(value: v, fieldNumber: 9)
+      } }()
+      try { if let v = _storage._channelsIncompatible {
+        try visitor.visitSingularInt64Field(value: v, fieldNumber: 10)
+      } }()
+      try { if let v = _storage._channelsMissing {
+        try visitor.visitSingularInt64Field(value: v, fieldNumber: 11)
+      } }()
+      try { if let v = _storage._openStreams {
+        try visitor.visitSingularInt64Field(value: v, fieldNumber: 12)
+      } }()
+      try { if let v = _storage._undelivered {
+        try visitor.visitSingularInt64Field(value: v, fieldNumber: 13)
+      } }()
+      try { if let v = _storage._issues {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 14)
+      } }()
+      try { if let v = _storage._renewals {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 15)
+      } }()
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_GuestIdentityKindHealth, rhs: Strato_Agent_V1_GuestIdentityKindHealth) -> Bool {
+    if lhs._storage !== rhs._storage {
+      let storagesAreEqual: Bool = withExtendedLifetime((lhs._storage, rhs._storage)) { (_args: (_StorageClass, _StorageClass)) in
+        let _storage = _args.0
+        let rhs_storage = _args.1
+        if _storage._ready != rhs_storage._ready {return false}
+        if _storage._expiring != rhs_storage._expiring {return false}
+        if _storage._issuing != rhs_storage._issuing {return false}
+        if _storage._refused != rhs_storage._refused {return false}
+        if _storage._failing != rhs_storage._failing {return false}
+        if _storage._longestFailureSeconds != rhs_storage._longestFailureSeconds {return false}
+        if _storage._oldestBundleAgeSeconds != rhs_storage._oldestBundleAgeSeconds {return false}
+        if _storage._outdatedBundles != rhs_storage._outdatedBundles {return false}
+        if _storage._channelsConnected != rhs_storage._channelsConnected {return false}
+        if _storage._channelsIncompatible != rhs_storage._channelsIncompatible {return false}
+        if _storage._channelsMissing != rhs_storage._channelsMissing {return false}
+        if _storage._openStreams != rhs_storage._openStreams {return false}
+        if _storage._undelivered != rhs_storage._undelivered {return false}
+        if _storage._issues != rhs_storage._issues {return false}
+        if _storage._renewals != rhs_storage._renewals {return false}
+        return true
+      }
+      if !storagesAreEqual {return false}
+    }
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_GuestCertificateRequestCounts: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".GuestCertificateRequestCounts"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}issued\0\u{1}refused\0\u{1}unavailable\0\u{1}unreachable\0\u{1}rejected\0\u{1}seconds\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularInt64Field(value: &self._issued) }()
+      case 2: try { try decoder.decodeSingularInt64Field(value: &self._refused) }()
+      case 3: try { try decoder.decodeSingularInt64Field(value: &self._unavailable) }()
+      case 4: try { try decoder.decodeSingularInt64Field(value: &self._unreachable) }()
+      case 5: try { try decoder.decodeSingularInt64Field(value: &self._rejected) }()
+      case 6: try { try decoder.decodeSingularDoubleField(value: &self._seconds) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._issued {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._refused {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._unavailable {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 3)
+    } }()
+    try { if let v = self._unreachable {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 4)
+    } }()
+    try { if let v = self._rejected {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 5)
+    } }()
+    try { if let v = self._seconds {
+      try visitor.visitSingularDoubleField(value: v, fieldNumber: 6)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_GuestCertificateRequestCounts, rhs: Strato_Agent_V1_GuestCertificateRequestCounts) -> Bool {
+    if lhs._issued != rhs._issued {return false}
+    if lhs._refused != rhs._refused {return false}
+    if lhs._unavailable != rhs._unavailable {return false}
+    if lhs._unreachable != rhs._unreachable {return false}
+    if lhs._rejected != rhs._rejected {return false}
+    if lhs._seconds != rhs._seconds {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

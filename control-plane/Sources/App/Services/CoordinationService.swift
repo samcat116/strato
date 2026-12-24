@@ -98,6 +98,9 @@ protocol CoordinationStore: Sendable {
 
     func getValue(_ key: String) async throws -> String?
 
+    /// Store a value and return the one it replaces, as one step.
+    func swapValue(_ key: String, value: String, ttlSeconds: Int) async throws -> String?
+
     /// Compare-and-delete so an old disconnect cannot erase a successor's
     /// freshly written socket route.
     func deleteValue(_ key: String, ifEquals value: String) async throws
@@ -242,6 +245,12 @@ struct ValkeyCoordinationStore: CoordinationStore {
 
     func getValue(_ key: String) async throws -> String? {
         try await client.get(ValkeyKey(key)).map(String.init)
+    }
+
+    func swapValue(_ key: String, value: String, ttlSeconds: Int) async throws -> String? {
+        try await client.set(
+            ValkeyKey(key), value: value, get: true, expiration: .seconds(max(1, ttlSeconds))
+        ).map(String.init)
     }
 
     func deleteValue(_ key: String, ifEquals value: String) async throws {
@@ -434,6 +443,12 @@ actor InMemoryCoordinationStore: CoordinationStore {
         return stored.value
     }
 
+    func swapValue(_ key: String, value: String, ttlSeconds: Int) throws -> String? {
+        let previous = getValue(key)
+        try setValue(key, value: value, ttlSeconds: ttlSeconds)
+        return previous
+    }
+
     func deleteValue(_ key: String, ifEquals value: String) {
         guard getValue(key) == value else { return }
         values.removeValue(forKey: key)
@@ -572,6 +587,8 @@ actor InMemoryCoordinationStore: CoordinationStore {
 /// - `imggrant:agent:{agentId}:image:{imageId}` — the images an agent has been
 ///   handed download URLs for, written at sync assembly and volume create; the
 ///   image-download route authorizes an agent's fetch against them (#562).
+/// - `guestcert:agent:{name}:{kind}:{id}` — the last answer to an agent about a
+///   guest's certificate, so that only a different one is audited (STR-175).
 /// - `lock:sweep:{name}` — expiring locks that make the background sweeps
 ///   cluster-singletons without leader election.
 /// - `resv:agent:{agentId}:*` — placement reservations the scheduler holds
@@ -836,6 +853,52 @@ actor CoordinationService {
                 ])
             return nil
         }
+    }
+
+    // MARK: Guest certificate outcomes (STR-175)
+
+    /// Longer than any time between two renewals of a running guest, which is
+    /// what makes a renewal recognizable as one.
+    static let guestCertificateOutcomeTTLSeconds = 24 * 3600
+
+    /// Whether the answer to an agent about one guest's certificate is another
+    /// than last time. True when the store can't say, so what is lost with it
+    /// is brevity of the audit trail and never an event.
+    ///
+    /// Keyed by the agent too: a host that asks for a guest it doesn't have
+    /// must not make the answers to the right host look new.
+    func isNewGuestCertificateOutcome(agentKey: String, guest: String, outcome: String) async -> Bool {
+        let key = Self.guestCertificateOutcomeKey(agentKey: agentKey, guest: guest)
+        do {
+            return try await storeCall {
+                try await self.store.swapValue(
+                    key, value: outcome, ttlSeconds: Self.guestCertificateOutcomeTTLSeconds)
+            } != outcome
+        } catch {
+            logger.debug(
+                "Failed to compare a guest certificate outcome; treating it as new",
+                metadata: ["strato.agent.identity": .string(agentKey), "error": .string("\(error)")])
+            return true
+        }
+    }
+
+    /// Take back that an outcome was seen, because its audit event was dropped.
+    /// The next answer like it is then new again.
+    func forgetGuestCertificateOutcome(agentKey: String, guest: String, outcome: String) async {
+        do {
+            try await storeCall {
+                try await self.store.deleteValue(
+                    Self.guestCertificateOutcomeKey(agentKey: agentKey, guest: guest), ifEquals: outcome)
+            }
+        } catch {
+            logger.warning(
+                "Could not forget a guest certificate outcome whose audit event was dropped",
+                metadata: ["strato.agent.identity": .string(agentKey), "error": .string("\(error)")])
+        }
+    }
+
+    private static func guestCertificateOutcomeKey(agentKey: String, guest: String) -> String {
+        "guestcert:agent:\(agentKey):\(guest)"
     }
 
     // MARK: Singleton sweeps

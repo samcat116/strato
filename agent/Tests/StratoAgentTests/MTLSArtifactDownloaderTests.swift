@@ -197,6 +197,10 @@ struct MTLSArtifactDownloaderTests {
         await #expect(throws: unreadable) {
             try await withOrigin(status: .serviceUnavailable, body: "upstream", ask)
         }
+        // Not a failure to reach the control plane, which is what else is thrown.
+        await #expect(throws: MTLSArtifactDownloader.UnreadableGuestCertificate.self) {
+            try await withOrigin(body: "<html>", ask)
+        }
     }
 
     // MARK: - Failure classification

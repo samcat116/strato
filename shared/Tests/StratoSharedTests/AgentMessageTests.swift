@@ -269,6 +269,22 @@ struct AgentMessageTests {
         #expect(decoded._jsonDependencyObservations == [dependency])
     }
 
+    @Test("A heartbeat carries guest identity health, zeros included, only when there is any")
+    func agentHeartbeatCarriesGuestIdentityHealth() throws {
+        var vms = GuestIdentityKindHealth(openStreams: 2)
+        vms.ready = 5
+        let health = GuestIdentityHealth(vms: vms)
+        let with = try throughEnvelope(
+            AgentHeartbeatMessage(agentId: "agent-1", resources: Fixtures.resources, guestIdentityHealth: health))
+        #expect(with.optionalGuestIdentityHealth == health)
+        #expect(with.guestIdentityHealth.optionalSandboxes == nil)
+        #expect(with.guestIdentityHealth.vms.renewals == .none)
+
+        let without = try throughEnvelope(
+            AgentHeartbeatMessage(agentId: "agent-1", resources: Fixtures.resources))
+        #expect(without.optionalGuestIdentityHealth == nil)
+    }
+
     @Test func agentHeartbeatCarriesAvailabilityBearingHostTelemetry() throws {
         let host = HostResourceTelemetry(
             sampledAt: Fixtures.timestamp,
