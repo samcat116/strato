@@ -98,7 +98,7 @@ struct SPIFFETestPKI {
         return response
     }
 
-    /// The delegated bundle stream, keyed the way SPIRE (seen on 1.9.6 and 1.16.1) actually keys it.
+    /// The delegated bundle stream, keyed the way SPIRE actually keys it.
     ///
     /// `delegatedidentity.proto` says `ca_certificates` is "a map keyed by trust
     /// domain name", but the implementation writes `caCerts[td.IDString()]` —
