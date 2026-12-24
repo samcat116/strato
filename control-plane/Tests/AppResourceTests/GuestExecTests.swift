@@ -403,7 +403,7 @@ final class GuestExecTests {
         }
     }
 
-    @Test("VM exec is rejected (503) when this replica does not hold the agent socket")
+    @Test("VM exec is rejected (503) when no replica holds the agent socket")
     func vmExecUnavailableWithoutLocalSocket() async throws {
         try await withSandboxTestApp { app, user, project, _, token in
             user.isSystemAdmin = true
@@ -419,7 +419,7 @@ final class GuestExecTests {
                 try req.content.encode(ExecBody(command: ["/bin/sh"]))
             } afterResponse: { res in
                 #expect(res.status == .serviceUnavailable)
-                #expect(res.body.string.contains("requires the replica holding the agent socket"))
+                #expect(res.body.string.contains("is not connected to the control plane"))
             }
         }
     }
