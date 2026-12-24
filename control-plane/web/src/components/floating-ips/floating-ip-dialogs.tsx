@@ -10,7 +10,9 @@ import {
   floatingIPsApi,
   type FloatingIP,
   type FloatingIPPool,
+  type LoadBalancer,
 } from "@/lib/api/platform-services";
+import { usePermissions } from "@/lib/hooks";
 import type { Site, VM } from "@/types/api";
 
 interface DialogProps {
@@ -54,7 +56,7 @@ export function AllocateFloatingIPDialog({
         hint={
           pools.length === 0
             ? "There are no address pools yet. An organization administrator can create one."
-            : "The address can only be used by VMs at the pool's site."
+            : "The address can only be used by VMs and load balancers at the pool's site."
         }
       >
         <NativeSelect
@@ -75,16 +77,31 @@ export function AllocateFloatingIPDialog({
   );
 }
 
-/** Attaches an address to one of a VM's interfaces. */
+/** Attaches an address to one of a VM's interfaces or to a load balancer. */
 export function AttachFloatingIPDialog({
   address,
   vms,
+  loadBalancers,
   onClose,
   onSaved,
-}: DialogProps & { address: FloatingIP; vms: VM[] }) {
-  const [vmId, setVMId] = useState("");
+}: DialogProps & {
+  address: FloatingIP;
+  vms: VM[];
+  /** The ones that can take this address; see `attachableLoadBalancers`. */
+  loadBalancers: LoadBalancer[];
+}) {
+  const [targetId, setTargetId] = useState("");
   const [interfaceId, setInterfaceId] = useState("");
-  const vm = vms.find((candidate) => candidate.id === vmId);
+  const { permissions } = usePermissions(
+    loadBalancers.map((loadBalancer) => ({
+      key: loadBalancer.id,
+      action: "loadbalancer:update",
+      node: { type: "load_balancer" as const, id: loadBalancer.id },
+    }))
+  );
+  const offered = loadBalancers.filter(({ id }) => permissions[id]);
+  const vm = vms.find((candidate) => candidate.id === targetId);
+  const loadBalancer = offered.find((candidate) => candidate.id === targetId);
   const interfaces = (vm?.networkInterfaces ?? []).filter((nic) => nic.id);
 
   return (
@@ -92,33 +109,55 @@ export function AttachFloatingIPDialog({
       open
       onOpenChange={(open) => !open && onClose()}
       title="Attach Floating IP"
-      description={`Send traffic for ${address.address} to a VM.`}
+      description={`Send traffic for ${address.address} to a VM or a load balancer.`}
       submitLabel="Attach"
       pendingLabel="Attaching…"
-      disabled={!vmId}
+      disabled={!vm && !loadBalancer}
       onSubmit={async () => {
-        await floatingIPsApi.attach(address.id, vmId, interfaceId || undefined);
+        await floatingIPsApi.attach(
+          address.id,
+          loadBalancer
+            ? { loadBalancerId: loadBalancer.id }
+            : { vmId: targetId, ...(interfaceId ? { interfaceId } : {}) }
+        );
         onSaved();
       }}
       successMessage={`${address.address} attached`}
       errorFallback="Failed to attach floating IP"
     >
-      <Field id="attach-vm" label="Virtual machine">
+      <Field
+        id="attach-target"
+        label="Attach to"
+        hint="A load balancer is listed when its network has external access, it is at the address's site, and it has no floating IP yet."
+      >
         <NativeSelect
-          id="attach-vm"
-          value={vmId}
+          id="attach-target"
+          value={targetId}
           onChange={(event) => {
-            setVMId(event.target.value);
+            setTargetId(event.target.value);
             setInterfaceId("");
           }}
           required
         >
-          <option value="">Select a VM</option>
-          {vms.map((candidate) => (
-            <option key={candidate.id} value={candidate.id}>
-              {candidate.name}
-            </option>
-          ))}
+          <option value="">Select a VM or load balancer</option>
+          {vms.length > 0 && (
+            <optgroup label="Virtual machines">
+              {vms.map((candidate) => (
+                <option key={candidate.id} value={candidate.id}>
+                  {candidate.name}
+                </option>
+              ))}
+            </optgroup>
+          )}
+          {offered.length > 0 && (
+            <optgroup label="Load balancers">
+              {offered.map((candidate) => (
+                <option key={candidate.id} value={candidate.id}>
+                  {candidate.name} ({candidate.vip})
+                </option>
+              ))}
+            </optgroup>
+          )}
         </NativeSelect>
       </Field>
       {interfaces.length > 1 && (
