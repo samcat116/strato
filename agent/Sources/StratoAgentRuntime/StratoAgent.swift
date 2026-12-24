@@ -17,7 +17,7 @@ public struct StratoAgent: AsyncParsableCommand {
         commandName: "strato-agent",
         abstract: "Strato hypervisor agent for managing virtual machines",
         version: BuildInfo.displayVersion,
-        subcommands: [Run.self, SpiffeDelegatedProbe.self, MetadataServer.self],
+        subcommands: [Run.self, SetupFRR.self, SpiffeDelegatedProbe.self, MetadataServer.self],
         defaultSubcommand: Run.self
     )
 }

@@ -1197,11 +1197,27 @@ upstream links. The control plane doesn't offer this site type yet.
   the agent away from FRR. When a site stops being a BGP site, the agent leaves
   FRR as it is, because the host may have no other way to the control plane.
 
+- **First config.** A host with only routed links reaches the control plane
+  through FRR, so FRR needs a config before the agent has any settings. The
+  installer runs `strato-agent setup-frr`, which writes one from `[host_uplink]`
+  and an AS number (STR-437). It has no address pools, so it announces only the
+  loopback, and a comment marks it as the first config: `setup-frr` may replace
+  that one, but not one with the site's pools. See
+  [hosts with only routed links](../deployment/agents.md#hosts-with-only-routed-links).
+- **systemd-networkd.** When networkd starts, it deletes routes, next hops and
+  rules that it didn't make. BGP stays up and FRR doesn't notice, so the host
+  would stay cut off. Before the agent first loads a config, it writes a networkd
+  setting that turns this off, and never changes that file again.
+- **Health.** The agent reports FRR with its other dependencies. At a BGP site a
+  stopped FRR, a config that failed or no session at all is unhealthy, and one
+  session of several being down is degraded. At other sites FRR isn't needed, so
+  a stopped FRR is mentioned but healthy.
+
 The agent doesn't roll back a config that loads and then doesn't connect, such as
 one with an AS number the upstream router refuses.
 
 FRR must be 10.0 or later, which `redistribute table-direct` needs, with `bgpd`
-and `bfdd` turned on in `/etc/frr/daemons`. `frr-reload.py` undoes every line that
+and `bfdd` turned on in `/etc/frr/daemons`. The installer does that. `frr-reload.py` undoes every line that
 the config file doesn't have, including the ones FRR adds by itself. A change to
 the generated config should therefore be compared with `show running-config` on a
 real FRR.

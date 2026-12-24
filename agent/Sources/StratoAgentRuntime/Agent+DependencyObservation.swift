@@ -142,6 +142,9 @@ extension Agent {
                             }
                             return await service.inspectDependencyHealth()
                         }))
+                #if os(Linux)
+                registry.append(frrDependencyModule(systemd: systemd))
+                #endif
                 if let service {
                     registry.append(SiteUplinkDependencyModule { await service.hostUplinkHealth() })
                 }
@@ -161,6 +164,33 @@ extension Agent {
     }
 
     #if os(Linux)
+    func frrDependencyModule(systemd: any SystemdControlling) -> FRRDependencyModule {
+        let versionCache = NodeDependencyProbeCache<String?>()
+        let host = FRRHost()
+        return FRRDependencyModule(
+            systemd: systemd,
+            version: {
+                await versionCache.value(maxAge: 300) {
+                    await DependencyVersionProbe.version(candidates: ["/usr/lib/frr/zebra", "/usr/libexec/frr/zebra"])
+                }
+            },
+            expectation: { [weak self] in
+                await self?.frrExpectation() ?? FRRDependencyModule.Expectation(isRequired: false)
+            },
+            sessions: { try await host.sessions() })
+    }
+
+    func frrExpectation() async -> FRRDependencyModule.Expectation {
+        let links = configuration.hostUplink?.links ?? []
+        var failure: String?
+        if case .failed(let reason) = await frrConfigurator?.status { failure = reason }
+        return FRRDependencyModule.Expectation(
+            // Only a BGP site uses these links, so they tell until the first sync.
+            isRequired: isAtBGPSite ?? !links.isEmpty,
+            peers: frrConfigurator == nil ? [] : links.map(\.peer),
+            configurationFailure: failure)
+    }
+
     /// Storage and runtime prerequisites the startup preflight checks once,
     /// re-checked on every observation pass (STR-343).
     ///

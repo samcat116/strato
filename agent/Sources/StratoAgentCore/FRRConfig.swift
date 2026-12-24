@@ -24,7 +24,13 @@ public struct FRRConfig: Sendable, Equatable {
     /// Nil when FRR has nothing to do at this site.
     public init?(site: DesiredSiteUplink?, host: HostUplinkConfig?) throws(FRRConfigError) {
         guard let site, site.uplinkType == .bgp else { return nil }
-        guard let asNumber = site.optionalAsNumber, asNumber != 0 else { throw .missingASNumber }
+        try self.init(asNumber: site.optionalAsNumber, addressPools: site.addressPools.values, host: host)
+    }
+
+    /// Without address pools the host announces only its loopbacks, which is
+    /// enough to reach the control plane and get the rest (STR-437).
+    public init(asNumber: UInt32?, addressPools: [String] = [], host: HostUplinkConfig?) throws(FRRConfigError) {
+        guard let asNumber, asNumber != 0 else { throw .missingASNumber }
         guard let loopback = host?.loopback else { throw .missingLoopback }
         guard let links = host?.links, !links.isEmpty else { throw .missingLinks }
         guard links.contains(where: \.carriesIPv4) else { throw .noIPv4Neighbor }
@@ -36,7 +42,7 @@ public struct FRRConfig: Sendable, Equatable {
 
         var pools: [IPv4CIDR] = []
         var pools6: [IPv6CIDR] = []
-        for pool in site.addressPools.values {
+        for pool in addressPools {
             if let pool = IPv4CIDR(pool) {
                 pools.append(pool)
             } else if let pool = IPv6CIDR(pool) {
@@ -101,7 +107,7 @@ extension UplinkLink {
     }
 
     /// What FRR calls this neighbor.
-    fileprivate var peer: String { neighbor?.description ?? interface }
+    public var peer: String { neighbor?.description ?? interface }
 }
 
 /// An FRR release, as far as Strato has to tell them apart.
@@ -140,6 +146,7 @@ public struct FRRVersion: Sendable, Comparable, CustomStringConvertible {
 /// also hold the lines FRR adds by itself.
 public enum FRRConfigRenderer {
     static let header = "! Written by strato-agent, which overwrites changes made here."
+    fileprivate static let withoutPools = "! The site's address pools are not known yet."
     private static let filter = "STRATO-OUT4"
     private static let filter6 = "STRATO-OUT6"
     private static let localRoutes = "STRATO-LOCAL"
@@ -152,6 +159,7 @@ public enum FRRConfigRenderer {
             "log syslog informational",
             "!",
         ]
+        if config.pools.isEmpty && config.pools6.isEmpty { lines.insert(withoutPools, at: 1) }
         lines += loopback(config) + ["!"]
 
         // Peering without addresses needs router advertisements. FRR turns them
@@ -275,6 +283,11 @@ public enum FRRConfigFile {
     /// gone, which is what FRR's own `write` command does to the file.
     public static func isManaged(_ text: String) -> Bool {
         text.hasPrefix(FRRConfigRenderer.header) || text.contains("\nroute-map STRATO-OUT4 ")
+    }
+
+    /// Whether this is a first config, from before the agent knew its site.
+    public static func lacksPools(_ text: String) -> Bool {
+        isManaged(text) && text.contains(FRRConfigRenderer.withoutPools)
     }
 
     /// Whether the file only holds what FRR's packages put there, so that
