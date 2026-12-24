@@ -261,6 +261,19 @@ struct HostUplinkPlanTests {
                 == .init(isUp: false, isLoopback: true))
     }
 
+    @Test("The uplink counts as broken once every card on its bridge has lost its link")
+    func lostLink() {
+        func problem(_ interfaces: [State.Interface]) -> String? {
+            State.Bridge(name: "br-ex", ports: interfaces.map { .init(name: $0.name, interfaces: [$0]) }).linkProblem
+        }
+        let internalPort = State.Interface(name: "br-ex", type: "internal", isLinkUp: false)
+        #expect(problem([internalPort, .init(name: "eth1", isLinkUp: false)])?.contains("No link on eth1,") == true)
+        #expect(problem([internalPort, .init(name: "eth1", isLinkUp: false), .init(name: "eth2", isLinkUp: true)]) == nil)
+        // Without a card, and when Open vSwitch doesn't say.
+        #expect(problem([internalPort]) == nil)
+        #expect(problem([.init(name: "eth1")]) == nil)
+    }
+
     @Test("The status is disabled where no uplink is needed, and says what is wrong otherwise")
     func reportsStatus() async throws {
         for (status, expected) in [

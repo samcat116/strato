@@ -67,11 +67,14 @@ public struct HostUplinkState: Sendable, Equatable {
         public let type: String
         /// Why Open vSwitch could not open the device.
         public let error: String?
+        /// Nil when Open vSwitch doesn't say.
+        public let isLinkUp: Bool?
 
-        public init(name: String, type: String = "", error: String? = nil) {
+        public init(name: String, type: String = "", error: String? = nil, isLinkUp: Bool? = nil) {
             self.name = name
             self.type = type
             self.error = error
+            self.isLinkUp = isLinkUp
         }
     }
 
@@ -321,6 +324,16 @@ extension HostUplinkState.Port {
     func comes(with bridge: String) -> Bool {
         name == bridge
             || externalIDs["ovn-localnet-port"] != nil && interfaces.allSatisfy { $0.type == "patch" }
+    }
+}
+
+extension HostUplinkState.Bridge {
+    /// Why no traffic gets out, when every card on the bridge has lost its link.
+    public var linkProblem: String? {
+        let cards = ports.flatMap(\.interfaces).filter { $0.type.isEmpty || $0.type == "system" }
+        guard !cards.isEmpty, cards.allSatisfy({ $0.isLinkUp == false }) else { return nil }
+        return "No link on \(cards.map(\.name).joined(separator: ", ")), so the bridge \(name) can't reach the "
+            + "outside network. Check the cable and the switch."
     }
 }
 

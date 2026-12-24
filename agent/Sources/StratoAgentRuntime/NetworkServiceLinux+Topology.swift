@@ -345,11 +345,9 @@ extension NetworkServiceLinux: NetworkActuator {
         }
         try await ensureGatewayPort(for: router, mac: uplinkMAC, cidrs: uplinkCIDRs)
 
-        // Pin the gateway port to this chassis. OVN only programs centralized
-        // SNAT on the chassis holding the router's distributed gateway port,
-        // so without a Gateway_Chassis binding the NAT rule sits in the NB
+        // Without a Gateway_Chassis binding the NAT rule sits in the NB
         // unprogrammed and VM traffic egresses un-NAT'd (issue #372).
-        try await ensureGatewayChassis(onPort: router.externalRouterPortName)
+        try await ensureGatewayChassis(for: router)
 
         // Default route out the uplink, so SNAT'd traffic to off-subnet
         // destinations actually has a route (the NAT rule alone is not enough).

@@ -15,7 +15,8 @@ extension Strato_Agent_V1_DesiredSiteUplink {
         gatewayCIDR6: String? = nil,
         asNumber: UInt32? = nil,
         addressPools: [String],
-        gatewayHosts: [SiteUplinkGatewayHost]
+        gatewayHosts: [SiteUplinkGatewayHost],
+        hosts: [SiteUplinkHost] = []
     ) {
         self.init()
         self.uplinkType = type
@@ -24,11 +25,31 @@ extension Strato_Agent_V1_DesiredSiteUplink {
         self.optionalAsNumber = asNumber
         self.addressPools.values = addressPools
         self.gatewayHosts.values = gatewayHosts
+        self.hosts.values = hosts
+    }
+
+    /// What OVN calls the gateway hosts, as far as it is known.
+    public var gatewayChassisNames: Set<String> {
+        let ids = Set(gatewayHosts.values.map(\.agentID))
+        return Set(hosts.values.filter { ids.contains($0.agentID) }.compactMap(\.optionalChassisName))
     }
 
 }
 
-/// A host that may carry a project's outbound traffic.
+/// A host of the site.
+public typealias SiteUplinkHost = Strato_Agent_V1_SiteUplinkHost
+extension Strato_Agent_V1_SiteUplinkHost {
+
+    public init(agentId: UUID, name: String, chassisName: String?) {
+        self.init()
+        self.agentID = agentId.uuidString
+        self.name = name
+        self.optionalChassisName = chassisName
+    }
+
+}
+
+/// A host that can carry a project's outbound traffic.
 public typealias SiteUplinkGatewayHost = Strato_Agent_V1_SiteUplinkGatewayHost
 extension Strato_Agent_V1_SiteUplinkGatewayHost {
 

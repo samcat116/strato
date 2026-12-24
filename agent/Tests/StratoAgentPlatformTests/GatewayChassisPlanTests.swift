@@ -4,58 +4,161 @@ import Testing
 
 @Suite("Gateway Chassis Plan")
 struct GatewayChassisPlanTests {
+    typealias Step = GatewayChassisPlan.Step
 
-    @Test("no existing bindings creates one for the local chassis")
-    func createsWhenEmpty() {
-        let actions = GatewayChassisPlan.plan(localChassis: "chassis-a", existing: [])
-        #expect(actions == GatewayChassisPlan.Actions(deleteUUIDs: [], createForLocalChassis: true))
+    private func target(_ chassis: String, _ priority: Int = 1, site: Bool = false) -> GatewayChassisTarget {
+        GatewayChassisTarget(chassisName: chassis, priority: priority, isFromSite: site)
     }
 
-    @Test("a managed binding to the local chassis is a no-op")
-    func managedLocalIsSatisfied() {
-        let actions = GatewayChassisPlan.plan(
-            localChassis: "chassis-a",
-            existing: [GatewayChassisBinding(uuid: "u1", chassisName: "chassis-a", managed: true)])
-        #expect(actions == GatewayChassisPlan.Actions(deleteUUIDs: [], createForLocalChassis: false))
+    private func row(
+        _ chassis: String, _ priority: Int = 1, managed: Bool = true, site: Bool = false
+    ) -> GatewayChassisBinding {
+        GatewayChassisBinding(
+            uuid: "row-\(chassis)", managed: managed, target: target(chassis, priority, site: site))
     }
 
-    @Test("an operator's manual workaround binding is honored, not duplicated")
-    func unmanagedLocalIsSatisfied() {
-        // The documented workaround was `ovn-nbctl lrp-set-gateway-chassis`,
-        // which leaves an unmanaged row naming this chassis.
-        let actions = GatewayChassisPlan.plan(
-            localChassis: "chassis-a",
-            existing: [GatewayChassisBinding(uuid: "u1", chassisName: "chassis-a", managed: false)])
-        #expect(actions == GatewayChassisPlan.Actions(deleteUUIDs: [], createForLocalChassis: false))
+    /// The bindings after each step, as OVN sees them.
+    private func states(after steps: [Step], from existing: [GatewayChassisBinding]) -> [[GatewayChassisBinding]] {
+        var rows = existing
+        return steps.map { step in
+            switch step {
+            case .delete(let uuid): rows.removeAll { $0.uuid == uuid }
+            case .update(let uuid, let target):
+                rows = rows.map { $0.uuid == uuid ? .init(uuid: uuid, managed: true, target: target) : $0 }
+            case .create(let target):
+                rows.append(.init(uuid: "row-\(target.chassisName)", managed: true, target: target))
+            }
+            return rows
+        }
     }
 
-    @Test("a stale managed binding to another chassis is replaced")
-    func staleManagedIsReplaced() {
-        let actions = GatewayChassisPlan.plan(
-            localChassis: "chassis-a",
-            existing: [GatewayChassisBinding(uuid: "u1", chassisName: "chassis-old", managed: true)])
-        #expect(actions == GatewayChassisPlan.Actions(deleteUUIDs: ["u1"], createForLocalChassis: true))
+    /// The hosts that OVN may pick as the gateway.
+    private func gateways(_ rows: [GatewayChassisBinding]) -> Set<String> {
+        let highest = rows.map(\.target.priority).max()
+        return Set(rows.filter { $0.target.priority == highest }.map(\.target.chassisName))
     }
 
-    @Test("unmanaged bindings to other chassis are operator config and kept")
-    func unmanagedForeignIsKept() {
-        let actions = GatewayChassisPlan.plan(
-            localChassis: "chassis-a",
-            existing: [GatewayChassisBinding(uuid: "u1", chassisName: "chassis-b", managed: false)])
-        #expect(actions == GatewayChassisPlan.Actions(deleteUUIDs: [], createForLocalChassis: true))
+    // MARK: - A site without uplink settings
+
+    private func localSteps(_ existing: [GatewayChassisBinding]) throws -> [Step] {
+        let targets = try #require(
+            GatewayChassisPlan.targets(routerKey: "p", siteHosts: nil, networkController: "here", existing: existing))
+        return GatewayChassisPlan.steps(targets: targets, existing: existing)
     }
 
-    @Test("mixed set deletes only the stale managed row")
-    func mixedSet() {
-        let actions = GatewayChassisPlan.plan(
-            localChassis: "chassis-a",
-            existing: [
-                GatewayChassisBinding(uuid: "u1", chassisName: "chassis-old", managed: true),
-                GatewayChassisBinding(uuid: "u2", chassisName: "chassis-b", managed: false),
-                GatewayChassisBinding(uuid: "u3", chassisName: "chassis-a", managed: false),
-            ])
-        #expect(actions == GatewayChassisPlan.Actions(deleteUUIDs: ["u1"], createForLocalChassis: false))
+    @Test("Without site settings, the network controller's host is the only gateway")
+    func localOnly() throws {
+        #expect(try localSteps([]) == [.create(target("here"))])
+        #expect(try localSteps([row("here")]).isEmpty)
+        // The host got a new system-id, or the role moved here.
+        #expect(try localSteps([row("old")]) == [.create(target("here")), .delete(uuid: "row-old")])
+        // The settings were removed.
+        #expect(
+            try localSteps([row("there", 3, site: true), row("here", 2, site: true)])
+                == [.update(uuid: "row-here", target("here")), .delete(uuid: "row-there")])
     }
+
+    @Test("An operator's bindings are kept, and a host that has one gets no second")
+    func operatorBindings() throws {
+        #expect(try localSteps([row("here", 20, managed: false)]).isEmpty)
+        #expect(try localSteps([row("there", 0, managed: false)]) == [.create(target("here"))])
+        #expect(
+            GatewayChassisPlan.steps(
+                targets: [target("a", 3, site: true), target("b", 2, site: true)],
+                existing: [row("a", 20, managed: false), row("c", 5, managed: false)])
+                == [.create(target("b", 2, site: true))])
+    }
+
+    // MARK: - The order of a site's gateway hosts
+
+    private let projects = (0..<300).map { "project-\($0)" }
+
+    private func firstChoices(_ hosts: Set<String>, controller: String = "nc") -> [String: String] {
+        Dictionary(
+            uniqueKeysWithValues: projects.map {
+                ($0, GatewayChassisPlan.order(routerKey: $0, hosts: hosts, networkController: controller)[0])
+            })
+    }
+
+    @Test("The first choices are spread over the hosts, and so is the load of one that fails")
+    func spread() {
+        let first = firstChoices(["a", "b", "c", "d"])
+        for host in ["a", "b", "c", "d"] { #expect((50...100).contains(first.values.count { $0 == host })) }
+
+        let second = projects.filter { first[$0] == "a" }.map {
+            GatewayChassisPlan.order(routerKey: $0, hosts: ["a", "b", "c", "d"], networkController: "nc")[1]
+        }
+        #expect(Set(second) == ["b", "c", "d"])
+    }
+
+    @Test("A host that joins or leaves moves only the projects that it takes or had")
+    func stableOrder() {
+        let before = firstChoices(["a", "b", "c"])
+        let after = firstChoices(["a", "b", "c", "d"])
+        let moved = projects.filter { before[$0] != after[$0] }
+        #expect(!moved.isEmpty && moved.count < 110)
+        #expect(moved.allSatisfy { after[$0] == "d" })
+
+        for project in projects {
+            let order = GatewayChassisPlan.order(routerKey: project, hosts: ["a", "b", "c"], networkController: "nc")
+            let without = GatewayChassisPlan.order(routerKey: project, hosts: ["a", "c"], networkController: "nc")
+            #expect(without == order.filter { $0 != "b" })
+        }
+    }
+
+    /// It would otherwise take the gateway and the only means of moving it down
+    /// together.
+    @Test("The network controller's host is the last resort")
+    func controllerLast() {
+        #expect(!firstChoices(["a", "nc"]).values.contains("nc"))
+        #expect(GatewayChassisPlan.order(routerKey: "p", hosts: ["a", "nc"], networkController: "nc") == ["a", "nc"])
+        #expect(GatewayChassisPlan.order(routerKey: "p", hosts: ["nc"], networkController: "nc") == ["nc"])
+        let many = GatewayChassisPlan.order(routerKey: "p", hosts: ["a", "b", "c", "d", "nc"], networkController: "nc")
+        #expect(many.count == GatewayChassisPlan.maxHosts && !many.contains("nc"))
+    }
+
+    // MARK: - From one order to the next
+
+    @Test("With settings but no usable host, the gateway stays where it is")
+    func noUsableHost() {
+        func targets(_ existing: [GatewayChassisBinding]) -> [GatewayChassisTarget]? {
+            GatewayChassisPlan.targets(routerKey: "p", siteHosts: [], networkController: "here", existing: existing)
+        }
+        #expect(targets([row("there", 3, site: true)]) == nil)
+        #expect(targets([]) == [target("here")])
+    }
+
+    @Test(
+        "The gateway goes straight to its new host",
+        arguments: [
+            // From the single binding of an older agent.
+            ([("nc", 1)], ["a", "b", "nc"]),
+            // A new first choice.
+            ([("a", 3), ("b", 2), ("c", 1)], ["d", "a", "b"]),
+            // A new standby.
+            ([("a", 3), ("b", 2), ("c", 1)], ["a", "d", "b"]),
+            // The first choice, or a standby, is taken out.
+            ([("a", 3), ("b", 2), ("c", 1)], ["b", "c", "d"]),
+            ([("a", 3), ("b", 2), ("c", 1)], ["a", "c"]),
+            ([("a", 3), ("b", 2), ("c", 1)], ["d", "a", "c"]),
+            ([("a", 3), ("b", 2), ("c", 1)], ["d", "b", "e"]),
+            ([("a", 3), ("b", 2)], ["c", "d"]),
+        ] as [([(String, Int)], [String])])
+    func movesStraight(existing: [(String, Int)], order: [String]) {
+        let rows = existing.map { row($0.0, $0.1, site: $0.0 != "nc") }
+        let targets = order.enumerated().map { target($1, GatewayChassisPlan.maxHosts - $0, site: true) }
+        let states = states(after: GatewayChassisPlan.steps(targets: targets, existing: rows), from: rows)
+
+        for state in states {
+            #expect(!state.isEmpty)
+            #expect(gateways(state).isSubset(of: [existing[0].0, order[0]]))
+        }
+        let final = states.last ?? []
+        #expect(final.map(\.target).sorted { $0.priority > $1.priority } == targets)
+        #expect(GatewayChassisPlan.steps(targets: targets, existing: final).isEmpty)
+    }
+
+    // MARK: - Other questions
 
     @Test("gateway chassis row name matches ovn-nbctl's <port>-<chassis> convention")
     func rowNaming() {
@@ -63,16 +166,15 @@ struct GatewayChassisPlanTests {
         #expect(name == "lrp-ext-abc-4b0e-sys")
     }
 
-    @Test("Another chassis bound to the port keeps serving it, whoever wrote the binding")
+    @Test("Another chassis that is a gateway on its own account keeps serving the port")
     func servedElsewhere() {
-        func binding(_ chassis: String, managed: Bool = true) -> GatewayChassisBinding {
-            GatewayChassisBinding(uuid: "row-\(chassis)", chassisName: chassis, managed: managed)
+        func servedElsewhere(_ rows: GatewayChassisBinding...) -> Bool {
+            GatewayChassisPlan.isServedElsewhere(localChassis: "here", existing: rows)
         }
-        #expect(!GatewayChassisPlan.isServedElsewhere(localChassis: "here", existing: []))
-        #expect(!GatewayChassisPlan.isServedElsewhere(localChassis: "here", existing: [binding("here")]))
-        #expect(GatewayChassisPlan.isServedElsewhere(localChassis: "here", existing: [binding("there")]))
-        #expect(
-            GatewayChassisPlan.isServedElsewhere(
-                localChassis: "here", existing: [binding("here"), binding("there", managed: false)]))
+        #expect(!servedElsewhere())
+        #expect(!servedElsewhere(row("here")))
+        #expect(servedElsewhere(row("there")))
+        #expect(servedElsewhere(row("here"), row("there", managed: false)))
+        #expect(!servedElsewhere(row("here", 3, site: true), row("there", 2, site: true)))
     }
 }

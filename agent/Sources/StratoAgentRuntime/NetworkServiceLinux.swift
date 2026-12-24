@@ -25,8 +25,14 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     /// from the last sync.
     let hostUplink: HostUplinkConfig?
     var siteUplink: DesiredSiteUplink?
-    /// The result of the last `reconcileHostUplink`.
-    var hostUplinkStatus = HostUplinkStatus.notNeeded
+    /// The result of the last `reconcileHostUplink`. Nil before the first.
+    var hostUplinkStatus: HostUplinkStatus?
+    /// The bridge that connects this host to the outside. Nil without an uplink.
+    var hostUplinkBridge: String?
+    var hostUplinkFailedAt: ContinuousClock.Instant?
+    /// The external router ports of the networks with external access in the last
+    /// sync, by network id.
+    var uplinkPortNames: [UUID: String] = [:]
     /// OVN native dynamic routing (issue #344): BGP advertisement of floating
     /// IPs / tenant routes via FRR. Nil or disabled strips any previously
     /// applied `dynamic-routing*` options during reconcile.

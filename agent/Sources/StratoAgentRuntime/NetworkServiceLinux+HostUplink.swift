@@ -15,7 +15,34 @@ import SwiftOVN
 /// outside of its own.
 extension NetworkServiceLinux {
     /// `async`, or the default in the protocol's extension would win over it.
-    func hostUplinkHealth() async -> HostUplinkStatus { hostUplinkStatus }
+    func hostUplinkHealth() async -> HostUplinkStatus {
+        guard let status = hostUplinkStatus else { return .notNeeded }
+        #if os(Linux)
+        // Read each time: a cable can come loose between two syncs. If it can't
+        // be read, the result of the last sync stands.
+        if status == .ready, let bridge = hostUplinkBridge,
+            let problem = try? await observeBridges().first(where: { $0.name == bridge })?.linkProblem
+        {
+            return .failed(problem)
+        }
+        #endif
+        return status
+    }
+
+    func uplinkReady() async -> Bool? {
+        guard hostUplinkStatus != nil else { return nil }
+        let isReady = await hostUplinkHealth() == .ready
+        guard isReady else {
+            hostUplinkFailedAt = .now
+            return false
+        }
+        // A link that goes up and down must not move the gateways each time.
+        if let failedAt = hostUplinkFailedAt, ContinuousClock.now - failedAt < Self.uplinkSettlingTime { return false }
+        hostUplinkFailedAt = nil
+        return true
+    }
+
+    private static let uplinkSettlingTime = Duration.seconds(60)
 
     #if os(Linux)
     func reconcileHostUplink() async {
@@ -44,6 +71,7 @@ extension NetworkServiceLinux {
             logger.info(
                 "Changed this host's uplink", metadata: ["commands": .string(plan.ovsArguments.joined(separator: " "))])
         }
+        hostUplinkBridge = plan.bridge
         for card in plan.cardsUp { try await run("ip", ["link", "set", "dev", card, "up"]) }
         for card in plan.cardsDown { try await run("ip", ["link", "set", "dev", card, "down"]) }
         if let bridge = plan.bridge, plan.problem == nil {
@@ -54,15 +82,17 @@ extension NetworkServiceLinux {
         return target == nil ? .notNeeded : .ready
     }
 
-    private func observeHostUplink(card: String?) async throws -> HostUplinkState {
+    private func observeBridges() async throws -> [HostUplinkState.Bridge] {
         guard let ovsManager else { throw NetworkError.notConnected("OVS manager not connected") }
-        let record = try await run(
-            "ovs-vsctl",
-            ["--timeout=\(Self.ovsCommandTimeoutSeconds)", "get", "open_vswitch", ".", "external_ids"])
         let interfaces = Dictionary(
             try await ovsManager.getInterfaces().compactMap { row in
                 row.uuid.map {
-                    ($0, HostUplinkState.Interface(name: row.name, type: row.interfaceType ?? "", error: row.error))
+                    (
+                        $0,
+                        HostUplinkState.Interface(
+                            name: row.name, type: row.interfaceType ?? "", error: row.error,
+                            isLinkUp: row.link_state.map { $0 == "up" })
+                    )
                 }
             }, uniquingKeysWith: { first, _ in first })
         let ports = Dictionary(
@@ -76,10 +106,18 @@ extension NetworkServiceLinux {
                     )
                 }
             }, uniquingKeysWith: { first, _ in first })
-        let bridges = try await ovsManager.getBridges().map { row in
+        return try await ovsManager.getBridges().map { row in
             HostUplinkState.Bridge(
                 name: row.name, externalIDs: row.external_ids ?? [:], ports: (row.ports ?? []).compactMap { ports[$0] })
         }
+    }
+
+    private func observeHostUplink(card: String?) async throws -> HostUplinkState {
+        guard ovsManager != nil else { throw NetworkError.notConnected("OVS manager not connected") }
+        let record = try await run(
+            "ovs-vsctl",
+            ["--timeout=\(Self.ovsCommandTimeoutSeconds)", "get", "open_vswitch", ".", "external_ids"])
+        let bridges = try await observeBridges()
 
         // The configured card, and what the agent added before.
         var names = Set([card].compactMap { $0 })
