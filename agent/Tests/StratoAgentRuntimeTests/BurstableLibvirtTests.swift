@@ -51,7 +51,8 @@ struct BurstableLibvirtTests {
     }
 
     private func spec(
-        cpus: Int = 1, mebibytes: Int64 = 256, resourceClass: WorkloadResourceClassSnapshot
+        cpus: Int = 1, mebibytes: Int64 = 256, resourceClass: WorkloadResourceClassSnapshot,
+        overheadBytes: Int64 = Self.overheadBytes
     ) throws -> VMSpec {
         let kernel = try #require(ProcessInfo.processInfo.environment["STRATO_LIBVIRT_BURSTABLE_KERNEL"])
         return VMSpec(
@@ -66,17 +67,22 @@ struct BurstableLibvirtTests {
                     volumeId: UUID(), deviceName: .disk(0), attachment: .file(path: root + "/disk.raw", format: .raw),
                     bootOrder: 0)
             ],
-            resourceClass: resourceClass)
+            resourceClass: resourceClass,
+            admittedReservation: WorkloadAdmittedReservation(
+                cpus: cpus,
+                memory: WorkloadMemoryReservation(
+                    guestBytes: mebibytes * Self.mebibyte, backendOverheadBytes: overheadBytes),
+                policy: resourceClass.policy))
     }
 
     /// The limits the kernel reports, or nil unless all of them match `spec`.
     private func appliedLimits(
-        _ service: LibvirtService, _ spec: VMSpec, overheadBytes: Int64 = Self.overheadBytes
+        _ service: LibvirtService, _ spec: VMSpec
     ) async throws -> WorkloadResourceLimitsEvidence? {
         let limits = try #require(
             try BurstableResourceLimits.plan(
                 resourceClass: spec.resourceClass, guestGrantBytes: spec.memoryBytes,
-                backendOverheadBytes: overheadBytes))
+                backendOverheadBytes: spec.admittedReservation.backendOverheadBytes))
         let evidence = await service.resourceLimitsEvidence(vmId: id, desired: limits)
         return evidence.enforcementAcknowledged == .available(true) ? evidence : nil
     }
@@ -121,16 +127,33 @@ struct BurstableLibvirtTests {
         #expect(try await appliedLimits(restarted, large)?.ownedCgroupPath == first.ownedCgroupPath)
 
         // The operator changed the allowance for QEMU itself between two agent runs.
+        // This VM keeps the one it was admitted with, through adoption and a resize.
         let retuned = await self.service(overheadBytes: 192 * Self.mebibyte)
         #expect(try await retuned.adoptVM(vmId: id, spec: large) == .running)
-        #expect(try await appliedLimits(retuned, large, overheadBytes: 192 * Self.mebibyte) != nil)
-        #expect(try await restarted.adoptVM(vmId: id, spec: large) == .running)
+        #expect(try await appliedLimits(retuned, large) != nil)
+        try await retuned.pauseVM(vmId: id)
+        try await retuned.resumeVM(vmId: id)
+
+        // Growth is admitted with the new allowance.
+        let wider = try spec(
+            cpus: 2, mebibytes: 768, resourceClass: resourceClass(revision: 3, weight: 50),
+            overheadBytes: 192 * Self.mebibyte)
+        try await retuned.resizeVM(vmId: id, spec: wider)
+        #expect(
+            try await appliedLimits(retuned, wider)?.appliedMemoryMaxBytes == .available(960 * Self.mebibyte))
+
+        // Limits that differ from the admitted ones are put back on adoption.
+        let repaired = try spec(
+            cpus: 2, mebibytes: 768, resourceClass: resourceClass(revision: 3, weight: 50),
+            overheadBytes: 256 * Self.mebibyte)
+        #expect(try await restarted.adoptVM(vmId: id, spec: repaired) == .running)
+        #expect(try await appliedLimits(restarted, repaired) != nil)
 
         // libvirt names the cgroup after the run, so a new start has a new one.
         try await restarted.shutdownVM(vmId: id)
-        #expect(try await appliedLimits(restarted, large) == nil)
+        #expect(try await appliedLimits(restarted, repaired) == nil)
         try await restarted.bootVM(vmId: id)
-        let second = try #require(try await appliedLimits(restarted, large))
+        let second = try #require(try await appliedLimits(restarted, repaired))
         #expect(second.ownedCgroupPath != first.ownedCgroupPath)
 
         try await restarted.deleteVM(vmId: id)

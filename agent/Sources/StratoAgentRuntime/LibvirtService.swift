@@ -790,9 +790,7 @@ actor LibvirtService: HypervisorService {
                         guestMemoryBytes: spec.memoryBytes, overheadBytes: memoryOverheadBytes)
                     : nil)
             var xml = try DomainXMLBuilder.build(input)
-            if let limits = try burstableLimits(
-                spec.optionalResourceClass, guestBytes: spec.memoryBytes)
-            {
+            if let limits = try burstableLimits(spec, guestBytes: spec.memoryBytes) {
                 xml =
                     try DomainBurstableTuning.updating(
                         in: xml, limits: limits, pageSize: BurstableCgroupEnforcement.hostPageSizeBytes,
@@ -1010,12 +1008,10 @@ actor LibvirtService: HypervisorService {
         do {
             try await perform("memory-ceiling", vmId: vmId) {
                 let dom = try await domain(vmId)
-                if let limits = try burstableLimits(
-                    spec.optionalResourceClass, guestBytes: spec.memoryBytes)
-                {
+                if let limits = try burstableLimits(spec, guestBytes: spec.memoryBytes) {
                     try await defineBurstableControls(
-                        dom, vmId: vmId, limits: limits, resourceClass: spec.optionalResourceClass
-                    )
+                        dom, vmId: vmId, limits: limits, resourceClass: spec.optionalResourceClass,
+                        guestBytes: spec.memoryBytes)
                     return
                 }
                 let desired =
@@ -1298,9 +1294,7 @@ actor LibvirtService: HypervisorService {
         do {
             let dom = try await domain(vmId)
             let status = LibvirtDomain.vmStatus(forRawState: try await state(of: dom, vmId: vmId))
-            if let limits = try burstableLimits(
-                spec.optionalResourceClass, guestBytes: spec.memoryBytes)
-            {
+            if let limits = try burstableLimits(spec, guestBytes: spec.memoryBytes) {
                 let persisted = try DomainBurstableTuning.resourceClass(
                     in: try await inactiveDomainXML(dom, vmId: vmId))
                 guard persisted == spec.resourceClass else {
@@ -1311,9 +1305,9 @@ actor LibvirtService: HypervisorService {
                     do {
                         try await verifyBurstableControls(vmId: vmId, limits: limits)
                     } catch let mismatch as ConvergenceError {
-                        // The limits carry this host's allowance for QEMU itself,
-                        // which changes with its configuration and with the host a
-                        // VM migrated from. The admitted plan is the authority.
+                        // Something else changed the limits, or an earlier agent
+                        // stopped halfway through a resize. The admitted plan is
+                        // the authority.
                         let layout = try DomainMemoryInventory.memoryLayout(
                             inDomainXML: try await domainXML(dom, vmId: vmId))
                         guard layout.bootBytes + (layout.virtioMem?.requestedBytes ?? 0) <= spec.memoryBytes
@@ -1324,12 +1318,15 @@ actor LibvirtService: HypervisorService {
                         try await setBurstableMemory(
                             dom, vmId: vmId, field: "soft_limit", bytes: limits.memoryHighBytes, flags: live)
                         try await setBurstableWeight(dom, vmId: vmId, weight: limits.cpuWeight, flags: live)
+                        try await defineBurstableControls(
+                            dom, vmId: vmId, limits: limits, resourceClass: spec.optionalResourceClass,
+                            guestBytes: spec.memoryBytes)
                         try await verifyBurstableControls(vmId: vmId, limits: limits)
                     }
                 } else {
                     try await defineBurstableControls(
-                        dom, vmId: vmId, limits: limits, resourceClass: spec.optionalResourceClass
-                    )
+                        dom, vmId: vmId, limits: limits, resourceClass: spec.optionalResourceClass,
+                        guestBytes: spec.memoryBytes)
                 }
                 return status
             }
@@ -2031,9 +2028,7 @@ actor LibvirtService: HypervisorService {
                 live && layout.virtioMem != nil
                 ? LibvirtDomain.affectLiveAndConfig : LibvirtDomain.affectConfig
 
-            if let target = try burstableLimits(
-                spec.optionalResourceClass, guestBytes: targetGuestMemory)
-            {
+            if let target = try burstableLimits(spec, guestBytes: targetGuestMemory) {
                 if live && layout.virtioMem == nil && targetGuestMemory != currentGuestMemory {
                     throw ConvergenceError.blocked(
                         "Burstable memory changes require guest hotplug support or a stopped VM")
@@ -2043,7 +2038,11 @@ actor LibvirtService: HypervisorService {
                     let priorClass = try DomainBurstableTuning.resourceClass(in: priorXML)
                     let priorGrant =
                         try DomainBurstableTuning.acknowledgedGuestGrant(in: priorXML) ?? currentGuestMemory
-                    guard let current = try burstableLimits(priorClass, guestBytes: priorGrant) else {
+                    guard
+                        let current = try BurstableResourceLimits.plan(
+                            resourceClass: priorClass, guestGrantBytes: priorGrant,
+                            backendOverheadBytes: try burstableOverhead(in: priorXML))
+                    else {
                         throw ConvergenceError.blocked("Running QEMU has no admitted burstable runtime definition")
                     }
                     try await BurstableRuntimeTransition.apply(
@@ -2076,7 +2075,8 @@ actor LibvirtService: HypervisorService {
                     try await resizeMemory(dom, vmId: vmId, spec: spec, layout: layout, live: false)
                 }
                 try await defineBurstableControls(
-                    dom, vmId: vmId, limits: target, resourceClass: spec.optionalResourceClass)
+                    dom, vmId: vmId, limits: target, resourceClass: spec.optionalResourceClass,
+                    guestBytes: targetGuestMemory)
                 if live { await applyBalloonTarget(dom, vmId: vmId, spec: spec, layout: layout) }
                 return
             }
@@ -2148,11 +2148,14 @@ actor LibvirtService: HypervisorService {
         try BurstableCgroupEnforcement.requireDelegatedControllers()
     }
 
-    private func burstableLimits(_ snapshot: WorkloadResourceClassSnapshot?, guestBytes: Int64) throws
-        -> BurstableResourceLimits?
-    {
+    private func burstableLimits(_ spec: VMSpec, guestBytes: Int64) throws -> BurstableResourceLimits? {
         try BurstableResourceLimits.plan(
-            resourceClass: snapshot, guestGrantBytes: guestBytes, backendOverheadBytes: memoryOverheadBytes)
+            spec: spec, guestGrantBytes: guestBytes, hostOverheadBytes: memoryOverheadBytes)
+    }
+
+    /// The allowance for QEMU itself that this definition's limits include.
+    private func burstableOverhead(in xml: String) throws -> Int64 {
+        try DomainBurstableTuning.acknowledgedOverhead(in: xml) ?? memoryOverheadBytes
     }
 
     private func persistedBurstableLimits(_ dom: Domain, vmId: String) async throws -> BurstableResourceLimits? {
@@ -2161,7 +2164,10 @@ actor LibvirtService: HypervisorService {
         try requireBurstableSupport(vmId: vmId, resourceClass: snapshot)
         guard snapshot?.policy.kind == .burstable else { return nil }
         let layout = try DomainMemoryInventory.memoryLayout(inDomainXML: xml)
-        return try burstableLimits(snapshot, guestBytes: layout.bootBytes + (layout.virtioMem?.requestedBytes ?? 0))
+        return try BurstableResourceLimits.plan(
+            resourceClass: snapshot,
+            guestGrantBytes: layout.bootBytes + (layout.virtioMem?.requestedBytes ?? 0),
+            backendOverheadBytes: try burstableOverhead(in: xml))
     }
 
     private static let burstableTransitionInFlight = ConvergenceError.blocked(
@@ -2207,13 +2213,14 @@ actor LibvirtService: HypervisorService {
     private static let burstableReadbackGrace: Duration = .seconds(2)
 
     private func defineBurstableControls(
-        _ dom: Domain, vmId: String, limits: BurstableResourceLimits, resourceClass: WorkloadResourceClassSnapshot?
+        _ dom: Domain, vmId: String, limits: BurstableResourceLimits, resourceClass: WorkloadResourceClassSnapshot?,
+        guestBytes: Int64
     ) async throws {
         guard
             let xml = try DomainBurstableTuning.updating(
                 in: try await inactiveDomainXML(dom, vmId: vmId), limits: limits,
                 pageSize: BurstableCgroupEnforcement.hostPageSizeBytes, resourceClass: resourceClass,
-                guestGrantBytes: limits.memoryMaxBytes - memoryOverheadBytes)
+                guestGrantBytes: guestBytes)
         else { return }
         _ = try await call("libvirt-burstable-define", vmId: vmId, seconds: StageBudget.hypervisorSpawnSeconds) {
             client, deadline in
@@ -2534,8 +2541,9 @@ actor LibvirtService: HypervisorService {
     func restoreVM(vmId: String, snapshotId: String) async throws {
         try await perform("restore", vmId: vmId) {
             let dom = try await domain(vmId)
-            let expectedClass = try DomainBurstableTuning.resourceClass(
-                in: try await inactiveDomainXML(dom, vmId: vmId))
+            let definition = try await inactiveDomainXML(dom, vmId: vmId)
+            let expectedClass = try DomainBurstableTuning.resourceClass(in: definition)
+            let overheadBytes = try burstableOverhead(in: definition)
             let burstable = try await persistedBurstableLimits(dom, vmId: vmId)
             if burstable != nil { try beginBurstableTransition(vmId) }
             defer { if burstable != nil { burstableTransitions.remove(vmId) } }
@@ -2560,7 +2568,7 @@ actor LibvirtService: HypervisorService {
                 guard try DomainBurstableTuning.resourceClass(in: recorded) == expectedClass,
                     try DomainBurstableTuning.updating(
                         in: recorded, limits: burstable, pageSize: BurstableCgroupEnforcement.hostPageSizeBytes,
-                        resourceClass: expectedClass, guestGrantBytes: burstable.memoryMaxBytes - memoryOverheadBytes)
+                        resourceClass: expectedClass, guestGrantBytes: burstable.memoryMaxBytes - overheadBytes)
                         == nil
                 else {
                     throw ConvergenceError.blocked(

@@ -191,7 +191,14 @@ struct SchedulableAgent: Sendable {
 /// backend, architecture, network capability) plus resource needs.
 struct VMPlacementRequirements: Sendable, Equatable {
     let resourceClass: WorkloadResourceClassSnapshot?
-    var effectiveCPU: Int64 { (resourceClass?.policy ?? .guaranteed).cpuMicroUnits(cpus: cpu) }
+    /// What a burstable workload that already runs was admitted with. Growth is
+    /// priced by the class as it was at the time, so the current policy cannot
+    /// reproduce it, and the host it moves to reserves exactly this. Nil for
+    /// everything else, which is priced anew.
+    let admittedReservation: WorkloadAdmittedReservation?
+    var effectiveCPU: Int64 {
+        admittedReservation?.cpuMicroUnits ?? (resourceClass?.policy ?? .guaranteed).cpuMicroUnits(cpus: cpu)
+    }
     let cpu: Int
     let memory: Int64
     let maxMemory: Int64
@@ -206,7 +213,12 @@ struct VMPlacementRequirements: Sendable, Equatable {
 
     /// What the workload takes from the host once its class has been applied.
     func effectiveReservation(on agent: SchedulableAgent) -> WorkloadMemoryReservation {
-        (resourceClass?.policy ?? .guaranteed).memoryReservation(memoryReservation(on: agent))
+        if let admittedReservation {
+            return WorkloadMemoryReservation(
+                guestBytes: admittedReservation.discountedGuestBytes,
+                backendOverheadBytes: admittedReservation.backendOverheadBytes)
+        }
+        return (resourceClass?.policy ?? .guaranteed).memoryReservation(memoryReservation(on: agent))
     }
 
     func effectiveMemory(on agent: SchedulableAgent) -> Int64 { effectiveReservation(on: agent).effectiveBytes }
@@ -265,9 +277,11 @@ struct VMPlacementRequirements: Sendable, Equatable {
         requiresSandboxNetworking: Bool = false,
         requiresVTPM: Bool = false,
         requiresVsock: Bool = false,
-        resourceClass: WorkloadResourceClassSnapshot? = nil
+        resourceClass: WorkloadResourceClassSnapshot? = nil,
+        admittedReservation: WorkloadAdmittedReservation? = nil
     ) {
         self.resourceClass = resourceClass
+        self.admittedReservation = resourceClass?.policy.kind == .burstable ? admittedReservation : nil
         self.cpu = cpu
         self.memory = memory
         self.maxMemory = maxMemory ?? memory
@@ -409,9 +423,12 @@ final class SchedulerService: Sendable {
     /// capability requirement. It also requires the independent metadata
     /// listener capability because an OVN host can disable that service or
     /// fail one of its startup prerequisites.
+    ///
+    /// `keepingAdmission` is for a VM that moves: it takes along what it was
+    /// admitted with instead of being priced anew.
     static func placementRequirements(
         for vm: VM, architecture: CPUArchitecture? = nil, siteID: UUID? = nil,
-        diskBytes: Int64? = nil
+        diskBytes: Int64? = nil, keepingAdmission: Bool = false
     ) -> VMPlacementRequirements {
         VMPlacementRequirements(
             cpu: vm.cpu,
@@ -425,7 +442,8 @@ final class SchedulerService: Sendable {
             siteID: siteID,
             requiresVTPM: vm.tpmEnabled,
             requiresVsock: vm.guestAgentEnabled,
-            resourceClass: vm.resourceClass
+            resourceClass: vm.resourceClass,
+            admittedReservation: keepingAdmission ? vm.admittedReservation : nil
         )
     }
 

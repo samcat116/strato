@@ -251,6 +251,8 @@ struct BurstableLifecycleTests {
         #expect(xml.contains("<owner xmlns='urn:another'>keep</owner>"))
         #expect(try DomainBurstableTuning.resourceClass(in: xml) == snapshot)
         #expect(try DomainBurstableTuning.acknowledgedGuestGrant(in: xml) == 16384)
+        #expect(try DomainBurstableTuning.acknowledgedOverhead(in: xml) == plan.memoryMaxBytes - 16384)
+        #expect(try DomainBurstableTuning.acknowledgedOverhead(in: source) == nil)
         #expect(
             try DomainBurstableTuning.updating(in: xml, limits: plan, pageSize: 4096, resourceClass: snapshot) == nil)
         let restored = try DomainBurstableTuning.snapshotDomainXML(in: "<domainsnapshot>\(xml)</domainsnapshot>")

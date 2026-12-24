@@ -77,10 +77,12 @@ extension Agent {
             return nil
         }
         guard let resourceClass, resourceClass.policy.kind == .burstable, let reservation else { return nil }
-        let expectedOverhead =
+        // A VM's limits include the QEMU allowance it was admitted with, whatever
+        // this host's setting is by now. Firecracker's allowance is a constant.
+        guard
             backend == .qemuVM
-            ? configuration.qemuMemoryOverheadBytes : WorkloadMemoryReservation.firecrackerOverheadBytes
-        guard reservation.backendOverheadBytes == expectedOverhead else { return nil }
+                || reservation.backendOverheadBytes == WorkloadMemoryReservation.firecrackerOverheadBytes
+        else { return nil }
         return .init(
             key: .init(kind: item.kind, id: id), generation: item.generation,
             resourceClass: resourceClass, backend: backend, reservation: reservation, guestBytes: guestBytes,

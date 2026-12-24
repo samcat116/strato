@@ -240,6 +240,34 @@ struct ResourceClassPlacementTests {
         #expect(try refusal(ordinary, from: [host("host")]).contains("needs a QEMU VM or a sandbox"))
     }
 
+    @Test func aMovingVMKeepsWhatItWasAdmittedWith() throws {
+        let gibibyte: Int64 = 1 << 30
+        let early = try WorkloadResourceClassPolicy(
+            kind: .burstable, cpuAllocationRatio: 2, memoryAllocationRatio: 1, memoryHighPercent: 99)
+        let memory = WorkloadMemoryReservation(guestBytes: gibibyte, backendOverheadBytes: gibibyte / 4)
+        // One CPU at 2:1, then one more after the site went to 4:1.
+        let admitted = WorkloadAdmittedReservation(cpus: 1, memory: memory, policy: early)
+            .growing(cpus: 2, memory: memory, policy: .burstable)
+        #expect(admitted.cpuMicroUnits == 750_000)
+
+        let vm = VM(
+            name: "moving", description: "", image: "test", projectID: UUID(), environment: "test", cpu: 2,
+            memory: gibibyte, disk: 0)
+        vm.resourceClass = try requirements().resourceClass
+        vm.admittedReservation = admitted
+        let agent = host("target")
+        let moving = SchedulerService.placementRequirements(for: vm, keepingAdmission: true)
+        #expect(moving.effectiveCPU == 750_000)
+        #expect(moving.effectiveMemory(on: agent) == admitted.effectiveMemoryBytes)
+        // A fresh placement is priced by the class as it is now.
+        let fresh = SchedulerService.placementRequirements(for: vm)
+        #expect(fresh.effectiveCPU == 500_000)
+        #expect(fresh.effectiveMemory(on: agent) != admitted.effectiveMemoryBytes)
+        // Guaranteed work always reserves its full size on the host it moves to.
+        vm.resourceClass = try requirements(.guaranteed).resourceClass
+        #expect(SchedulerService.placementRequirements(for: vm, keepingAdmission: true).effectiveCPU == 2_000_000)
+    }
+
     @Test func memoryRatioDiscountsGuestMemoryButNeverOverhead() throws {
         let policy = try WorkloadResourceClassPolicy(
             kind: .burstable, cpuAllocationRatio: 4, memoryAllocationRatio: 2, memoryHighPercent: 80)

@@ -90,7 +90,7 @@ machine.slice/machine-qemu\x2d<domain id>\x2d<name>.scope   cpu.weight, cpu.max
 
 `BurstableCgroupBoundary` names both. The scope name contains libvirt's domain id, which changes at every start, so the agent looks the domain up for each readback instead of storing a path. systemd may write the weight shortly after libvirt has answered, so a mismatch gets a two-second grace before it counts.
 
-The limits include this host's allowance for QEMU itself. If that setting changed while a VM kept running, adoption re-applies the admitted limits and then verifies them.
+The limits include the allowance for QEMU itself that the VM was admitted with, not the host's current `qemu_memory_overhead_mb`. Limits, host accounting and the control plane's reservation therefore stay equal when that setting changes and when a VM moves to a host with another setting. The VM takes on a larger allowance the next time it grows. If adoption finds other limits on a running VM, it puts the admitted ones back and then verifies them.
 
 ## Guarded lifecycle implementation
 
