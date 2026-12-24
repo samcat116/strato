@@ -33,6 +33,16 @@ extension Agent {
         }
     }
 
+    /// Brings FRR in line with this sync's site settings (STR-435).
+    func configureFRR(for site: DesiredSiteUplink?) async {
+        guard let frrConfigurator else { return }
+        do {
+            await frrConfigurator.reconcile(try FRRConfig(site: site, host: configuration.hostUplink))
+        } catch {
+            await frrConfigurator.reject(error)
+        }
+    }
+
     /// Starts the background loop that keeps retrying a failed network
     /// service connection with backoff. Guarded against duplicates.
     func startNetworkReconnectLoop() {

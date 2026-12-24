@@ -307,7 +307,8 @@ private func launchAgent(options: AgentOptions) async throws {
         metadataServiceEnabled: config.servesInstanceMetadata,
         metadataHopLimit: config.metadataHopLimit,
         liveMigrationEnabled: config.liveMigration ?? true,
-        liveMigrationEndpoint: try config.liveMigrationEndpoint.map { try PeerEndpoint(parsing: $0) }
+        liveMigrationEndpoint: try config.liveMigrationEndpoint.map { try PeerEndpoint(parsing: $0) },
+        managesFRR: config.manageFRR ?? true
     )
 
     let agent = Agent(
