@@ -347,12 +347,56 @@ sent their opening line.
   handled — see [agent](./agent.md#vsock-context-ids-str-72). Linux preflight
   checks `/dev/vhost-vsock` at startup; platforms without `vhost_vsock` report
   the transport as unsupported rather than failed.
-- **The guest daemon for VMs** is installed once by cloud-init
-  (`CloudInitProvisioner.makeNoCloudISO`, `write_files`/`runcmd`). Cloud-init is
+- **The guest daemon for VMs** is `strato-guest-identity`
+  ([below](#the-vm-daemon)), installed once by cloud-init. Cloud-init is
   a legitimate **bootstrap** channel: it installs the daemon and **never carries
   an SVID**. That distinction is the difference between a one-shot channel used
   correctly and one used as a credential store, and it should survive any later
   round of simplification.
+
+### The channel
+
+The guest always dials: CID 2, port 1025 (`sandbox-guest/init/src/identity_channel.rs`).
+Each Workload API client in the guest gets a vsock connection of its own. The
+first line in each direction is JSON of at most 1 KiB:
+
+```json
+{"type":"open","protocol_version":1,"role":"stream","forwarder_version":"0.4.1"}
+{"type":"ready"}
+{"type":"refused","reason":"disabled","message":"identity is off for this VM"}
+```
+
+After `ready`, a `stream` connection carries raw Workload API bytes (HTTP/2) that
+the forwarder does not parse. The opening line makes no identity claim. The host
+knows which guest dialed from the transport.
+
+- Refusal reasons are `disabled`, `unsupported_version`, `not_placed`, and `busy`.
+  A forwarder keeps retrying after any of them, at most 60 seconds apart, so
+  identity can be switched on for a running VM.
+- **The host stops serving by closing connections.** The guest caches nothing, so
+  a disabled, deleted or moved workload has nothing left to serve. A certificate
+  that a client already fetched stays valid until it expires.
+- "No certificate yet" is not a refusal. The connection is `ready` and the gRPC
+  call fails with `UNAVAILABLE`, which standard clients retry.
+- `presence` is one silent connection that a VM daemon holds open. It lets the
+  host tell a missing or incompatible daemon apart from an issuance or renewal
+  failure, even when nothing in the VM is asking for an identity.
+
+### The VM daemon
+
+`strato-guest-identity` is one static binary with two systemd units. systemd owns
+the socket and passes it in, so a daemon restart changes neither its inode nor a
+bind mount of it into a container. The socket is open to every local process: the
+identity is the VM's, and **the VM is the security boundary**, not a user or a
+container in it. If something else already owns the socket path at first boot, such
+as a SPIRE agent in the tenant's image, the installer leaves the units disabled and
+says so in cloud-init's output. A tenant who adds such an agent later should disable
+them: they start before it at every boot.
+
+A release publishes `strato-guest-identity-<arch>.tar.gz` and
+`guest-identity-manifest.json`. `GuestIdentityBootstrap` renders the installer,
+which verifies the SHA-256 for a pinned release and never updates the daemon
+afterwards.
 
 ## Rotation, revocation, migration, and forks
 
@@ -746,7 +790,9 @@ Filed under [#496](https://github.com/samcat116/strato/issues/496):
 7. Sandbox guest control protocol v4 identity channel + in-guest forwarder.
 8. ~~QEMU `vhost-vsock-pci` and host preflight.~~ **Done** — STR-76 (host-global
    CID allocation landed in STR-72).
-9. `strato-guest-identity` daemon for VMs, installed by cloud-init.
+9. `strato-guest-identity` daemon for VMs, installed by cloud-init (STR-172). The
+   daemon, its release package and its installer exist. The VM setting that
+   delivers the installer does not yet.
 10. Fork/clone identity safety (STR-173). **Done** for registration and archive
     state: forks are new principals and the archive is pinned credential-free.
     The guest-memory fence is done too (STR-382). The fork-side channel, and

@@ -103,6 +103,7 @@ extension NetworkServiceLinux {
         logger.info("Disconnecting from OVN/OVS services")
         disconnecting = true
         isConnected = false
+        stopGatewayWatch()
         let attempt = connecting
         let healthAttempt = southboundConnecting
         attempt?.cancel()

@@ -22,6 +22,9 @@ pub mod convergence_command;
 #[cfg(target_os = "linux")]
 pub mod convergence_linux;
 pub mod identity;
+pub mod identity_channel;
+#[cfg(target_os = "linux")]
+pub mod identity_forwarder;
 pub mod logbuf;
 pub mod net;
 pub mod protocol;

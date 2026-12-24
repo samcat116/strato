@@ -206,6 +206,36 @@ never a guest network or guest-local vsock client. Exec commands run in their
 own process group (or PTY session), inherit the service environment with request
 overrides, default to `/`, and are killed as a group if the host disconnects.
 
+### VM guest identity (STR-172)
+
+`strato-guest-identity` exposes the host's per-guest SPIFFE Workload API inside a
+VM at `/run/spire/sockets/agent.sock`. Set
+`SPIFFE_ENDPOINT_SOCKET=unix:///run/spire/sockets/agent.sock` and any SPIFFE
+client works unmodified. The daemon only forwards bytes to vsock CID 2, port
+1025; see [guest identity](../docs/architecture/guest-identity.md#the-channel).
+[`identity_forwarder.rs`](init/src/identity_forwarder.rs) is shared with the
+sandbox init, so it uses threads and libc only.
+
+To see what it is doing in a VM:
+
+```sh
+systemctl status strato-guest-identity.socket strato-guest-identity.service
+journalctl -u strato-guest-identity
+```
+
+| Journal line | Meaning |
+|---|---|
+| `connected to the host identity service` | The daemon and host are compatible. Certificate problems from here on are the host's. |
+| `host identity service unreachable` | The host agent is down, or too old to serve identities. |
+| `host refused the identity channel: Disabled` | Identity is off for this VM. |
+| `host refused the identity channel: UnsupportedVersion` | Install a newer daemon. |
+| `systemd passed in no socket` | Another program owns the socket path. |
+
+If another program, such as your own SPIRE agent, already owned that path at first
+boot, the units are installed but disabled. If you add one later, disable them
+yourself, because they start before it at every boot:
+`systemctl disable --now strato-guest-identity.socket strato-guest-identity.service`.
+
 ## Building
 
 Requires a Linux build host (kernel builds are Linux-only). Use the pinned
@@ -238,13 +268,16 @@ cargo build --release --locked --manifest-path init/Cargo.toml \
   --target x86_64-unknown-linux-musl --bin strato-guest-agent
 ```
 
-Or build the exact two-file release layout:
+Or build the exact release layout of either VM daemon, the binary with its
+systemd units:
 
 ```sh
-./build-guest-agent.sh --arch x86_64 --out ./build/guest-agent/x86_64
-# ./build/guest-agent/x86_64/
-#   strato-guest-agent
-#   strato-guest-agent.service
+./build-vm-daemon.sh strato-guest-agent --arch x86_64
+./build-vm-daemon.sh strato-guest-identity --arch x86_64
+# ./build/strato-guest-identity/x86_64/
+#   strato-guest-identity
+#   strato-guest-identity.service
+#   strato-guest-identity.socket
 ```
 
 The sandbox init's Linux-only network ioctls and rtnetlink route have unit tests
@@ -276,10 +309,12 @@ and `aarch64`, each with a `.sha256` sidecar, plus
 `guest-agent-manifest.json`. The manifest records the release version and Git
 SHA and maps each architecture to its asset URL, SHA-256, size, binary member,
 and systemd-unit member. The unit expects the binary at
-`/usr/local/bin/strato-guest-agent`.
+`/usr/local/bin/strato-guest-agent`. `strato-guest-identity-<arch>.tar.gz` and
+`guest-identity-manifest.json` are published the same way, except that the
+manifest lists both systemd units.
 
 Publishing an artifact is not permission to mutate a tenant's VM. There is no
-guest-agent timer or automatic updater: initial installation is an explicit,
+timer or automatic updater for either daemon: initial installation is an explicit,
 tenant-visible opt-in, and later updates must be operator-triggered and audited.
 Protocol versioning handles skew; the host must withhold capabilities an older
 guest does not advertise rather than silently replacing software inside it.

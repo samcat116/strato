@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Read-only STR-272 kernel readback scaffold for an owned backend cgroup.
+"""Read a burstable workload's limits back from the kernel, without changing them.
 
 Run after backend create, restart, and adoption using the same ownership path.
-This checks effective files only; it does not prove reclaim, OOM containment,
-CPU fairness, or the absence of a transient unlimited window.
+For QEMU, pass the machine scope: libvirt keeps the CPU weight there and the
+memory limits in the `libvirt` cgroup below it. This checks effective files
+only; it does not prove reclaim, OOM containment, CPU fairness, or the absence
+of a transient unlimited window.
 """
 
 import argparse
@@ -18,8 +20,14 @@ def check(root, memory_high, memory_max, cpu_weight):
         "memory.max": str(memory_max),
         "cpu.weight": str(cpu_weight),
     }
-    applied = {name: (root / name).read_text().strip() for name in expected}
-    applied["cpu.max"] = (root / "cpu.max").read_text().strip()
+    nested = root / "libvirt"
+    memory_root = nested if nested.is_dir() else root
+
+    def read(name):
+        return ((memory_root if name.startswith("memory.") else root) / name).read_text().strip()
+
+    applied = {name: read(name) for name in expected}
+    applied["cpu.max"] = read("cpu.max")
     failures = [
         f"{name}: expected {value}, got {applied[name]}"
         for name, value in expected.items()
@@ -29,8 +37,9 @@ def check(root, memory_high, memory_max, cpu_weight):
         failures.append("cpu.max imposes a quota on the shared workload")
     telemetry = {}
     for name in ("memory.events", "memory.pressure", "cpu.stat", "cpu.pressure"):
-        telemetry[name] = (root / name).read_text().strip()
-    return {"path": str(root), "applied": applied, "telemetry": telemetry, "failures": failures}
+        telemetry[name] = read(name)
+    return {"path": str(root), "memoryPath": str(memory_root), "applied": applied,
+            "telemetry": telemetry, "failures": failures}
 
 
 def main():

@@ -5,7 +5,8 @@ import StratoAgentCore
 func runtimeTestConfiguration(
     path: String, volumeStoragePath: String = FileSystemStorageBackend.defaultStoragePath,
     simulation: SimulationConfig? = nil, hypervisorType: HypervisorType = .qemu,
-    hostMemoryReserveBytes: Int64 = 1024 * 1024 * 1024, installMode: AgentInstallMode = .detect()
+    hostMemoryReserveBytes: Int64 = 1024 * 1024 * 1024, installMode: AgentInstallMode = .detect(),
+    qemuMemoryOverheadBytes: Int64 = Int64(AgentConfig.defaultQEMUMemoryOverheadMB) * 1024 * 1024
 ) -> AgentRuntimeConfiguration {
     AgentRuntimeConfiguration(
         networkMode: nil,
@@ -36,7 +37,7 @@ func runtimeTestConfiguration(
         sandboxWarmCacheMaxSizeBytes: nil,
         hypervisorType: hypervisorType,
         hardwareAccelerationEnabled: true,
-        qemuMemoryOverheadBytes: Int64(AgentConfig.defaultQEMUMemoryOverheadMB) * 1024 * 1024,
+        qemuMemoryOverheadBytes: qemuMemoryOverheadBytes,
         hostMemoryReserveBytes: hostMemoryReserveBytes,
         simulation: simulation,
         installMode: installMode,

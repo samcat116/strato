@@ -111,9 +111,8 @@ extension Agent {
                         kind: .vm,
                         pidFilePath: "/run/libvirt/qemu/\(id).pid",
                         resourceLimits: try? BurstableResourceLimits.plan(
-                            resourceClass: entry.spec.optionalResourceClass,
-                            guestGrantBytes: entry.spec.memoryBytes,
-                            backendOverheadBytes: configuration.qemuMemoryOverheadBytes)))
+                            spec: entry.spec, guestGrantBytes: entry.spec.memoryBytes,
+                            hostOverheadBytes: configuration.qemuMemoryOverheadBytes)))
             case .firecracker, .appleVirtualization, .unspecified, .UNRECOGNIZED:
                 // Ordinary Firecracker VMs are unjailed and share the agent's
                 // cgroup. Reporting that host cgroup as per-VM contention

@@ -17,7 +17,7 @@ import {
   selectedEnvironment,
   type EnvironmentChoice,
 } from "@/components/projects/environment-field";
-import { WorkloadResourceClassField, GUARANTEED_RESOURCE_CLASS_ID } from "@/components/ui/workload-resource-class-field";
+import { WorkloadResourceClassField } from "@/components/ui/workload-resource-class-field";
 import { Input } from "@/components/ui/input";
 import { Field } from "@/components/ui/field";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -37,7 +37,7 @@ import { useNetworks } from "@/lib/hooks/use-networks";
 import { useProjectStoragePools } from "@/lib/hooks";
 import { useSecurityGroups } from "@/lib/hooks/use-security-groups";
 import { useProjectContext, NO_PROJECT_DESCRIPTION } from "@/providers";
-import type { HypervisorType, MetadataSource, VolumeBlockMode } from "@/types/api";
+import type { HypervisorType, MetadataSource, VolumeBlockMode, WorkloadResourceClassReference } from "@/types/api";
 import { toast } from "sonner";
 
 type VMFormTab = "general" | "compute" | "networking" | "guest";
@@ -84,7 +84,7 @@ export function CreateVMDialog({
   const [quotaError, setQuotaError] = useState<string | null>(null);
   const [formData, setFormData] = useState({
     name: "",
-    resourceClassSiteID: "",
+    resourceClass: null as WorkloadResourceClassReference | null,
     description: "",
     imageId: "",
     cpu: "2",
@@ -333,7 +333,7 @@ export function CreateVMDialog({
 
     setQuotaError(null);
     const payload = {
-      ...(formData.resourceClassSiteID ? { resourceClass: { siteID: formData.resourceClassSiteID, classID: GUARANTEED_RESOURCE_CLASS_ID } } : {}),
+      ...(formData.resourceClass ? { resourceClass: formData.resourceClass } : {}),
       name: formData.name,
       description: formData.description || undefined,
       projectId,
@@ -392,7 +392,7 @@ export function CreateVMDialog({
         // Reset form
         setFormData({
           name: "",
-          resourceClassSiteID: "",
+          resourceClass: null,
           description: "",
           imageId: "",
           cpu: "2",
@@ -659,13 +659,11 @@ export function CreateVMDialog({
                   </NativeSelect>
                 </Field>
                 <WorkloadResourceClassField
-                  siteID={formData.resourceClassSiteID}
-                  onChange={(siteID) =>
-                    setFormData((current) => ({
-                      ...current,
-                      resourceClassSiteID: siteID,
-                    }))
+                  value={formData.resourceClass}
+                  onChange={(resourceClass) =>
+                    setFormData((current) => ({ ...current, resourceClass }))
                   }
+                  backend={isQEMU ? "qemuVM" : null}
                   disabled={isLoading}
                 />
                 <Field

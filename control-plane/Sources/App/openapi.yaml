@@ -17888,7 +17888,18 @@ components:
             $ref: "#/components/schemas/WorkloadResourceClassSnapshot"
         burstableAdmissionAvailable:
           type: boolean
-          description: False until verified STR272 runtime enforcement is available.
+          description: >-
+            Whether an online host in this site can enforce the burstable class,
+            for at least one kind of workload. Placement still refuses hosts
+            that are under pressure or full.
+        burstableBackends:
+          type: array
+          description: >-
+            Kinds of workload that an online host in this site can run in the
+            burstable class: QEMU VMs, and sandboxes that run in the jailer.
+          items:
+            type: string
+            enum: [qemuVM, jailedFirecrackerSandbox]
         id:
           type: string
           format: uuid
@@ -20882,7 +20893,10 @@ components:
 
     WorkloadResourceClassReference:
       type: object
-      description: Site-scoped class selection. Omission preserves guaranteed placement; burstable assignment currently fails closed.
+      description: >-
+        Site-scoped class selection, which pins placement to that site. Omission
+        means guaranteed. Burstable works for QEMU VMs and sandboxes, on hosts
+        that can enforce its limits and are not under pressure.
       required: [siteID, classID]
       properties:
         siteID: { type: string, format: uuid }
@@ -20893,7 +20907,7 @@ components:
       description: >-
         Configuration ceilings are policy bounds, not recommendations for safe
         overcommit. Guaranteed is immutable at 1:1; burstable is explicit and
-        requires verified runtime enforcement. Catalog changes affect new
+        needs a host that can enforce its limits. Catalog changes affect new
         placement and growth only, never existing grants or generations.
       required: [kind, cpuAllocationRatio, memoryAllocationRatio, cpuWeight, memoryHighPercent, hardLimitPolicy, maxCPUPressure10, maxMemoryPressure10, maxTelemetryAgeSeconds]
       properties:
@@ -20905,7 +20919,7 @@ components:
           type: integer
           minimum: 1
           maximum: 100
-          description: Guaranteed requires 100; burstable requires 1 through 99. Denominator is current guest grant, before backend overhead.
+          description: Guaranteed requires 100; burstable requires 1 through 99 and defaults to 99. Above this share of its memory, the host slows the workload down, on hosts without swap to a near standstill. Lower it only together with a memory ratio above 1. The denominator is the current guest grant, before backend overhead.
         hardLimitPolicy: { type: string, enum: [guestAndBackend] }
         maxCPUPressure10: { type: number, format: double, minimum: 0, maximum: 100 }
         maxMemoryPressure10: { type: number, format: double, minimum: 0, maximum: 100 }
