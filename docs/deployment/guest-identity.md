@@ -223,14 +223,14 @@ Start inside the guest, with the
 
 | In the guest | Meaning | Look at |
 | --- | --- | --- |
-| `no such file or directory` | VM: the daemon isn't installed. Sandbox: certificates are off, or its guest image is too old | [The VM's daemon](#the-vm-s-daemon), or the agent's log |
-| `Unavailable … it is being issued` | The host has no valid certificate yet, or the last one expired | [The agent's log](#the-agent-s-log) |
+| `no such file or directory` | VM: the daemon isn't installed. Sandbox: certificates are off, or its guest image is too old | [The VM's daemon](#daemon-in-the-vm), or the agent's log |
+| `Unavailable … it is being issued` | The host has no valid certificate yet, or the last one expired | [The agent's log](#agent-log-on-the-host) |
 | `Unavailable … error reading server preface`, or `PermissionDenied` | Certificates are off, the guest isn't placed on this host, or the VM's daemon can't reach the host | Whether it is turned on, then the VM's daemon |
 | `Unimplemented` | The client asked for a JWT | Use the metadata service |
 | `InvalidArgument` | The client didn't send the header `workload.spiffe.io: true` | Use a standard SPIFFE library |
 | It worked, but the other side refuses the certificate | The other side has the wrong root, or accepts another name | Its bundle, and `certificateSpiffeId` |
 
-### The VM's daemon
+### Daemon in the VM
 
 ```bash
 systemctl status strato-guest-identity.socket strato-guest-identity.service
@@ -252,7 +252,7 @@ its image has no Python 3 or systemd. If another program already owned the
 socket, such as a SPIRE agent in the image, the installer leaves its own units
 disabled.
 
-### The agent's log
+### Agent log on the host
 
 On the host, `journalctl -u strato-agent`:
 
@@ -344,7 +344,7 @@ The host holds the keys of every guest on it.
 3. Create the guests again on another host. They get new names.
 4. Don't resume the agent. Reinstall the host and enroll it as a new one.
 
-### An organization's signing key is compromised
+### A signing key is compromised
 
 Whoever has the key can make a certificate for any name in the organization. The
 only remedy is a new key, which interrupts mutual TLS in the whole organization.
