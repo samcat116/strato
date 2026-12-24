@@ -204,7 +204,10 @@ optional `idle-policy-v5` build; v6 (STR-170) added `set_identity_channel`. The
   and closes. After `port_connected` both directions carry chunks instead of
   lines: a big-endian `u32` length and that many bytes. A length of 0 ends the
   direction, because Firecracker's vsock cannot half-close; a connection that
-  closes without it was cut off. Offered as `connect_port` in the `pong`'s
+  closes without it was cut off. While the server takes no data, the guest
+  also sends the length 0xFFFFFFFF, without bytes, every 10 seconds: writing is
+  the only way to find out that the host has closed the connection. The host
+  ignores it, also after the end. Offered as `connect_port` in the `pong`'s
   `capabilities`, at most 128 at once.
 
 ### VM guest agent (STR-77)

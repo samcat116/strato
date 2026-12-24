@@ -17,7 +17,7 @@ actor VsockGuestStream: GuestByteStream {
             guard let input = try await connection.nextBytes() else {
                 throw GuestControlError.malformedResponse("the sandbox closed the stream before its end")
             }
-            let bytes = try decoder.decode(input)
+            let bytes = decoder.decode(input)
             if !bytes.isEmpty { return bytes }
         }
         return nil
