@@ -39,7 +39,8 @@ struct VMMigrationService {
         let budget = VMMigration.transferBudget(memoryBytes: vm.memory)
         let requirements = SchedulerService.placementRequirements(
             for: vm, architecture: subject.source.cpuArchitecture,
-            siteID: subject.hasInterfaces ? subject.source.$site.id : nil, diskBytes: 0)
+            siteID: subject.hasInterfaces ? subject.source.$site.id : nil, diskBytes: 0,
+            keepingAdmission: true)
         // The reservation goes by the move rather than the VM, so that the end
         // of one attempt never releases the room of the next.
         let id = UUID()
@@ -70,7 +71,8 @@ struct VMMigrationService {
                     Set(currentSubject.volumes.compactMap(\.id)) == lockedVolumes,
                     SchedulerService.placementRequirements(
                         for: current, architecture: subject.source.cpuArchitecture,
-                        siteID: currentSubject.hasInterfaces ? subject.source.$site.id : nil, diskBytes: 0)
+                        siteID: currentSubject.hasInterfaces ? subject.source.$site.id : nil, diskBytes: 0,
+                        keepingAdmission: true)
                         == requirements,
                     let target = try await Agent.find(targetID, on: tx),
                     try await refusal(of: target, for: currentSubject, on: tx) == nil

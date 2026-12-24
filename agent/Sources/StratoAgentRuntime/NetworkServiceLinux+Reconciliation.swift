@@ -114,6 +114,7 @@ extension NetworkServiceLinux {
         await reconcileResolvers(resolverNetworks, dnsZones: dnsZones)
 
         guard authoritative else {
+            stopGatewayWatch()
             lastObservedLoadBalancers = nil
             logger.debug("Not the site's network topology authority; skipping network reconciliation")
             // Membership is per-VM state this host owns even without topology
@@ -756,6 +757,19 @@ extension NetworkServiceLinux {
         let topologyFailures = networkFailures
 
         #if os(Linux)
+        do {
+            try await reconcileGatewayWatch()
+        } catch {
+            logger.error(
+                "Could not set up the failover between the site's two gateway hosts",
+                metadata: ["error": .string(error.localizedDescription)])
+            networkFailures.append(
+                ReconcileStepFailure(
+                    message: "Failover between the gateway hosts: \(error.localizedDescription)",
+                    classification: (error as? any ClassifiableError)?.failureClassification ?? .transient,
+                    affectedNetworkIds: Set(
+                        current.filter(\.externalAccess).map { validatedProtocolUUID($0.networkID) })))
+        }
         do {
             try await reconcileAdvertiserRouters(
                 site: siteUplink, chassis: siteUplink?.hosts.values.compactMap(\.optionalChassisName) ?? [])

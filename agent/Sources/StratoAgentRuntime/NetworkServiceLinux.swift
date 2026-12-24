@@ -37,6 +37,15 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     /// The external router ports of the networks with external access in the last
     /// sync, by network id.
     var uplinkPortNames: [UUID: String] = [:]
+    /// The hosts that can be the gateway, first choice first, for each external
+    /// router port whose gateway Strato has to move itself.
+    var watchedGateways: [String: [String]] = [:]
+    var gatewayWatch = GatewayHostWatch()
+    var gatewayWatchTask: Task<Void, Never>?
+    /// What the last look at the gateways went by, when it left nothing to do.
+    var settledGatewayHosts: [String: GatewayHostWatch.Reachability]?
+    /// Whether an unreachable gateway host was still in use, to log that once.
+    var isUnreachableGatewayInUse = false
     /// Keeps VMs away from this host's own services at a routed site (STR-444).
     let uplinkFirewall: UplinkFirewall
     /// Says when an operator is moving the host's only card (STR-440).

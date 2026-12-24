@@ -617,6 +617,39 @@ Remote updates need an agent new enough to act on the desired-state field
 (wire protocol v7+); older agents must be updated manually once — re-run
 install.sh or replace the binary — after which remote updates work.
 
+### Upgrading spire-agent
+
+Updating `strato-agent` does not touch the `spire-agent` that `install.sh` put
+next to it. When the control plane moves to a newer SPIRE, upgrade the server
+first ([Compose](/deployment/docker-compose#upgrading-spire),
+[Kubernetes](/deployment/kubernetes#upgrading-spire)), then run this on each node:
+
+```bash
+curl -fsSL https://strato.example.com/api/agent-enrollments/install \
+  | sudo bash -s -- --upgrade-spire-agent
+```
+
+It needs no enrollment token. It installs the `spire-agent` version that belongs
+to your control plane's build, and restarts only `spire-agent`. The node keeps its
+identity, `strato-agent` keeps running, and VMs are not affected. If the new
+version doesn't become healthy, the script puts the old one back. The previous
+binary stays at `/usr/local/bin/spire-agent.prev`.
+
+Nodes on 1.9.6 can go to 1.16.1 directly. SPIRE only promises that a server works
+with agents one minor version older, so don't leave nodes behind for long. The
+server lists what each node runs, as `Agent version`, for agents from 1.14.3 on:
+
+```bash
+docker compose exec spire-server spire-server agent list
+
+# on Kubernetes
+kubectl exec strato-strato-control-plane-spire-server-0 -c spire-server -- \
+  /opt/spire/bin/spire-server agent list
+```
+
+If `spire-agent` runs in a container or under another supervisor, change its image
+or binary there instead.
+
 ### Docker / Kubernetes (managed externally)
 
 Agents running in a container refuse remote updates with a "managed
@@ -686,6 +719,8 @@ libvirt's persistent and live hard memory limit. The allowance protects the host
 from VMM overhead or runaway process memory; it is included once in scheduling
 and host admission, while tenant quota counts guest RAM only. A host without that controller logs one warning and runs QEMU
 without the ceiling, matching Firecracker's graceful-degradation policy.
+A burstable VM keeps the allowance it was admitted with until it next grows, so
+changing this setting does not change its limits or its reservation.
 
 `host_memory_reserve_mb` holds back physical host RAM for the kernel, agent,
 daemons, and emergency reclaim. It defaults to 1024 MiB; zero disables this
