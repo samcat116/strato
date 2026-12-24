@@ -29,7 +29,13 @@ for secret in KEY_SERVICE_UNSEAL_KEY KEY_SERVICE_SECRET KEY_SERVICE_OPERATOR_PAS
     exit 1
   }
 done
-[[ "$(head -c "${#before}" "$test_root/.env")" == "$before" ]]
-[[ "$(find "$test_root/.env" -perm 600)" ]]
+[[ "$(cat "$test_root/.env")" == "$before"* ]] || {
+  echo 'not ok: setup.sh changed something else in an existing .env' >&2
+  exit 1
+}
+[[ "$(find "$test_root/.env" -perm 600)" ]] || {
+  echo 'not ok: .env is readable by others' >&2
+  exit 1
+}
 
 echo 'setup.sh: an existing .env gains the key service secrets and nothing else changes'
