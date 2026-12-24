@@ -1001,7 +1001,42 @@ struct CloudInitResolverConfigTests {
         #expect(yaml.contains("fd00:ec2:1::100/128"))
     }
 
-    @Test("Only one NIC per family carries the resolver route")
+    @Test("NICs on two networks each carry the route to their own resolver")
+    func eachNetworkKeepsItsResolverRoute() throws {
+        // Every network's resolver has its own address, and the guest is
+        // pointed at both, so it needs a route to both.
+        let yaml = try #require(
+            CloudInitProvisioner.networkConfigYAML(for: [
+                staticNIC(
+                    mac: "52:54:00:aa:bb:01", ip6: "fd00::5",
+                    resolver: ["169.254.1.0", "fd00:ec2:1::100"]),
+                staticNIC(
+                    mac: "52:54:00:aa:bb:02", ip: "192.168.2.5", ip6: "fd01::5",
+                    resolver: ["169.254.1.1", "fd00:ec2:1::101"]),
+            ]))
+        let second = try #require(yaml.components(separatedBy: "nic1:").last)
+        #expect(yaml.contains("- to: 169.254.1.0/32"))
+        #expect(yaml.contains("- to: fd00:ec2:1::100/128"))
+        #expect(second.contains("- to: 169.254.1.1/32"))
+        #expect(second.contains("- to: fd00:ec2:1::101/128"))
+    }
+
+    @Test("A DHCP NIC doesn't take the resolver route from a NIC on another network")
+    func dhcpNICLeavesOtherNetworksResolverRoute() throws {
+        let yaml = try #require(
+            CloudInitProvisioner.networkConfigYAML(for: [
+                dhcpNIC(ip6: "fd00::5", resolver: ["169.254.1.0", "fd00:ec2:1::100"]),
+                staticNIC(
+                    mac: "52:54:00:aa:bb:02", ip: "192.168.2.5", ip6: "fd01::5",
+                    resolver: ["169.254.1.1", "fd00:ec2:1::101"]),
+            ]))
+        #expect(!yaml.contains("- to: 169.254.1.0/32"))
+        #expect(yaml.contains("- to: 169.254.1.1/32"))
+        #expect(yaml.contains("- to: fd00:ec2:1::100/128"))
+        #expect(yaml.contains("- to: fd00:ec2:1::101/128"))
+    }
+
+    @Test("Two NICs on one network carry the resolver route once")
     func oneNICPerFamilyClaimsTheRoute() throws {
         // Two interfaces claiming one destination is a duplicate route the guest
         // resolves arbitrarily.
