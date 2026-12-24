@@ -9,7 +9,7 @@ struct SandboxCommand: AsyncParsableCommand {
         abstract: "Manage sandboxes (OCI-image microVMs).",
         subcommands: [
             List.self, Get.self, Create.self, Delete.self, Start.self, Stop.self, Restart.self,
-            Exec.self, Attach.self,
+            Exec.self, Attach.self, Copy.self,
         ],
         defaultSubcommand: List.self
     )

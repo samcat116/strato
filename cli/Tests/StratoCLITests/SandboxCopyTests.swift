@@ -1,0 +1,329 @@
+import Foundation
+import NIOCore
+import NIOHTTP1
+import NIOPosix
+import StratoAPIClient
+import Synchronization
+import Testing
+
+@testable import StratoCLICore
+
+@Suite("Sandbox copy")
+struct SandboxCopyTests {
+    private static let id = "0b1f3f0e-6a52-4a5e-9f7e-0a4f3c1d2e3f"
+
+    @Test("A colon before the first slash means a path in a sandbox")
+    func endpoints() throws {
+        #expect(try SandboxCopyEndpoint("\(Self.id):/work/a:b") == .sandbox(id: Self.id, path: "/work/a:b"))
+        #expect(try SandboxCopyEndpoint("./notes:today") == .local("./notes:today"))
+        #expect(try SandboxCopyEndpoint(".") == .local("."))
+        for argument in ["", "web:/work", "\(Self.id):work", "\(Self.id):"] {
+            #expect(throws: CLIError.self) { try SandboxCopyEndpoint(argument) }
+        }
+    }
+
+    @Test(
+        "A trailing slash copies into the destination",
+        arguments: [
+            ("/work", "src", "/work"), ("/work/", "src", "/work/src"), ("/work/", "a/src/", "/work/src"),
+            ("/work/", ".", "/work/"), ("/work/", "src/.", "/work/"), ("/", "/", "/"),
+        ])
+    func destinations(destination: String, source: String, expected: String) {
+        #expect(SandboxCopyEndpoint.destination(destination, for: source) == expected)
+    }
+
+    @Test("A directory arrives with its contents, modes and links, and comes back the same")
+    func directoryRoundTrip() async throws {
+        try await withServer(FileStore.answer) { copy, server, directory in
+            let source = directory.appendingPathComponent("project")
+            let files = FileManager.default
+            try files.createDirectory(at: source.appendingPathComponent("sub"), withIntermediateDirectories: true)
+            try Data("echo hi".utf8).write(to: source.appendingPathComponent("sub/run.sh"))
+            try files.setAttributes(
+                [.posixPermissions: 0o755], ofItemAtPath: source.appendingPathComponent("sub/run.sh").path)
+            try files.createSymbolicLink(
+                atPath: source.appendingPathComponent("link").path, withDestinationPath: "sub/run.sh")
+
+            let sent = try await copy.upload(source.path, to: "/work/")
+            #expect(sent.destination == "/work/project")
+            #expect(sent.type == .directory)
+            let request = try #require(server.requests.last)
+            #expect(request.head.method == .PUT)
+            #expect(request.head.uri == "/base/api/sandboxes/\(Self.id)/files?path=/work/project")
+            #expect(request.head.headers.first(name: "Content-Type") == "application/x-tar")
+            #expect(request.body.count == sent.sizeBytes)
+
+            let back = directory.appendingPathComponent("new/back")
+            let received = try await copy.download("/work/project", to: back.path)
+            #expect(received.type == .directory)
+            #expect(received.destination == back.path)
+            #expect(try String(contentsOf: back.appendingPathComponent("link"), encoding: .utf8) == "echo hi")
+            #expect(try mode(back.appendingPathComponent("sub/run.sh")) == 0o755)
+        }
+    }
+
+    @Test("A file goes up with its mode, and comes down into a directory without being writable by others")
+    func fileRoundTrip() async throws {
+        try await withServer(FileStore.answer) { copy, server, directory in
+            let contents = Data((0..<3_000_000).map { UInt8(truncatingIfNeeded: $0 / 7) })
+            let source = directory.appendingPathComponent("tool & die")
+            try contents.write(to: source)
+            try FileManager.default.setAttributes([.posixPermissions: 0o777], ofItemAtPath: source.path)
+
+            let sent = try await copy.upload(source.path, to: "/work/a+b é")
+            #expect(
+                sent
+                    == .init(
+                        source: source.path, destination: "/work/a+b é", type: .file, sizeBytes: contents.count))
+            #expect(
+                server.requests.last?.head.uri
+                    == "/base/api/sandboxes/\(Self.id)/files?path=/work/a%2Bb%20%C3%A9&mode=777")
+            #expect(server.requests.last?.body == contents)
+
+            let received = try await copy.download("/work/a+b é", to: directory.path)
+            let file = directory.appendingPathComponent("a+b é")
+            #expect(received.destination == directory.path + "/a+b é")
+            #expect(try Data(contentsOf: file) == contents)
+            #expect(try mode(file) == 0o755)
+        }
+    }
+
+    @Test("A download that breaks leaves the old file as it was", arguments: [true, false])
+    func brokenDownload(hasLength: Bool) async throws {
+        try await withServer { _, _ in
+            FileServer.Answer(body: Data("half".utf8), missingBytes: hasLength ? 10 : nil, isCutOff: true)
+        } _: { copy, _, directory in
+            let file = directory.appendingPathComponent("file")
+            try Data("old".utf8).write(to: file)
+            await #expect(throws: CLIError.self) { try await copy.download("/file", to: file.path) }
+            #expect(try Data(contentsOf: file) == Data("old".utf8))
+            #expect(
+                try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.hasPrefix(".") } == [])
+        }
+    }
+
+    @Test("A sandbox that is waking up is asked again, and a token that has expired is replaced")
+    func retries() async throws {
+        try await withServer { _, attempt in
+            switch attempt {
+            case 0:
+                FileServer.Answer(
+                    status: .serviceUnavailable, headers: ["Retry-After": "0"],
+                    body: Data(#"{"error":true,"reason":"waking up"}"#.utf8))
+            case 1: FileServer.Answer(status: .unauthorized)
+            // The answer to the refresh.
+            case 2:
+                FileServer.Answer(
+                    headers: ["Content-Type": "application/json"],
+                    body: Data(
+                        #"{"access_token":"new","refresh_token":"r2","token_type":"Bearer","expires_in":3600}"#.utf8))
+            default: FileServer.Answer(body: Data("contents".utf8))
+            }
+        } _: { copy, server, directory in
+            let file = directory.appendingPathComponent("f")
+            _ = try await copy.download("/f", to: file.path)
+            #expect(try Data(contentsOf: file) == Data("contents".utf8))
+            #expect(server.requests.count == 4)
+            #expect(server.requests.last?.head.headers.first(name: "Authorization") == "Bearer new")
+        }
+    }
+
+    @Test("What the server objects to is reported with its reason, and only once")
+    func refusal() async throws {
+        try await withServer { _, _ in
+            FileServer.Answer(status: .conflict, body: Data(#"{"error":true,"reason":"/work: is a directory"}"#.utf8))
+        } _: { copy, server, directory in
+            let file = directory.appendingPathComponent("f")
+            try Data("x".utf8).write(to: file)
+            for action in [
+                { _ = try await copy.upload(file.path, to: "/work") },
+                { _ = try await copy.download("/work", to: file.path) },
+            ] as [() async throws -> Void] {
+                do {
+                    try await action()
+                    Issue.record("expected an error")
+                } catch let error as CLIError {
+                    #expect(error.description == "/work: is a directory (HTTP 409)")
+                }
+            }
+            #expect(server.requests.count == 2)
+            await #expect(throws: CLIError.self) { try await copy.upload(directory.path + "/nothing", to: "/work") }
+            #expect(server.requests.count == 2)
+        }
+    }
+
+    @Test("A refusal in the middle of a large upload is reported, not the connection that ends with it")
+    func earlyRefusal() async throws {
+        try await withServer { _, _ in
+            FileServer.Answer(
+                status: .insufficientStorage, body: Data(#"{"error":true,"reason":"disk full"}"#.utf8),
+                isEarly: true)
+        } _: { copy, _, directory in
+            let file = directory.appendingPathComponent("large")
+            try Data(count: 20_000_000).write(to: file)
+            do {
+                _ = try await copy.upload(file.path, to: "/work")
+                Issue.record("expected an error")
+            } catch let error as CLIError {
+                #expect(error.description == "disk full (HTTP 507)")
+            }
+        }
+    }
+
+    // MARK: - Harness
+
+    private func mode(_ file: URL) throws -> Int? {
+        (try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? NSNumber)?.intValue
+    }
+
+    private func withServer(
+        _ answer: @escaping FileServer.Handler,
+        _ test: (SandboxCopy, FileServer, URL) async throws -> Void
+    ) async throws {
+        try await withTemporaryDirectoryAsync { directory in
+            let server = try await FileServer.start(answer)
+            let url = URL(string: "http://127.0.0.1:\(server.port)/base")!
+            let store = CredentialStore(directory: directory.appendingPathComponent("config"))
+            try store.store(
+                StoredCredentials(accessToken: "old", refreshToken: "r1", expiresAt: nil), for: "test")
+            let credentials = CredentialSession(
+                contextName: "test", store: store, tokenEndpoint: StratoClient.publicEndpoints(serverURL: url))
+            let work = directory.appendingPathComponent("work")
+            try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+            do {
+                try await test(
+                    SandboxCopy(
+                        client: SandboxFileClient(serverURL: url, credentials: credentials, sandboxID: Self.id)),
+                    server, work)
+            } catch {
+                try? await server.stop()
+                throw error
+            }
+            try await server.stop()
+        }
+    }
+}
+
+/// Keeps what is uploaded, as a sandbox would.
+private enum FileStore {
+    @Sendable static func answer(_ requests: [FileServer.Received], _ attempt: Int) -> FileServer.Answer {
+        let request = requests[attempt]
+        guard request.head.method == .GET else { return FileServer.Answer(body: Data("{}".utf8)) }
+        let path = request.head.uri
+        guard let upload = requests.last(where: { $0.head.method == .PUT && $0.head.uri.hasPrefix(path) }) else {
+            return FileServer.Answer(status: .notFound)
+        }
+        return FileServer.Answer(
+            headers: [
+                "Content-Type": upload.head.headers.first(name: "Content-Type") ?? "", "X-File-Mode": "0777",
+            ], body: upload.body)
+    }
+}
+
+/// A plain HTTP server on the loopback interface.
+private final class FileServer: Sendable {
+    struct Received: Sendable {
+        let head: HTTPRequestHead
+        let body: Data
+    }
+
+    struct Answer: Sendable {
+        var status: HTTPResponseStatus = .ok
+        var headers: [String: String] = [:]
+        var body = Data()
+        /// Bytes that `Content-Length` promises on top of `body`. Without it a
+        /// cut-off answer is chunked.
+        var missingBytes: Int? = 0
+        /// Closes the connection instead of ending the answer.
+        var isCutOff = false
+        /// Answers as soon as the request's body begins, and hangs up.
+        var isEarly = false
+    }
+
+    /// Gets everything received so far and the index of the newest.
+    typealias Handler = @Sendable ([Received], Int) -> Answer
+
+    private let channel: any Channel
+    private let received: Log
+    private final class Log: Sendable {
+        let requests = Mutex<[Received]>([])
+    }
+
+    var port: Int { channel.localAddress!.port! }
+    var requests: [Received] { received.requests.withLock { $0 } }
+
+    private init(channel: any Channel, received: Log) {
+        self.channel = channel
+        self.received = received
+    }
+
+    static func start(_ handler: @escaping Handler) async throws -> FileServer {
+        let log = Log()
+        let channel = try await ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+            .childChannelInitializer { channel in
+                channel.eventLoop.makeCompletedFuture {
+                    try channel.pipeline.syncOperations.configureHTTPServerPipeline()
+                    try channel.pipeline.syncOperations.addHandler(Connection(log: log, handler: handler))
+                }
+            }
+            .bind(host: "127.0.0.1", port: 0).get()
+        return FileServer(channel: channel, received: log)
+    }
+
+    func stop() async throws { try await channel.close() }
+
+    private final class Connection: ChannelInboundHandler {
+        typealias InboundIn = HTTPServerRequestPart
+        typealias OutboundOut = HTTPServerResponsePart
+
+        private let log: Log
+        private let handler: Handler
+        private var head: HTTPRequestHead?
+        private var body = Data()
+
+        init(log: Log, handler: @escaping Handler) {
+            self.log = log
+            self.handler = handler
+        }
+
+        func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+            switch unwrapInboundIn(data) {
+            case .head(let head):
+                self.head = head
+                body = Data()
+            case .body(let buffer):
+                body.append(contentsOf: buffer.readableBytesView)
+                guard let head, body.count == buffer.readableBytes else { return }
+                let early = handler([Received(head: head, body: body)], 0)
+                if early.isEarly {
+                    self.head = nil
+                    respond(early, context: context)
+                    context.close(promise: nil)
+                }
+            case .end:
+                guard let head else { return }
+                let requests = log.requests.withLock { requests in
+                    requests.append(Received(head: head, body: body))
+                    return requests
+                }
+                respond(handler(requests, requests.count - 1), context: context)
+            }
+        }
+
+        private func respond(_ answer: Answer, context: ChannelHandlerContext) {
+            var head = HTTPResponseHead(version: .http1_1, status: answer.status)
+            for (name, value) in answer.headers { head.headers.replaceOrAdd(name: name, value: value) }
+            if let missing = answer.missingBytes {
+                head.headers.replaceOrAdd(name: "Content-Length", value: String(answer.body.count + missing))
+            }
+            context.write(wrapOutboundOut(.head(head)), promise: nil)
+            context.writeAndFlush(
+                wrapOutboundOut(.body(.byteBuffer(ByteBuffer(bytes: answer.body)))), promise: nil)
+            if answer.isCutOff {
+                context.close(promise: nil)
+            } else {
+                context.writeAndFlush(wrapOutboundOut(.end(nil)), promise: nil)
+            }
+        }
+    }
+}

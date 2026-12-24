@@ -174,11 +174,20 @@ with the command's status. `attach` requires a local terminal and starts a new
 PTY shell; it does not reconnect to the sandbox's main process or an earlier
 session.
 
-### Move files with one HTTP call
+### Move files
 
-A script or an agent harness can put a working tree into a running sandbox and
-fetch what was made there without a shell in between. Use an API key that may
-run commands in the sandbox:
+`strato sandbox cp` copies a file or a directory into or out of a running
+sandbox. A destination that ends in a slash gets the source's name:
+
+```bash
+strato sandbox cp ./my-project <sandbox-id>:/workspace     # its contents go into /workspace
+strato sandbox cp ./run.sh <sandbox-id>:/workspace/        # makes /workspace/run.sh
+strato sandbox cp -o json <sandbox-id>:/workspace/fix.patch .
+```
+
+It is one HTTP call underneath, so a script or an agent harness needs neither
+the CLI nor a shell in the sandbox. Use an API key that may run commands in the
+sandbox:
 
 ```bash
 files=https://strato.example.com/api/sandboxes/<sandbox-id>/files
