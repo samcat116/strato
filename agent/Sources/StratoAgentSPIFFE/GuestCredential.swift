@@ -18,6 +18,15 @@ public struct GuestWorkload: Hashable, Sendable, CustomStringConvertible {
         self.id = id
     }
 
+    /// Nil for the kinds that are not guests, such as volumes.
+    public init?(kind: WorkloadKind, id: UUID) {
+        switch kind {
+        case .vm: self.init(kind: Kind.vm, id: id)
+        case .sandbox: self.init(kind: Kind.sandbox, id: id)
+        default: return nil
+        }
+    }
+
     /// The path of this guest's SPIFFE ID. The spelling is the control plane's
     /// (`GuestIdentity.path(forVM:)` and its sandbox twin): registrations match
     /// by exact string, so the UUID is lowercase.
@@ -73,10 +82,11 @@ public struct GuestCredential: Sendable, Equatable {
         let key: Certificate.PrivateKey
         do {
             leaf = try Certificate(derEncoded: leafDER)
-            uris = try leaf.extensions.subjectAlternativeNames?.compactMap {
-                if case .uniformResourceIdentifier(let uri) = $0 { return uri }
-                return nil
-            } ?? []
+            uris =
+                try leaf.extensions.subjectAlternativeNames?.compactMap {
+                    if case .uniformResourceIdentifier(let uri) = $0 { return uri }
+                    return nil
+                } ?? []
             key = try Certificate.PrivateKey(
                 pemEncoded: WorkloadAPIConversion.pemEncode(der: Data(privateKey), label: "PRIVATE KEY"))
         } catch {
