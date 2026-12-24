@@ -406,12 +406,17 @@ log_level = "info"
 # bridge = "br-ex"                   # OVS provider bridge (default br-ex)
 # physnet = "physnet-strato"         # must be the same on every host of the site
 #
-# # At a BGP site, FRR uses these instead of a card. Docs: "Hosts with only routed
-# # links" in docs/deployment/agents.md.
-# loopback = "10.255.0.1"            # this host's own address, announced over BGP
-# loopback6 = "2001:db8:255::1"      # optional
-# links = ["enp1s0f0", "enp1s0f1=192.0.2.1"]  # to upstream routers; with =ADDRESS,
-#                                    # peer with that address, not over the link itself
+# At a routed site the bridge has no card, and the host's kernel routes between
+# the bridge and the upstream links. At a BGP site FRR peers over those links. The
+# control plane doesn't offer routed sites yet. The agent then reads these
+# settings instead of interface:
+#
+# loopback = "10.255.0.11"           # this host's own address, used for tunnels
+# loopback6 = "fd00:255::11"
+# links = ["enp1s0f0", "enp1s0f1=192.0.2.1"]  # default: the cards of the default
+#                                    # routes, but a BGP site needs them named. FRR
+#                                    # peers over the link, or with =ADDRESS
+# path = "kernel"                    # how traffic leaves the host; the only choice
 
 # Per-network DNS resolver (Linux, network_mode = "ovn" only)
 #

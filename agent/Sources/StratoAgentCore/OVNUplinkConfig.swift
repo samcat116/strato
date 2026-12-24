@@ -109,9 +109,17 @@ public struct OVNUplinkConfig: Sendable, Equatable, Codable {
         for router: DesiredRouter, site: DesiredSiteUplink?, configured: OVNUplinkConfig?, host: HostUplinkConfig?
     ) throws -> (uplink: OVNUplinkConfig, unusableIPv6: OVNUplinkAddressError?)? {
         guard let site else { return try configured?.addressed(for: router) }
-        guard site.uplinkType == .lan else { throw SiteUplinkError.unsupportedType(site.uplinkType) }
         guard let gateway = IPv4CIDR(site.gatewayCidr) else {
             throw SiteUplinkError.invalidGateway(site.gatewayCidr)
+        }
+        switch site.uplinkType {
+        case .lan: break
+        case .bgp, .peered:
+            return try routed(
+                for: router, site: site, gateway: gateway.base,
+                bridge: host?.bridge ?? configured?.bridge ?? defaultBridge,
+                physnet: host?.physnet ?? configured?.physnet ?? defaultPhysnet)
+        default: throw SiteUplinkError.unsupportedType(site.uplinkType)
         }
         guard let address = router.uplinkAddress ?? configured?.externalIP else { throw SiteUplinkError.noAddress }
         // An IPv6 problem must not take the IPv4 uplink with it, so a gateway
@@ -127,6 +135,44 @@ public struct OVNUplinkConfig: Sendable, Equatable, Codable {
             physnet: host?.physnet ?? configured?.physnet ?? defaultPhysnet,
             externalCIDR6: address6 == nil ? nil : gateway6?.description, gateway6: gateway6?.base.description
         ).addressed(for: addressed)
+    }
+
+    /// The uplink of `router` at a routed site (STR-441): its address alone, not
+    /// in a subnet. The addresses of other projects are not on the same network
+    /// there, and with a subnet OVN would look for them on it.
+    private static func routed(
+        for router: DesiredRouter, site: DesiredSiteUplink, gateway: IPv4Address, bridge: String, physnet: String
+    ) throws -> (uplink: OVNUplinkConfig, unusableIPv6: OVNUplinkAddressError?) {
+        guard let text = router.uplinkAddress else { throw SiteUplinkError.noAddressRange }
+        guard let address = IPv4Address(text), address != gateway else {
+            throw OVNUplinkAddressError(address: text, subnet: site.gatewayCidr, gateway: gateway.description)
+        }
+        let gateway6 = site.optionalGatewayCidr6.flatMap(IPv6CIDR.init)?.base
+        var address6: IPv6Address?
+        var unusableIPv6: OVNUplinkAddressError?
+        if let gateway6, let text = router.uplinkAddress6 {
+            address6 = IPv6Address(text)
+            if address6 == nil || address6 == gateway6 {
+                address6 = nil
+                unusableIPv6 = OVNUplinkAddressError(
+                    address: text, subnet: site.gatewayCidr6, gateway: gateway6.description)
+            }
+        }
+        let uplink = OVNUplinkConfig(
+            externalCIDR: "\(address)/32", gateway: gateway.description,
+            bridge: bridge, physnet: physnet,
+            externalCIDR6: address6.map { "\($0)/128" }, gateway6: address6 == nil ? nil : gateway6?.description)
+        return (uplink, unusableIPv6)
+    }
+
+    /// Whether the next hop is outside the router's own subnet, as it always is
+    /// at a routed site. OVN then has to be told which port leads to it.
+    public static func isOffSubnet(_ nextHop: String, from cidr: String) -> Bool {
+        if let subnet = IPv4CIDR(cidr), let hop = IPv4Address(nextHop) { return !subnet.contains(hop) }
+        if let subnet = IPv6CIDR(cidr), let hop = IPv6Address(nextHop) {
+            return !subnet.contains(hop) && !hop.isLinkLocal
+        }
+        return false
     }
 
     /// The dedicated external IP (host portion of `externalCIDR`), used as the
@@ -172,16 +218,20 @@ public enum SiteUplinkError: Error, Equatable, CustomStringConvertible, Localize
     case unsupportedType(SiteUplinkType)
     case invalidGateway(String)
     case noAddress
+    case noAddressRange
 
     public var description: String {
         switch self {
         case .unsupportedType:
-            "This agent version can only set up the uplink of a LAN site"
+            "This agent version can't set up the type of uplink that the site has"
         case .invalidGateway(let gateway):
             "The site's uplink gateway '\(gateway)' is not an IPv4 address with a prefix"
         case .noAddress:
             "The site has no range of uplink addresses, and this host has no [ovn_uplink] external_cidr, "
                 + "so the project's router has no address for outside traffic"
+        case .noAddressRange:
+            "A routed site needs a range of uplink addresses, and this one has none, so the project's router has no "
+                + "address for outside traffic"
         }
     }
     public var errorDescription: String? { description }

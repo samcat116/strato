@@ -391,7 +391,8 @@ link-local services — policed on ingress with `tc`, because what it protects i
 the hypervisor rather than either service.
 
 Because that foot is in the host namespace it is fenced explicitly: forwarding
-disabled for both families, `rp_filter` set loose (strict would drop the guest
+disabled for both families (for IPv6 with an `ip -6 rule` too, because the kernel
+goes by the host-wide setting there), `rp_filter` set loose (strict would drop the guest
 queries the policy-routed table has no return route for), `arp_ignore=1` /
 `arp_announce=2` so the host does not answer ARP there for addresses on its
 other interfaces, and `accept_ra=0` so a guest's Router Advertisements never
@@ -1137,7 +1138,8 @@ options) + shipping FRR on egress hosts, not a custom agent.
 [ADR 0017](../adr/0017-routed-site-uplinks.md) replaces the per-project setup
 described under Phase 3 with one uplink layout per site. Every host gets the
 uplink and announces its own addresses, and gateways fail over between hosts. It
-is accepted but not built yet.
+is accepted and partly built: the uplink on every host, the shared uplink switch,
+and what routed sites need on a host.
 
 ### FRR's config at a BGP site
 
@@ -1322,8 +1324,51 @@ single network within a site** (Phase 2).
   - An agent that is too old keeps its own configuration, and the site's settings
     name it in a warning.
   - A site without settings behaves as before. The API refuses the types `bgp` and
-    `peered` of ADR 0017 (`docs/adr/0017-routed-site-uplinks.md`) until agents can
-    set them up.
+    `peered` of ADR 0017 (`docs/adr/0017-routed-site-uplinks.md`). Agents can set
+    them up (STR-441), but VMs could then reach services on the hosts, and nothing
+    keeps them away yet (STR-444).
+- **Routed sites (STR-441).** At a `bgp` or `peered` site the provider bridge has no
+  network card. The kernel of each host routes between the bridge and the host's
+  upstream links, so `HostUplinkPlan` sets up more than at a LAN site:
+
+  - The bridge has the site's gateway address, and the same MAC address on every
+    host (`other-config:hwaddr`, derived from the gateway's address). OVN stores one
+    MAC address for the gateway, and all hosts use it. Ranges outside the gateway's
+    subnet get a route to the bridge, with `proto 83`.
+  - Routers have `/32` and `/128` uplink addresses, so OVN sends everything to the
+    gateway, also what is for another project. Their default route names its
+    `output_port`, because the next hop is in no subnet of theirs.
+  - The kernel forwards IPv4 from the bridge and the upstream links, and from no
+    other device. The links are the ones in `[host_uplink] links`, or else those of
+    the default routes. Reverse-path filtering goes from strict to loose there.
+    Connections are spread over equal routes by their ports too.
+  - IPv6 forwarding is on or off for the whole host. Before the agent turns it on,
+    it sets `accept_ra=2` on devices that listen to router advertisements, which
+    they otherwise stop doing. It also adds a rule that forwards nothing from the DNS
+    resolver's ports (`ip -6 rule`, `iif <port> prohibit`), because the kernel ignores
+    `forwarding=0` on a single device for IPv6.
+  - Tunnels to other hosts use `[host_uplink] loopback`, so they survive the loss of
+    a link. An `encap_ip` in the config wins. The agent doesn't add the loopback to
+    the host here; at a BGP site FRR's config does.
+  - A host that has an address or its default gateway inside one of the site's ranges
+    is refused, and so is a card on the bridge.
+  - The agent reads the `nftables` rules of the forward hook, which `iptables` uses
+    too, and follows a made-up new connection through them. If one is certain to be
+    dropped, the host's `site_uplink` dependency says by which chain. Docker, ufw and
+    firewalld all do that by default. The agent doesn't change their rules. A rule it
+    can't judge counts as letting traffic through.
+  - Undoing it restores what the agent changed, except for settings that apply to
+    the whole host: IPv6 forwarding with `accept_ra`, `all.send_redirects` and the
+    multipath policy. Turning off IPv6 forwarding would reset it on every device.
+  - When a LAN site becomes routed with the same gateway address, the agent announces
+    the new MAC address to the routers, and outside traffic is back after about a
+    second. OVN ignores the kernel's own announcement at a router with a `/32`. The
+    other way round, routers may keep the old one until it expires after two minutes
+    (`mac_binding_age_threshold` on routers on the uplink switch).
+  - `[host_uplink] path` names how traffic leaves the host. `kernel` is the only
+    choice so far. A path inside Open vSwitch, for smart NICs, would be another.
+  - A Linux bridge or veth device that is an upstream link has to be named in `links`
+    when it doesn't carry the default route.
 - **One uplink switch per site (STR-436).** Routers with an uplink address of
   their own join one logical switch, `ls-uplink`, whose only link to the provider
   network is the localnet port `ln-uplink`.
@@ -1344,6 +1389,8 @@ single network within a site** (Phase 2).
     every ARP request. A known neighbor that gets a new MAC address, such as a
     gateway that failed over, is still updated. In a lab with 32 projects, OVN
     stored 6 learned addresses with the second option, and 1,469 without it.
+    `mac_binding_age_threshold=120` makes it forget a neighbor that it hasn't heard
+    from for two minutes, and ask again.
   - `nat-addresses=router` on the switch ports makes the host that a floating IP
     moved to announce it. Without that, traffic kept going to the old host.
   - The switch has the role `uplink`, not `external`. Agents from before STR-436

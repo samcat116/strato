@@ -64,6 +64,7 @@ extension AgentConfig {
         ["host_uplink", "links"],
         ["host_uplink", "bridge"],
         ["host_uplink", "physnet"],
+        ["host_uplink", "path"],
         ["frr", "manage"],
         ["ovn_uplink", "external_cidr"],
         ["ovn_uplink", "gateway"],
@@ -659,9 +660,10 @@ extension AgentConfig {
         let links = try await values.stringArray("links")
         let bridge = try await values.string("bridge")
         let physnet = try await values.string("physnet")
+        let path = try await values.string("path")
         guard
             interface != nil || loopback != nil || loopback6 != nil || links != nil || bridge != nil
-                || physnet != nil
+                || physnet != nil || path != nil
         else { return nil }
 
         func invalid(_ reason: String) -> AgentConfigError { .invalidConfiguration("[host_uplink] \(reason)") }
@@ -681,6 +683,11 @@ extension AgentConfig {
             if let physnet, physnet != ovnUplink.physnet {
                 throw invalid("physnet '\(physnet)' differs from [ovn_uplink] physnet '\(ovnUplink.physnet)'")
             }
+        }
+        let parsedPath = path.map(HostUplinkPath.init) ?? .kernel
+        guard let parsedPath else {
+            let known = HostUplinkPath.allCases.map { "'\($0.rawValue)'" }.joined(separator: " or ")
+            throw invalid("path '\(path ?? "")' must be \(known)")
         }
         let address = loopback.flatMap(IPv4Address.init)
         guard loopback == nil || address != nil else {
@@ -705,7 +712,7 @@ extension AgentConfig {
         return HostUplinkConfig(
             interface: interface, loopback: address, loopback6: address6, links: parsedLinks,
             bridge: bridge ?? ovnUplink?.bridge ?? OVNUplinkConfig.defaultBridge,
-            physnet: physnet ?? ovnUplink?.physnet ?? OVNUplinkConfig.defaultPhysnet)
+            physnet: physnet ?? ovnUplink?.physnet ?? OVNUplinkConfig.defaultPhysnet, path: parsedPath)
     }
 
     /// Reject settings the agent does not consume. This makes removed options

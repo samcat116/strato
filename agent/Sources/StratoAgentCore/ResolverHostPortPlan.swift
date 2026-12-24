@@ -142,6 +142,12 @@ public struct ResolverHostPortPlan: Sendable, Equatable {
             setup.append(ip(["addr", "add", "\(v4)/32", "dev", device], ["File exists"]))
         }
         if let v6 {
+            // For IPv6 the device's own `forwarding` does not stop the host from
+            // routing a guest's packets: only the host-wide setting does, and a
+            // routed site turns that on. Before the address, so the device never
+            // takes packets without it.
+            setup.append(ip(HostNetworkStep.removeIPv6Isolation(device), ["No such file or directory"]))
+            setup.append(ip(HostNetworkStep.isolateIPv6(device), []))
             // `nodad` for `ChassisServicePlan`'s reason: DAD leaves the address
             // `tentative` for about a second, during which `bind()` fails with
             // EADDRNOTAVAIL — and one failed bind here costs *every* network on
@@ -278,6 +284,9 @@ public struct ResolverHostPortPlan: Sendable, Equatable {
                 commands.append(ip(["-6", "rule", "del", "from", v6, "table", String(table)], gone))
                 commands.append(ip(["-6", "route", "flush", "table", String(table)], gone))
             }
+        }
+        if addresses.contains(where: IPFamily.ipv6.matches) {
+            commands.append(ip(HostNetworkStep.removeIPv6Isolation(interfaceName), gone))
         }
         return (
             ovsDetach: ["--timeout=\(ovsTimeoutSeconds)", "--if-exists", "del-port", bridge, interfaceName],

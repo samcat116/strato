@@ -80,6 +80,24 @@ struct ResolverHostPortPlanTests {
         #expect(!lines.contains { $0.contains("/sbin/ip sysctl") })
     }
 
+    @Test("The host forwards no IPv6 packet from here, even while it forwards others")
+    func ipv6IsIsolated() throws {
+        // `forwarding=0` on the device doesn't do that for IPv6: the kernel goes by
+        // the host-wide setting, which a routed site turns on (STR-441).
+        let device = plan().interfaceName
+        let lines = argv(plan().setup)
+        let removal = try #require(lines.firstIndex(of: "/sbin/ip -6 rule del iif \(device) priority 100 prohibit"))
+        let rule = try #require(lines.firstIndex(of: "/sbin/ip -6 rule add iif \(device) priority 100 prohibit"))
+        let address = try #require(
+            lines.firstIndex { $0.contains("-6") && $0.contains("addr") || $0.contains("nodad") })
+        #expect(removal < rule && rule < address)
+
+        let teardown = ResolverHostPortPlan.teardownPlan(
+            networkId: networkId, interfaceName: device, addresses: addresses, ipBinaryPath: "/sbin/ip",
+            bridge: "br-int", ovsTimeoutSeconds: 10)
+        #expect(argv(teardown.commands).contains("/sbin/ip -6 rule del iif \(device) priority 100 prohibit"))
+    }
+
     @Test("Reverse-path filtering is loose, not strict")
     func reversePathFilteringIsLoose() {
         // Strict would drop every query: a guest's packet arrives with a tenant
