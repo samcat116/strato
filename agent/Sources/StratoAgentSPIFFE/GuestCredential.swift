@@ -18,17 +18,6 @@ public struct GuestWorkload: Hashable, Sendable, CustomStringConvertible {
         self.id = id
     }
 
-    /// Nil for the kinds that are not guests, such as volumes.
-    /// Disfavored so that a literal `.vm` means ``Kind``.
-    @_disfavoredOverload
-    public init?(kind: WorkloadKind, id: UUID) {
-        switch kind {
-        case .vm: self.init(kind: Kind.vm, id: id)
-        case .sandbox: self.init(kind: Kind.sandbox, id: id)
-        default: return nil
-        }
-    }
-
     /// The path of this guest's SPIFFE ID. The spelling is the control plane's
     /// (`GuestIdentity.path(forVM:)` and its sandbox twin): registrations match
     /// by exact string, so the UUID is lowercase.
