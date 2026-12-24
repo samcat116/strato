@@ -137,6 +137,49 @@ struct FirecrackerAdoptionTests {
             // Removal is after confirmed process exit in destroyVM.
         }
     }
+
+    /// A jailed VMM is pid 1 of its own pid namespace, where the kernel drops
+    /// a SIGTERM the process does not handle. A process that ignores SIGTERM
+    /// behaves the same way without needing root or a jailer (STR-455).
+    @Test("destroying an adopted VMM that ignores SIGTERM does not wait out a grace period")
+    func destroyAdoptedVMIgnoringSIGTERM() async throws {
+        let dir = try makeSocketDir()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let vmId = UUID().uuidString
+        let socketPath = FirecrackerClient.socketPath(socketDirectory: dir, vmId: vmId)
+        let marker = dir + "/ignoring-sigterm"
+
+        let vmm = Process()
+        vmm.executableURL = URL(fileURLWithPath: "/bin/sh")
+        vmm.arguments = [
+            "-c", "trap '' TERM; : > '\(marker)'; while :; do sleep 0.1; done",
+            "firecracker", "--api-sock", socketPath, "--id", vmId,
+        ]
+        try vmm.run()
+        defer { FirecrackerClient.forceKill(pid: vmm.processIdentifier) }
+        try await waitForFile(marker)
+
+        let server = try FakeFirecrackerAPIServer(socketPath: socketPath, state: "Running")
+        server.start()
+        defer { server.stop() }
+        let client = makeClient(socketDirectory: dir)
+        _ = try await client.adoptVM(vmId: vmId)
+
+        let elapsed = try await ContinuousClock().measure { try await client.destroyVM(vmId: vmId) }
+
+        #expect(elapsed < .seconds(4), "destroy took \(elapsed)")
+        #expect(!FirecrackerClient.PIDIdentity.socketPath(socketPath).matches(pid: vmm.processIdentifier))
+    }
+
+    private func waitForFile(_ path: String) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !FileManager.default.fileExists(atPath: path) {
+            guard ContinuousClock.now < deadline else {
+                throw FakeFirecrackerAPIServer.FakeServerError.setupFailed("\(path) never appeared")
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
     #endif
 
     @Test("failed ownership validation preserves an adopted VM and its API connection")
