@@ -1218,7 +1218,7 @@ single network within a site** (Phase 2).
     a VM on such a host runs, but its floating IP doesn't work.
   - What the agent adds is marked in OVS (`strato-uplink-*` in `external_ids`). Once
     nothing asks for an uplink, it removes exactly that, and takes a card down that
-    was down before. Its bridge stays while it has another port, an address or
+    was down before. Its bridge stays while it has another port, an address, a VLAN or
     another mapping.
 - **One uplink address per project (STR-425).** Every project with external access
   at a site has a router, and a router needs an address of its own there. Routers

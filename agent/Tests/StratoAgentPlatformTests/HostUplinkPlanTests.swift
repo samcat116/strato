@@ -193,7 +193,17 @@ struct HostUplinkPlanTests {
         let mapped = HostUplinkPlan(
             target: nil,
             state: connected(externalIDs: ["ovn-bridge-mappings": "other:br-ex,physnet-strato:br-ex"]))
-        for plan in shared + [mapped] {
+        // The host's own use of the bridge, such as a VLAN `br-ex.100` on it.
+        let used = [
+            State.Device(users: ["br-ex.100"]), .init(addresses: ["192.0.2.5"]), .init(routes: ["198.51.100.0/24"]),
+        ].map { bridge in
+            let host = connected()
+            return HostUplinkPlan(
+                target: nil,
+                state: State(
+                    externalIDs: host.externalIDs, bridges: host.bridges, devices: ["eth1": .init(), "br-ex": bridge]))
+        }
+        for plan in shared + used + [mapped] {
             #expect(commands(plan).first == "--if-exists del-port br-ex eth1")
             #expect(!commands(plan).contains { $0.contains("del-br") })
         }

@@ -96,6 +96,9 @@ public struct HostUplinkState: Sendable, Equatable {
             self.routes = routes
             self.users = users
         }
+
+        /// Whether the host itself depends on the device.
+        var isInUse: Bool { !addresses.isEmpty || !routes.isEmpty || !users.isEmpty }
     }
 
     /// The `external_ids` of the `Open_vSwitch` record.
@@ -191,8 +194,9 @@ public struct HostUplinkPlan: Sendable, Equatable {
         planChassis(wanted: wanted, ours: ours, mappings: mappings, state: state)
         for bridge in kept where bridge.externalIDs[Self.bridgeKey] != nil && bridge.name != self.bridge {
             let isMapped = mappings.contains { $0.bridge == bridge.name && $0 != ours }
-            let isAddressed = state.devices[bridge.name].map { !$0.addresses.isEmpty } ?? false
-            guard !isMapped, !isAddressed, bridge.ports.allSatisfy({ $0.comes(with: bridge.name) }) else { continue }
+            guard !isMapped, state.devices[bridge.name]?.isInUse != true,
+                bridge.ports.allSatisfy({ $0.comes(with: bridge.name) })
+            else { continue }
             commands.append(["--if-exists", "del-br", bridge.name])
         }
         guard let target, let name = bridge else { return }
