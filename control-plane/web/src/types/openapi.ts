@@ -1968,10 +1968,12 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Attach a floating IP to a VM NIC
-         * @description Requires `update` on the floating IP and on the VM. Refused with `400` when the two belong to different projects — the status every cross-project refusal answers with.
+         * Attach a floating IP to a VM NIC or a load balancer
+         * @description Name exactly one target: `vmId`, or `loadBalancerId` to send traffic to the load balancer's virtual IP.
          *
-         *     A `vmId` this caller cannot reach is answered `404`, whether no such VM exists or the caller merely lacks `update` on it: the two are deliberately indistinguishable, so the endpoint cannot be used to probe which VM ids exist. `403` on this endpoint therefore refers to the floating IP, never to the VM.
+         *     Requires `update` on the floating IP and on the target. Refused with `400` when the two belong to different projects — the status every cross-project refusal answers with. Refused with `409` unless the target's network has external access and is at the pool's site.
+         *
+         *     A `vmId` this caller cannot reach is answered `404`, whether no such VM exists or the caller merely lacks `update` on it: the two are deliberately indistinguishable, so the endpoint cannot be used to probe which VM ids exist. `403` on this endpoint therefore refers to the floating IP or the load balancer, never to the VM.
          */
         post: operations["attachFloatingIP"];
         delete?: never;
@@ -1992,7 +1994,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Detach a floating IP from its VM NIC */
+        /** Detach a floating IP from its VM NIC or load balancer */
         post: operations["detachFloatingIP"];
         delete?: never;
         options?: never;
@@ -7792,11 +7794,17 @@ export interface components {
             /** Format: uuid */
             projectId: string;
         };
+        /** @description Exactly one of vmId / loadBalancerId must be present. */
         AttachFloatingIPRequest: {
             /** Format: uuid */
-            vmId: string;
-            /** Format: uuid */
+            vmId?: string;
+            /**
+             * Format: uuid
+             * @description The VM NIC to attach to, only valid with `vmId`. Defaults to the VM's first interface.
+             */
             interfaceId?: string;
+            /** Format: uuid */
+            loadBalancerId?: string;
         };
         FloatingIP: {
             /** Format: uuid */
@@ -7813,7 +7821,12 @@ export interface components {
             fixedIP?: string;
             /**
              * Format: uuid
-             * @description Network of the attached NIC.
+             * @description The load balancer that the address is attached to, if any.
+             */
+            loadBalancerId?: string;
+            /**
+             * Format: uuid
+             * @description Network of the attached NIC or load balancer.
              */
             networkId?: string;
             /** @description Display name of that network, present only when the response eager-loaded it. */
