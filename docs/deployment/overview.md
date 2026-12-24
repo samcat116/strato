@@ -35,6 +35,7 @@ configuration and validation, beyond generated credentials.
 | [Kubernetes (Helm)](/deployment/kubernetes) | The chart: Gateway exposure, credentials, SPIRE, production values |
 | [Agents](/deployment/agents) | Enrolling hypervisor nodes, remote updates, mTLS, connectivity |
 | [Key service](/deployment/key-service) | The keys that sign VM and sandbox certificates: backup, restore, changing secrets |
+| [Guest identity](/deployment/guest-identity) | SPIFFE certificates for VMs and sandboxes: turning them on, diagnosing, incident response |
 | [Resolving Names from Outside](/deployment/outside-dns) | Letting your own network look up Strato names: BIND, Unbound, Windows, macOS, Tailscale |
 | [IAM & Access](/deployment/iam) | Self-registration, WebAuthn, OIDC claim mapping, programmatic credentials |
 | [Health checks](/deployment/health-checks) | The `/health` endpoints, probes, graceful shutdown, blue/green |
