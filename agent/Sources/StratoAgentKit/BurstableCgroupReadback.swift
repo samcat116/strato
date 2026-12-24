@@ -12,24 +12,28 @@ public struct BurstableCgroupReadback: Sendable, Equatable {
     public let cpuQuotaUnlimited: Bool?
 
     public static func sample(
-        ownedPath: String,
+        boundary: BurstableCgroupBoundary,
         cgroupRoot: String = "/sys/fs/cgroup",
         readFile: (String) -> String? = { try? String(contentsOfFile: $0, encoding: .utf8) }
     ) -> Self? {
         // Refuse the shared root, relative paths, aliases and traversal. The
         // ownership authority supplies a canonical path, not arbitrary input.
-        guard canonical(ownedPath), canonical(cgroupRoot), ownedPath.hasPrefix(cgroupRoot + "/") else { return nil }
-        func contents(_ name: String) -> String? {
-            readFile(ownedPath + "/" + name)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard canonical(cgroupRoot), canonical(boundary.rootPath), canonical(boundary.memoryPath),
+            boundary.rootPath.hasPrefix(cgroupRoot + "/"),
+            boundary.memoryPath == boundary.rootPath || boundary.memoryPath.hasPrefix(boundary.rootPath + "/")
+        else { return nil }
+        func contents(_ path: String, _ name: String) -> String? {
+            readFile(path + "/" + name)?.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        func finite(_ name: String) -> Int64? {
-            guard let raw = contents(name), !raw.isEmpty, raw.allSatisfy({ $0.isASCII && $0.isNumber }),
+        func finite(_ path: String, _ name: String) -> Int64? {
+            guard let raw = contents(path, name), !raw.isEmpty, raw.allSatisfy({ $0.isASCII && $0.isNumber }),
                 let value = Int64(raw), value > 0
             else { return nil }
             return value
         }
-        let weight = finite("cpu.weight").flatMap { (1...10_000).contains($0) ? Int($0) : nil }
-        let quota = contents("cpu.max").flatMap { raw -> Bool? in
+        let weight = finite(boundary.rootPath, "cpu.weight").flatMap { (1...10_000).contains($0) ? Int($0) : nil }
+        func quotaUnlimited(_ path: String) -> Bool? {
+            guard let raw = contents(path, "cpu.max") else { return nil }
             let fields = raw.split(whereSeparator: { $0.isWhitespace })
             guard fields.count == 2, let period = Int64(fields[1]), (1000...1_000_000).contains(period) else {
                 return nil
@@ -38,9 +42,13 @@ public struct BurstableCgroupReadback: Sendable, Equatable {
             guard let quota = Int64(fields[0]), quota > 0 else { return nil }
             return false
         }
+        // A quota at either level caps the workload.
+        let quotas = [quotaUnlimited(boundary.rootPath), quotaUnlimited(boundary.memoryPath)]
+        let unlimited: Bool? = quotas.contains(false) ? false : (quotas.contains(nil) ? nil : true)
         return Self(
-            memoryHighBytes: finite("memory.high"), memoryMaxBytes: finite("memory.max"),
-            cpuWeight: weight, cpuQuotaUnlimited: quota)
+            memoryHighBytes: finite(boundary.memoryPath, "memory.high"),
+            memoryMaxBytes: finite(boundary.memoryPath, "memory.max"),
+            cpuWeight: weight, cpuQuotaUnlimited: unlimited)
     }
 
     /// Unknown data is never a successful acknowledgement. A finite quota

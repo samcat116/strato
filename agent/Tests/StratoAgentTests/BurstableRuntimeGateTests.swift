@@ -47,7 +47,7 @@ struct BurstableRuntimeGateTests {
         let valid = ["memory.high": "8192\n", "memory.max": "12288\n", "cpu.weight": "37\n", "cpu.max": "max 100000\n"]
         func sample(_ files: [String: String]) throws -> BurstableCgroupReadback {
             try #require(
-                BurstableCgroupReadback.sample(ownedPath: root) { path in
+                BurstableCgroupReadback.sample(boundary: .init(path: root)) { path in
                     guard path.hasPrefix(root + "/") else { Issue.record("read escaped owned boundary"); return nil }
                     return files[String(path.dropFirst(root.count + 1))]
                 })
@@ -76,7 +76,7 @@ struct BurstableRuntimeGateTests {
             "/sys/fs/cgroup", "/sys/fs/cgroup/../other", "/sys/fs/cgroup/./vm",
             "/sys/fs/cgroup//vm", "/sys/fs/cgroup/vm/", "/sys/fs/cgroup-other/vm", "relative/vm",
         ] {
-            let result = BurstableCgroupReadback.sample(ownedPath: path) { _ in
+            let result = BurstableCgroupReadback.sample(boundary: .init(path: path)) { _ in
                 Issue.record("invalid path triggered a controller read")
                 return nil
             }

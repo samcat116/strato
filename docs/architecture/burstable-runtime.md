@@ -2,8 +2,7 @@
 
 These helpers consume the executable
 [STR-267 class contract](./resource-classes-contract.md) at checkpoint
-`dec0429ad0ae5463204a84d36d1145789ad72ca7` (draft PR #1455). They are wired to guarded workload lifecycle execution. No burstable capability is advertised or placement enabled
-by this change. Guaranteed workloads retain their existing runtime path. The
+`dec0429ad0ae5463204a84d36d1145789ad72ca7` (draft PR #1455). They are wired to guarded workload lifecycle execution, and hosts that can enforce the limits advertise it (see [Host support](#host-support)). Guaranteed workloads retain their existing runtime path. The
 canonical class snapshot and wire v67 belong to the coordinated STR-267
 implementation, not an additional DTO here.
 
@@ -59,13 +58,39 @@ parses memory limits in pages; [kernel documentation](https://docs.kernel.org/ad
 also warns about page-size quantization. Readback must check the actual aligned
 values and fail closed if a backend/kernel does not realize them.
 
-The read-only `scripts/check-burstable-cgroup.py` scaffold checks effective files
-at an explicitly supplied owned cgroup path against expected values and captures
+The read-only `scripts/check-burstable-cgroup.py` checks effective files
+at an explicitly supplied owned cgroup path (for QEMU, the machine scope) against expected values and captures
 memory events, memory/CPU PSI, and CPU statistics. It does not establish
 ownership, ancestor restrictions, delegation, lifecycle application, reclaim,
 OOM containment, CPU fairness, or transient-limit safety by itself.
 
-Production factories still supply no complete enforcement evidence. The guarded paths are implemented, but capability activation requires a supported stable QEMU ownership arrangement and real backend/kernel acceptance. Fixture controller files establish deterministic decisions, not actual kernel enforcement.
+## Host support
+
+`BurstableHostSupport` decides at every registration what the host can prove, per backend. The agent advertises the four facts as `resourceClassEnforcement`, applies the same record to its own runtimes, and logs the reason when burstable is unavailable.
+
+| Fact | QEMU through libvirt | Jailed sandbox |
+| --- | --- | --- |
+| `controllersDelegated` | `cpu` and `memory` are in the root `cgroup.controllers` | Same |
+| `stableOwnership` | systemd runs the host and `systemd-machined` is installed | New sandboxes use the jailer, and nothing blocks it |
+| `preExecutionEnforcement` | libvirt is usable | Same as ownership |
+| `effectiveReadback` | PID 1 is in `/init.scope`, so the agent sees the host's own hierarchy | The host uses the unified hierarchy |
+
+Only `cgroup.controllers` counts. An idle host leaves `cpu` out of the root `cgroup.subtree_control` until something asks for it, and libvirt and the jailer both do.
+
+## Where the limits live
+
+The jailer puts everything in one cgroup, `/sys/fs/cgroup/firecracker/<id>`. libvirt on a systemd host splits a VM's limits over two (measured with libvirt 12.0.0 on Ubuntu 26.04):
+
+```
+machine.slice/machine-qemu\x2d<domain id>\x2d<name>.scope   cpu.weight, cpu.max
+└── libvirt                                                  memory.high, memory.max, process list
+    ├── emulator                                             threaded; cgroup.procs can't be read
+    └── vcpu0 …
+```
+
+`BurstableCgroupBoundary` names both. The scope name contains libvirt's domain id, which changes at every start, so the agent looks the domain up for each readback instead of storing a path. systemd may write the weight shortly after libvirt has answered, so a mismatch gets a two-second grace before it counts.
+
+The limits include the allowance for QEMU itself that the VM was admitted with, not the host's current `qemu_memory_overhead_mb`. Limits, host accounting and the control plane's reservation therefore stay equal when that setting changes and when a VM moves to a host with another setting. The VM takes on a larger allowance the next time it grows. If adoption finds other limits on a running VM, it puts the admitted ones back and then verifies them.
 
 ## Guarded lifecycle implementation
 
@@ -84,8 +109,7 @@ All four requirements must be true; nil or partial metadata blocks burstable
 work with a retryable blocked convergence error. Runtime create/adopt/resize and
 QEMU required pre-boot convergence refuse burstable specs before backend or
 storage work. Sandbox create/adopt/boot/restore apply the same refusal. These
-backends currently supply no complete evidence, so support remains disabled.
-Missing and guaranteed snapshots continue through existing paths. Delete is
+backends decide from the same record the host advertises. Missing and guaranteed snapshots continue through existing paths. Delete is
 not gated, so refusal never prevents cleanup of an existing workload.
 
 `BurstableCgroupReadback` samples only the explicit boundary supplied by a
@@ -97,13 +121,19 @@ controls. Its samples feed the generation-bound producer, but sampling alone can
 
 QEMU persistent XML stores the canonical admitted snapshot and last acknowledged guest grant. Boot and checkpoint restore start paused, verify the owned controller root, then resume. Live growth widens containment, sets pressure/weight and verifies before growing the guest; shrink changes the guest first. Retry recognizes only known old/target finite phase values, then requires exact target acknowledgement. Adoption validates identity and existing effective controls without destroying an unknown workload. A per-domain operation guard prevents overlapping control transitions.
 
-QEMU ownership requires a trusted backend-supplied stable controller-root path, domain UUID/PID-file identity, unchanged process incarnation, bounded emulator membership, and controller-root process membership. It never searches arbitrary descendants or writes cgroup files. The default path provider is nil. Libvirt's resource partition provides a parent, while its machine scope includes the runtime domain identifier; a UUID-shaped guessed scope therefore does not establish stable physical ownership. An approved supported host/backend arrangement must supply this boundary before activation. See [libvirt machine cgroup setup](https://github.com/libvirt/libvirt/blob/master/src/hypervisor/domain_cgroup.c) and [QEMU machine naming](https://github.com/libvirt/libvirt/blob/master/src/qemu/qemu_domain.c).
+QEMU ownership requires a trusted backend-supplied stable controller-root path, domain UUID/PID-file identity, unchanged process incarnation, bounded emulator membership, and controller-root process membership. It never searches arbitrary descendants or writes cgroup files. The boundary comes from libvirt's answer for the current run, never from a guessed scope name. See [libvirt machine cgroup setup](https://github.com/libvirt/libvirt/blob/master/src/hypervisor/domain_cgroup.c) and [QEMU machine naming](https://github.com/libvirt/libvirt/blob/master/src/qemu/qemu_domain.c).
 
 Jailed Firecracker uses the SDK's existing exact jailer cgroup helper for create, restart, adoption and cleanup. A pinned process identity surrounds readback. New-process validation happens before machine configuration or snapshot load, and failure destroys only that newly tracked process. Burstable restores load paused, verify effective restored CPU/RAM against the admitted grant, verify controls again, then resume. Failed adoption preserves the existing process. Ordinary unjailed Firecracker remains unsupported for burstable workloads.
 
 Local `WorkloadResourceLimitsEvidence` distinguishes raw desired bytes, aligned targets, applied native Int64 values, unlimited controls, ownership and acknowledgement. Missing/malformed evidence remains unknown. Existing workload pressure/events are sampled at a verified controller root; a QEMU PID's emulator leaf is never treated as that root. Structured diagnostics expose desired/applied evidence locally. Successful generation-bound desired/applied limits now use STR-267's agreed `ResourceEnforcementSnapshot` wire67 DTOs. Detailed unknown/failed control samples remain local diagnostics; this branch allocates no additional wire version or competing class model. GuestConfig was staged vocabulary in the v67 integration; STR-91 ships its realization consumer and observations on exact wire v72.
 
-Deterministic tests cover transition ordering, failure at each acknowledgement stage, retries from every known phase, exact ownership/process identity, persistent snapshot replay, and native integer telemetry. SDK fixtures cover refusal before snapshot load and confirmed fresh-process rollback. These are process/file fixtures, not kernel acceptance. This cloud environment has no KVM device or backend binaries and mounts cgroup-v2 read-only. No host controls, infrastructure or security configuration were changed. Actual pressure survival, local OOM containment, CPU fairness/idle borrowing and backend create/restart/adopt/delete acceptance remain unverified.
+Deterministic tests cover transition ordering, failure at each acknowledgement stage, retries from every known phase, exact ownership/process identity, persistent snapshot replay, and native integer telemetry. SDK fixtures cover refusal before snapshot load and confirmed fresh-process rollback. These are process/file fixtures, not kernel acceptance.
+
+`BurstableLibvirtTests` is the kernel acceptance for QEMU. It is opt-in, needs root and a real libvirtd, and covers create, boot, live growth, adoption by a restarted agent, a changed overhead setting, a new start and deletion. On an emulated Ubuntu 26.04 host it passed on 2026-12-24. The same host showed that weights of 100, 100, 100 and 50 on one CPU give 32%, 33%, 35% and 17%, that a lone weight-50 guest gets the whole CPU, and that crossing `memory.max` kills only that guest's QEMU process.
+
+`BurstableSandboxTests` is the same for sandboxes. It is opt-in, needs root, KVM and Firecracker 1.16.2 or newer, and covers cold and warm starts, filling memory, a checkpoint, a fork, a restore in place, stop and start, and adoption by a restarted agent.
+
+Both passed on a physical host with KVM on 2026-12-24, kernel limits included. The sandboxes used the host's own cgroup tree. The VM ran under libvirt 12.0.0 in a container with its own systemd, and its guest took on all 512 MiB of added memory within about two seconds.
 
 ## Generation and same-host-report acknowledgement
 
@@ -115,4 +145,4 @@ Report assembly completes other asynchronous inventories first. The producer cap
 
 Every report carries a per-process boot UUID and strictly increasing nonnegative sequence, including empty acknowledgement sets. No new registration field is required. The final CP consumer binds that UUID using immutable receipt-time authenticated inventory-session provenance, fences predecessor reports/heartbeats, and orders registration transitions. Registration request IDs are not repurposed. A failed coherence fence emits explicit incomplete inventory with zero allocatable capacity, preventing a legacy/nil report from preserving stale accepted capacity. Restart begins a new stream and requires successful adoption/convergence and fresh readback before acknowledging again. Request IDs remain unique per observed report. Receiver time, session fencing and ordered DB persistence govern freshness and replay; agent timestamps do not authorize release.
 
-Producer tests cover canonical/native-int round trips, failed/unknown/malformed controls, incomplete/mismatched accounting, mutation fences, stale completions, retries, monotonic sequences and restart. Real reconciler tests prove failed work never invokes success recording, while no-step advancement does. The actual agent report path verifies mock backend bookkeeping cannot acknowledge enforcement, that restart preserves footprint without acknowledging, and that failed manifest persistence advertises incomplete inventory and zero allocatable capacity. These deterministic fixtures are not kernel acceptance. Activation still requires a supported stable QEMU controller-root authority and actual QEMU/Firecracker kernel acceptance.
+Producer tests cover canonical/native-int round trips, failed/unknown/malformed controls, incomplete/mismatched accounting, mutation fences, stale completions, retries, monotonic sequences and restart. Real reconciler tests prove failed work never invokes success recording, while no-step advancement does. The actual agent report path verifies mock backend bookkeeping cannot acknowledge enforcement, that restart preserves footprint without acknowledging, and that failed manifest persistence advertises incomplete inventory and zero allocatable capacity. These deterministic fixtures are not kernel acceptance.

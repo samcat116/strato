@@ -54,10 +54,24 @@ struct OVNUplinkPath: UplinkPath {
         }
     }
 
+    /// The targets that answer behind `card`, a network card on the provider
+    /// bridge. Unlike the bridge's own interface, it is always up.
+    static func answering(
+        _ targets: [UplinkProbeTarget], behind card: String, vlan: UInt16?
+    ) async throws -> Set<UplinkProbeTarget> {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(with: Result { try probe(targets, on: card, vlan: vlan, isBridgePort: true) })
+            }
+        }
+    }
+
     private static func probe(
-        _ targets: [UplinkProbeTarget], on interface: String, vlan: UInt16?
+        _ targets: [UplinkProbeTarget], on interface: String, vlan: UInt16?, isBridgePort: Bool = false
     ) throws -> Set<UplinkProbeTarget> {
-        let arp = UInt16(0x0806).bigEndian
+        // Open vSwitch takes a port's packets before a socket for one protocol
+        // sees them. A socket for all protocols (ETH_P_ALL) is served earlier.
+        let arp = UInt16(isBridgePort ? 0x0003 : 0x0806).bigEndian
         let index = if_nametoindex(interface)
         guard index != 0,
             let address = try? String(contentsOfFile: "/sys/class/net/\(interface)/address", encoding: .utf8),
@@ -67,6 +81,7 @@ struct OVNUplinkPath: UplinkPath {
         let descriptor = socket(AF_PACKET, Int32(SOCK_RAW.rawValue), Int32(arp))
         guard descriptor >= 0 else { throw failure("open a socket on", interface) }
         defer { close(descriptor) }
+        if isBridgePort { try receiveOnlyARP(descriptor, interface) }
         // struct sockaddr_ll, which Glibc's Swift module leaves out: family,
         // protocol, interface, and 12 bytes that bind() ignores.
         var link = [UInt8]()
@@ -99,6 +114,33 @@ struct OVNUplinkPath: UplinkPath {
             }
         }
         return Set(targets).subtracting(waiting)
+    }
+
+    /// The kernel drops the rest, so that busy traffic can't crowd out an answer.
+    private static func receiveOnlyARP(_ descriptor: Int32, _ interface: String) throws {
+        // struct sock_filter and sock_fprog, which Glibc's Swift module leaves out.
+        struct Instruction {
+            var code: UInt16
+            var ifTrue: UInt8 = 0
+            var ifFalse: UInt8 = 0
+            var value: UInt32
+        }
+        struct Program {
+            var count: UInt16
+            var instructions: UnsafeMutablePointer<Instruction>?
+        }
+        var instructions = [
+            Instruction(code: 0x28, value: 12),  // load the EtherType
+            Instruction(code: 0x15, ifFalse: 1, value: 0x0806),  // skip one unless it is ARP
+            Instruction(code: 0x06, value: 0xffff),  // keep
+            Instruction(code: 0x06, value: 0),  // drop
+        ]
+        let result = instructions.withUnsafeMutableBufferPointer { buffer in
+            var program = Program(count: UInt16(buffer.count), instructions: buffer.baseAddress)
+            return setsockopt(
+                descriptor, SOL_SOCKET, SO_ATTACH_FILTER, &program, socklen_t(MemoryLayout<Program>.size))
+        }
+        guard result == 0 else { throw failure("filter packets on", interface) }
     }
 
     private static func failure(_ action: String, _ interface: String) -> NetworkError {

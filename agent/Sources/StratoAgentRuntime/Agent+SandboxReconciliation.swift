@@ -129,12 +129,9 @@ extension Agent {
     }
 
     func performSandbox(_ step: ReconcileStep, item: ReconcileWorkItem) async throws {
-        if step != .shutdown && step != .delete, let desired = item.desiredSandbox,
-            desired.spec.hasResourceClass, desired.spec.resourceClass.policy.kind == .burstable
-        {
-            throw HypervisorServiceError.invalidConfiguration(
-                "Burstable workloads require verified STR272 runtime enforcement")
-        }
+        try requireBurstableSupport(
+            for: step, resourceClass: item.desiredSandbox?.spec.optionalResourceClass,
+            backend: .jailedFirecrackerSandbox)
         switch step {
         case .adopt:
             // Adoption flows through adoptSandbox (the reconciler needs the

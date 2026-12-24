@@ -275,7 +275,10 @@ extension Site {
 
 struct SiteResponse: Content {
     let resourceClasses: [WorkloadResourceClassSnapshot]
+    /// Whether some online host in the site can enforce burstable limits.
     let burstableAdmissionAvailable: Bool
+    /// The kinds of workload for which that is so.
+    let burstableBackends: [WorkloadResourceClassBackend]
     let id: UUID
     let name: String
     let description: String?
@@ -303,12 +306,17 @@ struct SiteResponse: Content {
     /// `controller` is the designated agent's row, loaded by the caller (the
     /// list endpoint batches them). Required rather than optional-with-default
     /// so no producer can accidentally report a sick controller as healthy.
-    init(from site: Site, controller: Agent?, at instant: ClusterInstant) throws {
+    /// `burstableBackends` comes from the site's online hosts, batched the same way.
+    init(
+        from site: Site, controller: Agent?, burstableBackends: [WorkloadResourceClassBackend],
+        at instant: ClusterInstant
+    ) throws {
         let health = SiteNetworkAuthority.controllerHealth(controller: controller, at: instant)
         self.networkControllerStatus = health.status
         self.networkControllerIssue = health.issue
         self.resourceClasses = try site.resourceClasses()
-        self.burstableAdmissionAvailable = false
+        self.burstableAdmissionAvailable = !burstableBackends.isEmpty
+        self.burstableBackends = burstableBackends
         self.id = try site.requireID()
         self.name = site.name
         self.description = site.description

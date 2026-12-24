@@ -1,11 +1,12 @@
 import Foundation
 
-/// A host/backend ownership authority must supply the stable root; discovering
-/// a matching descendant is insufficient. All controller writes remain libvirt
-/// RPCs. Readback validates UUID, process incarnation and known emulator paths.
+/// The boundary must come from libvirt's current runtime id for the domain;
+/// discovering a matching descendant is insufficient. All controller writes
+/// remain libvirt RPCs. Readback validates UUID, process incarnation and the
+/// known emulator leaf.
 public enum BurstableQEMUOwnership {
     public static func verify(
-        vmID: String, ownedPath: String, limits: BurstableResourceLimits, pageSize: Int64,
+        vmID: String, boundary: BurstableCgroupBoundary, limits: BurstableResourceLimits, pageSize: Int64,
         pidFilePath: String, procRoot: String = "/proc", cgroupRoot: String = "/sys/fs/cgroup",
         alternativeLimits: BurstableResourceLimits? = nil, requireMatchingLimits: Bool = true,
         readFile: (String) -> String? = { try? String(contentsOfFile: $0, encoding: .utf8) }
@@ -22,15 +23,15 @@ public enum BurstableQEMUOwnership {
         else { throw ConvergenceError.blocked("QEMU process identity does not match its libvirt domain") }
         if requireMatchingLimits {
             try BurstableCgroupEnforcement.verify(
-                processID: pid, ownedPath: ownedPath, expectedPath: ownedPath,
+                processID: pid, boundary: boundary, expected: boundary,
                 limits: limits, pageSize: pageSize, cgroupRoot: cgroupRoot, procRoot: procRoot,
-                allowedMembershipSuffixes: ["/emulator", "/libvirt/emulator"], alternativeLimits: alternativeLimits,
+                allowedMembershipSuffixes: ["/emulator"], alternativeLimits: alternativeLimits,
                 readFile: readFile)
         } else {
             try BurstableCgroupEnforcement.verifyOwnership(
-                processID: pid, ownedPath: ownedPath, expectedPath: ownedPath,
+                processID: pid, boundary: boundary, expected: boundary,
                 cgroupRoot: cgroupRoot, procRoot: procRoot,
-                allowedMembershipSuffixes: ["/emulator", "/libvirt/emulator"], readFile: readFile)
+                allowedMembershipSuffixes: ["/emulator"], readFile: readFile)
         }
         guard let after = readFile("\(procRoot)/\(pid)/stat"), incarnation(before) == incarnation(after),
             incarnation(before) != nil, readFile(pidFilePath)?.trimmingCharacters(in: .whitespacesAndNewlines) == rawPID

@@ -34,7 +34,7 @@ export interface SiteFormState {
 
 export const EMPTY_FORM: SiteFormState = {
   burstablePolicy: { kind: "burstable", cpuAllocationRatio: 4, memoryAllocationRatio: 1, cpuWeight: 100,
-    memoryHighPercent: 80, hardLimitPolicy: "guestAndBackend", maxCPUPressure10: 10, maxMemoryPressure10: 5, maxTelemetryAgeSeconds: 60 },
+    memoryHighPercent: 99, hardLimitPolicy: "guestAndBackend", maxCPUPressure10: 10, maxMemoryPressure10: 5, maxTelemetryAgeSeconds: 60 },
   name: "",
   description: "",
   status: "active",

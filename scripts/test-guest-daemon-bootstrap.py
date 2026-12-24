@@ -28,6 +28,7 @@ DAEMONS = {
         'layout': {'binaryPath': 'strato-guest-identity',
                    'systemdUnitPaths': ['strato-guest-identity.socket', 'strato-guest-identity.service']},
         'capability': None,
+        'socket': '/run/spire/sockets/agent.sock',
     },
 }
 daemon = sys.argv[2]
@@ -38,6 +39,8 @@ base = 'https://github.com/samcat116/strato/releases/'
 modes = ['x86_64', 'aarch64', 'latest', 'checksum', 'unsupported', 'download', 'version', 'layout', 'missing-member', 'interrupt', 'service']
 if spec['capability']:
     modes += ['capability', 'legacy-capability', 'malformed-capability']
+if spec.get('socket'):
+    modes += ['owned-socket', 'owned-dangling-socket']
 for mode in modes:
     with tempfile.TemporaryDirectory() as directory:
         arch = 'aarch64' if mode == 'aarch64' else 'x86_64'
@@ -81,22 +84,36 @@ for mode in modes:
             original_fsync(fd)
         code = python_code.replace("'/usr/local/bin/'", repr(directory + '/bin/')).replace(
             "'/etc/systemd/system/'", repr(directory + '/units/'))
+        if spec.get('socket'):
+            assert repr(spec['socket']) in code
+            owned = pathlib.Path(directory, 'agent.sock')
+            code = code.replace(repr(spec['socket']), repr(str(owned)))
+            if mode == 'owned-socket':
+                owned.touch()
+            elif mode == 'owned-dangling-socket':
+                owned.symlink_to(directory + '/not-started-yet')
         failed = False
         with patch('platform.system', return_value='Linux'), patch('platform.machine', return_value='riscv64' if mode == 'unsupported' else arch), \
              patch('urllib.request.urlopen', side_effect=fetch), patch('subprocess.run', side_effect=service), \
              patch('os.fsync', side_effect=fsync), patch('sys.argv', ['installer', 'latest' if mode == 'latest' else 'v0.1.3']):
             try:
                 exec(compile(code, 'generated-installer', 'exec'), {})
-            except (Exception, SystemExit, KeyboardInterrupt):
+            except SystemExit as exit:
+                failed = exit.code != 0
+            except (Exception, KeyboardInterrupt):
                 failed = True
-        expected_success = mode in ['x86_64', 'aarch64', 'latest']
+        owned_socket = mode.startswith('owned-')
+        expected_success = mode in ['x86_64', 'aarch64', 'latest'] or owned_socket
         assert failed != expected_success, mode
         files = [p for p in pathlib.Path(directory).rglob('*') if p.is_file()]
         assert not any(p.name.startswith('.strato') for p in files), (mode, files)
         if expected_success:
             assert pathlib.Path(directory, 'bin', daemon).read_bytes() == b'fixture binary'
             assert sorted(p.name for p in pathlib.Path(directory, 'units').iterdir()) == sorted(spec['units'])
-            assert calls[-1] == ['systemctl', 'enable', '--now'] + spec['units']
+            # A program that owns the socket keeps it after a reboot too, when the
+            # units would otherwise start before it.
+            enable = [] if owned_socket else [['systemctl', 'enable', '--now'] + spec['units']]
+            assert calls == [['systemctl', 'daemon-reload']] + enable
             assert urls[0] == base + ('latest/download/' if mode == 'latest' else 'download/v0.1.3/') + spec['manifest']
         elif mode != 'service':
             assert files == [], (mode, files)

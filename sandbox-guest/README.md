@@ -237,6 +237,11 @@ journalctl -u strato-guest-identity
 | `host refused the identity channel: UnsupportedVersion` | Install a newer daemon. |
 | `systemd passed in no socket` | Another program owns the socket path. |
 
+If another program, such as your own SPIRE agent, already owned that path at first
+boot, the units are installed but disabled. If you add one later, disable them
+yourself, because they start before it at every boot:
+`systemctl disable --now strato-guest-identity.socket strato-guest-identity.service`.
+
 ## Building
 
 Requires a Linux build host (kernel builds are Linux-only). Use the pinned

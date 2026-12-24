@@ -1461,7 +1461,50 @@ extension SiteTests {
 }
 
 extension SiteTests {
-    @Test("API class assignment rejects burstable and cross-organization references")
+    @Test("A site offers burstable for what its online hosts can enforce")
+    func burstableAvailabilityFollowsOnlineHosts() async throws {
+        try await withSiteTestApp { app, _, project, token in
+            let site = try await self.makeSite(app: app, name: "Burstable Site")
+            let siteID = try site.requireID()
+            func expect(_ backends: [WorkloadResourceClassBackend]) async throws {
+                for path in ["/api/sites/\(siteID)", "/api/sites"] {
+                    try await app.testing().test(
+                        .GET, path,
+                        beforeRequest: { $0.headers.bearerAuthorization = BearerAuthorization(token: token) },
+                        afterResponse: { response async throws in
+                            #expect(response.status == .ok)
+                            let value =
+                                path.hasSuffix("sites")
+                                ? try response.content.decode(PagedResponse<SiteResponse>.self).items.first {
+                                    $0.id == siteID
+                                }
+                                : try response.content.decode(SiteResponse.self)
+                            #expect(value?.burstableBackends == backends)
+                            #expect(value?.burstableAdmissionAvailable == !backends.isEmpty)
+                        })
+                }
+            }
+            try await expect([])
+            let agent = try await TestDataBuilder(db: app.db).createAgent(named: "burstable-host", siteID: siteID)
+            func evidence(_ backend: WorkloadResourceClassBackend, readback: Bool = true)
+                -> WorkloadResourceClassEnforcement
+            {
+                .init(
+                    backend: backend, controllersDelegated: true, stableOwnership: true,
+                    preExecutionEnforcement: true, effectiveReadback: readback)
+            }
+            agent.resourceClassEnforcement = [
+                evidence(.qemuVM), evidence(.jailedFirecrackerSandbox, readback: false),
+            ]
+            try await agent.save(on: app.db)
+            try await expect([.qemuVM])
+            agent.status = .offline
+            try await agent.save(on: app.db)
+            try await expect([])
+        }
+    }
+
+    @Test("API class assignment rejects unenforceable and cross-organization references")
     func resourceClassAssignmentFailsClosed() async throws {
         try await withSiteTestApp { app, admin, project, token in
             let site = try await self.makeSite(app: app, name: "Class Selection")
@@ -1471,7 +1514,7 @@ extension SiteTests {
             let otherSite = Site(name: "Other Class Site", organizationScope: .organization(try otherOrg.requireID()))
             try await otherSite.save(on: app.db)
             for (siteID, classID, expected) in [
-                (try site.requireID(), WorkloadResourceClassSnapshot.burstableID, HTTPStatus.unprocessableEntity),
+                (try site.requireID(), UUID(), HTTPStatus.notFound),
                 (try otherSite.requireID(), WorkloadResourceClassSnapshot.guaranteedID, HTTPStatus.notFound),
             ] {
                 let reference = ["siteID": siteID.uuidString, "classID": classID.uuidString]
@@ -1499,6 +1542,26 @@ extension SiteTests {
                         request.body = ByteBuffer(data: try JSONSerialization.data(withJSONObject: sandboxBody))
                     }, afterResponse: { response in #expect(response.status == expected) })
             }
+            let firecracker: [String: Any] = [
+                "name": "blocked-vm", "imageId": try image.requireID().uuidString,
+                "projectId": try project.requireID().uuidString, "hypervisorType": "firecracker",
+                "networkName": "default",
+                "resourceClass": [
+                    "siteID": try site.requireID().uuidString,
+                    "classID": WorkloadResourceClassSnapshot.burstableID.uuidString,
+                ],
+            ]
+            try await app.testing().test(
+                .POST, "/api/vms",
+                beforeRequest: { request in
+                    request.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    request.headers.contentType = .json
+                    request.body = ByteBuffer(data: try JSONSerialization.data(withJSONObject: firecracker))
+                },
+                afterResponse: { response in
+                    #expect(response.status == .unprocessableEntity)
+                    #expect(response.body.string.contains("needs a QEMU VM or a sandbox"))
+                })
             #expect(try await VM.query(on: app.db).count() == 0)
             #expect(try await Sandbox.query(on: app.db).count() == 0)
         }

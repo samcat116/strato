@@ -48,7 +48,8 @@ struct SchedulerServiceTests {
         supportsSandboxWorkloads: Bool = false,
         supportsSandboxNetworking: Bool = false,
         supportsVTPM: Bool = false,
-        supportsVsock: Bool = false
+        supportsVsock: Bool = false,
+        burstableEvidence: BurstableHostEvidence? = nil
     ) -> SchedulableAgent {
         return SchedulableAgent(
             id: id,
@@ -71,7 +72,8 @@ struct SchedulerServiceTests {
             supportsSandboxWorkloads: supportsSandboxWorkloads,
             supportsSandboxNetworking: supportsSandboxNetworking,
             supportsVTPM: supportsVTPM,
-            supportsVsock: supportsVsock
+            supportsVsock: supportsVsock,
+            burstableEvidence: burstableEvidence
         )
     }
 

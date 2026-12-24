@@ -80,12 +80,7 @@ mod daemon {
     }
 
     fn activated_listener() -> Result<UnixListener, String> {
-        let passed = |name: &str| {
-            std::env::var(name)
-                .ok()
-                .and_then(|value| value.parse::<u32>().ok())
-        };
-        if passed("LISTEN_PID") != Some(std::process::id()) || passed("LISTEN_FDS") != Some(1) {
+        if !one_socket_passed(|name| std::env::var(name).ok()) {
             return Err(
                 "systemd passed in no socket. If strato-guest-identity.socket was skipped, \
                  another program already owns /run/spire/sockets/agent.sock"
@@ -102,10 +97,17 @@ mod daemon {
         Ok(listener)
     }
 
+    /// Whether systemd passed exactly one socket, and to this process. A child
+    /// inherits the variables of a parent that was activated, but not the socket.
+    fn one_socket_passed(variable: impl Fn(&str) -> Option<String>) -> bool {
+        let number = |name| variable(name).and_then(|value| value.parse::<u32>().ok());
+        number("LISTEN_PID") == Some(std::process::id()) && number("LISTEN_FDS") == Some(1)
+    }
+
     /// Keep one silent connection open so the host knows this daemon is here,
     /// independently of whether any identity can currently be issued.
     fn hold_presence(dial: &dyn Dial) -> ! {
-        let mut delay = RETRY_FLOOR;
+        let mut delay = Duration::ZERO;
         let mut last = String::new();
         loop {
             let started = Instant::now();
@@ -123,13 +125,23 @@ mod daemon {
                 log(&state);
                 last = state;
             }
-            // A connection that lasted was healthy, so start over quickly.
-            if started.elapsed() > RETRY_CEILING {
-                delay = RETRY_FLOOR;
+            let lasted = started.elapsed();
+            if lasted > RETRY_CEILING {
                 last.clear();
             }
+            delay = retry_delay(delay, lasted);
             std::thread::sleep(jittered(delay));
-            delay = (delay * 2).min(RETRY_CEILING);
+        }
+    }
+
+    /// How long to wait after an attempt that `lasted` this long, when the wait
+    /// before it was `previous`. A connection that lasted was healthy, so start
+    /// over quickly.
+    fn retry_delay(previous: Duration, lasted: Duration) -> Duration {
+        if lasted > RETRY_CEILING {
+            RETRY_FLOOR
+        } else {
+            (previous * 2).clamp(RETRY_FLOOR, RETRY_CEILING)
         }
     }
 
@@ -152,6 +164,35 @@ mod daemon {
                 let delay = jittered(RETRY_CEILING);
                 assert!(delay >= RETRY_CEILING / 2 && delay <= RETRY_CEILING);
             }
+        }
+
+        #[test]
+        fn retries_slow_down_until_a_connection_lasts() {
+            let mut delay = Duration::ZERO;
+            let mut seconds = Vec::new();
+            for _ in 0..8 {
+                delay = retry_delay(delay, Duration::from_millis(5));
+                seconds.push(delay.as_secs());
+            }
+            assert_eq!(seconds, [1, 2, 4, 8, 16, 32, 60, 60]);
+            assert_eq!(retry_delay(delay, RETRY_CEILING * 2), RETRY_FLOOR);
+        }
+
+        #[test]
+        fn only_one_socket_meant_for_this_process_is_taken() {
+            let me = std::process::id().to_string();
+            let passed = |pid: Option<&str>, count: Option<&str>| {
+                one_socket_passed(|name| match name {
+                    "LISTEN_PID" => pid.map(str::to_string),
+                    "LISTEN_FDS" => count.map(str::to_string),
+                    _ => None,
+                })
+            };
+            assert!(passed(Some(&me), Some("1")));
+            assert!(!passed(Some("1"), Some("1")));
+            assert!(!passed(Some(&me), Some("2")));
+            assert!(!passed(Some(&me), None));
+            assert!(!passed(None, None));
         }
     }
 }

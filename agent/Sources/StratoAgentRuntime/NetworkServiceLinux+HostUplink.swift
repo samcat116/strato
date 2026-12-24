@@ -201,7 +201,7 @@ extension NetworkServiceLinux {
         }
     }
 
-    private func observeBridges() async throws -> [HostUplinkState.Bridge] {
+    func observeBridges() async throws -> [HostUplinkState.Bridge] {
         guard let ovsManager else { throw NetworkError.notConnected("OVS manager not connected") }
         return try await observeBridges(interfaceRows: try await ovsManager.getInterfaces())
     }
