@@ -190,6 +190,13 @@ task. Variables given with `--env` reach the commands run in the forks:
 strato sandbox fork --count 4 --name attempt --env TASK=fix-login -o json <sandbox-id> <snapshot-id>
 ```
 
+To open a server that runs in the sandbox, forward its port to your computer
+and use `http://localhost:3000` there:
+
+```bash
+strato sandbox forward <sandbox-id> 3000
+```
+
 ## Add a hypervisor
 
 VMs run on agents — Linux hosts with KVM.

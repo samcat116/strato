@@ -90,7 +90,7 @@ struct AuthorizationMiddleware: AsyncMiddleware {
             snapshotAction: "sandbox:snapshot",
             actionVerbs: [
                 "start": "sandbox:start", "stop": "sandbox:stop", "restart": "sandbox:restart",
-                "exec": "sandbox:exec",
+                "exec": "sandbox:exec", "ports": "sandbox:exec",
             ]
         ),
     ]

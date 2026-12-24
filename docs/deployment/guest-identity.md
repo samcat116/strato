@@ -10,14 +10,11 @@ This page is for turning it on, watching it, and dealing with an incident. The
 [Key Service](/deployment/key-service) covers the server that holds the signing
 keys.
 
-::: warning Not yet proven end to end
-As of December 2026, each part has been tested by itself, and delivery to guests
-on a real KVM host with test certificates. Two things haven't been tested: a guest
-that gets its certificate from a real control plane and key service, and live
-migration of a guest with certificates.
-
-VMs download their identity daemon from release v0.1.3, which has to be published
-before you create one with this turned on.
+::: info What has been tested
+In December 2026, a VM and a sandbox on a real KVM host got their certificates
+from a real control plane and key service. For the VM, that included a renewal,
+turning certificates off and on, and a reboot. Not tested yet: live migration of
+a guest with certificates, and ARM64 hosts.
 :::
 
 ## What a guest gets

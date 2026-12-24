@@ -215,6 +215,11 @@ actor Agent {
     // it through the host kernel's AF_VSOCK transport (STR-82).
     let vmExecSessionManager: VMExecSessionManager
     var guestExecSessions: [String: GuestExecSessionRoute] = [:]
+    /// Byte streams the control plane has open into sandboxes (STR-318).
+    lazy var sandboxStreams = SandboxStreamSessions(logger: logger) { [weak self] message in
+        guard let client = await self?.websocketClient else { throw WebSocketClientError.notConnected }
+        try await client.sendMessage(message)
+    }
     var recordedResultSendInProgress = false
     var lastOfferedRecordedResultSessionId: String?
 
