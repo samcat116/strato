@@ -180,8 +180,9 @@ struct SandboxProtocolTests {
     func identityCapabilityFailsClosed() {
         #expect(!SandboxGuestControlProtocol.canHoldIdentityCredential(SandboxGuestControlProtocol.currentVersion))
         #expect(!SandboxGuestControlProtocol.canHoldIdentityCredential(SandboxGuestControlProtocol.idlePolicyVersion))
-        // The bump that adds the channel (STR-170) must arm the fence unaided.
-        #expect(SandboxGuestControlProtocol.canHoldIdentityCredential(6))
+        #expect(SandboxGuestControlProtocol.canHoldIdentityCredential(SandboxGuestControlProtocol.identityVersion))
+        // So must whatever comes after it, unaided.
+        #expect(SandboxGuestControlProtocol.canHoldIdentityCredential(SandboxGuestControlProtocol.identityVersion + 1))
         #expect(SandboxGuestControlProtocol.canHoldIdentityCredential(0))
     }
 

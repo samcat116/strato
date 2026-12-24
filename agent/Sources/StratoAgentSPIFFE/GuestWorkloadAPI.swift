@@ -112,6 +112,12 @@ public actor GuestWorkloadAPI {
         return (id, stream)
     }
 
+    /// Whether the guest is meant to have a Workload API at all, issued or not.
+    var isOffering: Bool {
+        if case .withheld = state { return false }
+        return !isShutDown
+    }
+
     var subscriberCount: Int { subscribers.count }
 
     public func unsubscribe(_ id: UInt64) {

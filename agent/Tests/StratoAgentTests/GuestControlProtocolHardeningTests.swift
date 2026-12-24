@@ -408,7 +408,7 @@ struct GuestControlProtocolHardeningTests {
             if seq > Limits.maxLogSeq { return "seq \(seq)" }
             return checkStdio(stream, data)
         case .execStarted(let nonce), .logEof(let nonce), .clockSynced(let nonce),
-            .launched(let nonce), .reidentified(let nonce):
+            .launched(let nonce), .reidentified(let nonce), .identityChannel(let nonce, _):
             return checkIdentity(nonce, "nonce")
         }
     }
@@ -429,6 +429,7 @@ struct GuestControlProtocolHardeningTests {
         #"{"type":"log","nonce":"n","seq":18,"stream":"stdout","data":"bGluZQo="}"#,
         #"{"type":"log_eof","nonce":"n"}"#,
         #"{"type":"clock_synced","nonce":"n"}"#,
+        #"{"type":"identity_channel","nonce":"n","enabled":true}"#,
         #"{"type":"launched","nonce":"n"}"#,
         #"{"type":"reidentified","nonce":"n"}"#,
     ]

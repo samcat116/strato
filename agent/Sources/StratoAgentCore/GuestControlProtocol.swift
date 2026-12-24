@@ -304,6 +304,9 @@ public enum GuestControlProtocol {
         /// that predate this request answer `error`, which the host treats as
         /// best-effort.
         case syncClock(unixNanos: Int64)
+        /// Open or close the guest's Workload API socket (v6, STR-170). A close
+        /// is answered only once no identity connection is left.
+        case setIdentityChannel(enabled: Bool)
         /// Launch the workload in a guest that booted with `warm_hold` (issue
         /// #426 warm start). Sent after restoring a warm-template snapshot
         /// for a new sandbox: delivers the sandbox's identity, the image
@@ -328,6 +331,7 @@ public enum GuestControlProtocol {
             var data: String?
             var sinceSeq: UInt64?
             var unixNanos: Int64?
+            var enabled: Bool?
 
             enum CodingKeys: String, CodingKey {
                 case type
@@ -336,6 +340,7 @@ public enum GuestControlProtocol {
                 case data
                 case sinceSeq = "since_seq"
                 case unixNanos = "unix_nanos"
+                case enabled
             }
         }
 
@@ -442,6 +447,9 @@ public enum GuestControlProtocol {
             case .syncClock(let unixNanos):
                 raw = RawRequest(type: "sync_clock")
                 raw.unixNanos = unixNanos
+            case .setIdentityChannel(let enabled):
+                raw = RawRequest(type: "set_identity_channel")
+                raw.enabled = enabled
             }
             return Self.terminatedLine(encoding: raw)
         }
@@ -496,6 +504,8 @@ public enum GuestControlProtocol {
         case launched(nonce: String)
         /// The guest completed fork identity rotation (issue #427).
         case reidentified(nonce: String)
+        /// The guest's Workload API socket is now open or closed (STR-170).
+        case identityChannel(nonce: String, enabled: Bool)
 
         /// The guest boot generation that produced this record. Every response
         /// carries one; exec bridges pin the first record's value and reject a
@@ -506,7 +516,8 @@ public enum GuestControlProtocol {
                 .error(let nonce, _), .execStarted(let nonce),
                 .output(let nonce, _, _), .execExit(let nonce, _),
                 .log(let nonce, _, _, _), .logEof(let nonce),
-                .clockSynced(let nonce), .launched(let nonce), .reidentified(let nonce):
+                .clockSynced(let nonce), .launched(let nonce), .reidentified(let nonce),
+                .identityChannel(let nonce, _):
                 return nonce
             }
         }
@@ -580,6 +591,10 @@ public enum GuestControlProtocol {
                 return .launched(nonce: try raw.requiredIdentity(\.nonce, field: "nonce"))
             case "reidentified":
                 return .reidentified(nonce: try raw.requiredIdentity(\.nonce, field: "nonce"))
+            case "identity_channel":
+                guard let enabled = raw.enabled else { throw GuestControlError.malformed(line) }
+                return .identityChannel(
+                    nonce: try raw.requiredIdentity(\.nonce, field: "nonce"), enabled: enabled)
             default:
                 throw GuestControlError.malformed(line)
             }
@@ -629,6 +644,7 @@ public enum GuestControlProtocol {
         let data: String?
         let seq: UInt64?
         let controlProtocolVersion: Int?
+        let enabled: Bool?
 
         enum CodingKeys: String, CodingKey {
             case type
@@ -641,6 +657,7 @@ public enum GuestControlProtocol {
             case data
             case seq
             case controlProtocolVersion = "control_protocol_version"
+            case enabled
         }
 
         /// An echoed identity field, required and capped. Identity-less replies

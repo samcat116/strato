@@ -49,9 +49,8 @@ public struct SandboxCredentialLedger: Sendable {
 
     /// Durably note a credential about to be delivered.
     ///
-    /// Nothing calls this yet, on purpose: guests have no identity channel
-    /// until STR-170 adds one, and that channel must call this before every
-    /// delivery.
+    /// The identity channel calls this before every delivery, and does not
+    /// deliver if it throws.
     public func recordDelivery(sandboxId: String, notAfter: Date) throws {
         guard notAfter > Self.noneHeld, notAfter < .distantFuture else { throw LedgerError.invalidExpiry }
         if let recorded = try load(sandboxId: sandboxId), recorded >= notAfter { return }
