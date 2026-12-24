@@ -19,6 +19,8 @@ public struct GuestWorkload: Hashable, Sendable, CustomStringConvertible {
     }
 
     /// Nil for the kinds that are not guests, such as volumes.
+    /// Disfavored so that a literal `.vm` means ``Kind``.
+    @_disfavoredOverload
     public init?(kind: WorkloadKind, id: UUID) {
         switch kind {
         case .vm: self.init(kind: Kind.vm, id: id)
