@@ -372,7 +372,8 @@ jobs:
           # `helm install --wait` waits for the SPIRE server before it runs
           # post-install hooks, so the server's database must not come from one.
           spire = sets['strato-spire-strato-control-plane-spire-server']
-          assert [c['name'] for c in spire['initContainers']] == ['spire-db-init']
+          # SPIRE runs as UID 1000 since 1.10, and an older version wrote its keys as root.
+          assert [c['name'] for c in spire['initContainers']] == ['spire-data-owner', 'spire-db-init']
           hooks = [d['metadata']['name'] for d in docs
                    if 'helm.sh/hook' in (d['metadata'].get('annotations') or {})]
           assert not [name for name in hooks if 'db-init' in name], hooks

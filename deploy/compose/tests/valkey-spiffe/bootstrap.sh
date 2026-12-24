@@ -18,9 +18,6 @@ spire-server entry create -parentID "$node" -selector unix:uid:101 \
 spire-server entry create -parentID "$node" -selector unix:uid:10101 \
   -spiffeID spiffe://strato.local/valkey -x509SVIDTTL 40
 
-spire-server token generate -spiffeID "$node" -ttl 600 | awk '/Token:/{printf "%s", $2}' \
-  > /handoff/cp-agent-token
-[ -s /handoff/cp-agent-token ]
 spire-server bundle show -format pem > /handoff/bundle.pem
 chown 10101:1000 /svid
 touch /handoff/ready
