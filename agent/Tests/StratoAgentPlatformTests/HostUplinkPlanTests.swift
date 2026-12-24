@@ -183,6 +183,16 @@ struct HostUplinkPlanTests {
         #expect(HostUplinkPlan(target: nil, state: state()).isEmpty)
     }
 
+    @Test("A card that the host uses by now stays up, also when only a VLAN on it does")
+    func keepsUsedCardUp() {
+        for card in [
+            State.Device(users: ["eth1.100"]), .init(addresses: ["192.0.2.5"]), .init(routes: ["198.51.100.0/24"]),
+        ] {
+            let plan = HostUplinkPlan(target: nil, state: connected(card: card, was: "down"))
+            #expect(commands(plan).first == "--if-exists del-port br-ex eth1" && plan.cardsDown.isEmpty)
+        }
+    }
+
     @Test("The agent's bridge stays while something else uses it")
     func keepsBridgeInUse() {
         // `del-br` would delete an operator's ports with the bridge.

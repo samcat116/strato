@@ -179,9 +179,9 @@ public struct HostUplinkPlan: Sendable, Equatable {
             }
             for port in released {
                 commands.append(["--if-exists", "del-port", bridge.name, port.name])
-                // A card that has an address by now is in use, so it stays up. One
-                // that moves to another bridge stays up as well.
-                if port.externalIDs[Self.cardKey] == "down", state.devices[port.name]?.addresses.isEmpty == true,
+                // A card that the host uses by now stays up. One that moves to
+                // another bridge stays up as well.
+                if port.externalIDs[Self.cardKey] == "down", state.devices[port.name]?.isInUse == false,
                     port.name != target?.interface
                 {
                     cardsDown.append(port.name)
