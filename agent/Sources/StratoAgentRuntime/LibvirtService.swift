@@ -232,6 +232,67 @@ actor LibvirtService: HypervisorService {
         burstableEnforcement = enforcement.backend == .qemuVM ? enforcement : nil
     }
 
+    // MARK: - CPU types
+
+    /// The CPU types this host can give a VM besides its own CPU (STR-413).
+    ///
+    /// Each portable level is put to libvirt as the exact element a VM would
+    /// get, so a level is offered only where all of it is there.
+    ///
+    /// Nil when libvirt can't be asked. The control plane then treats the host
+    /// as one that can only pass its own CPU through.
+    func supportedCPUTypes() async -> [String]? {
+        guard CPUArchitecture.current == .x86_64 else { return [] }
+        let accelerator = self.accelerator
+        let virtType = accelerator.domainType
+        // The machine type every x86 VM here is defined with.
+        let machine = "q35"
+        guard let basis = cpuBasis else {
+            logger.info("No CPU types besides 'host' are defined for this host's CPU vendor")
+            return []
+        }
+        do {
+            var types: [String] = []
+            for level in VMCPUType.PortableLevel.allCases {
+                let cpu = try DomainCPU.xml(
+                    for: .portable(level), architecture: .x86_64, accelerator: accelerator, basis: basis)
+                do {
+                    let result = try await call(
+                        "libvirt-compare-cpu", vmId: Self.hostScope, seconds: StageBudget.statusQuerySeconds
+                    ) { client, deadline in
+                        try await client.connectCompareHypervisorCPU(
+                            emulator: nil, arch: "x86_64", machine: machine, virttype: virtType, xmlCPU: cpu,
+                            flags: LibvirtDomain.compareCPUFailIncompatible, deadline: deadline)
+                    }
+                    if result > 0 { types.append(level.rawValue) }
+                } catch let error as LibvirtError {
+                    logger.info(
+                        "This host can't run VMs of a portable CPU type",
+                        metadata: ["cpuType": .string(level.rawValue), "reason": .string("\(error)")])
+                }
+            }
+            let capabilities = try await call(
+                "libvirt-domain-capabilities", vmId: Self.hostScope, seconds: StageBudget.statusQuerySeconds
+            ) { client, deadline in
+                try await client.connectGetDomainCapabilities(
+                    emulatorbin: nil, arch: "x86_64", machine: machine, virttype: virtType, flags: 0,
+                    deadline: deadline)
+            }
+            types += try DomainCapabilities.usableCPUModels(in: capabilities, vendor: basis.modelVendor)
+            return types
+        } catch {
+            logger.warning(
+                "Could not ask libvirt which CPU types this host supports; only VMs with the host's own CPU can be placed here",
+                metadata: ["error": .string("\(error)")])
+            return nil
+        }
+    }
+
+    private var cpuBasis: CPUTypeBasis? {
+        guard CPUArchitecture.current == .x86_64 else { return nil }
+        return CPUTypeBasis(accelerator: accelerator, vendorID: HostInfoProbe.cpuVendor())
+    }
+
     // MARK: - Connection
 
     /// The live connection, dialing one if there is none.
@@ -784,6 +845,7 @@ actor LibvirtService: HypervisorService {
                 networks: networkAttachments,
                 architecture: .current,
                 accelerator: accelerator,
+                cpuBasis: cpuBasis,
                 firmware: firmwareSet,
                 vsockCID: vsockCID,
                 memoryHardLimitBytes: memoryControllerAvailable
@@ -916,6 +978,31 @@ actor LibvirtService: HypervisorService {
             logger.info(
                 "Updated the persistent libvirt disk boot order for the next start",
                 metadata: ["strato.vm.id": .string(vmId)])
+        }
+    }
+
+    /// Gives a stopped VM the CPU type its spec asks for. Required, like the
+    /// disk boot order: a VM must not come up with another CPU than the one the
+    /// scheduler and live migration count on.
+    func convergeCPUType(vmId: String, spec: VMSpec) async throws {
+        guard spec.hasCpuType else { return }
+        try await perform("converge-cpu-type", vmId: vmId) {
+            guard let type = spec.requestedCPUType else { throw DomainCPUError.unreadableType(spec.cpuType) }
+            let dom = try await domain(vmId)
+            guard !LibvirtDomain.holdsResources(rawState: try await state(of: dom, vmId: vmId)),
+                let persistentXML = try DomainRedefinition.applyingCPUType(
+                    type, toInactiveDomainXML: try await inactiveDomainXML(dom, vmId: vmId),
+                    architecture: .current, accelerator: accelerator, basis: cpuBasis)
+            else { return }
+
+            _ = try await call(
+                "libvirt-define-cpu-type", vmId: vmId, seconds: StageBudget.hypervisorSpawnSeconds
+            ) { client, deadline in
+                try await client.domainDefineXML(xml: persistentXML, deadline: deadline)
+            }
+            logger.info(
+                "Updated the VM's CPU type for its next start",
+                metadata: ["strato.vm.id": .string(vmId), "cpuType": .string(type.rawValue)])
         }
     }
 

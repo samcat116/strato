@@ -7,8 +7,8 @@ import FoundationXML
 /// Reads `virsh domcapabilities` — libvirt's report of what *this* host's QEMU
 /// driver can actually be asked for.
 ///
-/// Only one question is asked of it today: can this node back a guest vTPM
-/// (issue #565)? That used to be answered by looking for an `swtpm` binary at a
+/// Two questions are asked of it: which CPU models can a guest have (STR-413),
+/// and can this node back a guest vTPM (issue #565)? The second used to be answered by looking for an `swtpm` binary at a
 /// configured path, which was the right question while the agent supervised
 /// swtpm itself. It no longer does — libvirt starts and supervises one per
 /// domain from the `<tpm>` element (STR-136) — so the fact that matters is
@@ -52,6 +52,28 @@ public enum DomainCapabilities {
         // checked together anyway so this reads like its neighbours.
         guard parser.parse(), parser.parserError == nil else { return false }
         return collector.supportsEmulatorBackend
+    }
+
+    /// The CPU models a guest can have here, from the
+    /// `<cpu><mode name='custom'>` list.
+    ///
+    /// libvirt also calls a model usable that merely fits, such as an old Intel
+    /// one on an AMD host. Those are left out by `vendor`: a guest that sees
+    /// another vendor than the host's picks the wrong mitigations.
+    ///
+    /// - Parameter vendor: libvirt's name for the vendor; nil for any named one.
+    public static func usableCPUModels(in xml: String, vendor: String?) throws -> [String] {
+        let capabilities = try DomainXMLNode.parse(xml)
+        let custom = capabilities.child(named: "cpu")?.children.first {
+            $0.name == "mode" && $0.attribute("name") == "custom" && $0.attribute("supported") == "yes"
+        }
+        return (custom?.children ?? []).compactMap { model in
+            guard model.name == "model", model.attribute("usable") == "yes",
+                let modelVendor = model.attribute("vendor"), modelVendor != "unknown",
+                vendor == nil || modelVendor == vendor
+            else { return nil }
+            return model.text
+        }
     }
 }
 

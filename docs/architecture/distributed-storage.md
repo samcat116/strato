@@ -427,7 +427,7 @@ compute-side problem. [ADR 0015](../adr/0015-agents-migrate-vms-directly.md)
 records the design; in short:
 
 1. The scheduler picks a target agent in the site that reaches every pool the
-   VM uses, has the same CPU model and has room.
+   VM uses, can run the VM's [CPU type](../guide/cpu-types.md) and has room.
 2. The source agent connects to the target agent directly, over mTLS pinned to
    the identity the control plane named, and offers the VM.
 3. QEMU on the target opens the *same* RBD images with the target's own Ceph

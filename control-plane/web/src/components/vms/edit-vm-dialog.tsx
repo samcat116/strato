@@ -8,9 +8,15 @@ import { FormDialogFrame } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import {
+  cpuTypeHint,
+  HOST_CPU_TYPE,
+  VMCPUTypeSelect,
+} from "@/components/vms/vm-cpu-type-select";
 import { vmsApi } from "@/lib/api/vms";
 import { changedFields } from "@/lib/changed-fields";
 import { useAcceptedMutation } from "@/lib/hooks/use-accepted-mutation";
+import { cn } from "@/lib/utils";
 import type { UpdateVMRequest, VM } from "@/types/api";
 
 const GIB = 1024 ** 3;
@@ -37,6 +43,7 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
     memory: vm.memory,
     balloonTarget: vm.balloonTarget ?? null,
     metadataEnabled: vm.metadataEnabled !== false,
+    cpuType: vm.cpuType ?? HOST_CPU_TYPE,
   });
   const [name, setName] = useState(initial.name);
   const [hostname, setHostname] = useState(initial.hostname);
@@ -49,6 +56,7 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
   const [metadataEnabled, setMetadataEnabled] = useState(
     initial.metadataEnabled
   );
+  const [cpuType, setCPUType] = useState(initial.cpuType);
   const { isLoading, run } = useAcceptedMutation();
 
   const isRunning = vm.status === "Running";
@@ -61,8 +69,11 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
   const canResize = resizableStatuses.includes(vm.status);
   const resizesLive = isRunning && canResize;
   const supportsMetadata = !isApple;
+  const isQEMU = (vm.hypervisorType ?? "qemu") === "qemu";
   // Only the QEMU backend can take memory back from a guest.
-  const supportsMemoryLimit = (vm.hypervisorType ?? "qemu") === "qemu";
+  const supportsMemoryLimit = isQEMU;
+  // A guest's CPU can't change under it.
+  const canChangeCPUType = ["Created", "Shutdown"].includes(vm.status);
 
   // Send only what changed: each field has its own preconditions, so echoing an
   // untouched one could fail an edit that has nothing to do with it.
@@ -75,6 +86,7 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
     // `null` clears the limit, where leaving the field out keeps it.
     balloonTarget: memoryLimit ? Math.round(Number(memoryLimit) * GIB) : null,
     metadataEnabled,
+    cpuType,
   });
   const hasChanges = Object.keys(changes).length > 0;
 
@@ -96,7 +108,9 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
         toast.success(
           "cpu" in changes || "memory" in changes
             ? `Resizing ${vm.name}`
-            : `Changing the memory limit of ${vm.name}`
+            : "balloonTarget" in changes
+              ? `Changing the memory limit of ${vm.name}`
+              : `Changing the CPU type of ${vm.name}`
         );
         finish();
       },
@@ -115,7 +129,7 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
       description={
         isRunning
           ? "Changes apply without a restart."
-          : "A new size applies the next time the VM starts."
+          : "A new size or CPU type applies the next time the VM starts."
       }
       submitLabel="Save Changes"
       isPending={isLoading}
@@ -153,7 +167,7 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
           onChange={(event) => setDescription(event.target.value)}
         />
       </Field>
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className={cn("grid gap-4", isQEMU ? "sm:grid-cols-3" : "sm:grid-cols-2")}>
         <Field
           id="edit-vm-cpu"
           label="CPU cores"
@@ -195,6 +209,24 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
             required
           />
         </Field>
+        {isQEMU && (
+          <Field
+            id="edit-vm-cpu-type"
+            label="CPU type"
+            hint={
+              canChangeCPUType
+                ? cpuTypeHint(cpuType)
+                : "Stop the VM to change its CPU type."
+            }
+          >
+            <VMCPUTypeSelect
+              id="edit-vm-cpu-type"
+              value={cpuType}
+              onValueChange={setCPUType}
+              disabled={!canChangeCPUType}
+            />
+          </Field>
+        )}
       </div>
       {supportsMemoryLimit && (
         <Field

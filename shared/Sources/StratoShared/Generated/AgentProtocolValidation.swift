@@ -2178,9 +2178,11 @@ extension Strato_Agent_V1_HypervisorSupport {
         try requireProtocolField(hasAvailable)
         try requireProtocolField(hasAccelerated)
         try requireProtocolField(hasSupportsSnapshots)
+        if hasCpuTypes { try cpuTypes.validateProtocol() }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
+        if hasCpuTypes { try cpuTypes.normalizeProtocolValues() }
     }
 }
 
@@ -4002,6 +4004,14 @@ extension Strato_Agent_V1_VMSpecNetworksSection {
 }
 
 extension Strato_Agent_V1_VMSpecSshAuthorizedKeysSection {
+    public func validateProtocol() throws {
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+    }
+}
+
+extension Strato_Agent_V1_HypervisorSupportCpuTypesSection {
     public func validateProtocol() throws {
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.

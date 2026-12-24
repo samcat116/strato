@@ -30,6 +30,10 @@ import {
 } from "@/components/vms/create-vm-network-fields";
 import { VMGuestOptionsFields } from "@/components/vms/create-vm-guest-options-fields";
 import { VMImageSelector } from "@/components/vms/create-vm-image-selector";
+import {
+  HOST_CPU_TYPE,
+  VMCPUTypeSelect,
+} from "@/components/vms/vm-cpu-type-select";
 import { vmsApi } from "@/lib/api/vms";
 import { useAcceptedMutation } from "@/lib/hooks/use-accepted-mutation";
 import { useImages } from "@/lib/hooks/use-images";
@@ -93,6 +97,7 @@ export function CreateVMDialog({
     // Blank means no headroom: the maximum is the starting size.
     maxCpu: "",
     maxMemory: "",
+    cpuType: "",
     environment: null as EnvironmentChoice | null,
     cmdline: "",
     blockMode: "conservative" as VolumeBlockMode,
@@ -160,6 +165,7 @@ export function CreateVMDialog({
   const isFirecracker = effectiveHypervisor === "firecracker";
   const isAppleVirtualization = effectiveHypervisor === "apple_virtualization";
   const isQEMU = effectiveHypervisor === "qemu";
+  const canChooseCPUType = isQEMU && selectedImage?.architecture !== "arm64";
   const allSelectedNetworksDisableMetadata = useMemo(
     () =>
       networkInterfaces.every((nic) => {
@@ -351,6 +357,7 @@ export function CreateVMDialog({
           ? Number(formData.maxMemory) * GIB
           : undefined,
       cmdline: (isFirecracker && formData.cmdline.trim()) || undefined,
+      cpuType: (canChooseCPUType && formData.cpuType) || undefined,
       blockMode: isQEMU ? formData.blockMode : undefined,
       poolId: selectedPoolId || undefined,
       networkInterfaces: networkInterfaces.map((nic) => ({
@@ -402,6 +409,7 @@ export function CreateVMDialog({
           disk: "50",
           maxCpu: "",
           maxMemory: "",
+          cpuType: "",
           environment: null,
           cmdline: "",
           blockMode: "conservative",
@@ -755,14 +763,14 @@ export function CreateVMDialog({
                   />
                 </Field>
               ) : (
-                <div className="grid gap-4 sm:grid-cols-2">
+                <div className="grid gap-4 sm:grid-cols-3">
                   <Field
                     id="maxCpu"
                     label="Maximum CPU (optional)"
                     hint={
                       isQEMU
-                        ? "How far the VM can grow without stopping."
-                        : "Only QEMU VMs can grow without stopping."
+                        ? "The most it can grow to while running."
+                        : "Only QEMU VMs can grow while running."
                     }
                   >
                     <Input
@@ -782,8 +790,8 @@ export function CreateVMDialog({
                     label="Maximum memory (GiB, optional)"
                     hint={
                       isQEMU
-                        ? "The same for memory. The host sets all of it aside."
-                        : "Only QEMU VMs can grow without stopping."
+                        ? "The host sets all of this aside."
+                        : "Only QEMU VMs can grow while running."
                     }
                   >
                     <Input
@@ -796,6 +804,27 @@ export function CreateVMDialog({
                         setFormData({ ...formData, maxMemory: e.target.value })
                       }
                       disabled={!isQEMU}
+                    />
+                  </Field>
+                  <Field
+                    id="cpuType"
+                    label="CPU type"
+                    hint={
+                      canChooseCPUType
+                        ? "What the guest sees and where it can move."
+                        : "Always the host's CPU for these VMs."
+                    }
+                  >
+                    <VMCPUTypeSelect
+                      id="cpuType"
+                      value={
+                        canChooseCPUType ? formData.cpuType : HOST_CPU_TYPE
+                      }
+                      onValueChange={(cpuType) =>
+                        setFormData({ ...formData, cpuType })
+                      }
+                      allowDefault
+                      disabled={!canChooseCPUType}
                     />
                   </Field>
                 </div>

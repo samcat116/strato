@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -23,7 +24,9 @@ const vm = {
 function renderDialog(overrides: Partial<VM> = {}) {
   const onClose = vi.fn();
   render(
-    <EditVMDialog vm={{ ...vm, ...overrides }} onClose={onClose} onSaved={vi.fn()} />
+    <QueryClientProvider client={new QueryClient()}>
+      <EditVMDialog vm={{ ...vm, ...overrides }} onClose={onClose} onSaved={vi.fn()} />
+    </QueryClientProvider>
   );
   return onClose;
 }
@@ -33,6 +36,10 @@ const save = () => screen.getByRole<HTMLButtonElement>("button", { name: "Save C
 describe("EditVMDialog", () => {
   beforeEach(() => {
     vi.spyOn(vmsApi, "update").mockResolvedValue(vm);
+    vi.spyOn(vmsApi, "cpuTypes").mockResolvedValue({
+      default: "x86-64-v3",
+      types: ["host", "x86-64-v2", "x86-64-v3", "EPYC-Milan"],
+    });
   });
   afterEach(() => {
     cleanup();
@@ -94,8 +101,11 @@ describe("EditVMDialog", () => {
   });
 
   it("doesn't undo a resize made while the dialog is open", async () => {
+    const queryClient = new QueryClient();
     const dialog = (current: VM) => (
-      <EditVMDialog vm={current} onClose={vi.fn()} onSaved={vi.fn()} />
+      <QueryClientProvider client={queryClient}>
+        <EditVMDialog vm={current} onClose={vi.fn()} onSaved={vi.fn()} />
+      </QueryClientProvider>
     );
     const view = render(dialog(vm));
     view.rerender(dialog({ ...vm, cpu: 4 }));
@@ -171,4 +181,41 @@ describe("EditVMDialog", () => {
       expect(screen.queryByLabelText("Memory limit (GiB, optional)")).toBeNull();
     }
   );
+
+  it("changes the CPU type of a stopped VM", async () => {
+    renderDialog({ status: "Shutdown", cpuType: "host" });
+
+    await screen.findByRole("option", { name: "x86-64-v3" });
+    fireEvent.change(screen.getByLabelText("CPU type"), {
+      target: { value: "x86-64-v3" },
+    });
+    fireEvent.click(save());
+
+    await waitFor(() =>
+      expect(vmsApi.update).toHaveBeenCalledWith(
+        "vm-1",
+        { cpuType: "x86-64-v3" },
+        expect.any(String)
+      )
+    );
+  });
+
+  it("keeps showing a CPU type that no host offers any more", () => {
+    renderDialog({ status: "Shutdown", cpuType: "Opteron_G3" });
+
+    expect(screen.getByLabelText<HTMLSelectElement>("CPU type").value).toBe("Opteron_G3");
+    expect(save().disabled).toBe(true);
+  });
+
+  it("does not change the CPU type of a running VM", () => {
+    renderDialog({ cpuType: "x86-64-v3" });
+
+    expect(screen.getByLabelText<HTMLSelectElement>("CPU type").disabled).toBe(true);
+  });
+
+  it("offers no CPU type on Firecracker", () => {
+    renderDialog({ hypervisorType: "firecracker" });
+
+    expect(screen.queryByLabelText("CPU type")).toBeNull();
+  });
 });

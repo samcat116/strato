@@ -41,6 +41,7 @@ export default defineConfig({
           { text: 'User Guide', link: '/guide/user-guide' },
           { text: 'Instance Metadata', link: '/guide/instance-metadata' },
           { text: 'Graphics Console', link: '/guide/graphics-console' },
+          { text: 'CPU Types', link: '/guide/cpu-types' },
           { text: 'Windows Guests', link: '/guide/windows-guests' }
         ]
       },

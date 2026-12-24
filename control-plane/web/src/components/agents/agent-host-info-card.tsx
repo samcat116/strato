@@ -3,6 +3,7 @@
 import { Server } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatCapacity } from "@/lib/format-bytes";
+import { isPortableCPUType } from "@/components/vms/vm-cpu-type-select";
 import { formatDateTime } from "@/lib/format-time";
 import type { Agent } from "@/types/api";
 
@@ -42,6 +43,9 @@ function formatBoot(bootTime: string | null | undefined): string | undefined {
 
 export function AgentHostInfoCard({ agent }: { agent: Agent }) {
   const host = agent.hostInfo;
+  const portableCPUTypes = agent.hypervisors
+    .flatMap((hypervisor) => hypervisor.cpuTypes ?? [])
+    .filter(isPortableCPUType);
 
   // OS name and memory prefer the richer host-info values but fall back to the
   // fields Strato has always had, so the card is useful even before an agent
@@ -49,6 +53,7 @@ export function AgentHostInfoCard({ agent }: { agent: Agent }) {
   const rows: { label: string; value: string | undefined }[] = [
     { label: "CPU", value: host?.cpuModel ?? undefined },
     { label: "CPU vendor", value: host?.cpuVendor ?? undefined },
+    { label: "Portable CPU types", value: portableCPUTypes.join(", ") },
     { label: "Cores", value: formatCores(host?.physicalCoreCount, host?.logicalCoreCount) },
     { label: "Architecture", value: agent.architecture },
     {

@@ -367,6 +367,11 @@ final class VM: Model, @unchecked Sendable {
     @Field(key: "guest_identity_enabled")
     var guestIdentityEnabled: Bool
 
+    /// The CPU the guest sees (STR-413). Changes only while the VM is stopped,
+    /// because a guest can't get another CPU while it runs.
+    @Field(key: "cpu_type")
+    var cpuType: VMCPUType
+
     /// Root-level guest intent; returned only by the deliberately privileged config endpoint.
     @OptionalField(key: "guest_config")
     private var storedGuestConfig: StoredGuestConfig?
@@ -438,6 +443,7 @@ final class VM: Model, @unchecked Sendable {
         tpmEnabled: Bool = false,
         guestAgentEnabled: Bool = false,
         guestIdentityEnabled: Bool = false,
+        cpuType: VMCPUType = .host,
         graphicsConsole: Bool = false,
         metadataEnabled: Bool = true,
         metadataSource: MetadataSource = .iso,
@@ -471,6 +477,7 @@ final class VM: Model, @unchecked Sendable {
         self.tpmEnabled = tpmEnabled
         self.guestAgentEnabled = guestAgentEnabled
         self.guestIdentityEnabled = guestIdentityEnabled
+        self.cpuType = cpuType
         self.graphicsConsole = graphicsConsole
         self.metadataEnabled = hypervisorType == .appleVirtualization ? false : metadataEnabled
         self.metadataSource = metadataSource
@@ -785,6 +792,8 @@ struct VMDetailResponse: Content {
     let guestAgentEnabled: Bool
     /// Whether this VM was created with Strato's identity daemon (STR-172).
     let guestIdentityEnabled: Bool
+    /// The CPU the guest sees (STR-413): `host`, a portable level or a QEMU model.
+    let cpuType: VMCPUType
     /// Graphics console (issue #566): whether the guest has a display device
     /// whose framebuffer the web UI can attach to. Fixed at create.
     let graphicsConsole: Bool
@@ -909,6 +918,7 @@ struct VMDetailResponse: Content {
         self.tpmEnabled = vm.tpmEnabled
         self.guestAgentEnabled = vm.guestAgentEnabled
         self.guestIdentityEnabled = vm.guestIdentityEnabled
+        self.cpuType = vm.cpuType
         self.graphicsConsole = vm.graphicsConsole
         self.metadataEnabled = vm.effectiveMetadataEnabled
         self.metadataSource = vm.metadataSource

@@ -409,6 +409,23 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/vms/cpu-types:
+    get:
+      operationId: listVMCPUTypes
+      summary: List the CPU types a VM can have
+      description: >-
+        The CPU types that at least one host in the fleet can run, and the one a
+        new VM gets when it names none. A type that only some hosts offer limits
+        where the VM can be placed and moved.
+      tags: [Virtual Machines]
+      responses:
+        "200":
+          description: The CPU types.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VMCPUTypes"
+        "401": { $ref: "#/components/responses/Unauthorized" }
   /api/vms/{vmID}:
     parameters:
       - $ref: "#/components/parameters/VMID"
@@ -1085,8 +1102,10 @@ paths:
         Live-migrates a running QEMU VM to another agent of its site. The guest
         keeps running and pauses only for the final hand-over. No disk is
         copied, so every volume of the VM must be in a Ceph pool, and both
-        agents must support live migration and have the same CPU model. Without
-        a request body the scheduler chooses the agent. A VM that cannot move,
+        agents must support live migration. A VM of CPU type `host` only moves to
+        an agent with the same CPU model; any other type moves to every agent of
+        the same CPU vendor that offers it. Without a request body the scheduler
+        chooses the agent. A VM that cannot move,
         or an agent that cannot take it, is refused with `409` and the reason.
         Asynchronous: poll the returned migration until its `status` is
         `succeeded`, `failed` or `cancelled`. Until then other changes to the
@@ -11081,6 +11100,20 @@ components:
         error:
           type: string
           nullable: true
+    VMCPUTypes:
+      type: object
+      required: [default, types]
+      properties:
+        default:
+          type: string
+          description: >-
+            What an x86 QEMU VM gets when it names no type. This is the
+            deployment's `DEFAULT_VM_CPU_TYPE`, or `host` while no host offers that.
+        types:
+          type: array
+          items:
+            type: string
+          description: "`host`, the portable levels, then QEMU's models by name."
     CreateVMRequest:
       type: object
       required: [name, projectId]
@@ -11220,6 +11253,19 @@ components:
             Requires Linux/QEMU, cloud-init, Python 3, systemd and HTTPS egress.
             SHA-256 verified; no automatic updates; cloud-init never carries a key or
             certificate. Fixed at creation; changing it requires recreation.
+        cpuType:
+          type: string
+          maxLength: 64
+          description: >-
+            The CPU the guest sees. A portable level (`x86-64-v2`, `x86-64-v3`,
+            `x86-64-v4`) has the same features on every host that offers it, so
+            the VM can live-migrate between different CPUs of one vendor. A QEMU
+            model such as `EPYC-Milan` works the same way. `host` passes the
+            host's own CPU through, with everything it can do, and the VM only
+            live-migrates to an identical CPU.
+            Omit it for the deployment's default, which applies to x86 QEMU VMs;
+            all others get `host`, and accept nothing else. The VM is only placed
+            on a host that offers its type; `GET /api/vms/cpu-types` lists them.
         graphicsConsole:
           type: boolean
           default: false
@@ -11325,6 +11371,13 @@ components:
             all of `memory`. Send `null` to clear the target and give the guest
             its memory back; omit the field to leave the target alone. Rejected
             for Apple Virtualization VMs.
+        cpuType:
+          type: string
+          maxLength: 64
+          description: >-
+            The CPU the guest sees from its next start; see `CreateVMRequest`.
+            Answers `409` unless the VM is stopped, its host offers the type, and
+            it has no checkpoints.
         metadataEnabled:
           type: boolean
           description: >-
@@ -11470,6 +11523,11 @@ components:
             Whether this VM opted into Strato's identity daemon at creation.
             Changing requires recreation. This proves neither that the daemon was
             installed nor that the VM has a certificate.
+        cpuType:
+          type: string
+          description: >-
+            The CPU the guest sees: `host`, a portable level such as
+            `x86-64-v3`, or a QEMU model. Can change while the VM is stopped.
         graphicsConsole:
           type: boolean
           description: >-
@@ -17421,6 +17479,14 @@ components:
           description: >-
             Whether running VMs can be moved to and from this host; null is
             treated as unsupported.
+        cpuTypes:
+          type: array
+          nullable: true
+          items:
+            type: string
+          description: >-
+            The CPU types the host can give a VM besides `host`. Absent on agents
+            that predate CPU types, which only run VMs of type `host`.
         liveMigrationEndpoint:
           type: string
           nullable: true

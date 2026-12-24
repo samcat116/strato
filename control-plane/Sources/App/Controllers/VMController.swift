@@ -121,6 +121,7 @@ struct VMController: RouteCollection {
         let vms = routes.grouped("api", "vms")
         vms.get(use: index)
         vms.post(use: create).supportsIdempotency()
+        vms.get("cpu-types", use: cpuTypes)
         vms.group(":vmID") { vm in
             vm.get(use: show)
             vm.get("project-grant", use: projectGrant)
@@ -699,9 +700,11 @@ struct VMController: RouteCollection {
             /// it alone; this is the endpoint an operator hardening a running
             /// workload against SSRF reaches for.
             let metadataEnabled: Bool?
+            /// The CPU the guest sees from its next start (STR-413). Stopped VMs only.
+            let cpuType: String?
 
             enum CodingKeys: String, CodingKey {
-                case name, hostname, description, cpu, memory, balloonTarget, metadataEnabled
+                case name, hostname, description, cpu, memory, balloonTarget, metadataEnabled, cpuType
             }
 
             init(from decoder: any Decoder) throws {
@@ -712,6 +715,7 @@ struct VMController: RouteCollection {
                 cpu = try c.decodeIfPresent(Int.self, forKey: .cpu)
                 memory = try c.decodeIfPresent(Int64.self, forKey: .memory)
                 metadataEnabled = try c.decodeIfPresent(Bool.self, forKey: .metadataEnabled)
+                cpuType = try c.decodeIfPresent(String.self, forKey: .cpuType)
                 balloonTarget =
                     c.contains(.balloonTarget)
                     ? .some(try c.decodeIfPresent(Int64.self, forKey: .balloonTarget)) : .none
@@ -760,7 +764,12 @@ struct VMController: RouteCollection {
         let newMemory = updateRequest.memory ?? existingVM.memory
         let newBalloonTarget = updateRequest.balloonTarget ?? existingVM.balloonTarget
         let balloonChanged = newBalloonTarget != existingVM.balloonTarget
-        guard newCPU != existingVM.cpu || newMemory != existingVM.memory || balloonChanged else {
+        let requestedCPUType = try updateRequest.cpuType.map(Validate.cpuType)
+        let cpuTypeChanged = requestedCPUType.map { $0 != existingVM.cpuType } ?? false
+        if let requestedCPUType, cpuTypeChanged {
+            try await Self.validateCPUTypeChange(of: existingVM, to: requestedCPUType, on: req.db)
+        }
+        guard newCPU != existingVM.cpu || newMemory != existingVM.memory || balloonChanged || cpuTypeChanged else {
             let metadataEnabledChanged = try await req.db.transaction { db in
                 try await IdempotencyService.reserve(
                     req.idempotencyContext, actor: actor, on: db)
@@ -845,6 +854,16 @@ struct VMController: RouteCollection {
                     existingVM.balloonTarget = lockedBalloonTarget
                     existingVM.maxCpu = max(committed.maxCPU, lockedCPU)
                     existingVM.maxMemory = max(committed.maxMemory, lockedMemory)
+                    if let requestedCPUType, cpuTypeChanged {
+                        // Asked again under the lock, in case the VM was started in the meantime.
+                        try await Self.validateCPUTypeChange(of: existingVM, to: requestedCPUType, on: db)
+                        existingVM.cpuType = requestedCPUType
+                    }
+                    try VMCPUTypePolicy.validate(
+                        cpuTypeChanged ? existingVM.cpuType : committed.cpuType,
+                        hypervisor: existingVM.hypervisorType,
+                        architecture: try await existingVM.$sourceImage.get(on: db)?.architecture,
+                        maxMemory: existingVM.maxMemory)
                     // The stopped VM still has a desired-state entry the agent
                     // syncs on; bump so the new spec isn't dropped as stale.
                     let expectedGeneration = existingVM.generation
@@ -1251,7 +1270,7 @@ struct VMController: RouteCollection {
         }
         guard
             let row = try await sql.raw(
-                "SELECT cpu, max_cpu, memory, max_memory, balloon_target FROM vms WHERE id = \(bind: id)"
+                "SELECT cpu, max_cpu, memory, max_memory, balloon_target, cpu_type FROM vms WHERE id = \(bind: id)"
             ).first(decoding: CommittedVMSizing.self)
         else {
             throw Abort(.notFound, reason: "VM no longer exists")
@@ -1265,12 +1284,14 @@ struct VMController: RouteCollection {
         let memory: Int64
         let maxMemory: Int64
         let balloonTarget: Int64?
+        let cpuType: VMCPUType
 
         enum CodingKeys: String, CodingKey {
             case cpu, memory
             case maxCPU = "max_cpu"
             case maxMemory = "max_memory"
             case balloonTarget = "balloon_target"
+            case cpuType = "cpu_type"
         }
     }
 

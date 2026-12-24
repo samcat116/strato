@@ -63,6 +63,10 @@ enum VMCreationWorkflow {
             // Strato's identity daemon (STR-172). Default off, and also fixed at
             // create, because it needs the same vsock device.
             let guestIdentityEnabled: Bool?
+            // The CPU the guest sees (STR-413): `host`, a portable level such as
+            // `x86-64-v3`, or a QEMU model. Omission takes the deployment's
+            // default, where that applies.
+            let cpuType: String?
             // Graphics console (issue #566): whether the guest boots with a
             // display device whose framebuffer the web UI can attach to.
             // Defaults false — headless, today's behavior. Fixed at create,
@@ -292,6 +296,10 @@ enum VMCreationWorkflow {
                 .badRequest,
                 reason: "'maxMemory' must not exceed \(WorkloadSizeLimits.maxMemoryBytes) bytes")
         }
+        let cpuType = try await VMCPUTypePolicy.resolve(
+            requested: try createRequest.cpuType.map(Validate.cpuType), hypervisor: chosenHypervisor,
+            architecture: image.architecture, maxMemory: maxMemoryValue,
+            siteDefault: req.application.controlPlaneConfiguration.defaultVMCPUType, on: req.db)
         let cmdlineValue = createRequest.cmdline ?? image.defaultCmdline
 
         // The kernel cmdline is passed through to the agent's hypervisor
@@ -344,6 +352,7 @@ enum VMCreationWorkflow {
             tpmEnabled: createRequest.tpm ?? false,
             guestAgentEnabled: createRequest.guestAgentEnabled ?? false,
             guestIdentityEnabled: createRequest.guestIdentityEnabled ?? false,
+            cpuType: cpuType,
             graphicsConsole: createRequest.graphicsConsole ?? false,
             metadataEnabled: metadataEnabled,
             metadataSource: metadataSource

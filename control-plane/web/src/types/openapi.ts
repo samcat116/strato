@@ -128,6 +128,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/vms/cpu-types": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the CPU types a VM can have
+         * @description The CPU types that at least one host in the fleet can run, and the one a new VM gets when it names none. A type that only some hosts offer limits where the VM can be placed and moved.
+         */
+        get: operations["listVMCPUTypes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/vms/{vmID}": {
         parameters: {
             query?: never;
@@ -650,7 +670,7 @@ export interface paths {
         put?: never;
         /**
          * Move a running virtual machine to another host
-         * @description Live-migrates a running QEMU VM to another agent of its site. The guest keeps running and pauses only for the final hand-over. No disk is copied, so every volume of the VM must be in a Ceph pool, and both agents must support live migration and have the same CPU model. Without a request body the scheduler chooses the agent. A VM that cannot move, or an agent that cannot take it, is refused with `409` and the reason. Asynchronous: poll the returned migration until its `status` is `succeeded`, `failed` or `cancelled`. Until then other changes to the VM and its volumes are refused with `409`.
+         * @description Live-migrates a running QEMU VM to another agent of its site. The guest keeps running and pauses only for the final hand-over. No disk is copied, so every volume of the VM must be in a Ceph pool, and both agents must support live migration. A VM of CPU type `host` only moves to an agent with the same CPU model; any other type moves to every agent of the same CPU vendor that offers it. Without a request body the scheduler chooses the agent. A VM that cannot move, or an agent that cannot take it, is refused with `409` and the reason. Asynchronous: poll the returned migration until its `status` is `succeeded`, `failed` or `cancelled`. Until then other changes to the VM and its volumes are refused with `409`.
          */
         post: operations["migrateVM"];
         delete?: never;
@@ -6431,6 +6451,12 @@ export interface components {
             state: "matched" | "drift" | "unknown" | "stale" | "failed";
             error?: string | null;
         };
+        VMCPUTypes: {
+            /** @description What an x86 QEMU VM gets when it names no type. This is the deployment's `DEFAULT_VM_CPU_TYPE`, or `host` while no host offers that. */
+            default: string;
+            /** @description `host`, the portable levels, then QEMU's models by name. */
+            types: string[];
+        };
         CreateVMRequest: {
             resourceClass?: components["schemas"]["WorkloadResourceClassReference"];
             name: string;
@@ -6504,6 +6530,8 @@ export interface components {
              * @default false
              */
             guestIdentityEnabled: boolean;
+            /** @description The CPU the guest sees. A portable level (`x86-64-v2`, `x86-64-v3`, `x86-64-v4`) has the same features on every host that offers it, so the VM can live-migrate between different CPUs of one vendor. A QEMU model such as `EPYC-Milan` works the same way. `host` passes the host's own CPU through, with everything it can do, and the VM only live-migrates to an identical CPU. Omit it for the deployment's default, which applies to x86 QEMU VMs; all others get `host`, and accept nothing else. The VM is only placed on a host that offers its type; `GET /api/vms/cpu-types` lists them. */
+            cpuType?: string;
             /**
              * @description Give the guest a display device and a VNC server, so its framebuffer can be driven from the web UI — what a graphical OS installer needs. Requires a QEMU VM placed on an agent new enough to realize it; rejected for firecracker, which emulates no display device. Fixed at creation: the display lives in the hypervisor process's arguments, so an existing VM cannot gain or lose one.
              * @default false
@@ -6543,6 +6571,8 @@ export interface components {
              * @description Memory in bytes to hold a running guest to, reclaiming the rest for the host. It must not exceed `memory`, and quota still charges for all of `memory`. Send `null` to clear the target and give the guest its memory back; omit the field to leave the target alone. Rejected for Apple Virtualization VMs.
              */
             balloonTarget?: number | null;
+            /** @description The CPU the guest sees from its next start; see `CreateVMRequest`. Answers `409` unless the VM is stopped, its host offers the type, and it has no checkpoints. */
+            cpuType?: string;
             /** @description Apple Virtualization always disables this service and rejects true. Whether the instance metadata service answers this VM. Editable on a running VM and applied without a restart. Switching it *off* is refused with `409` when the VM sits on an agent too old to honour it, rather than reported as applied while the guest keeps reading its metadata. */
             metadataEnabled?: boolean;
         };
@@ -6608,6 +6638,8 @@ export interface components {
             guestAgentEnabled?: boolean;
             /** @description Whether this VM opted into Strato's identity daemon at creation. Changing requires recreation. This proves neither that the daemon was installed nor that the VM has a certificate. */
             guestIdentityEnabled?: boolean;
+            /** @description The CPU the guest sees: `host`, a portable level such as `x86-64-v3`, or a QEMU model. Can change while the VM is stopped. */
+            cpuType?: string;
             /** @description Whether the guest has a display device whose framebuffer the web UI can attach to. Fixed at creation. */
             graphicsConsole?: boolean;
             /** @description Whether the instance metadata service answers this VM. This is the VM's own switch, not the effective answer: a VM on a network with metadata turned off still reports `true` here unless someone turned it off for this VM. Apple Virtualization always reports false because its NAT backend has no metadata transport. */
@@ -9715,6 +9747,8 @@ export interface components {
             supportsVolumeIOLimits?: boolean | null;
             /** @description Whether running VMs can be moved to and from this host; null is treated as unsupported. */
             supportsLiveMigration?: boolean | null;
+            /** @description The CPU types the host can give a VM besides `host`. Absent on agents that predate CPU types, which only run VMs of type `host`. */
+            cpuTypes?: string[] | null;
             /** @description The `host:port` other agents dial to move a VM to this host. */
             liveMigrationEndpoint?: string | null;
             /** @description The hypervisor binary's probed version; null for agents predating version probing or when the probe failed. */
@@ -12024,6 +12058,27 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    listVMCPUTypes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The CPU types. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VMCPUTypes"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
         };
     };
     getVM: {

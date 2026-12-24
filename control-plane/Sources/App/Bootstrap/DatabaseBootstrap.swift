@@ -305,5 +305,7 @@ extension Application {
         migrations.add(AddGuestCertificateIssuance())
         // STR-172: VMs with Strato's identity daemon.
         migrations.add(AddVMGuestIdentityDaemon())
+        // STR-413: the CPU type of a VM.
+        migrations.add(AddVMCPUType())
     }
 }

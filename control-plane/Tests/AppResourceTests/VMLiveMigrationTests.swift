@@ -83,7 +83,8 @@ final class VMLiveMigrationTests {
 
     private static func registerHost(
         _ name: String, on app: Application, builder: TestDataBuilder, siteID: UUID,
-        cpuModel: String = "EPYC 9354", endpoint: String? = "host:16510", ceph: Bool = true
+        cpuModel: String = "EPYC 9354", cpuVendor: String = "AuthenticAMD", cpuTypes: [String]? = nil,
+        endpoint: String? = "host:16510", ceph: Bool = true
     ) async throws -> String {
         let checkedAt = Date()
         func healthy(
@@ -99,9 +100,10 @@ final class VMLiveMigrationTests {
             hypervisors: [
                 HypervisorSupport(
                     type: .qemu, available: true, accelerated: true, supportsVolumeIOLimits: true,
-                    supportsLiveMigration: endpoint != nil, liveMigrationEndpoint: endpoint)
+                    supportsLiveMigration: endpoint != nil, liveMigrationEndpoint: endpoint,
+                    cpuTypes: cpuTypes)
             ],
-            hostInfo: HostInfo(cpuModel: cpuModel),
+            hostInfo: HostInfo(cpuModel: cpuModel, cpuVendor: cpuVendor),
             dependencyObservations: [
                 healthy(.libvirt, .compute, [.qemuPlacement]),
                 healthy(.ovnOvs, .networking, [.overlayNetworking, .networkResolver]),
@@ -685,6 +687,30 @@ final class VMLiveMigrationTests {
             await expectConflict("another site") { _ = try await lab.start(to: remote) }
 
             #expect(try await lab.start().targetAgentID.uuidString == lab.target)
+        }
+    }
+
+    @Test("A VM with a portable CPU moves to another model of the same vendor that offers it")
+    func portableCPU() async throws {
+        try await withLab { lab in
+            let siteID = try lab.site.requireID()
+            lab.vm.cpuType = .portable(.v3)
+            try await lab.vm.save(on: lab.app.db)
+            // The host with the same CPU has an agent that predates CPU types.
+            await expectConflict("CPU type 'x86-64-v3'") { _ = try await lab.start(to: lab.target) }
+
+            let old = try await Self.registerHost(
+                "old", on: lab.app, builder: lab.builder, siteID: siteID, cpuTypes: ["x86-64-v2"])
+            await expectConflict("CPU type 'x86-64-v3'") { _ = try await lab.start(to: old) }
+            let intel = try await Self.registerHost(
+                "intel", on: lab.app, builder: lab.builder, siteID: siteID, cpuModel: "Xeon 6",
+                cpuVendor: "GenuineIntel", cpuTypes: ["x86-64-v2", "x86-64-v3"])
+            await expectConflict("another vendor") { _ = try await lab.start(to: intel) }
+
+            let milan = try await Self.registerHost(
+                "milan", on: lab.app, builder: lab.builder, siteID: siteID, cpuModel: "EPYC 7763",
+                cpuTypes: ["x86-64-v2", "x86-64-v3"])
+            #expect(try await lab.start().targetAgentID.uuidString == milan)
         }
     }
 

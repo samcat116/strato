@@ -126,4 +126,36 @@ struct DomainCapabilitiesTests {
             """
         #expect(DomainCapabilities.tpmEmulatorSupported(in: Self.document(tpm: padded)))
     }
+
+    // MARK: - CPU models
+
+    /// From libvirt 12.0.0 on a Ryzen 9 8945HX, trimmed.
+    private static let cpuModels = """
+        <domainCapabilities>
+          <cpu>
+            <mode name='host-model' supported='yes'>
+              <model fallback='forbid'>EPYC-Genoa</model>
+            </mode>
+            <mode name='custom' supported='yes'>
+              <model usable='yes' vendor='unknown' canonical='qemu64-v1'>qemu64</model>
+              <model usable='yes' vendor='Intel' canonical='IvyBridge-v1'>IvyBridge</model>
+              <model usable='yes' vendor='AMD' canonical='EPYC-Rome-v1'>EPYC-Rome</model>
+              <model usable='no' vendor='AMD' canonical='EPYC-Milan-v1'>EPYC-Milan</model>
+              <blockers model='EPYC-Milan'><feature name='pcid'/></blockers>
+              <model usable='yes' vendor='AMD'>EPYC-v2</model>
+            </mode>
+          </cpu>
+        </domainCapabilities>
+        """
+
+    @Test("only models of the host's own vendor that it can fully provide are offered")
+    func usableCPUModels() throws {
+        #expect(try DomainCapabilities.usableCPUModels(in: Self.cpuModels, vendor: "AMD") == ["EPYC-Rome", "EPYC-v2"])
+        #expect(
+            try DomainCapabilities.usableCPUModels(in: Self.cpuModels, vendor: nil)
+                == ["IvyBridge", "EPYC-Rome", "EPYC-v2"])
+        #expect(
+            try DomainCapabilities.usableCPUModels(in: Self.document(tpm: Self.emulatorBackend), vendor: "AMD").isEmpty)
+        #expect(throws: (any Error).self) { try DomainCapabilities.usableCPUModels(in: "<domain", vendor: nil) }
+    }
 }

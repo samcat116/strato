@@ -10780,6 +10780,20 @@ public nonisolated struct Strato_Agent_V1_HypervisorSupport: Sendable {
   /// Clears the value of `liveMigrationEndpoint`. Subsequent reads from it will return its default value.
   public mutating func clearLiveMigrationEndpoint() {self._liveMigrationEndpoint = nil}
 
+  /// The CPU types this host can give a VM (STR-413), spelled as in
+  /// `VMSpec.cpu_type`. Never lists `host`, which every host can do. Absence
+  /// comes from an agent that predates CPU types and would ignore
+  /// `VMSpec.cpu_type`, so it must be treated as `host` only.
+  /// Optional:
+  public var cpuTypes: Strato_Agent_V1_HypervisorSupportCpuTypesSection {
+    get {_cpuTypes ?? Strato_Agent_V1_HypervisorSupportCpuTypesSection()}
+    set {_cpuTypes = newValue}
+  }
+  /// Returns true if `cpuTypes` has been explicitly set.
+  public var hasCpuTypes: Bool {self._cpuTypes != nil}
+  /// Clears the value of `cpuTypes`. Subsequent reads from it will return its default value.
+  public mutating func clearCpuTypes() {self._cpuTypes = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -10797,6 +10811,7 @@ public nonisolated struct Strato_Agent_V1_HypervisorSupport: Sendable {
   fileprivate var _maximumMemoryBytes: Int64? = nil
   fileprivate var _supportsLiveMigration: Bool? = nil
   fileprivate var _liveMigrationEndpoint: String? = nil
+  fileprivate var _cpuTypes: Strato_Agent_V1_HypervisorSupportCpuTypesSection? = nil
 }
 
 /// Whether — and as what — the IMDS may vend this instance a SPIFFE identity
@@ -16147,6 +16162,20 @@ public nonisolated struct Strato_Agent_V1_VMSpec: @unchecked Sendable {
   /// Clears the value of `guestIdentityEnabled`. Subsequent reads from it will return its default value.
   public mutating func clearGuestIdentityEnabled() {_uniqueStorage()._guestIdentityEnabled = nil}
 
+  /// The CPU the guest sees (STR-413): `host` for the host's own, `x86-64-v2`,
+  /// `x86-64-v3`, `x86-64-v4`, or the name of a QEMU model. Absence comes from
+  /// a control plane that predates the setting: a new VM gets the host's CPU,
+  /// and an existing one keeps the CPU it has.
+  /// Optional:
+  public var cpuType: String {
+    get {_storage._cpuType ?? String()}
+    set {_uniqueStorage()._cpuType = newValue}
+  }
+  /// Returns true if `cpuType` has been explicitly set.
+  public var hasCpuType: Bool {_storage._cpuType != nil}
+  /// Clears the value of `cpuType`. Subsequent reads from it will return its default value.
+  public mutating func clearCpuType() {_uniqueStorage()._cpuType = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -18251,6 +18280,21 @@ public nonisolated struct Strato_Agent_V1_VMSpecNetworksSection: Sendable {
 /// Collection presence is separate from its contents; the enclosing field
 /// defines whether absence is permitted.
 public nonisolated struct Strato_Agent_V1_VMSpecSshAuthorizedKeysSection: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Collection contents; the enclosing field carries presence.
+  public var values: [String] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Collection presence is separate from its contents; the enclosing field
+/// defines whether absence is permitted.
+public nonisolated struct Strato_Agent_V1_HypervisorSupportCpuTypesSection: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
@@ -24680,7 +24724,7 @@ nonisolated extension Strato_Agent_V1_HostResourceTelemetry: SwiftProtobuf.Messa
 
 nonisolated extension Strato_Agent_V1_HypervisorSupport: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".HypervisorSupport"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}type\0\u{1}available\0\u{1}accelerated\0\u{3}unavailability_reason\0\u{3}supports_snapshots\0\u{3}supports_vsock\0\u{3}supports_guest_exec\0\u{3}supports_volume_io_limits\0\u{1}version\0\u{3}minimum_memory_bytes\0\u{3}maximum_memory_bytes\0\u{3}supports_live_migration\0\u{3}live_migration_endpoint\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}type\0\u{1}available\0\u{1}accelerated\0\u{3}unavailability_reason\0\u{3}supports_snapshots\0\u{3}supports_vsock\0\u{3}supports_guest_exec\0\u{3}supports_volume_io_limits\0\u{1}version\0\u{3}minimum_memory_bytes\0\u{3}maximum_memory_bytes\0\u{3}supports_live_migration\0\u{3}live_migration_endpoint\0\u{3}cpu_types\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -24701,6 +24745,7 @@ nonisolated extension Strato_Agent_V1_HypervisorSupport: SwiftProtobuf.Message, 
       case 11: try { try decoder.decodeSingularInt64Field(value: &self._maximumMemoryBytes) }()
       case 12: try { try decoder.decodeSingularBoolField(value: &self._supportsLiveMigration) }()
       case 13: try { try decoder.decodeSingularStringField(value: &self._liveMigrationEndpoint) }()
+      case 14: try { try decoder.decodeSingularMessageField(value: &self._cpuTypes) }()
       default: break
       }
     }
@@ -24750,6 +24795,9 @@ nonisolated extension Strato_Agent_V1_HypervisorSupport: SwiftProtobuf.Message, 
     try { if let v = self._liveMigrationEndpoint {
       try visitor.visitSingularStringField(value: v, fieldNumber: 13)
     } }()
+    try { if let v = self._cpuTypes {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 14)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -24767,6 +24815,7 @@ nonisolated extension Strato_Agent_V1_HypervisorSupport: SwiftProtobuf.Message, 
     if lhs._maximumMemoryBytes != rhs._maximumMemoryBytes {return false}
     if lhs._supportsLiveMigration != rhs._supportsLiveMigration {return false}
     if lhs._liveMigrationEndpoint != rhs._liveMigrationEndpoint {return false}
+    if lhs._cpuTypes != rhs._cpuTypes {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -28676,7 +28725,7 @@ nonisolated extension Strato_Agent_V1_VMMemoryStats: SwiftProtobuf.Message, Swif
 
 nonisolated extension Strato_Agent_V1_VMSpec: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".VMSpec"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}admitted_reservation\0\u{3}resource_class\0\u{1}cpus\0\u{3}max_cpus\0\u{3}memory_bytes\0\u{3}max_memory_bytes\0\u{3}balloon_target_bytes\0\u{3}disk_bytes\0\u{3}shared_memory\0\u{1}hugepages\0\u{1}boot\0\u{1}machine\0\u{3}guest_agent_enabled\0\u{1}volumes\0\u{1}networks\0\u{1}console\0\u{3}ssh_authorized_keys\0\u{3}user_data\0\u{3}metadata_source\0\u{3}guest_identity_enabled\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}admitted_reservation\0\u{3}resource_class\0\u{1}cpus\0\u{3}max_cpus\0\u{3}memory_bytes\0\u{3}max_memory_bytes\0\u{3}balloon_target_bytes\0\u{3}disk_bytes\0\u{3}shared_memory\0\u{1}hugepages\0\u{1}boot\0\u{1}machine\0\u{3}guest_agent_enabled\0\u{1}volumes\0\u{1}networks\0\u{1}console\0\u{3}ssh_authorized_keys\0\u{3}user_data\0\u{3}metadata_source\0\u{3}guest_identity_enabled\0\u{3}cpu_type\0")
 
   fileprivate class _StorageClass {
     var _admittedReservation: Strato_Agent_V1_WorkloadAdmittedReservation? = nil
@@ -28699,6 +28748,7 @@ nonisolated extension Strato_Agent_V1_VMSpec: SwiftProtobuf.Message, SwiftProtob
     var _userData: String? = nil
     var _metadataSource: Strato_Agent_V1_MetadataSource? = nil
     var _guestIdentityEnabled: Bool? = nil
+    var _cpuType: String? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -28729,6 +28779,7 @@ nonisolated extension Strato_Agent_V1_VMSpec: SwiftProtobuf.Message, SwiftProtob
       _userData = source._userData
       _metadataSource = source._metadataSource
       _guestIdentityEnabled = source._guestIdentityEnabled
+      _cpuType = source._cpuType
     }
   }
 
@@ -28767,6 +28818,7 @@ nonisolated extension Strato_Agent_V1_VMSpec: SwiftProtobuf.Message, SwiftProtob
         case 18: try { try decoder.decodeSingularStringField(value: &_storage._userData) }()
         case 19: try { try decoder.decodeSingularEnumField(value: &_storage._metadataSource) }()
         case 20: try { try decoder.decodeSingularBoolField(value: &_storage._guestIdentityEnabled) }()
+        case 21: try { try decoder.decodeSingularStringField(value: &_storage._cpuType) }()
         default: break
         }
       }
@@ -28839,6 +28891,9 @@ nonisolated extension Strato_Agent_V1_VMSpec: SwiftProtobuf.Message, SwiftProtob
       try { if let v = _storage._guestIdentityEnabled {
         try visitor.visitSingularBoolField(value: v, fieldNumber: 20)
       } }()
+      try { if let v = _storage._cpuType {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 21)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -28868,6 +28923,7 @@ nonisolated extension Strato_Agent_V1_VMSpec: SwiftProtobuf.Message, SwiftProtob
         if _storage._userData != rhs_storage._userData {return false}
         if _storage._metadataSource != rhs_storage._metadataSource {return false}
         if _storage._guestIdentityEnabled != rhs_storage._guestIdentityEnabled {return false}
+        if _storage._cpuType != rhs_storage._cpuType {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -32071,6 +32127,36 @@ nonisolated extension Strato_Agent_V1_VMSpecSshAuthorizedKeysSection: SwiftProto
   }
 
   public static func ==(lhs: Strato_Agent_V1_VMSpecSshAuthorizedKeysSection, rhs: Strato_Agent_V1_VMSpecSshAuthorizedKeysSection) -> Bool {
+    if lhs.values != rhs.values {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_HypervisorSupportCpuTypesSection: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".HypervisorSupportCpuTypesSection"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}values\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedStringField(value: &self.values) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.values.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.values, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_HypervisorSupportCpuTypesSection, rhs: Strato_Agent_V1_HypervisorSupportCpuTypesSection) -> Bool {
     if lhs.values != rhs.values {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true

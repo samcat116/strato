@@ -78,9 +78,11 @@ extension Strato_Agent_V1_VMSpec: Codable {
         userData: String? = nil,
         metadataSource: MetadataSource = .iso,
         resourceClass: WorkloadResourceClassSnapshot? = nil,
-        admittedReservation: WorkloadAdmittedReservation? = nil
+        admittedReservation: WorkloadAdmittedReservation? = nil,
+        cpuType: VMCPUType? = nil
     ) {
         self.init()
+        self._jsonCpuType = cpuType?.rawValue
         self._jsonAdmittedReservation = admittedReservation
         self._jsonResourceClass = resourceClass
         self._jsonCpus = cpus
@@ -108,6 +110,7 @@ extension Strato_Agent_V1_VMSpec: Codable {
         case cpus, maxCpus, memoryBytes, maxMemoryBytes, balloonTargetBytes, diskBytes
         case sharedMemory, hugepages, boot, machine, guestAgentEnabled, guestIdentityEnabled
         case volumes, networks, console, sshAuthorizedKeys, userData, metadataSource, resourceClass, admittedReservation
+        case cpuType
     }
 
     /// `guestAgentEnabled`, `guestIdentityEnabled` and `metadataSource` were
@@ -138,7 +141,15 @@ extension Strato_Agent_V1_VMSpec: Codable {
             userData: try c.decodeIfPresent(String.self, forKey: .userData),
             metadataSource: try c.decodeIfPresent(MetadataSource.self, forKey: .metadataSource) ?? .iso,
             resourceClass: try c.decodeIfPresent(WorkloadResourceClassSnapshot.self, forKey: .resourceClass),
-            admittedReservation: try c.decodeIfPresent(WorkloadAdmittedReservation.self, forKey: .admittedReservation))
+            admittedReservation: try c.decodeIfPresent(WorkloadAdmittedReservation.self, forKey: .admittedReservation),
+            cpuType: try c.decodeIfPresent(VMCPUType.self, forKey: .cpuType))
+    }
+
+    /// The CPU the guest sees. Nil for a value this build cannot read, which
+    /// must fail the VM rather than give it some other CPU.
+    public var requestedCPUType: VMCPUType? {
+        guard let value = _jsonCpuType else { return .host }
+        return VMCPUType(rawValue: value)
     }
 
     /// The machine profile to realize. Nil selects the explicit both-off
@@ -201,6 +212,7 @@ extension Strato_Agent_V1_VMSpec: Codable {
         try container.encode(_jsonSshAuthorizedKeys, forKey: .sshAuthorizedKeys)
         try container.encodeIfPresent(_jsonUserData, forKey: .userData)
         try container.encode(_jsonMetadataSource, forKey: .metadataSource)
+        try container.encodeIfPresent(_jsonCpuType, forKey: .cpuType)
     }
 
 }

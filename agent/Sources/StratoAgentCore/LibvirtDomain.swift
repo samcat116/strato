@@ -339,6 +339,10 @@ public enum LibvirtDomain {
     /// the VM is running — the reconciler only asks for one on a workload that
     /// is wanted running (STR-151).
     public static let snapshotRevertRunning: UInt32 = 1 << 0
+    /// VIR_CONNECT_COMPARE_CPU_FAIL_INCOMPATIBLE: answer an incompatible CPU
+    /// with an error that names the missing features.
+    public static let compareCPUFailIncompatible: UInt32 = 1 << 0
+
     /// VIR_DOMAIN_SNAPSHOT_REVERT_PAUSED: validate before guest execution.
     public static let snapshotRevertPaused: UInt32 = 1 << 1
 
