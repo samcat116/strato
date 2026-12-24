@@ -66,7 +66,7 @@ struct WorkloadResourceClassTests {
 
     @Test func runtimeGrantDenominatorAndRounding() throws {
         let limits = try WorkloadResourceClassPolicy.burstable.runtimeLimits(guestBytes: 101, backendOverheadBytes: 9)
-        #expect(limits._jsonMemoryHighBytes == 89)
+        #expect(limits._jsonMemoryHighBytes == 108)
         #expect(limits._jsonMemoryMaxBytes == 110)
         #expect(limits._jsonCpuWeight == 100)
         #expect(throws: WorkloadResourceClassError.invalidRuntimeLimit) {
@@ -143,10 +143,12 @@ struct WorkloadResourceClassTests {
                 telemetry: telemetry(now, cpu: 0, memory: 0), now: now) == nil)
         #expect(
             WorkloadResourceClassPolicy.burstable.admissionRefusal(
-                telemetry: telemetry(now, cpu: 11, memory: 0), now: now)?.contains("CPU PSI") == true)
+                telemetry: telemetry(now, cpu: 11, memory: 0), now: now)
+                == "CPU pressure is 11.0%, above this class's limit of 10.0%")
         #expect(
             WorkloadResourceClassPolicy.burstable.admissionRefusal(
-                telemetry: telemetry(now, cpu: 0, memory: 6), now: now)?.contains("memory PSI") == true)
+                telemetry: telemetry(now, cpu: 0, memory: 6), now: now)
+                == "memory pressure is 6.0%, above this class's limit of 5.0%")
         #expect(
             WorkloadResourceClassPolicy.burstable.admissionRefusal(
                 telemetry: telemetry(now.addingTimeInterval(-61), cpu: 0, memory: 0), now: now) != nil)

@@ -166,6 +166,8 @@ struct AgentController: RouteCollection {
     /// A tiny public wrapper rather than a second copy of the real installer.
     /// Its URL fixes the control-plane origin, so the operator only passes the
     /// opaque token and the token itself carries no network or identity facts.
+    /// It also upgrades an installed node's spire-agent, which needs no token:
+    /// the installer of this revision knows the version that fits its SPIRE server.
     func installAgent(req: Request) async throws -> Response {
         let bootstrapURL =
             "\(OAuthController.publicOrigin(configuration: req.controlPlaneConfiguration))"
@@ -198,21 +200,25 @@ struct AgentController: RouteCollection {
 
             if [ "$#" -lt 1 ]; then
               echo "usage: curl -fsSL <strato-origin>/api/agent-enrollments/install | sudo bash -s -- <enrollment-token> [installer-options...]" >&2
+              echo "       curl -fsSL <strato-origin>/api/agent-enrollments/install | sudo bash -s -- --upgrade-spire-agent" >&2
               exit 2
             fi
 
-            token=$1
-            shift
-            case "$token" in
-              enroll_v1_*) ;;
+            case "$1" in
+              --upgrade-spire-agent) ;;
+              enroll_v1_*)
+                token=$1
+                shift
+                bootstrap_url=$(printf '%s' '\(encodedBootstrapURL)' | base64 --decode)
+                set -- --enrollment-token "$token" --enrollment-api-url "$bootstrap_url" "$@"
+                ;;
               *) echo "invalid Strato enrollment token" >&2; exit 2 ;;
             esac
 
             installer=$(mktemp /tmp/strato-agent-install.XXXXXX)
             trap 'rm -f "$installer"' EXIT HUP INT TERM
             curl -fsSL "\(installerURL)" -o "$installer"
-            bootstrap_url=$(printf '%s' '\(encodedBootstrapURL)' | base64 --decode)
-            bash "$installer" --enrollment-token "$token" --enrollment-api-url "$bootstrap_url" "$@"
+            bash "$installer" "$@"
             """
     }
 

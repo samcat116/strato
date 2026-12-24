@@ -31,6 +31,20 @@ public struct BurstableResourceLimits: Sendable, Equatable {
                 guestBytes: guestGrantBytes, backendOverheadBytes: backendOverheadBytes))
     }
 
+    /// The limits of a VM holding `guestGrantBytes`.
+    ///
+    /// The allowance for QEMU itself is the one the VM was admitted with. The
+    /// host's own setting can change, and differs between hosts a VM moves
+    /// between, while the reservation that both sides account for stays. It only
+    /// applies to a spec that carries no admitted reservation.
+    public static func plan(
+        spec: VMSpec, guestGrantBytes: Int64, hostOverheadBytes: Int64
+    ) throws -> Self? {
+        try plan(
+            resourceClass: spec.optionalResourceClass, guestGrantBytes: guestGrantBytes,
+            backendOverheadBytes: spec.optionalAdmittedReservation?.backendOverheadBytes ?? hostOverheadBytes)
+    }
+
     /// Use the enforcement host's actual page size. Explicit alignment avoids
     /// losing the pressure interval when the kernel quantizes memory controls.
     /// The earlier high threshold and extra hard-limit headroom are each less

@@ -1618,10 +1618,34 @@ single network within a site** (Phase 2).
   - `nft list table inet strato_uplink` shows how many packets each rule dropped.
 - **Gateway hosts (STR-438).** Traffic from VMs without a floating IP leaves
   through one host per project, the project's gateway. At a site with uplink
-  settings, the network controller binds each project router to up to three gateway
-  hosts in priority order (`GatewayChassisPlan`). OVN uses the first one it can
-  reach. When that host fails, OVN moves the gateway to the next by itself, without
-  the agent or the control plane.
+  settings and three or more usable gateway hosts, the network controller binds each
+  project router to three of them in priority order (`GatewayChassisPlan`). OVN uses
+  the first one it can reach. When that host fails, OVN moves the gateway to the
+  next by itself, without the agent or the control plane.
+  - **Two hosts.** OVN can't fail over between two. A host that has lost its tunnels
+    to all other gateway hosts takes itself for the isolated one and isn't the
+    gateway (`ha_chassis_group_is_active` in OVN), and with two hosts the survivor
+    always looks like that. So at a site with two usable gateway hosts each router
+    is bound to one of them, and the network controller's agent moves it
+    (`GatewayHostWatch`):
+    - The router `lr-gateway-probe` is bound to both hosts and carries no traffic.
+      It makes OVN run BFD on the tunnel between them. The agent reads the result
+      from Open vSwitch every second, and moves the gateways when the other host
+      stops answering. They go back after that host has answered for a minute.
+      After a failure of only the uplink that adds to the minute below, so the
+      return takes about two minutes. Traffic isn't interrupted meanwhile.
+    - Before it takes over at a LAN site, the agent asks on the outside network
+      whether the router's address still answers. If it does, the other host has
+      only lost its tunnels, and the gateway stays there. VMs on the network
+      controller's host then have no way out until the tunnels work again. Routed
+      sites have no such check, because their tunnels use the same links as the
+      traffic.
+    - On two KVM hosts, a power cut of the gateway host interrupted traffic for 5
+      seconds. A normal shutdown took 8, because the host answers on the outside
+      network for some seconds after its tunnels are gone.
+    - The other host keeps its gateways when the network controller's host fails.
+    - This needs the agent on the network controller's host to run. It doesn't need
+      the control plane.
   - **Which hosts.** The control plane sends the hosts that can carry traffic now in
     `DesiredSiteUplink.gateway_hosts`. A host needs a working uplink, which its
     agent checks every 15 seconds, including the link of the network card. After a
@@ -1641,8 +1665,10 @@ single network within a site** (Phase 2).
     with OVN 26.03, a normal shutdown of that host would have cut its projects off
     until it was back. As the last choice, it takes nothing down with it. A site
     with two hosts therefore sends everything through the other one.
-  - Until the databases are back, a failure of a second host isn't always covered
-    either.
+  - **A second failure** isn't covered until the first host is back or has been
+    forced offline. Then two of three hosts are gone, and OVN's rule for two hosts
+    applies to the last one, also when it was the gateway already. Force a host that
+    stays down offline, so that the agent takes over from OVN.
   - Routers without an uplink address of their own share one address and MAC
     address, so they all use the same host. Set a range of uplink addresses to
     spread them.

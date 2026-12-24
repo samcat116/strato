@@ -157,11 +157,13 @@ struct SiteController: RouteCollection {
             ? []
             : try await Agent.query(on: req.db).filter(\.$id ~~ Array(controllerIDs)).all()
         let byID = Dictionary(uniqueKeysWithValues: controllers.compactMap { agent in agent.id.map { ($0, agent) } })
+        let burstable = try await Self.burstableBackends(ofSites: visible.compactMap(\.id), on: req.db)
         let instant = try await ClusterClock.read(on: req.db)
         return try visible.map { site in
             try SiteResponse(
                 from: site,
                 controller: site.$networkControllerAgent.id.flatMap { byID[$0] },
+                burstableBackends: site.id.flatMap { burstable[$0] } ?? [],
                 at: instant)
         }
     }
@@ -170,7 +172,9 @@ struct SiteController: RouteCollection {
         let site = try await req.authorizedSite(action: "site:read")
         let controller = try await Self.controller(of: site, on: req.db)
         let instant = try await ClusterClock.read(on: req.db)
-        return try SiteResponse(from: site, controller: controller, at: instant)
+        return try SiteResponse(
+            from: site, controller: controller,
+            burstableBackends: try await Self.burstableBackends(of: site, on: req.db), at: instant)
     }
 
     /// The designated controller's row, for the health fields `SiteResponse`
@@ -179,6 +183,31 @@ struct SiteController: RouteCollection {
     private static func controller(of site: Site, on db: Database) async throws -> Agent? {
         guard let controllerID = site.$networkControllerAgent.id else { return nil }
         return try await Agent.find(controllerID, on: db)
+    }
+
+    /// What each site's online hosts can enforce for the burstable class. Whether
+    /// a host takes more work right now also depends on its pressure and free
+    /// capacity, which placement decides.
+    private static func burstableBackends(
+        ofSites siteIDs: [UUID], on db: Database
+    ) async throws -> [UUID: [WorkloadResourceClassBackend]] {
+        guard !siteIDs.isEmpty else { return [:] }
+        let agents = try await Agent.query(on: db)
+            .filter(\.$site.$id ~~ siteIDs).filter(\.$status == .online).all()
+        return Dictionary(grouping: agents, by: { $0.$site.id }).mapValues { hosts in
+            [.qemuVM, .jailedFirecrackerSandbox].filter { backend in
+                hosts.contains {
+                    BurstableHostEvidence.supports(backend, enforcement: $0.resourceClassEnforcement ?? [])
+                }
+            }
+        }
+    }
+
+    private static func burstableBackends(
+        of site: Site, on db: Database
+    ) async throws -> [WorkloadResourceClassBackend] {
+        let siteID = try site.requireID()
+        return try await burstableBackends(ofSites: [siteID], on: db)[siteID] ?? []
     }
 
     func createSite(req: Request) async throws -> SiteResponse {
@@ -218,7 +247,7 @@ struct SiteController: RouteCollection {
 
         // A freshly created site designates nobody yet.
         return try SiteResponse(
-            from: site, controller: nil, at: try await ClusterClock.read(on: req.db))
+            from: site, controller: nil, burstableBackends: [], at: try await ClusterClock.read(on: req.db))
     }
 
     func updateSite(req: Request) async throws -> SiteResponse {
@@ -299,7 +328,9 @@ struct SiteController: RouteCollection {
         await req.application.agentService.syncDesiredStateToFleet()
 
         let controller = try await Self.controller(of: site, on: req.db)
-        return try SiteResponse(from: site, controller: controller, at: instant)
+        return try SiteResponse(
+            from: site, controller: controller,
+            burstableBackends: try await Self.burstableBackends(of: site, on: req.db), at: instant)
     }
 
     func deleteSite(req: Request) async throws -> HTTPStatus {

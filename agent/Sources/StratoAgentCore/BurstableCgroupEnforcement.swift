@@ -7,35 +7,38 @@ import StratoShared
 public enum BurstableCgroupEnforcement {
     public static var hostPageSizeBytes: Int64 { Int64(NSPageSize()) }
 
-    /// The jailer may create its owned parent, but the host must already
-    /// delegate both controllers. This code never enables host controllers.
+    /// The kernel must offer both controllers at the root. What the root passes
+    /// on to its children (`cgroup.subtree_control`) is not a precondition:
+    /// systemd withdraws `cpu` there while nothing on the host uses it and
+    /// enables it again for the first scope with a weight, and the jailer enables
+    /// what it needs itself. The readback before a guest runs is what proves the
+    /// controllers reached the workload. This code never enables controllers.
     public static func requireDelegatedControllers(
         parentPath: String = "/sys/fs/cgroup",
         readFile: (String) -> String? = { try? String(contentsOfFile: $0, encoding: .utf8) }
     ) throws {
-        for file in ["cgroup.controllers", "cgroup.subtree_control"] {
-            let controllers = Set((readFile(parentPath + "/" + file) ?? "").split(whereSeparator: { $0.isWhitespace }))
-            guard controllers.contains("cpu"), controllers.contains("memory") else {
-                throw ConvergenceError.blocked(
-                    "Burstable execution requires delegated cgroup-v2 CPU and memory controllers")
-            }
+        let controllers = Set(
+            (readFile(parentPath + "/cgroup.controllers") ?? "").split(whereSeparator: { $0.isWhitespace }))
+        guard controllers.contains("cpu"), controllers.contains("memory") else {
+            throw ConvergenceError.blocked(
+                "Burstable execution requires delegated cgroup-v2 CPU and memory controllers")
         }
     }
 
     public static func verify(
-        processID: Int32, ownedPath: String, expectedPath: String,
+        processID: Int32, boundary: BurstableCgroupBoundary, expected: BurstableCgroupBoundary,
         limits: BurstableResourceLimits, pageSize: Int64,
         cgroupRoot: String = "/sys/fs/cgroup", procRoot: String = "/proc",
         allowedMembershipSuffixes: [String] = [], alternativeLimits: BurstableResourceLimits? = nil,
         readFile: (String) -> String? = { try? String(contentsOfFile: $0, encoding: .utf8) }
     ) throws {
         try verifyOwnership(
-            processID: processID, ownedPath: ownedPath, expectedPath: expectedPath,
+            processID: processID, boundary: boundary, expected: expected,
             cgroupRoot: cgroupRoot, procRoot: procRoot,
             allowedMembershipSuffixes: allowedMembershipSuffixes, readFile: readFile)
         guard
             let readback = BurstableCgroupReadback.sample(
-                ownedPath: ownedPath, cgroupRoot: cgroupRoot, readFile: readFile)
+                boundary: boundary, cgroupRoot: cgroupRoot, readFile: readFile)
         else { throw ConvergenceError.blocked("The owned cgroup boundary disappeared") }
         let matches =
             try alternativeLimits.map { try readback.matchesTransition(from: limits, to: $0, pageSize: pageSize) }
@@ -46,24 +49,25 @@ public enum BurstableCgroupEnforcement {
         }
     }
     public static func verifyOwnership(
-        processID: Int32, ownedPath: String, expectedPath: String,
+        processID: Int32, boundary: BurstableCgroupBoundary, expected: BurstableCgroupBoundary,
         cgroupRoot: String = "/sys/fs/cgroup", procRoot: String = "/proc",
         allowedMembershipSuffixes: [String] = [],
         readFile: (String) -> String? = { try? String(contentsOfFile: $0, encoding: .utf8) }
     ) throws {
-        guard processID > 0, ownedPath == expectedPath,
+        guard processID > 0, boundary == expected,
             BurstableCgroupReadback.sample(
-                ownedPath: ownedPath, cgroupRoot: cgroupRoot, readFile: readFile) != nil
+                boundary: boundary, cgroupRoot: cgroupRoot, readFile: readFile) != nil
         else { throw ConvergenceError.blocked("Burstable workload has no exact owned cgroup boundary") }
-        let expectedMembership = String(ownedPath.dropFirst(cgroupRoot.count))
+        let expectedMembership = String(boundary.memoryPath.dropFirst(cgroupRoot.count))
         let acceptedMemberships = [expectedMembership] + allowedMembershipSuffixes.map { expectedMembership + $0 }
         guard let membership = readFile("\(procRoot)/\(processID)/cgroup"),
             membership.split(separator: "\n").filter({ $0.hasPrefix("0::") }).count == 1,
             let unified = membership.split(separator: "\n").first(where: { $0.hasPrefix("0::") }),
-            let actualMembership = acceptedMemberships.first(where: { $0 == String(unified.dropFirst(3)) }),
-            // cgroup.procs is nonrecursive. Read only the exact root or
-            // backend-authorized membership suffix; controls stay at the root.
-            let members = readFile(cgroupRoot + actualMembership + "/cgroup.procs"),
+            acceptedMemberships.contains(String(unified.dropFirst(3))),
+            // An accepted leaf is a threaded cgroup, where the kernel refuses to
+            // read cgroup.procs. Its processes are listed by the domain above it,
+            // which is the cgroup that carries the memory limits.
+            let members = readFile(boundary.memoryPath + "/cgroup.procs"),
             members.split(whereSeparator: { $0.isWhitespace }).contains(Substring(String(processID)))
         else { throw ConvergenceError.blocked("Burstable process is outside its exact owned cgroup boundary") }
     }

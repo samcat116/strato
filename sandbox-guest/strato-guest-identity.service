@@ -1,0 +1,33 @@
+[Unit]
+Description=Strato Guest Identity
+Documentation=https://github.com/samcat116/strato/blob/main/sandbox-guest/README.md#vm-guest-identity-str-172
+Requires=strato-guest-identity.socket
+After=strato-guest-identity.socket
+# The host can be away for as long as its agent takes to come back.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/strato-guest-identity
+Restart=always
+RestartSec=2
+# Exit 78 means that systemd passed in no socket, which retrying cannot fix.
+RestartPreventExitStatus=78
+# It only moves bytes between two sockets, so it gets nothing else.
+DynamicUser=yes
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_VSOCK
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+MemoryDenyWriteExecute=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+ProtectHome=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+PrivateDevices=yes
+
+[Install]
+WantedBy=multi-user.target

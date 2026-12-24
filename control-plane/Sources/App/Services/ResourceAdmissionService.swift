@@ -50,7 +50,12 @@ enum ResourceAdmissionService {
         let amount = admission.additionalReservation(over: previous)
         let available = capacity(agent: agent, state: row.state)
         guard generation > 0, amount.cpuMicroUnits <= available.cpuMicroUnits, amount.memory <= available.memory else {
-            throw Abort(.conflict, reason: "Additional commitment does not fit durable host capacity")
+            throw Abort(
+                .conflict,
+                reason: "Agent `\(agent.name)` has \(Self.cpus(available.cpuMicroUnits)) physical CPUs and "
+                    + "\(available.memory.formattedByteSize) free after pending changes; this resize needs "
+                    + "\(Self.cpus(amount.cpuMicroUnits)) more physical CPUs and \(amount.memory.formattedByteSize) "
+                    + "more memory under its resource class")
         }
         let key = CoordinationService.growthReservationID(
             workloadID: workloadID, generation: generation, mutationID: mutationID)
@@ -64,6 +69,10 @@ enum ResourceAdmissionService {
                 backend: backend, cpuMicroUnits: amount.cpuMicroUnits, memoryBytes: amount.memory))
         try await row.save(on: db)
         return (key, available)
+    }
+
+    private static func cpus(_ microUnits: Int64) -> String {
+        String(format: "%.2f", Double(microUnits) / 1_000_000)
     }
 
     enum ReportOutcome: Sendable {
@@ -114,6 +123,12 @@ enum ResourceAdmissionService {
                     }
                 }
             }
+            if snapshot.inventoryComplete, inventoryComplete {
+                let departed = try await departedClaims(
+                    row.state.pending, agentID: agentID, report: report, on: tx)
+                released.append(contentsOf: departed)
+                row.state.pending.removeAll { departed.contains($0.reservationID) }
+            }
             row.state.sessionID = sessionID
             row.state.bootID = bootID
             row.state.sequence = snapshot.sequence
@@ -126,6 +141,31 @@ enum ResourceAdmissionService {
             try await agent.save(on: tx)
             return .accepted(released)
         }
+    }
+
+    /// Growth charges of workloads that left this host. A deleted or migrated
+    /// workload can never acknowledge its growth here, so its charge ends once
+    /// both sides agree that it is gone: no committed row places it on this
+    /// host, and the host's complete inventory no longer contains it.
+    static func departedClaims(
+        _ pending: [PendingResourceCommitment], agentID: UUID, report: ObservedStateReport, on db: any Database
+    ) async throws -> [String] {
+        var departed: [String] = []
+        for claim in pending {
+            let reported: Bool
+            let owner: String?
+            switch claim.kind {
+            case .vm:
+                reported = report.vms.values.contains { UUID(uuidString: $0.vmID) == claim.workloadID }
+                owner = try await VM.find(claim.workloadID, on: db)?.hypervisorId
+            case .sandbox:
+                reported = report.sandboxes.values.contains { UUID(uuidString: $0.sandboxID) == claim.workloadID }
+                owner = try await Sandbox.find(claim.workloadID, on: db)?.hypervisorId
+            default: continue
+            }
+            if !reported, owner.flatMap(UUID.init(uuidString:)) != agentID { departed.append(claim.reservationID) }
+        }
+        return departed
     }
 
     /// Necessary arithmetic consistency; producer generation/ownership authority

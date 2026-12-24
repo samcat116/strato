@@ -11,9 +11,13 @@ import SwiftOVN
 extension NetworkServiceLinux {
     static let advertiserRoleValue = "advertiser"
 
+    /// Whether a router, or a port of one, is none of the network plan's business.
+    /// `observeTopology` leaves those out, or the plan would remove them.
+    static func hasOwnReconciler(_ externalIDs: [String: String]?) -> Bool {
+        isAdvertiser(externalIDs) || externalIDs?[externalRoleKey] == gatewayProbeRoleValue
+    }
+
     /// Whether a router, or a port of one, belongs to an advertiser router.
-    /// `observeTopology` leaves those out: the network plan doesn't know them, so
-    /// it would remove them.
     static func isAdvertiser(_ externalIDs: [String: String]?) -> Bool {
         externalIDs?[externalRoleKey] == advertiserRoleValue
     }
@@ -177,7 +181,7 @@ extension NetworkServiceLinux {
         guard let ovnManager else {
             throw NetworkError.notConnected("OVN manager not connected")
         }
-        let routers = routers.filter { Self.isManaged($0.external_ids) && !Self.isAdvertiser($0.external_ids) }
+        let routers = routers.filter { Self.isManaged($0.external_ids) && !Self.hasOwnReconciler($0.external_ids) }
         guard !plan.isEmpty || routers.contains(where: \.dynamicRoutingEnabled) else { return }
         let portsByUUID = Dictionary(
             try await ovnManager.getLogicalRouterPorts().compactMap { port in port.uuid.map { ($0, port) } },

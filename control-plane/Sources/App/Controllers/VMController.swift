@@ -832,8 +832,6 @@ struct VMController: RouteCollection {
                     }
                     _ = try await Self.applyMetadataUpdate(
                         updateRequest.metadataEnabled, to: existingVM, on: db)
-                    try WorkloadResourceClassService.requireGrowthAvailable(
-                        vm: existingVM, cpu: lockedCPU, memory: lockedMemory)
                     try await QuotaEnforcementService.reserveVMResize(
                         for: project, environment: existingVM.environment,
                         vcpuDelta: lockedCPU - committed.cpu,
@@ -940,8 +938,6 @@ struct VMController: RouteCollection {
                 try Self.validateSizing(
                     cpu: lockedCPU, memory: lockedMemory, balloonTarget: lockedBalloonTarget)
                 try Self.validateAppleResize(vm: existingVM, balloonTarget: lockedBalloonTarget)
-                try WorkloadResourceClassService.requireGrowthAvailable(
-                    vm: existingVM, cpu: lockedCPU, memory: lockedMemory)
                 try await QuotaEnforcementService.reserveVMResize(
                     for: project, environment: existingVM.environment,
                     vcpuDelta: lockedCPU - committed.cpu,
@@ -1120,7 +1116,6 @@ struct VMController: RouteCollection {
     private static func requirePlacedResizeCapacity(
         vm: VM, newCPU: Int, newMemory: Int64, on req: Request
     ) async throws {
-        try WorkloadResourceClassService.requireGrowthAvailable(vm: vm, cpu: newCPU, memory: newMemory)
         guard let agentIDString = vm.hypervisorId else {
             // A stopped, unplaced VM is sized before placement and relies on
             // the scheduler. A running VM without a placement is inconsistent
@@ -1135,6 +1130,9 @@ struct VMController: RouteCollection {
         else {
             throw Abort(.conflict, reason: "The VM's placed agent is no longer available")
         }
+        // Burstable growth is priced by its class. `prepareVMResize` checks that
+        // price against the host inside the transaction that commits it.
+        guard vm.resourceClass?.policy.kind != .burstable else { return }
 
         let cpuGrowth = max(0, newCPU - vm.cpu)
         let memoryGrowth: Int64

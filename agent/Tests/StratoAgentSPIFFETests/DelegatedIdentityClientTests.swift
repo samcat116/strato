@@ -230,7 +230,7 @@ struct DelegatedIdentityClientTests {
         }
     }
 
-    /// SPIRE 1.9.6 writes `caCerts[td.IDString()]` even though the proto
+    /// SPIRE writes `caCerts[td.IDString()]` even though the proto
     /// comment promises a bare trust domain name — verified against a real
     /// spire-agent, which returned `spiffe://strato.local`. Both forms must
     /// normalize to the bare name, because that is what a parsed

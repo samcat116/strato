@@ -56,8 +56,8 @@ and prerequisite notes before treating it as enabled behavior. Code present in
 - [Guest identity](./architecture/guest-identity.md) distinguishes the shipped
   VM principal/JWT path from proposed guest X.509 and Workload API delivery.
 - [Resource classes](./architecture/resource-classes-contract.md) and
-  [burstable runtime](./architecture/burstable-runtime.md) describe guarded
-  implementation and rollout gates, not generally enabled burstable placement.
+  [burstable runtime](./architecture/burstable-runtime.md) describe
+  burstable workloads: what they share, how hosts enforce it, and what to expect.
 - [Sandbox suspension](./architecture/sandbox-suspension.md) records opt-in
   behavior and its pending real-VM acceptance.
 - [Authorization edge audit](./architecture/authorization-edge-audit.md) is a

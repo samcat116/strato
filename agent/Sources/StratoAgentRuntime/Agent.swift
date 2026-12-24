@@ -367,6 +367,8 @@ actor Agent {
     // the jail's network namespace, so without the barrier there is nowhere to
     // put it and networked specs are refused (issue STR-100).
     var sandboxJailNewSandboxes = false
+    /// What the last registration told the control plane about burstable limits.
+    var resourceClassEnforcement: [WorkloadResourceClassEnforcement] = []
     /// Bootstrap copy populated from the manifest before the Firecracker
     /// runtime exists. The runtime receives this complete namespace and owns
     /// subsequent sandbox/template leases.

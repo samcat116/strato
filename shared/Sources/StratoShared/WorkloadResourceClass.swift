@@ -151,7 +151,11 @@ extension Strato_Agent_V1_WorkloadResourceClassPolicy: Codable {
     }
 
     public static let guaranteed = try! Self(kind: .guaranteed)
-    public static let burstable = try! Self(kind: .burstable, cpuAllocationRatio: 4, memoryHighPercent: 80)
+    /// Shares CPU only. With memory reserved 1:1, throttling a workload below its
+    /// grant would free nothing for anyone, and on a host without swap crossing
+    /// `memory.high` all but stops the guest, so the default sits just under the
+    /// grant. A site that overcommits memory should lower it as well.
+    public static let burstable = try! Self(kind: .burstable, cpuAllocationRatio: 4, memoryHighPercent: 99)
 
     /// CPU micro-units retain fractional commitment across workloads.
     public func cpuMicroUnits(cpus: Int) -> Int64 {
@@ -194,21 +198,30 @@ extension Strato_Agent_V1_WorkloadResourceClassPolicy: Codable {
     /// An unavailable or stale required signal cannot be treated as healthy zero pressure.
     public func admissionRefusal(telemetry: HostResourceTelemetry?, now: Date, receivedAt: Date? = nil) -> String? {
         guard _jsonKind == .burstable else { return nil }
-        guard let telemetry else { return "burstable admission requires fresh host pressure telemetry" }
+        let stale =
+            "the host has not reported CPU and memory pressure in the last \(_jsonMaxTelemetryAgeSeconds) seconds"
+        guard let telemetry else { return stale }
         let observationTime = receivedAt ?? telemetry._jsonSampledAt
         guard observationTime <= now,
             now.timeIntervalSince(observationTime) <= Double(_jsonMaxTelemetryAgeSeconds)
-        else { return "burstable admission requires fresh host pressure telemetry" }
+        else { return stale }
         guard telemetry._jsonCpuPressure._jsonAvailability == .available,
             telemetry._jsonMemoryPressure._jsonAvailability == .available,
             let cpu = telemetry._jsonCpuPressure._jsonSome?.average10,
             let memory = telemetry._jsonMemoryPressure._jsonSome?.average10,
             cpu.isFinite, memory.isFinite, cpu >= 0, memory >= 0
-        else { return "burstable admission requires available CPU and memory PSI" }
-        guard cpu <= _jsonMaxCPUPressure10 else { return "CPU PSI exceeds the resource class admission gate" }
-        guard memory <= _jsonMaxMemoryPressure10 else { return "memory PSI exceeds the resource class admission gate" }
+        else { return "the host cannot measure CPU and memory pressure (PSI)" }
+        // Tasks stalled for this share of the last ten seconds.
+        for (resource, average, limit) in [
+            ("CPU", cpu, _jsonMaxCPUPressure10), ("memory", memory, _jsonMaxMemoryPressure10),
+        ] where average > limit {
+            return
+                "\(resource) pressure is \(Self.percent(average)), above this class's limit of \(Self.percent(limit))"
+        }
         return nil
     }
+
+    private static func percent(_ value: Double) -> String { "\((value * 10).rounded() / 10)%" }
 
     public func encode(to encoder: any Swift.Encoder) throws {
         try validateProtocol()
