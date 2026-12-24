@@ -14,7 +14,8 @@ import SwiftOVN
 /// floating IP on the host that runs the VM, so that host needs a bridge to the
 /// outside of its own.
 extension NetworkServiceLinux {
-    func hostUplinkHealth() -> HostUplinkStatus { hostUplinkStatus }
+    /// `async`, or the default in the protocol's extension would win over it.
+    func hostUplinkHealth() async -> HostUplinkStatus { hostUplinkStatus }
 
     #if os(Linux)
     func reconcileHostUplink() async {
