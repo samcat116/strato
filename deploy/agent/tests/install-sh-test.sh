@@ -436,13 +436,18 @@ printf '#!/bin/sh\necho "$*" >> "$UPGRADE_LOG"\n' > "$UPGRADE_DIR/stubs/systemct
 printf '#!/bin/sh\n' > "$UPGRADE_DIR/stubs/sleep"
 chmod +x "$UPGRADE_DIR/stubs"/*
 upgrade() { # <healthy now> <healthy after> <config accepted> — echoes the outcome
-  : > "$UPGRADE_LOG"
   rm -f "$UPGRADE_DIR/bin"/*
   fake_spire_agent "$UPGRADE_DIR/bin/spire-agent" 1.9.6 "$1"
+  run_upgrade 1.9.6 "$2" "$3"
+}
+run_upgrade() { # <version of the running process> <healthy after> <config accepted>
+  : > "$UPGRADE_LOG"
   (
     # shellcheck disable=SC2034  # read by functions sourced from install.sh
     SPIRE_VERSION=1.16.1 SPIRE_CONF_DIR="$UPGRADE_DIR" SPIRE_UNIT_FILE="$UPGRADE_DIR/unit" SPIRE_SOCKET=/none
-    healthy_after="$2" accepted="$3"
+    running_version="$1" healthy_after="$2" accepted="$3"
+    # shellcheck disable=SC2329  # called by upgrade_spire_agent
+    running_spire_agent_version() { echo "$running_version"; }
     # shellcheck disable=SC2329  # called by upgrade_spire_agent
     download_spire_agent() {
       echo downloaded >> "$UPGRADE_LOG"
@@ -463,6 +468,12 @@ check "to the pinned version" 1.16.1 "$(running_version)"
 check "keeping the old binary" 1.9.6 "$("$UPGRADE_DIR/bin/spire-agent.prev" --version)"
 check "without restarting strato-agent, which requires the unit" "$UPGRADE_RESTART" \
   "$(grep restart "$UPGRADE_LOG")"
+
+check "a second run succeeds" upgraded "$(run_upgrade 1.16.1 1 1)"
+check "and leaves the node alone" "" "$(cat "$UPGRADE_LOG")"
+check "a run after one that stopped before the restart succeeds" upgraded "$(run_upgrade 1.9.6 1 1)"
+check "and restarts without another download" "$UPGRADE_RESTART" "$(grep -v reset-failed "$UPGRADE_LOG")"
+check "keeping the old binary for a rollback" 1.9.6 "$("$UPGRADE_DIR/bin/spire-agent.prev" --version)"
 
 check "a new version that never gets healthy fails" failed "$(upgrade 1 0 1)"
 check "and the old one is back" 1.9.6 "$(running_version)"

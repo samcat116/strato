@@ -621,8 +621,17 @@ restart_spire_agent() { # <binary>
   return 1
 }
 
+# The version that runs now. An interrupted upgrade leaves the old process running
+# after its binary was replaced; Linux still executes the old one through /proc.
+running_spire_agent_version() {
+  local pid
+  pid="$(systemctl show --property MainPID --value spire-agent.service 2>/dev/null)" || return 0
+  [ "${pid:-0}" -gt 0 ] || return 0
+  "/proc/$pid/exe" --version 2>&1 || true
+}
+
 upgrade_spire_agent() {
-  local conf="$SPIRE_CONF_DIR/agent.conf" binary="" current tmp
+  local conf="$SPIRE_CONF_DIR/agent.conf" binary="" current running tmp
   if [ -f "$SPIRE_UNIT_FILE" ] && [ -f "$conf" ] && command -v systemctl >/dev/null 2>&1; then
     binary="$(sed -n 's/^ExecStart=\([^ ]*\) .*/\1/p' "$SPIRE_UNIT_FILE" | head -1)"
   fi
@@ -630,7 +639,8 @@ upgrade_spire_agent() {
     || die "no spire-agent from this installer runs here ($SPIRE_UNIT_FILE and $conf are expected). Replace its binary yourself"
 
   current="$("$binary" --version 2>&1)"
-  if [ "$current" = "$SPIRE_VERSION" ]; then
+  running="$(running_spire_agent_version)"
+  if [ "$current" = "$SPIRE_VERSION" ] && [ "${running:-$current}" = "$SPIRE_VERSION" ]; then
     log "spire-agent $SPIRE_VERSION is already installed"
     return 0
   fi
@@ -639,18 +649,24 @@ upgrade_spire_agent() {
   "$binary" healthcheck -socketPath "$SPIRE_SOCKET" >/dev/null 2>&1 \
     || die "spire-agent is not healthy; fix that first (journalctl -u spire-agent). A node that was offline for too long needs its credentials renewed"
 
-  tmp="$(mktemp -d)"
-  # shellcheck disable=SC2064
-  trap "rm -rf '$tmp'" RETURN
-  download_spire_agent "$tmp"
-  "$tmp/spire-agent" validate -config "$conf" \
-    || die "spire-agent $SPIRE_VERSION does not accept $conf (see above); nothing was changed"
+  if [ "$current" = "$SPIRE_VERSION" ]; then
+    # An earlier run stopped between replacing the binary and the restart.
+    log "spire-agent $SPIRE_VERSION is installed, but $running still runs; restarting it"
+    current="$running"
+  else
+    tmp="$(mktemp -d)"
+    # shellcheck disable=SC2064
+    trap "rm -rf '$tmp'" RETURN
+    download_spire_agent "$tmp"
+    "$tmp/spire-agent" validate -config "$conf" \
+      || die "spire-agent $SPIRE_VERSION does not accept $conf (see above); nothing was changed"
 
-  log "Upgrading spire-agent $current to $SPIRE_VERSION"
-  cp -p "$binary" "$binary.prev"
-  # Staged beside the binary, so that the rename is atomic.
-  install -m 0755 "$tmp/spire-agent" "$binary.new"
-  mv -f "$binary.new" "$binary"
+    log "Upgrading spire-agent $current to $SPIRE_VERSION"
+    cp -p "$binary" "$binary.prev"
+    # Staged beside the binary, so that the rename is atomic.
+    install -m 0755 "$tmp/spire-agent" "$binary.new"
+    mv -f "$binary.new" "$binary"
+  fi
   if ! restart_spire_agent "$binary"; then
     warn "spire-agent $SPIRE_VERSION did not become healthy; going back to $current"
     mv -f "$binary.prev" "$binary"
