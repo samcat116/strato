@@ -95,6 +95,7 @@ struct SiteUplinkAddressTests {
     @Test("Without a range nothing is assigned, and a second project is warned about")
     func noRange() async throws {
         try await withFixture { fixture in
+            #expect(try await fixture.current().warning == nil)
             let first = try await fixture.createNetwork("a", 1, project: 0).content.decode(NetworkResponse.self)
             #expect(first.uplinkAddress == nil && first.uplinkWarning == nil)
             let sibling = try await fixture.createNetwork("a2", 2, project: 0).content.decode(NetworkResponse.self)
@@ -102,11 +103,12 @@ struct SiteUplinkAddressTests {
             let isolated = try await fixture.createNetwork("b-internal", 3, project: 1, externalAccess: false)
                 .content.decode(NetworkResponse.self)
             #expect(isolated.uplinkWarning == nil)
-            #expect(try await fixture.current().warning == nil)
+            // Nothing is wrong for the project yet, but the site's managers are told.
+            #expect(try await fixture.current().warning == SiteUplinkAddressService.singleProjectWarning)
 
             let second = try await fixture.createNetwork("b", 4, project: 1).content.decode(NetworkResponse.self)
             #expect(second.uplinkWarning == SiteUplinkAddressService.sharedAddressWarning)
-            #expect(try await fixture.current().warning != nil)
+            #expect(try await fixture.current().warning == SiteUplinkAddressService.sharedAddressWarning)
             #expect(try await fixture.current().addresses.isEmpty)
         }
     }
