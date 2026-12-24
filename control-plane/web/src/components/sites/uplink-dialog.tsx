@@ -114,7 +114,7 @@ export function UplinkDialog({ site, onClose }: { site: Site; onClose: () => voi
           <CheckboxField
             id="uplink-allow-all"
             label="Allow every host"
-            hint="Gateway hosts may carry outbound traffic for VMs that have no floating IP."
+            hint="Gateway hosts may carry outbound traffic for VMs that have no floating IP. For now, the network controller's host still carries all of it."
             checked={allowAll}
             onCheckedChange={setAllowAll}
           />
