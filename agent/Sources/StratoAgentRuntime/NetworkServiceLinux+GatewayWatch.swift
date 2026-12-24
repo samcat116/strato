@@ -178,26 +178,36 @@ extension NetworkServiceLinux {
             let bridge = try await observeBridges().first(where: { $0.name == bridgeName })
         else { return [] }
         let cards = bridge.cards.filter { $0.isLinkUp != false }.map(\.name)
-        let switchPorts = try await ovnManager?.getLogicalSwitchPorts() ?? []
-        let tags = Dictionary(
-            switchPorts.compactMap { port in port.tag.flatMap(UInt16.init(exactly:)).map { (port.name, $0) } },
-            uniquingKeysWith: { first, _ in first })
-        var targets: [UInt16?: [UplinkProbeTarget: String]] = [:]
-        for port in ports {
-            guard let address = port.networks.compactMap({ IPv4CIDR($0) }).first else { continue }
-            let ownLocalnetPort = OVNNaming.routerKey(fromExternalRouterPortName: port.name)
-                .map(OVNNaming.localnetPortName)
-            let vlan = ownLocalnetPort.flatMap { tags[$0] } ?? tags[OVNNaming.uplinkLocalnetPortName]
-            targets[vlan, default: [:]][UplinkProbeTarget(address: "\(address.base)", mac: port.mac)] = port.name
-        }
+        let probes = Self.gatewayProbes(for: ports, among: try await ovnManager?.getLogicalSwitchPorts() ?? [])
         var used: Set<String> = []
         for card in cards {
-            for (vlan, targets) in targets {
+            for (vlan, targets) in probes {
                 let answering = try await OVNUplinkPath.answering(Array(targets.keys), behind: card, vlan: vlan)
-                used.formUnion(answering.compactMap { targets[$0] })
+                used.formUnion(answering.flatMap { targets[$0] ?? [] })
             }
         }
         return used
+    }
+
+    /// What to ask for on each VLAN, and the router ports each answer stands for.
+    /// Routers without an uplink address of their own share one.
+    static func gatewayProbes(
+        for ports: [OVNLogicalRouterPort], among switchPorts: [OVNLogicalSwitchPort]
+    ) -> [UInt16?: [UplinkProbeTarget: Set<String>]] {
+        let switchPorts = Dictionary(switchPorts.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        var probes: [UInt16?: [UplinkProbeTarget: Set<String>]] = [:]
+        for port in ports {
+            guard let address = port.networks.compactMap({ IPv4CIDR($0) }).first else { continue }
+            // A router is on its own external switch or on the shared one. Its
+            // own can be untagged while the shared one has a tag.
+            let own = OVNNaming.routerKey(fromExternalRouterPortName: port.name)
+                .flatMap { switchPorts[OVNNaming.localnetPortName(routerKey: $0)] }
+            let localnet = own ?? switchPorts[OVNNaming.uplinkLocalnetPortName]
+            let vlan = localnet?.tag.flatMap(UInt16.init(exactly:))
+            let target = UplinkProbeTarget(address: "\(address.base)", mac: port.mac)
+            probes[vlan, default: [:]][target, default: []].insert(port.name)
+        }
+        return probes
     }
     #endif
 }

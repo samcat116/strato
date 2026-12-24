@@ -8,6 +8,46 @@ import Testing
 
 @testable import StratoAgentRuntime
 
+/// STR-438: what the agent asks for on the outside network before it takes a
+/// gateway over.
+@Suite("Gateway probes")
+struct GatewayProbeTests {
+    private func port(_ name: String, _ network: String, mac: String = "02:00:00:00:00:01") -> OVNLogicalRouterPort {
+        OVNLogicalRouterPort(name: name, mac: mac, networks: [network])
+    }
+
+    @Test("An answer on a shared address stands for every router that uses it")
+    func sharedAddress() {
+        let probes = NetworkServiceLinux.gatewayProbes(
+            for: [
+                port("lrp-ext-a", "203.0.113.2/24"), port("lrp-ext-b", "203.0.113.2/24"),
+                port("lrp-ext-c", "203.0.113.17/24", mac: "02:00:00:00:00:03"),
+            ], among: [])
+        #expect(
+            probes == [
+                nil: [
+                    UplinkProbeTarget(address: "203.0.113.2", mac: "02:00:00:00:00:01"): ["lrp-ext-a", "lrp-ext-b"],
+                    UplinkProbeTarget(address: "203.0.113.17", mac: "02:00:00:00:00:03"): ["lrp-ext-c"],
+                ]
+            ])
+    }
+
+    @Test("A router on its own untagged switch isn't asked for in the VLAN of the shared switch")
+    func untaggedOwnSwitch() {
+        let probes = NetworkServiceLinux.gatewayProbes(
+            for: [
+                port("lrp-ext-a", "203.0.113.2/24"), port("lrp-ext-b", "203.0.113.3/24"),
+                port("lrp-ext-c", "203.0.113.4/24"),
+            ],
+            among: [
+                OVNLogicalSwitchPort(name: "ln-uplink", tag: 40), OVNLogicalSwitchPort(name: "ln-ext-a"),
+                OVNLogicalSwitchPort(name: "ln-ext-b", tag: 50),
+            ])
+        let ports = probes.mapValues { Set($0.values.joined()) }
+        #expect(ports == [nil: ["lrp-ext-a"], 50: ["lrp-ext-b"], 40: ["lrp-ext-c"]])
+    }
+}
+
 /// STR-438: the rows that bind a project router to its gateway hosts, against a
 /// real `ovsdb-server`. Skipped without the packages that
 /// `OVNTopologyHandoverFenceTests` needs.
