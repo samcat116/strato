@@ -338,15 +338,9 @@ actor Agent {
     /// Live host-range failure under `required`, refreshed by preflight on
     /// every registration and checked again on the create path.
     var sandboxJailerUIDRangeBlockedReason: String?
-    /// A legacy manifest entry had no persisted UID and its existing jail
-    /// ownership could not be inspected. Guessing would reserve the wrong
-    /// identity, so every new create stays blocked until a later manifest
-    /// reload can prove the old assignment.
-    var sandboxJailUIDRecoveryBlockedReason: String?
     var sandboxJailCreationBlockedReason: String? {
         sandboxJailerBlockedReason
             ?? sandboxJailerUIDRangeBlockedReason
-            ?? sandboxJailUIDRecoveryBlockedReason
     }
     // The resolved jail layout, built unconditionally at start() — even an
     // unjailed agent needs it to tear down jailed leftovers from a previous

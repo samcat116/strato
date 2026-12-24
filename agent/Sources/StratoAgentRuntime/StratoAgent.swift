@@ -178,9 +178,8 @@ private func launchAgent(options: AgentOptions) async throws {
         config.sandboxJailerChrootDir
         ?? AgentConfig.defaultSandboxJailerChrootDir(vmStoragePath: finalVMStoragePath)
     let finalSandboxJailerUidBase = config.sandboxJailerUidBase ?? AgentConfig.defaultSandboxJailerUidBase
-    // Manifests written before STR-290 do not carry their assignment. Preserve
-    // the old default solely for that one-time adoption; an explicit operator
-    // base remains its own legacy base.
+    // Used only to clean up a leaked warm template whose uid was not recorded.
+    // An explicit operator base remains its own legacy base.
     let legacySandboxJailerUidBase =
         config.sandboxJailerUidBase ?? AgentConfig.legacySandboxJailerUidBase
 

@@ -177,28 +177,6 @@ struct ManagedStatePermissionsTests {
         }
     }
 
-    @Test func legacyMigrationIgnoresPlantedKnownVMEntries() async throws {
-        try await fixture { root async throws in
-            let linkedID = UUID().uuidString
-            let foreignID = UUID().uuidString
-            let target = root + "/operator"
-            try FileManager.default.createDirectory(atPath: target, withIntermediateDirectories: false)
-            let link = root + "/cloud-init-" + linkedID
-            try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: target)
-            let foreign = root + "/cloud-init-" + foreignID
-            try FileManager.default.createDirectory(atPath: foreign, withIntermediateDirectories: false)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: foreign)
-            try Data("operator bytes".utf8).write(to: URL(fileURLWithPath: foreign + "/user-data"))
-            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: foreign + "/user-data")
-            try ManagedStatePermissions.migrateLegacyStaging(
-                in: root, vmIds: [linkedID, foreignID], effectiveUID: geteuid() ^ 1)
-            #expect(try mode(foreign) == 0o755)
-            #expect(try mode(foreign + "/user-data") == 0o644)
-            #expect(try String(contentsOfFile: foreign + "/user-data", encoding: .utf8) == "operator bytes")
-            #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link) == target)
-        }
-    }
-
     @Test func migrationPreservesForeignManifestStaging() async throws {
         try await fixture { root async throws in
             let staging = ["vm-manifest.json.tmp", "vm-manifest.json.tmp." + UUID().uuidString]
@@ -226,28 +204,18 @@ struct ManagedStatePermissionsTests {
 
     @Test func migrationSecuresCrashLeftoversAndSkipsUnmanagedUUIDFiles() async throws {
         try await fixture { root async throws in
-            let legacyRoot = root + "/legacy-tmp"
-            try FileManager.default.createDirectory(atPath: legacyRoot, withIntermediateDirectories: false)
-            let vmId = UUID().uuidString
-            let legacy = legacyRoot + "/cloud-init-" + vmId
-            try FileManager.default.createDirectory(atPath: legacy, withIntermediateDirectories: false)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: legacy)
             let crashFiles = [
                 root + "/vm-manifest.json.tmp", root + "/vm-manifest.json.tmp." + UUID().uuidString,
-                legacy + "/user-data", legacy + "/meta-data", legacy + "/network-config",
             ]
             let operatorUUID = root + "/" + UUID().uuidString
             let operatorLink = root + "/" + UUID().uuidString
-            let untouched = [operatorUUID, root + "/instance-metadata.json.tmp", legacy + "/operator.txt"]
+            let untouched = [operatorUUID, root + "/instance-metadata.json.tmp"]
             for path in crashFiles + untouched {
                 try Data("fixture bytes".utf8).write(to: URL(fileURLWithPath: path))
                 try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
             }
             try FileManager.default.createSymbolicLink(atPath: operatorLink, withDestinationPath: operatorUUID)
-            // A first-create crash can leave staging before a manifest exists.
-            try ManagedStatePermissions.migrate(at: root, legacyStagingRoot: legacyRoot)
-            try ManagedStatePermissions.migrate(at: root, qemuVMIds: [vmId], legacyStagingRoot: legacyRoot)
-            #expect(try mode(legacy) == 0o700)
+            try ManagedStatePermissions.migrate(at: root)
             for path in crashFiles {
                 #expect(try mode(path) == 0o600)
                 #expect(try String(contentsOfFile: path, encoding: .utf8) == "fixture bytes")

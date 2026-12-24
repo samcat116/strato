@@ -334,12 +334,11 @@ manifest.
   manifest claim is reserved again before new creates after a restart. A freed
   uid is not the allocator's next candidate, and exhaustion refuses the create
   instead of sharing an identity. Writable artifacts are chowned to the
-  assignment. A pre-allocation manifest with no `jailUID` adopts the owner of
-  its surviving jail tree when available, or reproduces the historical hash
-  assignment as a fallback, then persists that uid before it can be used. A
-  duplicate legacy claim poisons the shared uid against new allocation; each
-  already-existing jail can still be adopted and torn down using its recorded
-  identity so the upgrade does not strand it.
+  assignment. A jailed sandbox whose manifest entry has no `jailUID` can be
+  neither adopted nor deleted, because guessing its identity could act on
+  another sandbox's jail. A duplicate claim poisons the shared uid against new
+  allocation; each already-existing jail can still be adopted and torn down
+  using its recorded identity.
 - **Network namespace**: every jailed sandbox gets a dedicated netns
   (`strato-sbx-<id>`, created with `ip netns add`) which the jailer enters via
   `--netns` — a compromised VMM sees no host interfaces at all. A network-free
