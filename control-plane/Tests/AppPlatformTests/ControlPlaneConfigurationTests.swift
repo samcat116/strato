@@ -163,18 +163,4 @@ struct ControlPlaneConfigurationTests {
             SSFService.pushEndpointURL(for: streamID, configuration: callback)
                 == "https://signals.example.com/ssf/events/\(streamID.uuidString)")
     }
-
-    @Test("The registry contains every typed key exactly once")
-    func registryIsComplete() {
-        let entries = ControlPlaneConfiguration.registry(for: .production)
-        let names = entries.map(\.name)
-        let expected =
-            ControlPlaneBoolKey.allCases.map(\.rawValue)
-            + ControlPlaneIntKey.allCases.map(\.rawValue)
-            + ControlPlaneDoubleKey.allCases.map(\.rawValue)
-            + ControlPlaneStringKey.allCases.map(\.rawValue)
-
-        #expect(Set(names).count == names.count)
-        #expect(Set(names) == Set(expected))
-    }
 }

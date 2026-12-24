@@ -176,15 +176,17 @@ struct LoadBalancerReconcilerTests {
         let wanted = desired()
 
         let first = try #require(
-            await LoadBalancerReconciler.reconcile(
+            await LoadBalancerReconciler.reconcileWithOutcome(
                 networks: [network(loadBalancers: [wanted])],
                 actuator: actuator,
-                logger: logger))
+                logger: logger
+            ).observations)
         let second = try #require(
-            await LoadBalancerReconciler.reconcile(
+            await LoadBalancerReconciler.reconcileWithOutcome(
                 networks: [network(loadBalancers: [wanted])],
                 actuator: actuator,
-                logger: logger))
+                logger: logger
+            ).observations)
 
         #expect(first == second)
         #expect(first.first?.status == .active)
@@ -201,10 +203,11 @@ struct LoadBalancerReconcilerTests {
         #expect(await actuator.attachedRouters() == ["lr-project-1"])
 
         let deleted = try #require(
-            await LoadBalancerReconciler.reconcile(
+            await LoadBalancerReconciler.reconcileWithOutcome(
                 networks: [network(loadBalancers: [])],
                 actuator: actuator,
-                logger: logger))
+                logger: logger
+            ).observations)
         #expect(deleted.isEmpty)
         #expect(await actuator.rowCount() == 0)
         #expect(await actuator.removedCount() == 1)

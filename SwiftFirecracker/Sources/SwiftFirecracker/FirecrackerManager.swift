@@ -151,13 +151,6 @@ public actor FirecrackerManager {
             ])
     }
 
-    /// Replaces the MMDS metadata store with the given JSON-encodable value.
-    /// The guest reads this back over the MMDS HTTP endpoint.
-    public func setMMDSData<T: Encodable>(_ data: T) async throws {
-        let body = try encoder.encode(data)
-        try await putMMDSData(body)
-    }
-
     /// Replaces the MMDS metadata store with a pre-encoded JSON payload.
     /// - Throws: ``FirecrackerError/serializationError`` if `json` is not valid JSON.
     public func setMMDSData(rawJSON json: Data) async throws {

@@ -154,21 +154,6 @@ struct OrganizationListFilter: Sendable {
     let organizationID: UUID
     let organizationalUnitIDs: [UUID]
 
-    /// Whether a resource with this scope belongs to the filtered organization.
-    ///
-    /// A nil scope is a row the org backfill never reached, not a shared resource, so
-    /// it belongs to no organization and matches nothing.
-    func contains(_ scope: OrganizationScope?) -> Bool {
-        switch scope {
-        case .organization(let id):
-            return id == organizationID
-        case .organizationalUnit(let id):
-            return organizationalUnitIDs.contains(id)
-        case nil:
-            return false
-        }
-    }
-
     /// The projects in this organization's hierarchy — the bridge for resources that
     /// reach their org through a project (VMs, sandboxes) rather than owning a scope.
     func projectIDs(on db: any Database) async throws -> [UUID] {

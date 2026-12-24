@@ -10,15 +10,6 @@ import Fluent
 /// happen up front and the tree, its counts and its totals are pure functions of
 /// the rows already in hand (issue #692).
 struct HierarchyTreeBuilder {
-    /// Builds the complete hierarchy response for an organization.
-    static func buildCompleteHierarchy(organization: Organization, on db: Database) async throws
-        -> OrganizationHierarchyResponse
-    {
-        try buildCompleteHierarchy(
-            organization: organization,
-            snapshot: try await HierarchySnapshot.load(organizationID: organization.requireID(), on: db))
-    }
-
     /// Builds the response over a snapshot the caller already holds — the shape
     /// the handlers use, so the rows can be narrowed to what the caller may read
     /// (`HierarchySnapshot.readable(on:)`) before the tree is assembled.

@@ -792,22 +792,19 @@ actor CoordinationService {
     /// request or an agent's desired-state poll (STR-206).
     static let storeDeadline: Duration = .seconds(2)
 
-    /// Explicit diagnostic round trip, subject to the shared failure gate.
-    /// Recovery uses the same health key in one half-open probe. Readiness
-    /// consumes the observed gate state instead of adding its own store call.
-    func probe() async throws {
-        let store = self.store
-        try await storeCall {
-            _ = try await store.keyExists("health:probe")
-        }
-    }
-
     // MARK: Image download grants (issue #562)
 
     nonisolated static func imageDownloadGrantKey(agentId: String, imageId: UUID) -> String {
         "imggrant:agent:\(agentId):image:\(imageId.uuidString.lowercased())"
     }
 
+    /// Record that the agent was handed download URLs for `imageIds`, by a
+    /// desired-state sync carrying a VM that boots from one or a volume that
+    /// clones one. Written as the URLs are produced, so the grant is never
+    /// later than the URL the agent is about to fetch.
+    ///
+    /// Failures are logged, not thrown: the fetch it authorizes fails open on
+    /// the read side, and the next full desired-state fetch rewrites the grant.
     func grantImageDownloads(agentId: String, imageIds: Set<UUID>) async {
         guard !imageIds.isEmpty else { return }
         do {
@@ -818,32 +815,6 @@ actor CoordinationService {
             }
         } catch {
             logger.debug("Image grant batch degraded")
-        }
-    }
-
-    /// Record that the agent was handed download URLs for `imageId` — by a
-    /// desired-state sync carrying a VM that boots from it, or by a volume
-    /// create that clones it. Written as the URLs are produced, so the grant
-    /// is never later than the URL the agent is about to fetch.
-    ///
-    /// Failures are logged, not thrown: the fetch it authorizes fails open on
-    /// the read side, and the next full desired-state fetch rewrites the grant.
-    func grantImageDownload(
-        agentId: String, imageId: UUID, ttlSeconds: Int = CoordinationService.imageDownloadGrantTTLSeconds
-    ) async {
-        do {
-            try await storeCall {
-                try await self.store.setKey(
-                    Self.imageDownloadGrantKey(agentId: agentId, imageId: imageId), ttlSeconds: ttlSeconds)
-            }
-        } catch {
-            logger.debug(
-                "Failed to record image download grant in coordination store",
-                metadata: [
-                    "strato.agent.id": .string(agentId),
-                    "imageId": .string(imageId.uuidString),
-                    "error": .string("\(error)"),
-                ])
         }
     }
 

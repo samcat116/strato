@@ -38,17 +38,6 @@ struct GuestIdentityIssuanceConfig: Sendable, Equatable {
         return audiences
     }
 
-    /// Parse a strictly positive TTL, falling back for absent or unusable
-    /// values. The controller separately validates caller-supplied TTLs so it
-    /// can report a stable refusal reason.
-    static func ttlSeconds(rawValue: String?, fallback: Int) -> Int {
-        guard
-            let rawValue = rawValue?.trimmingCharacters(in: .whitespacesAndNewlines),
-            let value = Int(rawValue), value > 0
-        else { return fallback }
-        return value
-    }
-
     func permits(audiences: [String]) -> Bool {
         audiences.allSatisfy(allowedAudiences.contains)
     }

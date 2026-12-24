@@ -112,13 +112,6 @@ extension DesiredStateAssembler {
     /// by replica scope; Ceph carries the external cluster coordinates and its
     /// write-only project credential because every eligible client can reach
     /// the same image.
-    func desiredVolumes(agentId: String, on db: any Database) async throws -> [DesiredVolumeState] {
-        var imageGrants: Set<UUID> = []
-        let entries = try await desiredVolumes(agentId: agentId, on: db, imageGrants: &imageGrants)
-        await app.coordination.grantImageDownloads(agentId: agentId, imageIds: imageGrants)
-        return entries
-    }
-
     func desiredVolumes(agentId: String, on db: any Database, imageGrants: inout Set<UUID>) async throws
         -> [DesiredVolumeState]
     {

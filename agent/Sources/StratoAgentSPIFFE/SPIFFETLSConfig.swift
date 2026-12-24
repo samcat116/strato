@@ -149,13 +149,6 @@ public actor SVIDManager {
         rotationCallbacks.append(callback)
     }
 
-    /// Force SVID refresh
-    public func refresh() async throws {
-        logger.info("Forcing SVID refresh")
-        let newSVID = try await client.fetchX509SVID()
-        await handleNewSVID(newSVID)
-    }
-
     // MARK: - Private Methods
 
     private func startWatching() {

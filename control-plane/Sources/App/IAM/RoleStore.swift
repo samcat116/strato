@@ -141,21 +141,7 @@ enum RoleStore {
         try await bindableQuery(along: chain, on: db).sort(\.$name).all()
     }
 
-    /// The bindable roles at a node carrying a given name — the write path's
-    /// half of `bindable`, so a name that listing just handed out is a name a
-    /// grant can be written with (STR-111).
-    ///
-    /// Plural because a name is unique only within its owner: two owners on
-    /// one chain can each define `deployer`, and picking one silently would be
-    /// a grant nobody asked for. The caller decides — `MemberRoleResolver`
-    /// refuses and names the candidates.
-    static func bindable(
-        named name: String, along chain: [IAMNode], on db: any Database
-    ) async throws -> [IAMRoleDefinition] {
-        try await bindableQuery(along: chain, on: db).filter(\.$name == name).all()
-    }
-
-    /// The owner predicate both `bindable` forms share, assembled from
+    /// The owner predicate of `bindable`, assembled from
     /// `IAMRoleOwnerType.ownerIDs(along:)` — the same containment
     /// `MemberRoleResolver` validates a by-id grant against, so the listing
     /// and the write path cannot disagree about what a node can bind.

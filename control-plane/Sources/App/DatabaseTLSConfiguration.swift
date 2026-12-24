@@ -20,28 +20,13 @@ enum DatabaseTLSMode: String, Sendable {
     case prefer
     /// Require TLS; fail the connection if the server won't negotiate it.
     case require
-
-    /// Resolve a raw `DATABASE_TLS` value, defaulting by environment when nil.
-    static func resolve(_ raw: String?, for environment: Environment) throws -> DatabaseTLSMode {
-        guard let raw else {
-            // Encrypt by default; only local development opts into plaintext.
-            return environment == .development ? .disable : .require
-        }
-        guard let mode = DatabaseTLSMode(rawValue: raw.lowercased()) else {
-            throw DatabaseTLSConfigurationError.invalidMode(raw)
-        }
-        return mode
-    }
 }
 
 enum DatabaseTLSConfigurationError: Error, CustomStringConvertible {
-    case invalidMode(String)
     case caCertificateLoadFailed(path: String, underlying: Error)
 
     var description: String {
         switch self {
-        case .invalidMode(let raw):
-            return "Invalid DATABASE_TLS value \"\(raw)\"; expected one of: disable, prefer, require"
         case .caCertificateLoadFailed(let path, let underlying):
             return "Failed to load DATABASE_TLS_CA_CERT_PATH \"\(path)\": \(underlying)"
         }
