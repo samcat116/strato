@@ -352,7 +352,10 @@ extension NetworkServiceLinux: NetworkActuator {
         // Default route out the uplink, so SNAT'd traffic to off-subnet
         // destinations actually has a route (the NAT rule alone is not enough).
         if let nextHop = uplink.gateway {
-            try await ensureDefaultRoute(router: router.name, nextHop: nextHop, family: .v4)
+            try await ensureDefaultRoute(
+                router: router.name, nextHop: nextHop, family: .v4,
+                outputPort: OVNUplinkConfig.isOffSubnet(nextHop, from: uplink.externalCIDR)
+                    ? router.externalRouterPortName : nil)
         } else {
             let message =
                 "OVN uplink has no gateway; skipping the router default route "
@@ -372,7 +375,10 @@ extension NetworkServiceLinux: NetworkActuator {
                 // so a typo in the optional v6 next hop would take IPv4 egress
                 // down with it. Degrade to a v4 uplink instead.
                 if IPFamily.ipv6.matches(nextHop6) {
-                    try await ensureDefaultRoute(router: router.name, nextHop: nextHop6, family: .v6)
+                    try await ensureDefaultRoute(
+                        router: router.name, nextHop: nextHop6, family: .v6,
+                        outputPort: OVNUplinkConfig.isOffSubnet(nextHop6, from: uplinkCIDRs[1])
+                            ? router.externalRouterPortName : nil)
                     installedIPv6Default = true
                 } else {
                     logger.error(

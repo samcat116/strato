@@ -1251,6 +1251,7 @@ struct AgentConfigTests {
                 loopback = "10.255.0.11"
                 loopback6 = "fd00:255::11"
                 links = ["enp1s0f0", "enp1s0f1=192.0.2.1", "bond0.100=2001:db8::1"]
+                path = "kernel"
                 """)
         let uplink = try #require(config.hostUplink)
         #expect(uplink.interface == nil)
@@ -1263,6 +1264,7 @@ struct AgentConfigTests {
                 UplinkLink(interface: "bond0.100", neighbor: UplinkNeighbor("2001:db8::1")),
             ])
         #expect(uplink.bridge == "br-ex" && uplink.physnet == "physnet-strato")
+        #expect(uplink.path == .kernel)
     }
 
     @Test("[host_uplink] takes the bridge from [ovn_uplink], and the two may not disagree")
@@ -1289,7 +1291,7 @@ struct AgentConfigTests {
     @Test(
         "[host_uplink] refuses values that cannot work",
         arguments: [
-            #"interface = "enp2s0; reboot""#, #"interface = "a-name-that-is-too-long""#,
+            #"path = "ovs""#, #"interface = "enp2s0; reboot""#, #"interface = "a-name-that-is-too-long""#,
             #"bridge = "-br""#, #"physnet = "a:b""#, #"loopback = "10.255.0.11/32""#,
             #"loopback6 = "10.255.0.11""#, #"links = ["enp1s0f0=router"]"#, #"links = ["enp1s0f0="]"#,
             #"links = ["enp1s0f0", "enp1s0f0=192.0.2.1"]"#,

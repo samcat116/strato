@@ -129,6 +129,8 @@ RUN export DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true \
     ovn-common \
     openvswitch-switch \
     openvswitch-common \
+    # The host's firewall at a routed site: `nft` finds rules that drop VM traffic.
+    nftables \
     # FRR for north-south BGP advertisement of floating IPs (issue #344):
     # OVN's native dynamic routing fills a Linux VRF; FRR peers with the
     # fabric and redistributes it. Inert until the operator configures it

@@ -122,6 +122,7 @@ final class OVNUplinkSwitchTests {
             for router in try await manager.getLogicalRouters() {
                 #expect(router.options?["dynamic_neigh_routers"] == "true")
                 #expect(router.options?["always_learn_from_arp_request"] == "false")
+                #expect(router.options?["mac_binding_age_threshold"] == "120")
             }
             let port = try #require(await manager.getLogicalSwitchPort(named: "lsp-ext-a-router"))
             #expect(port.options == ["router-port": "lrp-ext-a", "nat-addresses": "router"])
@@ -132,6 +133,27 @@ final class OVNUplinkSwitchTests {
             #expect(try await externalSwitches(manager) == ["ls-uplink": ["ln-uplink", "lsp-ext-b-router"]])
             try await reconcile([], on: uplink)
             #expect(try await externalSwitches(manager).isEmpty)
+        }
+    }
+
+    @Test("A routed site's default route names the port, and a LAN site's doesn't")
+    func defaultRoutePort() async throws {
+        try await withNorthbound { northbound in
+            let agent = try await northbound.agent(uplink: OVNUplinkConfig(externalCIDR: "203.0.113.2/24"))
+            let manager = try await northbound.manager()
+            try await reconcile([a.network(17)], on: Uplink(agent: agent))
+            var last: String?
+            for port in ["lrp-ext-a", nil] {
+                for isRepeat in [false, true] {
+                    try await agent.ensureDefaultRoute(
+                        router: "lr-a", nextHop: "203.0.113.1", family: .v4, outputPort: port)
+                    let routes = try await manager.getStaticRoutes()
+                    #expect(routes.map(\.nexthop) == ["203.0.113.1"])
+                    #expect((routes.first?.output_port ?? "") == port ?? "")
+                    #expect((routes.first?.uuid == last) == isRepeat)
+                    last = routes.first?.uuid
+                }
+            }
         }
     }
 

@@ -317,10 +317,10 @@ struct HostUplinkPlanTests {
                 site: nil, configured: .init(externalCIDR: "203.0.113.2/24", bridge: "br0", physnet: "p"), host: nil)
                 == .init(bridge: "br0", physnet: "p", interface: nil))
 
-        var routed = site
-        routed.uplinkType = .bgp
-        #expect(throws: SiteUplinkError.unsupportedType(.bgp)) {
-            try HostUplinkTarget(site: routed, configured: nil, host: nil)
+        var unknown = site
+        unknown.uplinkType = .unspecified
+        #expect(throws: SiteUplinkError.unsupportedType(.unspecified)) {
+            try HostUplinkTarget(site: unknown, configured: nil, host: nil)
         }
     }
 }

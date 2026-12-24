@@ -12,18 +12,22 @@ public struct HostUplinkConfig: Sendable, Equatable {
     /// links. Used at routed sites, and announced there.
     public let loopback: IPv4Address?
     public let loopback6: IPv6Address?
-    /// The links to the site's upstream routers, at a BGP site.
+    /// The links to the site's upstream routers, at a BGP site. The kernel
+    /// forwards between them and the bridge. Without any, it uses the devices of
+    /// the host's default routes.
     public let links: [UplinkLink]
     /// The provider bridge and the OVN name of the network behind it. The
     /// physnet must be the same on every host of a site, because the site's
     /// network controller writes it into the shared database.
     public let bridge: String
     public let physnet: String
+    /// How outside traffic leaves the host at a routed site (STR-441).
+    public let path: HostUplinkPath
 
     public init(
         interface: String? = nil, loopback: IPv4Address? = nil, loopback6: IPv6Address? = nil,
         links: [UplinkLink] = [], bridge: String = OVNUplinkConfig.defaultBridge,
-        physnet: String = OVNUplinkConfig.defaultPhysnet
+        physnet: String = OVNUplinkConfig.defaultPhysnet, path: HostUplinkPath = .kernel
     ) {
         self.interface = interface
         self.loopback = loopback
@@ -31,6 +35,7 @@ public struct HostUplinkConfig: Sendable, Equatable {
         self.links = links
         self.bridge = bridge
         self.physnet = physnet
+        self.path = path
     }
 }
 
