@@ -422,21 +422,22 @@ strato:
   # by an external gateway or LoadBalancer not managed by this chart.
   httpTlsEnabled: null
 
-# The bitnami subchart refuses any image outside docker.io/bitnami unless this is
-# set, including Bitnami's own archive (see postgresql.image below).
-global:
-  security:
-    allowInsecureImages: true
-
-# PostgreSQL configuration
+# Bundled PostgreSQL configuration
 postgresql:
   enabled: true
-  # Bitnami removed its versioned images from docker.io/bitnami. The same tags
-  # live on in docker.io/bitnamilegacy, an archive that gets no security
-  # updates. For production, prefer an external database
-  # (postgresql.enabled=false with externalDatabase.*).
+  # The official Docker image. The tag moves with PostgreSQL 17 minor releases,
+  # but a node keeps the copy it already has; pin a tag such as 17.12-bookworm to
+  # choose when to update.
+  # Stay on this major version and Debian release for a database that already
+  # exists: another major version cannot read its files, and another Debian
+  # release or Alpine sorts text differently, which corrupts text indexes
+  # unless you rebuild them.
   image:
-    repository: bitnamilegacy/postgresql
+    repository: docker.io/library/postgres
+    tag: 17-bookworm
+    pullPolicy: IfNotPresent
+  # Used once, when PostgreSQL initializes an empty volume. Keep the database
+  # and username equal to strato.database.name and strato.database.username.
   auth:
     database: vapor_database
     username: vapor_username
@@ -446,18 +447,12 @@ postgresql:
     #   kubectl get secret <release>-strato-credentials -o jsonpath='{.data.db-password}' | base64 -d
     password: ""
     postgresPassword: ""
-    # The bitnami subchart reads all passwords from the release credentials
-    # secret owned by this chart (see templates/credentials-secret.yaml), so
-    # the database and DATABASE_PASSWORD always stay in sync. Do not change
-    # these unless you manage the secret yourself.
-    existingSecret: '{{ printf "%s-strato-credentials" .Release.Name }}'
-    secretKeys:
-      adminPasswordKey: postgres-admin-password
-      userPasswordKey: db-password
   primary:
+    maxConnections: 100
     persistence:
       enabled: true
       size: 20Gi
+      storageClass: ""  # cluster default when empty
     resources:
       limits:
         cpu: 1000m
@@ -465,9 +460,9 @@ postgresql:
       requests:
         cpu: 500m
         memory: 1Gi
-
-  metrics:
-    enabled: false
+    nodeSelector: {}
+    affinity: {}
+    tolerations: []
 
 # External PostgreSQL configuration (if postgresql.enabled is false)
 externalDatabase:
@@ -782,8 +777,8 @@ spire:
   database:
     username: spire
     # Image for that init container (needs psql and pg_isready; only used when
-    # postgresql.enabled).
-    initImage: postgres:17-alpine
+    # postgresql.enabled). Defaults to postgresql.image when empty.
+    initImage: ""
     # Leave empty to auto-generate a strong password on first install; it is
     # stored in the <release>-spire secret and reused across upgrades. When you
     # provision the `spire` PostgreSQL role, set its password to this value.

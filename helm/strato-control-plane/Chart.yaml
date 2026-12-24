@@ -15,10 +15,6 @@ sources:
 maintainers:
   - name: samcat116
 dependencies:
-  - name: postgresql
-    version: "~16.4.0"
-    repository: https://charts.bitnami.com/bitnami
-    condition: postgresql.enabled
   - name: redis
     version: "~20.0.0"
     repository: https://charts.bitnami.com/bitnami

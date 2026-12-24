@@ -24,9 +24,8 @@ for reproducible installations and include those image values in your
 production values file. If using local builds, make both images available to
 every eligible cluster node instead.
 
-The bundled PostgreSQL uses an image from Bitnami's archive
-(`docker.io/bitnamilegacy/postgresql`), which gets no security updates. It suits
-evaluation; for production, use an external database with
+The bundled PostgreSQL is a single instance of the official `postgres` image,
+without replication or scheduled backups. To run the database elsewhere, set
 `postgresql.enabled=false` and `externalDatabase.*`.
 
 For local browser access, forward the frontend service:
@@ -330,6 +329,25 @@ The chart still ships startup/liveness/readiness probes and a `preStop` drain
 delay so old requests and agent WebSockets receive the configured shutdown
 budget. See [Health checks & controlled deploys](/deployment/health-checks) for
 what each probe promises and which knobs to raise for a slow database or ingress.
+
+### Moving off the Bitnami PostgreSQL image
+
+Charts from before December 2026 ran the bundled PostgreSQL from a Bitnami
+subchart. An ordinary `helm upgrade` moves such a release to the official image
+and keeps its data: the volume, PostgreSQL major version, Debian release, and
+passwords stay the same. Take a backup first, as described below. PostgreSQL
+restarts once, so expect a short outage.
+
+Only these `postgresql` values still apply; remove any others:
+
+- `enabled`, `image.repository`, `image.tag`, `image.pullPolicy`
+- `auth.database`, `auth.username`, `auth.password`, `auth.postgresPassword`
+- `primary.persistence.enabled`, `.size`, `.storageClass`
+- `primary.resources`, `.nodeSelector`, `.affinity`, `.tolerations`,
+  `.maxConnections`
+
+An override that points `postgresql.image` at a Bitnami image must go too. That
+image cannot run in the new pod.
 
 ### Rolling back after migrations
 

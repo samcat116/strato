@@ -97,6 +97,22 @@ See issue #56.
 {{- end }}
 {{- end }}
 
+{{/*
+Selector labels of the bundled PostgreSQL. They deliberately do not carry the
+chart's own name label, and must never change (see postgresql.yaml).
+*/}}
+{{- define "strato-control-plane.postgresql.selectorLabels" -}}
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/name: postgresql
+app.kubernetes.io/component: primary
+{{- end }}
+
+{{- define "strato-control-plane.postgresql.labels" -}}
+helm.sh/chart: {{ include "strato-control-plane.chart" . }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+{{ include "strato-control-plane.postgresql.selectorLabels" . }}
+{{- end }}
+
 {{- define "strato-control-plane.databaseUsername" -}}
 {{- if .Values.postgresql.enabled }}
 {{- .Values.strato.database.username }}
@@ -108,8 +124,8 @@ See issue #56.
 {{/*
 Get the database password secret name.
 When the bundled PostgreSQL is enabled this is the release credentials secret
-(see credentials-secret.yaml), which the bitnami subchart also reads via
-auth.existingSecret so there is a single source of truth.
+(see credentials-secret.yaml), which postgresql.yaml also reads, so there is a
+single source of truth.
 */}}
 {{- define "strato-control-plane.databaseSecretName" -}}
 {{- if .Values.postgresql.enabled }}

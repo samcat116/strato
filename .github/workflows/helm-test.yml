@@ -347,11 +347,22 @@ jobs:
           sets = {d['metadata']['name']: d['spec']['template']['spec']
                   for d in docs if d['kind'] == 'StatefulSet'}
 
-          postgres = sets['strato-spire-postgresql']['containers'][0]
-          # docker.io/bitnami no longer serves versioned tags.
-          assert 'docker.io/bitnami/' not in postgres['image'], postgres['image']
-          assert postgres['resources']['limits']['memory'] == '2Gi', \
-              "postgresql.primary.resources did not reach the PostgreSQL container"
+          # Fields that let `helm upgrade` adopt a StatefulSet and volume from
+          # the former Bitnami subchart. Kubernetes rejects changes to the first
+          # three; a new UID or data path would orphan the data.
+          postgres = next(d['spec'] for d in docs if d['kind'] == 'StatefulSet'
+                          and d['metadata']['name'] == 'strato-spire-postgresql')
+          assert postgres['selector']['matchLabels'] == {
+              'app.kubernetes.io/instance': 'strato-spire',
+              'app.kubernetes.io/name': 'postgresql',
+              'app.kubernetes.io/component': 'primary'}
+          assert postgres['serviceName'] == 'strato-spire-postgresql-hl'
+          assert [c['metadata'] for c in postgres['volumeClaimTemplates']] == [{'name': 'data'}]
+          server = postgres['template']['spec']['containers'][0]
+          assert server['securityContext']['runAsUser'] == 1001
+          mounts = {m['name']: m['mountPath'] for m in server['volumeMounts']}
+          pgdata = next(e['value'] for e in server['env'] if e['name'] == 'PGDATA')
+          assert pgdata == mounts['data'] + '/data', pgdata
 
           # `helm install --wait` waits for the SPIRE server before it runs
           # post-install hooks, so the server's database must not come from one.

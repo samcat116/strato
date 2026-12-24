@@ -150,14 +150,9 @@ Docker Compose stack; see [Local Development](/development/local-development).
 ### PostgreSQL pod stuck in ImagePullBackOff
 
 Charts from before December 2026 use `docker.io/bitnami/postgresql`, whose
-versioned tags Bitnami has removed. Update the chart, or point the old one at
-the archive copy of the same image:
-
-```bash
-helm upgrade strato . -f my-values.yaml \
-  --set global.security.allowInsecureImages=true \
-  --set postgresql.image.repository=bitnamilegacy/postgresql
-```
+versioned tags Bitnami has removed. Update the chart: it moves an existing
+database to the official image. See
+[Moving off the Bitnami PostgreSQL image](/deployment/kubernetes#moving-off-the-bitnami-postgresql-image).
 
 ## SPIRE issues
 
