@@ -354,6 +354,23 @@ struct RoutedHostUplinkTests {
         #expect(plan.commands.contains(["--if-exists", "del-port", "br-ex", "eth2"]))
     }
 
+    @Test("A host whose own card was moved to the bridge keeps its connection, and the problem names the way back")
+    func movedCard() throws {
+        var host = Host()
+        host.routing.devices.formUnion(["br-ex", "eth2"])
+        host.bridges = [
+            .init(
+                name: "br-ex", externalIDs: [HostUplinkMovePlan.moveKey: "M"],
+                otherConfig: ["hwaddr": "02:aa:00:00:00:01"], ports: bridge("eth2").ports)
+        ]
+        host.routing.addresses.append(.init(device: "br-ex", cidr: "192.0.2.50/24"))
+        host.routing.routes.append(.init(destination: "default", device: "br-ex", gateway: "192.0.2.1"))
+        let plan = host.plan(try target())
+        #expect(plan.problem?.contains("host-uplink undo") == true)
+        #expect(plan.routed == nil && plan.before.isEmpty && plan.after.isEmpty)
+        #expect(!plan.commands.joined().contains { $0.contains("hwaddr") || $0 == "del-port" || $0 == "del-br" })
+    }
+
     @Test("An operator's MAC address on the bridge is reported and not replaced")
     func operatorsMACAddress() throws {
         var host = Host()

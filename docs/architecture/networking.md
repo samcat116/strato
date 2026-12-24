@@ -1295,6 +1295,11 @@ single network within a site** (Phase 2).
   - The agent never attaches a card that carries an address or a route, or that a
     bond, VLAN or Linux bridge uses, because the host would lose it. If an attached
     card gets an address later, the agent takes it off the bridge again.
+  - On a host with one card, an operator moves the card and the host's addresses to
+    the bridge with `strato-agent host-uplink move`, which undoes itself when the host
+    loses its connection (STR-440). The agent changes nothing while that runs, and
+    leaves the card alone afterward. See
+    [Hosts with one network card](../deployment/single-nic-ovn.md).
   - A physnet that an operator has mapped to another bridge is left alone.
   - The `site_uplink` dependency says whether the host is connected, and why not.
     The site's uplink settings repeat it as a warning. It doesn't affect placement:
