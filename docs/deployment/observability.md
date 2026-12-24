@@ -362,6 +362,8 @@ Replica-local; sum across replicas for a fleet view.
 | `strato_interactive_output_queued_bytes` | gauge | — | Browser output handed to WebSockets and not yet written; updated on every write and completion. Ceiling: 256 MiB per replica, 4 MiB or 1,024 frames per session |
 | `strato_interactive_session_refusals_total` | counter | `kind` = `serial_console` \| `graphics_console` \| `exec`, `reason` = `session_limit` | A new session was refused because the replica was at its session ceiling. The browser gets close code 1013 (try again later) |
 | `strato_interactive_output_aborts_total` | counter | `kind`, `reason` = `session_budget` \| `replica_budget` \| `write_failed` | A session was closed because its browser stopped reading or its socket failed. The agent stream is closed with it |
+| `strato_sandbox_streams` | gauge | — | Connections into sandboxes open on this replica, such as forwarded ports. Ceiling: 1,024 |
+| `strato_sandbox_stream_refusals_total` | counter | `limit` = `replica` \| `agent` \| `sandbox` | A connection was refused because the replica (1,024), the agent (256) or the sandbox (128) was at its ceiling |
 
 ### Webhook delivery
 
