@@ -264,8 +264,10 @@ jobs:
           # The newest stable release that has every CLI file. A release whose
           # build failed for one platform never reaches the tap, so there is no
           # formula of it to install.
+          releases="$(gh release list --exclude-drafts --exclude-pre-releases \
+            --limit 10 --json tagName --jq '.[].tagName')"
           tag=""
-          while read -r candidate; do
+          for candidate in $releases; do
             assets="$(gh release view "$candidate" --json assets --jq '.assets[].name')"
             missing=""
             for platform in macos-arm64 linux-x86_64 linux-arm64; do
@@ -277,8 +279,7 @@ jobs:
               break
             fi
             echo "::warning::${candidate} has no CLI files for:${missing}; trying the release before it"
-          done < <(gh release list --exclude-drafts --exclude-pre-releases \
-            --limit 10 --json tagName --jq '.[].tagName')
+          done
 
           # Not a failure: a repo with no such release yet has nothing to
           # install. Warn rather than skip quietly — a permanently green job
