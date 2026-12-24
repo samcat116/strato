@@ -22,7 +22,7 @@ extension Agent {
         }
     }
 
-    /// Runs on every sync, so a guest that stopped, moved away or had its
+    /// Runs on every sync, so a guest that stopped, was deleted or had its
     /// certificates turned off loses them here, and a restarted agent gets the
     /// others back.
     func reconcileGuestCertificates(_ message: DesiredStateMessage) async {
@@ -31,22 +31,41 @@ extension Agent {
 
     static func guestCertificates(
         in message: DesiredStateMessage
-    ) -> [GuestWorkload: GuestCertificateManager.Assignment?] {
-        var guests: [GuestWorkload: GuestCertificateManager.Assignment?] = [:]
-        func add(_ kind: GuestWorkload.Kind, _ id: String, _ assigned: GuestCertificateAssignment?) {
+    ) -> [GuestWorkload: GuestCertificateManager.Desired] {
+        var guests: [GuestWorkload: GuestCertificateManager.Desired] = [:]
+        func add(
+            _ kind: GuestWorkload.Kind, _ id: String, _ generation: Int64,
+            _ certificate: GuestCertificateManager.Desired.Certificate
+        ) {
             guard let id = UUID(uuidString: id) else { return }
-            guests.updateValue(
-                assigned.flatMap { assigned in
-                    SPIFFEIdentity(uri: assigned.spiffeID).map {
-                        .init(identity: $0, placementGeneration: assigned.placementGeneration)
-                    }
-                }, forKey: GuestWorkload(kind: kind, id: id))
+            guests[GuestWorkload(kind: kind, id: id)] = .init(generation: generation, certificate: certificate)
         }
-        for vm in message.vms.values where vm.desiredStatus != .absent {
-            add(.vm, vm.vmID, vm.hasGuestCertificate ? vm.guestCertificate : nil)
+        func certificate(
+            _ assigned: GuestCertificateAssignment?, isAbsent: Bool
+        ) -> GuestCertificateManager.Desired.Certificate {
+            if isAbsent { return .guestRemoved }
+            guard let assigned, let identity = SPIFFEIdentity(uri: assigned.spiffeID) else { return .off }
+            return .assigned(.init(identity: identity, placementGeneration: assigned.placementGeneration))
         }
-        for sandbox in message.sandboxes.values where sandbox.desiredStatus != .absent {
-            add(.sandbox, sandbox.sandboxID, sandbox.hasGuestCertificate ? sandbox.guestCertificate : nil)
+
+        for tombstone in message.tombstones.values {
+            switch tombstone.kind {
+            case .vm: add(.vm, tombstone.workloadID, tombstone.generation, .guestRemoved)
+            case .sandbox: add(.sandbox, tombstone.workloadID, tombstone.generation, .guestRemoved)
+            default: break
+            }
+        }
+        for vm in message.vms.values {
+            add(
+                .vm, vm.vmID, vm.generation,
+                certificate(vm.hasGuestCertificate ? vm.guestCertificate : nil, isAbsent: vm.desiredStatus == .absent))
+        }
+        for sandbox in message.sandboxes.values {
+            add(
+                .sandbox, sandbox.sandboxID, sandbox.generation,
+                certificate(
+                    sandbox.hasGuestCertificate ? sandbox.guestCertificate : nil,
+                    isAbsent: sandbox.desiredStatus == .absent))
         }
         return guests
     }

@@ -27,7 +27,11 @@ struct GuestIdentityDeliveryTests {
             guest: guest, source: manager, socketPath: path, owner: nil, logger: Logger(label: "test"),
             recordDelivery: { _ in }, setGuestSocket: { _ in })
         await channel.open()
-        await manager.reconcile([guest: .init(identity: identity, placementGeneration: 1)])
+        await manager.reconcile([
+            guest: .init(
+                generation: 1,
+                certificate: .assigned(.init(identity: identity, placementGeneration: 1)))
+        ])
         while !FileManager.default.fileExists(atPath: path) { try await Task.sleep(for: .milliseconds(10)) }
 
         // The certificate may still be on its way, which clients retry.
@@ -50,7 +54,7 @@ struct GuestIdentityDeliveryTests {
                             clock.wake()
                         } else {
                             #expect(Set(keys).count == 2)
-                            await manager.reconcile([:])
+                            await manager.reconcile([guest: .init(generation: 2, certificate: .guestRemoved)])
                         }
                     }
                 }

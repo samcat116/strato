@@ -25,6 +25,26 @@ public actor GuestCertificateManager: GuestCredentialSource {
         }
     }
 
+    /// What one desired state says about one guest.
+    public struct Desired: Sendable, Equatable {
+        public enum Certificate: Sendable, Equatable {
+            case assigned(Assignment)
+            /// The guest stays, without a certificate.
+            case off
+            /// The guest is to be deleted, or is already gone.
+            case guestRemoved
+        }
+
+        /// The guest's desired-state generation.
+        public let generation: Int64
+        public let certificate: Certificate
+
+        public init(generation: Int64, certificate: Certificate) {
+            self.generation = generation
+            self.certificate = certificate
+        }
+    }
+
     /// The control plane says that this host must not hold a certificate for the
     /// guest now. Anything else an issuer throws leaves the guest its last one.
     public struct Withdrawn: Error, Equatable {
@@ -57,8 +77,18 @@ public actor GuestCertificateManager: GuestCredentialSource {
 
     private struct Record {
         let assignment: Assignment
-        let token: UInt64
-        let task: Task<Void, Never>
+        /// Tells the current task from one that it replaced.
+        var token: UInt64 = 0
+        var task: Task<Void, Never>?
+        var credential: GuestCredential?
+        /// Whether the last sync named the guest.
+        var isListed = true
+    }
+
+    /// The newest that was heard about a guest.
+    private struct Seen {
+        var generation: Int64
+        var placementGeneration: Int64
     }
 
     /// Outside the actor, because `states(for:)` has to answer at once.
@@ -74,6 +104,7 @@ public actor GuestCertificateManager: GuestCredentialSource {
     private let timing: Timing
     private let logger: Logger
     private var records: [GuestWorkload: Record] = [:]
+    private var seen: [GuestWorkload: Seen] = [:]
     private var nextToken: UInt64 = 0
     private var freeRequests: Int
     private var waitingForRequest: [CheckedContinuation<Void, Never>] = []
@@ -92,32 +123,65 @@ public actor GuestCertificateManager: GuestCredentialSource {
 
     // MARK: - Desired state
 
-    /// Converge on `guests`: every guest that belongs on this host, with nil for
-    /// those whose certificates are off. One that is missing has been deleted or
-    /// moved away.
-    public func reconcile(_ guests: [GuestWorkload: Assignment?]) {
+    /// Converge on what a sync says about the guests it names.
+    ///
+    /// An older snapshot can arrive after a newer one, so what it says about a
+    /// guest is ignored if something newer is known. A guest that a sync leaves
+    /// out may still belong here, for example because the control plane could not
+    /// put its entry together. It keeps its certificate, and the control plane is
+    /// asked right away: only a refusal withdraws it.
+    public func reconcile(_ guests: [GuestWorkload: Desired]) {
         guard !isShutDown else { return }
-        for guest in records.keys where guests[guest] == nil { withdraw(guest, reason: .notPlaced) }
-        for (guest, assignment) in guests {
-            guard let assignment else {
-                if records[guest] != nil { withdraw(guest, reason: .disabled) }
-                continue
+        for guest in seen.keys where guests[guest] == nil {
+            if records[guest] == nil {
+                seen[guest] = nil
+            } else if records[guest]?.isListed == true {
+                records[guest]?.isListed = false
+                maintain(guest)
             }
-            // A new placement or name starts over, with a new key.
-            guard records[guest]?.assignment != assignment else { continue }
-            records[guest]?.task.cancel()
-            nextToken += 1
-            let token = nextToken
-            show(.issuing, for: guest)
-            records[guest] = Record(
-                assignment: assignment, token: token,
-                task: Task { [weak self] in await self?.maintain(guest, assignment, token: token) })
+        }
+        for (guest, desired) in guests {
+            var newest = seen[guest] ?? Seen(generation: .min, placementGeneration: .min)
+            guard desired.generation >= newest.generation else { continue }
+            newest.generation = desired.generation
+            if case .assigned(let assignment) = desired.certificate {
+                guard assignment.placementGeneration >= newest.placementGeneration else { continue }
+                newest.placementGeneration = assignment.placementGeneration
+            }
+            seen[guest] = newest
+            records[guest]?.isListed = true
+
+            switch desired.certificate {
+            case .guestRemoved:
+                if records[guest] != nil { withdraw(guest, reason: .notPlaced) }
+            case .off:
+                if records[guest] != nil { withdraw(guest, reason: .disabled) }
+            case .assigned(let assignment):
+                // A new placement or name starts over, with a new key.
+                guard records[guest]?.assignment != assignment else { continue }
+                records[guest]?.task?.cancel()
+                show(.issuing, for: guest)
+                records[guest] = Record(assignment: assignment)
+                maintain(guest)
+            }
+        }
+    }
+
+    /// Ask for the guest's certificate now, and keep renewing it.
+    private func maintain(_ guest: GuestWorkload) {
+        guard let record = records[guest] else { return }
+        record.task?.cancel()
+        nextToken += 1
+        let token = nextToken
+        records[guest]?.token = token
+        records[guest]?.task = Task { [weak self] in
+            await self?.maintain(guest, record.assignment, from: record.credential, token: token)
         }
     }
 
     public func shutdown() async {
         isShutDown = true
-        let tasks = records.values.map(\.task)
+        let tasks = records.values.compactMap(\.task)
         records = [:]
         for task in tasks { task.cancel() }
         let subscribers = board.withLockedValue { board in
@@ -129,7 +193,7 @@ public actor GuestCertificateManager: GuestCredentialSource {
     }
 
     private func withdraw(_ guest: GuestWorkload, reason: GuestIdentityWithheldReason) {
-        records.removeValue(forKey: guest)?.task.cancel()
+        records.removeValue(forKey: guest)?.task?.cancel()
         show(.withheld(reason), for: guest)
         board.withLockedValue { $0.states[guest] = nil }
     }
@@ -172,16 +236,23 @@ public actor GuestCertificateManager: GuestCredentialSource {
     /// `show`, unless the guest's record has been replaced since.
     private func publish(_ state: GuestCredentialState, for guest: GuestWorkload, token: UInt64) {
         guard records[guest]?.token == token else { return }
+        if case .issued(let credential) = state {
+            records[guest]?.credential = credential
+        } else {
+            records[guest]?.credential = nil
+        }
         show(state, for: guest)
     }
 
     // MARK: - One guest
 
-    private func maintain(_ guest: GuestWorkload, _ assignment: Assignment, token: UInt64) async {
+    private func maintain(
+        _ guest: GuestWorkload, _ assignment: Assignment, from held: GuestCredential?, token: UInt64
+    ) async {
         var logger = logger
         logger[metadataKey: "strato.\(guest.kind.rawValue).id"] = .string(guest.id.uuidString)
         logger[metadataKey: "spiffeId"] = .string(assignment.identity.uri)
-        var current: GuestCredential?
+        var current = held
         var retry = timing.firstRetry
         var lastFailure: String?
 
@@ -205,6 +276,14 @@ public actor GuestCertificateManager: GuestCredentialSource {
             } catch {
                 guard !Task.isCancelled else { return }
                 if let withdrawn = error as? Withdrawn {
+                    // No sync names the guest any more, so this settles it.
+                    if let record = records[guest], record.token == token, !record.isListed {
+                        logger.info(
+                            "Withdrew the certificate of a guest that left this host",
+                            metadata: ["reason": .string(withdrawn.reason.rawValue)])
+                        withdraw(guest, reason: withdrawn.reason)
+                        return
+                    }
                     current = nil
                     publish(.withheld(withdrawn.reason), for: guest, token: token)
                 }
