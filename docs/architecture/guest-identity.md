@@ -340,8 +340,8 @@ sent their opening line.
   Every health handshake now requires the sandbox identity, nonce, and protocol
   version before the host trusts the guest.
 - **VM transport: ready behind an opt-in.** A VM created with
-  `guestAgentEnabled` or `guestIdentityEnabled` receives a fixed-CID `<vsock model='virtio'>` device from
-  `DomainXMLBuilder`; VMs that do not opt in keep their existing PCI topology.
+  `guestAgentEnabled` or `guestIdentityEnabled` receives a fixed-CID
+  `<vsock model='virtio'>` device from `DomainXMLBuilder`; VMs that do not opt in keep their existing PCI topology.
   `VsockCIDAllocator` assigns from the host-global namespace and the VM manifest
   persists each assignment, so collisions across re-adoption and restart are
   handled — see [agent](./agent.md#vsock-context-ids-str-72). Linux preflight
