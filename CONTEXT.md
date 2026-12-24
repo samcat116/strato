@@ -393,6 +393,27 @@ use in code, tests, docs, and review. Architecture-level maps live in
   "and resolve through" is the same intent; making the operator say it twice is
   what left a correctly realized zone inert.
 
+- **Site type** — how a site's hosts reach the outside network: **LAN**, **BGP**
+  or **peered**. On a LAN site the provider bridge holds a network card and OVN
+  answers for addresses itself. BGP and peered sites are both **routed sites**:
+  the bridge holds no card and the host's kernel routes the traffic. A BGP site
+  has an upstream BGP router. A peered site has an ordinary router with static
+  routes to a virtual address that its hosts share. Decided in ADR 0017, not
+  built yet.
+
+- **Uplink switch** — the one external logical switch of a site, which every
+  project router with external access joins through its own uplink address.
+  Decided in ADR 0017; today each project router has a switch of its own.
+
+- **Gateway host** — a host that may carry a project's outbound traffic when the
+  VM has no floating IP. ADR 0017 gives each project several in priority order,
+  with one active at a time.
+
+- **Advertiser router** — an OVN router tied to one host of a routed site, with
+  no address and no traffic. OVN uses it to write the addresses that live on that
+  host to the kernel table FRR announces from. Decided in ADR 0017, not built
+  yet.
+
 - **Fleet run**: a confirmed immutable VM target list and argv, with a durable
   parent record aggregating individually authorized recorded command operations.
   Skipped targets and partial failure are normal collected outcomes.

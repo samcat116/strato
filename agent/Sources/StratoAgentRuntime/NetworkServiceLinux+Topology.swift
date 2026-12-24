@@ -39,14 +39,14 @@ extension NetworkServiceLinux: NetworkActuator {
             }
         }
 
+        let externalSwitches = switches.filter { Self.isManaged($0.external_ids) && Self.isExternal($0) }
+
         return ObservedNetworkTopology(
             routerNames: Set(managedRouters.map(\.name)),
             routerPortNames: Set(routerPorts.filter { Self.isManaged($0.external_ids) }.map(\.name)),
             switchRouterPortNames: Set(
                 switchPorts.filter { $0.portType == "router" && Self.isManaged($0.external_ids) }.map(\.name)),
-            externalSwitchNames: Set(
-                switches.filter { $0.external_ids?[Self.externalRoleKey] == Self.externalRoleValue }.map(
-                    \.name)),
+            externalSwitchNames: Set(externalSwitches.map(\.name)),
             snatRules: snatRules,
             dnatRules: dnatRules,
             // Metadata localports get their own set rather than joining
@@ -61,7 +61,8 @@ extension NetworkServiceLinux: NetworkActuator {
                 switches.filter { TenantSwitchIdentity.isOwned(name: $0.name, externalIDs: $0.external_ids) }
                     .map(\.name)
                     + dhcpRows.compactMap { DHCPRowIdentity.ownerNetworkID($0.external_ids) }
-                    .map { OVNNaming.switchName(networkId: $0) }))
+                    .map { OVNNaming.switchName(networkId: $0) }),
+            routerKeysOnOwnSwitch: Self.routerKeysOnOwnSwitch(switches: externalSwitches, ports: switchPorts))
         #else
         return ObservedNetworkTopology()
         #endif
@@ -325,32 +326,8 @@ extension NetworkServiceLinux: NetworkActuator {
         try await ensureProviderBridge(uplink.bridge)
         try await ensureBridgeMapping(physnet: uplink.physnet, bridge: uplink.bridge)
 
-        // External logical switch + localnet port (the provider attachment).
-        // Created with the external role marker so observeTopology can tell it
-        // apart from tenant switches and no operator switch is a candidate.
-        if try await ovnManager.getLogicalSwitch(named: router.externalSwitchName) == nil {
-            let externalSwitch = OVNLogicalSwitch(
-                name: router.externalSwitchName,
-                external_ids: [
-                    Self.managedKey: Self.managedValue,
-                    Self.externalRoleKey: Self.externalRoleValue,
-                    "description": "Strato external/provider switch",
-                ])
-            do {
-                _ = try await ovnManager.createLogicalSwitch(externalSwitch)
-            } catch {
-                if try await ovnManager.getLogicalSwitch(named: router.externalSwitchName) == nil { throw error }
-            }
-        }
-        if try await ovnManager.getLogicalSwitchPort(named: router.localnetPortName) == nil {
-            let localnet = OVNLogicalSwitchPort(
-                name: router.localnetPortName,
-                portType: "localnet",
-                options: ["network_name": uplink.physnet],
-                addresses: ["unknown"],
-                external_ids: [Self.managedKey: Self.managedValue])
-            _ = try await ovnManager.createLogicalSwitchPort(localnet, onSwitch: router.externalSwitchName)
-        }
+        // The logical switch + localnet port (the provider attachment).
+        try await ensureExternalSwitch(for: router, physnet: uplink.physnet)
 
         // Gateway router port on the external switch, at the router's own
         // external address. Dual-stack when the operator supplied an
@@ -371,10 +348,7 @@ extension NetworkServiceLinux: NetworkActuator {
                     metadata: ["externalCIDR6": .string(externalCIDR6)])
             }
         }
-        try await ensureRouterPort(
-            name: router.externalRouterPortName, mac: uplinkMAC, cidrs: uplinkCIDRs,
-            switchName: router.externalSwitchName, switchPortName: router.externalSwitchRouterPortName,
-            router: router.name)
+        try await ensureGatewayPort(for: router, mac: uplinkMAC, cidrs: uplinkCIDRs)
 
         // Pin the gateway port to this chassis. OVN only programs centralized
         // SNAT on the chassis holding the router's distributed gateway port,
@@ -688,13 +662,27 @@ extension NetworkServiceLinux: NetworkActuator {
         guard let ovnManager else {
             throw NetworkError.notConnected("OVN manager not connected")
         }
+        // Deleting a switch deletes its ports. The uplink switch may still carry
+        // routers whose removal failed or was put off, or an operator's port.
+        if name == OVNNaming.uplinkSwitchName, let uplinkSwitch = try await ovnManager.getLogicalSwitch(named: name) {
+            let localnet = try await ovnManager.getLogicalSwitchPort(named: OVNNaming.uplinkLocalnetPortName)
+            let inUse = Set(uplinkSwitch.ports ?? []).subtracting([localnet?.uuid].compactMap { $0 })
+            guard inUse.isEmpty else {
+                logger.debug(
+                    "Keeping the uplink switch until its ports are gone",
+                    metadata: ["ports": .stringConvertible(inUse.count)])
+                return
+            }
+        }
         // Delete the switch's localnet port first (deleting the switch alone can
-        // orphan it); its name is derived from the switch's router key. A
-        // localnet port that is still present stops the pass here, so the switch
-        // is only removed once nothing would be orphaned by it.
-        if name.hasPrefix("ls-ext-") {
-            let key = String(name.dropFirst("ls-ext-".count))
-            let localnet = OVNNaming.localnetPortName(routerKey: key)
+        // orphan it); its name follows from the switch's. A localnet port that is
+        // still present stops the pass here, so the switch is only removed once
+        // nothing would be orphaned by it.
+        let localnetPort =
+            name == OVNNaming.uplinkSwitchName
+            ? OVNNaming.uplinkLocalnetPortName
+            : Self.routerKey(ofExternalSwitch: name).map(OVNNaming.localnetPortName(routerKey:))
+        if let localnet = localnetPort {
             try await deleteConfirmingAbsence(
                 "logical switch port \(localnet)",
                 delete: { try await ovnManager.deleteLogicalSwitchPort(named: localnet) },

@@ -209,6 +209,36 @@ struct NetworkReconcilerTests {
         #expect(routers.map(\.uplinkAddress6) == ["2001:db8::12", nil])
     }
 
+    @Test("A router joins the uplink switch with an address of its own, unless it is already on its own switch")
+    func uplinkSwitchMembership() {
+        func routed(_ key: String, address: String?) -> DesiredNetworkState {
+            var network = network(name: key, subnet: "10.1.0.0/24", gateway: "10.1.0.1", routerKey: key)
+            network.optionalUplinkAddress = address
+            return network
+        }
+        let networks = [
+            routed("a", address: "203.0.113.17"), routed("b", address: "203.0.113.18"),
+            routed("c", address: "203.0.113.19"), routed("d", address: nil),
+        ]
+        let plan = NetworkReconciler.plan(networks: networks, routerKeysOnOwnSwitch: ["c"])
+        #expect(plan.routers.map(\.externalSwitchName) == ["ls-uplink", "ls-uplink", "ls-ext-c", "ls-ext-d"])
+        #expect(plan.routers.map(\.localnetPortName) == ["ln-uplink", "ln-uplink", "ln-ext-c", "ln-ext-d"])
+        #expect(plan.expectedTopology.externalSwitchNames == ["ls-uplink", "ls-ext-c", "ls-ext-d"])
+        #expect(plan.expectedTopology.routerKeysOnOwnSwitch == ["c", "d"])
+
+        // The switch stays until the last router on it goes.
+        func teardown(withdrawn: Set<String>, stale: [DesiredNetworkState] = []) -> Set<String> {
+            Set(
+                NetworkReconciler.teardownActions(
+                    desired: plan, observed: plan.expectedTopology,
+                    protected: NetworkReconciler.protectedTopology(forStale: stale), withdrawnUplinks: withdrawn
+                ).compactMap { if case .externalSwitch(let name) = $0 { name } else { nil } })
+        }
+        #expect(teardown(withdrawn: ["lr-a"]).isEmpty)
+        #expect(teardown(withdrawn: ["lr-a", "lr-b"]) == ["ls-uplink"])
+        #expect(teardown(withdrawn: ["lr-a", "lr-b"], stale: [networks[1]]).isEmpty)
+    }
+
     @Test("An assigned address replaces only the address of the configured uplink")
     func uplinkAddressedForRouter() throws {
         func router(_ address: String?, _ address6: String? = nil) -> DesiredRouter {

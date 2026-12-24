@@ -110,18 +110,21 @@ extension DesiredStateAssembler {
                 .compactMap { network in network.id.map { ($0, network) } })
     }
 
-    /// The networks and their routers' uplink addresses, keyed by site and
-    /// project, read from one database snapshot.
+    /// The networks, their routers' uplink addresses keyed by site and project,
+    /// and the uplink settings of the agent's site.
+    typealias NetworkSnapshot = (
+        networks: [UUID: LogicalNetwork], uplinkAddresses: [[UUID]: SiteUplinkAddress],
+        siteUplink: DesiredSiteUplink?
+    )
+
+    /// All read from one database snapshot, the site's row included.
     ///
-    /// A new range moves routers and advances their networks' generations in one
-    /// transaction. Two separate reads could pair the new address with the old
-    /// generation, and agents would then not refuse an older sync that still has
-    /// the old address.
-    func networksAndUplinkAddresses(
-        ids: Set<UUID>, on db: any Database
-    ) async throws -> (networks: [UUID: LogicalNetwork], uplinkAddresses: [[UUID]: SiteUplinkAddress]) {
-        guard !ids.isEmpty else { return ([:], [:]) }
-        return try await db.transaction { db in
+    /// A new range or gateway moves routers and advances their networks'
+    /// generations in one transaction. Separate reads could pair a new address
+    /// with the old generation, or a new generation with the old gateway. Agents
+    /// could not tell such a sync from a correct one.
+    func networkSnapshot(ids: Set<UUID>, siteID: UUID, on db: any Database) async throws -> NetworkSnapshot {
+        try await db.transaction { db in
             guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
             // A read-only snapshot is never refused, so this needs no retry.
             try await sql.raw("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").run()
@@ -129,7 +132,8 @@ extension DesiredStateAssembler {
             let assigned = try await SiteUplinkAddressService.assignments(for: Array(networks.values), on: db)
             return (
                 networks,
-                Dictionary(uniqueKeysWithValues: assigned.map { ([$0.$site.id, $0.$project.id], $0) })
+                Dictionary(uniqueKeysWithValues: assigned.map { ([$0.$site.id, $0.$project.id], $0) }),
+                try await SiteUplinkService.desired(siteID: siteID, on: db)
             )
         }
     }

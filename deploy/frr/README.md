@@ -1,6 +1,6 @@
 # FRR for floating-IP BGP advertisement (issue #344)
 
-> At a BGP site (ADR 0017) the agent
+> At a BGP site ([ADR 0017](../../docs/adr/0017-routed-site-uplinks.md)) the agent
 > writes FRR's config itself, and nothing on this page applies. This page is for
 > the older `[ovn_dynamic_routing]` setup.
 

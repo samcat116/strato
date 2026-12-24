@@ -119,6 +119,10 @@ export default defineConfig({
             text: 'ADR 0016: Outside DNS Served from Exported Zones',
             link: '/adr/0016-outside-dns-served-from-exported-zones',
           },
+          {
+            text: 'ADR 0017: Routed Site Uplinks',
+            link: '/adr/0017-routed-site-uplinks',
+          },
           { text: 'Authorization Edge Audit (July 2026)', link: '/architecture/authorization-edge-audit' }
         ]
       },

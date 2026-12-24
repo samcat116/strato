@@ -175,21 +175,22 @@ struct SiteUplinkTests {
     @Test("Nothing else gets the gateway's address")
     func gatewayIsReserved() async throws {
         try await withFixture { fixture in
-            #expect(try await fixture.setRange("192.0.2.0/28").status == .ok)
+            #expect(try await fixture.setRange("192.0.2.0/28", "2001:db8::/126").status == .ok)
             let network = try await fixture.builder.createNetwork(
                 name: "a", project: fixture.project, site: fixture.site)
             try await fixture.app.db.transaction { db in
                 try await SiteUplinkAddressService.refresh(siteID: fixture.site.requireID(), on: db)
             }
-            func address() async throws -> String? {
-                try await SiteUplinkAddress.query(on: fixture.app.db).first()?.address
+            func addresses() async throws -> [String?] {
+                let row = try await SiteUplinkAddress.query(on: fixture.app.db).first()
+                return [row?.address, row?.address6]
             }
-            #expect(try await address() == "192.0.2.1")
+            #expect(try await addresses() == ["192.0.2.1", "2001:db8::1"])
 
             // The router gives the address up, and its network gets a new
             // generation so that an older sync can't undo the move.
-            #expect(try await fixture.set("192.0.2.1/24").status == .ok)
-            #expect(try await address() == "192.0.2.2")
+            #expect(try await fixture.set("192.0.2.1/24", "2001:db8::1/64").status == .ok)
+            #expect(try await addresses() == ["192.0.2.2", "2001:db8::2"])
             let moved = try #require(try await LogicalNetwork.find(network.requireID(), on: fixture.app.db))
             #expect(moved.generation == network.generation + 1)
 

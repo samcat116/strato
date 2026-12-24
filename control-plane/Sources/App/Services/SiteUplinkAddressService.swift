@@ -20,6 +20,12 @@ enum SiteUplinkAddressService {
         + "Outbound replies can get lost, and only one project can be reached from outside. "
         + "A site administrator can give the site a range of uplink addresses."
 
+    /// For a site's managers only: the project itself has all it needs.
+    static let singleProjectWarning =
+        "This site has no range of uplink addresses. Its one project with external access uses the address in the "
+        + "agent's configuration and an external switch of its own, instead of the site's shared uplink switch. "
+        + "Set a range before a second project needs external access."
+
     static func outdatedControllerWarning(_ controller: String) -> String {
         "The site's network controller '\(controller)' runs an agent that does not support uplink addresses "
             + "for each project, so projects with external access still share one address. Update that agent."
@@ -55,7 +61,9 @@ enum SiteUplinkAddressService {
             {
                 kept[row.$project.id] = address
             }
-            if let address6 = row.address6.flatMap(IPv6Address.init), range6?.contains(address6) == true {
+            if let address6 = row.address6.flatMap(IPv6Address.init), range6?.contains(address6) == true,
+                address6 != site.gatewayAddress6
+            {
                 kept6[row.$project.id] = address6
             }
         }
@@ -72,7 +80,7 @@ enum SiteUplinkAddressService {
         }
 
         var used = reserved.union(kept.values.map(\.raw))
-        var used6 = Set(kept6.values)
+        var used6 = Set(kept6.values).union([site.gatewayAddress6].compactMap { $0 })
         for projectID in needsAddress.sorted(by: { $0.uuidString < $1.uuidString }) {
             let address = try kept[projectID] ?? freeAddress(in: range, used: used, siteName: site.name)
             let address6 = try range6.map { range6 in
@@ -311,7 +319,15 @@ enum SiteUplinkAddressService {
                     address6: $0.address6)
             }.sorted { ($0.projectName, $0.projectId.uuidString) < ($1.projectName, $1.projectId.uuidString) },
             warning: outdated.map(outdatedControllerWarning)
-                ?? (site.uplinkCIDR == nil && projects.count > 1 ? sharedAddressWarning : nil))
+                ?? (site.uplinkCIDR == nil ? missingRangeWarning(projects: projects.count) : nil))
+    }
+
+    private static func missingRangeWarning(projects: Int) -> String? {
+        switch projects {
+        case 0: nil
+        case 1: singleProjectWarning
+        default: sharedAddressWarning
+        }
     }
 
     private static func projectsWithExternalAccess(
