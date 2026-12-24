@@ -390,8 +390,10 @@ knows which guest dialed from the transport.
 the socket and passes it in, so a daemon restart changes neither its inode nor a
 bind mount of it into a container. The socket is open to every local process: the
 identity is the VM's, and **the VM is the security boundary**, not a user or a
-container in it. If something else already owns the socket path, such as a SPIRE
-agent the tenant runs, the units leave it alone and the journal says so.
+container in it. If something else already owns the socket path at first boot, such
+as a SPIRE agent in the tenant's image, the installer leaves the units disabled and
+says so in cloud-init's output. A tenant who adds such an agent later should disable
+them: they start before it at every boot.
 
 A release publishes `strato-guest-identity-<arch>.tar.gz` and
 `guest-identity-manifest.json`. `GuestIdentityBootstrap` renders the installer,

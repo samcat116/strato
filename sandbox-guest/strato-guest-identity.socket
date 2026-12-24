@@ -2,7 +2,8 @@
 Description=Strato Guest Identity (SPIFFE Workload API socket)
 Documentation=https://github.com/samcat116/strato/blob/main/sandbox-guest/README.md#vm-guest-identity-str-172
 # systemd replaces whatever is at the path it binds. If this VM runs a SPIRE
-# agent of its own there, leave it alone.
+# agent of its own there, leave it alone. This only helps while that agent runs;
+# the installer does not enable these units where it finds one.
 ConditionPathExists=!/run/spire/sockets/agent.sock
 
 [Socket]
