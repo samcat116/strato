@@ -256,5 +256,4 @@ struct MockStorageBackendTests {
             attachment: .file(path: attachment.filePath, format: DiskFormat(volumePath: attachment.filePath)))
         #expect(info.virtualSize == 1024)
     }
-
 }
