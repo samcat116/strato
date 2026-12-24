@@ -33,29 +33,42 @@ memory on a shared mapping when it restores through UFFD.
 
 ### What the prototype measured
 
-Firecracker 1.16.1 restored a 128 MiB guest many times over. Each guest read
-16 MiB of the snapshot's data and checked its contents, then wrote 4 MiB. The
-figures are megabytes of host memory per sandbox (PSS), including Firecracker
-itself.
+One host restored a 128 MiB guest 1, 10 and 100 times with each approach, three
+rounds each. Every guest read 16 MiB of the snapshot's data and checked its
+contents, then wrote 4 MiB. The host had an AMD Ryzen 9 8945HX, 29 GB of memory,
+NVMe, btrfs, kernel 7.0 and Firecracker 1.16.1. These are the results for 100
+guests; where the rounds differed, the range is given.
 
-| Restore | Sandboxes | After reading | After writing | Host memory used in total |
-|---|---|---|---|---|
-| A copy per sandbox (before) | 10 | 24.5 | 24.5 | 274 |
-| Page server | 10 | 19.1 | 19.1 | 114 |
-| One shared file | 10 | 3.7 | 7.3 | 13 |
-| A copy per sandbox (before) | 100 | 24.6 | 24.7 | 3,879 |
-| One shared file | 100 | 1.2 | 5.2 | 653 |
+| 100 guests | One shared file | A copy each (before) | Page server |
+|---|---|---|---|
+| Page cache | 73 MB | 7,344 MB | 73 MB |
+| Read from disk | 73 MB | 7,344 MB | 73 MB |
+| Memory the host can't reclaim, after reading | 223 MB | 243 MB | 2,027 MB |
+| The same, after writing | 623 MB | 645 MB | 2,027 MB |
+| Restored one by one, until all answer | 580–584 ms | 3,338–3,368 ms | 1,092–1,108 ms |
+| Restored all at once, until all answer | 85–106 ms | 1,068–1,080 ms | 157–163 ms |
+| First touch of a page, median | 1.9 µs | 3.1 µs | 19.9 µs |
 
-The last column leaves out page cache, which the host can reclaim. With the
-shared file, no guest saw another's writes, and the file's SHA-256 was unchanged
-after 100 guests had written to their memory.
+- **The gain over copies is page cache, disk reads and speed.** Memory the host
+  can't reclaim hardly changes, because an unmodified page was never pinned.
+  But under pressure, evicting a copy's cache means reading it again from disk.
+- **A single restore gains nothing.** One guest costs the same with the shared
+  file and with a copy. The page server is a little slower even then.
+- **The page server pins every page it hands out**, and used 2.6 s of CPU time
+  for 100 guests (some of it for a check after the measurements).
+- No guest saw another's writes, and the file's SHA-256 was unchanged after all
+  45 runs. A jailed Firecracker with its own uid loaded the root-owned, read-only
+  hard link.
 
-When the page server was killed, its guest froze on the next missing page.
-Firecracker stayed alive, held the descriptor open and reported nothing. The
-other guest was not affected.
+The agent's own code then ran on the same host. Two warm starts of one project
+loaded the same inode, and so did two forks of one checkpoint. A sandbox of
+another project and one without a scope did not. The guests could not see each
+other's files in memory, a fork kept running after its checkpoint was deleted,
+and no shared file was left once the sandboxes were gone.
 
-The host was a KVM machine emulated in software. That does not change how memory
-is counted, but its timings mean nothing, so none are given here.
+An earlier run in an emulated KVM host also killed the page server. Its guest
+froze on the next missing page, while Firecracker stayed alive, held the
+descriptor open and reported nothing. The other guest was not affected.
 
 ## Decision
 
@@ -99,11 +112,11 @@ Build no page server.
 
 ## Alternatives considered
 
-- **A page server, as STR-273 proposed.** It uses more memory than a shared file,
-  and needs a watchdog so that a crash can't freeze a guest without anyone
-  noticing. It would make sense for memory that is not on the host, such as
-  loading a checkpoint from object storage on demand, or for checking each page
-  as it is read.
+- **A page server, as STR-273 proposed.** It pins three times the memory of a
+  shared file or more, touches new pages ten times slower, and needs a watchdog
+  so that a crash can't freeze a guest without anyone noticing. It would make
+  sense for memory that is not on the host, such as loading a checkpoint from
+  object storage on demand, or for checking each page as it is read.
 - **Kernel same-page merging (KSM).** It finds equal pages by scanning, so it
   costs CPU, acts late, and merges across projects unless it is kept from doing so.
 - **Sharing one base across all projects.** Warm templates hold no tenant data,
