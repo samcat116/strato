@@ -779,6 +779,9 @@ extension NetworkServiceLinux {
         let topologyFailures = networkFailures
 
         #if os(Linux)
+        // Now that each router has its own address, and before the advertisers, so
+        // that this pass already announces what moved.
+        await moveRoutersAtRoutedSite(current, protected: protected, failures: topologyFailures)
         do {
             try await reconcileGatewayWatch()
         } catch {

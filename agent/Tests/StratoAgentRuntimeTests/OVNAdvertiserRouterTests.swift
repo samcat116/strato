@@ -105,6 +105,22 @@ final class OVNAdvertiserRouterTests {
         }
     }
 
+    @Test("A switch port that has to be made again brings a new router port with it")
+    func replacesBothPorts() async throws {
+        try await withUplinkSwitch { agent, manager in
+            try await agent.reconcileAdvertiserRouters(site: Self.site(.bgp), chassis: ["h1"])
+            let port = try #require(await manager.getLogicalRouterPort(named: "lrp-adv-h1"))
+            try await manager.deleteLogicalSwitchPort(named: "lsp-adv-h1-router")
+
+            // `ovn-controller` would announce nothing if the switch's port came last.
+            try await agent.reconcileAdvertiserRouters(site: Self.site(.bgp), chassis: ["h1"])
+            #expect(try await manager.getLogicalSwitchPort(named: "lsp-adv-h1-router") != nil)
+            let replaced = try #require(await manager.getLogicalRouterPort(named: "lrp-adv-h1"))
+            #expect(replaced.uuid != port.uuid)
+            #expect(try await manager.getLogicalRouters().map(\.ports) == [[try #require(replaced.uuid)]])
+        }
+    }
+
     @Test("A host that leaves loses its router, and a LAN site has none", arguments: [SiteUplinkType.lan, nil])
     func removesRouters(type: SiteUplinkType?) async throws {
         try await withUplinkSwitch { agent, manager in

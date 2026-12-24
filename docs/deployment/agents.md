@@ -120,6 +120,11 @@ config that Strato didn't write, the installer says so and leaves both files
 alone; the same goes for `manage = false` under `[frr]` in the agent's config. To
 add FRR to a host set up before this, run the installer again.
 
+On Ubuntu 26.04, AppArmor's profile for `vrrpd` lacks a permission that peered sites
+need. The agent adds `capability net_raw,` to `/etc/apparmor.d/local/vrrpd` when a
+host becomes part of a peered site. If you manage FRR yourself, add that line, run
+`apparmor_parser --replace /etc/apparmor.d/vrrpd` and restart FRR.
+
 ## Enrolling a node
 
 Enrollment is one API call — or **Agents → Add Agent** in the web UI:
@@ -666,8 +671,10 @@ inside the container.
 
 Since STR-436, projects with external access at a site share one OVN switch to the
 provider network. A project that had external access before keeps a switch of its
-own until you move it. Both layouts work, so there is no hurry, but failover
-between gateway hosts and routed uplinks need the shared one.
+own until you move it. Both layouts work on a LAN, so there is no hurry, but failover
+between gateway hosts needs the shared one. At a site that is routed over BGP or
+between hosts, projects move by themselves and are not checked. The site's Uplink
+dialog names a project that couldn't move, and why.
 
 1. Update all agents of the site.
 2. Give the site a range of uplink addresses if it has none: **Sites**, the site's
