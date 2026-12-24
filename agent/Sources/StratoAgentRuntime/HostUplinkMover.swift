@@ -181,6 +181,8 @@ struct HostUplinkMover {
     {
         do {
             let current = try await link(device).addressing
+            let other = device == record.card ? record.bridge : record.card
+            if let left = try await leftover(on: other, record) { return left }
             if let missing = record.addressing.missing(from: current) { return "\(device) lacks \(missing)" }
             for gateway in record.addressing.gateways.sorted() {
                 guard try await answers(gateway, on: device) else { return "The gateway \(gateway) does not answer" }
@@ -193,6 +195,17 @@ struct HostUplinkMover {
         } catch {
             return error.localizedDescription
         }
+    }
+
+    /// A default route that stayed on the device that the host left would take part
+    /// of the traffic. Nil without one, also when the device is gone.
+    private func leftover(on device: String, _ record: HostUplinkMoveRecord) async throws -> String? {
+        guard FileManager.default.fileExists(atPath: "/sys/class/net/\(device)") else { return nil }
+        let current = try await link(device).addressing
+        let routes = current.routes.intersection(record.addressing.routes).map(\.description).sorted()
+        guard !routes.isEmpty else { return nil }
+        await clear(device, record)
+        return "\(device) still has the route \(routes.joined(separator: ", "))"
     }
 
     /// Only the neighbor lookup counts: many routers don't answer pings.
@@ -378,6 +391,18 @@ struct HostUplinkMover {
         await disarmRecovery()
     }
 
+    /// Take the host's addresses and routes off the device that it leaves. networkd
+    /// forgets routes that it added before it was restarted, when the host has FRR
+    /// (`ManageForeignRoutes=no`). Traffic would go on using them.
+    private func clear(_ device: String, _ record: HostUplinkMoveRecord) async {
+        _ = await succeeds("ip", ["addr", "flush", "dev", device])
+        for table in Set(record.addressing.routes.map(\.table)).union(["main"]).sorted() {
+            for family in ["-4", "-6"] {
+                _ = await succeeds("ip", [family, "route", "flush", "dev", device, "table", table])
+            }
+        }
+    }
+
     private func waitForLock() async throws -> HostUplinkLock? {
         for _ in 0..<100 {
             if let lock = try store.lock() { return lock }
@@ -399,6 +424,7 @@ struct HostUplinkMover {
         }
         // The host is off the network from here until networkd has read the files.
         _ = try await vsctl(plan.attachArguments(moveID: record.id))
+        await clear(record.card, record)
         try await run("networkctl", ["reload"])
     }
 
@@ -558,7 +584,7 @@ struct HostUplinkMover {
             try await run("networkctl", ["reload"])
         }
         // A bridge that stays would answer for the host's addresses too.
-        _ = await succeeds("ip", ["addr", "flush", "dev", record.bridge])
+        await clear(record.bridge, record)
         try await run("networkctl", ["reconfigure", record.card])
     }
 
