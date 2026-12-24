@@ -160,10 +160,6 @@ export default defineConfig({
         text: 'Cutovers and Validation',
         collapsed: true,
         items: [
-          { text: 'Membership Role Cutover', link: '/deployment/membership-role-cutover' },
-          { text: 'Credential Restriction Cutover', link: '/runbooks/credential-restriction-cutover' },
-          { text: 'VM Boot-Volume Cutover', link: '/operations/vm-boot-volume-cutover' },
-          { text: 'Volume Replica Cutover', link: '/operations/volume-replica-cutover' },
           { text: 'QEMU Block Policy Benchmark', link: '/operations/qemu-block-policy-benchmark' }
         ]
       },

@@ -316,9 +316,7 @@ see "Conditions are not implemented yet" below.
 - **`role_bindings` is the sole grant store.** Project user grants and group
   grants have no relational mirror tables. `user_organizations` remains
   because bare organization membership is an identity fact; its nullable
-  `role_id` is display metadata and never an authorization input. See the
-  [membership role cutover runbook](/deployment/membership-role-cutover) for
-  the preflight inventory and post-migration checks.
+  `role_id` is display metadata and never an authorization input.
 - **Which nodes have a write surface.** Org grants go through the org members
   API, project grants through the project members/groups APIs, and folder
   grants through `/api/organizations/{orgID}/ous/{ouID}/members` and
