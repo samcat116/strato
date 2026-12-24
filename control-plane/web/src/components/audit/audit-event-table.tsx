@@ -22,6 +22,9 @@ const EXECUTION_EVENT_LABELS: Record<string, string> = {
   "vm.exec.requested": "VM exec requested",
   "vm.exec.started": "VM exec started",
   "vm.exec.ended": "VM exec ended",
+  "sandbox.exec.requested": "Sandbox command requested",
+  "sandbox.exec.started": "Sandbox command started",
+  "sandbox.exec.ended": "Sandbox command ended",
 };
 
 function executionArguments(event: AuditEvent): string | undefined {

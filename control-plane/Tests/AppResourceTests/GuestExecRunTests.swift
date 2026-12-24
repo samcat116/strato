@@ -152,4 +152,41 @@ struct GuestExecRunTests {
             }
         }
     }
+
+    @Test("A run leaves audit events that name the API key, the command and its exit code")
+    func recordsWhoRanWhat() async throws {
+        try await withExecReplicas { replicas in
+            let db = replicas.edge.db
+            let user = try #require(try await User.find(replicas.fixture.userID, on: db))
+            let key = try await user.generateAPIKey(on: db, name: "coding agent")
+            let keyID = try #require(
+                try await APIKey.query(on: db).filter(\.$name == "coding agent").first()
+            ).requireID()
+
+            async let response = run(RunBody(command: ["/bin/ls", "-la"]), key: key, in: replicas)
+            let sessionID = try await start(in: replicas)
+            try replicas.fixture.report(GuestExecExitMessage(sessionId: sessionID, exitCode: 2))
+            #expect(try await response.status == .ok)
+
+            await replicas.edge.audit.flush()
+            let events = try await AuditEvent.query(on: db).filter(\.$eventType ~~ "sandbox.exec.").all()
+            #expect(
+                Set(events.map(\.eventType)) == [
+                    "sandbox.exec.requested", "sandbox.exec.started", "sandbox.exec.ended",
+                ])
+            #expect(events.count == 3)
+            for event in events {
+                #expect(event.apiKeyID == keyID)
+                #expect(event.userID == user.id)
+                #expect(event.organizationID != nil)
+                #expect(event.resourceType == "sandboxes")
+                #expect(event.resourceID == replicas.fixture.sandboxID.uuidString)
+                #expect(event.action == "sandbox:exec")
+                #expect(event.metadata?["correlationID"] == sessionID)
+                #expect(event.metadata?["argv"] == #"["/bin/ls","-la"]"#)
+            }
+            let ended = try #require(events.first { $0.eventType == "sandbox.exec.ended" })
+            #expect(ended.metadata?["exitCode"] == "2")
+        }
+    }
 }

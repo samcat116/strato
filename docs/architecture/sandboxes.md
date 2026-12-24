@@ -512,6 +512,34 @@ sandbox (the `vm_log` anti-spoofing rule) and pushes to Loki with labels
 `GET /api/sandboxes/:id/logs` queries them back, mirroring the VM logs
 endpoint.
 
+### What commands leave behind
+
+Every command run in a sandbox appends `sandbox.exec.requested`, `.started` and
+`.ended` [audit events](../deployment/audit-logging.md#guest-execution-metadata):
+who, with which API key, the exact argv, and the exit code (STR-320). They are
+audit events and not `resource_events` rows because a command changes no desired
+state: such a row would be taken for the mutation that last converged.
+
+What a command reads and prints is copied to Loki by the replica that serves its
+client (`SandboxExecRecording`), with the labels `sandbox_id`, `stream` (`stdout`,
+`stderr` or `stdin`) and `source: exec`. The session id is packed into the line
+instead of being a label, because Loki limits active streams and an agent runs
+many commands. In Grafana:
+`{sandbox_id="…", source="exec"} | unpack | session_id="…"`.
+`GET /api/sandboxes/:id/logs?source=exec&sessionId=…` returns the same, and
+needs `sandbox:exec` besides `sandbox:read`.
+
+- Commands with a terminal are not recorded, because a terminal echoes what a
+  person types, secrets included. Their audit events are still written.
+- A session records at most 1 MiB of output and 64 KiB of input, then says that
+  it stopped. Its environment is never recorded, but secrets in arguments, input
+  or output are.
+- A run records what it returns; output past its `maxOutputBytes` may be missing.
+- Like workload logs, recordings are best effort: lines are dropped while Loki is
+  down, and retention is Loki's. Without `LOKI_ENDPOINT` only the audit events
+  remain.
+- VM commands are never copied to Loki.
+
 ### Control-plane surface
 
 - `POST /api/sandboxes/:id/exec` — guarded by the `exec` permission (an
@@ -539,6 +567,8 @@ endpoint.
   `GuestExecCapture` instead of a browser. A client that disconnects doesn't
   stop the command; its timeout does. Proxies in front of the API need a
   request timeout above the longest `timeoutSeconds` in use.
+  An agent tool should have its own API key that can only do this; see
+  [IAM](./iam.md#the-workload-registry-issue-491).
 - `POST /api/vms/:id/exec` and `GET
   /api/vms/:id/exec/:sessionId/attach` — the same mint/attach exchange for a
   running VM, guarded and re-checked with `vm:exec`. The pending session keeps

@@ -6202,8 +6202,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Query a sandbox's workload logs
-         * @description Sandbox workload stdout/stderr shipped by the agent and stored in Loki. Returns an empty array when the deployment has no Loki endpoint configured.
+         * Query a sandbox's logs
+         * @description By default the sandbox workload's stdout/stderr. With `source=exec`, what commands run in the sandbox read and printed, which also requires sandbox:exec. Commands with a terminal are not recorded. Logs are stored in Loki. Returns an empty array when the deployment has no Loki endpoint configured.
          */
         get: operations["listSandboxLogs"];
         put?: never;
@@ -23125,6 +23125,9 @@ export interface operations {
                 start?: components["parameters"]["LogStartQuery"];
                 /** @description End of the time range, as a Unix timestamp in seconds. */
                 end?: components["parameters"]["LogEndQuery"];
+                source?: "workload" | "exec";
+                /** @description Only this exec session. Requires `source=exec`. */
+                sessionId?: string;
             };
             header?: never;
             path: {

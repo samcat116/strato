@@ -1,16 +1,24 @@
 import Fluent
 import Foundation
+import StratoShared
 import Vapor
 
-/// Immutable attribution retained from the request that accepted a VM guest
+/// The kind of guest an execution ran in, spelled as audit `resourceType`.
+enum GuestExecutionResource: String, Codable, Sendable {
+    case virtualMachine = "vms"
+    case sandbox = "sandboxes"
+}
+
+/// Immutable attribution retained from the request that accepted a guest
 /// execution. Durable commands persist these fields on `VMCommandExecution`;
 /// interactive sessions carry the same value through their in-memory lifecycle.
 ///
 /// The deliberately narrow shape is also the privacy boundary: environment,
 /// working directory, terminal input/output, and wire frames cannot enter an
 /// audit record through this context.
-struct VMGuestExecutionAuditContext: Codable, Sendable {
-    let vmID: UUID
+struct GuestExecutionAuditContext: Codable, Sendable {
+    let resource: GuestExecutionResource
+    let resourceID: UUID
     let organizationID: UUID?
     let userID: UUID?
     let username: String?
@@ -21,7 +29,8 @@ struct VMGuestExecutionAuditContext: Codable, Sendable {
     let argv: [String]
 
     init(
-        vmID: UUID,
+        resource: GuestExecutionResource = .virtualMachine,
+        resourceID: UUID,
         organizationID: UUID? = nil,
         userID: UUID? = nil,
         username: String? = nil,
@@ -31,7 +40,8 @@ struct VMGuestExecutionAuditContext: Codable, Sendable {
         correlationID: String,
         argv: [String]
     ) {
-        self.vmID = vmID
+        self.resource = resource
+        self.resourceID = resourceID
         self.organizationID = organizationID
         self.userID = userID
         self.username = username
@@ -48,7 +58,7 @@ struct VMGuestExecutionAuditContext: Codable, Sendable {
 /// Callers own execution state transitions. This component owns only canonical
 /// event names, metadata encoding, privacy bounds, and fail-open delivery through
 /// `AuditService`.
-enum VMGuestExecutionAudit {
+enum GuestExecutionAudit {
     enum CommandOutcome: String, Sendable {
         case exited
         case failed
@@ -70,17 +80,18 @@ enum VMGuestExecutionAudit {
     private static let maxReasonInputScalars = maxReasonCharacters * 4
 
     /// Build the request-owned context without making an audit-only database
-    /// lookup part of execution acceptance. VM authorization has already
+    /// lookup part of execution acceptance. Authorization has already
     /// resolved and cached the resource's project-to-organization chain; a
     /// missing/truncated cache entry leaves `organizationID` absent while every
     /// other attribution field still lands.
     static func makeContext(
-        vmID: UUID,
+        resource: GuestExecutionResource = .virtualMachine,
+        resourceID: UUID,
         projectID: UUID,
         correlationID: String,
         argv: [String],
         on request: Request
-    ) -> VMGuestExecutionAuditContext {
+    ) -> GuestExecutionAuditContext {
         let projectNode = IAMNode(type: .project, id: projectID)
         let organizationID = request.iamCache.chain(of: projectNode)?.chain.first {
             $0.type == .organization
@@ -88,16 +99,18 @@ enum VMGuestExecutionAudit {
 
         if organizationID == nil {
             request.logger.warning(
-                "VM organization was absent from the authorization cache for guest execution audit",
+                "The organization was absent from the authorization cache for guest execution audit",
                 metadata: [
-                    "strato.vm.id": .string(vmID.uuidString),
+                    LogMetadata.guestResourceIDKey(for: resource == .sandbox ? .sandbox : .virtualMachine): .string(
+                        resourceID.uuidString),
                     "strato.project.id": .string(projectID.uuidString),
                 ])
         }
 
         let user = request.auth.get(User.self)
-        return VMGuestExecutionAuditContext(
-            vmID: vmID,
+        return GuestExecutionAuditContext(
+            resource: resource,
+            resourceID: resourceID,
             organizationID: organizationID,
             userID: user?.id,
             username: user?.username,
@@ -111,20 +124,20 @@ enum VMGuestExecutionAudit {
     /// Accepted-only request fact. Authorization and validation refusals remain
     /// in the generic `api.request` trail, which surrounds authorization.
     static func makeCommandRequestedRecord(
-        _ context: VMGuestExecutionAuditContext
+        _ context: GuestExecutionAuditContext
     ) -> AuditRecord {
         makeRecord(
             .vmCommandRequested,
             context: context,
             action: "vm:runCommand",
             method: "POST",
-            path: "/api/vms/\(context.vmID.uuidString)/actions/run",
+            path: "/api/vms/\(context.resourceID.uuidString)/actions/run",
             status: 202,
             metadata: metadata(context: context, outcome: "accepted", phase: "requested"))
     }
 
     static func makeCommandCompletedRecord(
-        _ context: VMGuestExecutionAuditContext,
+        _ context: GuestExecutionAuditContext,
         outcome: CommandOutcome,
         exitCode: Int? = nil,
         reason: String? = nil,
@@ -145,44 +158,46 @@ enum VMGuestExecutionAudit {
                 correctsOutcome: correctsOutcome?.rawValue))
     }
 
-    /// Accepted-only mint fact. A WebSocket attach does not create another
-    /// request event; its agent-confirmed lifecycle begins at `vm.exec.started`.
+    /// Accepted-only fact. A WebSocket attach does not create another request
+    /// event; its agent-confirmed lifecycle begins at `*.exec.started`.
+    ///
+    /// - Parameter route: `exec`, or `exec/run` for a run to completion.
     static func makeExecRequestedRecord(
-        _ context: VMGuestExecutionAuditContext
+        _ context: GuestExecutionAuditContext, route: String = "exec"
     ) -> AuditRecord {
         makeRecord(
-            .vmExecRequested,
+            context.resource == .sandbox ? .sandboxExecRequested : .vmExecRequested,
             context: context,
-            action: "vm:exec",
+            action: execAction(context),
             method: "POST",
-            path: "/api/vms/\(context.vmID.uuidString)/exec",
-            status: 201,
+            path: "/api/\(context.resource.rawValue)/\(context.resourceID.uuidString)/\(route)",
+            status: route == "exec" ? 201 : 200,
             metadata: metadata(context: context, outcome: "accepted", phase: "requested"))
     }
 
     static func makeExecStartedRecord(
-        _ context: VMGuestExecutionAuditContext,
+        _ context: GuestExecutionAuditContext,
         timestamp: Date = Date()
     ) -> AuditRecord {
         makeRecord(
-            .vmExecStarted,
+            context.resource == .sandbox ? .sandboxExecStarted : .vmExecStarted,
             context: context,
-            action: "vm:exec",
+            action: execAction(context),
             timestamp: timestamp,
             metadata: metadata(context: context, outcome: "started", phase: "started"))
     }
 
     static func makeExecEndedRecord(
-        _ context: VMGuestExecutionAuditContext,
+        _ context: GuestExecutionAuditContext,
         outcome: ExecEndOutcome,
         exitCode: Int? = nil,
         reason: String? = nil,
         timestamp: Date = Date()
     ) -> AuditRecord {
         makeRecord(
-            .vmExecEnded,
+            context.resource == .sandbox ? .sandboxExecEnded : .vmExecEnded,
             context: context,
-            action: "vm:exec",
+            action: execAction(context),
             timestamp: timestamp,
             metadata: metadata(
                 context: context,
@@ -192,9 +207,13 @@ enum VMGuestExecutionAudit {
                 reason: reason))
     }
 
+    private static func execAction(_ context: GuestExecutionAuditContext) -> String {
+        context.resource == .sandbox ? "sandbox:exec" : "vm:exec"
+    }
+
     private static func makeRecord(
         _ type: AuditEventType,
-        context: VMGuestExecutionAuditContext,
+        context: GuestExecutionAuditContext,
         action: String,
         method: String? = nil,
         path: String? = nil,
@@ -212,8 +231,8 @@ enum VMGuestExecutionAudit {
             method: method,
             path: path,
             status: status,
-            resourceType: "vms",
-            resourceID: context.vmID.uuidString,
+            resourceType: context.resource.rawValue,
+            resourceID: context.resourceID.uuidString,
             action: action,
             sourceIP: context.sourceIP,
             adminBypass: context.adminBypass,
@@ -221,7 +240,7 @@ enum VMGuestExecutionAudit {
     }
 
     private static func metadata(
-        context: VMGuestExecutionAuditContext,
+        context: GuestExecutionAuditContext,
         outcome: String,
         phase: String,
         exitCode: Int? = nil,

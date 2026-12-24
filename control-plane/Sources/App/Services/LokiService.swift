@@ -53,6 +53,29 @@ actor LokiService {
             })
     }
 
+    /// The session id travels inside the line, in the format Loki's `unpack`
+    /// reads. As a label it would open new streams for every command, and Loki
+    /// limits how many are active.
+    nonisolated static func sandboxExecBatch(_ lines: [SandboxExecLogLine]) throws -> LokiPushRequest {
+        struct Packed: Encodable {
+            let _entry: String
+            let session_id: String
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
+        return try batch(
+            lines.map { line in
+                let packed = try encoder.encode(Packed(_entry: line.text, session_id: line.sessionID))
+                return (
+                    [
+                        "service_name": "strato-agent", "sandbox_id": line.sandboxID, "stream": line.stream,
+                        "source": SandboxLogSource.exec.rawValue,
+                    ],
+                    line.timestamp, String(decoding: packed, as: UTF8.self)
+                )
+            })
+    }
+
     private nonisolated static func batch(_ lines: [([String: String], Date, String)]) throws -> LokiPushRequest {
         var streams: [LokiStream] = []
         for (labels, timestamp, message) in lines {
@@ -76,6 +99,10 @@ actor LokiService {
 
     func pushSandboxLogs(_ messages: [SandboxLogMessage]) async throws {
         try await push(Self.sandboxBatch(messages))
+    }
+
+    func pushSandboxExecLogs(_ lines: [SandboxExecLogLine]) async throws {
+        try await push(Self.sandboxExecBatch(lines))
     }
 
     /// Failures reach the ingestor's circuit breaker. Do not log per line or
@@ -132,15 +159,24 @@ actor LokiService {
         )
     }
 
-    /// Query workload logs for a specific sandbox (issue #423).
+    /// Query one kind of logs for a specific sandbox (issue #423).
+    /// `sessionID` narrows exec logs to one command.
     func querySandboxLogs(
         sandboxId: String,
+        source: SandboxLogSource = .workload,
+        sessionID: UUID? = nil,
         start: Date? = nil,
         end: Date? = nil,
         limit: Int = 100,
         direction: QueryDirection = .backward
     ) async throws -> [LogEntry] {
-        let query = "{sandbox_id=\"\(sandboxId)\"}"
+        var query = "{sandbox_id=\"\(sandboxId)\", source=\"\(source.rawValue)\"}"
+        if source == .exec {
+            // The text filter runs before the lines are parsed.
+            if let sessionID { query += " |= `\(sessionID.uuidString)`" }
+            query += " | unpack"
+            if let sessionID { query += " | session_id=`\(sessionID.uuidString)`" }
+        }
         return try await executeQuery(
             query: query,
             start: start,
@@ -198,23 +234,33 @@ actor LokiService {
         let decoder = JSONDecoder()
         let lokiResponse = try decoder.decode(LokiQueryResponse.self, from: body)
 
-        return lokiResponse.data.result.flatMap { stream in
-            stream.values.map { value in
-                // value[0] is timestamp in nanoseconds as string, value[1] is the log line
-                let timestampNanos = Double(value[0]) ?? 0
-                let timestamp = Date(timeIntervalSince1970: timestampNanos / 1_000_000_000)
+        return Self.entries(of: lokiResponse, direction: direction)
+    }
 
-                return LogEntry(
-                    timestamp: timestamp,
-                    message: value[1],
-                    labels: stream.stream
-                )
-            }
+    /// Loki orders lines within a stream only, so streams are merged here.
+    static func entries(of response: LokiQueryResponse, direction: QueryDirection) -> [LogEntry] {
+        // value[0] is the timestamp in nanoseconds as a string, value[1] is the log line.
+        let lines = response.data.result.flatMap { stream in
+            stream.values.map { (nanoseconds: Int64($0[0]) ?? 0, line: $0[1], labels: stream.stream) }
+        }
+        let sorted = lines.sorted {
+            direction == .forward ? $0.nanoseconds < $1.nanoseconds : $0.nanoseconds > $1.nanoseconds
+        }
+        return sorted.map {
+            LogEntry(
+                timestamp: Date(timeIntervalSince1970: Double($0.nanoseconds) / 1_000_000_000), message: $0.line,
+                labels: $0.labels)
         }
     }
 }
 
 // MARK: - Supporting Types
+
+/// Which of a sandbox's logs: its workload's, or those of commands run in it.
+enum SandboxLogSource: String, Sendable {
+    case workload
+    case exec
+}
 
 enum QueryDirection: String {
     case forward = "forward"

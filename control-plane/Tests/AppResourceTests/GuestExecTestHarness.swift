@@ -397,13 +397,14 @@ struct ExecFixture: Sendable {
     }
 
     func mint(
-        _ kind: GuestResourceKind, port: Int, outputMode: ExecTestOutputMode = .multiplexed, on app: Application
+        _ kind: GuestResourceKind, port: Int, tty: Bool = false, outputMode: ExecTestOutputMode = .multiplexed,
+        on app: Application
     ) async throws -> ClientResponse {
         try await app.client.post(URI(string: "http://127.0.0.1:\(port)\(path(kind))/exec")) { req in
             req.headers.bearerAuthorization = .init(token: apiKey)
             try req.content.encode(
                 ExecMintRequest(
-                    command: ["/bin/cat"], env: nil, workingDir: nil, tty: false, rows: nil, cols: nil,
+                    command: ["/bin/cat"], env: nil, workingDir: nil, tty: tty, rows: nil, cols: nil,
                     outputMode: outputMode.rawValue))
         }
     }

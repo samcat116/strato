@@ -224,6 +224,7 @@ extension Application {
     func shutdownWorkloadLogIngestors() {
         storage[SandboxLogIngestorKey.self]?.shutdown()
         storage[VMLogIngestorKey.self]?.shutdown()
+        sandboxExecLogIngestorIfCreated?.shutdown()
     }
 
     var sandboxLogIngestor: SandboxLogIngestor {

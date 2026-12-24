@@ -70,6 +70,11 @@ enum AuditEventType: String, Sendable {
     case vmExecStarted = "vm.exec.started"
     /// An interactive VM exec session reached its first terminal transition.
     case vmExecEnded = "vm.exec.ended"
+    /// The same three facts for a sandbox, whether a client attaches to the
+    /// command or one request runs it to its end.
+    case sandboxExecRequested = "sandbox.exec.requested"
+    case sandboxExecStarted = "sandbox.exec.started"
+    case sandboxExecEnded = "sandbox.exec.ended"
 }
 
 // MARK: - Record

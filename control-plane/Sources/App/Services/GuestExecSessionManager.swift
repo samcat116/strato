@@ -65,10 +65,9 @@ final class GuestExecSessionManager: @unchecked Sendable {
         let rows: Int?
         let cols: Int?
         let outputMode: GuestExecOutputMode
-        /// Immutable VM-only attribution retained until every asynchronous
-        /// lifecycle fact has been emitted. Sandbox exec deliberately leaves
-        /// this nil and never produces `vm.exec.*` audit events.
-        let auditContext: VMGuestExecutionAuditContext?
+        /// Immutable attribution retained until every asynchronous lifecycle
+        /// fact has been emitted.
+        let auditContext: GuestExecutionAuditContext?
         let createdAt: Date
         let expiresAt: Date
         /// Whether the coordination store holds this session too. It is then
@@ -78,7 +77,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
         init(
             sessionId: String, resourceKind: GuestResourceKind, resourceId: String, agentKey: String, userId: String,
             command: [String], env: [String: String]?, workingDir: String?, tty: Bool, rows: Int?, cols: Int?,
-            outputMode: GuestExecOutputMode, auditContext: VMGuestExecutionAuditContext?, createdAt: Date,
+            outputMode: GuestExecOutputMode, auditContext: GuestExecutionAuditContext?, createdAt: Date,
             expiresAt: Date
         ) {
             self.sessionId = sessionId
@@ -106,11 +105,13 @@ final class GuestExecSessionManager: @unchecked Sendable {
         let agentKey: String
         let userId: String
         let outputMode: GuestExecOutputMode
-        let auditContext: VMGuestExecutionAuditContext?
+        let auditContext: GuestExecutionAuditContext?
         var agentConfirmedStarted: Bool
         var agentConfirmedStartedAt: Date?
         let attachedAt: Date
         var lastActivityAt: Date
+        /// Set when what the command reads and prints is recorded.
+        let recording: SandboxExecRecording?
     }
 
     init(app: Application) {
@@ -134,7 +135,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
         rows: Int?,
         cols: Int?,
         outputMode: GuestExecOutputMode = .raw,
-        auditContext: VMGuestExecutionAuditContext? = nil,
+        auditContext: GuestExecutionAuditContext? = nil,
         now: Date = Date()
     ) -> PendingExecSession {
         let session = PendingExecSession(
@@ -356,7 +357,11 @@ final class GuestExecSessionManager: @unchecked Sendable {
                 agentConfirmedStarted: false,
                 agentConfirmedStartedAt: nil,
                 attachedAt: now,
-                lastActivityAt: now
+                lastActivityAt: now,
+                recording: pending.resourceKind == .sandbox && !pending.tty
+                    ? app.recordSandboxExec(
+                        sandboxID: pending.resourceId, sessionID: sessionId, agentKey: pending.agentKey)
+                    : nil
             )
             frontends[sessionId] = frontend
             if let output {
@@ -394,7 +399,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
     /// the only one allowed to append `vm.exec.ended`.
     func endSession(
         sessionId: String,
-        outcome: VMGuestExecutionAudit.ExecEndOutcome,
+        outcome: GuestExecutionAudit.ExecEndOutcome,
         exitCode: Int? = nil,
         reason: String? = nil,
         timestamp: Date? = nil
@@ -657,7 +662,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
         // Timed out, or the caller was cancelled. The agent's answer to the
         // close releases the sandbox's activity lease.
         try? await sendExecClose(sessionId: sessionId, reason: "command timed out")
-        await endSession(sessionId: sessionId, outcome: .terminated, reason: "command timed out")
+        await endSession(sessionId: sessionId, outcome: .timedOut, reason: "command timed out")
         return RunResult(output: capture.output, exitCode: nil)
     }
 
@@ -666,6 +671,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
         guard let session = getSession(sessionId: sessionId) else {
             throw GuestExecSessionError.sessionNotFound(sessionId)
         }
+        if let data { session.recording?.append(data, stream: "stdin") }
         let message: GuestExecInputMessage
         if let data {
             message = GuestExecInputMessage(sessionId: sessionId, rawData: data, eof: eof)
@@ -805,7 +811,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
             if let context = session.auditContext,
                 let startedAt = session.agentConfirmedStartedAt
             {
-                let auditRecord = VMGuestExecutionAudit.makeExecStartedRecord(
+                let auditRecord = GuestExecutionAudit.makeExecStartedRecord(
                     context,
                     timestamp: startedAt)
                 await app.audit.recordFailOpen(auditRecord)
@@ -840,11 +846,12 @@ final class GuestExecSessionManager: @unchecked Sendable {
     /// terminal contract; multiplexed sessions receive one stream tag byte
     /// followed by the exact agent payload.
     func handleOutput(sessionId: String, fromAgentKey agentKey: String, stream: String, data: Data) {
-        let capture = lock.withLock { () -> GuestExecCapture? in
-            guard sessions[sessionId]?.agentKey == agentKey, case .capture(let capture) = frontends[sessionId]
-            else { return nil }
-            return capture
+        let (recording, capture) = lock.withLock { () -> (SandboxExecRecording?, GuestExecCapture?) in
+            guard let session = sessions[sessionId], session.agentKey == agentKey else { return (nil, nil) }
+            guard case .capture(let capture) = frontends[sessionId] else { return (session.recording, nil) }
+            return (session.recording, capture)
         }
+        recording?.append(data, stream: stream)
         if let capture {
             capture.append(data, stream: stream)
             return
@@ -1059,6 +1066,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
         timestamp: Date?
     ) -> RemovedExecSession? {
         guard let session = sessions.removeValue(forKey: sessionId) else { return nil }
+        session.recording?.finish()
         terminationHandlers.removeValue(forKey: sessionId)
         terminationReasons.removeValue(forKey: sessionId)
         let observedAt = timestamp ?? Date()
@@ -1096,7 +1104,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
 
     private func recordEnded(
         _ removed: RemovedExecSession,
-        outcome: VMGuestExecutionAudit.ExecEndOutcome,
+        outcome: GuestExecutionAudit.ExecEndOutcome,
         exitCode: Int? = nil,
         reason: String? = nil
     ) async {
@@ -1104,7 +1112,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
         // can already be observed, so adding a database round trip before the
         // enqueue lets a consumer's audit flush miss this claimed terminal event.
         if let context = removed.session.auditContext {
-            let auditRecord = VMGuestExecutionAudit.makeExecEndedRecord(
+            let auditRecord = GuestExecutionAudit.makeExecEndedRecord(
                 context,
                 outcome: outcome,
                 exitCode: exitCode,

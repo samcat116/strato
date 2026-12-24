@@ -151,7 +151,7 @@ struct VMFleetRunController: RouteCollection {
 
     func confirm(req: Request) async throws -> Response {
         let body = try req.content.decodeValidated(VMFleetConfirmRequest.self)
-        let (id, audits) = try await req.db.transaction { db -> (UUID, [VMGuestExecutionAuditContext]) in
+        let (id, audits) = try await req.db.transaction { db -> (UUID, [GuestExecutionAuditContext]) in
             let fleet = try await owned(req: req, on: db)
             guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
             try await sql.raw("SELECT id FROM vm_fleet_runs WHERE id = \(bind: fleet.requireID()) FOR UPDATE").run()
@@ -169,7 +169,7 @@ struct VMFleetRunController: RouteCollection {
             let targets = targetIDs.isEmpty ? [] : try await VM.query(on: db).filter(\.$id ~~ targetIDs).all()
             try await VMExecSessionLimits.lockProjectBudgets(
                 projectIDs: targets.map { $0.$project.id }, on: db)
-            var audits: [VMGuestExecutionAuditContext] = []
+            var audits: [GuestExecutionAuditContext] = []
             for index in current.entries.indices where current.entries[index].state == "ready" {
                 do {
                     let vmID = current.entries[index].vmID
@@ -181,8 +181,8 @@ struct VMFleetRunController: RouteCollection {
                     execution.deadline = now.date.addingTimeInterval(7200)
                     try await execution.save(on: db)
                     audits.append(
-                        VMGuestExecutionAuditContext(
-                            vmID: execution.vmID,
+                        GuestExecutionAuditContext(
+                            resourceID: execution.vmID,
                             organizationID: execution.organizationID, userID: execution.actorID,
                             username: execution.actorUsername, apiKeyID: execution.apiKeyID,
                             sourceIP: execution.sourceIP, adminBypass: execution.adminBypass,
@@ -202,7 +202,7 @@ struct VMFleetRunController: RouteCollection {
             return (try current.requireID(), audits)
         }
         for audit in audits {
-            await req.audit.recordFailOpen(VMGuestExecutionAudit.makeCommandRequestedRecord(audit))
+            await req.audit.recordFailOpen(GuestExecutionAudit.makeCommandRequestedRecord(audit))
         }
         try await VMFleetRunDispatcher.advance(id: id, app: req.application)
         let fleet = try await owned(req: req, on: req.db)

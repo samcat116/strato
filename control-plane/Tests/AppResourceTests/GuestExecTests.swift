@@ -951,7 +951,7 @@ final class GuestExecTests {
         resourceKind: GuestResourceKind = .sandbox,
         resourceId: String = UUID().uuidString,
         userId: String = UUID().uuidString,
-        auditContext: VMGuestExecutionAuditContext? = nil,
+        auditContext: GuestExecutionAuditContext? = nil,
         now: Date = Date()
     ) -> GuestExecSessionManager.PendingExecSession {
         manager.createPendingSession(
@@ -975,9 +975,9 @@ final class GuestExecTests {
         vmID: UUID,
         sessionId: String,
         userID: UUID = UUID()
-    ) -> VMGuestExecutionAuditContext {
-        VMGuestExecutionAuditContext(
-            vmID: vmID,
+    ) -> GuestExecutionAuditContext {
+        GuestExecutionAuditContext(
+            resourceID: vmID,
             organizationID: UUID(),
             userID: userID,
             username: "exec-auditor",
