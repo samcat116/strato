@@ -289,6 +289,44 @@ public struct MTLSArtifactDownloader: Sendable {
         }
     }
 
+    /// An answer other than a certificate. The caller needs the status, which
+    /// decides whether the guest may keep the certificate it has.
+    public struct GuestCertificateRefusal: Error, Equatable, CustomStringConvertible {
+        public let status: Int
+        public let reason: String
+
+        public init(status: Int, reason: String) {
+            self.status = status
+            self.reason = reason
+        }
+
+        public var description: String { "HTTP \(status): \(reason)" }
+    }
+
+    /// Get or renew the certificate of a guest that is placed here (STR-167).
+    public func issueGuestCertificate(
+        controlPlaneBaseURL: String, collection: String, guestID: UUID, request body: GuestCertificateRequest
+    ) async throws -> GuestCertificateResponse {
+        let url = controlPlaneBaseURL + "/agent/\(collection)/\(guestID.uuidString)/x509-svid"
+        return try await withClient(readTimeout: .seconds(20), purpose: "guest certificate") { client in
+            var request = HTTPClientRequest(url: url)
+            request.method = .POST
+            request.headers.add(name: "Content-Type", value: "application/json")
+            request.body = .bytes(ByteBuffer(bytes: try WireProtocol.makeEncoder().encode(body)))
+
+            let response = try await client.execute(request, deadline: .now() + .seconds(30), logger: logger)
+            let answer = Data(try await response.body.collect(upTo: 256 * 1024).readableBytesView)
+            guard response.status == .ok else {
+                struct Problem: Decodable { let reason: String }
+                throw GuestCertificateRefusal(
+                    status: Int(response.status.code),
+                    reason: (try? JSONDecoder().decode(Problem.self, from: answer))?.reason
+                        ?? response.status.reasonPhrase)
+            }
+            return try WireProtocol.makeDecoder().decode(GuestCertificateResponse.self, from: answer)
+        }
+    }
+
     /// CP-only validation: the guest VMM may already be paused.
     public func validateSandboxIdleAdmission(
         controlPlaneBaseURL: String, sandboxId: UUID,

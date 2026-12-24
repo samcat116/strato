@@ -512,6 +512,8 @@ extension Agent {
 
         // Needs an identity to talk to the other host with, and the drivers.
         await self.liveMigrations?.resume()
+        // Before the first sync, which tells it what to obtain.
+        guestCertificates = makeGuestCertificateManager()
 
         // Begin draining inbound frames before the connection opens so the registration
         // response (and any early frames) are processed in order.
@@ -625,6 +627,8 @@ extension Agent {
         metadataPersistTrigger = nil
         await metadataServers?.shutdown()
         metadataServers = nil
+        await guestCertificates?.shutdown()
+        guestCertificates = nil
 
         reconnectTask?.cancel()
         reconnectTask = nil
