@@ -230,7 +230,8 @@ struct SiteUplinkTests {
 
             try await Agent.query(on: fixture.app.db).filter(\.$name == "controller")
                 .set(\.$status, to: .offline).update()
-            #expect(try await fixture.current().warnings.first?.contains("network controller controller is not") == true)
+            let warning = try #require(try await fixture.current().warnings.first)
+            #expect(warning.contains("network controller controller is not connected"))
             try await report(nil, by: controller)
             #expect(try await gateways() == [nil])
 

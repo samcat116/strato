@@ -268,7 +268,8 @@ struct HostUplinkPlanTests {
         }
         let internalPort = State.Interface(name: "br-ex", type: "internal", isLinkUp: false)
         #expect(problem([internalPort, .init(name: "eth1", isLinkUp: false)])?.contains("No link on eth1,") == true)
-        #expect(problem([internalPort, .init(name: "eth1", isLinkUp: false), .init(name: "eth2", isLinkUp: true)]) == nil)
+        let oneOfTwo = [State.Interface(name: "eth1", isLinkUp: false), .init(name: "eth2", isLinkUp: true)]
+        #expect(problem([internalPort] + oneOfTwo) == nil)
         // Without a card, and when Open vSwitch doesn't say.
         #expect(problem([internalPort]) == nil)
         #expect(problem([.init(name: "eth1")]) == nil)

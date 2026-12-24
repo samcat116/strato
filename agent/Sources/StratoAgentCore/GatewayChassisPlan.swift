@@ -53,8 +53,9 @@ public enum GatewayChassisPlan {
     /// names. That spreads the first choices, and a host that comes or goes moves
     /// only the routers it is, or was, the first choice of.
     ///
-    /// The network controller's host comes last. OVN's databases run there, and
-    /// no other host can take a gateway over while they are down.
+    /// The network controller's host comes last. OVN's databases run there, and a
+    /// host that has lost its connection to them can't take a gateway over. A
+    /// normal reboot of that host would cut its projects off until it is back.
     ///
     /// - Parameter routerKey: Nil for a router without an uplink address of its
     ///   own. Such routers share one address and MAC address, so they all have to

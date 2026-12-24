@@ -1353,8 +1353,12 @@ single network within a site** (Phase 2).
     moves only the projects that it takes or had, and gets the same ones back when
     it returns.
   - The network controller's host comes last. The OVN databases run there, and
-    another host can't take over a gateway while they are down. A site with two
-    hosts therefore sends everything through the other one.
+    a host that has lost its connection to them can't take over a gateway. In a lab
+    with OVN 26.03, a normal shutdown of that host would have cut its projects off
+    until it was back. As the last choice, it takes nothing down with it. A site
+    with two hosts therefore sends everything through the other one.
+  - Until the databases are back, a failure of a second host isn't always covered
+    either.
   - Routers without an uplink address of their own share one address and MAC
     address, so they all use the same host. Set a range of uplink addresses to
     spread them.
