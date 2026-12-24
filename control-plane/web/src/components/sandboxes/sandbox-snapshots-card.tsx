@@ -148,7 +148,8 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
 
   const beginFork = (snapshot: SandboxSnapshot) => {
     setSelected(snapshot);
-    setName(`${sandbox.name}-fork`);
+    // Names are limited to 128 characters.
+    setName(`${sandbox.name.slice(0, 123)}-fork`);
     setCopies("1");
     setForkEnv("");
   };

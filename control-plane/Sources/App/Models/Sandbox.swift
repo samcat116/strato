@@ -298,9 +298,14 @@ extension Sandbox {
     /// For a fork that is the source's, held in the checkpoint's memory, so the
     /// fork's own variables have to come with the command (STR-321). Anywhere
     /// else the guest has them all.
+    ///
+    /// Sandbox creation doesn't refuse a key with an `=` in it. The guest would
+    /// read `A=B` as a value for `A` and undo a requested `A`, so inherited
+    /// keys like that stay behind; the guest has them from the source anyway.
     func execEnvironment(overlaying requested: [String: String]?) -> [String: String]? {
         guard restoredFromSnapshotId != nil, !env.isEmpty else { return requested }
-        return env.merging(requested ?? [:]) { _, requested in requested }
+        return env.filter { Validate.isGuestVariable($0.key, $0.value) }
+            .merging(requested ?? [:]) { _, requested in requested }
     }
 
     /// Idle expiry anchor. Creation is the initial activity for a never-used

@@ -290,15 +290,17 @@ struct ForkSandboxSnapshotRequest: Content, ValidatedRequestBody {
         forks ?? Array(repeating: Fork(name: nil, env: nil), count: count ?? 0)
     }
 
-    /// One name per fork: its own, or the base name with its place in the batch.
+    /// One name per fork: its own, or the base name with its place in the
+    /// batch. The base is shortened when the ending would not fit otherwise.
     func names(sourceName: String) throws -> [String] {
         let forks = requestedForks
-        let base = name ?? "\(sourceName)-fork"
         return try forks.enumerated().map { index, fork in
             if let name = fork.name { return name }
             // One fork has nothing to be told apart from.
-            let suffix = forks.count == 1 ? "" : "-\(index + 1)"
-            return try Validate.name("\(base)\(suffix)")
+            let number = forks.count == 1 ? "" : "-\(index + 1)"
+            let ending = name == nil ? "-fork\(number)" : number
+            let base = (name ?? sourceName).unicodeScalars.prefix(Validate.nameLength - Validate.length(ending))
+            return try Validate.name("\(String(base))\(ending)")
         }
     }
 
