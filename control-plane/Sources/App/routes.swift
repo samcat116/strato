@@ -97,6 +97,9 @@ func routes(_ app: Application) throws {
     // VM and sandbox guest-exec attach WebSockets (STR-81)
     try app.register(collection: GuestExecWebSocketController())
 
+    // Connections to ports inside sandboxes (STR-318)
+    try app.register(collection: SandboxPortController())
+
     // VM Logs controller for querying logs from Loki
     try app.register(collection: LogsController())
 

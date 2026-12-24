@@ -255,6 +255,7 @@ extension AgentService {
         app.consoleSessionManager.closeAllSessions(forAgent: agentKey, reason: "agent unregistered")
         await app.guestExecSessionManager.closeAllSessions(
             forAgent: agentKey, reason: "agent unregistered")
+        await app.sandboxStreams.closeAll(forAgent: agentKey, reason: "agent unregistered")
         await endObservedInventorySession(for: agentKey)
         presenceRefreshedAt.removeValue(forKey: agentKey)
         routeRefreshedAt.removeValue(forKey: agentKey)
@@ -317,6 +318,7 @@ extension AgentService {
         await app.websocketManager.closeConnection(agentKey: agentKey)?.value
         app.consoleSessionManager.closeAllSessions(forAgent: agentKey, reason: "agent revoked")
         await app.guestExecSessionManager.closeAllSessions(forAgent: agentKey, reason: "agent revoked")
+        await app.sandboxStreams.closeAll(forAgent: agentKey, reason: "agent revoked")
         // Captured commands retain their terminal-event/deadline contract.
         await endObservedInventorySession(for: agentKey)
         presenceRefreshedAt.removeValue(forKey: agentKey)
