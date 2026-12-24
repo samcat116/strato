@@ -678,13 +678,14 @@ public struct CloudInitProvisioner: Sendable {
         // both would let it swallow the claim and render nothing, costing the
         // VM the only v6 delivery path there is. See `linkLocalRoutesBlock`.
         //
-        // Tracked per *service* as well as per family, because a VM's two NICs
-        // may enable different ones: the NIC that discharges the metadata route
-        // is not necessarily the one that discharges the resolver route.
+        // Tracked per *service* as well, because a VM's two NICs may enable
+        // different ones. Metadata has one address everywhere, so one NIC per
+        // family is enough. Every network's resolver has its own address, so
+        // those routes are tracked by address: only NICs on the same network
+        // share one.
         var metadataV4RouteClaimed = false
         var metadataV6RouteClaimed = false
-        var resolverV4RouteClaimed = false
-        var resolverV6RouteClaimed = false
+        var claimedResolverRoutes: Set<String> = []
         // A netplan document may carry only one unqualified default route per
         // address family. Multi-NIC creation keeps the request's stable device
         // order, so the first eligible static NIC is the deterministic primary
@@ -718,6 +719,9 @@ public struct CloudInitProvisioner: Sendable {
             // (none exist yet) this would read v4-only and silently withhold
             // the v6 metadata route.
             let hasIPv6 = nic.ip6Address != nil
+            let resolverV4 = nic.resolverAddresses.first(where: { IPv4Address($0) != nil })
+            let resolverV6 =
+                hasIPv6 ? nic.resolverAddresses.first(where: { IPv6Address($0) != nil }) : nil
 
             if nic.dhcpEnabled {
                 // OVN's DHCP responder delivers IP, gateway, and DNS; just bring
@@ -742,13 +746,12 @@ public struct CloudInitProvisioner: Sendable {
                 // it — and only a NIC with a v6 address can, since a route
                 // needs a source address of the same family.
                 if nic.metadataEnabled { metadataV4RouteClaimed = true }
-                if !nic.resolverAddresses.isEmpty { resolverV4RouteClaimed = true }
+                if let resolverV4 { claimedResolverRoutes.insert(resolverV4) }
                 let dhcpMetadataV6 = nic.metadataEnabled && hasIPv6 && !metadataV6RouteClaimed
-                let dhcpResolverV6 =
-                    hasIPv6 && !resolverV6RouteClaimed
-                    ? nic.resolverAddresses.first(where: { IPv6Address($0) != nil }) : nil
+                let dhcpResolverV6 = resolverV6.flatMap {
+                    claimedResolverRoutes.insert($0).inserted ? $0 : nil
+                }
                 metadataV6RouteClaimed = metadataV6RouteClaimed || dhcpMetadataV6
-                resolverV6RouteClaimed = resolverV6RouteClaimed || (dhcpResolverV6 != nil)
                 section += linkLocalRoutesBlock(
                     metadataIPv4: false, metadataIPv6: dhcpMetadataV6,
                     resolverIPv4: nil, resolverIPv6: dhcpResolverV6)
@@ -837,19 +840,15 @@ public struct CloudInitProvisioner: Sendable {
             // it actually renders, so a v4-only NIC leaves v6 to a later one.
             let staticMetadataV4 = nic.metadataEnabled && !metadataV4RouteClaimed
             let staticMetadataV6 = nic.metadataEnabled && hasIPv6 && !metadataV6RouteClaimed
-            let staticResolverV4 =
-                resolverV4RouteClaimed
-                ? nil : nic.resolverAddresses.first(where: { IPv4Address($0) != nil })
-            let staticResolverV6 =
-                (hasIPv6 && !resolverV6RouteClaimed)
-                ? nic.resolverAddresses.first(where: { IPv6Address($0) != nil }) : nil
+            let staticResolverV4 = resolverV4.flatMap {
+                claimedResolverRoutes.insert($0).inserted ? $0 : nil
+            }
+            let staticResolverV6 = resolverV6.flatMap {
+                claimedResolverRoutes.insert($0).inserted ? $0 : nil
+            }
             if nic.metadataEnabled {
                 metadataV4RouteClaimed = true
                 metadataV6RouteClaimed = metadataV6RouteClaimed || hasIPv6
-            }
-            if !nic.resolverAddresses.isEmpty {
-                resolverV4RouteClaimed = true
-                resolverV6RouteClaimed = resolverV6RouteClaimed || hasIPv6
             }
             section += linkLocalRoutesBlock(
                 metadataIPv4: staticMetadataV4, metadataIPv6: staticMetadataV6,
@@ -914,12 +913,14 @@ public struct CloudInitProvisioner: Sendable {
     /// that covers both v4 addresses by accident, but that is not universal and
     /// nothing covers the v6 ULAs.
     ///
-    /// **One NIC per family carries them, within this document.** Two
+    /// **One NIC per family carries each address, within this document.** Two
     /// interfaces claiming the same destination is a duplicate route the guest
     /// resolves arbitrarily, so the first NIC that can discharge a family wins
     /// — the `eth0`-only rule AWS uses, generalized to "the first *eligible*
     /// NIC" because NIC 0 may be on a network with the service turned off, or
-    /// be v4-only while a later NIC is dual-stack.
+    /// be v4-only while a later NIC is dual-stack. The metadata address is the
+    /// same on every network, while each network's resolver has its own, so a
+    /// VM on two networks gets a resolver route on both NICs.
     ///
     /// This is a property of the seed, **not an invariant of the feature**.
     /// DHCP option 121 is authored on the *network's* `DHCP_Options` row and
