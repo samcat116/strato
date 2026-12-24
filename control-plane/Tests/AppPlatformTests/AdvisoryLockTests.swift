@@ -16,7 +16,7 @@ struct AdvisoryLockTests {
         let values = AdvisoryLockNamespace.allCases.map(\.rawValue)
 
         #expect(Set(values).count == values.count)
-        #expect(values == Array(Int32(0)...Int32(15)))
+        #expect(values == Array(Int32(0)...Int32(16)))
     }
 
     @Test("UUID digests are stable and singleton locks use zero")
