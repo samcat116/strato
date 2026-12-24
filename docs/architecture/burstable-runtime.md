@@ -129,7 +129,11 @@ Local `WorkloadResourceLimitsEvidence` distinguishes raw desired bytes, aligned 
 
 Deterministic tests cover transition ordering, failure at each acknowledgement stage, retries from every known phase, exact ownership/process identity, persistent snapshot replay, and native integer telemetry. SDK fixtures cover refusal before snapshot load and confirmed fresh-process rollback. These are process/file fixtures, not kernel acceptance.
 
-`BurstableLibvirtTests` is the kernel acceptance for QEMU. It is opt-in, needs root and a real libvirtd, and covers create, boot, live growth, adoption by a restarted agent, a changed overhead setting, a new start and deletion. On an emulated Ubuntu 26.04 host it passed on 2026-12-24. The same host showed that weights of 100, 100, 100 and 50 on one CPU give 32%, 33%, 35% and 17%, that a lone weight-50 guest gets the whole CPU, and that crossing `memory.max` kills only that guest's QEMU process. A physical host and a jailed burstable sandbox have not been measured yet.
+`BurstableLibvirtTests` is the kernel acceptance for QEMU. It is opt-in, needs root and a real libvirtd, and covers create, boot, live growth, adoption by a restarted agent, a changed overhead setting, a new start and deletion. On an emulated Ubuntu 26.04 host it passed on 2026-12-24. The same host showed that weights of 100, 100, 100 and 50 on one CPU give 32%, 33%, 35% and 17%, that a lone weight-50 guest gets the whole CPU, and that crossing `memory.max` kills only that guest's QEMU process.
+
+`BurstableSandboxTests` is the same for sandboxes. It is opt-in, needs root, KVM and Firecracker 1.16.2 or newer, and covers cold and warm starts, filling memory, a checkpoint, a fork, a restore in place, stop and start, and adoption by a restarted agent.
+
+Both passed on a physical host with KVM on 2026-12-24, kernel limits included. The sandboxes used the host's own cgroup tree. The VM ran under libvirt 12.0.0 in a container with its own systemd, and its guest took on all 512 MiB of added memory within about two seconds.
 
 ## Generation and same-host-report acknowledgement
 
