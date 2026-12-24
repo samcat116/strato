@@ -183,6 +183,13 @@ strato sandbox snapshot list <sandbox-id>
 strato sandbox snapshot delete <sandbox-id> <snapshot-id>
 ```
 
+To open a server that runs in the sandbox, forward its port to your computer
+and use `http://localhost:3000` there:
+
+```bash
+strato sandbox forward <sandbox-id> 3000
+```
+
 ## Add a hypervisor
 
 VMs run on agents — Linux hosts with KVM.

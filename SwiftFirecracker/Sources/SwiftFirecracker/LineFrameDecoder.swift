@@ -23,11 +23,24 @@ struct LineFrameDecoder: ByteToMessageDecoder {
     /// accumulating buffer would grow until the host ran out of memory.
     let maximumLineLength: Int
 
-    init(maximumLineLength: Int = 1024 * 1024) {
+    /// Lines still to split off. Once it reaches zero every later byte is
+    /// passed on as it arrives; `nil` splits lines for as long as the stream
+    /// lasts.
+    private var remainingLines: Int?
+
+    init(maximumLineLength: Int = 1024 * 1024, maximumLines: Int? = nil) {
         self.maximumLineLength = maximumLineLength
+        self.remainingLines = maximumLines
     }
 
-    func decode(context: ChannelHandlerContext, buffer: inout ByteBuffer) throws -> DecodingState {
+    mutating func decode(context: ChannelHandlerContext, buffer: inout ByteBuffer) throws -> DecodingState {
+        if remainingLines == 0 {
+            guard let bytes = buffer.readSlice(length: buffer.readableBytes), bytes.readableBytes > 0 else {
+                return .needMoreData
+            }
+            context.fireChannelRead(wrapInboundOut(bytes))
+            return .continue
+        }
         guard let newlineIndex = buffer.readableBytesView.firstIndex(of: 0x0A) else {
             if buffer.readableBytes > maximumLineLength {
                 throw FirecrackerError.deserializationError(
@@ -40,11 +53,12 @@ struct LineFrameDecoder: ByteToMessageDecoder {
         // `readSlice` cannot fail here: `length` came from the readable view.
         let line = buffer.readSlice(length: length)!
         buffer.moveReaderIndex(forwardBy: 1)  // consume the delimiter
+        remainingLines = remainingLines.map { $0 - 1 }
         context.fireChannelRead(wrapInboundOut(line))
         return .continue
     }
 
-    func decodeLast(
+    mutating func decodeLast(
         context: ChannelHandlerContext, buffer: inout ByteBuffer, seenEOF: Bool
     ) throws -> DecodingState {
         // Drain any whole lines that arrived with the final read, then let the

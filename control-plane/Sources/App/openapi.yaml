@@ -151,6 +151,12 @@ info:
       opted into the Strato guest agent and its assigned hypervisor explicitly
       advertises a node-agent guest-exec bridge.
 
+    - `GET /api/sandboxes/{sandboxID}/ports/{port}/connect` — one TCP
+      connection to a port inside a running sandbox (WebSocket), for callers
+      with `sandbox:exec`. Bytes travel in binary frames; `connected`, `window`,
+      `end` and `error` are JSON text frames. See
+      `docs/architecture/sandboxes.md`.
+
     Everything else the control plane serves is described here. A route-drift
     test (`AppPlatformTests/OpenAPISpecDriftTests`) boots the app and enforces
     both directions — no registered route may go undocumented, and no operation
