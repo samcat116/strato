@@ -508,3 +508,32 @@ capabilities:
   add: {{ toJson . }}
   {{- end }}
 {{- end }}
+
+{{/*
+Service that holds the keys behind guest certificates: the bundled OpenBao, or
+one that runs elsewhere. Empty when the control plane has none.
+*/}}
+{{- define "strato-control-plane.keyServiceAddress" -}}
+{{- if .Values.keyService.external.address -}}
+{{- .Values.keyService.external.address -}}
+{{- else if .Values.keyService.enabled -}}
+{{- printf "https://%s-key-service:8200" (include "strato-control-plane.fullname" .) -}}
+{{- end -}}
+{{- end }}
+
+{{- define "strato-control-plane.keyServiceSecretName" -}}
+{{- if and .Values.keyService.external.address (not .Values.keyService.existingSecret) -}}
+{{- fail "keyService.external.address needs keyService.existingSecret: a Secret whose control-plane-secret key signs the control plane in." -}}
+{{- end -}}
+{{- .Values.keyService.existingSecret | default (printf "%s-key-service" (include "strato-control-plane.fullname" .)) -}}
+{{- end }}
+
+{{/*
+Whether the control plane must be given the key service's CA: always for the
+bundled one, and for an external one unless a public CA signed its certificate.
+*/}}
+{{- define "strato-control-plane.keyServiceCA" -}}
+{{- if .Values.keyService.external.address -}}
+{{- if .Values.keyService.external.privateCA -}}true{{- end -}}
+{{- else if .Values.keyService.enabled -}}true{{- end -}}
+{{- end }}

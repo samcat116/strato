@@ -899,6 +899,9 @@ Control-plane environment reference:
 | `GUEST_IDENTITY_AUDIENCES` | Comma-separated relying-party audiences (at most 255 characters each and small enough to fit the 2 KiB metadata endpoint after percent encoding) for which a hosting agent may mint a VM JWT-SVID through `POST /agent/vms/{vmID}/jwt-svid`. Invalid entries fail control-plane startup. Empty disables guest issuance. | empty (issuance off) |
 | `GUEST_IDENTITY_JWT_TTL` | Default guest JWT-SVID lifetime in seconds when the agent does not request one. | `300` |
 | `GUEST_IDENTITY_JWT_MAX_TTL` | Maximum guest JWT-SVID lifetime in seconds; larger requests are clamped to this value. The guest-facing `/strato/v1/identity` endpoint applies its own tighter 900-second ceiling and requests 300 seconds by default. | `3600` |
+| `KEY_SERVICE_ADDRESS`, `KEY_SERVICE_SECRET`, `KEY_SERVICE_CA_CERT_PATH` | The [key service](/deployment/key-service) that signs guest certificates. Compose and the Helm chart set these. | unset (certificates can't be turned on) |
+| `GUEST_CERTIFICATE_TTL` | Lifetime of a VM's certificate in seconds, 300 to 86400. Hosts renew at half of it. | `3600` |
+| `GUEST_SANDBOX_CERTIFICATE_TTL` | The same for a sandbox. Shorter, because a checkpoint can't be forked until the certificates in its memory have expired. | `900` |
 
 ### Connectivity (remote nodes)
 

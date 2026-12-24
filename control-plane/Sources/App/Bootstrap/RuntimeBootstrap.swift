@@ -19,6 +19,10 @@ extension Application {
         // explicit audience allowlist.
         try configureGuestIdentityIssuance(configuration: controlPlaneConfiguration)
 
+        // The key service that signs guest certificates (KEY_SERVICE_ADDRESS).
+        // Without one, turning certificates on for a guest is refused.
+        try configureKeyService(configuration: controlPlaneConfiguration)
+
         // Configure SVID issuance telemetry for the Workload Identity view
         // (requires SPIRE_METRICS_PROMETHEUS_URL; otherwise the panel stays empty).
         configureSPIREIssuanceMetrics()

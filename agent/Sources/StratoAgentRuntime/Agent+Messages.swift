@@ -176,6 +176,7 @@ extension Agent {
                 // the generation-guarded store after `apply`, including
                 // equal-generation metadata-only edits and withdrawals.
                 await refreshFirecrackerMetadata(for: message.vms.values)
+                await reconcileGuestCertificates(message)
                 // Declarative agent self-update (issue #434), after the
                 // reconciler so freshly enqueued work items are visible to the
                 // precondition gate — the update only runs on a sync that

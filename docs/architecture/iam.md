@@ -992,9 +992,16 @@ transaction by the same trust-domain rule, cascade-deleted with it on
 `workload_registrations.sandbox_id`, and unconditional for the reason below. A
 database check keeps a row from naming both a VM and a sandbox. **A fork is a
 create** (STR-173): it gets a registration of its own under its own id and none
-of its source's grants. No credential is issued to sandboxes yet; their
-registration is a name awaiting the delivery path in
-[guest-identity](./guest-identity.md).
+of its source's grants.
+
+**Certificates are separate, and opt-in** (STR-167). A VM or sandbox can be given
+an X.509 certificate for its own service-to-service mTLS, under a second name in
+its organization's trust domain. `PUT /api/vms/{id}/certificate-issuance` and its
+sandbox twin turn it on, with `vm:update` or `sandbox:update`. The registration
+records it in `certificate_issuance_enabled` and `certificate_spiffe_id`. Strato
+accepts neither that name nor the certificate for anything: the platform-domain
+name stays the only principal. See
+[guest-identity](./guest-identity.md#certificates).
 
 **Identity is not opt-in per VM, or per sandbox.** The issue that specified this work asked for
 an opt-in switch, default off, on the reasoning that a VM with an identity lets

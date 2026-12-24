@@ -512,6 +512,8 @@ extension Agent {
 
         // Needs an identity to talk to the other host with, and the drivers.
         await self.liveMigrations?.resume()
+        // Before the first sync, which tells it what to obtain.
+        guestCertificates = makeGuestCertificateManager()
 
         #if os(Linux)
         if !isSimulationMode {
@@ -638,6 +640,8 @@ extension Agent {
         metadataServers = nil
         await vmGuestIdentity?.shutdown()
         vmGuestIdentity = nil
+        await guestCertificates?.shutdown()
+        guestCertificates = nil
 
         reconnectTask?.cancel()
         reconnectTask = nil
