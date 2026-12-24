@@ -87,6 +87,13 @@ extension Strato_Agent_V1_AgentHeartbeatMessage {
             if let newValue { uplinkReady = newValue } else { clearUplinkReady() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalHostAddresses: Strato_Agent_V1_AgentHeartbeatMessageHostAddressesSection? {
+        get { hasHostAddresses ? hostAddresses : nil }
+        set {
+            if let newValue { hostAddresses = newValue } else { clearHostAddresses() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_AgentRegisterMessage {
@@ -1763,6 +1770,27 @@ extension Strato_Agent_V1_DesiredSiteUplink {
             if let newValue { hosts = newValue } else { clearHosts() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalSharedAddress: String? {
+        get { hasSharedAddress ? sharedAddress : nil }
+        set {
+            if let newValue { sharedAddress = newValue } else { clearSharedAddress() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalSharedAddress6: String? {
+        get { hasSharedAddress6 ? sharedAddress6 : nil }
+        set {
+            if let newValue { sharedAddress6 = newValue } else { clearSharedAddress6() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalPeerSecret: String? {
+        get { hasPeerSecret ? peerSecret : nil }
+        set {
+            if let newValue { peerSecret = newValue } else { clearPeerSecret() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_SiteUplinkHost {
@@ -1785,6 +1813,20 @@ extension Strato_Agent_V1_SiteUplinkHost {
         get { hasChassisName ? chassisName : nil }
         set {
             if let newValue { chassisName = newValue } else { clearChassisName() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalAddress: String? {
+        get { hasAddress ? address : nil }
+        set {
+            if let newValue { address = newValue } else { clearAddress() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalIsRouteReflector: Bool? {
+        get { hasIsRouteReflector ? isRouteReflector : nil }
+        set {
+            if let newValue { isRouteReflector = newValue } else { clearIsRouteReflector() }
         }
     }
 }

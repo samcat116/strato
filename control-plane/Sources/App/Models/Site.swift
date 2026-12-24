@@ -139,8 +139,8 @@ final class Site: Model, Content, @unchecked Sendable {
     var uplinkMoveAttempt: Int
 
     /// How the site's hosts reach the outside network (STR-433). Nil on a site
-    /// that takes its uplink from its agents' configuration. These five fields
-    /// are written only by `SiteUplinkService.update`.
+    /// that takes its uplink from its agents' configuration. These fields are
+    /// written only by `SiteUplinkService.update`.
     @OptionalField(key: "uplink_type")
     var uplinkType: SiteUplinkKind?
 
@@ -160,6 +160,19 @@ final class Site: Model, Content, @unchecked Sendable {
     /// host. May name agents that have left the site.
     @OptionalField(key: "uplink_gateway_host_ids")
     var uplinkGatewayHostIDs: [UUID]?
+
+    /// The address that the hosts of a peered site share (STR-447). Set on every
+    /// peered site and on no other.
+    @OptionalField(key: "uplink_shared_address")
+    var uplinkSharedAddress: String?
+
+    @OptionalField(key: "uplink_shared_address6")
+    var uplinkSharedAddress6: String?
+
+    /// The password for sessions between the hosts of a peered site, encrypted
+    /// by `SecretsEncryptionService`. API responses never include it.
+    @OptionalField(key: "uplink_peer_secret")
+    var uplinkPeerSecret: String?
 
     /// Owning organization (exactly one of organization / organizational
     /// unit). All agents in a site must share the site's root organization —

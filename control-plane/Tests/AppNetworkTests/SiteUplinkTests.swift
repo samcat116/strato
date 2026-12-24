@@ -21,8 +21,14 @@ struct SiteUplinkTests {
         func send<Body: Content>(
             _ method: HTTPMethod, _ path: String, token: String? = nil, body: Body?
         ) async throws -> TestingHTTPResponse {
+            try await request(method, "/api/sites/\(try site.requireID())/\(path)", token: token, body: body)
+        }
+
+        func request<Body: Content>(
+            _ method: HTTPMethod, _ path: String, token: String? = nil, body: Body?
+        ) async throws -> TestingHTTPResponse {
             var response: TestingHTTPResponse?
-            try await app.test(method, "/api/sites/\(try site.requireID())/\(path)") { req in
+            try await app.test(method, path) { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token ?? self.token)
                 if let body { try req.content.encode(body) }
             } afterResponse: {
@@ -33,12 +39,13 @@ struct SiteUplinkTests {
 
         func set(
             _ gateway: String?, _ gateway6: String? = nil, type: SiteUplinkKind? = .lan, hosts: [UUID]? = nil,
-            token: String? = nil
+            shared: String? = nil, shared6: String? = nil, token: String? = nil
         ) async throws -> TestingHTTPResponse {
             try await send(
                 .PUT, "uplink", token: token,
                 body: UpdateSiteUplinkRequest(
-                    type: type, gateway: gateway, gateway6: gateway6, gatewayHostIds: hosts))
+                    type: type, gateway: gateway, gateway6: gateway6, sharedAddress: shared, sharedAddress6: shared6,
+                    gatewayHostIds: hosts))
         }
 
         func setRange(_ cidr: String?, _ cidr6: String? = nil) async throws -> TestingHTTPResponse {
@@ -52,7 +59,8 @@ struct SiteUplinkTests {
 
         /// Returns the agent's ID.
         func addAgent(
-            _ name: String, capabilities: [String] = [AgentProtocolCompatibility.siteUplink]
+            _ name: String,
+            capabilities: [String] = [AgentProtocolCompatibility.siteUplink, AgentProtocolCompatibility.peeredSite]
         ) async throws -> String {
             _ = try await builder.registerAgent(
                 on: app, named: name, protocolCapabilities: capabilities, siteID: site.requireID())
@@ -61,16 +69,20 @@ struct SiteUplinkTests {
         }
 
         /// Sends a heartbeat of the agent.
-        func beat(_ agentID: String, chassisName: String? = nil, uplinkReady: Bool? = nil) async throws {
+        func beat(
+            _ agentID: String, chassisName: String? = nil, uplinkReady: Bool? = nil, addresses: [String]? = nil
+        ) async throws {
             let agent = try #require(try await Agent.find(UUID(uuidString: agentID), on: app.db))
             try await app.agentService.updateAgentHeartbeat(
                 AgentHeartbeatMessage(
-                    agentId: agentID, resources: agent.resources, chassisName: chassisName, uplinkReady: uplinkReady),
+                    agentId: agentID, resources: agent.resources, chassisName: chassisName, uplinkReady: uplinkReady,
+                    hostAddresses: addresses),
                 fromAgentKey: agent.identity.key)
         }
 
         func gatewayHosts() async throws -> [String]? {
-            try await SiteUplinkService.desired(siteID: site.requireID(), on: app.db)?.gatewayHosts.values.map(\.name)
+            try await SiteUplinkService.desired(siteID: site.requireID(), secrets: app.secretsEncryption, on: app.db)?
+                .gatewayHosts.values.map(\.name)
         }
 
         func desired(_ agentID: String) async throws -> DesiredSiteUplink? {
@@ -360,6 +372,186 @@ struct SiteUplinkTests {
         }
     }
 
+    @Test("A peered site's hosts get each other's addresses and a password, and the operator gets the static routes")
+    func peeredSite() async throws {
+        try await withFixture { fixture in
+            let ids = [
+                try await fixture.addAgent("c"), try await fixture.addAgent("a"), try await fixture.addAgent("b"),
+            ]
+            for (index, id) in ids.enumerated() {
+                try await fixture.beat(
+                    id, chassisName: "ovn-\(index)", uplinkReady: true,
+                    addresses: ["10.9.9.\(index)/24", "2001:db8:50::1\(index)/64", "192.168.50.1\(index)/24"])
+            }
+            _ = try await fixture.addPool("203.0.113.0/24")
+            _ = try await fixture.addPool("198.51.100.0/28")
+            _ = try await fixture.addPool("2001:db8:113::/64")
+            #expect(try await fixture.setRange("203.0.113.16/28").status == .ok)
+
+            func set(shared: String = "192.168.50.100") async throws -> TestingHTTPResponse {
+                try await fixture.set(
+                    "203.0.113.1/24", "2001:db8:113::1/64", type: .peered, shared: shared,
+                    shared6: "2001:DB8:50::0:100")
+            }
+            let response = try await set()
+            #expect(response.status == .ok, "\(response.body.string)")
+            let settings = try response.content.decode(SiteUplinkResponse.self)
+            #expect(settings.hosts.map(\.address) == ["192.168.50.11", "192.168.50.12", "192.168.50.10"])
+            #expect(settings.warnings.isEmpty)
+            // The range of uplink addresses is inside a pool.
+            #expect(
+                settings.staticRoutes == [
+                    .init(destination: "198.51.100.0/28", nextHop: "192.168.50.100"),
+                    .init(destination: "203.0.113.0/24", nextHop: "192.168.50.100"),
+                    .init(destination: "2001:db8:113::/64", nextHop: "2001:db8:50::100"),
+                ])
+
+            let desired = try #require(try await fixture.desired(ids[0]))
+            #expect(desired.uplinkType == .peered && desired.optionalAsNumber == 64512)
+            #expect(desired.optionalSharedAddress == "192.168.50.100")
+            #expect(desired.optionalSharedAddress6 == "2001:db8:50::100")
+            #expect(desired.hosts.values.map(\.name) == ["a", "b", "c"])
+            #expect(desired.hosts.values.map(\.optionalAddress) == settings.hosts.map(\.address))
+            // The two that joined first.
+            #expect(desired.hosts.values.filter { $0.optionalIsRouteReflector == true }.map(\.name) == ["a", "c"])
+            let secret = try #require(desired.optionalPeerSecret)
+            #expect((32...80).contains(secret.count))
+            #expect(!response.body.string.contains(secret))
+            #expect(try await fixture.desired(ids[1])?.optionalPeerSecret == secret)
+
+            // Another edit keeps the sessions up. Leaving and coming back doesn't.
+            #expect(try await set(shared: "192.168.50.101").status == .ok)
+            #expect(try await fixture.desired(ids[0])?.optionalPeerSecret == secret)
+            #expect(try await fixture.setRange(nil).status == .ok)
+            #expect(try await fixture.set("203.0.113.1/24").status == .ok)
+            let lan = try #require(try await fixture.desired(ids[0]))
+            #expect(lan.optionalPeerSecret == nil && lan.optionalSharedAddress == nil && lan.optionalAsNumber == nil)
+            #expect(lan.hosts.values.allSatisfy { $0.optionalAddress == nil && $0.optionalIsRouteReflector == nil })
+            #expect(try await set().status == .ok)
+            #expect(try await fixture.desired(ids[0])?.optionalPeerSecret != secret)
+        }
+    }
+
+    @Test("A peered site is refused while its hosts are not all in one subnet, and a later change is a warning")
+    func peeredSiteNeedsOneSubnet() async throws {
+        try await withFixture { fixture in
+            let a = try await fixture.addAgent("a")
+            let b = try await fixture.addAgent("b")
+            _ = try await fixture.addPool("203.0.113.0/24")
+            func refusal(_ shared: String = "192.168.50.100", gateway: String = "203.0.113.1/24") async throws -> String
+            {
+                let response = try await fixture.set(gateway, type: .peered, shared: shared)
+                guard response.status != .ok else { return "" }
+                #expect(response.status == .conflict)
+                return try response.content.decode(ErrorBody.self).reason
+            }
+            try await fixture.beat(a, addresses: ["192.168.50.11/24"])
+            #expect(try await refusal().contains("b has not reported its addresses"))
+            for other in ["192.168.51.12/24", "2001:db8::1/64"] {
+                try await fixture.beat(b, addresses: [other])
+                #expect(try await refusal().contains("b has no address in the subnet"))
+            }
+            try await fixture.beat(b, addresses: ["192.168.50.12/25"])
+            #expect(try await refusal().contains("b is in the subnet 192.168.50.0/25"))
+            try await fixture.beat(b, addresses: ["192.168.50.12/24"])
+            #expect(try await refusal("192.168.50.255").contains("is not a host address"))
+            #expect(try await refusal("192.168.50.12").contains("already b's own address"))
+            #expect(try await refusal("203.0.113.9").contains("inside 203.0.113.0/24"))
+            #expect(try await refusal(gateway: "192.168.50.1/24").contains("inside 192.168.50.1/24"))
+            #expect(try await fixture.current().type == nil)
+            #expect(try await refusal() == "")
+
+            try await fixture.beat(b, addresses: ["192.168.51.12/24"])
+            let warnings = try await fixture.current().warnings
+            #expect(warnings.count == 1 && warnings[0].hasPrefix("b has no address in the subnet"))
+            let hosts = try #require(try await fixture.desired(a)).hosts.values
+            #expect(hosts.map(\.optionalAddress) == ["192.168.50.11", nil])
+            #expect(hosts.map(\.optionalIsRouteReflector) == [true, nil])
+            // A heartbeat without addresses comes from an agent that just started.
+            try await fixture.beat(a)
+            #expect(try await fixture.desired(a)?.hosts.values.first?.optionalAddress == "192.168.50.11")
+        }
+    }
+
+    @Test("No range for VMs may take in a peered site's shared address later either")
+    func rangesAvoidTheSharedAddress() async throws {
+        try await withFixture { fixture in
+            try await fixture.beat(try await fixture.addAgent("a"), addresses: ["192.168.50.11/24"])
+            let set = try await fixture.set("203.0.113.1/24", type: .peered, shared: "192.168.50.100")
+            #expect(set.status == .ok)
+
+            func reason(_ response: TestingHTTPResponse) throws -> String {
+                #expect(response.status == .conflict)
+                return try response.content.decode(ErrorBody.self).reason
+            }
+            #expect(try reason(await fixture.setRange("192.168.50.96/28")).contains("inside 192.168.50.96/28"))
+
+            let organizationID = try #require(fixture.site.$organization.id)
+            func create(_ cidr: String) async throws -> TestingHTTPResponse {
+                try await fixture.request(
+                    .POST, "/api/floating-ip-pools",
+                    body: CreateFloatingIPPoolRequest(
+                        name: cidr, cidr: cidr, gateway: nil, siteId: fixture.site.requireID(),
+                        organizationId: organizationID, organizationalUnitId: nil))
+            }
+            #expect(try reason(await create("192.168.50.0/24")).contains("inside 192.168.50.0/24"))
+            #expect(try await create("198.51.100.0/24").status == .ok)
+
+            let elsewhere = try await fixture.builder.createSite(
+                name: "Elsewhere", organizationScope: .organization(organizationID))
+            let pool = try await fixture.addPool("192.168.50.0/24", at: elsewhere)
+            let move = try await fixture.request(
+                .PUT, "/api/floating-ip-pools/\(try pool.requireID())",
+                body: UpdateFloatingIPPoolRequest(gateway: nil, siteId: fixture.site.requireID()))
+            #expect(try reason(move).contains("inside 192.168.50.0/24"))
+        }
+    }
+
+    @Test("A host whose agent can't exchange routes keeps a site from being peered, and can't join one or be a gateway")
+    func peeredSiteNeedsTheCapability() async throws {
+        try await withFixture { fixture in
+            let old = [AgentProtocolCompatibility.siteUplink]
+            try await fixture.beat(try await fixture.addAgent("a"), addresses: ["192.168.50.11/24"])
+            func set() async throws -> TestingHTTPResponse {
+                try await fixture.set("203.0.113.1/24", type: .peered, shared: "192.168.50.100")
+            }
+            let outdated = try await fixture.addAgent("b", capabilities: old)
+            let refused = try await set()
+            #expect(refused.status == .conflict)
+            #expect(try refused.content.decode(ErrorBody.self).reason.contains("too old for a peered site"))
+            // At a LAN site it is as good as any other.
+            #expect(try await fixture.set("203.0.113.1/24").status == .ok)
+            try await fixture.beat(outdated, chassisName: "ovn-b", uplinkReady: true)
+            #expect(try await fixture.gatewayHosts() == ["b"])
+
+            try await Agent.query(on: fixture.app.db).filter(\.$name == "b").delete()
+            #expect(try await set().status == .ok)
+
+            // One that enrolls into the site is a member, with a warning.
+            let enrolled = try await fixture.addAgent("c", capabilities: old)
+            try await fixture.beat(enrolled, chassisName: "ovn-c", uplinkReady: true)
+            #expect(try await fixture.gatewayHosts() == [])
+            #expect(try await fixture.current().warnings.contains { $0.contains("too old for a peered site") })
+
+            let elsewhere = try await fixture.builder.createSite(
+                name: "Elsewhere", organizationScope: try #require(fixture.site.organizationScope))
+            for (name, capabilities, status) in [
+                ("d", old, HTTPStatus.conflict),
+                ("e", old + [AgentProtocolCompatibility.peeredSite], .ok),
+            ] {
+                _ = try await fixture.builder.registerAgent(
+                    on: fixture.app, named: name, protocolCapabilities: capabilities, siteID: elsewhere.requireID())
+                let agent = try #require(
+                    try await Agent.query(on: fixture.app.db).filter(\.$name == name).first())
+                try await Site.query(on: fixture.app.db).filter(\.$id == elsewhere.requireID())
+                    .set(\.$networkControllerAgent.$id, to: nil).update()
+                let join = try await fixture.send(
+                    .POST, "agents/\(try agent.requireID())", body: String?.none)
+                #expect(join.status == status, "\(join.body.string)")
+            }
+        }
+    }
+
     @Test("Settings that cannot work are refused, and only a site's managers see or change them")
     func validationAndAccess() async throws {
         try await withFixture { fixture in
@@ -372,9 +564,16 @@ struct SiteUplinkTests {
             #expect(try await fixture.set("192.0.2.1/24", type: nil).status == .badRequest)
             #expect(try await fixture.set("192.0.2.1/24", hosts: []).status == .badRequest)
             #expect(try await fixture.set("192.0.2.1/24", hosts: [UUID()]).status == .badRequest)
-            for type in [SiteUplinkKind.bgp, .peered] {
-                #expect(try await fixture.set("192.0.2.1/24", type: type).status == .badRequest)
+            #expect(try await fixture.set("192.0.2.1/24", type: .bgp).status == .badRequest)
+            for (gateway6, shared, shared6) in [
+                (nil, nil, nil), (nil, "10.0.0.10/24", nil), ("2001:db8::1/64", "10.0.0.10", nil),
+                (nil, "10.0.0.10", "2001:db8:1::10"), ("2001:db8::1/64", "10.0.0.10", "fe80::10"),
+            ] as [(String?, String?, String?)] {
+                let response = try await fixture.set(
+                    "192.0.2.1/24", gateway6, type: .peered, shared: shared, shared6: shared6)
+                #expect(response.status == .badRequest)
             }
+            #expect(try await fixture.set("192.0.2.1/24", shared: "10.0.0.10").status == .badRequest)
 
             let set = try await fixture.set("192.0.2.1/24", token: fixture.memberToken)
             let read = try await fixture.send(.GET, "uplink", token: fixture.memberToken, body: String?.none)

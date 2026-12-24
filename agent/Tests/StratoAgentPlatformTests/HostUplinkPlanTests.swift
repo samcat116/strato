@@ -130,10 +130,13 @@ struct HostUplinkPlanTests {
         let follows = HostUplinkPlan(
             target: .init(bridge: nil, physnet: "physnet-strato", interface: nil), state: host)
         #expect(follows.isEmpty && follows.problem == nil && follows.bridge == "br-lan")
+        #expect(!follows.leavesHostAlone)
 
         let conflict = HostUplinkPlan(target: target, state: host)
         #expect(conflict.isEmpty)
         #expect(conflict.problem?.contains("already mapped to the bridge br-lan") == true)
+        // Whatever routes VM traffic here stays, and so must the firewall.
+        #expect(conflict.leavesHostAlone)
     }
 
     @Test("A bridge without a card is reported")

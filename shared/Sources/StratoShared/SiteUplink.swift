@@ -16,7 +16,10 @@ extension Strato_Agent_V1_DesiredSiteUplink {
         asNumber: UInt32? = nil,
         addressPools: [String],
         gatewayHosts: [SiteUplinkGatewayHost],
-        hosts: [SiteUplinkHost] = []
+        hosts: [SiteUplinkHost] = [],
+        sharedAddress: String? = nil,
+        sharedAddress6: String? = nil,
+        peerSecret: String? = nil
     ) {
         self.init()
         self.uplinkType = type
@@ -26,6 +29,9 @@ extension Strato_Agent_V1_DesiredSiteUplink {
         self.addressPools.values = addressPools
         self.gatewayHosts.values = gatewayHosts
         self.hosts.values = hosts
+        self.optionalSharedAddress = sharedAddress
+        self.optionalSharedAddress6 = sharedAddress6
+        self.optionalPeerSecret = peerSecret
     }
 
     /// What OVN calls the gateway hosts, as far as it is known.
@@ -40,11 +46,15 @@ extension Strato_Agent_V1_DesiredSiteUplink {
 public typealias SiteUplinkHost = Strato_Agent_V1_SiteUplinkHost
 extension Strato_Agent_V1_SiteUplinkHost {
 
-    public init(agentId: UUID, name: String, chassisName: String?) {
+    public init(
+        agentId: UUID, name: String, chassisName: String?, address: String? = nil, isRouteReflector: Bool? = nil
+    ) {
         self.init()
         self.agentID = agentId.uuidString
         self.name = name
         self.optionalChassisName = chassisName
+        self.optionalAddress = address
+        self.optionalIsRouteReflector = isRouteReflector
     }
 
 }

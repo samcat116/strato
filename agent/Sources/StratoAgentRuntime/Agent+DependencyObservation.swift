@@ -157,7 +157,7 @@ extension Agent {
         // Registration carries this initial authoritative snapshot, avoiding a
         // placement window before the first heartbeat.
         await manager.refresh()
-        await refreshGatewayFacts()
+        await refreshUplinkFacts()
         dependencyObservationTask = Task { [weak self] in
             await self?.runDependencyObservationLoop()
         }
@@ -184,6 +184,10 @@ extension Agent {
         let links = configuration.hostUplink?.links ?? []
         var failure: String?
         if case .failed(let reason) = await frrConfigurator?.status { failure = reason }
+        if let peeredHosts {
+            return FRRDependencyModule.Expectation(
+                isRequired: true, peers: peeredHosts, arePeersHosts: true, configurationFailure: failure)
+        }
         return FRRDependencyModule.Expectation(
             // Only a BGP site uses these links, so they tell until the first sync.
             isRequired: isAtBGPSite ?? !links.isEmpty,
@@ -232,15 +236,20 @@ extension Agent {
             // Delivery 1 is observation-only. Even a future module accidentally
             // registered as repair-capable receives no lifecycle authority here.
             await dependencyManager.refresh()
-            await refreshGatewayFacts()
+            await refreshUplinkFacts()
         }
     }
 
-    /// What the control plane needs to know to make this host a gateway (STR-438).
-    private func refreshGatewayFacts() async {
+    /// What the control plane needs to know to make this host a gateway (STR-438)
+    /// or a peer of the site's other hosts (STR-447).
+    private func refreshUplinkFacts() async {
         guard effectiveNetworkMode == .ovn, let networkService else { return }
         // Kept when it can't be read: the host doesn't lose its name in OVN.
         if let name = try? await networkService.chassisName() { chassisName = name }
         uplinkReady = await networkService.uplinkReady()
+        if let addresses = await networkService.hostAddresses() {
+            // Sorted, or the same addresses could look like a change.
+            hostAddresses = Set(addresses.map(\.cidr)).sorted()
+        }
     }
 }

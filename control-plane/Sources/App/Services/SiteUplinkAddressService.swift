@@ -110,6 +110,7 @@ enum SiteUplinkAddressService {
         site.uplinkCIDR = range.cidr
         site.uplinkCIDR6 = range.cidr6
         try SiteUplinkService.assertRangeFits(site)
+        try SiteUplinkPeering.assertOutside([], site: site)
         try await site.save(on: db)
         // Networks that got external access while this waited for the lock. From
         // here on others wait for it before they are assigned an address. An

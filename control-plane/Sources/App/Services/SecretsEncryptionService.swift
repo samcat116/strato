@@ -8,9 +8,9 @@ import Vapor
 /// Application-level encryption for secrets that must stay recoverable.
 ///
 /// API keys and SCIM tokens are hashed because only equality checks are needed.
-/// OIDC client secrets, SSF management tokens, registry pull secrets, and
-/// webhook signing secrets must be recovered verbatim, so they are sealed with
-/// AES-256-GCM instead. New values use
+/// OIDC client secrets, SSF management tokens, registry pull secrets, webhook
+/// signing secrets, and the session passwords of peered sites must be recovered
+/// verbatim, so they are sealed with AES-256-GCM instead. New values use
 /// `enc:v2:<key-id>:<base64(nonce || ciphertext || tag)>`, where `key-id` is the
 /// first eight bytes of SHA-256(key), rendered as lowercase hex. Legacy
 /// `enc:v1:<base64>` values remain readable and are re-sealed during rotation.
@@ -517,6 +517,7 @@ private enum StoredSecretTable: CaseIterable, Hashable {
     case registryPullSecrets
     case webhookSubscriptions
     case storedSecrets
+    case sites
 
     var metricLabel: String {
         switch self {
@@ -525,6 +526,7 @@ private enum StoredSecretTable: CaseIterable, Hashable {
         case .registryPullSecrets: "registry_pull_secrets.secret"
         case .webhookSubscriptions: "webhook_subscriptions.signing_secret"
         case .storedSecrets: "stored_secrets.encrypted_value"
+        case .sites: "sites.uplink_peer_secret"
         }
     }
 
@@ -559,6 +561,10 @@ private enum StoredSecretTable: CaseIterable, Hashable {
         case .storedSecrets:
             try await sql.raw(
                 "SELECT id, encrypted_value AS value FROM stored_secrets"
+            ).all(decoding: StoredSecretRow.self)
+        case .sites:
+            try await sql.raw(
+                "SELECT id, uplink_peer_secret AS value FROM sites WHERE uplink_peer_secret IS NOT NULL"
             ).all(decoding: StoredSecretRow.self)
         }
     }
@@ -609,6 +615,14 @@ private enum StoredSecretTable: CaseIterable, Hashable {
                 """
                 UPDATE stored_secrets SET encrypted_value = \(bind: new)
                 WHERE id = \(bind: id) AND encrypted_value = \(bind: old)
+                RETURNING id
+                """
+            ).first(decoding: Updated.self)
+        case .sites:
+            updated = try await sql.raw(
+                """
+                UPDATE sites SET uplink_peer_secret = \(bind: new)
+                WHERE id = \(bind: id) AND uplink_peer_secret = \(bind: old)
                 RETURNING id
                 """
             ).first(decoding: Updated.self)

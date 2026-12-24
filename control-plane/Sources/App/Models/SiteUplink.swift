@@ -15,9 +15,7 @@ enum SiteUplinkKind: String, Codable, Sendable {
         }
     }
 
-    /// Routed sites are refused until the agent can set one up and keeps its VMs
-    /// away from the hosts' own services (STR-441, STR-444).
-    var isAvailable: Bool { self == .lan }
+    var isAvailable: Bool { self != .bgp }
 }
 
 /// Full-replace (PUT) semantics: without a `type` the settings are removed.
@@ -26,6 +24,10 @@ struct UpdateSiteUplinkRequest: Content, ValidatedRequestBody {
     /// The outside network's gateway with its prefix, e.g. `203.0.113.1/24`.
     var gateway: String?
     var gateway6: String?
+    /// The address that the hosts share, on their own network. Only for a peered
+    /// site, which needs it, and `sharedAddress6` as well if it has `gateway6`.
+    var sharedAddress: String?
+    var sharedAddress6: String?
     /// The hosts that may carry a project's outbound traffic. Omit it to allow
     /// every host, including ones that join later.
     var gatewayHostIds: [UUID]?
@@ -45,6 +47,15 @@ struct SiteUplinkResponse: Content {
         let isSupported: Bool
         /// Whether it can do so now: its uplink works and nobody took it offline.
         let canCarryTraffic: Bool
+        /// The host's own address on the network that the hosts of a peered site
+        /// share. Nil at other sites, and for a host that can't take part.
+        let address: String?
+    }
+
+    /// A route that the operator adds to the router in front of a peered site.
+    struct StaticRoute: Content, Equatable {
+        let destination: String
+        let nextHop: String
     }
 
     struct ProjectGateway: Content {
@@ -61,6 +72,10 @@ struct SiteUplinkResponse: Content {
     let gateway: String?
     let gateway6: String?
     let gatewayHostIds: [UUID]?
+    let sharedAddress: String?
+    let sharedAddress6: String?
+    /// Empty unless the site is peered and has address pools.
+    let staticRoutes: [StaticRoute]
     /// The site's hosts, ordered by name.
     let hosts: [Host]
     /// The projects with outbound traffic at this site, ordered by name.

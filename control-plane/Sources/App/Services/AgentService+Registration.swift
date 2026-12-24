@@ -425,7 +425,7 @@ extension AgentService {
         guard let agentID = UUID(uuidString: message.agentID), observedInventorySessions[agentKey] == session else {
             return
         }
-        let changesGateways = try await InventorySessionFence.withLock(
+        let changesUplink = try await InventorySessionFence.withLock(
             agentID: agentID, on: app.db, logger: app.logger
         ) { db in
             guard try await InventorySessionFence.current(agentID: agentID, on: db) == session else { return false }
@@ -433,10 +433,10 @@ extension AgentService {
         }
         // After the lock: the doorbell reads from the pool, and this lease can be
         // its only connection.
-        if changesGateways { await syncDesiredState(agentId: agentID.uuidString) }
+        if changesUplink { await syncDesiredState(agentId: agentID.uuidString) }
     }
 
-    /// Returns whether the site's gateway hosts may have changed with it.
+    /// Returns whether the site's uplink settings may have changed with it.
     private func applyFencedHeartbeat(
         _ message: AgentHeartbeatMessage, fromAgentKey agentKey: String, on db: any Database
     ) async throws -> Bool {
@@ -476,25 +476,29 @@ extension AgentService {
             to: agent,
             at: instant)
         guard !agent.administrativelyOffline else { return false }
-        let changesGateways = applyGatewayFacts(message, to: agent)
-        if stateChanged || changesGateways { try await saveActiveAgent(agent, on: db) }
+        let changesUplink = applyUplinkFacts(message, to: agent)
+        if stateChanged || changesUplink { try await saveActiveAgent(agent, on: db) }
 
         // Refresh the agent's presence key so its liveness stays visible
         // cluster-wide, not just to the process holding this socket.
         await refreshAgentPresenceIfNeeded(agentKey: agentKey, on: db)
 
         app.logger.debug("Agent heartbeat updated", metadata: ["strato.agent.id": .string(message.agentID)])
-        return changesGateways
+        return changesUplink
     }
 
     /// Absent means that the agent hasn't looked since it started, not that the
     /// answer is gone. Otherwise every restart would move gateways.
-    private func applyGatewayFacts(_ message: AgentHeartbeatMessage, to agent: Agent) -> Bool {
+    private func applyUplinkFacts(_ message: AgentHeartbeatMessage, to agent: Agent) -> Bool {
         let chassisName = message.optionalChassisName ?? agent.ovnChassisName
         let uplinkReady = message.optionalUplinkReady ?? agent.uplinkReady
-        guard chassisName != agent.ovnChassisName || uplinkReady != agent.uplinkReady else { return false }
+        let addresses = message.hasHostAddresses ? message.hostAddresses.values : agent.hostAddresses
+        guard
+            chassisName != agent.ovnChassisName || uplinkReady != agent.uplinkReady || addresses != agent.hostAddresses
+        else { return false }
         agent.ovnChassisName = chassisName
         agent.uplinkReady = uplinkReady
+        agent.hostAddresses = addresses
         return true
     }
 

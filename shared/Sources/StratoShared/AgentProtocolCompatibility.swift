@@ -11,7 +11,7 @@ public enum AgentProtocolCompatibility {
         var offer = Strato_Agent_V1_ProtocolOffer()
         offer.major = major
         offer.capabilities = [
-            hostRuntimeDependencies, siteUplinkDependency, siteUplink, uplinkAddresses, uplinkSwitchMove,
+            hostRuntimeDependencies, siteUplinkDependency, siteUplink, uplinkAddresses, uplinkSwitchMove, peeredSite,
         ]
         return offer
     }
@@ -42,6 +42,11 @@ public enum AgentProtocolCompatibility {
     /// An agent without this capability ignores the field and keeps the uplink in
     /// its own configuration, so the site's settings do not apply on that host.
     public static let siteUplink = "network/site-uplink-v1"
+
+    /// The agent exchanges routes with the other hosts of a peered site and takes
+    /// part in their shared address (STR-447). An agent without this capability
+    /// sets up its routed uplink there, but no other host learns its addresses.
+    public static let peeredSite = "network/peered-site-v1"
 
     /// Errors intentionally contain no remote values: callers can log them
     /// without leaking arbitrary peer-controlled contents.

@@ -6660,7 +6660,9 @@ paths:
         host, for IPv4 and IPv6. Agents apply a change without a restart.
         Refused with `409` when the site's range of uplink addresses is outside
         the gateway's subnet, or when the gateway's address is a floating IP.
-        Requires `manage` on the site.
+        A `peered` site is also refused with `409` while a host has no address in
+        the shared address's subnet, or when that address is taken or belongs to
+        the site's VMs. Requires `manage` on the site.
       tags: [Sites]
       requestBody:
         required: true
@@ -17967,8 +17969,8 @@ components:
       description: >-
         `lan`: the hosts share a network with the gateway. `bgp`: each host
         announces its addresses to an upstream BGP router. `peered`: the hosts
-        exchange routes with each other, behind a router with static routes.
-        Only `lan` is available so far; the others are refused.
+        exchange routes with each other, behind a router with static routes to an
+        address that they share. `bgp` is not available so far and is refused.
     UpdateSiteUplinkRequest:
       type: object
       properties:
@@ -17978,7 +17980,8 @@ components:
           type: string
           description: >-
             The outside network's gateway with its prefix, from /8 to /30.
-            Required with `type`.
+            Required with `type`. At a `peered` site, an address of the address
+            pool, which every host answers for.
           example: 192.168.1.1/24
         gateway6:
           type: string
@@ -17986,6 +17989,19 @@ components:
             The IPv6 gateway with its prefix, from /16 to /126. Omit it when
             projects get no IPv6 outside.
           example: 2001:db8::1/64
+        sharedAddress:
+          type: string
+          format: ipv4
+          description: >-
+            An unused address on the hosts' own network. One host has it at a
+            time, and another takes over when that host fails. Required for a
+            `peered` site and refused for others.
+          example: 192.168.50.10
+        sharedAddress6:
+          type: string
+          format: ipv6
+          description: The same for IPv6. Required for a `peered` site with `gateway6`.
+          example: 2001:db8:50::10
         gatewayHostIds:
           type: array
           minItems: 1
@@ -17997,7 +18013,7 @@ components:
             format: uuid
     SiteUplink:
       type: object
-      required: [hosts, projectGateways, warnings]
+      required: [staticRoutes, hosts, projectGateways, warnings]
       properties:
         type:
           $ref: "#/components/schemas/SiteUplinkType"
@@ -18005,6 +18021,27 @@ components:
           type: string
         gateway6:
           type: string
+        sharedAddress:
+          type: string
+          format: ipv4
+        sharedAddress6:
+          type: string
+          format: ipv6
+        staticRoutes:
+          type: array
+          description: >-
+            The routes to add to the router in front of a `peered` site, one for
+            each address pool. Empty for other types.
+          items:
+            type: object
+            required: [destination, nextHop]
+            properties:
+              destination:
+                type: string
+                example: 203.0.113.0/24
+              nextHop:
+                type: string
+                example: 192.168.50.10
         gatewayHostIds:
           type: array
           description: Absent when every host may carry outbound traffic.
@@ -18035,6 +18072,12 @@ components:
                   Whether the host can be a gateway now. False until its agent has
                   reported a working uplink, and while an operator has forced the
                   agent offline.
+              address:
+                type: string
+                format: ipv4
+                description: >-
+                  The host's own address on the shared address's network. Absent at
+                  sites that are not `peered`, and for a host that can't take part.
         projectGateways:
           type: array
           description: >-

@@ -18,6 +18,10 @@ protocol NetworkServiceProtocol: Sendable {
     /// Whether this host can carry the traffic of a project router to the outside.
     /// Nil until the first sync since the agent started has checked it.
     func uplinkReady() async -> Bool?
+
+    /// The addresses of the host's own network devices. Nil when they can't be
+    /// read, or without OVN networking.
+    func hostAddresses() async -> [HostRouting.Address]?
     /// The chassis that is the gateway of each network with external access, by
     /// network id. Empty unless this agent is the site's network controller.
     func currentGateways() async -> [UUID: String]
@@ -127,6 +131,8 @@ extension NetworkServiceProtocol {
     func inspectDependencyHealth() async -> NetworkDependencyHealth { .healthy }
     func hostUplinkHealth() async -> HostUplinkStatus { .notNeeded }
     func uplinkReady() async -> Bool? { nil }
+
+    func hostAddresses() async -> [HostRouting.Address]? { nil }
     func currentGateways() async -> [UUID: String] { [:] }
 
     func observedLoadBalancers() async -> [ObservedLoadBalancerState]? { nil }
