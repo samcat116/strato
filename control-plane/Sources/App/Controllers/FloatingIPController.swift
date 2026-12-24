@@ -274,6 +274,15 @@ struct FloatingIPController: RouteCollection {
                             "Pool has \(attached) attached floating IP(s); detach them before changing the pool's site")
                 }
                 try await Self.assertNoPoolOverlap(cidr: current.cidr, siteId: siteId, excluding: poolID, on: db)
+                if let gateway = try await Site.find(siteId, on: db)?.gatewayAddress,
+                    floatingIPs.contains(where: { IPv4Address($0.address) == gateway })
+                {
+                    throw Abort(
+                        .conflict,
+                        reason:
+                            "The pool's floating IP \(gateway) is the gateway of the site's uplink. Release it before moving the pool"
+                    )
+                }
                 newAddresses += floatingIPs.map(\.address)
             }
             try await SiteUplinkAddressService.assertNotAssigned(newAddresses, siteID: siteId, on: db)
