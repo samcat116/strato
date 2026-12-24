@@ -1214,9 +1214,8 @@ public nonisolated enum Strato_Agent_V1_IPFamily: SwiftProtobuf.Enum, Swift.Case
 /// Where a VM reads its first-boot guest configuration.
 ///
 /// The ISO path is the compatibility fallback: the seed carries the complete
-/// NoCloud payload. The IMDS path keeps only the addressing bootstrap on the
-/// ISO, then follows a NoCloud `seedfrom` URL to the agent's link-local
-/// metadata service for mutable meta-data and user-data.
+/// NoCloud payload. The IMDS path keeps identity and addressing on the ISO,
+/// then fetches user-data from the agent's link-local metadata service.
 public nonisolated enum Strato_Agent_V1_MetadataSource: SwiftProtobuf.Enum, Swift.CaseIterable {
   public typealias RawValue = Int
   case unspecified // = 0
@@ -11080,7 +11079,7 @@ public nonisolated struct Strato_Agent_V1_InstanceMetadata: @unchecked Sendable 
 
   /// The per-VM capability carried by an IMDS-backed NoCloud seed URL.
   ///
-  /// Stock NoCloud follows `seedfrom` with ordinary GETs and cannot perform
+  /// Stock cloud-init fetches seed URLs with ordinary GETs and cannot perform
   /// the IMDSv2 token handshake. This value lets the agent authenticate only
   /// those three bootstrap document reads without weakening the ordinary
   /// `/latest/*` tree. It is deliberately not rendered into any metadata
@@ -15996,8 +15995,8 @@ public nonisolated struct Strato_Agent_V1_VMSpec: @unchecked Sendable {
   /// Where cloud-init reads the VM's guest-bootstrap documents. The
   /// initializer retains the historical full seed ISO default for low-level
   /// compatibility; the control plane explicitly supplies each persisted
-  /// VM's choice. `.imds` leaves only `network-config` and a `seedfrom`
-  /// meta-data stub on that ISO.
+  /// VM's choice. `.imds` replaces the user data on that ISO with the URL to
+  /// fetch it from.
   /// Required:
   public var metadataSource: Strato_Agent_V1_MetadataSource {
     get {_storage._metadataSource ?? .unspecified}

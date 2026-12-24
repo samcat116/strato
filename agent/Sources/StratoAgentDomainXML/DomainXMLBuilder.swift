@@ -329,11 +329,11 @@ public enum DomainXMLBuilder {
                 [("placement", "static"), ("current", maxCpus > spec.cpus ? "\(spec.cpus)" : nil)],
                 text: "\(maxCpus)"))
 
-        // NoCloud's network datasource is opt-in: the local seedfrom stub is
-        // not enough for newer cloud-init releases to select NoCloudNet during
-        // init-network. Advertise a non-secret datasource hint through SMBIOS
-        // for IMDS-backed x86 guests. `dsmode=net` is explicit rather than the
-        // deprecated `nocloud-net` spelling, which cloud-init 26 reports as a
+        // Tell cloud-init through SMBIOS that an IMDS-backed x86 guest uses
+        // NoCloud and needs the network for its user data. The seed's meta-data
+        // carries the same `dsmode`; seeds from older agents, whose `seedfrom`
+        // stub depended on this hint, did not. `dsmode=net` is explicit rather
+        // than the deprecated `nocloud-net` spelling, which cloud-init 26 reports as a
         // recoverable error and therefore leaves the VM degraded.
         if spec.metadataSource == .imds && input.architecture == .x86_64 {
             domain.append(metadataSMBIOSSysinfoNode())

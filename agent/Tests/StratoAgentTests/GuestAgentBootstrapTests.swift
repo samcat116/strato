@@ -59,7 +59,8 @@ struct GuestAgentBootstrapTests {
             metadataSource: .imds, noCloudSeedToken: UUID(),
             vmId: "test", hostname: nil, sshAuthorizedKeys: [], userData: "#!/bin/sh\necho tenant",
             networkAttachments: [], guestAgentRelease: GuestAgentBootstrap.defaultRelease)
-        #expect(docs["user-data"] == "")
+        #expect(docs["user-data"]?.hasPrefix("#include\n") == true)
+        #expect(docs.values.allSatisfy { !$0.contains("strato-guest-agent") })
     }
 }
 
