@@ -1,6 +1,7 @@
 "use client";
 
 import { formatDate, formatDateTime, formatTime } from "@/lib/format-time";
+import { resourceClassSummary } from "@/lib/resource-class-summary";
 
 import { useState } from "react";
 import Link from "next/link";
@@ -183,7 +184,7 @@ export function SandboxDetailPage({ id }: { id: string }) {
           <DetailGrid>
             <StatCard title="Resource class" icon={<Cpu className="h-4 w-4" />}>
               <div className="text-xl font-bold capitalize">{sandbox.resourceClassKind ?? "guaranteed"}</div>
-              <p className="text-xs text-muted-foreground">{sandbox.resourceClass ? `Admitted revision ${sandbox.resourceClass.revision}` : "Immutable default · 1:1"}</p>
+              <p className="text-xs text-muted-foreground">{resourceClassSummary(sandbox)}</p>
             </StatCard>
             <StatCard title="vCPUs" icon={<Cpu className="h-4 w-4" />}>
                 <div className="text-xl font-bold text-foreground">

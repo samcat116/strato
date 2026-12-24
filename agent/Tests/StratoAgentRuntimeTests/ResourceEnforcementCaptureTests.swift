@@ -67,6 +67,22 @@ struct ResourceEnforcementCaptureTests {
         #expect(baseline.enforcement?.sequence == 0 && baseline.enforcement?.acknowledgements.values.isEmpty == true)
         #expect(baseline.resources.memoryAccounting.workloadEffectiveBytes == reservation.effectiveMemoryBytes)
         try await restarted.eventLoopGroup.shutdownGracefully()
+
+        // Another allowance for QEMU, from a changed setting or from the host the
+        // VM moved to, neither changes what this VM reserves nor silences its report.
+        let retuned = Agent(
+            agentID: "host", webSocketURL: "ws://localhost/agent/ws",
+            configuration: runtimeTestConfiguration(
+                path: path, volumeStoragePath: path + "/volumes",
+                simulation: SimulationConfig(enabled: true, cpuCores: 8, memoryMB: 4096),
+                qemuMemoryOverheadBytes: 2 * WorkloadMemoryReservation.defaultQEMUOverheadBytes), logger: logger)
+        await retuned.prepareEnforcementCapture(id: id, spec: spec, backend: backend)
+        await retuned.resourceEnforcementWillConverge(item)
+        await retuned.resourceEnforcementDidConverge(item)
+        #expect(await retuned.enforcementApplicationCount() == 1)
+        let kept = await retuned.captureResourceEnforcement(observedVMs: [observed], observedSandboxes: [])
+        #expect(kept.resources.memoryAccounting.workloadEffectiveBytes == reservation.effectiveMemoryBytes)
+        try await retuned.eventLoopGroup.shutdownGracefully()
         try await agent.eventLoopGroup.shutdownGracefully()
     }
 }

@@ -40,6 +40,31 @@ struct BurstableResourceLimitsTests {
             originalPlan.memoryMaxBytes == QEMUMemoryCeiling.bytes(guestMemoryBytes: guest, overheadBytes: overhead))
     }
 
+    @Test("a VM keeps the QEMU allowance it was admitted with when the host's setting differs")
+    func admittedAllowance() throws {
+        let mebibyte: Int64 = 1 << 20
+        let policy = WorkloadResourceClassPolicy.burstable
+        let snapshot = try WorkloadResourceClassSnapshot(
+            classID: WorkloadResourceClassSnapshot.burstableID, siteID: UUID(), revision: 3, policy: policy)
+        let memory = WorkloadMemoryReservation(guestBytes: 1024 * mebibyte, backendOverheadBytes: 128 * mebibyte)
+        let admitted = WorkloadAdmittedReservation(cpus: 1, memory: memory, policy: policy)
+        func maximum(_ admitted: WorkloadAdmittedReservation?) throws -> Int64? {
+            let spec = VMSpec(
+                cpus: 1, memoryBytes: memory.guestBytes, boot: .disk(firmware: nil), resourceClass: snapshot,
+                admittedReservation: admitted)
+            return try BurstableResourceLimits.plan(
+                spec: spec, guestGrantBytes: memory.guestBytes, hostOverheadBytes: 512 * mebibyte)?.memoryMaxBytes
+        }
+        #expect(try maximum(admitted) == 1152 * mebibyte)
+        #expect(try maximum(nil) == 1536 * mebibyte)
+        // Growing takes on the allowance of the host the VM is on, if it is larger.
+        let grown = admitted.growing(
+            cpus: 2,
+            memory: WorkloadMemoryReservation(guestBytes: memory.guestBytes, backendOverheadBytes: 512 * mebibyte),
+            policy: policy)
+        #expect(try maximum(grown) == 1536 * mebibyte)
+    }
+
     @Test("guest pressure percentage does not discount backend allowance")
     func arithmetic() throws {
         let limits = try BurstableResourceLimits(

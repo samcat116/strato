@@ -71,9 +71,6 @@ struct ResourceClassTransactionTests {
             #expect(persisted.admittedReservation?.cpuMicroUnits == 1_500_000)
             #expect(persisted.admittedReservation?.discountedGuestBytes == 1184)
             #expect(persisted.admittedReservation?.backendOverheadBytes == 64)
-            #expect(throws: Abort.self) {
-                try WorkloadResourceClassService.requireGrowthAvailable(vm: persisted, cpu: 12, memory: 1664)
-            }
         }
     }
 

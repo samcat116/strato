@@ -686,6 +686,8 @@ libvirt's persistent and live hard memory limit. The allowance protects the host
 from VMM overhead or runaway process memory; it is included once in scheduling
 and host admission, while tenant quota counts guest RAM only. A host without that controller logs one warning and runs QEMU
 without the ceiling, matching Firecracker's graceful-degradation policy.
+A burstable VM keeps the allowance it was admitted with until it next grows, so
+changing this setting does not change its limits or its reservation.
 
 `host_memory_reserve_mb` holds back physical host RAM for the kernel, agent,
 daemons, and emergency reclaim. It defaults to 1024 MiB; zero disables this

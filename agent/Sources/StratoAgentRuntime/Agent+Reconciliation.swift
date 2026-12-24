@@ -692,12 +692,9 @@ extension Agent: ReconcileActuator {
             return
         }
         do {
-            if step != .shutdown && step != .delete, let desired = item.desired,
-                desired.spec.hasResourceClass, desired.spec.resourceClass.policy.kind == .burstable
-            {
-                throw HypervisorServiceError.invalidConfiguration(
-                    "Burstable workloads require verified STR272 runtime enforcement")
-            }
+            try requireBurstableSupport(
+                for: step, resourceClass: item.desired?.spec.optionalResourceClass,
+                backend: item.desired?.hypervisorType == .qemu ? .qemuVM : nil)
             switch step {
             case .adopt:
                 // Adoption flows through adoptVM (the reconciler needs the
