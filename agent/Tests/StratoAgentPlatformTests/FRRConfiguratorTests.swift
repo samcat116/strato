@@ -167,6 +167,25 @@ struct FRRConfiguratorTests {
         #expect(await configurator.status == .configured)
     }
 
+    @Test(
+        "An AppArmor profile that couldn't be changed is tried again while the config stays the same",
+        arguments: [false, true])
+    func retriesVRRP(isFixedByHand: Bool) async throws {
+        let host = FakeFRR(saved: nil, daemons: ["zebra", "bgpd", "bfdd", "vrrpd"])
+        let configurator = configurator(host)
+        await host.failVRRP(true)
+        for _ in 0..<2 { await configurator.reconcile(try peered()) }
+        #expect(await configurator.status == .configured)
+        #expect(await !host.events.contains(.startVRRP(10, "eth0")))
+
+        let events = await host.events
+        await host.failVRRP(false, isAllowed: isFixedByHand)
+        for _ in 0..<2 { await configurator.reconcile(try peered()) }
+        #expect(await host.vrrpIsAllowed)
+        // Without loading the config again, and only once.
+        #expect(await host.events == events + [.startVRRP(10, "eth0")])
+    }
+
     private func peered(asNumber: UInt32 = 64512) throws -> FRRConfig {
         let id = UUID()
         return try #require(
@@ -211,6 +230,7 @@ actor FakeFRR: FRRInstallation {
     private(set) var enabled: String
     private(set) var routesAreProtected = false
     private(set) var vrrpIsAllowed = false
+    private var vrrpFails = false
     private let neighbors: [FRRSession]
 
     init(
@@ -227,6 +247,7 @@ actor FakeFRR: FRRInstallation {
 
     func set(saved: String) { self.saved = saved }
     func failSaves(_ fail: Bool) { savesFail = fail }
+    func failVRRP(_ fail: Bool, isAllowed: Bool = false) { (vrrpFails, vrrpIsAllowed) = (fail, isAllowed) }
     func failLoads(containing text: String?, with error: FRRError) { failure = text.map { ($0, error) } }
 
     func missingTool() -> String? { missing }
@@ -247,6 +268,7 @@ actor FakeFRR: FRRInstallation {
 
     func protectRoutes() { routesAreProtected = true }
     func allowVRRP() throws -> Bool {
+        if vrrpFails { throw FRRError.unavailable("apparmor_parser failed") }
         if vrrpIsAllowed { return false }
         vrrpIsAllowed = true
         return true
@@ -262,11 +284,13 @@ actor FakeFRR: FRRInstallation {
 struct FRRAppArmorTests {
     private final class Parser: NodeDependencyCommandExecuting {
         let commands = Mutex<[[String]]>([])
-        let status: Int32
-        init(status: Int32 = 0) { self.status = status }
+        /// Nil when the parser can't be started.
+        let status: Int32?
+        init(status: Int32? = 0) { self.status = status }
 
         func execute(_ command: BoundedHostCommand) async throws -> ProcessResult {
             commands.withLock { $0.append([command.executable] + command.arguments) }
+            guard let status else { throw CocoaError(.fileNoSuchFile) }
             return ProcessResult(terminationStatus: status, standardOutput: Data(), standardError: Data("bad".utf8))
         }
     }
@@ -320,12 +344,12 @@ struct FRRAppArmorTests {
         }
     }
 
-    @Test("A rule that didn't load is tried again")
-    func failedLoad() async throws {
+    @Test("A rule that didn't load is tried again", arguments: [1, nil])
+    func failedLoad(status: Int32?) async throws {
         try await withHost(rules: "/srv/** r,\n") { root, rules in
             for _ in 0..<2 {
-                await #expect(throws: FRRError.self) {
-                    try await FRRHost(executor: Parser(status: 1), root: root).allowVRRP()
+                await #expect(throws: (any Error).self) {
+                    try await FRRHost(executor: Parser(status: status), root: root).allowVRRP()
                 }
                 let text = try String(contentsOf: rules, encoding: .utf8)
                 #expect(text == "/srv/** r,\n")

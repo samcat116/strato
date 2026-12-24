@@ -76,6 +76,8 @@ public actor FRRConfigurator {
     private var isApplying = false
     /// VRRP may have failed to start before `allowVRRP`.
     private var needsVRRPStart = false
+    /// Why the last `allowVRRP` failed.
+    private var vrrpFailure: String?
     public private(set) var status: Status = .idle
 
     public init(
@@ -112,7 +114,15 @@ public actor FRRConfigurator {
         if let refused, refused.config == config, now() < refused.at + Self.retryDelay { return }
         do {
             let saved = try await host.savedConfig()
-            if let applied, applied.config == config, applied.text == saved { return report(.configured) }
+            if let applied, applied.config == config, applied.text == saved {
+                // Its failure doesn't stop a config from being applied, so it
+                // needs its own retry.
+                if config.peering != nil {
+                    await allowVRRP()
+                    try await startVRRP(config)
+                }
+                return report(.configured)
+            }
             try await replace(saved, with: config)
             report(.configured)
         } catch {
@@ -148,10 +158,7 @@ public actor FRRConfigurator {
             throw error
         }
         refused = nil
-        if let peering = config.peering, needsVRRPStart {
-            try await host.startVRRP(group: peering.shared.routerID, on: peering.interface)
-            needsVRRPStart = false
-        }
+        try await startVRRP(config)
         // A failed save leaves `applied` unset, so the next sync tries again.
         applied = nil
         if text != saved { try await host.saveConfig(text) }
@@ -174,12 +181,25 @@ public actor FRRConfigurator {
     /// rest. `FRRDependencyModule` reports a host that can't take the address.
     private func allowVRRP() async {
         do {
-            guard try await host.allowVRRP() else { return }
+            let hasChanged = try await host.allowVRRP()
+            vrrpFailure = nil
+            guard hasChanged else { return }
             needsVRRPStart = true
             logger.info("Allowed FRR's vrrpd to open raw sockets in its AppArmor profile")
         } catch {
-            logger.warning("Could not change the AppArmor profile of FRR's vrrpd: \(error)")
+            // Someone may fix the profile by hand, and then nothing changes here.
+            needsVRRPStart = true
+            let failure = String(describing: error)
+            guard failure != vrrpFailure else { return }
+            vrrpFailure = failure
+            logger.warning("Could not change the AppArmor profile of FRR's vrrpd: \(failure)")
         }
+    }
+
+    private func startVRRP(_ config: FRRConfig) async throws {
+        guard let peering = config.peering, needsVRRPStart, vrrpFailure == nil else { return }
+        try await host.startVRRP(group: peering.shared.routerID, on: peering.interface)
+        needsVRRPStart = false
     }
 
     /// A load that failed may have changed some lines, so put the last working
@@ -347,12 +367,16 @@ public struct FRRHost: FRRInstallation {
         guard loaded.split(whereSeparator: \.isNewline).contains(where: { $0.hasPrefix("vrrpd ") }) else {
             return false
         }
-        // It also applies to the vrrpd that is running.
-        let result = try await run(Self.apparmorParser, ["--replace", profile])
-        guard result.terminationStatus == 0 else {
+        do {
+            // It also applies to the vrrpd that is running.
+            let result = try await run(Self.apparmorParser, ["--replace", profile])
+            guard result.terminationStatus == 0 else {
+                throw FRRError.unavailable("apparmor_parser failed: \(Self.summary(result))")
+            }
+        } catch {
             // So that the next try starts over.
             try writer.write(Data(previous.utf8), to: path, permissions: 0o644)
-            throw FRRError.unavailable("apparmor_parser failed: \(Self.summary(result))")
+            throw error
         }
         return true
     }
