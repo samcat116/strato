@@ -89,7 +89,8 @@ extension NetworkServiceLinux {
         if let routed = plan.routed, let bridge = plan.bridge, !plan.isEmpty {
             await announce(routed, on: bridge)
         }
-        if plan.routed == nil { try await uplinkFirewall.remove() }
+        // A routed uplink that the plan didn't get to undo still needs its rules.
+        if plan.routed == nil, !plan.leavesHostAlone { try await uplinkFirewall.remove() }
         if let problem = plan.problem { return .failed(problem) }
         if let routed = plan.routed, let bridge = plan.bridge,
             let problem = await firewallProblem(routed, bridge: bridge, links: plan.uplinkDevices)

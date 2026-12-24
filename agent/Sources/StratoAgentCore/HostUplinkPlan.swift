@@ -194,6 +194,9 @@ public struct HostUplinkPlan: Sendable, Equatable {
     /// The routed uplink that the plan sets up or keeps. Nil when the target has
     /// none, or when a `problem` keeps the host from having it at all.
     public private(set) var routed: RoutedHostUplink?
+    /// Whether the plan is to change nothing, because the target can't be set up.
+    /// Then `routed` doesn't tell whether VM traffic is still routed here.
+    public private(set) var leavesHostAlone = false
     /// The devices that the kernel routes its traffic to and from.
     public private(set) var uplinkDevices: [String] = []
 
@@ -223,6 +226,7 @@ public struct HostUplinkPlan: Sendable, Equatable {
                     "\(current.physnet) is already mapped to the bridge \(current.bridge), and the agent's "
                     + "configuration names \(name). Set bridge = \"\(current.bridge)\" in [host_uplink], or remove "
                     + "the mapping from ovn-bridge-mappings."
+                leavesHostAlone = true
                 return
             }
             wanted = .init(physnet: target.physnet, bridge: name)
