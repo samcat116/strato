@@ -10,109 +10,12 @@ import AppTestSupport
 
 @Suite("Managed Ceph clusters", .serialized, .postgresFixture)
 struct ManagedCephClusterTests {
-    private static let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP ceph"
-
-    private struct Fixture {
-        let app: Application
-        let builder: TestDataBuilder
-        let site: Site
-        let project: Project
-        let token: String
-        let memberToken: String
-
-        func path(_ suffix: String = "") throws -> String {
-            "/api/sites/\(try site.requireID())/ceph-cluster\(suffix)"
-        }
-
-        func send(
-            _ method: HTTPMethod, _ path: String, body: (any Content)? = nil, token: String? = nil
-        ) async throws -> TestingHTTPResponse {
-            var response: TestingHTTPResponse?
-            try await app.test(method, path) { req in
-                req.headers.bearerAuthorization = BearerAuthorization(token: token ?? self.token)
-                if let body { try req.content.encode(body) }
-            } afterResponse: {
-                response = $0
-            }
-            return try #require(response)
-        }
-
-        func create(controller: UUID? = nil) async throws -> TestingHTTPResponse {
-            try await send(
-                .POST, path("/managed"), body: CreateManagedCephClusterRequest(storageControllerAgentId: controller))
-        }
-
-        func current() async throws -> CephClusterResponse {
-            try await send(.GET, path()).content.decode(CephClusterResponse.self)
-        }
-
-        /// - Parameter problem: What the host lacks. Nil when it can run Ceph.
-        func addAgent(
-            _ name: String, problem: String? = nil,
-            capabilities: [String] = [AgentProtocolCompatibility.cephCluster], reports: Bool = true
-        ) async throws -> UUID {
-            let observation = NodeDependencyObservation(
-                id: .cephCluster, role: .storage, desiredState: .disabled, ownership: .observeOnly,
-                supervisorState: .notApplicable, compatibility: .compatible, functionalState: .healthy,
-                checkedAt: Date(), reason: problem.map { .init(code: .missingBinary, message: $0) },
-                affectedCapabilities: [.cephClusterHost])
-            let id = try await builder.registerAgent(
-                on: app, named: name, protocolCapabilities: capabilities,
-                dependencyObservations: reports ? [observation] : [], siteID: site.requireID())
-            return try #require(UUID(uuidString: id))
-        }
-
-        func desired(_ agent: UUID) async throws -> DesiredCephCluster? {
-            try await DesiredStateAssembler(app: app).assemble(agentId: agent.uuidString).optionalCephCluster
-        }
-
-        func report(_ ceph: ObservedCephCluster, from agent: UUID) async throws {
-            let row = try #require(try await Agent.find(agent, on: app.db))
-            var report = ObservedStateReport(
-                agentId: agent.uuidString, vms: [], resources: row.resources)
-            report.cephCluster = ceph
-            await app.agentService.applyObservedStateReport(
-                try MessageEnvelope(message: report), fromAgentKey: row.identity.key)
-        }
-
-        /// What the controller reports once the cluster runs.
-        func created(_ desired: DesiredCephCluster, fsid: String? = nil) -> ObservedCephCluster {
-            var status = ObservedCephStatus()
-            status.health = .warning
-            status.checks.values = [
-                CephHealthCheck(code: "TOO_FEW_OSDS", severity: .warning, summary: "OSD count 0 < 3")
-            ]
-            (status.monCount, status.monQuorumCount) = (1, 1)
-            (status.osdCount, status.osdUpCount, status.osdInCount) = (0, 0, 0)
-            (status.capacityBytes, status.usedBytes) = (0, 0)
-            return ObservedCephCluster(
-                clusterId: desired.clusterID, observedGeneration: desired.generation, hostname: "host",
-                address: "10.0.0.1", network: "10.0.0.0/24", orchestratorKey: ManagedCephClusterTests.key,
-                controller: ObservedCephController(
-                    fsid: fsid ?? desired.fsid, orchestratorKey: ManagedCephClusterTests.key,
-                    monEndpoints: ["v2:10.0.0.1:3300"], status: status))
-        }
-    }
+    private static let key = ManagedCephFixture.key
 
     private struct ErrorBody: Content { let reason: String }
 
-    private func withFixture(_ test: (Fixture) async throws -> Void) async throws {
-        try await withTestApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let admin = try await builder.createUser(
-                username: "ceph-admin", email: "ceph@example.com", isSystemAdmin: true)
-            let member = try await builder.createUser(username: "ceph-member", email: "member@example.com")
-            let organization = try await builder.createOrganization(name: "Ceph")
-            try await builder.addUserToOrganization(user: member, organization: organization, role: "member")
-            let project = try await builder.createProject(name: "A", description: "", organization: organization)
-            let site = try await builder.createSite(
-                name: "Ceph site", organizationScope: .organization(organization.requireID()))
-            try await test(
-                Fixture(
-                    app: app, builder: builder, site: site, project: project,
-                    token: try await admin.generateAPIKey(on: app.db),
-                    memberToken: try await member.generateAPIKey(on: app.db)))
-        }
+    private func withFixture(_ test: (ManagedCephFixture) async throws -> Void) async throws {
+        try await withManagedCephFixture(test)
     }
 
     // MARK: Creating
@@ -149,13 +52,17 @@ struct ManagedCephClusterTests {
 
             let desired = try #require(try await fixture.desired(controller))
             try await fixture.report(fixture.created(desired), from: controller)
+            // Its own host has joined now, which the controller has to see first.
+            #expect(try await fixture.current().management?.conditions.converged == false)
+            try await fixture.report(
+                fixture.created(#require(try await fixture.desired(controller))), from: controller)
             let created = try await fixture.current()
             #expect(created.monEndpoints == ["v2:10.0.0.1:3300"])
             #expect(created.health == .warning)
             #expect(created.status?.checks.map(\.code) == ["TOO_FEW_OSDS"])
             #expect(created.management?.conditions.converged == true)
             #expect(created.management?.bootstrappedAt != nil)
-            #expect(created.management?.notices.count == 1)
+            #expect(created.management?.notices.count == 2)
             #expect(created.management?.storageControllerIssue == nil)
             #expect(created.management?.hosts.filter(\.isAuthorized).map(\.agentId) == [controller])
             #expect(try await fixture.desired(controller)?.controller.needsBootstrap == false)
@@ -346,6 +253,8 @@ struct ManagedCephClusterTests {
             #expect(management.conditions.phase == "creating the cluster")
 
             try await fixture.report(fixture.created(desired), from: controller)
+            try await fixture.report(
+                fixture.created(#require(try await fixture.desired(controller))), from: controller)
             management = try #require(try await fixture.current().management)
             #expect(management.conditions.converged)
             #expect(management.conditions.degraded == nil)

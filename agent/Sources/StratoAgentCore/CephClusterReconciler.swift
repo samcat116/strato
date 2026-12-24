@@ -62,8 +62,12 @@ public protocol CephClusterHosting: Sendable {
     /// that never held any data.
     func removeCluster(fsid: String) async throws
 
-    /// Runs `ceph` as the cluster's administrator and returns what it printed.
-    func ceph(_ arguments: [String], fsid: String) async throws -> Data
+    /// Runs `ceph` or `rbd` as the cluster's administrator, once for each command,
+    /// and returns what each printed.
+    func read(_ commands: [[String]], fsid: String) async throws -> [Data]
+    /// Runs one that changes something. It finds `input` in the file at
+    /// `CephClusterHost.inputPath`.
+    func change(_ command: [String], input: String?, fsid: String) async throws
 }
 
 /// What `cephadm bootstrap` needs to know.
@@ -135,8 +139,13 @@ public actor CephClusterReconciler {
     /// How long to leave the bootstrap alone after it failed. A try pulls images
     /// and starts daemons, and what stops it is rarely gone a minute later.
     static let bootstrapRetryDelay: Duration = .seconds(300)
-    /// Each look at the cluster starts a container.
+    /// Each look at the cluster starts containers.
     static let statusInterval: Duration = .seconds(30)
+    /// How often to compare everything with what is wanted when nothing new was
+    /// asked for. Somebody may have changed it by hand.
+    static let configurationInterval: Duration = .seconds(600)
+    /// How soon to look again while Ceph is busy with something.
+    static let progressInterval: Duration = .seconds(15)
 
     private let host: any CephClusterHosting
     private let logger: Logger
@@ -149,6 +158,9 @@ public actor CephClusterReconciler {
     private var hasPendingWork = false
     private var bootstrapFailure: (generation: Int64, error: CephClusterError, at: ContinuousClock.Instant)?
     private var lastLook: (clusterID: String, at: ContinuousClock.Instant)?
+    /// When the cluster was last found to be as wanted, and which generation.
+    private var lastConfiguration: (clusterID: String, generation: Int64, at: ContinuousClock.Instant)?
+    private var followUp: Task<Void, Never>?
     public private(set) var observed: ObservedCephCluster?
 
     public init(
@@ -180,6 +192,10 @@ public actor CephClusterReconciler {
         }
         // Ceph writes FSIDs, which name directories, in lower case.
         self.desired?.fsid = desired.fsid.lowercased()
+        start()
+    }
+
+    private func start() {
         hasPendingWork = true
         guard work == nil else { return }
         work = Task { await self.run() }
@@ -194,6 +210,13 @@ public actor CephClusterReconciler {
             await reconcile(desired)
         }
         work = nil
+        // Syncs come too rarely to follow Ceph's work with.
+        guard observed?.optionalPhase != nil, followUp == nil else { return }
+        followUp = Task {
+            try? await Task.sleep(for: Self.progressInterval)
+            self.followUp = nil
+            self.start()
+        }
     }
 
     private func reconcile(_ desired: DesiredCephCluster) async {
@@ -202,28 +225,39 @@ public actor CephClusterReconciler {
             let missing = await host.missingPrerequisites()
             guard missing.isEmpty else { throw CephClusterError.missingPrerequisites(missing) }
             try await removeAbandonedAttempt(desired, report: report)
+            var outcome: CephClusterConfigurator.Outcome?
             if let controller = desired.optionalController {
                 let current = observed?.clusterID == desired.clusterID ? observed?.optionalController : nil
                 report.optionalController = current
-                if let look = try await control(desired, controller, report: report) { report.controller = look }
+                outcome = try await control(desired, controller, report: report)
+                if let outcome { record(outcome, controller, in: &report, fsid: desired.fsid) }
             }
             // The storage controller learns the key before anyone else does.
             if let key = desired.optionalOrchestratorKey ?? report.optionalController?.orchestratorKey {
                 try await authorize(key)
                 report.orchestratorKey = key
             }
-            report.observedGeneration = desired.generation
+            if let problems = outcome?.problems, !problems.isEmpty {
+                fail(&report, desired, problems.joined(separator: ". "))
+            } else if let phase = outcome?.waitingFor {
+                report.phase = phase
+            } else {
+                report.observedGeneration = desired.generation
+            }
         } catch {
-            let reason = (error as? CephClusterError)?.description ?? error.localizedDescription
-            report.lastError = reason
-            report.failedGeneration = desired.generation
             // What the cluster was like before says nothing about it now.
             if report.hasController { report.controller.clearStatus() }
-            if observed?.optionalLastError != reason {
-                logger.error("This host's part in the site's Ceph cluster failed: \(reason)")
-            }
+            fail(&report, desired, (error as? CephClusterError)?.description ?? error.localizedDescription)
         }
         await publish(report, for: desired)
+    }
+
+    private func fail(_ report: inout ObservedCephCluster, _ desired: DesiredCephCluster, _ reason: String) {
+        report.lastError = reason
+        report.failedGeneration = desired.generation
+        if observed?.optionalLastError != reason {
+            logger.error("This host's part in the site's Ceph cluster failed: \(reason)")
+        }
     }
 
     /// What is true of the host whatever comes of the rest.
@@ -239,12 +273,20 @@ public actor CephClusterReconciler {
     private func publish(_ report: ObservedCephCluster, for desired: DesiredCephCluster) async {
         // The site may have no cluster anymore, or another one.
         guard self.desired?.clusterID == desired.clusterID else { return }
-        var (old, new) = (observed, report)
-        // Numbers that change all the time can wait for the next report.
-        old?.controller.clearStatus()
-        new.controller.clearStatus()
+        let isNews = observed.map(Self.withoutUsage) != Self.withoutUsage(report)
         observed = report
-        if old != new { await onChange() }
+        if isNews { await onChange() }
+    }
+
+    /// `report` without the numbers that change all the time, which can wait for
+    /// the next regular report.
+    private static func withoutUsage(_ report: ObservedCephCluster) -> ObservedCephCluster {
+        guard report.hasController else { return report }
+        var report = report
+        report.controller.clearStatus()
+        report.controller.clearPool()
+        for index in report.controller.osds.values.indices { report.controller.osds.values[index].usedBytes = 0 }
+        return report
     }
 
     private func authorize(_ key: String) async throws {
@@ -256,24 +298,58 @@ public actor CephClusterReconciler {
 
     // MARK: Storage controller
 
-    /// Creates the cluster if need be and looks at it. Nil when the last look is
-    /// recent enough.
+    /// Creates the cluster if need be, makes it what is wanted, and looks at it.
+    /// Nil when that was done recently enough.
     private func control(
         _ desired: DesiredCephCluster, _ controller: DesiredCephController, report: ObservedCephCluster
-    ) async throws -> ObservedCephController? {
+    ) async throws -> CephClusterConfigurator.Outcome? {
         try await ensureCluster(desired, controller, report: report)
-        if let lastLook, lastLook.clusterID == desired.clusterID, report.hasController,
-            now() < lastLook.at + Self.statusInterval
+        let configurator = CephClusterConfigurator(host: host, fsid: desired.fsid, desired: controller, logger: logger)
+        if let last = lastConfiguration, last.clusterID == desired.clusterID, last.generation == desired.generation,
+            report.hasController, now() < last.at + Self.configurationInterval
         {
-            return nil
+            if let lastLook, lastLook.clusterID == desired.clusterID, now() < lastLook.at + Self.statusInterval {
+                return nil
+            }
+            let look = try await configurator.look()
+            lastLook = (desired.clusterID, now())
+            return CephClusterConfigurator.Outcome(look: look)
         }
-        let fsid = desired.fsid
-        let key = try CephOutput.orchestratorKey(await host.ceph(["cephadm", "get-pub-key"], fsid: fsid))
-        let endpoints = try CephOutput.monEndpoints(await host.ceph(["mon", "dump", "--format", "json"], fsid: fsid))
-        let status = try CephOutput.status(await host.ceph(["status", "--format", "json"], fsid: fsid))
+        let outcome = try await configurator.run()
         lastLook = (desired.clusterID, now())
-        return ObservedCephController(
-            fsid: fsid, orchestratorKey: key, monEndpoints: endpoints, status: status)
+        if outcome.problems.isEmpty, outcome.waitingFor == nil {
+            lastConfiguration = (desired.clusterID, desired.generation, now())
+        }
+        return outcome
+    }
+
+    private func record(
+        _ outcome: CephClusterConfigurator.Outcome, _ controller: DesiredCephController,
+        in report: inout ObservedCephCluster, fsid: String
+    ) {
+        let look = outcome.look
+        // Without a manager, what was known of these is still the best there is.
+        guard look.hasManager else {
+            guard report.hasController else { return }
+            report.controller.status = look.status
+            report.controller.monEndpoints.values = look.monEndpoints
+            return
+        }
+        var hosts = look.hosts.map {
+            ObservedCephHost(
+                hostname: $0.hostname, isEnrolled: true,
+                issue: $0.status.isEmpty ? nil : "Ceph says that the host is \($0.status.lowercased())")
+        }
+        for wanted in controller.hosts.values where !hosts.contains(where: { $0.hostname == wanted.hostname }) {
+            hosts.append(
+                ObservedCephHost(
+                    hostname: wanted.hostname, isEnrolled: false, issue: outcome.hostIssues[wanted.hostname]))
+        }
+        let clients = outcome.clients ?? report.optionalController?.clients.values ?? []
+        report.controller = ObservedCephController(
+            fsid: fsid, orchestratorKey: look.orchestratorKey, monEndpoints: look.monEndpoints, status: look.status,
+            hosts: hosts.sorted { $0.hostname < $1.hostname }, osds: look.osds,
+            pool: look.pools.first { $0.name == controller.optionalPool?.name }, clients: clients.sorted())
     }
 
     private func ensureCluster(

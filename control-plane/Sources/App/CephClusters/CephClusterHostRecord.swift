@@ -34,6 +34,14 @@ final class CephClusterHostRecord: Model, @unchecked Sendable {
     @OptionalField(key: "last_error")
     var lastError: String?
 
+    /// Whether Ceph's orchestrator has the host, as the storage controller said.
+    @Field(key: "is_enrolled")
+    var isEnrolled: Bool
+
+    /// What the orchestrator says is wrong with the host.
+    @OptionalField(key: "orchestrator_issue")
+    var orchestratorIssue: String?
+
     @Field(key: "observed_at")
     var observedAt: Date
 
@@ -42,5 +50,6 @@ final class CephClusterHostRecord: Model, @unchecked Sendable {
     init(clusterID: UUID, agentID: UUID) {
         self.$cluster.id = clusterID
         self.$agent.id = agentID
+        self.isEnrolled = false
     }
 }

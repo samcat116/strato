@@ -200,7 +200,8 @@ extension Strato_Agent_V1_ObservedStorageDevice {
         wwn: String? = nil,
         rotational: Bool,
         state: StorageDeviceState,
-        uses: [StorageDeviceUse]
+        uses: [StorageDeviceUse],
+        stablePath: String? = nil
     ) {
         self.init()
         self._jsonIdentity = identity
@@ -212,6 +213,7 @@ extension Strato_Agent_V1_ObservedStorageDevice {
         self._jsonRotational = rotational
         self._jsonState = state
         self._jsonUses = uses
+        self.optionalStablePath = stablePath
     }
 
 }

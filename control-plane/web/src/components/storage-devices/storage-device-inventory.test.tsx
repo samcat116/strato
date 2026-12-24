@@ -97,10 +97,23 @@ describe("storage device inventory", () => {
     );
 
     fireEvent.click(screen.getByRole("switch", { name: "OSD eligibility for /dev/sdb" }));
-    expect(screen.getByText(/Future Ceph OSD provisioning may erase all data/)).toBeInTheDocument();
+    expect(screen.getByText(/Ceph takes the disk right away and erases it/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Mark OSD-eligible" }));
     expect(setEligibility).toHaveBeenCalledOnce();
     expect(setEligibility).toHaveBeenCalledWith("device-1", true);
+  });
+
+  it("doesn't let go of a disk that Ceph uses", () => {
+    render(
+      <StorageDeviceInventory
+        devices={[device({ osdEligible: true, canMarkOsdEligible: false, osdId: 3, state: "inUse" })]}
+        sites={sites}
+        agents={agents}
+        onSetOsdEligibility={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("switch", { name: "OSD eligibility for /dev/sdb" })).toBeDisabled();
+    expect(screen.getByText("Used by Ceph as OSD 3")).toBeInTheDocument();
   });
 
   it("shows server blockers and leaves unsafe unselected controls disabled", () => {

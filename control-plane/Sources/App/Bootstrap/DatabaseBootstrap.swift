@@ -307,5 +307,6 @@ extension Application {
         migrations.add(AddVMGuestIdentityDaemon())
         // STR-157: Ceph clusters that Strato creates and runs.
         migrations.add(AddManagedCephClusters())
+        migrations.add(AddCephClusterMembership())
     }
 }

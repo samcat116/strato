@@ -148,6 +148,7 @@ export type StoragePool = OpenAPISchemas["StoragePoolResponse"];
 export type CephClusterHealth = OpenAPISchemas["CephClusterHealth"];
 export type CephCluster = OpenAPISchemas["CephClusterResponse"];
 export type CephClusterHost = OpenAPISchemas["CephClusterHost"];
+export type CephClusterDisk = OpenAPISchemas["CephClusterDisk"];
 export type CreateManagedCephClusterRequest = OpenAPISchemas["CreateManagedCephClusterRequest"];
 export type CephCapacityState = OpenAPISchemas["CephCapacityState"];
 export type CephCapacityAssessment = OpenAPISchemas["CephCapacityAssessment"];

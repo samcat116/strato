@@ -209,7 +209,7 @@ struct StorageDeviceController: RouteCollection {
     func update(req: Request) async throws -> StorageDeviceResponse {
         let deviceID = try req.requireUUIDParameter("deviceId", reason: "Invalid storage device ID")
         let update = try req.content.decodeValidated(UpdateStorageDeviceRequest.self)
-        return try await req.db.transaction { transaction in
+        let response = try await req.db.transaction { transaction in
             guard let sql = transaction as? any SQLDatabase else {
                 throw Abort(.internalServerError, reason: "Storage device updates require SQL")
             }
@@ -226,6 +226,11 @@ struct StorageDeviceController: RouteCollection {
             let instant = try await ClusterClock.read(on: transaction)
 
             if !update.osdEligible {
+                if let osdID = device.osdId {
+                    throw Abort(
+                        .conflict,
+                        reason: "Ceph keeps data on this device (OSD \(osdID)), so it can't be taken back like this")
+                }
                 device.role = .unassigned
             } else if device.role != .osd {
                 let eligibility = StorageDeviceEligibility.evaluate(
@@ -238,6 +243,11 @@ struct StorageDeviceController: RouteCollection {
             try await device.save(on: transaction)
             return try StorageDeviceResponse(device: device, agent: agent, at: instant)
         }
+        // The hosts' next reports would lead to the same.
+        if try await ManagedCephCluster.replan(siteID: response.siteId, on: req.db) {
+            await req.agentService.syncDesiredStateToFleet()
+        }
+        return response
     }
 
     private func optionalUUIDQuery(_ name: String, from req: Request) throws -> UUID? {

@@ -327,6 +327,8 @@ actor Agent {
     // Does this host's part for the Ceph cluster of its site (STR-157). Nil in
     // simulation mode and on macOS.
     var cephCluster: CephClusterReconciler?
+    // Looks at a Ceph cluster that Strato doesn't run (STR-158). Nil likewise.
+    var cephObserver: CephObserver?
     // The networking backend actually selected at startup (config value plus
     // platform fallbacks). Drives the typed networking report at registration:
     // a Linux agent configured for user-mode networking must not claim

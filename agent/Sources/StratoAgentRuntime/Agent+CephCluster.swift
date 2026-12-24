@@ -18,6 +18,7 @@ extension Agent {
                 tunnelAddress: { [weak self] in await self?.tunnelAddress() }),
             logger: logger,
             onChange: { [weak self] in await self?.sendObservedStateReport() })
+        cephObserver = CephObserver(logger: logger)
         let version = NodeDependencyProbeCache<String?>()
         return CephClusterDependencyModule(
             version: {

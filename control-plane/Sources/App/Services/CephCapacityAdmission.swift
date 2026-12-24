@@ -14,6 +14,9 @@ enum CephCapacityState: String, Codable, CaseIterable, Sendable {
     case available
     /// Observed usage is at or above the admission ceiling.
     case nearFull = "near_full"
+    /// The cluster is one that Strato runs, and it doesn't know the project yet.
+    /// Only a project's pool can be in this state, not a cluster.
+    case preparing
 }
 
 /// The cluster-capacity half of storage admission for Ceph pools (STR-163).
@@ -30,10 +33,12 @@ enum CephCapacityState: String, Codable, CaseIterable, Sendable {
 /// image consumes nothing when it is created, so adding its provisioned size
 /// to observed usage would refuse creates that cost the cluster nothing.
 ///
-/// Missing or stale observations fail open. Nothing writes the observation for
-/// external clusters yet (the observer probe is STR-158's), and Ceph itself
-/// stops writes at `full_ratio`, so a stalled observer degrades to the
-/// behavior before this check existed rather than blocking every Ceph create.
+/// The storage controller observes a cluster that Strato runs, and
+/// ``ExternalCephObserver`` has an agent look at any other.
+///
+/// Missing or stale observations fail open. Ceph itself stops writes at
+/// `full_ratio`, so a stalled observer degrades to the behavior before this
+/// check existed rather than blocking every Ceph create.
 enum CephCapacityAdmission {
     /// Ceph's default `mon_osd_nearfull_ratio`. Refusing new volumes here
     /// leaves the band up to the default `full_ratio` (0.95) for existing
@@ -80,7 +85,15 @@ enum CephCapacityAdmission {
             let cluster = try await CephCluster.find(clusterID, on: db)
         else { return nil }
         let instant = try await ClusterClock.read(on: db)
-        return assess(cluster, at: instant.date)
+        let assessment = assess(cluster, at: instant.date)
+        if let accessID = pool.$cephProjectAccess.id,
+            let access = try await CephProjectAccess.find(accessID, on: db), !access.isReady(in: cluster)
+        {
+            return CephCapacityAssessment(
+                state: .preparing, capacityBytes: assessment.capacityBytes, usedBytes: assessment.usedBytes,
+                usedRatio: assessment.usedRatio, observedAt: assessment.observedAt)
+        }
+        return assessment
     }
 
     /// Refuses a new storage commitment in `pool` when its Ceph cluster is past
@@ -102,6 +115,11 @@ enum CephCapacityAdmission {
                     "observedAt": .string(assessment.observedAt.map { "\($0)" } ?? ""),
                 ])
             return
+        case .preparing:
+            throw Abort(
+                .conflict,
+                reason: "Storage pool '\(pool.name)' cannot accept \(operation) yet: its Ceph cluster is still being "
+                    + "told about the project. Try again in a minute.")
         case .nearFull:
             let percent = Int(((assessment.usedRatio ?? 1) * 100).rounded(.down))
             let ceiling = Int((admissionCeilingRatio * 100).rounded())
@@ -138,7 +156,7 @@ struct CephCapacityAssessment: Content, Equatable {
         self.usedRatio = usedRatio
         self.observedAt = observedAt
         self.admissionCeilingRatio = CephCapacityAdmission.admissionCeilingRatio
-        self.acceptsNewStorage = state != .nearFull
+        self.acceptsNewStorage = state != .nearFull && state != .preparing
     }
 }
 

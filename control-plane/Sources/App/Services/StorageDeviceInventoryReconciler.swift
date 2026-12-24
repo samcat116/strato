@@ -83,6 +83,7 @@ struct StorageDeviceInventoryReconciler: Sendable {
                 }
 
                 device.devicePath = item.observation.devicePath
+                device.stablePath = item.observation.optionalStablePath
                 device.sizeBytes = item.observation.sizeBytes
                 device.model = item.observation.optionalModel
                 device.serial = item.observation.optionalSerial
@@ -129,6 +130,12 @@ struct StorageDeviceInventoryReconciler: Sendable {
             }
             guard paths.insert(observation.devicePath).inserted else {
                 throw StorageDeviceInventoryError.invalidObservation("duplicate device path")
+            }
+            // It ends up in a command that hands the disk to Ceph.
+            if let path = observation.optionalStablePath {
+                guard path.wholeMatch(of: /\/dev\/disk\/by-id\/[^\/\s]+/) != nil else {
+                    throw StorageDeviceInventoryError.invalidObservation("invalid stable path")
+                }
             }
             guard observation.sizeBytes >= 0 else {
                 throw StorageDeviceInventoryError.invalidObservation("negative device size")

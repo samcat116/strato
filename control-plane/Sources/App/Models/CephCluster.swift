@@ -58,7 +58,19 @@ final class CephCluster: Model, @unchecked Sendable {
     @OptionalField(key: "status_details")
     var statusDetails: CephClusterStatusDetails?
 
+    /// Why the last look at an external cluster failed.
+    @OptionalField(key: "observation_error")
+    var observationError: String?
+
     // MARK: Managed clusters
+
+    /// The hosts, disks and projects it is to have.
+    @OptionalField(key: "plan")
+    var plan: CephClusterPlan?
+
+    /// The disks and the pool that it has.
+    @OptionalField(key: "contents")
+    var contents: CephClusterContents?
 
     /// The one agent that holds the cluster's admin keyring and gives Ceph
     /// orders. See `StorageControllerAuthority`.
@@ -174,6 +186,32 @@ struct CephClusterStatusDetails: Content, Equatable {
     }
 }
 
+/// What a managed cluster consists of, as its storage controller last saw it.
+struct CephClusterContents: Codable, Equatable {
+    struct OSD: Codable, Equatable {
+        let id: Int
+        /// Nil for one that belongs to no agent of the site.
+        let agentID: UUID?
+        let hostname: String?
+        let devicePath: String?
+        let isUp: Bool
+        let isIn: Bool
+        let capacityBytes: Int64
+        let usedBytes: Int64
+    }
+
+    struct Pool: Codable, Equatable {
+        let name: String
+        let storedBytes: Int64
+        let availableBytes: Int64
+    }
+
+    var osds: [OSD]
+    var pool: Pool?
+    /// The names of the project identities that work.
+    var clients: [String]
+}
+
 extension CephClusterHealth {
     init(_ status: CephHealthStatus) {
         self =
@@ -194,6 +232,7 @@ extension CephCluster {
         // Ceph samples the two at different moments.
         usedBytes = min(max(0, status.usedBytes), max(0, status.capacityBytes))
         statusDetails = CephClusterStatusDetails(status)
+        observationError = nil
         observedAt = now
     }
 }
@@ -215,6 +254,9 @@ struct CephClusterResponse: Content {
     let capacity: CephCapacityAssessment
     /// Absent until something looked at the cluster.
     let status: CephClusterStatusDetails?
+    /// Why the last look at an external cluster failed. The other observations
+    /// are then from an earlier one.
+    let observationError: String?
     /// Set for a cluster that Strato runs.
     let management: ManagedCephClusterResponse?
     let createdAt: Date?
@@ -236,6 +278,7 @@ struct CephClusterResponse: Content {
         observedAt = cluster.observedAt
         capacity = CephCapacityAdmission.assess(cluster, at: now)
         status = cluster.statusDetails
+        observationError = cluster.observationError
         self.management = management
         createdAt = cluster.createdAt
         updatedAt = cluster.updatedAt

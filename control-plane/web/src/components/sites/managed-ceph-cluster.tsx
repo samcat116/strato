@@ -18,12 +18,21 @@ import {
   useAgents,
   useCreateManagedCephCluster,
   useDeleteCephCluster,
+  useStorageDevices,
   useUpdateStorageController,
 } from "@/lib/hooks";
 import { describeCephCapacity } from "@/lib/ceph-capacity";
+import { formatCapacity } from "@/lib/format-bytes";
 import { errorMessage } from "@/lib/errors";
 import { confirmAction } from "@/providers/confirmation-provider";
-import type { Agent, CephCluster, CephClusterHealth, CephClusterHost, Site } from "@/types/api";
+import type {
+  Agent,
+  CephCluster,
+  CephClusterDisk,
+  CephClusterHealth,
+  CephClusterHost,
+  Site,
+} from "@/types/api";
 
 const healthConfig: Record<CephClusterHealth, StatusBadgeConfig> = {
   ok: { label: "Healthy", className: "bg-success/20 text-success border-success/30" },
@@ -43,10 +52,12 @@ function missingForCeph(agent: Agent): string | undefined {
 /** Has Strato create a cluster on the site's own hosts. */
 export function CreateManagedCephClusterForm({ site, onClose }: { site: Site; onClose: () => void }) {
   const agents = useAgents();
+  const devices = useStorageDevices({ siteId: site.id });
   const create = useCreateManagedCephCluster(site.id);
   const [controller, setController] = useState("");
   const [clusterNetwork, setClusterNetwork] = useState("");
   const hosts = (agents.data ?? []).filter((agent) => agent.siteId === site.id);
+  const markedDisks = (devices.data ?? []).filter((device) => device.osdEligible && device.present);
   const hasReadyHost = hosts.some((host) => !missingForCeph(host));
 
   const handleSubmit = (event: FormEvent) => {
@@ -76,9 +87,9 @@ export function CreateManagedCephClusterForm({ site, onClose }: { site: Site; on
     >
       <p className="text-sm text-muted-foreground">
         Strato creates a Ceph cluster on this site&apos;s hosts and runs it. One host, the storage
-        controller, sets it up and is the only one with its admin key. The cluster&apos;s own
-        orchestrator logs in to the other hosts as root over SSH, with a key that Strato installs
-        there.
+        controller, sets it up and looks after it. The cluster&apos;s own orchestrator logs in to
+        the other hosts as root over SSH, with a key that Strato installs there. Ceph takes only the
+        disks that you mark for it under Storage → Devices.
       </p>
       <div>
         <div className="text-sm font-medium">Hosts</div>
@@ -99,6 +110,16 @@ export function CreateManagedCephClusterForm({ site, onClose }: { site: Site; on
           </ul>
         )}
       </div>
+      {markedDisks.length > 0 && (
+        <Note tone="warning">
+          Ceph takes and erases the {markedDisks.length === 1 ? "disk that is" : `${markedDisks.length} disks that are`}{" "}
+          already marked for it at this site:{" "}
+          {markedDisks
+            .map((disk) => `${disk.devicePath} on ${hosts.find((host) => host.id === disk.agentId)?.name ?? "a host"}`)
+            .join(", ")}
+          .
+        </Note>
+      )}
       <div className="grid gap-4 sm:grid-cols-2">
         <Field id="ceph-controller" label="Storage controller">
           <NativeSelect
@@ -147,7 +168,13 @@ export function ManagedCephClusterPanel({
   const updateController = useUpdateStorageController(site.id);
   const { management, status } = cluster;
   const isCreated = !!management.bootstrappedAt;
-  const otherHosts = management.hosts.filter((host) => !host.isStorageController && !host.issue);
+  // Only hosts with a monitor have the admin key of a cluster that exists.
+  const otherHosts = management.hosts.filter(
+    (host) =>
+      !host.isStorageController &&
+      !host.issue &&
+      (!isCreated || (host.isMember && host.runsMonitor))
+  );
 
   const handleRemove = async () => {
     if (
@@ -177,7 +204,7 @@ export function ManagedCephClusterPanel({
               {!isCreated
                 ? "The cluster doesn't exist yet."
                 : status?.osdCount === 0
-                  ? "The cluster has no disks yet, so it can't hold volumes."
+                  ? "The cluster has no disks yet. Mark some for Ceph under Storage → Devices."
                   : describeCephCapacity(cluster.capacity)}
             </div>
           </div>
@@ -215,7 +242,16 @@ export function ManagedCephClusterPanel({
           <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
             <Fact label="Monitors in quorum" value={`${status.monQuorumCount} of ${status.monCount}`} />
             <Fact label="Disks up" value={`${status.osdUpCount} of ${status.osdCount}`} />
-            <Fact label="Monitor addresses" value={cluster.monEndpoints.join(", ")} mono wide />
+            {management.pool && (
+              <>
+                <Fact label="Stored in volumes" value={formatCapacity(management.pool.storedBytes)} />
+                <Fact
+                  label={`Room left, with ${management.pool.replicaCount} copies`}
+                  value={formatCapacity(management.pool.availableBytes)}
+                />
+              </>
+            )}
+            <Fact label="Monitor addresses" value={cluster.monEndpoints.join(", ")} mono full />
           </dl>
         )}
 
@@ -226,18 +262,26 @@ export function ManagedCephClusterPanel({
               <HostRow
                 key={host.agentId}
                 name={host.name}
-                role={host.isStorageController ? "Storage controller" : undefined}
+                roles={[
+                  host.isStorageController && "Storage controller",
+                  host.isMember && host.runsMonitor && "Monitor",
+                ]}
+                disks={host.disks}
                 {...hostState(host, isCreated)}
               />
             ))}
           </ul>
         </div>
 
-        {!isCreated && otherHosts.length > 0 && (
+        {otherHosts.length > 0 && (
           <Field
             id="ceph-other-controller"
-            label="Create it on another host"
-            hint="Possible until the cluster exists. Strato then starts over on that host."
+            label={isCreated ? "Move the storage controller" : "Create it on another host"}
+            hint={
+              isCreated
+                ? "To another host with a monitor. The cluster itself keeps running."
+                : "Strato then starts over on that host."
+            }
           >
             <NativeSelect
               id="ceph-other-controller"
@@ -283,7 +327,10 @@ type HostState = "ready" | "waiting" | "problem";
 
 function hostState(host: CephClusterHost, isCreated: boolean): { state: HostState; detail: string } {
   if (host.issue) return { state: "problem", detail: host.issue };
-  if (host.isAuthorized) return { state: "ready", detail: "Lets the cluster in" };
+  if (host.isMember) {
+    return { state: "ready", detail: host.disks.length ? "Part of the cluster" : "Part of the cluster, without disks" };
+  }
+  if (host.isAuthorized) return { state: "waiting", detail: "Joining the cluster" };
   if (isCreated) return { state: "waiting", detail: "Waiting for its agent" };
   return {
     state: "waiting",
@@ -299,14 +346,16 @@ const stateIcons = {
 
 function HostRow({
   name,
-  role,
+  roles = [],
   state,
   detail,
+  disks = [],
 }: {
   name: string;
-  role?: string;
+  roles?: (string | false)[];
   state: HostState;
   detail: string;
+  disks?: CephClusterDisk[];
 }) {
   return (
     <li className="flex items-start gap-3 px-3 py-2 text-sm">
@@ -314,8 +363,43 @@ function HostRow({
       <div className="min-w-0 flex-1">
         <span className="font-medium">{name}</span>
         <div className="break-words text-xs text-muted-foreground">{detail}</div>
+        {disks.length > 0 && (
+          <ul className="mt-2 space-y-1">
+            {disks.map((disk) => (
+              <DiskRow key={disk.deviceId ?? `osd-${disk.osdId}`} disk={disk} />
+            ))}
+          </ul>
+        )}
       </div>
-      {role && <Badge variant="secondary">{role}</Badge>}
+      {roles.map((role) => role && <Badge key={role} variant="secondary">{role}</Badge>)}
+    </li>
+  );
+}
+
+const diskStates: Record<CephClusterDisk["state"], { label: string; className: string }> = {
+  waiting: { label: "Being set up", className: "text-muted-foreground" },
+  up: { label: "In use", className: "text-success" },
+  down: { label: "Down", className: "text-destructive" },
+  out: { label: "Holds no data", className: "text-warning" },
+};
+
+function DiskRow({ disk }: { disk: CephClusterDisk }) {
+  const { label, className } = diskStates[disk.state];
+  const details = [
+    disk.model,
+    disk.usedBytes === undefined
+      ? formatCapacity(disk.sizeBytes)
+      : `${formatCapacity(disk.usedBytes)} of ${formatCapacity(disk.sizeBytes)} used`,
+    disk.osdId !== undefined && `OSD ${disk.osdId}`,
+  ].filter(Boolean);
+  return (
+    <li className="text-xs">
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <span className="font-mono">{disk.devicePath ?? "Unknown disk"}</span>
+        <span className="text-muted-foreground">{details.join(" · ")}</span>
+        <span className={className}>{disk.issue ? "Can't be used" : label}</span>
+      </div>
+      {disk.issue && <div className="text-muted-foreground">{disk.issue}.</div>}
     </li>
   );
 }
@@ -334,15 +418,15 @@ function Fact({
   label,
   value,
   mono,
-  wide,
+  full,
 }: {
   label: string;
   value: string;
   mono?: boolean;
-  wide?: boolean;
+  full?: boolean;
 }) {
   return (
-    <div className={wide ? "col-span-2" : undefined}>
+    <div className={full ? "col-span-full" : undefined}>
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className={mono ? "break-all font-mono text-xs" : undefined}>{value}</dd>
     </div>

@@ -14,6 +14,8 @@ public struct CephClusterHost: CephClusterHosting {
     static let configPath = "/etc/ceph/ceph.conf"
     static let stateDirectory = "/var/lib/strato/ceph-cluster"
     static let authorizedKeysPath = "/root/.ssh/authorized_keys"
+    /// Where a command finds its input, inside its container.
+    static let inputPath = "/mnt/input"
     private static let ip =
         ["/usr/sbin/ip", "/usr/bin/ip"].first(where: FileManager.default.isExecutableFile(atPath:)) ?? "/sbin/ip"
     private static let pgrep = "/usr/bin/pgrep"
@@ -146,15 +148,52 @@ public struct CephClusterHost: CephClusterHosting {
             CephHostPrerequisites.cephadm, ["rm-cluster", "--fsid", fsid, "--force"], timeout: .seconds(300))
     }
 
-    public func ceph(_ arguments: [String], fsid: String) async throws -> Data {
-        // In a container of the cluster's own version: the host's `ceph` may be
-        // too old to read the admin key, as Ubuntu 26.04's is.
-        try await run(
-            CephHostPrerequisites.cephadm,
-            ["shell", "--fsid", fsid, "--", "ceph", "--connect-timeout", "20"] + arguments,
-            timeout: .seconds(90),
-            name: (["ceph"] + arguments.prefix { !$0.hasPrefix("-") }.prefix(4)).joined(separator: " ")
+    // Both run in a container of the cluster's own version: the host's tools may
+    // be too old to read the admin key, as Ubuntu 26.04's are.
+
+    public func read(_ commands: [[String]], fsid: String) async throws -> [Data] {
+        // One container for all of them, which takes longer to start than they
+        // take to run.
+        let separator = "--- strato \(UUID().uuidString) ---\n"
+        let script = commands.map { Self.withTimeout($0).map(Self.quoted).joined(separator: " ") }
+            .joined(separator: " && printf %s \(Self.quoted(separator)) && ")
+        let output = try await run(
+            CephHostPrerequisites.cephadm, ["shell", "--fsid", fsid, "--", "sh", "-c", script], timeout: .seconds(120),
+            name: commands.map { Self.name(of: $0) }.joined(separator: ", ")
         ).standardOutput
+        let parts = output.split(separator: Data(separator.utf8), omittingEmptySubsequences: false).map { Data($0) }
+        guard parts.count == commands.count else {
+            throw CephClusterError.unexpectedOutput("Ceph's tools printed less than they were asked for")
+        }
+        return parts
+    }
+
+    public func change(_ command: [String], input: String?, fsid: String) async throws {
+        var mount: [String] = []
+        let file = root + Self.stateDirectory + "/input"
+        if let input {
+            // Not an argument, which every process on the host could read.
+            try DurableFileWriter().write(Data(input.utf8), to: file, permissions: 0o600)
+            mount = ["--mount", "\(file):\(Self.inputPath)"]
+        }
+        defer { if input != nil { try? FileManager.default.removeItem(atPath: file) } }
+        try await run(
+            CephHostPrerequisites.cephadm, ["shell", "--fsid", fsid] + mount + ["--"] + Self.withTimeout(command),
+            timeout: .seconds(120), name: Self.name(of: command))
+    }
+
+    /// `ceph` would wait for monitors that don't answer for five minutes.
+    private static func withTimeout(_ command: [String]) -> [String] {
+        command.first == "ceph" ? ["ceph", "--connect-timeout", "20"] + command.dropFirst() : command
+    }
+
+    /// The command without its options.
+    private static func name(of command: [String]) -> String {
+        command.prefix { !$0.hasPrefix("-") }.prefix(5).joined(separator: " ")
+    }
+
+    private static func quoted(_ argument: String) -> String {
+        "'" + argument.replacing("'", with: "'\\''") + "'"
     }
 
     // MARK: Tools

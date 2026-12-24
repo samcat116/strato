@@ -4,8 +4,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { sitesApi } from "@/lib/api/sites";
 import * as hooks from "@/lib/hooks/use-agents";
+import * as deviceHooks from "@/lib/hooks/use-storage-devices";
 import * as confirmation from "@/providers/confirmation-provider";
-import type { Agent, CephCluster, Site } from "@/types/api";
+import type { Agent, CephCluster, CephClusterHost, CephProjectAccess, Site, StorageDevice } from "@/types/api";
+import { ManagedCephAccessPanel } from "./managed-ceph-access";
 import { CreateManagedCephClusterForm, ManagedCephClusterPanel } from "./managed-ceph-cluster";
 
 const site = { id: "s1", name: "Lab" } as Site;
@@ -21,6 +23,17 @@ const agent = (name: string, missing?: string, more: Partial<Agent> = {}) =>
     ],
     ...more,
   }) as Agent;
+
+const host = (id: string, more: Partial<CephClusterHost> = {}): CephClusterHost => ({
+  agentId: id,
+  name: `host-${id}`,
+  isStorageController: false,
+  isMember: false,
+  runsMonitor: false,
+  isAuthorized: false,
+  disks: [],
+  ...more,
+});
 
 type Managed = Parameters<typeof ManagedCephClusterPanel>[0]["cluster"];
 
@@ -38,8 +51,8 @@ const cluster = (management: Partial<Managed["management"]> = {}, more: Partial<
       containerImage: "ceph:v20",
       notices: [],
       hosts: [
-        { agentId: "a", name: "host-a", isStorageController: true, isAuthorized: false },
-        { agentId: "b", name: "host-b", isStorageController: false, isAuthorized: false },
+        host("a", { isStorageController: true }),
+        host("b"),
       ],
       ...management,
     },
@@ -55,7 +68,10 @@ afterEach(() => {
 });
 
 describe("CreateManagedCephClusterForm", () => {
-  const open = (agents: Agent[]) => {
+  const open = (agents: Agent[], devices: Partial<StorageDevice>[] = []) => {
+    vi.spyOn(deviceHooks, "useStorageDevices").mockReturnValue({ data: devices } as ReturnType<
+      typeof deviceHooks.useStorageDevices
+    >);
     vi.spyOn(hooks, "useAgents").mockReturnValue({ data: agents } as ReturnType<typeof hooks.useAgents>);
     const create = vi.spyOn(sitesApi, "createManagedCephCluster").mockResolvedValue(cluster());
     show(<CreateManagedCephClusterForm site={site} onClose={() => {}} />);
@@ -89,6 +105,12 @@ describe("CreateManagedCephClusterForm", () => {
         clusterNetwork: "10.20.0.0/24",
       })
     );
+  });
+
+  it("names the disks that Ceph is going to erase", () => {
+    const disk = { agentId: "ready", devicePath: "/dev/sdb", osdEligible: true, present: true };
+    open([agent("ready")], [disk, { ...disk, devicePath: "/dev/sdc", osdEligible: false }]);
+    screen.getByText(/takes and erases the disk that is already marked for it at this site: \/dev\/sdb on ready\./);
   });
 
   it("can't be sent while no host is ready", () => {
@@ -131,14 +153,8 @@ describe("ManagedCephClusterPanel", () => {
             storageControllerIssue: "Storage controller 'a' is offline",
             notices: ["The cluster has one monitor"],
             hosts: [
-              { agentId: "a", name: "host-a", isStorageController: true, isAuthorized: true },
-              {
-                agentId: "b",
-                name: "host-b",
-                isStorageController: false,
-                isAuthorized: false,
-                issue: "cephadm is not installed",
-              },
+              host("a", { isStorageController: true, isAuthorized: true, isMember: true, runsMonitor: true }),
+              host("b", { issue: "cephadm is not installed" }),
             ],
           },
           {
@@ -163,8 +179,98 @@ describe("ManagedCephClusterPanel", () => {
     screen.getByText("The cluster has one monitor.");
     screen.getByText("cephadm is not installed");
     screen.getByText("v2:10.0.0.1:3300");
-    expect(screen.queryByLabelText("Create it on another host")).toBeNull();
+    expect(screen.queryByLabelText("Move the storage controller")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Forget Cluster" }));
     await waitFor(() => expect(remove).toHaveBeenCalledWith("s1", true));
+  });
+
+  it("shows each host's disks, and moves the storage controller only to a host with a monitor", async () => {
+    const update = vi.spyOn(sitesApi, "updateStorageController").mockResolvedValue(cluster());
+    const member = { isMember: true, isAuthorized: true };
+    show(
+      <ManagedCephClusterPanel
+        site={site}
+        cluster={cluster({
+          bootstrappedAt: "2026-12-24T00:00:00Z",
+          pool: { name: "strato", replicaCount: 3, storedBytes: 5 * 2 ** 30, availableBytes: 90 * 2 ** 30 },
+          hosts: [
+            host("a", {
+              ...member,
+              isStorageController: true,
+              runsMonitor: true,
+              disks: [
+                {
+                  deviceId: "d1",
+                  devicePath: "/dev/sdb",
+                  sizeBytes: 100 * 2 ** 30,
+                  usedBytes: 7 * 2 ** 30,
+                  osdId: 0,
+                  state: "up",
+                },
+                { deviceId: "d2", devicePath: "/dev/sdc", sizeBytes: 2 ** 30, state: "waiting", issue: "No name" },
+                { osdId: 4, sizeBytes: 2 ** 30, state: "down" },
+              ],
+            }),
+            host("b", { ...member, runsMonitor: true }),
+            host("c", member),
+          ],
+        }, {
+          status: { checks: [], monCount: 1, monQuorumCount: 1, osdCount: 2, osdUpCount: 1, osdInCount: 1 },
+        })}
+        onClose={() => {}}
+      />
+    );
+    screen.getByText("7 GiB of 100 GiB used · OSD 0");
+    screen.getByText("No name.");
+    screen.getByText("Unknown disk");
+    screen.getByText("Room left, with 3 copies");
+    expect(screen.getAllByText("Part of the cluster, without disks")).toHaveLength(2);
+    const select = screen.getByLabelText<HTMLSelectElement>("Move the storage controller");
+    expect(within(select).getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "Choose a host…",
+      "host-b",
+    ]);
+    fireEvent.change(select, { target: { value: "b" } });
+    await waitFor(() => expect(update).toHaveBeenCalledWith("s1", "b"));
+  });
+});
+
+describe("ManagedCephAccessPanel", () => {
+  const access = (isReady: boolean) =>
+    ({ projectId: "p", isReady, storagePool: { name: "Shop on Lab", mode: "ceph" } }) as CephProjectAccess;
+  const open = (current: CephProjectAccess | null, hasPool = true) => {
+    vi.spyOn(sitesApi, "getCephProjectAccess").mockResolvedValue(current as CephProjectAccess);
+    show(
+      <ManagedCephAccessPanel
+        siteId="s1"
+        project={{ id: "p", name: "Shop" }}
+        hasPool={hasPool}
+        picker={null}
+        onClose={() => {}}
+      />
+    );
+  };
+
+  it("gives a project access and says when it can be used", async () => {
+    const grant = vi.spyOn(sitesApi, "grantManagedCephAccess").mockResolvedValue(access(false));
+    open(null);
+    fireEvent.click(await screen.findByRole("button", { name: "Give Access" }));
+    await screen.findByText("The storage controller is telling the cluster about the project.");
+    expect(grant).toHaveBeenCalledWith("s1", "p");
+  });
+
+  it("takes access away without asking for proof that a key was revoked", async () => {
+    vi.spyOn(confirmation, "confirmAction").mockResolvedValue(true);
+    const remove = vi.spyOn(sitesApi, "deleteCephProjectAccess").mockResolvedValue();
+    open(access(true));
+    await screen.findByText("The project can keep volumes in this storage pool.");
+    fireEvent.click(screen.getByRole("button", { name: "Remove Access" }));
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("s1", "p", false));
+  });
+
+  it("offers nothing while the cluster can't hold volumes", async () => {
+    open(null, false);
+    await screen.findByText("Projects can get access once three hosts have a disk in the cluster.");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Give Access" }).disabled).toBe(true);
   });
 });

@@ -925,8 +925,13 @@ A cluster with no observation, or one older than 15 minutes, is admitted
 without the check. Ceph itself still stops writes at `full_ratio`, so a stalled
 observer degrades to the behavior from before this check rather than blocking
 every Ceph create. The storage controller of a cluster that Strato runs reports
-the observation (STR-157). No probe writes it for external clusters yet; until one
-does, the check is inert there.
+the observation. For a cluster that an operator connected, one agent of the site
+looks at it every minute with the observer keyring (`ExternalCephObserver`,
+STR-158).
+
+In a cluster that Strato runs, a project's pool also refuses new storage while its
+state is `preparing`: the storage controller hasn't told the cluster about the
+project's identity yet.
 
 The two numbers are surfaced separately. Quota cards label storage as
 provisioned. The site's Ceph cluster read (`GET /api/sites/{id}/ceph-cluster`)

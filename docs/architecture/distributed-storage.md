@@ -2,9 +2,10 @@
 
 > **Status: partially implemented.** Phases 1 to 3 below, volumes in an existing
 > Ceph cluster and live migration have shipped; [`storage.md`](./storage.md)
-> describes how they behave. Of phase 4, Strato can create a cluster and report
-> its health (STR-157). Adding hosts and disks to it, and the day-two operations,
-> are still to be built. [Ceph Storage](/deployment/ceph) is the operator's page.
+> describes how they behave. Of phase 4, Strato can create a cluster (STR-157),
+> add the site's hosts and disks to it, and give projects access (STR-158). The
+> day-two operations are still to be built. [Ceph Storage](/deployment/ceph) is the
+> operator's page.
 >
 > The choice of Ceph, and the reversal of the earlier ZFS + DRBD design, is
 > recorded in [ADR 0002](../adr/0002-ceph-for-distributed-block-storage.md).
@@ -37,7 +38,7 @@ Site "us-east-1a"
 ├── agent-3   cluster member       mon       + osd × 4   ceph client
 └── agent-4   client only                                ceph client
                     │
-                    └── RBD pool "strato-<siteId>" ── volumes as RBD images
+                    └── RBD pool "strato" ── volumes as RBD images
 ```
 
 A `Site` is already the group of agents sharing a routable underlay and one
@@ -94,15 +95,18 @@ CephCluster  (NEW)
   capacityBytes, usedBytes, observedAt, statusDetails
   // managed clusters only
   containerImage, clusterNetwork, orchestratorKey, bootstrappedAt
+  plan                                // hosts, monitors, disks, projects as asked for
+  contents                            // OSDs, pool and project identities as observed
   generation, observedGeneration, convergencePhase, lastError, …
 
 CephClusterHost  (NEW — what each agent reports about its part)
   clusterId, agentId
   hostname, address, network, orchestratorKey, lastError, observedAt
+  isEnrolled, orchestratorIssue       // what the storage controller says about it
 
 StorageDevice  (NEW — physical inventory, see "Device inventory")
   id, agentId
-  devicePath, sizeBytes, model, serial, rotational
+  devicePath, stablePath, sizeBytes, model, serial, rotational
   role:  { unassigned, osd, excluded }
   state: { available, inUse, draining, faulted }
   osdId: Int?
@@ -253,7 +257,7 @@ site.
    intra-site trust path ADR 0002 calls out: agents authorize each other,
    and the control plane distributes the key but never holds an SSH session.
 5. The controller runs `ceph orch host add <host> <ip>` for each member that
-   has confirmed key installation, then applies mon/mgr/OSD specs. (Not built.)
+   has confirmed key installation, then applies the monitor and OSD specs.
 
 **Never two clusters, never lost data.** A bootstrap takes minutes, and the agent
 can restart or the operator can pick another controller meanwhile. Three rules
@@ -268,6 +272,48 @@ keep that safe:
   the record says that it made that cluster and that the control plane never saw
   it. Disks are added only to a cluster that it has seen, so what is removed has
   never held data.
+
+### What the cluster is made of
+
+`CephClusterPlan` says which hosts belong to the cluster, which of them run
+monitors, which disks are Ceph's, and which projects have an identity. The control
+plane computes it again whenever a host reports, a disk is marked, or a project's
+access changes. Only a different plan gives the cluster a new generation.
+
+- **Hosts** join once root there accepts the orchestrator's key and the host lacks
+  nothing. They stay when they are offline, because their daemons and data are
+  still part of the cluster. Ceph knows hosts by name, so of two with the same name
+  only the first joins, and the other one says why.
+- **Monitors**: three once three hosts belong to the cluster, one before that. Two
+  would be worse than one, because both would have to run. They stay where they are
+  when more hosts join. The storage controller always has one. Every monitor host
+  gets the admin keyring, so any of them can take over as storage controller. Its
+  monitor's key would open the cluster anyway.
+- **Disks**: one OSD spec for each host, with the `/dev/disk/by-id` paths of its
+  marked disks. Only disks that are present are listed: a path that is missing makes
+  Ceph skip the whole host. A path that disappears from a spec doesn't remove its
+  OSD.
+- **The pool** `strato` is created once three hosts have a disk, with three copies on
+  different hosts. Fewer hosts couldn't take any writes. All projects share it, each
+  in a namespace of its own.
+- **Projects**: the control plane makes each key, stores it encrypted, and sends it to
+  the storage controller, which imports it. Volumes are refused until the storage
+  controller reports the identity by name. That doesn't depend on the generation, so
+  a disk that can't be prepared doesn't lock new projects out. An identity that is no
+  longer wanted is removed from Ceph. Its namespace stays.
+
+The storage controller compares the cluster with what is wanted after every change,
+every 15 seconds while Ceph is still busy, and every 10 minutes otherwise. It looks
+at health and usage every 30 seconds. What fails for one host doesn't hold up the
+rest.
+
+**Project keys are for AES-128.** Ceph 20.2.4 and 19.2.6 introduced `aes256k` keys
+because the older kind can be tampered with (CVE-2025-30156), and new clusters accept
+only those. The hosts' own librbd can't read them on Ubuntu 26.04 (20.2.0), so the
+storage controller also allows `aes` once the first project gets access, and mutes the
+three warnings that Ceph then shows. The daemons' keys and the tickets they accept
+stay `aes256k`, which is what stops the forging of tickets that made the flaw serious.
+When all hosts' libraries can read the newer keys, projects should get them.
 
 Members must satisfy cephadm's host requirements — systemd, podman or
 docker, LVM2, python3, working time sync — and let root in over SSH with a key.
@@ -300,7 +346,7 @@ of an operable system:
 - **Near-full** — Ceph stops accepting writes at `full_ratio`. The control
   plane surfaces observed usage and refuses new volume placement at the
   nearfull ratio (`CephCapacityAdmission`, STR-163), rather than letting a
-  create fail at the agent. Recording that observation is still to be built.
+  create fail at the agent.
 - **Upgrades** — `ceph orch upgrade start --image <version>` is staged and
   resumable; cluster version belongs alongside the existing agent
   auto-update story (`agent-updates.md`).
@@ -369,6 +415,9 @@ struct DesiredCephController {
     let containerImage: String
     let clusterNetwork: String?
     let needsBootstrap: Bool
+    let hosts: [DesiredCephHost]      // name, address, network, monitor, disks
+    let pool: DesiredCephPool?
+    let clients: [DesiredCephClient]  // name, namespace, key
 }
 ```
 

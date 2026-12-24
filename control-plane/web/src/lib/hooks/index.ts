@@ -20,6 +20,7 @@ export {
   useCephProjectAccess,
   useConfigureCephProjectAccess,
   useDeleteCephProjectAccess,
+  useGrantManagedCephAccess,
   useProjectStoragePools,
 } from "./use-ceph-storage";
 export {
