@@ -11,13 +11,14 @@ extension Agent {
     func makeGuestCertificateManager() -> GuestCertificateManager {
         let downloader = makeMTLSArtifactDownloader()
         let base = controlPlaneHTTPBase
-        return GuestCertificateManager(logger: logger) { guest, request in
+        return GuestCertificateManager(meter: guestIdentityMeter, logger: logger) { guest, request in
             do {
                 return try await downloader.issueGuestCertificate(
                     controlPlaneBaseURL: base, collection: guest.kind == .vm ? "vms" : "sandboxes",
                     guestID: guest.id, request: request)
             } catch let refusal as MTLSArtifactDownloader.GuestCertificateRefusal {
-                throw GuestCertificateManager.Withdrawn(status: refusal.status) ?? refusal
+                throw GuestCertificateManager.Withdrawn(status: refusal.status)
+                    ?? GuestCertificateManager.Unavailable(refusal.description)
             }
         }
     }

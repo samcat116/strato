@@ -78,8 +78,22 @@ use what it knew from the first time.
 
 A project that moves to another organization stops getting certificates until
 someone turns them on again, which gives each guest a name in the new domain.
-Every request leaves an audit event with the action `mint_x509_svid`, and counts
-in `strato_guest_certificates_total{guest,outcome}`.
+Every request is logged and counts in
+`strato_guest_certificates_total{guest,outcome}`. The
+[audit trail](/deployment/audit-logging#guest-identity) gets an event only when the
+answer changes, so renewals don't bury the refusals. The control plane remembers
+the last answer in Valkey, and audits when it can't tell.
+
+### Who knows what is wrong
+
+The control plane sees requests and the key service. Whether a guest has a valid
+certificate, and whether anything in it can fetch one, only the host knows. So each
+agent sends counts in its heartbeat (`guest_identity_health`), and the control
+plane turns them into metrics. The counts come from the agent's memory: a heartbeat
+never waits for a guest or for the key service. They name no guest; the agent's log
+does.
+[Guest certificates are failing](/deployment/observability#guest-certificates-are-failing)
+shows how to tell the causes apart.
 
 ### What a certificate looks like
 

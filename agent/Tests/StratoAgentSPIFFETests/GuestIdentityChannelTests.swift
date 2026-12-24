@@ -80,13 +80,17 @@ struct GuestIdentityChannelTests {
 
     @Test("Presence follows the daemon's connection")
     func reportsPresence() async throws {
-        try await GuestIdentityHarness.run(state: .issuing) { harness async throws in
+        let vm = GuestWorkload(kind: .vm, id: UUID())
+        try await GuestIdentityHarness.run(guest: vm, state: .issuing) { harness async throws in
             #expect(await harness.api.presence() == .absent)
+            #expect(harness.health?.channelsMissing == 1)
             let connection = try await harness.connect()
             #expect(try await connection.hello(.init(role: .presence, forwarderVersion: "0.5.0")) == .ready)
             #expect(await harness.api.presence() == .connected(forwarderVersion: "0.5.0"))
+            #expect(harness.health?.channelsConnected == 1)
             await connection.close()
             while await harness.api.presence() != .absent { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(harness.health?.channelsMissing == 1)
         }
     }
 

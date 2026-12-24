@@ -8,6 +8,60 @@ import Testing
 @Suite("Telemetry support")
 struct TelemetrySupportTests {
 
+    @Test("a host's guest identity report becomes gauges by kind, and goes when the host does")
+    func guestIdentityHealthMetrics() throws {
+        let metrics = TestMetrics()
+        var renewals = GuestCertificateRequestCounts.none
+        renewals.issued = 7
+        renewals.seconds = 1.5
+        var vms = GuestIdentityKindHealth(renewals: renewals, openStreams: 4)
+        vms.ready = 3
+        vms.channelsMissing = 1
+        Telemetry.recordGuestIdentityHealth(agentID: "a", health: GuestIdentityHealth(vms: vms), factory: metrics)
+
+        let base = [("agent_id", "a"), ("guest", "vm")]
+        func gauge(_ label: String, _ more: [(String, String)] = []) throws -> Double? {
+            try metrics.expectGauge(label, base + more).lastValue
+        }
+        #expect(try gauge("strato_agent_guest_identities", [("state", "ready")]) == 3)
+        #expect(try gauge("strato_agent_guest_identity_channels", [("state", "missing")]) == 1)
+        #expect(try gauge("strato_agent_guest_identity_streams") == 4)
+        #expect(
+            try gauge(
+                "strato_agent_guest_certificate_requests_total", [("operation", "renew"), ("outcome", "issued")]) == 7)
+        #expect(
+            try gauge("strato_agent_guest_certificate_request_seconds_total", [("operation", "renew")]) == 1.5)
+        // Nothing for a kind of guest that the host has none of.
+        #expect(metrics.recorders.allSatisfy { !$0.dimensions.contains { $0.1 == "sandbox" } })
+
+        Telemetry.removeGuestIdentityHealth(agentID: "a", factory: metrics)
+        #expect(metrics.recorders.isEmpty)
+    }
+
+    @Test("guest signer metrics name the organization but no guest")
+    func guestSignerMetrics() throws {
+        let metrics = TestMetrics()
+        let organizationID = UUID()
+        let organization = ("organization_id", organizationID.uuidString.lowercased())
+        Telemetry.recordGuestSignerRequest(
+            .sign, organizationID: organizationID, result: .unreachable, elapsed: .seconds(2), factory: metrics)
+        let requests = try metrics.expectCounter(
+            "strato_guest_signer_requests_total",
+            [organization, ("operation", "sign"), ("result", "key_service_unreachable")])
+        #expect(requests.values == [1])
+        let latency = try metrics.expectTimer(
+            "strato_guest_signer_request_duration_seconds",
+            [("operation", "sign"), ("result", "key_service_unreachable")])
+        #expect(latency.values == [2_000_000_000])
+
+        Telemetry.recordGuestTrustBundle(organizationID: organizationID, sequence: 3, factory: metrics)
+        #expect(try metrics.expectGauge("strato_guest_trust_bundle_sequence", [organization]).lastValue == 3)
+        Telemetry.removeGuestTrustBundle(organizationID: organizationID, factory: metrics)
+        #expect(throws: (any Error).self) {
+            try metrics.expectGauge("strato_guest_trust_bundle_sequence", [organization])
+        }
+    }
+
     @Test("workload log pressure metrics count losses and clear queue gauges")
     func workloadLogMetrics() throws {
         let metrics = TestMetrics()

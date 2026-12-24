@@ -1277,11 +1277,126 @@ enum Telemetry {
         ).increment()
     }
 
-    static func recordGuestCertificate(kind: String, outcome: String) {
-        Counter(
-            label: "strato_guest_certificates_total",
-            dimensions: [("guest", kind), ("outcome", outcome)]
-        ).increment()
+    /// An agent's request for a guest's certificate was answered. `outcome` is
+    /// `issued` or a `GuestIdentityRefusal`.
+    static func recordGuestCertificate(
+        kind: String, outcome: String, elapsed: Duration, factory: (any MetricsFactory)? = nil
+    ) {
+        let dimensions = [("guest", kind), ("outcome", outcome)]
+        incrementCounter(label: "strato_guest_certificates_total", dimensions: dimensions, count: 1, factory: factory)
+        recordTimer(
+            label: "strato_guest_certificate_duration_seconds", dimensions: dimensions, elapsed: elapsed,
+            factory: factory)
+    }
+
+    enum GuestSignerOperation: String, Sendable {
+        /// Find or create an organization's signer, when certificates are turned on.
+        case prepare
+        case sign
+    }
+
+    /// The key service was asked for one organization. Labelled by organization
+    /// so that one signer that fails can be told from a key service that is
+    /// down. The latency isn't: it says something about the key service alone.
+    static func recordGuestSignerRequest(
+        _ operation: GuestSignerOperation, organizationID: UUID, result: GuestSignerResult, elapsed: Duration,
+        factory: (any MetricsFactory)? = nil
+    ) {
+        incrementCounter(
+            label: "strato_guest_signer_requests_total",
+            dimensions: [
+                ("organization_id", organizationID.uuidString.lowercased()), ("operation", operation.rawValue),
+                ("result", result.rawValue),
+            ], count: 1, factory: factory)
+        recordTimer(
+            label: "strato_guest_signer_request_duration_seconds",
+            dimensions: [("operation", operation.rawValue), ("result", result.rawValue)], elapsed: elapsed,
+            factory: factory)
+    }
+
+    /// The revision of the roots that an organization's guests are given. It
+    /// rises when the key service had to make a new signer.
+    static func recordGuestTrustBundle(
+        organizationID: UUID, sequence: Int64, factory: (any MetricsFactory)? = nil
+    ) {
+        recordGauge(
+            label: "strato_guest_trust_bundle_sequence",
+            dimensions: [("organization_id", organizationID.uuidString.lowercased())], value: Double(sequence),
+            factory: factory)
+    }
+
+    static func removeGuestTrustBundle(organizationID: UUID, factory: (any MetricsFactory)? = nil) {
+        destroyGauge(
+            label: "strato_guest_trust_bundle_sequence",
+            dimensions: [("organization_id", organizationID.uuidString.lowercased())], factory: factory)
+    }
+
+    /// What an agent reports about the certificates of its guests (STR-175).
+    ///
+    /// By host and kind of guest, never by guest: the agent's log names those.
+    /// Counters are reported as gauges because the agent owns their
+    /// monotonicity and starts them over when it restarts.
+    static func recordGuestIdentityHealth(
+        agentID: String, health: GuestIdentityHealth, factory: (any MetricsFactory)? = nil
+    ) {
+        for (guest, health) in [("vm", health.optionalVms), ("sandbox", health.optionalSandboxes)] {
+            guard let health else { continue }
+            for signal in guestIdentitySignals(agentID: agentID, guest: guest, health) {
+                recordGauge(
+                    label: signal.label, dimensions: signal.dimensions, value: signal.value, factory: factory)
+            }
+        }
+    }
+
+    /// Forget a host whose reports stopped. Its last numbers would otherwise
+    /// stand for good, also after it reconnected to another replica.
+    static func removeGuestIdentityHealth(agentID: String, factory: (any MetricsFactory)? = nil) {
+        for guest in ["vm", "sandbox"] {
+            for signal in guestIdentitySignals(agentID: agentID, guest: guest, GuestIdentityKindHealth()) {
+                destroyGauge(label: signal.label, dimensions: signal.dimensions, factory: factory)
+            }
+        }
+    }
+
+    private static func guestIdentitySignals(
+        agentID: String, guest: String, _ health: GuestIdentityKindHealth
+    ) -> [(label: String, dimensions: [(String, String)], value: Double)] {
+        let base = [("agent_id", agentID), ("guest", guest)]
+        var signals: [(label: String, dimensions: [(String, String)], value: Double)] = [
+            ("strato_agent_guest_certificates_failing", base, Double(health.failing)),
+            ("strato_agent_guest_certificate_longest_failure_seconds", base, health.longestFailureSeconds),
+            ("strato_agent_guest_trust_bundle_age_seconds", base, health.oldestBundleAgeSeconds),
+            ("strato_agent_guest_trust_bundles_outdated", base, Double(health.outdatedBundles)),
+            ("strato_agent_guest_identity_streams", base, Double(health.openStreams)),
+            ("strato_agent_guest_identity_undelivered_total", base, Double(health.undelivered)),
+        ]
+        for (state, count) in [
+            ("ready", health.ready), ("expiring", health.expiring), ("issuing", health.issuing),
+            ("refused", health.refused),
+        ] {
+            signals.append(("strato_agent_guest_identities", base + [("state", state)], Double(count)))
+        }
+        for (state, count) in [
+            ("connected", health.channelsConnected), ("incompatible", health.channelsIncompatible),
+            ("missing", health.channelsMissing),
+        ] {
+            signals.append(("strato_agent_guest_identity_channels", base + [("state", state)], Double(count)))
+        }
+        for (operation, requests) in [("issue", health.issues), ("renew", health.renewals)] {
+            let base = base + [("operation", operation)]
+            for (outcome, count) in [
+                ("issued", requests.issued), ("refused", requests.refused), ("unavailable", requests.unavailable),
+                ("unreachable", requests.unreachable), ("rejected", requests.rejected),
+            ] {
+                signals.append(
+                    (
+                        "strato_agent_guest_certificate_requests_total", base + [("outcome", outcome)],
+                        Double(count)
+                    ))
+            }
+            signals.append(("strato_agent_guest_certificate_request_seconds_total", base, requests.seconds))
+        }
+        return signals
     }
 
     /// When the DNS zone exporter last confirmed that its files match the
@@ -1307,6 +1422,21 @@ enum Telemetry {
                 Gauge(label: label, dimensions: dimensions)
             }
         gauge.record(value)
+    }
+
+    private static func recordTimer(
+        label: String,
+        dimensions: [(String, String)] = [],
+        elapsed: Duration,
+        factory: (any MetricsFactory)?
+    ) {
+        let timer =
+            if let factory {
+                Timer(label: label, dimensions: dimensions, factory: factory)
+            } else {
+                Timer(label: label, dimensions: dimensions)
+            }
+        timer.recordSeconds(elapsed.asSeconds)
     }
 
     private static func incrementCounter(

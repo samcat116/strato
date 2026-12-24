@@ -263,6 +263,23 @@ struct GuestWorkloadAPITests {
             #expect(answer == .unavailable)
             // Clients retry, so a failed stream must leave nothing behind.
             #expect(await harness.api.subscriberCount == 0)
+            #expect(harness.health?.undelivered == 1)
+        }
+    }
+
+    @Test("Open calls are counted while they last")
+    func countsStreams() async throws {
+        let credential = try pki.makeGuestCredential(for: guest)
+        try await GuestIdentityHarness.run(guest: guest, state: .issued(credential)) { harness async throws in
+            try await harness.withClient { client async throws in
+                try await client.fetchX509SVID { messages in
+                    for try await _ in messages {
+                        #expect(harness.health?.openStreams == 1)
+                        return
+                    }
+                }
+            }
+            while harness.health?.openStreams != 0 { try await Task.sleep(for: .milliseconds(10)) }
         }
     }
 }

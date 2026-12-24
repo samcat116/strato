@@ -198,8 +198,13 @@ No certificates are signed or renewed, and turning them on answers `503`. Guests
 keep the certificates they have until those expire, by default at least 30 more
 minutes for a VM and 7 for a sandbox. Nothing else in Strato is affected.
 
-`strato_guest_certificates_total{outcome="signer_unavailable"}` counts the
-requests that failed this way. The server writes every request to its log, with
+`strato_guest_signer_requests_total` counts the requests to it by organization and
+result, which tells a key service that is down from one organization whose signer is
+broken: see
+[Guest certificates are failing](/deployment/observability#guest-certificates-are-failing).
+If it comes back without its data, the next time someone turns certificates on for an
+organization it gets a new signer, and the audit trail an
+`identity.guest_signer_replaced` event. The server writes every request to its log, with
 secrets hashed.
 
 | Symptom | Likely cause |

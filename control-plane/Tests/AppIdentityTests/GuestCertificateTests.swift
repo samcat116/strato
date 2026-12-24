@@ -99,9 +99,9 @@ struct GuestCertificateTests {
     private func turnOn(_ fixture: Fixture, on app: Application) async throws {
         for registration in try await WorkloadRegistration.query(on: app.db).all()
         where registration.$vm.id != nil || registration.$sandbox.id != nil {
-            let trustDomain = try await GuestCertificatePolicy.trustDomain(
+            let (_, signer) = try await GuestCertificatePolicy.signer(
                 forProject: fixture.project.requireID(), authority: app.guestCertificateAuthority, on: app.db)
-            try await registration.setCertificateIssuance(inTrustDomain: trustDomain, on: app.db)
+            try await registration.setCertificateIssuance(inTrustDomain: signer.trustDomain, on: app.db)
         }
     }
 
@@ -295,6 +295,145 @@ struct GuestCertificateTests {
         }
     }
 
+    // MARK: - Audit
+
+    private func events(_ app: Application, _ type: AuditEventType) async throws -> [AuditEvent] {
+        try await AuditEvent.query(on: app.db).filter(\.$eventType == type.rawValue).sort(\.$createdAt).all()
+    }
+
+    @Test("A renewal leaves no audit event, and a changed answer leaves one")
+    func auditsChangesOnly() async throws {
+        try await withFixture { app, port, fixture in
+            try await turnOn(fixture, on: app)
+            let vm = "vms/\(try fixture.vm.requireID())"
+            for _ in 0..<3 { #expect(try await ask(app, port, vm).status == .ok) }
+            // Another host asking for the guest doesn't make the next renewal news.
+            for _ in 0..<2 { #expect(try await ask(app, port, vm, as: "host-b").status == .notFound) }
+            #expect(try await ask(app, port, vm).status == .ok)
+
+            var minted = try await events(app, .guestIdentityMinted)
+            var refused = try await events(app, .guestIdentityRefused)
+            #expect(minted.count == 1)
+            #expect(refused.count == 1)
+            let organizationID = try fixture.organization.requireID()
+            #expect(minted.first?.organizationID == organizationID)
+            #expect(minted.first?.resourceID == (try fixture.vm.requireID().uuidString))
+            let metadata = try #require(minted.first?.metadata)
+            #expect(metadata["agentId"] == (try fixture.agent.requireID().uuidString))
+            #expect(metadata["placementGeneration"] == "2")
+            #expect(metadata["outcome"] == "issued")
+            #expect(metadata["spiffeId"]?.hasPrefix("spiffe://\(try fixture.trustDomain())/vm/") == true)
+            #expect(metadata["correlationID"]?.isEmpty == false)
+            #expect(refused.first?.metadata?["reason"] == "not_placed_here")
+
+            fixture.vm.desiredStatus = .shutdown
+            try await fixture.vm.save(on: app.db)
+            for _ in 0..<2 { #expect(try await ask(app, port, vm).status == .conflict) }
+            fixture.vm.desiredStatus = .running
+            try await fixture.vm.save(on: app.db)
+            #expect(try await ask(app, port, vm).status == .ok)
+            minted = try await events(app, .guestIdentityMinted)
+            refused = try await events(app, .guestIdentityRefused)
+            #expect(minted.count == 2)
+            #expect(refused.count == 2)
+            #expect(refused.last?.metadata?["reason"] == "not_running")
+        }
+    }
+
+    @Test("A signer outage is not audited, and neither is the renewal after it")
+    func outageIsNotAudited() async throws {
+        try await withFixture { app, port, fixture in
+            try await turnOn(fixture, on: app)
+            let vm = "vms/\(try fixture.vm.requireID())"
+            #expect(try await ask(app, port, vm).status == .ok)
+            let working = app.guestCertificateAuthority
+            app.guestCertificateAuthority = UnconfiguredCertificateAuthority()
+            #expect(try await ask(app, port, vm).status == .serviceUnavailable)
+            app.guestCertificateAuthority = working
+            #expect(try await ask(app, port, vm).status == .ok)
+            #expect(try await events(app, .guestIdentityMinted).count == 1)
+            #expect(try await events(app, .guestIdentityRefused).isEmpty)
+        }
+    }
+
+    @Test("Turning certificates on or off is audited once, with the signer it created")
+    func auditsToggle() async throws {
+        try await withFixture { app, _, fixture in
+            let path = "vms/\(try fixture.vm.requireID())"
+            for enabled in [false, true, true, false, false] {
+                #expect(try await toggle(app, path, enabled, token: fixture.token).status == .ok)
+            }
+            let on = try await events(app, .guestIdentityEnabled)
+            #expect(on.count == 1)
+            #expect(on.first?.username == "certs")
+            #expect(on.first?.resourceType == "virtual_machine")
+            #expect(on.first?.metadata?["placementGeneration"] == "2")
+            #expect(try await events(app, .guestIdentityDisabled).count == 1)
+
+            #expect(
+                try await toggle(app, "sandboxes/\(try fixture.sandbox.requireID())", true, token: fixture.token).status
+                    == .ok)
+            #expect(try await events(app, .guestIdentityEnabled).last?.resourceType == "sandbox")
+            let signers = try await events(app, .guestSignerCreated)
+            #expect(signers.count == 1)
+            #expect(signers.first?.organizationID == (try fixture.organization.requireID()))
+        }
+    }
+
+    @Test("Deleting a guest that had certificates is audited; deleting one that had none isn't")
+    func auditsDeletion() async throws {
+        try await withFixture { app, _, fixture in
+            let vmID = try fixture.vm.requireID()
+            #expect(try await toggle(app, "vms/\(vmID)", true, token: fixture.token).status == .ok)
+            fixture.vm.desiredStatus = .absent
+            fixture.vm.finalizers = []
+            try await fixture.vm.save(on: app.db)
+            #expect(try await VM.reap(fixture.vm, on: app.db, app: app))
+            fixture.sandbox.desiredStatus = .absent
+            fixture.sandbox.finalizers = []
+            try await fixture.sandbox.save(on: app.db)
+            #expect(try await Sandbox.reap(fixture.sandbox, on: app.db, app: app))
+
+            let ended = try await events(app, .guestIdentityInvalidated)
+            #expect(ended.map(\.resourceID) == [vmID.uuidString])
+            #expect(ended.first?.metadata?["reason"] == "deleted")
+            #expect(ended.first?.organizationID == (try fixture.organization.requireID()))
+        }
+    }
+
+    @Test("An administrator's revocation is audited as the end of the guest's identity")
+    func auditsRevocation() async throws {
+        try await withFixture { app, _, fixture in
+            let admin = try await TestDataBuilder(db: app.db).createUser(
+                username: "root", email: "root@example.com", displayName: "Root", isSystemAdmin: true)
+            let token = try await admin.generateAPIKey(on: app.db)
+            let sandboxID = try fixture.sandbox.requireID()
+            let registration = try #require(
+                try await WorkloadRegistration.query(on: app.db).filter(\.$sandbox.$id == sandboxID).first())
+            try await app.test(.DELETE, "/api/workload-registrations/\(try registration.requireID())") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                #expect(res.status == .noContent)
+            }
+            let ended = try await events(app, .guestIdentityInvalidated)
+            #expect(ended.count == 1)
+            #expect(ended.first?.username == "root")
+            #expect(ended.first?.resourceID == sandboxID.uuidString)
+            #expect(ended.first?.metadata?["reason"] == "revoked")
+        }
+    }
+
+    @Test("Losing the coordination store repeats events and loses none")
+    func auditsWithoutCoordination() async throws {
+        let store = InMemoryCoordinationStore()
+        let coordination = CoordinationService(store: store, logger: Logger(label: "test"))
+        #expect(await coordination.isNewGuestCertificateOutcome(agentKey: "a", guest: "vm:1", outcome: "issued|2|x"))
+        #expect(await !coordination.isNewGuestCertificateOutcome(agentKey: "a", guest: "vm:1", outcome: "issued|2|x"))
+        #expect(await coordination.isNewGuestCertificateOutcome(agentKey: "a", guest: "vm:1", outcome: "issued|3|x"))
+        await store.failNextValueWrite(forKey: "guestcert:agent:a:vm:1")
+        #expect(await coordination.isNewGuestCertificateOutcome(agentKey: "a", guest: "vm:1", outcome: "issued|3|x"))
+    }
+
     // MARK: - Turning it on and off
 
     private func toggle(
@@ -397,7 +536,7 @@ struct GuestCertificateTests {
 private struct StandInCertificateAuthority: GuestCertificateAuthority {
     private let key = Certificate.PrivateKey(P256.Signing.PrivateKey())
 
-    func prepare(organizationID: UUID, on db: any Database) async throws -> String {
+    func prepare(organizationID: UUID, on db: any Database) async throws -> GuestSigner {
         let name = OrgTrustDomain.trustDomain(
             forOrganization: organizationID, platformTrustDomain: "strato.local")
         if try await OrgTrustDomain.query(on: db).filter(\.$organizationID == organizationID).first() == nil {
@@ -407,8 +546,9 @@ private struct StandInCertificateAuthority: GuestCertificateAuthority {
             domain.phase = .active
             domain.bundleSequence = 1
             try await domain.save(on: db)
+            return GuestSigner(trustDomain: name, bundleSequence: 1, change: .created)
         }
-        return name
+        return GuestSigner(trustDomain: name, bundleSequence: 1, change: nil)
     }
 
     func issue(_ order: GuestCertificateOrder, on db: any Database) async throws -> IssuedGuestCertificate {

@@ -356,7 +356,9 @@ struct OrganizationController: RouteCollection {
         // nowhere, while still contributing a grants-field pair to the Cedar
         // schema. That makes this a policy-set change, so it runs inside
         // `withPolicySetChange` and bumps the version when roles actually went.
-        let removed = try await PolicySetVersionService.withPolicySetChange(on: req.db) { db in
+        let (removed, retiredSigner) = try await PolicySetVersionService.withPolicySetChange(on: req.db) {
+            db -> (Int, GuestSigner?) in
+            let retiredSigner: GuestSigner?
             // Bindings first: the sweep reads the rows the delete cascades
             // away — the org node, its folders, its projects, and everything
             // each project carries (STR-137) — so it cannot run after them.
@@ -369,7 +371,7 @@ struct OrganizationController: RouteCollection {
             // translate that into an answer a caller can act on.
             do {
                 try await organization.delete(on: db)
-                try await OrgTrustDomain.retire(organizationID: organizationID, on: db)
+                retiredSigner = try await OrgTrustDomain.retire(organizationID: organizationID, on: db)
             } catch let error as any DatabaseError where error.isConstraintFailure {
                 throw Abort(
                     .conflict,
@@ -392,7 +394,13 @@ struct OrganizationController: RouteCollection {
                         "organization deleted: \(removedRoles) owned role(s), \(removedPolicies) owned policy(ies) removed",
                     on: db)
             }
-            return removed
+            return (removed, retiredSigner)
+        }
+        if let retiredSigner {
+            await GuestIdentityAudit.signerChanged(
+                .retired, organizationID: organizationID, trustDomain: retiredSigner.trustDomain,
+                bundleSequence: retiredSigner.bundleSequence, req: req)
+            Telemetry.removeGuestTrustBundle(organizationID: organizationID)
         }
         if removed > 0 {
             await req.application.announcePolicySetChange()

@@ -42,10 +42,23 @@ enum AuditEventType: String, Sendable {
     case dnsInboundDisabled = "dns.inbound_disabled"
     case networkAnnouncementEnabled = "network.announcement_enabled"
     case networkAnnouncementDisabled = "network.announcement_disabled"
-    /// A hosting agent successfully minted a JWT-SVID naming one of its VMs.
+    /// A hosting agent was given a credential naming one of its guests. Every
+    /// JWT-SVID (`mint_jwt_svid`), but only the first X.509 certificate of a
+    /// placement (`mint_x509_svid`): its renewals are metrics.
     case guestIdentityMinted = "identity.guest_svid_minted"
-    /// A verified agent was refused a guest JWT-SVID after authentication.
+    /// A verified agent was refused one. For X.509, once until the answer changes.
     case guestIdentityRefused = "identity.guest_svid_refused"
+    /// Certificates turned on or off for one VM or sandbox (STR-175).
+    case guestIdentityEnabled = "identity.guest_identity_enabled"
+    case guestIdentityDisabled = "identity.guest_identity_disabled"
+    /// A guest that could have certificates was deleted or moved, or an
+    /// administrator revoked its identity.
+    case guestIdentityInvalidated = "identity.guest_identity_invalidated"
+    /// An organization got its certificate authority, got another one because
+    /// the key service no longer had the first, or was deleted.
+    case guestSignerCreated = "identity.guest_signer_created"
+    case guestSignerReplaced = "identity.guest_signer_replaced"
+    case guestSignerRetired = "identity.guest_signer_retired"
     /// A durable, captured guest command was accepted for dispatch.
     case vmCommandRequested = "vm.command.requested"
     /// A durable guest command reached a terminal fact. A corrected timeout is

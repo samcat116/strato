@@ -265,6 +265,7 @@ extension AgentService {
         Telemetry.recordAgentUp(agentName: Self.displayName(forKey: agentKey), up: false)
         Telemetry.recordDependenciesUnavailable(
             agentName: agent.name, observations: agent.dependencyObservations)
+        Telemetry.removeGuestIdentityHealth(agentID: agentId)
         await WebhookEvents.emitAgentPresence(
             agent: agent, connected: false, reason: "unregistered", on: db, logger: app.logger)
         app.logger.info("Agent unregistered", metadata: ["strato.agent.id": .string(agentId)])
@@ -334,6 +335,7 @@ extension AgentService {
             {
                 Telemetry.recordDependenciesUnavailable(
                     agentName: agent.name, observations: agent.dependencyObservations)
+                if let agentID = agent.id?.uuidString { Telemetry.removeGuestIdentityHealth(agentID: agentID) }
             }
         } catch {
             app.logger.warning("Unable to project revoked agent dependency telemetry: \(error)")
@@ -398,6 +400,9 @@ extension AgentService {
                     agent.status = .offline
                     Telemetry.recordDependenciesUnavailable(
                         agentName: agent.name, observations: agent.dependencyObservations)
+                    if let agentID = agent.id?.uuidString {
+                        Telemetry.removeGuestIdentityHealth(agentID: agentID)
+                    }
                     try await agent.save(on: db)
                     await WebhookEvents.emitAgentPresence(
                         agent: agent, connected: false, reason: "connection_closed",
@@ -476,6 +481,9 @@ extension AgentService {
             to: agent,
             at: instant)
         guard !agent.administrativelyOffline else { return false }
+        if let health = message.optionalGuestIdentityHealth, let agentID = agent.id?.uuidString {
+            Telemetry.recordGuestIdentityHealth(agentID: agentID, health: health)
+        }
         let changesUplink = applyUplinkFacts(message, to: agent)
         if stateChanged || changesUplink { try await saveActiveAgent(agent, on: db) }
 
