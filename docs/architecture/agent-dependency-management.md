@@ -24,7 +24,8 @@ stop individual MON, MGR, or OSD units. Operator-managed FRR begins as
 Strato authoritative for the FRR configuration. At a BGP site the agent already
 writes that configuration (see
 [networking](networking.md#frr-s-config-at-a-bgp-site)), but not the service
-itself: it never starts or restarts FRR.
+itself: the installer starts FRR, and the running agent never starts or restarts
+it.
 
 Module construction may derive desired state and an allowed ownership mode from
 typed configuration. The initial SPIRE, libvirt, and OVN/OVS registry is fixed
@@ -59,7 +60,7 @@ Gating is feature-scoped:
 - libvirt gates new QEMU placement and QEMU-backed volume placement;
 - OVN/OVS gates overlay networking, sandbox NICs, and the per-network resolver;
 - SPIRE reports workload-identity readiness;
-- future FRR health gates dynamic routing only;
+- FRR health gates dynamic routing only;
 - future Ceph client health gates Ceph-backed volumes only;
 - host storage, qemu-img, Firecracker, and the sandbox guest image gate the
   placement backends that need them (see below).

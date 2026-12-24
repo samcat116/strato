@@ -407,12 +407,15 @@ log_level = "info"
 # physnet = "physnet-strato"         # must be the same on every host of the site
 #
 # At a routed site the bridge has no card, and the host's kernel routes between
-# the bridge and the upstream links. The control plane doesn't offer routed sites
-# yet. The agent then reads these settings instead of interface:
+# the bridge and the upstream links. At a BGP site FRR peers over those links. The
+# control plane doesn't offer routed sites yet. The agent then reads these
+# settings instead of interface:
 #
 # loopback = "10.255.0.11"           # this host's own address, used for tunnels
 # loopback6 = "fd00:255::11"
-# links = ["enp1s0f0", "enp1s0f1"]   # default: the cards of the default routes
+# links = ["enp1s0f0", "enp1s0f1=192.0.2.1"]  # default: the cards of the default
+#                                    # routes, but a BGP site needs them named. FRR
+#                                    # peers over the link, or with =ADDRESS
 # path = "kernel"                    # how traffic leaves the host; the only choice
 
 # Per-network DNS resolver (Linux, network_mode = "ovn" only)
@@ -467,7 +470,8 @@ log_level = "info"
 # At a BGP site the agent writes /etc/frr/frr.conf and reloads FRR, so this host
 # peers with the site's upstream routers over the links in [host_uplink]. It
 # needs FRR 10.0 or later with frr-pythontools, and bgpd and bfdd turned on in
-# /etc/frr/daemons. At other sites the agent doesn't touch FRR.
+# /etc/frr/daemons. The installer sets that up, or `strato-agent setup-frr` on an
+# existing host. At other sites the agent doesn't touch FRR's config.
 #
 # [frr]
 # # False leaves FRR to you: the agent never reads or changes its config.

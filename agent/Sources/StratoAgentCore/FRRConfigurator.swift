@@ -13,6 +13,8 @@ public protocol FRRHosting: Sendable {
     /// Changes the running config to `config`, without touching the saved one.
     /// Throws `FRRError.refused` when FRR can't parse it, before any change.
     func load(_ config: String) async throws
+    /// Stops the host's network service from deleting the routes FRR makes.
+    func protectRoutes() async throws
 }
 
 public enum FRRError: Error, Equatable, CustomStringConvertible, LocalizedError {
@@ -58,7 +60,7 @@ public actor FRRConfigurator {
     /// How long to leave a config alone after FRR refused it. Each try can reset
     /// sessions that the previous config still holds up.
     static let retryDelay: Duration = .seconds(600)
-    private static let requiredDaemons: Set<String> = ["bgpd", "bfdd", "zebra"]
+    static let requiredDaemons: Set<String> = ["bgpd", "bfdd", "zebra"]
 
     private let host: any FRRHosting
     private let logger: Logger
@@ -125,6 +127,7 @@ public actor FRRConfigurator {
         }
         guard version >= .minimum else { throw FRRError.unsupportedVersion(version.description) }
 
+        try await host.protectRoutes()
         let text = FRRConfigRenderer.render(config, version: version)
         do {
             try await host.load(FRRConfigFile.reloadable(text, running: running))
@@ -180,12 +183,29 @@ public actor FRRConfigurator {
 }
 
 /// Runs FRR's own tools on this host.
-public struct FRRHost: FRRHosting {
+public struct FRRHost: FRRInstallation {
     static let vtysh = "/usr/bin/vtysh"
     static let reloadScripts = ["/usr/lib/frr/frr-reload.py", "/usr/libexec/frr/frr-reload.py"]
     static let configPath = "/etc/frr/frr.conf"
+    static let daemonsPath = "/etc/frr/daemons"
+    public static let service = "frr.service"
     /// Where a new config waits until FRR has loaded it.
     static let stagingDirectory = "/var/lib/strato/frr"
+    static let networkdPath = "/etc/systemd/networkd.conf.d/50-strato-frr.conf"
+    /// When systemd-networkd starts, it deletes routes, next hops and rules that
+    /// it didn't make. FRR doesn't notice, so a restart of networkd, such as for
+    /// a package update, would cut off a host whose only routes come from FRR.
+    /// The agent's own rules would be missing until its next sync.
+    static let networkdConfig = """
+        # Written by strato-agent, so that systemd-networkd keeps the routes and
+        # rules that FRR and the agent make.
+        # It counts from networkd's next start. Strato won't change this file again.
+        [Network]
+        ManageForeignRoutes=no
+        ManageForeignNextHops=no
+        ManageForeignRoutingPolicyRules=no
+
+        """
 
     private let executor: any NodeDependencyCommandExecuting
 
@@ -226,10 +246,14 @@ public struct FRRHost: FRRHosting {
     public func saveConfig(_ config: String) throws {
         // FRR's packages give this directory and what is in it to the frr user.
         let directory = (Self.configPath as NSString).deletingLastPathComponent
-        let owner = try FileManager.default.attributesOfItem(atPath: directory)
-        try DurableFileWriter().write(Data(config.utf8), to: Self.configPath, permissions: 0o640)
+        try save(config, to: Self.configPath, permissions: 0o640, ownerOf: directory)
+    }
+
+    private func save(_ text: String, to path: String, permissions: CInt, ownerOf model: String) throws {
+        let owner = try FileManager.default.attributesOfItem(atPath: model)
+        try DurableFileWriter().write(Data(text.utf8), to: path, permissions: permissions)
         try FileManager.default.setAttributes(
-            owner.filter { [.ownerAccountID, .groupOwnerAccountID].contains($0.key) }, ofItemAtPath: Self.configPath)
+            owner.filter { [.ownerAccountID, .groupOwnerAccountID].contains($0.key) }, ofItemAtPath: path)
     }
 
     public func load(_ config: String) async throws {
@@ -248,6 +272,40 @@ public struct FRRHost: FRRHosting {
         let reload = try await run(
             reloadScript, ["--reload", "--confdir", Self.stagingDirectory, staged], timeout: .seconds(60))
         guard reload.terminationStatus == 0 else { throw FRRError.loadFailed(Self.summary(reload)) }
+    }
+
+    public func protectRoutes() throws {
+        guard !FileManager.default.fileExists(atPath: Self.networkdPath) else { return }
+        // networkd reads this as its own user.
+        let directory = (Self.networkdPath as NSString).deletingLastPathComponent
+        try FileManager.default.createDirectory(
+            atPath: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        try DurableFileWriter().write(Data(Self.networkdConfig.utf8), to: Self.networkdPath, permissions: 0o644)
+    }
+
+    public func sessions() async throws -> [FRRSession] {
+        let result = try await run(Self.vtysh, ["-c", "show bgp vrf all summary json"], timeout: .seconds(5))
+        guard result.terminationStatus == 0 else {
+            throw FRRError.unavailable("FRR didn't list its BGP sessions: \(Self.summary(result))")
+        }
+        return try FRRSession.parse(result.standardOutput)
+    }
+
+    public func enabledDaemons() throws -> String {
+        try String(contentsOfFile: Self.daemonsPath, encoding: .utf8)
+    }
+
+    public func saveEnabledDaemons(_ text: String) throws {
+        try save(text, to: Self.daemonsPath, permissions: 0o644, ownerOf: Self.daemonsPath)
+    }
+
+    public func startService(restart: Bool) async throws {
+        for arguments in [["enable", Self.service], [restart ? "restart" : "start", Self.service]] {
+            let result = try await run(SystemdHostAdapter.defaultExecutable, arguments, timeout: .seconds(120))
+            guard result.terminationStatus == 0 else {
+                throw FRRError.unavailable("systemd could not start FRR: \(Self.summary(result))")
+            }
+        }
     }
 
     private func run(

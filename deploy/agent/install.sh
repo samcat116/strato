@@ -2,7 +2,7 @@
 # strato-agent install.sh — one-command hypervisor node install.
 #
 # Downloads the strato-agent and spire-agent binaries, installs the host
-# dependencies the agent needs (QEMU and libvirtd, and OVN/OVS for SDN
+# dependencies the agent needs (QEMU and libvirtd, and OVN/OVS and FRR for SDN
 # networking), attests this node to SPIRE, writes the agent config, and starts
 # everything under systemd. Designed to be curled and piped:
 #
@@ -70,6 +70,18 @@
 #                            init) so this host can run sandboxes (Linux only)
 #   -h, --help               Show this help
 #
+# Uplink of a host at a BGP site (all but --uplink-loopback6 go together):
+#   --uplink-link IF[=ADDRESS]  A link to an upstream router; repeat for each.
+#                               With the router's address, peer with that instead
+#                               of over the link itself (BGP unnumbered)
+#   --uplink-loopback ADDRESS   This host's own IPv4 address, announced over BGP
+#   --uplink-loopback6 ADDRESS  The same for IPv6 (optional)
+#   --uplink-as-number N        The site's AS number
+#                            They give FRR a first config, so this host is
+#                            connected after a reboot before the agent has
+#                            reached the control plane. An FRR config that
+#                            Strato didn't write is left alone.
+#
 # SPIRE / telemetry tuning:
 #   --trust-bundle PATH           SPIRE trust bundle PEM. Without it the agent
 #                                 uses insecure_bootstrap (TOFU) — fine for labs,
@@ -109,6 +121,10 @@ INSTALL_SANDBOX_GUEST=0
 CONFIGURE_LIBVIRT=1
 HOST_MEMORY_PROFILE=""
 HOST_MEMORY_TOOL=""
+UPLINK_LINKS=()
+UPLINK_LOOPBACK=""
+UPLINK_LOOPBACK6=""
+UPLINK_AS_NUMBER=""
 
 # The account strato-agent.service runs as, and therefore the uid libvirt must
 # hand VM disks and sockets to (see configure_libvirt_conf below). Root: the default
@@ -185,6 +201,10 @@ while [ $# -gt 0 ]; do
     --strato-agent-bin) STRATO_AGENT_BIN="$2"; shift 2 ;;
     --host-memory-profile) HOST_MEMORY_PROFILE="$2"; shift 2 ;;
     --host-memory-tool) HOST_MEMORY_TOOL="$2"; shift 2 ;;
+    --uplink-link)      UPLINK_LINKS+=("$2"); shift 2 ;;
+    --uplink-loopback)  UPLINK_LOOPBACK="$2"; shift 2 ;;
+    --uplink-loopback6) UPLINK_LOOPBACK6="$2"; shift 2 ;;
+    --uplink-as-number) UPLINK_AS_NUMBER="$2"; shift 2 ;;
     --no-deps)          INSTALL_DEPS=0; shift ;;
     --no-libvirt-config) CONFIGURE_LIBVIRT=0; shift ;;
     --no-systemd)       USE_SYSTEMD=0; shift ;;
@@ -211,6 +231,28 @@ done
 if [[ "$VERSION" =~ ^main-[0-9a-f]{12}$ ]] && [ "$INSTALL_SANDBOX_GUEST" -eq 1 ]; then
   die "--sandbox-guest is unavailable for agent-only main prereleases; use a release with sandbox guest assets"
 fi
+
+# These end up in the agent's config, which checks what they mean. Here they only
+# have to be complete and safe to write between quotes. Checked before the
+# enrollment token is used up.
+check_uplink_flags() {
+  [ "${#UPLINK_LINKS[@]}" -gt 0 ] || [ -n "$UPLINK_LOOPBACK$UPLINK_LOOPBACK6$UPLINK_AS_NUMBER" ] || return 0
+  [ "$NETWORK_MODE" = "ovn" ] || die "the --uplink flags need --network-mode ovn"
+  if [ "${#UPLINK_LINKS[@]}" -eq 0 ] || [ -z "$UPLINK_LOOPBACK" ] || [ -z "$UPLINK_AS_NUMBER" ]; then
+    die "--uplink-link, --uplink-loopback and --uplink-as-number go together"
+  fi
+  local value
+  for value in "${UPLINK_LINKS[@]}" "$UPLINK_LOOPBACK" "$UPLINK_LOOPBACK6"; do
+    case "$value" in
+      *[!A-Za-z0-9._:@=-]*) die "'$value' is not a valid link or address" ;;
+    esac
+  done
+  case "$UPLINK_AS_NUMBER" in
+    *[!0-9]*|0) die "--uplink-as-number must be a number (got '$UPLINK_AS_NUMBER')" ;;
+  esac
+}
+
+check_uplink_flags
 
 decode_bootstrap_value() {
   local decoded
@@ -806,6 +848,9 @@ apt_packages() {
     # isolation settings. iproute2's `ip` has no `sysctl` subcommand. nftables
     # supplies `nft`, for the firewall at a routed site.
     pkgs+=(ovn-host ovn-common openvswitch-switch openvswitch-common procps nftables)
+    # FRR peers with the upstream routers at a BGP site. frr-pythontools has the
+    # script that changes its config without dropping sessions.
+    pkgs+=(frr frr-pythontools)
   fi
   if [ "$INSTALL_TELEMETRY" -eq 1 ]; then
     # Grafana Alloy releases ship as zip archives.
@@ -1174,6 +1219,7 @@ preflight() {
     check_present "ip (iproute2)"    "install iproute2"           command -v ip
     check_present "ovs-vsctl (OVS)"  "install openvswitch-switch" command -v ovs-vsctl
     check_present "ovn-appctl (OVN)" "install ovn-host"           command -v ovn-appctl
+    check_present "vtysh (FRR)"      "install frr frr-pythontools; a host at a BGP site needs it" command -v vtysh
     # Advisory here as in the agent's own preflight, but worth naming the reach:
     # the control plane withholds a network's resolver unless every agent in the
     # site can serve one, so this host missing CoreDNS holds the whole site back.
@@ -1220,6 +1266,9 @@ install_unit() {
     unit_deps="$unit_deps $LIBVIRT_SOCKET_UNIT"
     unit_wants="$unit_wants $LIBVIRT_SOCKET_UNIT"
   fi
+  # At a BGP site this host may reach the control plane only through FRR. Ordered
+  # but not wanted, so that an operator who turned FRR off keeps it off.
+  [ "$NETWORK_MODE" != "ovn" ] || unit_deps="$unit_deps frr.service"
   cat > "$UNIT_FILE" << EOF
 [Unit]
 Description=Strato Agent
@@ -1277,16 +1326,6 @@ EOF
 }
 
 setup_spire() {
-  # Fail fast on a stale agent config. write_config below only writes
-  # config.toml when it is absent, so a leftover file without a [spiffe]
-  # section (e.g. from an install that predates SPIFFE-only auth) would
-  # silently leave the agent connecting with no client certificate — the
-  # mTLS handshake then
-  # fails at the proxy with an opaque TLS error.
-  if [ -f "$CONFIG_FILE" ] && ! grep -q '^\[spiffe\]' "$CONFIG_FILE"; then
-    die "$CONFIG_FILE exists but has no [spiffe] section (it predates SPIFFE onboarding). Remove it (sudo rm $CONFIG_FILE) and re-run, or add a [spiffe] block manually."
-  fi
-
   local host="${SPIRE_SERVER_ADDRESS%:*}" port="${SPIRE_SERVER_ADDRESS##*:}"
   [ "$host" != "$port" ] || die "--spire-server-address must be host:port"
 
@@ -1354,7 +1393,7 @@ EOF
     cat > "$SPIRE_UNIT_FILE" << EOF
 [Unit]
 Description=SPIRE Agent
-After=network-online.target
+After=network-online.target frr.service
 Wants=network-online.target
 
 [Service]
@@ -1546,9 +1585,6 @@ enable_telemetry() {
   systemctl restart spiffe-helper.service alloy.service
 }
 
-setup_spire
-write_telemetry_config
-
 # --- agent config + start ----------------------------------------------------
 
 # Write the agent config before starting. The systemd unit passes an explicit
@@ -1594,7 +1630,7 @@ set_spiffe_key() {
       { print }
       !done && $0 ~ /^[[:space:]]*\[spiffe\][[:space:]]*$/ { print key " = \"" value "\""; done = 1 }
     ' "$CONFIG_FILE" > "$CONFIG_FILE.tmp" && mv "$CONFIG_FILE.tmp" "$CONFIG_FILE"
-    # setup_spire already refuses a config with no [spiffe] section, so the
+    # write_config already refuses a config with no [spiffe] section, so the
     # insert above finds its anchor. Fall back to appending rather than
     # silently dropping the key if that ever stops being true.
     grep -q "^[[:space:]]*${key}[[:space:]]*=" "$CONFIG_FILE" \
@@ -1606,6 +1642,14 @@ write_config() {
   install -d "$STRATO_CONF_DIR"
   local cp_url="${CONTROL_PLANE_URL%%\?*}"
   if [ -f "$CONFIG_FILE" ]; then
+    # Fail fast on a stale agent config. A leftover file without a [spiffe]
+    # section (e.g. from an install that predates SPIFFE-only auth) would
+    # silently leave the agent connecting with no client certificate — the
+    # mTLS handshake then fails at the proxy with an opaque TLS error.
+    if ! grep -q '^\[spiffe\]' "$CONFIG_FILE"; then
+      die "$CONFIG_FILE exists but has no [spiffe] section (it predates SPIFFE onboarding). Remove it (sudo rm $CONFIG_FILE) and re-run, or add a [spiffe] block manually."
+    fi
+
     # Reinstall. Re-running the bootstrap command is exactly how an operator
     # re-enrolls against a new control plane or a changed mTLS endpoint, and the
     # command carries that URL — but the systemd unit passes no URL override, so
@@ -1637,6 +1681,7 @@ write_config() {
     fi
 
     log "$CONFIG_FILE already existed; other settings left as-is (ensure the [spiffe] block is correct)"
+    write_host_uplink
     return 0
   fi
   log "Writing $CONFIG_FILE (network_mode = ${NETWORK_MODE})"
@@ -1666,9 +1711,50 @@ workload_api_socket_path = "$SPIRE_SOCKET"
 source_type = "workload_api"
 $cp_spiffe_id_line
 EOF
+  write_host_uplink
+}
+
+# Adds the --uplink flags to the agent's config. A section that is already there
+# is the operator's, and FRR's first config comes from it.
+write_host_uplink() {
+  [ "${#UPLINK_LINKS[@]}" -gt 0 ] || return 0
+  if grep -q '^[[:space:]]*\[host_uplink\]' "$CONFIG_FILE"; then
+    warn "$CONFIG_FILE already has a [host_uplink] section; using that instead of the --uplink flags"
+    return 0
+  fi
+  local link links=""
+  for link in "${UPLINK_LINKS[@]}"; do links="$links${links:+, }\"$link\""; done
+  log "Adding [host_uplink] to $CONFIG_FILE"
+  {
+    printf '\n[host_uplink]\nloopback = "%s"\n' "$UPLINK_LOOPBACK"
+    [ -z "$UPLINK_LOOPBACK6" ] || printf 'loopback6 = "%s"\n' "$UPLINK_LOOPBACK6"
+    printf 'links = [%s]\n' "$links"
+  } >> "$CONFIG_FILE"
 }
 
 write_config
+
+# Starts FRR, and gives it a first config when there are --uplink flags. The
+# agent does the work, so that this config and the ones it writes later match.
+setup_frr() {
+  [ "$NETWORK_MODE" = "ovn" ] || return 0
+  if ! command -v vtysh >/dev/null 2>&1; then
+    warn "FRR is not installed; a host at a BGP site needs it"
+    return 0
+  fi
+  local arguments=(setup-frr --config-file "$CONFIG_FILE")
+  [ -z "$UPLINK_AS_NUMBER" ] || arguments+=(--as-number "$UPLINK_AS_NUMBER")
+  log "Setting up FRR"
+  "$STRATO_AGENT_BIN" "${arguments[@]}" \
+    || warn "FRR is not set up (see above). Once that is fixed, run: $STRATO_AGENT_BIN ${arguments[*]}"
+}
+
+setup_frr
+
+# After FRR: at a BGP site the SPIRE server may be reachable only through it,
+# and setup_spire waits for this node to attest.
+setup_spire
+write_telemetry_config
 
 # With no unit to read it from, a later credential renewal checks this.
 if [ -w "$STRATO_STATE_DIR" ]; then

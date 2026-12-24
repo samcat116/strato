@@ -28,6 +28,7 @@ struct FRRConfiguratorTests {
         let text = try FRRConfigRenderer.render(config(), version: FRRVersion(major: 10, minor: 5))
         for _ in 0..<3 { await configurator.reconcile(try config()) }
         #expect(await host.events == [.load(text), .save(text)])
+        #expect(await host.routesAreProtected)
         #expect(await configurator.status == .configured)
     }
 
@@ -124,6 +125,7 @@ struct FRRConfiguratorTests {
         let configurator = configurator(host)
         await configurator.reconcile(try config())
         #expect(await host.events.isEmpty)
+        #expect(await !host.routesAreProtected)
         #expect(await configurator.status == .failed(FRRError.operatorConfig.description))
     }
 
@@ -163,8 +165,8 @@ private final class FakeInstant: Sendable {
     func advance(by duration: Duration) { instant.withLock { $0 += duration } }
 }
 
-actor FakeFRR: FRRHosting {
-    enum Event: Equatable { case load(String), save(String) }
+actor FakeFRR: FRRInstallation {
+    enum Event: Equatable { case load(String), save(String), start(restart: Bool) }
 
     private(set) var events: [Event] = []
     private(set) var saved: String?
@@ -173,11 +175,16 @@ actor FakeFRR: FRRHosting {
     private let version: String
     private var failure: (text: String, error: FRRError)?
     private var savesFail = false
+    private(set) var enabled: String
+    private(set) var routesAreProtected = false
+    private let neighbors: [FRRSession]
 
     init(
         saved: String?, missingTool: String? = nil, daemons: Set<String> = ["zebra", "bgpd", "bfdd"],
-        version: String = "10.5.1"
+        version: String = "10.5.1", enabled: String = "bgpd=no\nospfd=no\nbfdd=no\n", neighbors: [FRRSession] = []
     ) {
+        self.enabled = enabled
+        self.neighbors = neighbors
         self.saved = saved
         missing = missingTool
         self.daemons = daemons
@@ -203,4 +210,10 @@ actor FakeFRR: FRRHosting {
         events.append(.load(config))
         if let failure, config.contains(failure.text) { throw failure.error }
     }
+
+    func protectRoutes() { routesAreProtected = true }
+    func enabledDaemons() -> String { enabled }
+    func saveEnabledDaemons(_ text: String) { enabled = text }
+    func startService(restart: Bool) { events.append(.start(restart: restart)) }
+    func sessions() -> [FRRSession] { neighbors }
 }

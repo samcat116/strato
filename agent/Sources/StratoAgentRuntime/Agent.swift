@@ -311,6 +311,8 @@ actor Agent {
     // Writes FRR's config at a BGP site (STR-435). Nil when the operator manages
     // FRR, and on hosts without OVN networking.
     var frrConfigurator: FRRConfigurator?
+    // Whether the last sync put this host at a BGP site. Nil before the first.
+    var isAtBGPSite: Bool?
     // The networking backend actually selected at startup (config value plus
     // platform fallbacks). Drives the typed networking report at registration:
     // a Linux agent configured for user-mode networking must not claim
