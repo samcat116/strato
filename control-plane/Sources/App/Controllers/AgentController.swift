@@ -859,7 +859,9 @@ struct AgentController: RouteCollection {
         let claimedVMIDs = Set(claims.filter { $0.resourceKind == .virtualMachine }.map(\.resourceID))
         let claimedSandboxIDs = Set(claims.filter { $0.resourceKind == .sandbox }.map(\.resourceID))
 
-        let counts = try await req.db.transaction { db -> AdoptWorkloadsResponse in
+        let (counts, moved) = try await req.db.transaction {
+            db -> (AdoptWorkloadsResponse, [GuestIdentityAudit.Subject]) in
+            var moved: [GuestIdentityAudit.Subject] = []
             var adoptedVMs = 0
             var adoptedSandboxes = 0
             var adoptedVolumes = 0
@@ -871,6 +873,9 @@ struct AgentController: RouteCollection {
                     skippedUnclaimed += 1
                     continue
                 }
+                if let certified = try await GuestIdentityAudit.Subject.certified(.init(vm), on: db) {
+                    moved.append(certified)
+                }
                 vm.hypervisorId = targetId
                 try await vm.save(on: db)
                 adoptedVMs += 1
@@ -881,6 +886,9 @@ struct AgentController: RouteCollection {
                 guard let sandboxID = sandbox.id, claimedSandboxIDs.contains(sandboxID) else {
                     skippedUnclaimed += 1
                     continue
+                }
+                if let certified = try await GuestIdentityAudit.Subject.certified(.init(sandbox), on: db) {
+                    moved.append(certified)
                 }
                 sandbox.hypervisorId = targetId
                 try await sandbox.save(on: db)
@@ -926,11 +934,17 @@ struct AgentController: RouteCollection {
                 try await claim.delete(on: db)
             }
 
-            return AdoptWorkloadsResponse(
-                adoptedVMs: adoptedVMs,
-                adoptedSandboxes: adoptedSandboxes,
-                adoptedVolumes: adoptedVolumes,
-                skippedUnclaimed: skippedUnclaimed)
+            return (
+                AdoptWorkloadsResponse(
+                    adoptedVMs: adoptedVMs,
+                    adoptedSandboxes: adoptedSandboxes,
+                    adoptedVolumes: adoptedVolumes,
+                    skippedUnclaimed: skippedUnclaimed), moved
+            )
+        }
+        for subject in moved {
+            await GuestIdentityAudit.invalidated(
+                subject, because: .placementChanged, newAgentID: targetId, app: req.application, req: req)
         }
 
         req.logger.notice(

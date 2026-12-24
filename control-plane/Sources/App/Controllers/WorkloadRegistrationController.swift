@@ -175,12 +175,29 @@ struct WorkloadRegistrationController: RouteCollection {
                 ])
         }
 
-        try await req.db.transaction { db in
+        let revoked = try await req.db.transaction { db -> GuestIdentityAudit.Subject? in
             if registration.kind == .workload {
                 try await RoleBindingService.revokeAll(
                     principalType: .workload, principalID: registrationID, on: db)
             }
             try await registration.delete(on: db)
+
+            // Whether or not it could have certificates: this ends its JWT-SVIDs
+            // and its access to the API as well.
+            let guest: GuestCertificatePolicy.Guest?
+            if let vmID = registration.$vm.id {
+                guest = try await VM.find(vmID, on: db).map(GuestCertificatePolicy.Guest.init)
+            } else if let sandboxID = registration.$sandbox.id {
+                guest = try await Sandbox.find(sandboxID, on: db).map(GuestCertificatePolicy.Guest.init)
+            } else {
+                guest = nil
+            }
+            guard let guest else { return nil }
+            return try await GuestIdentityAudit.Subject(
+                guest, spiffeID: registration.certificateSPIFFEID ?? registration.spiffeID, on: db)
+        }
+        if let revoked {
+            await GuestIdentityAudit.invalidated(revoked, because: .revoked, app: req.application, req: req)
         }
         return .noContent
     }

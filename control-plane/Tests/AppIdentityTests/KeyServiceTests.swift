@@ -47,8 +47,8 @@ struct KeyServiceTests {
             try await withOpenBao { address in
                 let authority = authority(at: address, on: app)
                 let one = try await organization(on: app), two = try await organization(on: app)
-                let domain = try await authority.prepare(organizationID: one, on: app.db)
-                let otherDomain = try await authority.prepare(organizationID: two, on: app.db)
+                let domain = try await authority.prepare(organizationID: one, on: app.db).trustDomain
+                let otherDomain = try await authority.prepare(organizationID: two, on: app.db).trustDomain
                 #expect(domain != otherDomain)
 
                 let key = P256.Signing.PrivateKey()
@@ -76,15 +76,16 @@ struct KeyServiceTests {
                 // Several organizations, because what goes wrong here is a race.
                 for _ in 0..<8 {
                     let organizationID = try await organization(on: app)
-                    let domains = try await withThrowingTaskGroup(of: String.self) { group in
+                    let signers = try await withThrowingTaskGroup(of: GuestSigner.self) { group in
                         // Separate clients, as separate replicas would be.
                         for _ in 0..<6 {
                             let authority = authority(at: address, on: app)
                             group.addTask { try await authority.prepare(organizationID: organizationID, on: app.db) }
                         }
-                        return try await group.reduce(into: Set<String>()) { $0.insert($1) }
+                        return try await group.reduce(into: [GuestSigner]()) { $0.append($1) }
                     }
-                    #expect(domains.count == 1)
+                    #expect(Set(signers.map(\.trustDomain)).count == 1)
+                    #expect(signers.compactMap(\.change) == [.created])
                 }
                 let sequences = try await OrgTrustDomain.query(on: app.db).all().map(\.bundleSequence)
                 #expect(sequences == Array(repeating: 1, count: 8))
@@ -98,7 +99,7 @@ struct KeyServiceTests {
             try await withOpenBao { address in
                 let authority = authority(at: address, on: app)
                 let organizationID = try await organization(on: app)
-                let domain = try await authority.prepare(organizationID: organizationID, on: app.db)
+                let domain = try await authority.prepare(organizationID: organizationID, on: app.db).trustDomain
                 let issuer = KeyServiceCertificateAuthority.issuerName(forOrganization: organizationID)
                 let pem = try Self.request().serializeAsPEM().pemString
 
@@ -121,9 +122,23 @@ struct KeyServiceTests {
             for sequence in 1...2 {
                 try await withOpenBao { address in
                     let authority = authority(at: address, on: app)
-                    let domain = try await authority.prepare(organizationID: organizationID, on: app.db)
+                    if sequence == 2 {
+                        // Until someone turns certificates on again, only this
+                        // organization fails, and the metric says so.
+                        let trustDomain = OrgTrustDomain.trustDomain(
+                            forOrganization: organizationID, platformTrustDomain: "strato.local")
+                        let lost = await #expect(throws: KeyServiceClient.Failure.self) {
+                            _ = try await authority.issue(
+                                order(organizationID, trustDomain, Self.request()), on: app.db)
+                        }
+                        let failure = try #require(lost)
+                        #expect(GuestSignerResult(failure) == .failed)
+                    }
+                    let signer = try await authority.prepare(organizationID: organizationID, on: app.db)
+                    #expect(signer.change == (sequence == 1 ? .created : .replaced))
+                    #expect(try await authority.prepare(organizationID: organizationID, on: app.db).change == nil)
                     let issued = try await authority.issue(
-                        order(organizationID, domain, Self.request()), on: app.db)
+                        order(organizationID, signer.trustDomain, Self.request()), on: app.db)
                     #expect(issued.bundleSequence == Int64(sequence))
                     bundles += issued.bundle
                 }
@@ -133,6 +148,23 @@ struct KeyServiceTests {
     }
 
     // MARK: - Without the server
+
+    @Test("The metric tells a signer's failure from the key service's")
+    func classifiesFailures() async throws {
+        #expect(GuestSignerResult(GuestCertificateAuthorityError.noSigner) == .noSigner)
+        #expect(GuestSignerResult(GuestCertificateAuthorityError.notConfigured) == .noSigner)
+        #expect(GuestSignerResult(KeyServiceClient.Failure.status(400, [])) == .refused)
+        #expect(GuestSignerResult(KeyServiceClient.Failure.status(503, ["sealed"])) == .failed)
+        #expect(GuestSignerResult(CancellationError()) == .internalError)
+        try await withTestApp { app in
+            let error = await #expect(throws: (any Error).self) {
+                _ = try await authority(at: "http://127.0.0.1:1", on: app)
+                    .prepare(organizationID: UUID(), on: app.db)
+            }
+            let thrown = try #require(error)
+            #expect(GuestSignerResult(thrown) == .unreachable)
+        }
+    }
 
     @Test("Nothing is signed for a deleted organization or in another one's domain")
     func refusesWithoutAsking() async throws {

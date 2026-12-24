@@ -31,7 +31,8 @@ struct GuestCertificateManagerTests {
         timing.jitter = 1...1
         timing.sleep = { try await clock.sleep($0) }
         return GuestCertificateManager(
-            concurrentRequests: concurrentRequests, timing: timing, logger: Logger(label: "test")
+            concurrentRequests: concurrentRequests, timing: timing, meter: GuestIdentityMeter(),
+            logger: Logger(label: "test")
         ) { try await authority.issue($0, $1) }
     }
 
@@ -126,6 +127,89 @@ struct GuestCertificateManagerTests {
         authority.failure = nil
         clock.wake()
         _ = try await manager.credential(for: guest)
+        await manager.shutdown()
+    }
+
+    @Test("Health follows a guest through issuing, failing, refusal and expiry")
+    func health() async throws {
+        let authority = FakeAuthority()
+        let clock = ManualSleep()
+        let manager = Self.manager(authority, clock: clock)
+        #expect(await manager.health() == nil)
+
+        let guest = GuestWorkload(kind: .vm, id: UUID())
+        authority.failure = Unreachable()
+        await manager.reconcile([guest: Self.assignment(guest)])
+        _ = try await clock.next()
+        var health = try #require(await manager.health(at: Date(timeIntervalSinceNow: 60)))
+        #expect(!health.hasSandboxes)
+        #expect(health.vms.issuing == 1)
+        #expect(health.vms.failing == 1)
+        #expect(health.vms.longestFailureSeconds >= 60)
+        #expect(health.vms.issues.unreachable == 1)
+        #expect(health.vms.channelsMissing == 1)
+
+        authority.failure = GuestCertificateManager.Unavailable("HTTP 503")
+        clock.wake()
+        _ = try await clock.next()
+        authority.failure = nil
+        clock.wake()
+        let credential = try await manager.credential(for: guest)
+        _ = try await clock.next()
+        health = try #require(await manager.health())
+        #expect(health.vms.ready == 1)
+        #expect(health.vms.failing == 0)
+        #expect(health.vms.longestFailureSeconds == 0)
+        #expect(health.vms.issues.unavailable == 1)
+        #expect(health.vms.issues.issued == 1)
+        #expect(health.vms.renewals == .none)
+
+        // Two thirds of it gone, and all of it.
+        health = try #require(await manager.health(at: credential.notAfter.addingTimeInterval(-200)))
+        #expect(health.vms.ready == 0)
+        #expect(health.vms.expiring == 1)
+        #expect(health.vms.oldestBundleAgeSeconds > 600)
+        health = try #require(await manager.health(at: credential.notAfter))
+        #expect(health.vms.expiring == 0)
+        #expect(health.vms.issuing == 1)
+
+        authority.lie = .key
+        clock.wake()
+        _ = try await clock.next()
+        #expect(await manager.health()?.vms.renewals.rejected == 1)
+        authority.failure = GuestCertificateManager.Unreadable("not JSON")
+        clock.wake()
+        _ = try await clock.next()
+        #expect(await manager.health()?.vms.renewals.rejected == 2)
+        #expect(await manager.health()?.vms.renewals.unreachable == 0)
+        authority.failure = GuestCertificateManager.Withdrawn(reason: .disabled)
+        clock.wake()
+        _ = try await clock.next()
+        health = try #require(await manager.health())
+        #expect(health.vms.refused == 1)
+        #expect(health.vms.renewals.refused == 1)
+
+        // Turned off: nothing is wrong, and the totals stay.
+        await manager.reconcile([guest: .init(generation: 2, certificate: .off)])
+        health = try #require(await manager.health())
+        #expect(health.vms.refused + health.vms.issuing + health.vms.failing + health.vms.channelsMissing == 0)
+        #expect(health.vms.issues.issued == 1)
+        await manager.shutdown()
+    }
+
+    @Test("A guest whose bundle is behind its neighbor's is counted")
+    func outdatedBundle() async throws {
+        let authority = FakeAuthority()
+        let manager = Self.manager(authority)
+        let first = GuestWorkload(kind: .sandbox, id: UUID()), second = GuestWorkload(kind: .vm, id: UUID())
+        await manager.reconcile([first: Self.assignment(first)])
+        _ = try await manager.credential(for: first)
+        #expect(await manager.health()?.sandboxes.outdatedBundles == 0)
+        authority.rotateRoot()
+        await manager.reconcile([first: Self.assignment(first), second: Self.assignment(second)])
+        _ = try await manager.credential(for: second)
+        #expect(await manager.health()?.sandboxes.outdatedBundles == 1)
+        #expect(await manager.health()?.vms.outdatedBundles == 0)
         await manager.shutdown()
     }
 

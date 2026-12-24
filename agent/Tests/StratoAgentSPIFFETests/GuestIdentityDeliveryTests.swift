@@ -15,7 +15,9 @@ struct GuestIdentityDeliveryTests {
         var timing = GuestCertificateManager.Timing()
         timing.jitter = 1...1
         timing.sleep = { try await clock.sleep($0) }
-        let manager = GuestCertificateManager(timing: timing, logger: Logger(label: "test")) {
+        let manager = GuestCertificateManager(
+            timing: timing, meter: GuestIdentityMeter(), logger: Logger(label: "test")
+        ) {
             try await authority.issue($0, $1)
         }
         let guest = GuestWorkload(kind: GuestWorkload.Kind.sandbox, id: UUID())
@@ -24,8 +26,8 @@ struct GuestIdentityDeliveryTests {
 
         let path = "/tmp/strato-gd-\(UUID().uuidString.prefix(8)).sock"
         let channel = SandboxIdentityChannel(
-            guest: guest, source: manager, socketPath: path, owner: nil, logger: Logger(label: "test"),
-            recordDelivery: { _ in }, setGuestSocket: { _ in })
+            guest: guest, source: manager, socketPath: path, owner: nil, meter: GuestIdentityMeter(),
+            logger: Logger(label: "test"), recordDelivery: { _ in }, setGuestSocket: { _ in })
         await channel.open()
         await manager.reconcile([
             guest: .init(

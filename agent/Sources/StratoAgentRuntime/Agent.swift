@@ -192,6 +192,8 @@ actor Agent {
     /// Keeps the guests on this host supplied with certificates (STR-168). Nil
     /// until `start()`.
     var guestCertificates: GuestCertificateManager?
+    /// What it and the guests' Workload APIs count, for the heartbeat (STR-175).
+    let guestIdentityMeter = GuestIdentityMeter()
     /// Serves them to QEMU guests (STR-169). Nil off Linux and in simulation;
     /// sandboxes are served by their runtime.
     var vmGuestIdentity: VMGuestIdentityService?

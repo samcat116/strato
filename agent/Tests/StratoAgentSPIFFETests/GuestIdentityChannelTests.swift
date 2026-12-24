@@ -80,13 +80,17 @@ struct GuestIdentityChannelTests {
 
     @Test("Presence follows the daemon's connection")
     func reportsPresence() async throws {
-        try await GuestIdentityHarness.run(state: .issuing) { harness async throws in
+        let vm = GuestWorkload(kind: .vm, id: UUID())
+        try await GuestIdentityHarness.run(guest: vm, state: .issuing) { harness async throws in
             #expect(await harness.api.presence() == .absent)
+            #expect(harness.health?.channelsMissing == 1)
             let connection = try await harness.connect()
             #expect(try await connection.hello(.init(role: .presence, forwarderVersion: "0.5.0")) == .ready)
             #expect(await harness.api.presence() == .connected(forwarderVersion: "0.5.0"))
+            #expect(harness.health?.channelsConnected == 1)
             await connection.close()
             while await harness.api.presence() != .absent { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(harness.health?.channelsMissing == 1)
         }
     }
 
@@ -155,7 +159,7 @@ struct GuestIdentityChannelTests {
     func bindsPrivately() async throws {
         let api = GuestWorkloadAPI(
             guest: GuestWorkload(kind: .sandbox, id: UUID()), source: DisabledGuestCredentialSource(),
-            logger: Logger(label: "test"))
+            meter: GuestIdentityMeter(), logger: Logger(label: "test"))
         try await withDirectory { directory in
             let path = directory + "/vsock.sock_1025"
             try Data().write(to: URL(fileURLWithPath: path))
@@ -173,7 +177,7 @@ struct GuestIdentityChannelTests {
     func bindsLongPath() async throws {
         let api = GuestWorkloadAPI(
             guest: GuestWorkload(kind: .sandbox, id: UUID()), source: DisabledGuestCredentialSource(),
-            logger: Logger(label: "test"))
+            meter: GuestIdentityMeter(), logger: Logger(label: "test"))
         try await withDirectory { directory in
             let deep = directory + "/" + String(repeating: "d", count: 120)
             try FileManager.default.createDirectory(atPath: deep, withIntermediateDirectories: true)
@@ -189,7 +193,7 @@ struct GuestIdentityChannelTests {
     func refusesSymlinkedDirectory() async throws {
         let api = GuestWorkloadAPI(
             guest: GuestWorkload(kind: .sandbox, id: UUID()), source: DisabledGuestCredentialSource(),
-            logger: Logger(label: "test"))
+            meter: GuestIdentityMeter(), logger: Logger(label: "test"))
         try await withDirectory { directory in
             try FileManager.default.createDirectory(
                 atPath: directory + "/elsewhere", withIntermediateDirectories: true)

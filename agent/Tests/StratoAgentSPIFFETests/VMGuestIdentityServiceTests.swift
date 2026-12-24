@@ -11,7 +11,9 @@ struct VMGuestIdentityServiceTests {
     private let vm = UUID()
 
     private func makeService(_ source: any GuestCredentialSource) -> VMGuestIdentityService {
-        VMGuestIdentityService(source: source, logger: Logger(label: "test")) { [vm] in $0 == 7 ? vm : nil }
+        VMGuestIdentityService(source: source, meter: GuestIdentityMeter(), logger: Logger(label: "test")) {
+            [vm] in $0 == 7 ? vm : nil
+        }
     }
 
     @Test("A context ID that is no VM here is served nobody")

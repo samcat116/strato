@@ -94,6 +94,183 @@ extension Strato_Agent_V1_AgentHeartbeatMessage {
             if let newValue { hostAddresses = newValue } else { clearHostAddresses() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalGuestIdentityHealth: Strato_Agent_V1_GuestIdentityHealth? {
+        get { hasGuestIdentityHealth ? guestIdentityHealth : nil }
+        set {
+            if let newValue { guestIdentityHealth = newValue } else { clearGuestIdentityHealth() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_GuestIdentityHealth {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalVms: Strato_Agent_V1_GuestIdentityKindHealth? {
+        get { hasVms ? vms : nil }
+        set {
+            if let newValue { vms = newValue } else { clearVms() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalSandboxes: Strato_Agent_V1_GuestIdentityKindHealth? {
+        get { hasSandboxes ? sandboxes : nil }
+        set {
+            if let newValue { sandboxes = newValue } else { clearSandboxes() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_GuestIdentityKindHealth {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalReady: Int64? {
+        get { hasReady ? ready : nil }
+        set {
+            if let newValue { ready = newValue } else { clearReady() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalExpiring: Int64? {
+        get { hasExpiring ? expiring : nil }
+        set {
+            if let newValue { expiring = newValue } else { clearExpiring() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalIssuing: Int64? {
+        get { hasIssuing ? issuing : nil }
+        set {
+            if let newValue { issuing = newValue } else { clearIssuing() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalRefused: Int64? {
+        get { hasRefused ? refused : nil }
+        set {
+            if let newValue { refused = newValue } else { clearRefused() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalFailing: Int64? {
+        get { hasFailing ? failing : nil }
+        set {
+            if let newValue { failing = newValue } else { clearFailing() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalLongestFailureSeconds: Double? {
+        get { hasLongestFailureSeconds ? longestFailureSeconds : nil }
+        set {
+            if let newValue { longestFailureSeconds = newValue } else { clearLongestFailureSeconds() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalOldestBundleAgeSeconds: Double? {
+        get { hasOldestBundleAgeSeconds ? oldestBundleAgeSeconds : nil }
+        set {
+            if let newValue { oldestBundleAgeSeconds = newValue } else { clearOldestBundleAgeSeconds() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalOutdatedBundles: Int64? {
+        get { hasOutdatedBundles ? outdatedBundles : nil }
+        set {
+            if let newValue { outdatedBundles = newValue } else { clearOutdatedBundles() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalChannelsConnected: Int64? {
+        get { hasChannelsConnected ? channelsConnected : nil }
+        set {
+            if let newValue { channelsConnected = newValue } else { clearChannelsConnected() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalChannelsIncompatible: Int64? {
+        get { hasChannelsIncompatible ? channelsIncompatible : nil }
+        set {
+            if let newValue { channelsIncompatible = newValue } else { clearChannelsIncompatible() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalChannelsMissing: Int64? {
+        get { hasChannelsMissing ? channelsMissing : nil }
+        set {
+            if let newValue { channelsMissing = newValue } else { clearChannelsMissing() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalOpenStreams: Int64? {
+        get { hasOpenStreams ? openStreams : nil }
+        set {
+            if let newValue { openStreams = newValue } else { clearOpenStreams() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalUndelivered: Int64? {
+        get { hasUndelivered ? undelivered : nil }
+        set {
+            if let newValue { undelivered = newValue } else { clearUndelivered() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalIssues: Strato_Agent_V1_GuestCertificateRequestCounts? {
+        get { hasIssues ? issues : nil }
+        set {
+            if let newValue { issues = newValue } else { clearIssues() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalRenewals: Strato_Agent_V1_GuestCertificateRequestCounts? {
+        get { hasRenewals ? renewals : nil }
+        set {
+            if let newValue { renewals = newValue } else { clearRenewals() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_GuestCertificateRequestCounts {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalIssued: Int64? {
+        get { hasIssued ? issued : nil }
+        set {
+            if let newValue { issued = newValue } else { clearIssued() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalRefused: Int64? {
+        get { hasRefused ? refused : nil }
+        set {
+            if let newValue { refused = newValue } else { clearRefused() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalUnavailable: Int64? {
+        get { hasUnavailable ? unavailable : nil }
+        set {
+            if let newValue { unavailable = newValue } else { clearUnavailable() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalUnreachable: Int64? {
+        get { hasUnreachable ? unreachable : nil }
+        set {
+            if let newValue { unreachable = newValue } else { clearUnreachable() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalRejected: Int64? {
+        get { hasRejected ? rejected : nil }
+        set {
+            if let newValue { rejected = newValue } else { clearRejected() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalSeconds: Double? {
+        get { hasSeconds ? seconds : nil }
+        set {
+            if let newValue { seconds = newValue } else { clearSeconds() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_AgentRegisterMessage {
