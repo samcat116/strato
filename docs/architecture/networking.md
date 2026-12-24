@@ -1309,8 +1309,8 @@ single network within a site** (Phase 2).
     name it in a warning.
   - A site without settings behaves as before. The API refuses the types `bgp` and
     `peered` of ADR 0017 (`docs/adr/0017-routed-site-uplinks.md`). Agents can set
-    them up (STR-441), but VMs could then reach services on the hosts, and nothing
-    keeps them away yet (STR-444).
+    up the host's part (STR-441, STR-444), but nothing announces the hosts'
+    addresses yet (STR-443, STR-447).
 - **Routed sites (STR-441).** At a `bgp` or `peered` site the provider bridge has no
   network card. The kernel of each host routes between the bridge and the host's
   upstream links, so `HostUplinkPlan` sets up more than at a LAN site:
@@ -1382,6 +1382,38 @@ single network within a site** (Phase 2).
     working if such an agent becomes the network controller.
   - A logical switch named `ls-uplink` that Strato didn't create is an error on
     the networks that need it. Strato doesn't take it over.
+- **Keeping VMs away from the hosts of a routed site (STR-444).** At a routed site
+  the host's kernel forwards VM traffic, so a VM could connect to whatever
+  listens on any of the site's hosts. The agent loads the nftables table
+  `inet strato_uplink` before it opens that path, and doesn't open it when that
+  fails.
+
+  - The host drops everything that the site's address pools send to it, over any
+    link. It still answers ping and neighbor discovery on the pool's gateway
+    address, and accepts replies to connections that it opened itself. A VM on
+    another host is stopped by the same rule, so no host needs a list of the
+    others.
+  - Two kinds of forwarded traffic count as reaching the host: connections that
+    it redirects, such as ports published by Docker, and connections to a Linux
+    bridge or `veth` device that isn't one of its uplinks, which is where
+    containers are. If an uplink is such a device, name it in `[host_uplink]
+    links`.
+  - Packets from the provider bridge whose source isn't in the pools are dropped.
+    That includes replies from a VM's private address, so private subnets can't be
+    reached from outside at a routed site yet (STR-448).
+  - Other tables stay as they are. nftables runs every table, and a drop in one is
+    final, so Docker's, firewalld's or an operator's rules can't let through what
+    this table drops.
+  - The rules are also saved in `/var/lib/strato/uplink-firewall.nft`. The unit
+    `strato-uplink-firewall.service`, which the agent adds, loads them before the
+    host has a network, and again after `nftables.service` is reloaded or
+    restarted. The agent also watches for changes and puts the rules back, which
+    took under half a second in a slow lab VM. Without systemd, as in a container,
+    the host has no rules between its start and the agent's.
+  - An operator's rule that rewrites the source of VM traffic to the host's own
+    address (masquerading) hides from the other hosts that a VM sent it. Don't
+    masquerade the pools.
+  - `nft list table inet strato_uplink` shows how many packets each rule dropped.
 - **Gateway hosts (STR-438).** Traffic from VMs without a floating IP leaves
   through one host per project, the project's gateway. At a site with uplink
   settings, the network controller binds each project router to up to three gateway

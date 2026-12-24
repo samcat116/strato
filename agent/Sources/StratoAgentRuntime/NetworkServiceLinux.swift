@@ -35,6 +35,8 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     /// The external router ports of the networks with external access in the last
     /// sync, by network id.
     var uplinkPortNames: [UUID: String] = [:]
+    /// Keeps VMs away from this host's own services at a routed site (STR-444).
+    let uplinkFirewall: UplinkFirewall
     /// OVN native dynamic routing (issue #344): BGP advertisement of floating
     /// IPs / tenant routes via FRR. Nil or disabled strips any previously
     /// applied `dynamic-routing*` options during reconcile.
@@ -130,6 +132,7 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
         self.sysctlBinaryPath = sysctlBinaryPath
         self.linkLocalServiceRatePPS = linkLocalServiceRatePPS
         self.resolverSupervisor = resolverSupervisor
+        self.uplinkFirewall = UplinkFirewall(host: UplinkFirewallHost(), logger: logger)
         self.logger = logger
 
         #if os(Linux)
