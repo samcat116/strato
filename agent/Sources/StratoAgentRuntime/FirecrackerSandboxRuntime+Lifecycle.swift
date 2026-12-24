@@ -583,16 +583,12 @@ extension FirecrackerSandboxRuntime {
             let snapshotDirHost = plan.hostPath(forInJail: SandboxJailPlan.snapshotDirInJail)
             try FileManager.default.createDirectory(
                 atPath: snapshotDirHost, withIntermediateDirectories: true)
-            // Copied (reflink where the filesystem supports it), not
-            // hard-linked: the chown below would chown a link's shared inode
-            // — the cache entry itself — and hard-linking would also bet on
-            // Firecracker never opening the memory backend for write.
-            // Sparse-aware copies keep the cost proportional to the
-            // template's touched pages; revisit as an optimization once
-            // load semantics are pinned down on a KVM host.
-            try await reflinkCopy(
-                from: entry.memoryPath,
-                to: plan.hostPath(forInJail: SandboxJailPlan.snapshotMemoryPathInJail))
+            // Not in the chown list below: a shared base must stay root-owned.
+            let cache = warmCache
+            let sharesMemory = try await stageJailMemory(
+                from: entry.memoryPath, plan: plan, spec: spec,
+                key: { .warmTemplate(templateId: entry.meta.templateId, scope: $0) },
+                isSourceCurrent: { cache.isCurrent(entry) })
             try await reflinkCopy(
                 from: entry.vmstatePath,
                 to: plan.hostPath(forInJail: SandboxJailPlan.snapshotVmstatePathInJail))
@@ -604,7 +600,6 @@ extension FirecrackerSandboxRuntime {
             }
             for path in [
                 plan.jailRoot, plan.jailRoot + "/run", rootfsHost, configHost, snapshotDirHost,
-                plan.hostPath(forInJail: SandboxJailPlan.snapshotMemoryPathInJail),
                 plan.hostPath(forInJail: SandboxJailPlan.snapshotVmstatePathInJail),
             ] {
                 try chownPath(path, uid: plan.uid, gid: plan.gid)
@@ -623,6 +618,12 @@ extension FirecrackerSandboxRuntime {
                     networkOverrides: overrides),
                 validateCgroup: try resourceLimitValidator(sandboxId: sandboxId, spec: spec))
             try await validateRestoredGrant(manager: manager, sandboxId: sandboxId, spec: spec, resume: false)
+            logger.info(
+                "Warm snapshot loaded",
+                metadata: [
+                    "strato.sandbox.id": .string(sandboxId),
+                    "sharesMemory": .stringConvertible(sharesMemory),
+                ])
             return ProvisionedMicroVM(
                 rootfsPath: rootfsHost, configPath: configHost,
                 vsockUdsPath: plan.vsockUDSHostPath, jail: plan, manager: manager)
@@ -706,15 +707,15 @@ extension FirecrackerSandboxRuntime {
             try await reflinkCopy(from: archiveConfig, to: configHost)
             try FileManager.default.createDirectory(
                 atPath: snapshotDirHost, withIntermediateDirectories: true)
-            try await reflinkCopy(
-                from: archiveMemory,
-                to: plan.hostPath(forInJail: SandboxJailPlan.snapshotMemoryPathInJail))
+            // Not in the chown list below: a shared base must stay root-owned.
+            let sharesMemory = try await stageJailMemory(
+                from: archiveMemory, plan: plan, spec: spec,
+                key: { .snapshot(id: snapshotId, scope: $0) })
             try await reflinkCopy(
                 from: archiveVmstate,
                 to: plan.hostPath(forInJail: SandboxJailPlan.snapshotVmstatePathInJail))
             for path in [
                 plan.jailRoot, plan.jailRoot + "/run", rootfsHost, configHost, snapshotDirHost,
-                plan.hostPath(forInJail: SandboxJailPlan.snapshotMemoryPathInJail),
                 plan.hostPath(forInJail: SandboxJailPlan.snapshotVmstatePathInJail),
             ] {
                 try chownPath(path, uid: plan.uid, gid: plan.gid)
@@ -820,6 +821,7 @@ extension FirecrackerSandboxRuntime {
                     "strato.sandbox.id": .string(sandboxId),
                     "strato.sandbox.source.id": .string(sourceSandboxId),
                     "snapshotId": .string(snapshotId),
+                    "sharesMemory": .stringConvertible(sharesMemory),
                 ])
         } catch {
             try? await client.destroyVM(vmId: sandboxId)

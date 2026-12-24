@@ -121,11 +121,12 @@ have advanced past the checkpoint.
 
 STR-313 supplies eligibility but must request the desired `Suspended` generation
 and admitted storage budget through the control plane before actuation. A
-running goal cannot be treated as already suspended. STR-273 integrates after
-fresh VMM staging and before snapshot/load; it must use this lifecycle's permit,
-generation fence, cancellation and quota ownership rather than a separate resume
-route. Backend failures before resume may fall back to verified File restore;
-after resume, the guest may have advanced and must not be rewound silently.
+running goal cannot be treated as already suspended.
+
+STR-273 did not add another memory backend. A resume always loads the sandbox's
+own verified checkpoint file, so the sandbox no longer shares clean pages with
+the others from its template ([ADR 0019](../adr/0019-share-snapshot-memory-through-one-file.md)).
+After resume, the guest may have advanced and must not be rewound silently.
 
 ## Real KVM acceptance
 

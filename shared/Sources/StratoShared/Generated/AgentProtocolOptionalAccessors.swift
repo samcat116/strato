@@ -5879,6 +5879,13 @@ extension Strato_Agent_V1_SandboxSpec {
             if let newValue { cpuTemplate = newValue } else { clearCpuTemplate() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalMemorySharingScope: String? {
+        get { hasMemorySharingScope ? memorySharingScope : nil }
+        set {
+            if let newValue { memorySharingScope = newValue } else { clearMemorySharingScope() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_SandboxSuspensionEvidence {
