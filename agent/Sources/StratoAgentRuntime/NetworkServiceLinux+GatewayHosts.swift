@@ -32,13 +32,16 @@ extension NetworkServiceLinux {
             GatewayChassisPlan.needsWatch(siteHosts)
             ? GatewayChassisPlan.order(
                 routerKey: routerKey, hosts: siteHosts ?? [], networkController: networkController) : nil
+        var current = Self.currentGateway(of: port, existing)
+        if existing.isEmpty, GatewayChassisPlan.needsWatch(siteHosts) {
+            current = try await gatewaySharingAddress(with: port)
+        }
         let now = ContinuousClock.now
         guard
             let targets = GatewayChassisPlan.targets(
                 routerKey: routerKey, siteHosts: siteHosts, networkController: networkController,
                 existing: existing,
-                // With one row that is the gateway, and OVN may not have reported it yet.
-                current: existing.count > 1 ? port.status?["hosting-chassis"] : nil,
+                current: current,
                 unreachable: (siteHosts ?? []).filter {
                     gatewayWatch.reachability(of: $0, at: now) == .unreachable
                 })
@@ -58,6 +61,25 @@ extension NetworkServiceLinux {
                     "chassis": .string(targets.map(\.chassisName).joined(separator: ", ")),
                 ])
         }
+    }
+
+    /// With one row that is the gateway, and OVN may not have reported it yet.
+    private static func currentGateway(
+        of port: OVNLogicalRouterPort, _ bindings: [GatewayChassisBinding]
+    ) -> String? {
+        bindings.count == 1 ? bindings[0].target.chassisName : port.status?["hosting-chassis"]
+    }
+
+    /// The gateway of the routers that have the same uplink address. A new router
+    /// goes there too, wherever a failover has taken them, because two hosts can't
+    /// use one address.
+    private func gatewaySharingAddress(with port: OVNLogicalRouterPort) async throws -> String? {
+        for other in try await ovnManager?.getLogicalRouterPorts() ?? []
+        where other.name != port.name && other.mac == port.mac && Set(other.networks) == Set(port.networks) {
+            let bindings = try await gatewayChassisBindings(of: other)
+            if !bindings.isEmpty, let host = Self.currentGateway(of: other, bindings) { return host }
+        }
+        return nil
     }
 
     func apply(_ steps: [GatewayChassisPlan.Step], toPort portName: String) async throws {

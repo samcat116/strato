@@ -263,6 +263,40 @@ final class OVNGatewayHostsTests {
         }
     }
 
+    /// The outside network still reaches the others there, or they were moved.
+    @Test("A new router that shares an uplink address goes to the host that has the address now")
+    func newRouterFollowsSharedAddress() async throws {
+        try await withNorthbound { northbound in
+            let agent = try await northbound.agent()
+            let manager = try await northbound.manager()
+            await agent.setSiteUplink(site("nc", "b"))
+            func add(_ key: String) async throws -> [String] {
+                let router = DesiredRouter(name: "lr-\(key)", routerKey: key, ports: [], snatSubnets: [])
+                try await agent.ensureRouter(router)
+                try await agent.ensureExternalSwitch(for: router, physnet: "physnet-strato")
+                try await agent.ensureGatewayPort(for: router, mac: "0a:00:00:00:00:01", cidrs: ["203.0.113.2/24"])
+                try await agent.ensureGatewayChassis(for: router, networkController: "ovn-nc")
+                return try await order(manager, of: router).chassis
+            }
+            // Relative to the clock, which decides about new routers.
+            let now = ContinuousClock.now
+            func check(_ up: Set<String>, secondsAgo: Int, inUse: Set<String> = []) async throws {
+                try await agent.checkGateways(
+                    networkController: "ovn-nc", up: up, at: now - .seconds(secondsAgo),
+                    inUse: { ports in inUse.intersection(ports.map(\.name)) })
+            }
+            #expect(try await add("p") == ["ovn-b"])
+            try await check(["ovn-b"], secondsAgo: 40)
+            try await check([], secondsAgo: 30, inUse: ["lrp-ext-p"])
+            // Only the tunnels are gone.
+            #expect(try await add("q") == ["ovn-b"])
+            try await check([], secondsAgo: 20)
+            // The host is back, but not for long.
+            try await check(["ovn-b"], secondsAgo: 10)
+            #expect(try await add("r") == ["ovn-nc"])
+        }
+    }
+
     @Test("The current gateway is what OVN reports, for the networks of that router")
     func currentGateway() async throws {
         try await withNorthbound { northbound in

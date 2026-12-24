@@ -1632,12 +1632,17 @@ single network within a site** (Phase 2).
       It makes OVN run BFD on the tunnel between them. The agent reads the result
       from Open vSwitch every second, and moves the gateways when the other host
       stops answering. They go back after that host has answered for a minute.
+      After a failure of only the uplink that adds to the minute below, so the
+      return takes about two minutes. Traffic isn't interrupted meanwhile.
     - Before it takes over at a LAN site, the agent asks on the outside network
       whether the router's address still answers. If it does, the other host has
       only lost its tunnels, and the gateway stays there. VMs on the network
       controller's host then have no way out until the tunnels work again. Routed
       sites have no such check, because their tunnels use the same links as the
       traffic.
+    - On two KVM hosts, a power cut of the gateway host interrupted traffic for 5
+      seconds. A normal shutdown took 8, because the host answers on the outside
+      network for some seconds after its tunnels are gone.
     - The other host keeps its gateways when the network controller's host fails.
     - This needs the agent on the network controller's host to run. It doesn't need
       the control plane.
