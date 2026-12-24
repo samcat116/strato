@@ -116,49 +116,6 @@ extension NetworkServiceLinux {
         }
     }
 
-    /// Bind the router's external gateway port to the local chassis (the OVS
-    /// `system-id` that `ovn-controller` registers southbound). Only the
-    /// uplink-authoring agent — the site's network controller — reaches this,
-    /// so the local chassis is the site's designated SNAT gateway; stale
-    /// Strato-managed bindings to other chassis (host re-provisioned, role
-    /// moved) are removed, operator-authored rows are left alone.
-    func ensureGatewayChassis(onPort portName: String) async throws {
-        guard let ovnManager else {
-            throw NetworkError.notConnected("OVN manager not connected")
-        }
-        let chassisName = try await localChassisSystemID()
-        guard let port = try await ovnManager.getLogicalRouterPort(named: portName) else {
-            throw NetworkError.ovnError(
-                "external router port \(portName) not found while binding its gateway chassis")
-        }
-        let bindings = try await gatewayChassisBindings(of: port)
-        let actions = GatewayChassisPlan.plan(localChassis: chassisName, existing: bindings)
-        for uuid in actions.deleteUUIDs {
-            try await ovnManager.deleteGatewayChassis(uuid: uuid)
-            logger.info("Removed stale gateway chassis binding", metadata: ["port": .string(portName)])
-        }
-        if actions.createForLocalChassis {
-            let binding = OVNGatewayChassis(
-                name: OVNNaming.gatewayChassisName(portName: portName, chassis: chassisName),
-                chassis_name: chassisName, priority: 1,
-                external_ids: [Self.managedKey: Self.managedValue])
-            _ = try await ovnManager.createGatewayChassis(binding, onRouterPort: portName)
-            logger.info(
-                "Bound external router port to gateway chassis",
-                metadata: ["port": .string(portName), "chassis": .string(chassisName)])
-        }
-    }
-
-    fileprivate func gatewayChassisBindings(of port: OVNLogicalRouterPort) async throws -> [GatewayChassisBinding] {
-        let refs = Set(port.gateway_chassis ?? [])
-        guard let ovnManager, !refs.isEmpty else { return [] }
-        return try await ovnManager.getGatewayChassis().compactMap { row in
-            guard let uuid = row.uuid, refs.contains(uuid) else { return nil }
-            return GatewayChassisBinding(
-                uuid: uuid, chassisName: row.chassis_name, managed: Self.isManaged(row.external_ids))
-        }
-    }
-
     /// Decide what this host having no `[ovn_uplink]` means for a router that
     /// wants egress (STR-387).
     ///

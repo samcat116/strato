@@ -435,6 +435,11 @@ final class RealNorthbound: @unchecked Sendable {
         try await manager().writerEpoch(key: NetworkServiceLinux.topologyEpochKey)
     }
 
+    /// One raw OVSDB operation, for a row that OVN's own daemons write.
+    func transact(_ operation: String) throws {
+        try Self.run("/usr/bin/ovsdb-client", ["transact", "unix:\(socketPath)", #"["OVN_Northbound",\#(operation)]"#])
+    }
+
     func shutDown() async {
         for manager in managers { try? await manager.disconnect() }
         managers.removeAll()

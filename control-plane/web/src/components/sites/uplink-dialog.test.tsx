@@ -11,6 +11,7 @@ const host = (agentId: string, isGatewayHost = true) => ({
   name: `host-${agentId}`,
   isGatewayHost,
   isSupported: true,
+  canCarryTraffic: agentId !== "down",
 });
 
 function open(current: SiteUplink) {
@@ -33,7 +34,7 @@ afterEach(() => {
 
 describe("UplinkDialog", () => {
   it("sets a gateway and lets every host carry traffic by default", async () => {
-    const update = open({ hosts: [host("a"), host("b")], warnings: [] });
+    const update = open({ hosts: [host("a"), host("b")], projectGateways: [], warnings: [] });
     await waitFor(() => expect(field("IPv4 gateway").disabled).toBe(false));
     expect(save().disabled).toBe(true);
     fireEvent.change(field("IPv4 gateway"), { target: { value: " 192.0.2.1/24 " } });
@@ -51,6 +52,7 @@ describe("UplinkDialog", () => {
       // The second choice has left the site.
       gatewayHostIds: ["a", "gone"],
       hosts: [host("a"), host("b", false)],
+      projectGateways: [],
       warnings: ["Update host-b."],
     });
     await screen.findByText("Update host-b.");
@@ -68,8 +70,28 @@ describe("UplinkDialog", () => {
     );
   });
 
+  it("shows each project's gateway and the hosts that can't be one now", async () => {
+    open({
+      type: "lan",
+      gateway: "192.0.2.1/24",
+      gatewayHostIds: ["a", "down"],
+      hosts: [host("a"), host("down")],
+      projectGateways: [
+        { projectId: "p1", projectName: "Shop", agentId: "a", hostName: "host-a" },
+        { projectId: "p2", projectName: "Wiki" },
+      ],
+      warnings: [],
+    });
+    const gateways = await screen.findByRole("region", { name: "Current gateways" });
+    expect([...gateways.querySelectorAll("dl > div")].map((row) => row.textContent)).toEqual([
+      "Shophost-a",
+      "WikiNone",
+    ]);
+    expect(screen.getAllByText("Can't carry traffic right now")).toHaveLength(1);
+  });
+
   it("removes the settings when the gateways are emptied", async () => {
-    const update = open({ type: "lan", gateway: "192.0.2.1/24", hosts: [host("a")], warnings: [] });
+    const update = open({ type: "lan", gateway: "192.0.2.1/24", hosts: [host("a")], projectGateways: [], warnings: [] });
     await waitFor(() => expect(field("IPv4 gateway").value).toBe("192.0.2.1/24"));
     fireEvent.change(field("IPv4 gateway"), { target: { value: "" } });
     fireEvent.click(save());

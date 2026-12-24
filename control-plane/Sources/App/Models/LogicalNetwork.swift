@@ -143,6 +143,11 @@ final class LogicalNetwork: Model, @unchecked Sendable {
     @Field(key: "observed_generation")
     var observedGeneration: Int64
 
+    /// The OVN chassis that carries the outbound traffic of this network's
+    /// router, as the site's network controller last reported it (STR-438).
+    @OptionalField(key: "gateway_chassis")
+    var gatewayChassis: String?
+
     @OptionalField(key: "convergence_phase")
     var convergencePhase: String?
 

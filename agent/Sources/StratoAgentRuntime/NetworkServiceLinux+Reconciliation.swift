@@ -42,6 +42,10 @@ extension NetworkServiceLinux {
         self.siteUplink = siteUplink
         topologyAuthority = authoritative
         topologyEpoch = authoritative ? networkControllerEpoch : nil
+        uplinkPortNames = Dictionary(
+            networks.filter(\.externalAccess).map {
+                (validatedProtocolUUID($0.networkID), OVNNaming.externalRouterPortName(routerKey: $0.routerKey))
+            }, uniquingKeysWith: { first, _ in first })
 
         // Advance replay protection before any fallible await. A partially
         // applied generation N+1 must still make a delayed generation N stale,

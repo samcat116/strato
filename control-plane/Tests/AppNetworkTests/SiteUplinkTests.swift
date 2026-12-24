@@ -60,6 +60,19 @@ struct SiteUplinkTests {
                 .requireID().uuidString
         }
 
+        /// Sends a heartbeat of the agent.
+        func beat(_ agentID: String, chassisName: String? = nil, uplinkReady: Bool? = nil) async throws {
+            let agent = try #require(try await Agent.find(UUID(uuidString: agentID), on: app.db))
+            try await app.agentService.updateAgentHeartbeat(
+                AgentHeartbeatMessage(
+                    agentId: agentID, resources: agent.resources, chassisName: chassisName, uplinkReady: uplinkReady),
+                fromAgentKey: agent.identity.key)
+        }
+
+        func gatewayHosts() async throws -> [String]? {
+            try await SiteUplinkService.desired(siteID: site.requireID(), on: app.db)?.gatewayHosts.values.map(\.name)
+        }
+
         func desired(_ agentID: String) async throws -> DesiredSiteUplink? {
             try await DesiredStateAssembler(app: app).assemble(agentId: agentID).optionalSiteUplink
         }
@@ -99,6 +112,8 @@ struct SiteUplinkTests {
         try await withFixture { fixture in
             let agents = [try await fixture.addAgent("host-b"), try await fixture.addAgent("host-a")]
             for agent in agents { #expect(try await fixture.desired(agent) == nil) }
+            try await fixture.beat(agents[0], chassisName: "ovn-b", uplinkReady: true)
+            try await fixture.beat(agents[1], chassisName: "ovn-a", uplinkReady: true)
 
             _ = try await fixture.addPool("198.51.100.0/24")
             #expect(try await fixture.setRange("192.0.2.16/28", "2001:db8::40/122").status == .ok)
@@ -110,6 +125,12 @@ struct SiteUplinkTests {
                 gatewayHosts: [
                     SiteUplinkGatewayHost(agentId: try #require(UUID(uuidString: agents[1])), name: "host-a"),
                     SiteUplinkGatewayHost(agentId: try #require(UUID(uuidString: agents[0])), name: "host-b"),
+                ],
+                hosts: [
+                    SiteUplinkHost(
+                        agentId: try #require(UUID(uuidString: agents[1])), name: "host-a", chassisName: "ovn-a"),
+                    SiteUplinkHost(
+                        agentId: try #require(UUID(uuidString: agents[0])), name: "host-b", chassisName: "ovn-b"),
                 ])
             for agent in agents { #expect(try await fixture.desired(agent) == expected) }
 
@@ -130,6 +151,93 @@ struct SiteUplinkTests {
 
             #expect(try await fixture.set(nil, type: nil).status == .ok)
             for agent in agents { #expect(try await fixture.desired(agent) == nil) }
+        }
+    }
+
+    @Test("Only hosts with a working uplink that nobody took offline are gateways")
+    func usableGatewayHosts() async throws {
+        try await withFixture { fixture in
+            let a = try await fixture.addAgent("a")
+            let b = try await fixture.addAgent("b")
+            #expect(try await fixture.set("192.0.2.1/24").status == .ok)
+            // Neither agent has checked its uplink yet, but every host is listed.
+            #expect(try await fixture.gatewayHosts() == [])
+            #expect(try await fixture.desired(a)?.hosts.values.map(\.name) == ["a", "b"])
+
+            try await fixture.beat(a, chassisName: "ovn-a", uplinkReady: true)
+            try await fixture.beat(b, chassisName: "ovn-b", uplinkReady: false)
+            #expect(try await fixture.gatewayHosts() == ["a"])
+            #expect(try await fixture.current().hosts.map(\.canCarryTraffic) == [true, false])
+            try await fixture.beat(b, uplinkReady: true)
+            #expect(try await fixture.gatewayHosts() == ["a", "b"])
+
+            // An agent that restarts or loses its connection moves nothing.
+            try await fixture.beat(a)
+            try await Agent.query(on: fixture.app.db).filter(\.$name == "a").set(\.$status, to: .offline).update()
+            #expect(try await fixture.gatewayHosts() == ["a", "b"])
+
+            func act(_ action: String) async throws -> HTTPStatus {
+                var status = HTTPStatus.internalServerError
+                try await fixture.app.test(.POST, "/api/agents/\(a)/actions/\(action)") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+                } afterResponse: {
+                    status = $0.status
+                }
+                return status
+            }
+            #expect([.noContent, .accepted].contains(try await act("force-offline")))
+            #expect(try await fixture.gatewayHosts() == ["b"])
+            let listed = try #require(try await fixture.desired(b)).hosts.values
+            #expect(listed.map(\.optionalChassisName) == ["ovn-a", "ovn-b"])
+            // It has to show that its uplink works after the maintenance.
+            #expect(try await act("resume") == .noContent)
+            #expect(try await fixture.addAgent("a") == a)
+            #expect(try await fixture.gatewayHosts() == ["b"])
+            try await fixture.beat(a, uplinkReady: true)
+            #expect(try await fixture.gatewayHosts() == ["a", "b"])
+        }
+    }
+
+    @Test("The response names the host that is each project's gateway now")
+    func projectGateways() async throws {
+        try await withFixture { fixture in
+            let controller = try await fixture.addAgent("controller")
+            let other = try await fixture.addAgent("other")
+            try await fixture.beat(other, chassisName: "ovn-other", uplinkReady: true)
+            fixture.site.$networkControllerAgent.id = UUID(uuidString: controller)
+            try await fixture.site.save(on: fixture.app.db)
+            let network = try await fixture.builder.createNetwork(
+                name: "a", project: fixture.project, site: fixture.site)
+            let id = try network.requireID()
+            func gateways() async throws -> [String?] { try await fixture.current().projectGateways.map(\.hostName) }
+            #expect(try await gateways() == [nil])
+
+            func report(_ chassis: String?, by agentID: String) async throws {
+                // A failed sync says nothing about where the gateway is.
+                var observed = ObservedNetworkState(
+                    id: id, observedGeneration: 0, status: .error, lastError: "no", failedGeneration: 1)
+                observed.optionalGatewayChassis = chassis
+                try await fixture.app.observedStateApplier.applyObservedNetworks(
+                    [observed], reportedBy: agentID, at: ClusterClock.read(on: fixture.app.db), on: fixture.app.db)
+            }
+            try await report("ovn-other", by: other)
+            #expect(try await gateways() == [nil])
+            try await report("ovn-other", by: controller)
+            let gateway = try #require(try await fixture.current().projectGateways.first)
+            #expect(gateway.projectName == "A" && gateway.hostName == "other")
+            #expect(gateway.agentId?.uuidString == other)
+            #expect(try await fixture.current().warnings.isEmpty)
+
+            try await Agent.query(on: fixture.app.db).filter(\.$name == "controller")
+                .set(\.$status, to: .offline).update()
+            let warning = try #require(try await fixture.current().warnings.first)
+            #expect(warning.contains("network controller controller is not connected"))
+            try await report(nil, by: controller)
+            #expect(try await gateways() == [nil])
+
+            network.externalAccess = false
+            try await network.save(on: fixture.app.db)
+            #expect(try await gateways().isEmpty)
         }
     }
 

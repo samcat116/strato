@@ -406,8 +406,8 @@ use in code, tests, docs, and review. Architecture-level maps live in
   Decided in ADR 0017; today each project router has a switch of its own.
 
 - **Gateway host** — a host that may carry a project's outbound traffic when the
-  VM has no floating IP. ADR 0017 gives each project several in priority order,
-  with one active at a time.
+  VM has no floating IP. Each project has up to three in priority order, with one
+  active at a time (ADR 0017, STR-438).
 
 - **Advertiser router** — an OVN router tied to one host of a routed site, with
   no address and no traffic. OVN uses it to write the addresses that live on that

@@ -1086,6 +1086,9 @@ struct AgentController: RouteCollection {
         try await Agent.query(on: req.db).filter(\.$id == agentId)
             .set(\.$administrativelyOffline, to: true)
             .set(\.$status, to: .offline).update()
+        // The site's network controller moves the gateways off this host. It keeps
+        // carrying them until then, because OVN runs without the agent.
+        await req.agentService.syncDesiredState(agentId: agentId.uuidString)
         let outcome = await req.agentService.forceUnregisterAgent(agent.identity)
 
         req.logger.info(
@@ -1133,6 +1136,8 @@ struct AgentController: RouteCollection {
         try await Agent.query(on: req.db).filter(\.$id == id)
             .filter(\.$administrativelyOffline == true)
             .set(\.$administrativelyOffline, to: false)
+            // The agent has to check the uplink again before the host is a gateway.
+            .set(\.$uplinkReady, to: nil)
             .set(\.$lastHeartbeat, to: nil).update()
         return .noContent
     }
