@@ -99,6 +99,36 @@ public struct OVNUplinkConfig: Sendable, Equatable, Codable {
         return (uplink, unusableIPv6)
     }
 
+    /// The uplink that `router` gets on this host, or nil when there is none.
+    ///
+    /// The site's settings replace the subnet and next hop of `[ovn_uplink]`, for
+    /// both address families: what one host has for itself must not differ from
+    /// what the others use. Only a router without an address from the site's
+    /// range still needs the one in `[ovn_uplink]`.
+    public static func resolved(
+        for router: DesiredRouter, site: DesiredSiteUplink?, configured: OVNUplinkConfig?, host: HostUplinkConfig?
+    ) throws -> (uplink: OVNUplinkConfig, unusableIPv6: OVNUplinkAddressError?)? {
+        guard let site else { return try configured?.addressed(for: router) }
+        guard site.uplinkType == .lan else { throw SiteUplinkError.unsupportedType(site.uplinkType) }
+        guard let gateway = IPv4CIDR(site.gatewayCidr) else {
+            throw SiteUplinkError.invalidGateway(site.gatewayCidr)
+        }
+        guard let address = router.uplinkAddress ?? configured?.externalIP else { throw SiteUplinkError.noAddress }
+        // An IPv6 problem must not take the IPv4 uplink with it, so a gateway
+        // that is not valid leaves the router without IPv6 outside.
+        let gateway6 = site.optionalGatewayCidr6.flatMap(IPv6CIDR.init)
+        let address6 = gateway6 == nil ? nil : router.uplinkAddress6 ?? configured?.externalIP6
+        var addressed = router
+        addressed.uplinkAddress = address
+        addressed.uplinkAddress6 = address6
+        return try OVNUplinkConfig(
+            externalCIDR: site.gatewayCidr, gateway: gateway.base.description,
+            bridge: host?.bridge ?? configured?.bridge ?? defaultBridge,
+            physnet: host?.physnet ?? configured?.physnet ?? defaultPhysnet,
+            externalCIDR6: address6 == nil ? nil : gateway6?.description, gateway6: gateway6?.base.description
+        ).addressed(for: addressed)
+    }
+
     /// The dedicated external IP (host portion of `externalCIDR`), used as the
     /// SNAT `external_ip` and to derive the gateway router port's MAC. Nil when
     /// `externalCIDR` isn't a valid `ip/prefix`.
@@ -133,6 +163,26 @@ public struct OVNUplinkAddressError: Error, Equatable, CustomStringConvertible, 
         address == gateway
             ? "The site's uplink range includes \(address), which is this host's uplink gateway"
             : "The site's uplink address \(address) is outside this host's uplink subnet \(subnet)"
+    }
+    public var errorDescription: String? { description }
+}
+
+/// Why the site's uplink settings give a router no uplink.
+public enum SiteUplinkError: Error, Equatable, CustomStringConvertible, LocalizedError {
+    case unsupportedType(SiteUplinkType)
+    case invalidGateway(String)
+    case noAddress
+
+    public var description: String {
+        switch self {
+        case .unsupportedType:
+            "This agent version can only set up the uplink of a LAN site"
+        case .invalidGateway(let gateway):
+            "The site's uplink gateway '\(gateway)' is not an IPv4 address with a prefix"
+        case .noAddress:
+            "The site has no range of uplink addresses, and this host has no [ovn_uplink] external_cidr, "
+                + "so the project's router has no address for outside traffic"
+        }
     }
     public var errorDescription: String? { description }
 }

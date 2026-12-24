@@ -130,6 +130,7 @@ extension Agent {
                         sandboxId: desired.sandboxID, generation: desired.generation,
                         desiredRunning: desired.desiredStatus == .running)
                 }
+                await configureFRR(for: message.optionalSiteUplink)
                 do {
                     // DNS zones (STR-39): nil means this agent is not the
                     // topology authority — leave every managed `DNS` row
@@ -143,7 +144,7 @@ extension Agent {
                             portMemberships: derivations.portMemberships,
                             metadataNetworks: derivations.metadataNetworkIDs,
                             resolverNetworks: derivations.resolverNetworks,
-                            dnsZones: dnsZones) ?? .noOpinion
+                            dnsZones: dnsZones, siteUplink: message.optionalSiteUplink) ?? .noOpinion
                 }
                 // One belt survives the version gates' retirement inside
                 // `apply`: a nil `volumes` field skips the volume half

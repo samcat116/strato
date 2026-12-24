@@ -102,6 +102,12 @@ public struct AgentConfig {
     /// roughly guest-memory sized). Default 20.
     public let sandboxWarmCacheMaxSizeGB: Int?
     public let hypervisorType: HypervisorType?
+    /// This host's part of the site's uplink (STR-433): its network card,
+    /// loopback and upstream links.
+    public let hostUplink: HostUplinkConfig?
+    /// Whether the agent writes FRR's config at a BGP site (STR-435). Nil means
+    /// yes; false leaves FRR to the operator.
+    public let manageFRR: Bool?
     /// Site uplink for OVN SNAT egress (issue #342). When nil, routers +
     /// east-west are realized but no SNAT/uplink.
     public let ovnUplink: OVNUplinkConfig?
@@ -227,6 +233,8 @@ public struct AgentConfig {
         sandboxIdleExcludedSandboxIDs: [String]? = nil,
         sandboxWarmCacheMaxSizeGB: Int? = nil,
         hypervisorType: HypervisorType? = nil,
+        hostUplink: HostUplinkConfig? = nil,
+        manageFRR: Bool? = nil,
         ovnUplink: OVNUplinkConfig? = nil,
         ovnDynamicRouting: OVNDynamicRoutingConfig? = nil,
         resolver: NetworkResolverConfig? = nil,
@@ -280,6 +288,8 @@ public struct AgentConfig {
         self.sandboxIdleExcludedSandboxIDs = sandboxIdleExcludedSandboxIDs
         self.sandboxWarmCacheMaxSizeGB = sandboxWarmCacheMaxSizeGB
         self.hypervisorType = hypervisorType
+        self.hostUplink = hostUplink
+        self.manageFRR = manageFRR
         self.ovnUplink = ovnUplink
         self.ovnDynamicRouting = ovnDynamicRouting
         self.resolver = resolver

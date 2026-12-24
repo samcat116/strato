@@ -370,6 +370,10 @@ log_level = "info"
 # with Happy Eyeballs fall back to v4; anything preferring v6 hangs). These are
 # additive: external_cidr stays required either way.
 #
+# A site can hold the gateway instead (Sites page, or PUT /api/sites/{id}/uplink).
+# It then replaces gateway, gateway6 and both prefixes here, and a site that also
+# has a range of uplink addresses needs none of this section.
+#
 # [ovn_uplink]
 # external_cidr = "203.0.113.2/24"   # dedicated router IP on the provider net
 #                                    # (one project; for more, give the site a
@@ -426,6 +430,19 @@ log_level = "info"
 # # limiter; it also has no effect on a host without iproute2's `tc`.
 # # Optional - defaults to 1024
 # rate_limit_pps = 1024
+
+# FRR, the routing daemon (Linux, network_mode = "ovn" only)
+#
+# At a BGP site the agent writes /etc/frr/frr.conf and reloads FRR, so this host
+# peers with the site's upstream routers over the links in [host_uplink]. It
+# needs FRR 10.0 or later with frr-pythontools, and bgpd and bfdd turned on in
+# /etc/frr/daemons. At other sites the agent doesn't touch FRR.
+#
+# [frr]
+# # False leaves FRR to you: the agent never reads or changes its config.
+# # Even when true, the agent leaves a config alone that it didn't write.
+# # Optional - defaults to true
+# manage = true
 
 # OVN native dynamic routing (issue #344): advertise floating IPs and tenant
 # routes northbound over BGP. Requires OVN >= 25.03 on this host plus an

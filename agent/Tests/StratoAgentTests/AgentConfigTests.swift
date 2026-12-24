@@ -1,3 +1,4 @@
+import StratoShared
 import Testing
 import Foundation
 import Logging
@@ -1225,6 +1226,8 @@ struct AgentConfigTests {
             [resolver]
 
             [ovn_uplink]
+
+            [host_uplink]
             """.write(toFile: configPath, atomically: true, encoding: .utf8)
 
             let config = try await loadConfig(from: configPath)
@@ -1232,6 +1235,88 @@ struct AgentConfigTests {
             #expect(config.simulation == nil)
             #expect(config.resolver == nil)
             #expect(config.ovnUplink == nil)
+            #expect(config.hostUplink == nil)
+        }
+    }
+
+    // MARK: - Host uplink (STR-433)
+
+    @Test("[host_uplink] holds the network card, loopback and upstream links")
+    func hostUplinkSection() async throws {
+        let config = try await loadConfig(
+            toml: """
+                control_plane_url = "ws://toml:8080/agent/ws"
+
+                [host_uplink]
+                loopback = "10.255.0.11"
+                loopback6 = "fd00:255::11"
+                links = ["enp1s0f0", "enp1s0f1=192.0.2.1", "bond0.100=2001:db8::1"]
+                """)
+        let uplink = try #require(config.hostUplink)
+        #expect(uplink.interface == nil)
+        #expect(uplink.loopback == IPv4Address("10.255.0.11"))
+        #expect(uplink.loopback6 == IPv6Address("fd00:255::11"))
+        #expect(
+            uplink.links == [
+                UplinkLink(interface: "enp1s0f0"),
+                UplinkLink(interface: "enp1s0f1", neighbor: UplinkNeighbor("192.0.2.1")),
+                UplinkLink(interface: "bond0.100", neighbor: UplinkNeighbor("2001:db8::1")),
+            ])
+        #expect(uplink.bridge == "br-ex" && uplink.physnet == "physnet-strato")
+    }
+
+    @Test("[host_uplink] takes the bridge from [ovn_uplink], and the two may not disagree")
+    func hostUplinkBridge() async throws {
+        func toml(_ hostUplink: String) -> String {
+            """
+            control_plane_url = "ws://toml:8080/agent/ws"
+
+            [ovn_uplink]
+            external_cidr = "203.0.113.2/24"
+            bridge = "br-lan"
+
+            [host_uplink]
+            \(hostUplink)
+            """
+        }
+        let config = try await loadConfig(toml: toml(#"interface = "enp2s0""#))
+        #expect(config.hostUplink == HostUplinkConfig(interface: "enp2s0", bridge: "br-lan"))
+        await #expect(throws: AgentConfigError.self) {
+            _ = try await loadConfig(toml: toml(#"bridge = "br-ex""#))
+        }
+    }
+
+    @Test(
+        "[host_uplink] refuses values that cannot work",
+        arguments: [
+            #"interface = "enp2s0; reboot""#, #"interface = "a-name-that-is-too-long""#,
+            #"bridge = "-br""#, #"physnet = "a:b""#, #"loopback = "10.255.0.11/32""#,
+            #"loopback6 = "10.255.0.11""#, #"links = ["enp1s0f0=router"]"#, #"links = ["enp1s0f0="]"#,
+            #"links = ["enp1s0f0", "enp1s0f0=192.0.2.1"]"#,
+            "interface = \"enp2s0\"\nlinks = [\"enp2s0\"]",
+        ])
+    func hostUplinkRefusals(settings: String) async {
+        await #expect(throws: AgentConfigError.self) {
+            _ = try await loadConfig(
+                toml: "control_plane_url = \"ws://toml:8080/agent/ws\"\n\n[host_uplink]\n\(settings)")
+        }
+    }
+
+    @Test("[frr] manage turns off writing FRR's config, and is on when absent")
+    func frrSection() async throws {
+        let base = "control_plane_url = \"ws://toml:8080/agent/ws\"\n"
+        #expect(try await loadConfig(toml: base).manageFRR == nil)
+        #expect(try await loadConfig(toml: base + "\n[frr]\nmanage = false\n").manageFRR == false)
+        await #expect(throws: AgentConfigError.self) {
+            _ = try await loadConfig(toml: base + "\n[frr]\nmanaged = false\n")
+        }
+    }
+
+    private func loadConfig(toml: String) async throws -> AgentConfig {
+        try await withTempDirectory { directory in
+            let path = directory.appendingPathComponent("config.toml").path
+            try toml.write(toFile: path, atomically: true, encoding: .utf8)
+            return try await loadConfig(from: path)
         }
     }
 

@@ -138,6 +138,29 @@ final class Site: Model, Content, @unchecked Sendable {
     @Field(key: "uplink_move_attempt")
     var uplinkMoveAttempt: Int
 
+    /// How the site's hosts reach the outside network (STR-433). Nil on a site
+    /// that takes its uplink from its agents' configuration. These five fields
+    /// are written only by `SiteUplinkService.update`.
+    @OptionalField(key: "uplink_type")
+    var uplinkType: SiteUplinkKind?
+
+    /// The outside network's gateway with its prefix. Set whenever the type is.
+    @OptionalField(key: "uplink_gateway")
+    var uplinkGateway: String?
+
+    @OptionalField(key: "uplink_gateway6")
+    var uplinkGateway6: String?
+
+    /// The AS number a routed site's hosts share. Nothing sets it yet, because
+    /// routed sites are not available.
+    @OptionalField(key: "uplink_as_number")
+    var uplinkASNumber: Int64?
+
+    /// The hosts that may carry a project's outbound traffic. Nil allows every
+    /// host. May name agents that have left the site.
+    @OptionalField(key: "uplink_gateway_host_ids")
+    var uplinkGatewayHostIDs: [UUID]?
+
     /// Owning organization (exactly one of organization / organizational
     /// unit). All agents in a site must share the site's root organization —
     /// a site is one OVN deployment, and dedicated capacity must not mix
@@ -197,6 +220,10 @@ final class Site: Model, Content, @unchecked Sendable {
             self.$organizationalUnit.id = newValue?.organizationalUnitID
         }
     }
+
+    /// The address of `uplinkGateway`.
+    var gatewayAddress: IPv4Address? { uplinkGateway.flatMap(IPv4CIDR.init)?.base }
+    var gatewayAddress6: IPv6Address? { uplinkGateway6.flatMap(IPv6CIDR.init)?.base }
 
     func rootOrganizationID(on db: Database) async throws -> UUID? {
         try await organizationScope?.rootOrganizationID(on: db)

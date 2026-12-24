@@ -58,6 +58,13 @@ extension AgentConfig {
         ["spiffe", "private_key_path"],
         ["spiffe", "trust_bundle_path"],
         ["spiffe", "control_plane_spiffe_id"],
+        ["host_uplink", "interface"],
+        ["host_uplink", "loopback"],
+        ["host_uplink", "loopback6"],
+        ["host_uplink", "links"],
+        ["host_uplink", "bridge"],
+        ["host_uplink", "physnet"],
+        ["frr", "manage"],
         ["ovn_uplink", "external_cidr"],
         ["ovn_uplink", "gateway"],
         ["ovn_uplink", "bridge"],
@@ -92,6 +99,8 @@ extension AgentConfig {
     private static let knownTablePaths: Set<[String]> = [
         ["ovn_northbound_tls"],
         ["spiffe"],
+        ["host_uplink"],
+        ["frr"],
         ["ovn_uplink"],
         ["ovn_dynamic_routing"],
         ["resolver"],
@@ -416,6 +425,10 @@ extension AgentConfig {
             ovnUplink = nil
         }
 
+        let hostUplink = try await hostUplink(from: values.scoped(to: "host_uplink"), ovnUplink: ovnUplink)
+
+        let manageFRR = try await values.scoped(to: "frr").bool("manage")
+
         // Parse OVN native dynamic routing from its scoped values (issue #344).
         let routingValues = values.scoped(to: "ovn_dynamic_routing")
         let routingEnabled = try await routingValues.bool("enabled")
@@ -561,6 +574,8 @@ extension AgentConfig {
             sandboxIdleExcludedSandboxIDs: sandboxIdleExcludedSandboxIDs,
             sandboxWarmCacheMaxSizeGB: sandboxWarmCacheMaxSizeGB,
             hypervisorType: hypervisorType,
+            hostUplink: hostUplink,
+            manageFRR: manageFRR,
             ovnUplink: ovnUplink,
             ovnDynamicRouting: ovnDynamicRouting,
             resolver: resolver,
@@ -632,6 +647,65 @@ extension AgentConfig {
         private func qualified(_ key: String) -> String {
             prefix.map { "\($0).\(key)" } ?? key
         }
+    }
+
+    /// Parse `[host_uplink]` (STR-433). Nil when the section is absent.
+    private static func hostUplink(
+        from values: AgentConfigReader, ovnUplink: OVNUplinkConfig?
+    ) async throws -> HostUplinkConfig? {
+        let interface = try await values.string("interface")
+        let loopback = try await values.string("loopback")
+        let loopback6 = try await values.string("loopback6")
+        let links = try await values.stringArray("links")
+        let bridge = try await values.string("bridge")
+        let physnet = try await values.string("physnet")
+        guard
+            interface != nil || loopback != nil || loopback6 != nil || links != nil || bridge != nil
+                || physnet != nil
+        else { return nil }
+
+        func invalid(_ reason: String) -> AgentConfigError { .invalidConfiguration("[host_uplink] \(reason)") }
+        for (key, name) in [("interface", interface), ("bridge", bridge)] {
+            if let name, !NetworkInterfaceName.isValid(name) {
+                throw invalid("\(key) '\(name)' is not a network interface name")
+            }
+        }
+        if let physnet, physnet.isEmpty || physnet.contains(where: { ":,\"".contains($0) || $0.isWhitespace }) {
+            throw invalid("physnet '\(physnet)' must not be empty or contain spaces, quotes, ':' or ','")
+        }
+        // Both sections name the same bridge, so they may not disagree.
+        if let ovnUplink {
+            if let bridge, bridge != ovnUplink.bridge {
+                throw invalid("bridge '\(bridge)' differs from [ovn_uplink] bridge '\(ovnUplink.bridge)'")
+            }
+            if let physnet, physnet != ovnUplink.physnet {
+                throw invalid("physnet '\(physnet)' differs from [ovn_uplink] physnet '\(ovnUplink.physnet)'")
+            }
+        }
+        let address = loopback.flatMap(IPv4Address.init)
+        guard loopback == nil || address != nil else {
+            throw invalid("loopback '\(loopback ?? "")' is not an IPv4 address")
+        }
+        let address6 = loopback6.flatMap(IPv6Address.init)
+        guard loopback6 == nil || address6 != nil else {
+            throw invalid("loopback6 '\(loopback6 ?? "")' is not an IPv6 address")
+        }
+        let parsedLinks = try (links ?? []).map { text in
+            guard let link = UplinkLink(text) else {
+                throw invalid("links entry '\(text)' must be an interface name, or 'interface=neighbor address'")
+            }
+            return link
+        }
+        guard Set(parsedLinks.map(\.interface)).count == parsedLinks.count else {
+            throw invalid("links names an interface more than once")
+        }
+        if let interface, parsedLinks.contains(where: { $0.interface == interface }) {
+            throw invalid("'\(interface)' cannot be both the interface on the bridge and an upstream link")
+        }
+        return HostUplinkConfig(
+            interface: interface, loopback: address, loopback6: address6, links: parsedLinks,
+            bridge: bridge ?? ovnUplink?.bridge ?? OVNUplinkConfig.defaultBridge,
+            physnet: physnet ?? ovnUplink?.physnet ?? OVNUplinkConfig.defaultPhysnet)
     }
 
     /// Reject settings the agent does not consume. This makes removed options

@@ -361,8 +361,8 @@ public struct DesiredRouter: Equatable, Sendable {
     public var usesUplinkSwitch: Bool
     /// This router's own addresses on the uplink, from the site's range. Nil
     /// uses the ones in `[ovn_uplink]`, which only one router at a site can hold.
-    public let uplinkAddress: String?
-    public let uplinkAddress6: String?
+    public var uplinkAddress: String?
+    public var uplinkAddress6: String?
     /// Set when an operator asked to move the site's routers to the uplink
     /// switch. See `UplinkSwitchMove`.
     public let uplinkMoveAttempt: UInt32?

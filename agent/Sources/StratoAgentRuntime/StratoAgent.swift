@@ -270,6 +270,7 @@ private func launchAgent(options: AgentOptions) async throws {
     let runtimeConfiguration = AgentRuntimeConfiguration(
         networkMode: config.networkMode,
         ovnChassisConfig: config.ovnChassisConfig,
+        hostUplink: config.hostUplink,
         ovnUplink: config.ovnUplink,
         ovnDynamicRouting: config.ovnDynamicRouting,
         resolverConfig: config.resolver,
@@ -306,7 +307,8 @@ private func launchAgent(options: AgentOptions) async throws {
         metadataServiceEnabled: config.servesInstanceMetadata,
         metadataHopLimit: config.metadataHopLimit,
         liveMigrationEnabled: config.liveMigration ?? true,
-        liveMigrationEndpoint: try config.liveMigrationEndpoint.map { try PeerEndpoint(parsing: $0) }
+        liveMigrationEndpoint: try config.liveMigrationEndpoint.map { try PeerEndpoint(parsing: $0) },
+        managesFRR: config.manageFRR ?? true
     )
 
     let agent = Agent(

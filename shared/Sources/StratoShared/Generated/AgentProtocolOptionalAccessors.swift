@@ -1690,6 +1690,75 @@ extension Strato_Agent_V1_DesiredStateMessage {
             if let newValue { migrations = newValue } else { clearMigrations() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalSiteUplink: Strato_Agent_V1_DesiredSiteUplink? {
+        get { hasSiteUplink ? siteUplink : nil }
+        set {
+            if let newValue { siteUplink = newValue } else { clearSiteUplink() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_DesiredSiteUplink {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalUplinkType: Strato_Agent_V1_SiteUplinkType? {
+        get { hasUplinkType ? uplinkType : nil }
+        set {
+            if let newValue { uplinkType = newValue } else { clearUplinkType() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalGatewayCidr: String? {
+        get { hasGatewayCidr ? gatewayCidr : nil }
+        set {
+            if let newValue { gatewayCidr = newValue } else { clearGatewayCidr() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalGatewayCidr6: String? {
+        get { hasGatewayCidr6 ? gatewayCidr6 : nil }
+        set {
+            if let newValue { gatewayCidr6 = newValue } else { clearGatewayCidr6() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalAsNumber: UInt32? {
+        get { hasAsNumber ? asNumber : nil }
+        set {
+            if let newValue { asNumber = newValue } else { clearAsNumber() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalAddressPools: Strato_Agent_V1_DesiredSiteUplinkAddressPoolsSection? {
+        get { hasAddressPools ? addressPools : nil }
+        set {
+            if let newValue { addressPools = newValue } else { clearAddressPools() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalGatewayHosts: Strato_Agent_V1_DesiredSiteUplinkGatewayHostsSection? {
+        get { hasGatewayHosts ? gatewayHosts : nil }
+        set {
+            if let newValue { gatewayHosts = newValue } else { clearGatewayHosts() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_SiteUplinkGatewayHost {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalAgentID: String? {
+        get { hasAgentID ? agentID : nil }
+        set {
+            if let newValue { agentID = newValue } else { clearAgentID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalName: String? {
+        get { hasName ? name : nil }
+        set {
+            if let newValue { name = newValue } else { clearName() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredVMMigration {

@@ -28,7 +28,7 @@ extension NetworkServiceLinux {
         _ networks: [DesiredNetworkState], authoritative: Bool, networkControllerEpoch: UInt64?,
         securityGroups: [DesiredSecurityGroup]?, portMemberships: [DesiredPortMembership],
         metadataNetworks: [UUID]?, resolverNetworks: [ResolverNetworkConfig]?,
-        dnsZones: [DesiredDNSZone]?
+        dnsZones: [DesiredDNSZone]?, siteUplink: DesiredSiteUplink?
     ) async -> NetworkReconcileOutcome {
         do {
             for network in networks { try network.validateProtocol() }
@@ -38,6 +38,7 @@ extension NetworkServiceLinux {
             logger.error("Invalid network desired state; skipping reconciliation")
             return .noOpinion
         }
+        self.siteUplink = siteUplink
         topologyAuthority = authoritative
         topologyEpoch = authoritative ? networkControllerEpoch : nil
 

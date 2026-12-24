@@ -7,7 +7,8 @@ type StratoCi {
     webBase(ws)
   }
 
-  let webBase(ws: Workspace!): Container! {
+  """Installed frontend dependencies, before any application source is copied."""
+  let webDeps(ws: Workspace!): Container! {
     container
       .from("oven/bun:1.4.4-debian")
       .withFile("/usr/local/bin/node", container.from("node:22.16.0-bookworm").file("/usr/local/bin/node"))
@@ -15,6 +16,15 @@ type StratoCi {
       .withMountedCache("/root/.bun/install/cache", cacheVolume("bun-downloads"))
       .withDirectory(".", ws.directory("/control-plane/web", include: ["package.json", "bun.lock"]))
       .withExec(["bun", "install", "--frozen-lockfile"])
+  }
+
+  let webBase(ws: Workspace!): Container! {
+    webSource(ws, webDeps(ws))
+  }
+
+  """Copy the frontend source over a container that already has its dependencies."""
+  let webSource(ws: Workspace!, deps: Container!): Container! {
+    deps
       .withDirectory(".", ws.directory("/control-plane/web", exclude: ["node_modules", ".next", "playwright-report", "test-results", "*.tsbuildinfo", "AGENTS.md", "CLAUDE.md", ".env", ".env.*"]))
       .withEnvVariable("CI", "true")
       .withEnvVariable("NEXT_TELEMETRY_DISABLED", "1")
@@ -40,8 +50,9 @@ type StratoCi {
 
   """Chromium smoke tests against the checked-in mock backend."""
   pub webBrowser(ws: Workspace!): Void @check {
-    webBase(ws)
-      .withExec(["bunx", "playwright", "install", "--with-deps", "chromium"])
+    # Chromium depends only on the locked Playwright version, so it is installed
+    # before the source is copied. A source edit then reuses the download.
+    webSource(ws, webDeps(ws).withExec(["bunx", "playwright", "install", "--with-deps", "chromium"]))
       .withExec(["bun", "run", "test:e2e"])
       .sync
     null
@@ -87,10 +98,16 @@ type StratoCi {
       .withWorkdir("/work")
   }
 
-  let swiftEnv(ws: Workspace!, package: String!, cache: String!): Container! {
+  """
+  A Swift package with a cached `.build`. `inputs` lists the package and the
+  local packages it depends on by path, and nothing else: a path that a package
+  does not build from would rerun its check for unrelated changes. Keep each
+  list in step with the `.package(path:)` entries in that package's manifest.
+  """
+  let swiftEnv(ws: Workspace!, package: String!, cache: String!, inputs: [String!]!): Container! {
     swiftBase
       .withFile("/usr/local/bin/dagger-refresh-changed-inputs", ws.file("/scripts/dagger-refresh-changed-inputs.sh"))
-      .withDirectory(".", ws.directory("/", include: [package + "/**", "shared/**", "SwiftFirecracker/**", "clients/swift/**", "control-plane/Sources/App/openapi.yaml"], exclude: ["**/.build", "**/.swiftpm", "**/node_modules", "control-plane/web", "**/.env", "**/.env.*"]))
+      .withDirectory(".", ws.directory("/", include: inputs, exclude: ["**/.build", "**/.swiftpm", "**/node_modules", "control-plane/web", "**/.env", "**/.env.*"]))
       .withWorkdir("/work/" + package)
       .withMountedCache(".build", cacheVolume(cache + package), sharing: CacheSharingMode.LOCKED)
   }
@@ -130,32 +147,32 @@ type StratoCi {
 
   """Compile the Linux agent and its path dependencies."""
   pub agentBuild(ws: Workspace!): Void @check {
-    swiftEnv(ws, "agent", "swift-6.4-")
-      .withExec(["sh", "/usr/local/bin/dagger-refresh-changed-inputs", ".build/.dagger-inputs.sha256", "swift", "build", "-j", "4", "--force-resolved-versions"])
+    swiftEnv(ws, "agent", "swift-6.4-", ["agent/**", "shared/**", "SwiftFirecracker/**"])
+      .withExec(["sh", "/usr/local/bin/dagger-refresh-changed-inputs", ".build/.dagger-inputs.sha256", "swift", "build", "--quiet", "-j", "4", "--force-resolved-versions"])
       .sync
     null
   }
 
   """Compile the Linux CLI."""
   pub cliBuild(ws: Workspace!): Void @check {
-    swiftEnv(ws, "cli", "swift-6.4-")
-      .withExec(["sh", "/usr/local/bin/dagger-refresh-changed-inputs", ".build/.dagger-inputs.sha256", "swift", "build", "-j", "4", "--force-resolved-versions"])
+    swiftEnv(ws, "cli", "swift-6.4-", ["cli/**", "shared/**", "clients/swift/**", "control-plane/Sources/App/openapi.yaml"])
+      .withExec(["sh", "/usr/local/bin/dagger-refresh-changed-inputs", ".build/.dagger-inputs.sha256", "swift", "build", "--quiet", "-j", "4", "--force-resolved-versions"])
       .sync
     null
   }
 
   """Compile the generated Swift API client."""
   pub clientBuild(ws: Workspace!): Void @check {
-    swiftEnv(ws, "clients/swift", "swift-6.4-")
-      .withExec(["sh", "/usr/local/bin/dagger-refresh-changed-inputs", ".build/.dagger-inputs.sha256", "swift", "build", "-j", "4", "--force-resolved-versions"])
+    swiftEnv(ws, "clients/swift", "swift-6.4-", ["clients/swift/**", "control-plane/Sources/App/openapi.yaml"])
+      .withExec(["sh", "/usr/local/bin/dagger-refresh-changed-inputs", ".build/.dagger-inputs.sha256", "swift", "build", "--quiet", "-j", "4", "--force-resolved-versions"])
       .sync
     null
   }
 
   """Compile the Linux control plane; this does not run its database tests."""
   pub controlPlaneBuild(ws: Workspace!): Void @check {
-    swiftEnv(ws, "control-plane", "swift-6.4-")
-      .withExec(["sh", "/usr/local/bin/dagger-refresh-changed-inputs", ".build/.dagger-inputs.sha256", "swift", "build", "-j", "4", "--force-resolved-versions"])
+    swiftEnv(ws, "control-plane", "swift-6.4-", ["control-plane/**", "shared/**"])
+      .withExec(["sh", "/usr/local/bin/dagger-refresh-changed-inputs", ".build/.dagger-inputs.sha256", "swift", "build", "--quiet", "-j", "4", "--force-resolved-versions"])
       .sync
     null
   }
@@ -174,7 +191,7 @@ type StratoCi {
     if (package == "control-plane") {
       raise "Use the manual Full Test Suite workflow for control-plane tests with PostgreSQL and cvc5."
     }
-    swiftEnv(ws, package, "swift-6.4-test-")
+    swiftEnv(ws, package, "swift-6.4-test-", [package + "/**", "shared/**", "SwiftFirecracker/**", "clients/swift/**", "control-plane/Sources/App/openapi.yaml"])
       .withExec(["sh", "-ec", "apt-get update && apt-get install -y --no-install-recommends python3"])
       .withFile("/work/scripts/test-guest-agent-bootstrap.py", ws.file("/scripts/test-guest-agent-bootstrap.py"))
       .withFile("/work/config.toml.example", ws.file("/config.toml.example"))

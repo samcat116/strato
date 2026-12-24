@@ -191,6 +191,8 @@ struct FloatingIPController: RouteCollection {
                 reason: "A floating IP pool named '\(create.name)' already exists in this organization scope")
         }
 
+        // Every agent of the site is told its pools (STR-433).
+        await req.application.agentService.syncDesiredStateToFleet()
         return try FloatingIPPoolResponse(from: pool, allocatedCount: 0)
     }
 
@@ -272,6 +274,15 @@ struct FloatingIPController: RouteCollection {
                             "Pool has \(attached) attached floating IP(s); detach them before changing the pool's site")
                 }
                 try await Self.assertNoPoolOverlap(cidr: current.cidr, siteId: siteId, excluding: poolID, on: db)
+                if let gateway = try await Site.find(siteId, on: db)?.gatewayAddress,
+                    floatingIPs.contains(where: { IPv4Address($0.address) == gateway })
+                {
+                    throw Abort(
+                        .conflict,
+                        reason:
+                            "The pool's floating IP \(gateway) is the gateway of the site's uplink. Release it before moving the pool"
+                    )
+                }
                 newAddresses += floatingIPs.map(\.address)
             }
             try await SiteUplinkAddressService.assertNotAssigned(newAddresses, siteID: siteId, on: db)
@@ -284,6 +295,7 @@ struct FloatingIPController: RouteCollection {
         let count = try await FloatingIP.query(on: req.db)
             .filter(\.$pool.$id == pool.requireID())
             .count()
+        await req.application.agentService.syncDesiredStateToFleet()
         return try FloatingIPPoolResponse(from: committed, allocatedCount: count)
     }
 
@@ -302,6 +314,7 @@ struct FloatingIPController: RouteCollection {
         }
 
         try await pool.delete(on: req.db)
+        await req.application.agentService.syncDesiredStateToFleet()
 
         return .noContent
     }

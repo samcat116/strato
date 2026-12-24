@@ -304,6 +304,9 @@ actor Agent {
     // network service so shutdown can stop it: a draining host must not keep
     // answering for networks it no longer serves.
     var resolverSupervisor: ResolverSupervisor?
+    // Writes FRR's config at a BGP site (STR-435). Nil when the operator manages
+    // FRR, and on hosts without OVN networking.
+    var frrConfigurator: FRRConfigurator?
     // The networking backend actually selected at startup (config value plus
     // platform fallbacks). Drives the typed networking report at registration:
     // a Linux agent configured for user-mode networking must not claim

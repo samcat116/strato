@@ -13,6 +13,8 @@ struct SiteController: RouteCollection {
         sites.get(":siteId", use: getSite)
         sites.put(":siteId", use: updateSite)
         sites.delete(":siteId", use: deleteSite)
+        sites.get(":siteId", "uplink", use: getUplink)
+        sites.put(":siteId", "uplink", use: updateUplink)
         sites.get(":siteId", "uplink-addresses", use: getUplinkAddresses)
         sites.put(":siteId", "uplink-addresses", use: updateUplinkAddresses)
         sites.post(":siteId", "uplink-addresses", "move", use: moveToUplinkSwitch)
@@ -332,6 +334,25 @@ struct SiteController: RouteCollection {
 
         try await site.delete(on: req.db)
         return .noContent
+    }
+
+    /// GET /api/sites/:siteId/uplink. `site:manage`, because it names every host
+    /// of the site.
+    func getUplink(req: Request) async throws -> SiteUplinkResponse {
+        let site = try await req.authorizedSite(action: "site:manage")
+        return try await SiteUplinkService.response(for: site.requireID(), on: req.db)
+    }
+
+    /// PUT /api/sites/:siteId/uplink
+    func updateUplink(req: Request) async throws -> SiteUplinkResponse {
+        let site = try await req.authorizedSite(action: "site:manage")
+        let siteID = try site.requireID()
+        let request = try req.content.decodeValidated(UpdateSiteUplinkRequest.self)
+        try await DatabaseTransactionRetry.run(on: req.db) { db in
+            try await SiteUplinkService.update(request, siteID: siteID, on: db)
+        }
+        await req.application.agentService.syncDesiredStateToFleet()
+        return try await SiteUplinkService.response(for: siteID, on: req.db)
     }
 
     /// GET /api/sites/:siteId/uplink-addresses. `site:manage`, because the list

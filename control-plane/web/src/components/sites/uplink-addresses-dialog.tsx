@@ -73,7 +73,7 @@ export function UplinkAddressesDialog({
       <Field
         id="uplink-cidr"
         label="IPv4 range"
-        hint="Part of the subnet in the agents' external_cidr. Empty means that all projects share that one address."
+        hint="Part of the gateway's subnet, from the site's uplink or the agents' configuration. Empty means that all projects share one address."
       >
         <Input
           id="uplink-cidr"
@@ -87,7 +87,7 @@ export function UplinkAddressesDialog({
       <Field
         id="uplink-cidr6"
         label="IPv6 range (optional)"
-        hint="Set this too if the agents have an external_cidr6."
+        hint="Set this too if the site has an IPv6 gateway."
       >
         <Input
           id="uplink-cidr6"

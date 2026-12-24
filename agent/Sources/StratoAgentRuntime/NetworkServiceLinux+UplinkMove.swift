@@ -23,7 +23,7 @@ extension NetworkServiceLinux {
         _ networks: [DesiredNetworkState], protected: ProtectedTopology, failures: [ReconcileStepFailure],
         path: (any UplinkPath)? = nil, checkTimeout: Duration = .seconds(15)
     ) async {
-        guard let uplinkConfig, networks.contains(where: { $0.optionalUplinkAddress != nil }) else { return }
+        guard networks.contains(where: { $0.optionalUplinkAddress != nil }) else { return }
         let start = ContinuousClock.now
         do {
             repeat {
@@ -39,10 +39,12 @@ extension NetworkServiceLinux {
                         !protected.externalSwitchNames.contains(router.externalSwitchName)
                             && !failures.contains { $0.affects(router, in: networks) }
                     }, records: observed.uplinkMoves)
-                guard let router = unfinished ?? next else { return }
+                guard let router = unfinished ?? next, let uplink = try resolvedUplink(for: router)?.uplink else {
+                    return
+                }
                 let move = RouterMove(
-                    router: router, uplink: try uplinkConfig.addressed(for: router).uplink,
-                    path: try await uplinkPath(or: path), checkTimeout: checkTimeout)
+                    router: router, uplink: uplink, path: try await uplinkPath(or: path),
+                    checkTimeout: checkTimeout)
                 if let record = observed.uplinkMoves[router.routerKey], unfinished != nil {
                     try await finish(move, record: record)
                 } else if let attempt = router.uplinkMoveAttempt {

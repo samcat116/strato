@@ -290,6 +290,8 @@ extension Application {
         migrations.add(CreateDNSZoneSerials())
         // STR-425: an uplink address for each project router at a site.
         migrations.add(CreateSiteUplinkAddresses())
+        // STR-433: the uplink settings that a site's hosts share.
+        migrations.add(AddSiteUplinkSettings())
         // STR-439: moving those routers to the site's shared uplink switch.
         migrations.add(AddUplinkSwitchMoves())
     }

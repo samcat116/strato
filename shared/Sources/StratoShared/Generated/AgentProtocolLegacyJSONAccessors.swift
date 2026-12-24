@@ -1830,6 +1830,16 @@ extension Strato_Agent_V1_DesiredStateMessage {
             }
         }
     }
+    var _jsonSiteUplink: Strato_Agent_V1_DesiredSiteUplink? {
+        get { hasSiteUplink ? (siteUplink) : nil }
+        set {
+            if let value = newValue {
+                self.siteUplink = value
+            } else {
+                clearSiteUplink()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredVMState {

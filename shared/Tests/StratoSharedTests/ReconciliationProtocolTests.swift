@@ -164,6 +164,29 @@ struct ReconciliationProtocolTests {
         #expect(decodedLegacy.optionalNetworkControllerEpoch == nil)
     }
 
+    @Test("DesiredStateMessage carries the site's uplink settings only when set")
+    func desiredStateSiteUplinkRoundTrip() throws {
+        let host = SiteUplinkGatewayHost(agentId: UUID(), name: "host-a")
+        let settings = DesiredSiteUplink(
+            type: .lan, gatewayCIDR: "203.0.113.1/24", addressPools: ["203.0.113.64/26"], gatewayHosts: [host])
+        let decoded = try throughEnvelope(DesiredStateMessage(syncId: "s", vms: [], siteUplink: settings))
+        #expect(decoded.optionalSiteUplink == settings)
+        #expect(decoded.siteUplink.optionalGatewayCidr6 == nil && decoded.siteUplink.optionalAsNumber == nil)
+
+        // Absent, not empty: the agent then goes by its own configuration.
+        #expect(try throughEnvelope(DesiredStateMessage(syncId: "s", vms: [])).optionalSiteUplink == nil)
+
+        for change: (inout DesiredSiteUplink) -> Void in [
+            { $0.uplinkType = .unspecified }, { $0.clearGatewayCidr() }, { $0.clearGatewayHosts() },
+        ] {
+            var malformed = settings
+            change(&malformed)
+            #expect(throws: AgentProtocolDecodeError.self) {
+                try throughEnvelope(DesiredStateMessage(syncId: "s", vms: [], siteUplink: malformed))
+            }
+        }
+    }
+
     @Test("The current desired schema requires every authoritative collection")
     func desiredStateRequiresCurrentCollections() throws {
         for clear: (inout DesiredStateMessage) -> Void in [

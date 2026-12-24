@@ -10,6 +10,7 @@ struct AgentRuntimeConfiguration: Sendable {
     // Chassis-level OVN settings (ovn-remote/encap external_ids) the network
     // service bootstraps onto the local OVS at connect time.
     let ovnChassisConfig: OVNChassisConfig
+    let hostUplink: HostUplinkConfig?
     let ovnUplink: OVNUplinkConfig?
     // OVN native dynamic routing (issue #344): BGP advertisement of floating
     // IPs / connected routes via FRR on the egress host.
@@ -83,4 +84,6 @@ struct AgentRuntimeConfiguration: Sendable {
     // receives guests when the tunnel address is not the right one.
     var liveMigrationEnabled = true
     var liveMigrationEndpoint: PeerEndpoint?
+    // Whether the agent writes FRR's config at a BGP site (STR-435).
+    var managesFRR = true
 }

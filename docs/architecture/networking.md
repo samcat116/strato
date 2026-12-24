@@ -1139,6 +1139,42 @@ described under Phase 3 with one uplink layout per site. Every host gets the
 uplink and announces its own addresses, and gateways fail over between hosts. It
 is accepted but not built yet.
 
+### FRR's config at a BGP site
+
+At a BGP site ([ADR 0017](../adr/0017-routed-site-uplinks.md)), the agent on every
+host writes FRR's config (STR-435). The site gives the AS number and the address
+pools, and `[host_uplink]` in the agent's config gives the host's loopback and its
+upstream links. The control plane doesn't offer this site type yet.
+
+- **Sessions.** Each link gets a BGP session without addresses, or one to the
+  neighbor's address when the link names one. Every session has BFD and its own
+  timers (3 and 9 seconds). Routes with the same path length are used together,
+  over all links. A session to an IPv4 or IPv6 address carries only that family.
+- **Announcements.** The host announces its loopback and the routes in kernel
+  table 4200. The outbound filter lets through only the host's own loopback and
+  single addresses (`/32` and `/128`) from the site's pools, and only routes that
+  start on this host. Without that last part a host with two links would pass one
+  router's routes on to the other.
+- **Loading.** The agent checks a new config with `vtysh -C`, loads it with
+  FRR's `frr-reload.py`, and only then saves it as `/etc/frr/frr.conf`. The
+  script changes only the lines that differ, so other sessions stay up. If the
+  config fails to load, the agent puts the saved one back and waits 10 minutes
+  before it tries the same one again. FRR and the host therefore always start
+  from a config that worked, also when the control plane can't be reached.
+- **Ownership.** The agent replaces the file that FRR's packages install, and
+  never a config that someone else wrote. `manage = false` under `[frr]` keeps
+  the agent away from FRR. When a site stops being a BGP site, the agent leaves
+  FRR as it is, because the host may have no other way to the control plane.
+
+The agent doesn't roll back a config that loads and then doesn't connect, such as
+one with an AS number the upstream router refuses.
+
+FRR must be 10.0 or later, which `redistribute table-direct` needs, with `bgpd`
+and `bfdd` turned on in `/etc/frr/daemons`. `frr-reload.py` undoes every line that
+the config file doesn't have, including the ones FRR adds by itself. A change to
+the generated config should therefore be compared with `show running-config` on a
+real FRR.
+
 ## Phased roadmap
 
 Ordered by dependency. Priorities noted; the top product ask is **multi-node
@@ -1231,6 +1267,28 @@ single network within a site** (Phase 2).
     `uplinkWarning` once a second project at the site has external access.
   - Set the IPv6 range too when the uplink has `external_cidr6`. Without it the
     routers keep sharing that address.
+- **Uplink settings of a site (STR-433).** What all hosts of a site must agree on
+  is set once, with `PUT /api/sites/{id}/uplink` or the Uplink dialog on the Sites
+  page: the outside network's gateway for IPv4 and optionally IPv6, and which
+  hosts may be gateway hosts.
+
+  - Every agent of the site gets the settings as `DesiredStateMessage.site_uplink`,
+    not only the network controller. A change reaches them without a restart.
+  - They replace the prefix and next hop from `[ovn_uplink]`, for both address
+    families. Without an IPv6 gateway in the settings, routers get no IPv6 uplink
+    even when a host has `external_cidr6`.
+  - With settings and a range of uplink addresses, a host needs no `[ovn_uplink]`
+    section. Without a range, the network controller still needs `external_cidr`
+    for its address.
+  - The range must lie inside the gateway's subnet. Routers and floating IPs never
+    get the gateway's address.
+  - The choice of gateway hosts is stored and sent, but does not move traffic yet.
+    The network controller's host is still the only gateway (STR-438).
+  - An agent that is too old keeps its own configuration, and the site's settings
+    name it in a warning.
+  - A site without settings behaves as before. The API refuses the types `bgp` and
+    `peered` of ADR 0017 (`docs/adr/0017-routed-site-uplinks.md`) until agents can
+    set them up.
 - **One uplink switch per site (STR-436).** Routers with an uplink address of
   their own join one logical switch, `ls-uplink`, whose only link to the provider
   network is the localnet port `ln-uplink`.
@@ -1286,11 +1344,12 @@ single network within a site** (Phase 2).
   the same check. Until then the old switch is kept. The agent reports the result
   per network as `uplink_switch`.
 - **Removing the uplink:** taking `[ovn_uplink]` out of the config and restarting
-  the agent tears down what it realized: SNAT and floating-IP rules, the default
-  routes, the gateway router port, and the external switch. The uplink switch goes
-  with the last router on it. Egress stops, and
-  networks that ask for it report that no uplink is available. This waits a pass
-  when the sync carries an outdated generation of a network on the same router.
+  the agent, at a site without uplink settings, tears down what it realized: SNAT
+  and floating-IP rules, the default routes, the gateway router port, and the
+  external switch. The uplink switch goes with the last router on it. Egress
+  stops, and networks that ask for it report that no uplink is available. This
+  waits a pass when the sync carries an outdated generation of a network on the
+  same router.
   Two cases keep the live uplink instead: an invalid `external_cidr` (a typo must
   not cut traffic), and a gateway port bound to another chassis (the site's
   network controller moved to a host without an uplink, while the previous one

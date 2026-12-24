@@ -298,7 +298,7 @@ extension NetworkServiceLinux {
         await reconcileNetworks(
             networks, authoritative: true, networkControllerEpoch: epoch,
             securityGroups: nil, portMemberships: memberships,
-            metadataNetworks: nil, resolverNetworks: nil, dnsZones: nil)
+            metadataNetworks: nil, resolverNetworks: nil, dnsZones: nil, siteUplink: nil)
     }
 }
 
