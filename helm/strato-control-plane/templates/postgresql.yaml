@@ -8,7 +8,11 @@ changing them breaks upgrades.
 */}}
 {{- if .Values.postgresql.enabled }}
 {{- $pg := .Values.postgresql }}
+{{- if contains "bitnami" $pg.image.repository }}
+{{- fail (printf "postgresql.image.repository is %q, but the bundled PostgreSQL no longer runs Bitnami images. Remove that override. If you did not set it, `helm upgrade --reuse-values` kept the old chart's defaults: use --reset-then-reuse-values, or pass your values file with -f." $pg.image.repository) }}
+{{- end }}
 {{- $name := include "strato-control-plane.databaseHost" . }}
+{{- $securityContext := include "strato-control-plane.postgresql.securityContext" . }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -71,31 +75,37 @@ spec:
       {{- end }}
       securityContext:
         fsGroup: 1001
-      containers:
-        - name: postgresql
+      initContainers:
+        # Initializes an empty volume, and does nothing on one that holds a
+        # database. The work happens in a scratch directory that is renamed only
+        # when complete: the image treats any initialized directory as finished,
+        # so an interrupted first start would otherwise leave the application
+        # role or database missing for good.
+        - name: initialize
           image: "{{ $pg.image.repository }}:{{ $pg.image.tag }}"
           imagePullPolicy: {{ $pg.image.pullPolicy }}
-          args:
-            - postgres
+          command:
+            - bash
             - -c
-            - config_file=/etc/strato-postgresql/postgresql.conf
-            - -c
-            - hba_file=/etc/strato-postgresql/pg_hba.conf
+            - |
+              set -euo pipefail
+              volume=/var/lib/postgresql/data
+              if [ -s "$volume/data/PG_VERSION" ]; then
+                echo "database already initialized"
+                exit 0
+              fi
+              rm -rf "$PGDATA"
+              docker-ensure-initdb.sh postgres \
+                -c config_file=/etc/strato-postgresql/postgresql.conf \
+                -c hba_file=/etc/strato-postgresql/pg_hba.conf
+              sync
+              mv -T "$PGDATA" "$volume/data"
+              sync
           securityContext:
-            # The owner of the data files on volumes that Bitnami images created.
-            runAsUser: 1001
-            runAsGroup: 1001
-            runAsNonRoot: true
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop:
-                - ALL
-            seccompProfile:
-              type: RuntimeDefault
+            {{- $securityContext | nindent 12 }}
           env:
             - name: PGDATA
-              value: /var/lib/postgresql/data/data
+              value: /var/lib/postgresql/data/initializing
             - name: POSTGRES_USER
               value: postgres
             - name: POSTGRES_PASSWORD
@@ -112,11 +122,42 @@ spec:
                 secretKeyRef:
                   name: {{ include "strato-control-plane.databaseSecretName" . }}
                   key: {{ include "strato-control-plane.databaseSecretKey" . }}
+          resources:
+            {{- toYaml $pg.primary.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: config
+              mountPath: /etc/strato-postgresql
+              readOnly: true
+            - name: config
+              mountPath: /docker-entrypoint-initdb.d/create-application-database.sh
+              subPath: create-application-database.sh
+              readOnly: true
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+            - name: dshm
+              mountPath: /dev/shm
+      containers:
+        - name: postgresql
+          image: "{{ $pg.image.repository }}:{{ $pg.image.tag }}"
+          imagePullPolicy: {{ $pg.image.pullPolicy }}
+          args:
+            - postgres
+            - -c
+            - config_file=/etc/strato-postgresql/postgresql.conf
+            - -c
+            - hba_file=/etc/strato-postgresql/pg_hba.conf
+          securityContext:
+            {{- $securityContext | nindent 12 }}
+          env:
+            - name: PGDATA
+              value: /var/lib/postgresql/data/data
           ports:
             - name: tcp-postgresql
               containerPort: 5432
-          # -h keeps the probes failing while the image initializes the
-          # database, when the server listens only on its socket.
           startupProbe:
             exec:
               command: ["pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres"]
@@ -143,10 +184,6 @@ spec:
               mountPath: /var/lib/postgresql/data
             - name: config
               mountPath: /etc/strato-postgresql
-              readOnly: true
-            - name: config
-              mountPath: /docker-entrypoint-initdb.d/create-application-database.sh
-              subPath: create-application-database.sh
               readOnly: true
             - name: run
               mountPath: /var/run/postgresql

@@ -107,6 +107,20 @@ app.kubernetes.io/name: postgresql
 app.kubernetes.io/component: primary
 {{- end }}
 
+{{- define "strato-control-plane.postgresql.securityContext" -}}
+# The owner of the data files on volumes that Bitnami images created.
+runAsUser: 1001
+runAsGroup: 1001
+runAsNonRoot: true
+allowPrivilegeEscalation: false
+readOnlyRootFilesystem: true
+capabilities:
+  drop:
+    - ALL
+seccompProfile:
+  type: RuntimeDefault
+{{- end }}
+
 {{- define "strato-control-plane.postgresql.labels" -}}
 helm.sh/chart: {{ include "strato-control-plane.chart" . }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}

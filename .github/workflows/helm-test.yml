@@ -364,6 +364,11 @@ jobs:
           pgdata = next(e['value'] for e in server['env'] if e['name'] == 'PGDATA')
           assert pgdata == mounts['data'] + '/data', pgdata
 
+          # A failed first start must not leave a half-provisioned database.
+          init = postgres['template']['spec']['initContainers'][0]
+          scratch = next(e['value'] for e in init['env'] if e['name'] == 'PGDATA')
+          assert scratch != pgdata and scratch.startswith(mounts['data'] + '/'), scratch
+
           # `helm install --wait` waits for the SPIRE server before it runs
           # post-install hooks, so the server's database must not come from one.
           spire = sets['strato-spire-strato-control-plane-spire-server']
@@ -373,6 +378,13 @@ jobs:
           assert not [name for name in hooks if 'db-init' in name], hooks
           print("✅ Bundled PostgreSQL and the SPIRE datastore are installable")
           EOF
+          # `--reuse-values` from a chart with the Bitnami subchart keeps its image.
+          if helm template strato-old-image helm/strato-control-plane/ \
+              --set postgresql.image.repository=bitnami/postgresql > /dev/null 2> /tmp/old-image.err; then
+            echo "❌ a Bitnami PostgreSQL image must be refused"
+            exit 1
+          fi
+          grep -q 'reset-then-reuse-values' /tmp/old-image.err
 
       - name: Template with Gateway API enabled
         run: |

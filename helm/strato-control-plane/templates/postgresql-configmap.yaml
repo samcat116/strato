@@ -17,7 +17,7 @@ data:
   pg_hba.conf: |
     local all all scram-sha-256
     host  all all all scram-sha-256
-  # Runs once, when the image initializes an empty volume.
+  # Runs once, when the init container initializes an empty volume.
   create-application-database.sh: |
     #!/bin/sh
     set -eu
