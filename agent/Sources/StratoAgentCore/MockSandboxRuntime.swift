@@ -78,6 +78,7 @@ public actor MockSandboxRuntime: SandboxRuntimeService {
         var events: @Sendable (SandboxExecEvent) -> Void
     }
     private var execSessions: [String: ExecSession] = [:]
+    private var byteStreams: [String: (sandboxId: String, stream: MockPortStream)] = [:]
 
     /// Tombstones for sessions that already ended (one-shot completion, EOF,
     /// close, or teardown), so a replayed `startExec` for a finished session
@@ -221,6 +222,10 @@ public actor MockSandboxRuntime: SandboxRuntimeService {
             execSessions.removeValue(forKey: sessionId)
             recordCompletedExecSession(sessionId)
             session.events(.closed(reason: execCloseReason))
+        }
+        for (sessionId, entry) in byteStreams where entry.sandboxId == sandboxId {
+            byteStreams.removeValue(forKey: sessionId)
+            Task { await entry.stream.close() }
         }
     }
 
@@ -433,6 +438,24 @@ public actor MockSandboxRuntime: SandboxRuntimeService {
         recordCompletedExecSession(sessionId)
     }
 
+    // MARK: - Byte streams
+
+    public func openStream(
+        sandboxId: String, sessionId: String, target: SandboxStreamTarget
+    ) async throws -> any GuestByteStream {
+        guard sandboxes[sandboxId]?.status == .running else {
+            throw SandboxRuntimeError.sandboxNotFound("\(sandboxId) (not running)")
+        }
+        guard case .port(let target) = target.kind else { throw SandboxStreamError(.unsupported) }
+        let stream = MockPortStream(port: target.port)
+        byteStreams[sessionId] = (sandboxId, stream)
+        return stream
+    }
+
+    public func closeStream(sessionId: String) async {
+        await byteStreams.removeValue(forKey: sessionId)?.stream.close()
+    }
+
     // MARK: - Control-plane connectivity
 
     public func controlPlaneDisconnected() async {
@@ -494,5 +517,48 @@ public actor MockSandboxRuntime: SandboxRuntimeService {
         let line = sandbox.logLinesEmitted + 1
         sandboxes[sandboxId]?.logLinesEmitted = line
         logHandler(sandboxId, "stdout", "simulated workload log line \(line)")
+    }
+}
+
+/// Every port of a mock sandbox is a small web server that answers the first
+/// thing it is sent and hangs up.
+private actor MockPortStream: GuestByteStream {
+    private var reply: Data?
+    private var waiting: CheckedContinuation<Void, Never>?
+    private var closed = false
+    private let port: UInt32
+
+    init(port: UInt32) {
+        self.port = port
+    }
+
+    func read() async throws -> Data? {
+        while reply == nil, !closed {
+            await withCheckedContinuation { waiting = $0 }
+        }
+        defer { reply = Data() }
+        return reply.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    func write(_ data: Data) async throws {
+        guard reply == nil else { return }
+        let body = "Simulated sandbox, port \(port)\n"
+        let head = [
+            "HTTP/1.1 200 OK", "Content-Type: text/plain", "Content-Length: \(body.utf8.count)", "Connection: close",
+        ]
+        reply = Data((head.joined(separator: "\r\n") + "\r\n\r\n" + body).utf8)
+        wake()
+    }
+
+    func endWriting() async throws {}
+
+    func close() async {
+        closed = true
+        wake()
+    }
+
+    private func wake() {
+        waiting?.resume()
+        waiting = nil
     }
 }

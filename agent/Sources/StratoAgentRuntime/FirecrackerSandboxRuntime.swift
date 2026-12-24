@@ -271,6 +271,9 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
 
     var execSessions: [String: ExecSession] = [:]
 
+    /// Byte streams into guests (STR-318), by the control plane's session id.
+    var guestStreams: [String: (sandboxId: String, stream: VsockGuestStream)] = [:]
+
     /// Per-sandbox log follow state. The entry outlives individual follow
     /// tasks (shutdown stops the task, boot starts a new one) so `lastSeq`
     /// resumes delivery where it left off and a partial line buffered in

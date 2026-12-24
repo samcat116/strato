@@ -680,6 +680,8 @@ extension Agent {
         await vmExecSessionManager.closeAll(reason: "agent stopping")
         guestExecSessions.removeAll()
 
+        await sandboxStreams.closeAll()
+
         // Stop the sandbox exec/log pumps the same way.
         await sandboxRuntime?.controlPlaneDisconnected()
         sandboxExecEventsContinuation.finish()

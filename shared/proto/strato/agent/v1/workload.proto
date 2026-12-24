@@ -48,6 +48,11 @@ message AgentEnvelope {
     SandboxLogMessage sandbox_log_message = 32;
     DesiredStateMessage desired_state_message = 33;
     ObservedStateReport observed_state_report = 34;
+    SandboxStreamOpenMessage sandbox_stream_open_message = 35;
+    SandboxStreamOpenedMessage sandbox_stream_opened_message = 36;
+    SandboxStreamDataMessage sandbox_stream_data_message = 37;
+    SandboxStreamWindowMessage sandbox_stream_window_message = 38;
+    SandboxStreamCloseMessage sandbox_stream_close_message = 39;
   }
 }
 
@@ -2175,6 +2180,134 @@ message GuestExecCloseMessage {
   optional string session_id = 3;
   // Optional:
   optional string reason = 4;
+}
+
+// What a sandbox stream is connected to.
+message SandboxStreamTarget {
+  oneof kind {
+    SandboxStreamPortTarget port = 1;
+  }
+}
+
+// A TCP server inside the sandbox (STR-318).
+message SandboxStreamPortTarget {
+  // The port on the sandbox's loopback interface, 1 to 65535.
+  // Required:
+  optional uint32 port = 1;
+}
+
+// Control plane → agent: open a stream of raw bytes to something inside a
+// running sandbox. Sent only to an agent with `sandbox/streams-v1`. The agent
+// answers with ``SandboxStreamOpenedMessage`` or ``SandboxStreamCloseMessage``.
+//
+// Each side may send only as many data bytes as the other has allowed: the
+// `window` it gave when the stream opened, plus every later
+// ``SandboxStreamWindowMessage``. That bounds what either side has to hold for
+// a reader that is slower than the writer.
+message SandboxStreamOpenMessage {
+  // Message identifier for tracing and logs.
+  // Required:
+  optional string request_id = 1;
+  // Sender timestamp for this message.
+  // Required:
+  google.protobuf.Timestamp timestamp = 2;
+  // Names the stream in every later message.
+  // Required:
+  optional string session_id = 3;
+  // Required:
+  optional string sandbox_id = 4;
+  // Required:
+  SandboxStreamTarget target = 5;
+  // Bytes the agent may send before it is allowed more.
+  // Required:
+  optional uint32 window = 6;
+}
+
+// Agent → control plane: the stream is connected to its target.
+message SandboxStreamOpenedMessage {
+  // Message identifier for tracing and logs.
+  // Required:
+  optional string request_id = 1;
+  // Sender timestamp for this message.
+  // Required:
+  google.protobuf.Timestamp timestamp = 2;
+  // Names the stream in every later message.
+  // Required:
+  optional string session_id = 3;
+  // Bytes the control plane may send before it is allowed more.
+  // Required:
+  optional uint32 window = 4;
+}
+
+// Both directions: the next bytes of the stream.
+message SandboxStreamDataMessage {
+  // Message identifier for tracing and logs.
+  // Required:
+  optional string request_id = 1;
+  // Sender timestamp for this message.
+  // Required:
+  google.protobuf.Timestamp timestamp = 2;
+  // Names the stream in every later message.
+  // Required:
+  optional string session_id = 3;
+  // May be empty in a message that only ends the direction.
+  // Required:
+  optional bytes data = 4;
+  // The sender has nothing more to send. The other direction stays open.
+  // Required:
+  optional bool end = 5;
+}
+
+// Both directions: the receiver took bytes, so the sender may send as many more.
+message SandboxStreamWindowMessage {
+  // Message identifier for tracing and logs.
+  // Required:
+  optional string request_id = 1;
+  // Sender timestamp for this message.
+  // Required:
+  google.protobuf.Timestamp timestamp = 2;
+  // Names the stream in every later message.
+  // Required:
+  optional string session_id = 3;
+  // Required:
+  optional uint32 bytes = 4;
+}
+
+// Why a sandbox stream is over.
+enum SandboxStreamCloseReason {
+  SANDBOX_STREAM_CLOSE_REASON_UNSPECIFIED = 0;
+  // Everything both sides had to say was sent. Any other reason means the
+  // bytes received so far may be incomplete.
+  SANDBOX_STREAM_CLOSE_REASON_FINISHED = 1;
+  // The target turned the stream down, such as a port nobody listens on.
+  SANDBOX_STREAM_CLOSE_REASON_REFUSED = 2;
+  // The sandbox is not running on this agent, or is about to stop.
+  SANDBOX_STREAM_CLOSE_REASON_UNAVAILABLE = 3;
+  // The sandbox was started by a version that cannot serve this target.
+  SANDBOX_STREAM_CLOSE_REASON_UNSUPPORTED = 4;
+  // The stream broke.
+  SANDBOX_STREAM_CLOSE_REASON_FAILED = 5;
+  // The control plane or its client has no more use for the stream.
+  SANDBOX_STREAM_CLOSE_REASON_CANCELLED = 6;
+}
+
+// Both directions: the stream is over. The receiver still delivers the data
+// that came before this message. Nothing follows it in either direction.
+message SandboxStreamCloseMessage {
+  // Message identifier for tracing and logs.
+  // Required:
+  optional string request_id = 1;
+  // Sender timestamp for this message.
+  // Required:
+  google.protobuf.Timestamp timestamp = 2;
+  // Names the stream in every later message.
+  // Required:
+  optional string session_id = 3;
+  // Required:
+  optional SandboxStreamCloseReason reason = 4;
+  // What went wrong, for a person to read.
+  // Optional:
+  optional string detail = 5;
 }
 
 // Agent → control plane: the exec session ended without an exit code — the
