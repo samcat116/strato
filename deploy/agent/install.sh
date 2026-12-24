@@ -66,6 +66,9 @@
 #   --host-memory-profile PATH  Opt-in host memory JSON profile (requires systemd)
 #   --host-memory-tool PATH     Reviewed host-memory-profile.py from this release
 #   --no-deps                Do not install host packages (still checks them)
+#   --ceph-cluster           Also install what this host needs to run a part of
+#                            its site's Ceph cluster (cephadm, Podman, LVM2,
+#                            chrony, an SSH server)
 #   --no-libvirt-config      Install libvirt but leave /etc/libvirt/qemu.conf
 #                            alone (for hosts whose config is managed by
 #                            configuration management)
@@ -124,6 +127,7 @@ INSTALL_DEPS=1
 USE_SYSTEMD=1
 RUN_PREFLIGHT=1
 INSTALL_SANDBOX_GUEST=0
+CEPH_CLUSTER=0
 CONFIGURE_LIBVIRT=1
 HOST_MEMORY_PROFILE=""
 HOST_MEMORY_TOOL=""
@@ -213,6 +217,7 @@ while [ $# -gt 0 ]; do
     --uplink-loopback6) UPLINK_LOOPBACK6="$2"; shift 2 ;;
     --uplink-as-number) UPLINK_AS_NUMBER="$2"; shift 2 ;;
     --no-deps)          INSTALL_DEPS=0; shift ;;
+    --ceph-cluster)     CEPH_CLUSTER=1; shift ;;
     --no-libvirt-config) CONFIGURE_LIBVIRT=0; shift ;;
     --no-systemd)       USE_SYSTEMD=0; shift ;;
     --skip-preflight)   RUN_PREFLIGHT=0; shift ;;
@@ -947,6 +952,11 @@ apt_packages() {
     # FRR peers with the upstream routers at a BGP site. frr-pythontools has the
     # script that changes its config without dropping sessions.
     pkgs+=(frr frr-pythontools)
+  fi
+  if [ "$CEPH_CLUSTER" -eq 1 ]; then
+    # cephadm runs Ceph's daemons in containers and reaches the site's other
+    # hosts as root over SSH. Monitors stop working when their clocks differ.
+    pkgs+=(cephadm podman lvm2 chrony openssh-server)
   fi
   if [ "$INSTALL_TELEMETRY" -eq 1 ]; then
     # Grafana Alloy releases ship as zip archives.

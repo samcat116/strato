@@ -256,7 +256,8 @@ private enum CephStorageInput {
     }
 }
 
-/// Registration and tenant access for bring-your-own Ceph clusters. Secret
+/// A site's Ceph cluster, whether an operator registered it or Strato runs it
+/// (`ManagedCephCluster`), and the projects' access to it. Secret
 /// material is accepted only on writes and is never represented by a response
 /// field or a read route.
 struct CephStorageController: RouteCollection {
@@ -266,6 +267,8 @@ struct CephStorageController: RouteCollection {
         cluster.post(use: createCluster)
         cluster.put(use: updateCluster)
         cluster.delete(use: deleteCluster)
+        cluster.post("managed", use: createManagedCluster)
+        cluster.put("storage-controller", use: updateStorageController)
 
         let access = cluster.grouped("projects", ":projectID")
         access.get(use: getProjectAccess)
@@ -281,7 +284,39 @@ struct CephStorageController: RouteCollection {
     func getCluster(req: Request) async throws -> CephClusterResponse {
         let site = try await req.authorizedSite(action: "site:read")
         let cluster = try await requireCluster(in: site, on: req.db)
-        return CephClusterResponse(from: cluster, at: try await ClusterClock.read(on: req.db).date)
+        return try await ManagedCephCluster.response(for: cluster, on: req.db)
+    }
+
+    func createManagedCluster(req: Request) async throws -> Response {
+        let site = try await req.authorizedSite(action: "site:manage")
+        let input = try req.content.decodeValidated(CreateManagedCephClusterRequest.self)
+        let cluster: CephCluster
+        do {
+            cluster = try await ManagedCephCluster.create(input, at: site, on: req.db)
+        } catch let error as any DatabaseError where error.isConstraintFailure {
+            throw Abort(.conflict, reason: "This site already has a Ceph cluster")
+        }
+        await req.agentService.syncDesiredStateToFleet()
+        // Accepted, not created: the storage controller is only starting.
+        let response = Response(status: .accepted)
+        try response.content.encode(try await ManagedCephCluster.response(for: cluster, on: req.db))
+        return response
+    }
+
+    func updateStorageController(req: Request) async throws -> CephClusterResponse {
+        let site = try await req.authorizedSite(action: "site:manage")
+        let input = try req.content.decode(UpdateStorageControllerRequest.self)
+        let clusterID = try await requireCluster(in: site, on: req.db).requireID()
+        let cluster = try await req.db.transaction { db in
+            let cluster = try await lockCluster(clusterID, on: db)
+            guard cluster.managed else {
+                throw Abort(.conflict, reason: "This cluster isn't run by Strato, so it has no storage controller")
+            }
+            try await ManagedCephCluster.setController(input.storageControllerAgentId, of: cluster, on: db)
+            return cluster
+        }
+        await req.agentService.syncDesiredStateToFleet()
+        return try await ManagedCephCluster.response(for: cluster, on: req.db)
     }
 
     func createCluster(req: Request) async throws -> Response {
@@ -327,6 +362,10 @@ struct CephStorageController: RouteCollection {
     func updateCluster(req: Request) async throws -> CephClusterResponse {
         let site = try await req.authorizedSite(action: "site:manage")
         let existing = try await requireCluster(in: site, on: req.db)
+        guard !existing.managed else {
+            throw Abort(
+                .conflict, reason: "Strato runs this cluster and keeps its connection details up to date itself")
+        }
         let input = try req.content.decodeValidated(UpdateExternalCephClusterRequest.self)
         if input.keyring != nil {
             try requireEncryptedCredentialStorage(req)
@@ -365,7 +404,8 @@ struct CephStorageController: RouteCollection {
                     throw Abort(.conflict, reason: "Observer clientName is already assigned to a project")
                 }
             }
-            guard let secret = try await StoredSecret.find(cluster.$keyringSecret.id, on: db)
+            guard let secretID = cluster.$keyringSecret.id,
+                let secret = try await StoredSecret.find(secretID, on: db)
             else { throw Abort(.internalServerError, reason: "Ceph observer credential is missing") }
             if let encryptedKeyring { secret.encryptedValue = encryptedKeyring; try await secret.save(on: db) }
             cluster.monEndpoints = input.monEndpoints
@@ -379,9 +419,16 @@ struct CephStorageController: RouteCollection {
         let site = try await req.authorizedSite(action: "site:manage")
         let cluster = try await requireCluster(in: site, on: req.db)
         let clusterID = try cluster.requireID()
+        let mayLeaveRunning = (try? req.query.get(Bool.self, at: "leaveRunning")) == true
         do {
             try await req.db.transaction { db in
                 let current = try await lockCluster(clusterID, on: db)
+                guard !current.managed || current.bootstrappedAt == nil || mayLeaveRunning else {
+                    throw Abort(
+                        .conflict,
+                        reason: "Strato won't destroy a Ceph cluster. Set query parameter 'leaveRunning=true' to have "
+                            + "it forget this one, whose daemons and data then stay on the site's hosts")
+                }
                 let accessCount = try await CephProjectAccess.query(on: db)
                     .filter(\.$cluster.$id == clusterID).count()
                 guard accessCount == 0 else {
@@ -391,13 +438,14 @@ struct CephStorageController: RouteCollection {
                 }
                 let secretID = current.$keyringSecret.id
                 try await current.delete(on: db)
-                if let secret = try await StoredSecret.find(secretID, on: db) {
+                if let secretID, let secret = try await StoredSecret.find(secretID, on: db) {
                     try await secret.delete(on: db)
                 }
             }
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "Ceph cluster is still in use")
         }
+        if cluster.managed { await req.agentService.syncDesiredStateToFleet() }
         return .noContent
     }
 
@@ -413,6 +461,9 @@ struct CephStorageController: RouteCollection {
 
     func upsertProjectAccess(req: Request) async throws -> CephProjectAccessResponse {
         let (_, cluster, project) = try await projectContext(req, mutation: true)
+        guard !cluster.managed else {
+            throw Abort(.conflict, reason: "Strato can't give projects access to a cluster that it runs yet")
+        }
         let input = try req.content.decodeValidated(UpsertCephProjectAccessRequest.self)
         if input.keyring != nil {
             try requireEncryptedCredentialStorage(req)

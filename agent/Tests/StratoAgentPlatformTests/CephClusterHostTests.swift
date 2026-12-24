@@ -1,0 +1,243 @@
+import Foundation
+import Logging
+import StratoShared
+import Synchronization
+import Testing
+
+@testable import StratoAgentCore
+
+@Suite("What a host does for Ceph")
+struct CephClusterHostTests {
+    private let root = FileManager.default.temporaryDirectory.appendingPathComponent("ceph-\(UUID())").path
+    private let commands = RecordingExecutor()
+    private let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP ceph-cluster"
+
+    private var host: CephClusterHost {
+        CephClusterHost(
+            prerequisites: CephHostPrerequisites(installMode: .supervisedBinary), executor: commands,
+            tunnelAddress: { "10.0.0.1" }, root: root)
+    }
+
+    // MARK: SSH
+
+    @Test("The orchestrator's key joins the keys that are there, and a new one replaces it")
+    func authorizedKeys() async throws {
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let path = root + "/root/.ssh/authorized_keys"
+        try await host.authorizeOrchestrator(key: key)
+        #expect(try await host.authorizedOrchestratorKey() == key)
+        #expect(try mode(root + "/root/.ssh") == 0o700)
+        #expect(try mode(path) == 0o600)
+
+        let mine = "ssh-rsa AAAAB3 me@laptop\n"
+        try (mine + String(contentsOfFile: path, encoding: .utf8) + "# mine too\n")
+            .write(toFile: path, atomically: true, encoding: .utf8)
+        try await host.authorizeOrchestrator(key: "ssh-ed25519 BBBB new")
+        #expect(
+            try String(contentsOfFile: path, encoding: .utf8) == """
+                \(mine)\(OrchestratorKeyFile.begin)
+                ssh-ed25519 BBBB new
+                \(OrchestratorKeyFile.end)
+                # mine too
+
+                """)
+    }
+
+    @Test("A key without a line break before it and a block without its end stay intact")
+    func damagedFile() {
+        #expect(
+            OrchestratorKeyFile.setting(key, in: "ssh-rsa AAAA me")
+                == "ssh-rsa AAAA me\n\(OrchestratorKeyFile.begin)\n\(key)\n\(OrchestratorKeyFile.end)\n")
+        let torn = "\(OrchestratorKeyFile.begin)\nssh-rsa OLD old\nssh-rsa AAAA me\n"
+        #expect(
+            OrchestratorKeyFile.setting(key, in: torn)
+                == "\(OrchestratorKeyFile.begin)\n\(key)\n\(OrchestratorKeyFile.end)\nssh-rsa AAAA me\n")
+    }
+
+    private func mode(_ path: String) throws -> Int {
+        try #require(FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int)
+    }
+
+    // MARK: cephadm
+
+    @Test("The record of an attempt survives, and goes when it is over")
+    func record() async throws {
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        #expect(try await host.bootstrapRecord() == nil)
+        let record = CephBootstrapRecord(clusterID: "c", fsid: "f", state: .creating)
+        try await host.save(record)
+        #expect(try await host.bootstrapRecord() == record)
+        try await host.save(nil)
+        try await host.save(nil)
+        #expect(try await host.bootstrapRecord() == nil)
+    }
+
+    @Test("Only directories named like a cluster count as one")
+    func localClusters() async throws {
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        #expect(try await host.localClusters().isEmpty)
+        let fsid = UUID().uuidString.lowercased()
+        for name in [fsid, "bootstrap-osd", "crash"] {
+            try FileManager.default.createDirectory(
+                atPath: "\(root)/var/lib/ceph/\(name)", withIntermediateDirectories: true)
+        }
+        #expect(try await host.localClusters() == [fsid])
+    }
+
+    @Test("The cluster is created with the FSID, address and image that were asked for")
+    func bootstrap() async throws {
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        try await host.bootstrap(
+            CephBootstrapPlan(fsid: "f", image: "ceph:v20", address: "10.0.0.1", clusterNetwork: "10.1.0.0/24"))
+        let arguments = try #require(commands.calls.first)
+        #expect(arguments.starts(with: ["--image", "ceph:v20", "bootstrap", "--fsid", "f"]))
+        #expect(arguments.contains("[v2:10.0.0.1:3300]"))
+        #expect(arguments.suffix(2) == ["--cluster-network", "10.1.0.0/24"])
+        #expect(arguments.contains("--skip-prepare-host"))
+    }
+
+    @Test("A failure keeps what went wrong and leaves out keys")
+    func failure() async throws {
+        commands.result = ProcessResult(
+            terminationStatus: 1, standardOutput: Data(),
+            standardError: Data(
+                """
+                Verifying podman|docker is present...
+                Error: bad keyring key = AQDZ6m1nAAAAABAA0yq3cFqZ1o0Z8sYk2b8c5g==
+                Traceback (most recent call last):
+                ERROR: Cannot bind to IP 10.0.0.1 port 3300
+
+                """.utf8))
+        await #expect(
+            throws: CephClusterError.commandFailed(
+                "ceph status failed: Error: bad keyring key = ***; ERROR: Cannot bind to IP 10.0.0.1 port 3300")
+        ) {
+            try await host.ceph(["status", "--format", "json"], fsid: "f")
+        }
+    }
+
+    // MARK: Address
+
+    @Test(
+        "The network comes from the card that has the address",
+        arguments: [
+            ("10.0.0.7", "10.0.0.0/24"), ("fd00:1::7", "fd00:1::/64"), ("10.9.9.9", nil),
+        ] as [(String, String?)])
+    func address(ip: String, network: String?) {
+        let links = Data(
+            """
+            [{"ifname":"lo","addr_info":[{"local":"127.0.0.1","prefixlen":8}]},{"ifname":"br-ex"},
+            {"ifname":"eth0","addr_info":[{"local":"10.0.0.7","prefixlen":24},{"local":"fd00:1::7","prefixlen":64}]}]
+            """.utf8)
+        #expect(CephClusterHost.address(ip, inLinks: links)?.network == network)
+    }
+
+    // MARK: What Ceph prints
+
+    @Test("Ceph's status keeps what matters, without what an operator muted")
+    func status() throws {
+        let status = try CephOutput.status(CephSamples.status)
+        #expect(status.health == .warning)
+        #expect(
+            status.checks.values == [CephHealthCheck(code: "OSD_DOWN", severity: .error, summary: "1 osds down")])
+        #expect(status.monCount == 3)
+        #expect(status.monQuorumCount == 1)
+        #expect([status.osdCount, status.osdUpCount, status.osdInCount] == [4, 3, 2])
+        #expect(status.capacityBytes == 1000)
+        #expect(status.usedBytes == 100)
+        #expect(throws: CephClusterError.self) { try CephOutput.status(Data("{}".utf8)) }
+    }
+
+    // MARK: Prerequisites
+
+    private func problems(
+        without missing: Set<String> = [], stopped: Set<String> = [], ssh: String = "port 22\n",
+        mode: AgentInstallMode = .supervisedBinary
+    ) async -> [String] {
+        commands.result = ProcessResult(terminationStatus: 0, standardOutput: Data(ssh.utf8), standardError: Data())
+        return await CephHostPrerequisites(
+            systemd: FakeUnits(stopped: stopped), executor: commands, isExecutable: { !missing.contains($0) },
+            installMode: mode
+        ).problems()
+    }
+
+    @Test("A complete host has no problem, and either container engine will do")
+    func completeHost() async {
+        #expect(await problems() == [])
+        #expect(await problems(without: ["/usr/bin/podman"]) == [])
+    }
+
+    @Test("Each missing piece is named")
+    func incompleteHost() async {
+        #expect(
+            await problems(without: ["/usr/bin/podman", "/usr/bin/docker", "/usr/sbin/cephadm"])
+                == ["Podman or Docker is not installed", "cephadm is not installed"])
+        #expect(await problems(stopped: ["chrony.service"]).count == 1)
+        #expect(await problems(stopped: ["ssh.service"]) == ["the SSH server doesn't run"])
+    }
+
+    @Test(
+        "An SSH server that would refuse the orchestrator is a problem",
+        arguments: [
+            ("permitrootlogin no\nport 22", 1), ("permitrootlogin without-password\nport 22", 0),
+            ("pubkeyauthentication no\nport 2222", 2), ("port 22\nport 2222", 0), ("", 0),
+        ])
+    func sshSettings(settings: String, count: Int) async {
+        #expect(await problems(ssh: settings).count == count)
+    }
+
+    @Test("A host without a cluster reports what it lacks without being unhealthy")
+    func dependency() async throws {
+        func observation(isNeeded: Bool) async throws -> NodeDependencyObservation {
+            let manager = try NodeDependencyManager(
+                modules: [
+                    CephClusterDependencyModule(
+                        version: { nil }, problems: { ["cephadm is not installed"] }, isNeeded: { isNeeded })
+                ], logger: Logger(label: "test"))
+            // One failure alone doesn't count yet.
+            _ = await manager.refresh()
+            return try #require(await manager.refresh().first)
+        }
+        let idle = try await observation(isNeeded: false)
+        #expect(idle.functionalState != .unhealthy)
+        #expect(idle.reason.message == "cephadm is not installed")
+        let needed = try await observation(isNeeded: true)
+        #expect(needed.functionalState == .unhealthy)
+    }
+}
+
+private final class RecordingExecutor: NodeDependencyCommandExecuting {
+    private let state = Mutex(
+        (
+            calls: [[String]](),
+            result: ProcessResult(terminationStatus: 0, standardOutput: Data(), standardError: Data())
+        )
+    )
+    var calls: [[String]] { state.withLock { $0.calls } }
+    var result: ProcessResult {
+        get { state.withLock { $0.result } }
+        set { state.withLock { $0.result = newValue } }
+    }
+
+    func execute(_ command: BoundedHostCommand) async throws -> ProcessResult {
+        state.withLock {
+            $0.calls.append(command.arguments)
+            return $0.result
+        }
+    }
+}
+
+/// Every unit runs but those named and their aliases.
+private struct FakeUnits: SystemdControlling {
+    let stopped: Set<String>
+
+    func inspect(unit: String) async -> SystemdUnitObservation {
+        SystemdUnitObservation(
+            name: unit, loadState: "loaded", activeState: stopped.contains(unit) ? "inactive" : "active",
+            subState: "", unitFileState: "enabled")
+    }
+
+    func discoverFirst(units: [String]) async -> SystemdUnitObservation {
+        await inspect(unit: units[0])
+    }
+}

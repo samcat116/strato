@@ -1,9 +1,10 @@
-# Distributed Storage (Proposed)
+# Distributed Storage
 
-> **Status: design proposal, partially implemented.** The phase-1 data model
-> (`StoragePool` + `VolumeReplica`, issue #349) has shipped. Nothing else in
-> this document has. Current behavior is in [`storage.md`](./storage.md) —
-> today every volume is host-local and pinned to a single agent.
+> **Status: partially implemented.** Phases 1 to 3 below, volumes in an existing
+> Ceph cluster and live migration have shipped; [`storage.md`](./storage.md)
+> describes how they behave. Of phase 4, Strato can create a cluster and report
+> its health (STR-157). Adding hosts and disks to it, and the day-two operations,
+> are still to be built. [Ceph Storage](/deployment/ceph) is the operator's page.
 >
 > The choice of Ceph, and the reversal of the earlier ZFS + DRBD design, is
 > recorded in [ADR 0002](../adr/0002-ceph-for-distributed-block-storage.md).
@@ -88,9 +89,16 @@ CephCluster  (NEW)
   monEndpoints: [String]
   clientName: String                  // cephx identity, e.g. client.strato
   keyringSecretRef: String            // never the key itself
-  storageControllerAgentId: String?
-  health: { unknown, ok, warn, err }  // last observed
-  capacityBytes, usedBytes, observedAt
+  storageControllerAgentId: UUID?
+  health: { unknown, ok, warning, error }  // last observed
+  capacityBytes, usedBytes, observedAt, statusDetails
+  // managed clusters only
+  containerImage, clusterNetwork, orchestratorKey, bootstrappedAt
+  generation, observedGeneration, convergencePhase, lastError, …
+
+CephClusterHost  (NEW — what each agent reports about its part)
+  clusterId, agentId
+  hostname, address, network, orchestratorKey, lastError, observedAt
 
 StorageDevice  (NEW — physical inventory, see "Device inventory")
   id, agentId
@@ -222,32 +230,53 @@ control plane            desired state              storage controller
                           ObservedStorageState
 ```
 
-The control plane renders service specs from its own model — which agents
-are mons, which `StorageDevice` rows are OSDs — and never runs Ceph commands
-itself. The storage controller applies them. Nothing requires the control
-plane to reach into a site.
+The control plane decides what should run where from its own model — which
+agents are mons, which `StorageDevice` rows are OSDs — and never runs Ceph
+commands itself. It sends that as typed fields rather than as finished Ceph
+specs, so that an agent never applies text it can't check. The storage controller
+renders and applies the specs. Nothing requires the control plane to reach into a
+site.
 
 ### Bootstrap and host enrollment
 
-1. The control plane designates a storage controller and sends it a desired
-   state saying "bootstrap a cluster for this site."
-2. The agent runs `cephadm bootstrap --mon-ip <underlay IP>`, which creates
-   the first mon and mgr, writes `/etc/ceph/ceph.conf` and the admin
-   keyring, and generates an SSH key pair whose public half is
-   `/etc/ceph/ceph.pub`.
-3. The agent reports the fsid, mon endpoint, and `ceph.pub` back as observed
-   state. The control plane records the `CephCluster` row.
+1. An operator asks for a cluster. A site never gets one just because its hosts
+   could run it. The control plane creates the `CephCluster` row, picks the FSID,
+   designates a storage controller (`StorageControllerAuthority`) and tells it to
+   bootstrap.
+2. The agent runs `cephadm bootstrap` with that FSID on its tunnel address, which
+   creates the first mon and mgr, writes `/etc/ceph/ceph.conf` and the admin
+   keyring, and generates the orchestrator's SSH key pair.
+3. The agent reports the mon endpoint, the public key and Ceph's health as
+   observed state.
 4. Every other member agent receives `ceph.pub` in its next desired-state
    sync and installs it into root's `authorized_keys`. This is the
    intra-site trust path ADR 0002 calls out: agents authorize each other,
    and the control plane distributes the key but never holds an SSH session.
 5. The controller runs `ceph orch host add <host> <ip>` for each member that
-   has confirmed key installation, then applies mon/mgr/OSD specs.
+   has confirmed key installation, then applies mon/mgr/OSD specs. (Not built.)
+
+**Never two clusters, never lost data.** A bootstrap takes minutes, and the agent
+can restart or the operator can pick another controller meanwhile. Three rules
+keep that safe:
+
+- `needs_bootstrap` is true only until the control plane has seen the cluster.
+  After that no host creates one, whatever it finds on its disk.
+- Choosing another controller before that gives the cluster a new FSID, so a late
+  report from the first host can't be taken for the new one.
+- The agent keeps a record of its attempt in
+  `/var/lib/strato/ceph-cluster/bootstrap.json`. It removes a cluster only when
+  the record says that it made that cluster and that the control plane never saw
+  it. Disks are added only to a cluster that it has seen, so what is removed has
+  never held data.
 
 Members must satisfy cephadm's host requirements — systemd, podman or
-docker, LVM2, python3, and working time sync. These belong in the existing
-`HostPreflight` checks, reported as capability, so a site cannot be
-configured for Ceph on hosts that cannot run it.
+docker, LVM2, python3, working time sync — and let root in over SSH with a key.
+The agent reports what is missing as the `ceph_cluster` dependency, so a site
+cannot be configured for Ceph on hosts that cannot run it.
+
+The agent runs `ceph` in a container of the cluster's own version (`cephadm
+shell`) and not the host's copy. New clusters use `aes256k` keys, which clients
+before 20.2.4 and 19.2.6 can't read, and Ubuntu 26.04 ships 20.2.0.
 
 ### Device inventory
 
@@ -329,15 +358,22 @@ pool the VM's volumes live in" filter.
 `DesiredVMState`, generation-guarded and level-triggered:
 
 ```swift
-struct DesiredStorageState {
-    let siteId: UUID
-    let role: { none, client, member, controller }
-    let cluster: CephClusterConfig?   // fsid, mons, client keyring ref
-    let sshPublicKey: String?         // for members, to authorize
-    let serviceSpecs: [CephServiceSpec]?   // controller only
+struct DesiredCephCluster {           // absent: no managed cluster here
+    let clusterId: UUID
+    let fsid: UUID
     let generation: Int64
+    let orchestratorKey: String?      // SSH public key to authorize
+    let controller: DesiredCephController?   // the storage controller only
+}
+struct DesiredCephController {
+    let containerImage: String
+    let clusterNetwork: String?
+    let needsBootstrap: Bool
 }
 ```
+
+Every agent of the site that has the protocol capability is a member. Whether an
+agent is a client of a cluster stays with the volumes it is sent.
 
 Note what this *does not* carry: per-volume region state. The DRBD design
 needed `DesiredRegionState` per volume because Strato owned replica

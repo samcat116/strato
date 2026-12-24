@@ -157,6 +157,7 @@ export default defineConfig({
           { text: 'Docker Compose', link: '/deployment/docker-compose' },
           { text: 'Kubernetes (Helm)', link: '/deployment/kubernetes' },
           { text: 'Agents', link: '/deployment/agents' },
+          { text: 'Ceph Storage', link: '/deployment/ceph' },
           { text: 'Key Service', link: '/deployment/key-service' },
           { text: 'Guest Identity', link: '/deployment/guest-identity' },
           { text: 'Hosts With One Network Card', link: '/deployment/single-nic-ovn' },

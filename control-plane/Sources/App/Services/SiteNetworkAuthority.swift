@@ -134,7 +134,13 @@ enum SiteNetworkAuthority {
         at instant: ClusterInstant,
         offlineGrace: TimeInterval = controllerOfflineGrace
     ) -> ControllerFault? {
-        if let capability = capabilityFault(controller, at: instant) { return capability }
+        capabilityFault(controller, at: instant) ?? offlineFault(controller, at: instant, offlineGrace: offlineGrace)
+    }
+
+    /// The liveness half of `controllerFault`.
+    static func offlineFault(
+        _ controller: Agent, at instant: ClusterInstant, offlineGrace: TimeInterval = controllerOfflineGrace
+    ) -> ControllerFault? {
         guard let lastHeartbeat = controller.lastHeartbeat else { return .offline(staleFor: nil) }
         let staleFor = instant.date.timeIntervalSince(lastHeartbeat)
         guard staleFor >= 0 else { return .offline(staleFor: nil) }

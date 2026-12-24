@@ -73,6 +73,10 @@ hosts of a peered site, and `network/bgp-site-v1` (STR-448) says it announces th
 site's addresses and `announced_networks` upstream at a BGP site. A host whose
 agent lacks the one that its site needs can't join the site through the API, and
 is never a gateway host there.
+`storage/ceph-cluster-v1` (STR-157) says the agent takes part in the Ceph cluster
+that Strato runs at its site: it follows `ceph_cluster`, reports the same field,
+and may report the `ceph_cluster` dependency with its `ceph_cluster_host`
+capability. The control plane sends the field only to agents that have it.
 `workload/vm-guest-identity-v1` (STR-172) says the agent acts on a VM's
 `guest_identity_enabled`: it adds the vsock device and delivers the identity
 daemon's installer. An agent without it would ignore the field and boot a VM with

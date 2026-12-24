@@ -12,7 +12,7 @@ public enum AgentProtocolCompatibility {
         offer.major = major
         offer.capabilities = [
             hostRuntimeDependencies, siteUplinkDependency, siteUplink, uplinkAddresses, uplinkSwitchMove, peeredSite,
-            bgpSite, vmGuestIdentity,
+            bgpSite, vmGuestIdentity, cephCluster,
         ]
         return offer
     }
@@ -60,6 +60,11 @@ public enum AgentProtocolCompatibility {
     /// capability ignores the field and starts the VM without either, so the
     /// control plane must not place such a VM there.
     public static let vmGuestIdentity = "workload/vm-guest-identity-v1"
+
+    /// The agent takes part in the Ceph cluster in `DesiredStateMessage.ceph_cluster`
+    /// and reports the `ceph_cluster` dependency (STR-157). An agent without this
+    /// capability ignores the cluster, so its host can't be one of the cluster's.
+    public static let cephCluster = "storage/ceph-cluster-v1"
 
     /// Errors intentionally contain no remote values: callers can log them
     /// without leaking arbitrary peer-controlled contents.

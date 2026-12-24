@@ -1725,6 +1725,13 @@ extension Strato_Agent_V1_DesiredStateMessage {
             if let newValue { siteUplink = newValue } else { clearSiteUplink() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalCephCluster: Strato_Agent_V1_DesiredCephCluster? {
+        get { hasCephCluster ? cephCluster : nil }
+        set {
+            if let newValue { cephCluster = newValue } else { clearCephCluster() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredSiteUplink {
@@ -1910,6 +1917,262 @@ extension Strato_Agent_V1_SiteUplinkGatewayHost {
         get { hasName ? name : nil }
         set {
             if let newValue { name = newValue } else { clearName() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_DesiredCephCluster {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalClusterID: String? {
+        get { hasClusterID ? clusterID : nil }
+        set {
+            if let newValue { clusterID = newValue } else { clearClusterID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalFsid: String? {
+        get { hasFsid ? fsid : nil }
+        set {
+            if let newValue { fsid = newValue } else { clearFsid() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalGeneration: Int64? {
+        get { hasGeneration ? generation : nil }
+        set {
+            if let newValue { generation = newValue } else { clearGeneration() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalOrchestratorKey: String? {
+        get { hasOrchestratorKey ? orchestratorKey : nil }
+        set {
+            if let newValue { orchestratorKey = newValue } else { clearOrchestratorKey() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalController: Strato_Agent_V1_DesiredCephController? {
+        get { hasController ? controller : nil }
+        set {
+            if let newValue { controller = newValue } else { clearController() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_DesiredCephController {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalContainerImage: String? {
+        get { hasContainerImage ? containerImage : nil }
+        set {
+            if let newValue { containerImage = newValue } else { clearContainerImage() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalClusterNetwork: String? {
+        get { hasClusterNetwork ? clusterNetwork : nil }
+        set {
+            if let newValue { clusterNetwork = newValue } else { clearClusterNetwork() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalNeedsBootstrap: Bool? {
+        get { hasNeedsBootstrap ? needsBootstrap : nil }
+        set {
+            if let newValue { needsBootstrap = newValue } else { clearNeedsBootstrap() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_ObservedCephCluster {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalClusterID: String? {
+        get { hasClusterID ? clusterID : nil }
+        set {
+            if let newValue { clusterID = newValue } else { clearClusterID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalObservedGeneration: Int64? {
+        get { hasObservedGeneration ? observedGeneration : nil }
+        set {
+            if let newValue { observedGeneration = newValue } else { clearObservedGeneration() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalPhase: String? {
+        get { hasPhase ? phase : nil }
+        set {
+            if let newValue { phase = newValue } else { clearPhase() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalLastError: String? {
+        get { hasLastError ? lastError : nil }
+        set {
+            if let newValue { lastError = newValue } else { clearLastError() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalFailedGeneration: Int64? {
+        get { hasFailedGeneration ? failedGeneration : nil }
+        set {
+            if let newValue { failedGeneration = newValue } else { clearFailedGeneration() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalHostname: String? {
+        get { hasHostname ? hostname : nil }
+        set {
+            if let newValue { hostname = newValue } else { clearHostname() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalAddress: String? {
+        get { hasAddress ? address : nil }
+        set {
+            if let newValue { address = newValue } else { clearAddress() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalNetwork: String? {
+        get { hasNetwork ? network : nil }
+        set {
+            if let newValue { network = newValue } else { clearNetwork() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalOrchestratorKey: String? {
+        get { hasOrchestratorKey ? orchestratorKey : nil }
+        set {
+            if let newValue { orchestratorKey = newValue } else { clearOrchestratorKey() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalController: Strato_Agent_V1_ObservedCephController? {
+        get { hasController ? controller : nil }
+        set {
+            if let newValue { controller = newValue } else { clearController() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_ObservedCephController {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalOrchestratorKey: String? {
+        get { hasOrchestratorKey ? orchestratorKey : nil }
+        set {
+            if let newValue { orchestratorKey = newValue } else { clearOrchestratorKey() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalMonEndpoints: Strato_Agent_V1_ObservedCephControllerMonEndpointsSection? {
+        get { hasMonEndpoints ? monEndpoints : nil }
+        set {
+            if let newValue { monEndpoints = newValue } else { clearMonEndpoints() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalStatus: Strato_Agent_V1_ObservedCephStatus? {
+        get { hasStatus ? status : nil }
+        set {
+            if let newValue { status = newValue } else { clearStatus() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalFsid: String? {
+        get { hasFsid ? fsid : nil }
+        set {
+            if let newValue { fsid = newValue } else { clearFsid() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_ObservedCephStatus {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalHealth: Strato_Agent_V1_CephHealthStatus? {
+        get { hasHealth ? health : nil }
+        set {
+            if let newValue { health = newValue } else { clearHealth() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalChecks: Strato_Agent_V1_ObservedCephStatusChecksSection? {
+        get { hasChecks ? checks : nil }
+        set {
+            if let newValue { checks = newValue } else { clearChecks() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalMonCount: Int64? {
+        get { hasMonCount ? monCount : nil }
+        set {
+            if let newValue { monCount = newValue } else { clearMonCount() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalMonQuorumCount: Int64? {
+        get { hasMonQuorumCount ? monQuorumCount : nil }
+        set {
+            if let newValue { monQuorumCount = newValue } else { clearMonQuorumCount() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalOsdCount: Int64? {
+        get { hasOsdCount ? osdCount : nil }
+        set {
+            if let newValue { osdCount = newValue } else { clearOsdCount() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalOsdUpCount: Int64? {
+        get { hasOsdUpCount ? osdUpCount : nil }
+        set {
+            if let newValue { osdUpCount = newValue } else { clearOsdUpCount() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalOsdInCount: Int64? {
+        get { hasOsdInCount ? osdInCount : nil }
+        set {
+            if let newValue { osdInCount = newValue } else { clearOsdInCount() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalCapacityBytes: Int64? {
+        get { hasCapacityBytes ? capacityBytes : nil }
+        set {
+            if let newValue { capacityBytes = newValue } else { clearCapacityBytes() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalUsedBytes: Int64? {
+        get { hasUsedBytes ? usedBytes : nil }
+        set {
+            if let newValue { usedBytes = newValue } else { clearUsedBytes() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_CephHealthCheck {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalCode: String? {
+        get { hasCode ? code : nil }
+        set {
+            if let newValue { code = newValue } else { clearCode() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalSeverity: Strato_Agent_V1_CephHealthStatus? {
+        get { hasSeverity ? severity : nil }
+        set {
+            if let newValue { severity = newValue } else { clearSeverity() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalSummary: String? {
+        get { hasSummary ? summary : nil }
+        set {
+            if let newValue { summary = newValue } else { clearSummary() }
         }
     }
 }
@@ -4903,6 +5166,13 @@ extension Strato_Agent_V1_ObservedStateReport {
         get { hasMigrations ? migrations : nil }
         set {
             if let newValue { migrations = newValue } else { clearMigrations() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalCephCluster: Strato_Agent_V1_ObservedCephCluster? {
+        get { hasCephCluster ? cephCluster : nil }
+        set {
+            if let newValue { cephCluster = newValue } else { clearCephCluster() }
         }
     }
 }

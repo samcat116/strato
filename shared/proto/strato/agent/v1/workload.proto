@@ -1426,6 +1426,12 @@ message DesiredStateMessage {
   // takes its uplink from the agents' own configuration.
   // Optional:
   DesiredSiteUplink site_uplink = 17;
+  // The Ceph cluster that Strato runs on the hosts of the agent's site
+  // (STR-157, ADR 0002). Sent only to agents that agreed to
+  // `storage/ceph-cluster-v1`. Absence means the host takes no part in one. It
+  // never tells an agent to remove daemons or data that are already there.
+  // Optional:
+  DesiredCephCluster ceph_cluster = 18;
 }
 
 // How a site's hosts reach the outside network (ADR 0017).
@@ -1573,6 +1579,151 @@ message SiteUplinkGatewayHost {
   // The agent's name, for logs.
   // Required:
   optional string name = 2;
+}
+
+// What a host does for its site's Ceph cluster. Every such host is a member:
+// it lets the cluster's orchestrator in over SSH, and the orchestrator puts the
+// daemons there. One of them is also the storage controller.
+message DesiredCephCluster {
+  // Required:
+  // Format: uuid.
+  optional string cluster_id = 1;
+  // Ceph's own identity for the cluster. The control plane picks it before the
+  // cluster exists, so that a bootstrap that is tried again can't make a second
+  // one.
+  // Required:
+  // Format: uuid.
+  optional string fsid = 2;
+  // Bumped whenever something in this message or its controller part changes on
+  // purpose.
+  // Required:
+  optional int64 generation = 3;
+  // The orchestrator's public SSH key, as one line of an `authorized_keys` file.
+  // Root must accept it. Absent until the cluster exists.
+  // Optional:
+  optional string orchestrator_key = 4;
+  // Sent to the site's storage controller only, which holds the cluster's admin
+  // keyring and is the only agent that gives Ceph orders.
+  // Optional:
+  DesiredCephController controller = 5;
+}
+
+message DesiredCephController {
+  // The container image that Ceph's daemons run from.
+  // Required:
+  optional string container_image = 1;
+  // The network in CIDR notation that OSDs copy data to each other on. Absent
+  // means the same one that clients use. It can only be set at bootstrap.
+  // Optional:
+  optional string cluster_network = 2;
+  // Whether the cluster has yet to be created. False once the control plane has
+  // seen it, so that a host that takes over as storage controller never creates
+  // a second cluster under the same identity.
+  // Required:
+  optional bool needs_bootstrap = 3;
+}
+
+// Where a host stands with its site's Ceph cluster.
+message ObservedCephCluster {
+  // Required:
+  // Format: uuid.
+  optional string cluster_id = 1;
+  // The newest `DesiredCephCluster.generation` that this host has carried out.
+  // Zero before the first.
+  // Required:
+  optional int64 observed_generation = 2;
+  // What the host is doing for the cluster at the moment.
+  // Optional:
+  optional string phase = 3;
+  // Why the last attempt failed. Set together with `failed_generation`.
+  // Optional:
+  optional string last_error = 4;
+  // Optional:
+  optional int64 failed_generation = 5;
+  // The kernel's host name, which Ceph's orchestrator insists on.
+  // Required:
+  optional string hostname = 6;
+  // Where the site's other hosts reach this one. Absent when the agent can't
+  // tell.
+  // Optional:
+  optional string address = 7;
+  // The network in CIDR notation that `address` is in. Set together with it.
+  // Optional:
+  optional string network = 8;
+  // The orchestrator key that root accepts here.
+  // Optional:
+  optional string orchestrator_key = 9;
+  // From the storage controller, once the cluster exists.
+  // Optional:
+  ObservedCephController controller = 10;
+}
+
+// The cluster as its storage controller sees it.
+message ObservedCephController {
+  // The orchestrator's public SSH key.
+  // Required:
+  optional string orchestrator_key = 1;
+  // The monitors' addresses in Ceph's `v2:host:port` form.
+  // Required:
+  ObservedCephControllerMonEndpointsSection mon_endpoints = 2;
+  // Absent when the cluster didn't answer.
+  // Optional:
+  ObservedCephStatus status = 3;
+  // The cluster this is about. An attempt that was given up has another one.
+  // Required:
+  // Format: uuid.
+  optional string fsid = 4;
+}
+
+message ObservedCephControllerMonEndpointsSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated string values = 1;
+}
+
+enum CephHealthStatus {
+  CEPH_HEALTH_STATUS_UNSPECIFIED = 0;
+  CEPH_HEALTH_STATUS_OK = 1;
+  CEPH_HEALTH_STATUS_WARNING = 2;
+  CEPH_HEALTH_STATUS_ERROR = 3;
+}
+
+// Ceph's own account of a cluster, from `ceph status`.
+message ObservedCephStatus {
+  // Required:
+  optional CephHealthStatus health = 1;
+  // What Ceph complains about.
+  // Required:
+  ObservedCephStatusChecksSection checks = 2;
+  // Required:
+  optional int64 mon_count = 3;
+  // Required:
+  optional int64 mon_quorum_count = 4;
+  // Required:
+  optional int64 osd_count = 5;
+  // Required:
+  optional int64 osd_up_count = 6;
+  // Required:
+  optional int64 osd_in_count = 7;
+  // Raw bytes over all OSDs, before replication.
+  // Required:
+  optional int64 capacity_bytes = 8;
+  // Required:
+  optional int64 used_bytes = 9;
+}
+
+message ObservedCephStatusChecksSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated CephHealthCheck values = 1;
+}
+
+message CephHealthCheck {
+  // Ceph's name for the check, such as `OSD_DOWN`.
+  // Required:
+  optional string code = 1;
+  // Required:
+  optional CephHealthStatus severity = 2;
+  // Required:
+  optional string summary = 3;
 }
 
 // Which side of a live migration the receiving agent is.
@@ -3266,6 +3417,9 @@ enum NodeCapability {
   // New sandbox placement. Sent only under the
   // `node-dependency/host-runtime-v1` protocol capability.
   NODE_CAPABILITY_SANDBOX_PLACEMENT = 9;
+  // Running the daemons of a Ceph cluster that Strato manages. Sent only under
+  // the `storage/ceph-cluster-v1` protocol capability.
+  NODE_CAPABILITY_CEPH_CLUSTER_HOST = 10;
 }
 
 // Open: an unrecognized value from a newer peer decodes as NODE_DEPENDENCY_COMPATIBILITY_UNKNOWN.
@@ -3327,6 +3481,9 @@ enum NodeDependencyID {
   NODE_DEPENDENCY_ID_OVN_OVS = 3;
   NODE_DEPENDENCY_ID_FRR = 4;
   NODE_DEPENDENCY_ID_CEPH_CLIENT = 5;
+  // What cephadm needs to run Ceph's daemons here: systemd, a container engine,
+  // LVM2, Python, a synchronized clock and an SSH server that lets root in with
+  // a key. Sent only under the `storage/ceph-cluster-v1` protocol capability.
   NODE_DEPENDENCY_ID_CEPH_CLUSTER = 6;
   NODE_DEPENDENCY_ID_HOST_MEMORY_PROFILE = 7;
   // The configured VM storage, volume storage, and image cache directories:
@@ -3904,6 +4061,10 @@ message ObservedStateReport {
   // none, never that an earlier phase no longer holds.
   // Optional:
   ObservedStateReportMigrationsSection migrations = 21;
+  // Where this host stands with its site's Ceph cluster (STR-157). Absence means
+  // that it was not asked to take part in one.
+  // Optional:
+  ObservedCephCluster ceph_cluster = 22;
 }
 
 message ObservedStorageDevice {
