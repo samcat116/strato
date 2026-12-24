@@ -253,8 +253,9 @@ reboot even when the control plane is down.
 
 Before you run the installer:
 
-- The host needs some way to download it, such as a temporary address. Remove it
-  afterwards.
+- The host needs some way to download the installer and packages, such as a
+  temporary address. Remove it afterwards. The installer sets up FRR before it
+  contacts the SPIRE server, so that server may be reachable only through FRR.
 - Bring the links up at boot with netplan or systemd-networkd, with link-local
   IPv6 and without DHCP or an address. FRR doesn't bring a link up.
 - The upstream routers must accept the session and announce a default route, or

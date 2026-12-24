@@ -458,6 +458,8 @@ check "without one when there are no uplink flags" "setup-frr --config-file $CON
   "$(UPLINK_AS_NUMBER="" PATH="$STUB_DIR:$PATH" setup_frr)"
 if (export SETUP_STATUS=1; PATH="$STUB_DIR:$PATH" setup_frr) >/dev/null; then result=continues; else result=stops; fi
 check "a failure doesn't stop the install" continues "$result"
+check "before the install waits for SPIRE, which FRR may have to connect" "write_config setup_frr setup_spire" \
+  "$(grep -xE 'write_config|setup_frr|setup_spire' "$INSTALL_SH" | tr '\n' ' ' | sed 's/ $//')"
 
 # --- render_spire_guest_identity_config -------------------------------------
 # Enabling this widens the node's trust boundary, so absence is as important as

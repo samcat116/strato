@@ -1326,16 +1326,6 @@ EOF
 }
 
 setup_spire() {
-  # Fail fast on a stale agent config. write_config below only writes
-  # config.toml when it is absent, so a leftover file without a [spiffe]
-  # section (e.g. from an install that predates SPIFFE-only auth) would
-  # silently leave the agent connecting with no client certificate — the
-  # mTLS handshake then
-  # fails at the proxy with an opaque TLS error.
-  if [ -f "$CONFIG_FILE" ] && ! grep -q '^\[spiffe\]' "$CONFIG_FILE"; then
-    die "$CONFIG_FILE exists but has no [spiffe] section (it predates SPIFFE onboarding). Remove it (sudo rm $CONFIG_FILE) and re-run, or add a [spiffe] block manually."
-  fi
-
   local host="${SPIRE_SERVER_ADDRESS%:*}" port="${SPIRE_SERVER_ADDRESS##*:}"
   [ "$host" != "$port" ] || die "--spire-server-address must be host:port"
 
@@ -1595,9 +1585,6 @@ enable_telemetry() {
   systemctl restart spiffe-helper.service alloy.service
 }
 
-setup_spire
-write_telemetry_config
-
 # --- agent config + start ----------------------------------------------------
 
 # Write the agent config before starting. The systemd unit passes an explicit
@@ -1643,7 +1630,7 @@ set_spiffe_key() {
       { print }
       !done && $0 ~ /^[[:space:]]*\[spiffe\][[:space:]]*$/ { print key " = \"" value "\""; done = 1 }
     ' "$CONFIG_FILE" > "$CONFIG_FILE.tmp" && mv "$CONFIG_FILE.tmp" "$CONFIG_FILE"
-    # setup_spire already refuses a config with no [spiffe] section, so the
+    # write_config already refuses a config with no [spiffe] section, so the
     # insert above finds its anchor. Fall back to appending rather than
     # silently dropping the key if that ever stops being true.
     grep -q "^[[:space:]]*${key}[[:space:]]*=" "$CONFIG_FILE" \
@@ -1655,6 +1642,14 @@ write_config() {
   install -d "$STRATO_CONF_DIR"
   local cp_url="${CONTROL_PLANE_URL%%\?*}"
   if [ -f "$CONFIG_FILE" ]; then
+    # Fail fast on a stale agent config. A leftover file without a [spiffe]
+    # section (e.g. from an install that predates SPIFFE-only auth) would
+    # silently leave the agent connecting with no client certificate — the
+    # mTLS handshake then fails at the proxy with an opaque TLS error.
+    if ! grep -q '^\[spiffe\]' "$CONFIG_FILE"; then
+      die "$CONFIG_FILE exists but has no [spiffe] section (it predates SPIFFE onboarding). Remove it (sudo rm $CONFIG_FILE) and re-run, or add a [spiffe] block manually."
+    fi
+
     # Reinstall. Re-running the bootstrap command is exactly how an operator
     # re-enrolls against a new control plane or a changed mTLS endpoint, and the
     # command carries that URL — but the systemd unit passes no URL override, so
@@ -1755,6 +1750,11 @@ setup_frr() {
 }
 
 setup_frr
+
+# After FRR: at a BGP site the SPIRE server may be reachable only through it,
+# and setup_spire waits for this node to attest.
+setup_spire
+write_telemetry_config
 
 # With no unit to read it from, a later credential renewal checks this.
 if [ -w "$STRATO_STATE_DIR" ]; then
