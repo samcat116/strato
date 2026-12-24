@@ -274,6 +274,80 @@ extension OVNUplinkSwitchTests {
         }
     }
 
+    private func routedPass(
+        _ networks: [DesiredNetworkState], agent: NetworkServiceLinux,
+        protected: ProtectedTopology = ProtectedTopology()
+    ) async throws {
+        await agent.becomeRouted()
+        await agent.moveRoutersAtRoutedSite(networks, protected: protected)
+        try await reconcile(networks, on: Uplink(agent: agent))
+    }
+
+    @Test("At a routed site projects move without being asked, and nothing checks for answers on a LAN")
+    func routedSiteMovesAll() async throws {
+        try await withOldLayout { _, agent, manager in
+            let networks = [a.network(17), b.network(18)]
+            await agent.moveRoutersAtRoutedSite(networks, protected: ProtectedTopology())
+            #expect(try await externalSwitches(manager) == ownSwitches, "a LAN site waits for an operator")
+
+            let port = try await manager.getLogicalSwitchPort(named: "lsp-ext-a-router")?.uuid
+            try await routedPass(networks, agent: agent)
+            #expect(try await externalSwitches(manager) == sharedSwitch)
+            #expect(try await manager.getLogicalSwitchPort(named: "lsp-ext-a-router")?.uuid == port)
+            #expect(await agent.observeUplinkSwitches(networks)["a"] == ObservedUplinkSwitch(isShared: true))
+            try await routedPass(networks, agent: agent)
+            #expect(try await externalSwitches(manager) == sharedSwitch)
+        }
+    }
+
+    @Test("At a routed site a project that would lose settings stays until they are gone")
+    func routedSiteRefuses() async throws {
+        try await withOldLayout { _, agent, manager in
+            let networks = [a.network(17), b.network(18)]
+            let theirs = try await manager.createLogicalSwitchPort(
+                OVNLogicalSwitchPort(name: "theirs"), onSwitch: "ls-ext-a")
+            let port = try #require(await manager.getLogicalSwitchPort(named: "ln-ext-b"))
+            try await manager.updateLogicalSwitchPort(
+                uuid: try #require(port.uuid), OVNLogicalSwitchPort(name: port.name, tag: 7))
+            try await routedPass(networks, agent: agent)
+            let observed = await agent.observeUplinkSwitches(networks)
+            #expect(observed["a"]?.optionalFailedMoveAttempt == 0)
+            #expect(observed["a"]?.moveError.contains("theirs") == true)
+            #expect(observed["b"]?.moveError.contains("VLAN") == true)
+            #expect(try await manager.getLogicalSwitchPort(named: "ln-uplink")?.tag == nil)
+
+            // Nobody has to ask for another attempt.
+            try await manager.deleteLogicalSwitchPort(uuid: theirs)
+            try await routedPass(networks, agent: agent)
+            #expect(await agent.observeUplinkSwitches(networks)["a"] == ObservedUplinkSwitch(isShared: true))
+        }
+    }
+
+    @Test("A move that was cut off before the site became routed ends there without a check")
+    func routedSiteFinishes() async throws {
+        try await withOldLayout { _, agent, manager in
+            try await stopHalfway(agent, manager)
+            let networks = [a.network(17, moveAttempt: 1), b.network(18, moveAttempt: 1)]
+            try await routedPass(networks, agent: agent)
+            #expect(try await externalSwitches(manager) == sharedSwitch)
+        }
+    }
+
+    @Test("Projects that this sync skips don't move at a routed site")
+    func routedSiteSkipsStale() async throws {
+        try await withOldLayout { _, agent, manager in
+            await agent.becomeRouted()
+            await agent.moveRoutersAtRoutedSite(
+                [a.network(17), b.network(18)],
+                protected: NetworkReconciler.protectedTopology(forStale: [a.network(17)]))
+            let switches = try await externalSwitches(manager)
+            #expect(
+                switches == [
+                    "ls-ext-a": ["ln-ext-a", "lsp-ext-a-router"], "ls-uplink": ["ln-uplink", "lsp-ext-b-router"],
+                ])
+        }
+    }
+
     /// The port moves over a connection of its own, which the fence has to cover.
     @Test("A replaced controller can't finish a move")
     func fencedMove() async throws {
@@ -297,6 +371,12 @@ extension OVNUplinkSwitchTests {
 }
 
 extension NetworkServiceLinux {
+    fileprivate func becomeRouted() {
+        siteUplink = DesiredSiteUplink(
+            type: .bgp, gatewayCIDR: "203.0.113.1/24", asNumber: 64512, addressPools: ["203.0.113.0/24"],
+            gatewayHosts: [])
+    }
+
     /// The moves of one pass as this site's controller at `epoch`.
     fileprivate func moveRouters(_ networks: [DesiredNetworkState], epoch: UInt64, path: some UplinkPath) async {
         #expect(await admitTopologyWriter(epoch: epoch) == .fenced(epoch: epoch))

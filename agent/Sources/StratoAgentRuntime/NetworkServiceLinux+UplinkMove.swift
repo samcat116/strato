@@ -12,6 +12,8 @@ import SwiftOVN
 /// One transaction moves the port, so a router is always on one of the two
 /// switches. Its old switch goes only after the addresses that answered before
 /// the move answer again. If they don't, another transaction puts the port back.
+///
+/// That is for a LAN site. `moveRoutersAtRoutedSite` does it at a routed one.
 extension NetworkServiceLinux {
     /// A pass starts no further move after this, so that it also gets to the rest
     /// of the desired state.
@@ -23,7 +25,9 @@ extension NetworkServiceLinux {
         _ networks: [DesiredNetworkState], protected: ProtectedTopology, failures: [ReconcileStepFailure],
         path: (any UplinkPath)? = nil, checkTimeout: Duration = .seconds(15)
     ) async {
-        guard networks.contains(where: { $0.optionalUplinkAddress != nil }) else { return }
+        guard networks.contains(where: { $0.optionalUplinkAddress != nil }),
+            !AdvertiserRouter.isNeeded(at: siteUplink)
+        else { return }
         let start = ContinuousClock.now
         do {
             repeat {
@@ -57,6 +61,73 @@ extension NetworkServiceLinux {
                 "Could not complete a move to the uplink switch; retrying on the next sync",
                 metadata: ["error": .string(error.localizedDescription)])
         }
+    }
+
+    /// Move every router that still has a switch of its own at a routed site, and
+    /// finish moves that began while it was a LAN (STR-450).
+    ///
+    /// Hosts there announce only what is on the uplink switch, so nothing outside
+    /// reaches these routers where they are. That is why nobody has to ask for
+    /// the move, and why it needs no check: there is no working path to compare
+    /// with or to go back to.
+    func moveRoutersAtRoutedSite(_ networks: [DesiredNetworkState], protected: ProtectedTopology) async {
+        guard AdvertiserRouter.isNeeded(at: siteUplink),
+            networks.contains(where: { $0.optionalUplinkAddress != nil })
+        else { return }
+        let observed: ObservedNetworkTopology
+        do {
+            observed = try await observeTopology()
+        } catch {
+            logger.error(
+                "Could not look for routers to move to the uplink switch; retrying on the next sync",
+                metadata: ["error": .string(error.localizedDescription)])
+            return
+        }
+        let routers = NetworkReconciler.plan(
+            networks: networks, routerKeysOnOwnSwitch: observed.routerKeysOnOwnSwitch
+        ).routers
+        for router in routers where !protected.externalSwitchNames.contains(router.externalSwitchName) {
+            let record = observed.uplinkMoves[router.routerKey]
+            do {
+                if router.usesUplinkSwitch {
+                    if record?.state == .checking { try await removeOwnSwitch(of: router) }
+                } else if router.uplinkAddress != nil, router.needsUplink,
+                    observed.switchRouterPortNames.contains(router.externalSwitchRouterPortName)
+                {
+                    try await moveUnchecked(router, record: record)
+                }
+            } catch {
+                logger.error(
+                    "Could not move a router to the uplink switch; retrying on the next sync",
+                    metadata: ["router": .string(router.name), "error": .string(error.localizedDescription)])
+            }
+        }
+    }
+
+    private func moveUnchecked(_ router: DesiredRouter, record: UplinkMoveRecord?) async throws {
+        guard let physnet = try resolvedUplink(for: router)?.uplink.physnet else { return }
+        var shared = router
+        shared.usesUplinkSwitch = true
+        try await ensureExternalSwitch(for: shared, physnet: physnet)
+        let ownSwitch = OVNNaming.externalSwitchName(routerKey: router.routerKey)
+        let attempt = router.uplinkMoveAttempt ?? 0
+        if let refusal = try await settingsLostByMoving(from: ownSwitch, router: router, takingOverVLAN: false) {
+            let refused = UplinkMoveRecord(state: .refused, attempt: attempt, error: "Not moved: \(refusal)")
+            guard refused != record else { return }
+            logger.warning(
+                "Did not move a router to the uplink switch, so the site's hosts don't announce it",
+                metadata: ["router": .string(router.name), "reason": .string(refusal)])
+            try await recordRefusal(refused, on: ownSwitch)
+            return
+        }
+        try await ensureUplinkSwitchOptions(onRouter: router.name)
+        try await movePort(
+            of: router, from: ownSwitch, to: OVNNaming.uplinkSwitchName,
+            record: UplinkMoveRecord(state: .checking, attempt: attempt))
+        try await removeOwnSwitch(of: router)
+        logger.info(
+            "Moved a router to the uplink switch, so that the site's hosts announce it",
+            metadata: ["router": .string(router.name)])
     }
 
     /// Which switch each router with its own uplink address is on, by router key.
@@ -141,7 +212,7 @@ extension NetworkServiceLinux {
         try await ensureUplinkSwitchOptions(onRouter: move.router.name)
         let record = UplinkMoveRecord(
             state: .checking, attempt: attempt, addresses: Set(answering.map(\.address)))
-        try await movePort(of: move, from: move.ownSwitch, to: OVNNaming.uplinkSwitchName, record: record)
+        try await movePort(of: move.router, from: move.ownSwitch, to: OVNNaming.uplinkSwitchName, record: record)
         logger.info("Moved a router to the uplink switch; checking it", metadata: move.metadata)
         try await finish(move, record: record)
     }
@@ -149,14 +220,14 @@ extension NetworkServiceLinux {
     /// Keep the router on the uplink switch if it works there, or move it back.
     private func finish(_ move: RouterMove, record: UplinkMoveRecord) async throws {
         guard let reason = try await problem(with: move, expecting: record.addresses) else {
-            try await removeOwnSwitch(of: move)
+            try await removeOwnSwitch(of: move.router)
             logger.info("The router works on the uplink switch; removed its own", metadata: move.metadata)
             return
         }
         var record = record
         record.state = .movedBack
         record.error = "Moved back: \(reason)"
-        try await movePort(of: move, from: OVNNaming.uplinkSwitchName, to: move.ownSwitch, record: record)
+        try await movePort(of: move.router, from: OVNNaming.uplinkSwitchName, to: move.ownSwitch, record: record)
         logger.error(
             "The router did not work on the uplink switch; moved it back to its own",
             metadata: move.metadata.merging(["reason": .string(reason)]) { $1 })
@@ -202,8 +273,11 @@ extension NetworkServiceLinux {
     }
 
     /// What an operator set on a router's own switch that it would lose on the
-    /// uplink switch, or nil. The first router to move brings the VLAN tag along.
-    private func settingsLostByMoving(from switchName: String, router: DesiredRouter) async throws -> String? {
+    /// uplink switch, or nil. With `takingOverVLAN`, the first router to move
+    /// brings the VLAN tag along. At a routed site that would cut off the others.
+    private func settingsLostByMoving(
+        from switchName: String, router: DesiredRouter, takingOverVLAN: Bool = true
+    ) async throws -> String? {
         guard let ovnManager, let ownSwitch = try await ovnManager.getLogicalSwitch(named: switchName) else {
             throw NetworkError.ovnError("OVN has no logical switch \(switchName)")
         }
@@ -230,7 +304,9 @@ extension NetworkServiceLinux {
             let sharedID = shared.uuid
         else { throw NetworkError.ovnError("\(switchName) or the uplink switch has no localnet port") }
         if own.tag == shared.tag, own.options ?? [:] == shared.options ?? [:] { return nil }
-        guard try await ovnManager.getLogicalSwitch(named: OVNNaming.uplinkSwitchName)?.ports == [sharedID] else {
+        guard takingOverVLAN,
+            try await ovnManager.getLogicalSwitch(named: OVNNaming.uplinkSwitchName)?.ports == [sharedID]
+        else {
             return "the VLAN tag or options of port \(own.name) differ from those of \(shared.name). "
                 + "Set them the same first"
         }
@@ -256,24 +332,25 @@ extension NetworkServiceLinux {
     /// the transaction that deletes its switch. `removeExternalSwitch` deletes the
     /// port first. An agent that stopped after that would leave a `checking` switch
     /// without its VLAN tag, and the next one would check in the wrong VLAN.
-    private func removeOwnSwitch(of move: RouterMove) async throws {
+    private func removeOwnSwitch(of router: DesiredRouter) async throws {
         guard let ovnManager else { throw NetworkError.notConnected("OVN manager not connected") }
+        let name = OVNNaming.externalSwitchName(routerKey: router.routerKey)
         try await deleteConfirmingAbsence(
-            "logical switch \(move.ownSwitch)",
-            delete: { try await ovnManager.deleteLogicalSwitch(named: move.ownSwitch) },
-            exists: { try await ovnManager.getLogicalSwitch(named: move.ownSwitch) != nil })
+            "logical switch \(name)",
+            delete: { try await ovnManager.deleteLogicalSwitch(named: name) },
+            exists: { try await ovnManager.getLogicalSwitch(named: name) != nil })
     }
 
     /// Move the router's switch port and write `record` to its own switch, in one
     /// transaction. The port row stays the same, so OVN sees it change switches
     /// instead of a removal and a new port.
     private func movePort(
-        of move: RouterMove, from: String, to: String, record: UplinkMoveRecord
+        of router: DesiredRouter, from: String, to: String, record: UplinkMoveRecord
     ) async throws {
         guard let ovnManager,
-            let port = try await ovnManager.getLogicalSwitchPort(named: move.router.externalSwitchRouterPortName)?
+            let port = try await ovnManager.getLogicalSwitchPort(named: router.externalSwitchRouterPortName)?
                 .uuid
-        else { throw NetworkError.ovnError("OVN has no port that connects \(move.router.name) to its uplink") }
+        else { throw NetworkError.ovnError("OVN has no port that connects \(router.name) to its uplink") }
         let reference = SwiftOVN.JSONValue.array([.string("uuid"), .string(port)])
         func named(_ name: String) -> OVSDBCondition {
             OVSDBCondition(column: "name", function: "==", value: .string(name))
@@ -293,7 +370,7 @@ extension NetworkServiceLinux {
                 OVNTable.logicalSwitch, where: [named(to)],
                 mutations: [OVSDBMutation(column: "ports", mutator: "insert", value: reference)]),
             .mutate(
-                OVNTable.logicalSwitch, where: [named(move.ownSwitch)],
+                OVNTable.logicalSwitch, where: [named(OVNNaming.externalSwitchName(routerKey: router.routerKey))],
                 mutations: [
                     OVSDBColumnTransactions.removeMapEntries(
                         keys: UplinkMoveRecord.externalIDKeys, column: "external_ids")
