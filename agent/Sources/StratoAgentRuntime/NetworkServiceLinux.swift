@@ -144,6 +144,10 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     /// see `TenantSwitchIdentity` for the tenant side.
     static let externalRoleKey = "strato-role"
     static let externalRoleValue = "external"
+    /// The site's uplink switch. A role of its own, because an agent from before
+    /// STR-436 removes any `external` switch it did not plan, and with it the
+    /// uplink of every router on it.
+    static let uplinkRoleValue = "uplink"
     /// OVN port type for the metadata port (STR-49). `localport` is instantiated
     /// on every chassis by `ovn-controller` and never forwarded across geneve
     /// tunnels, which is what lets one address be published on every switch in a
