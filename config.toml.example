@@ -396,7 +396,9 @@ log_level = "info"
 # The host loses every address on a card that moves to a bridge. So the agent
 # refuses a card that has an address or a route, or that a bond, VLAN or Linux
 # bridge uses. Use a second card, or a VLAN interface that the host doesn't use
-# itself. Without this section you attach a card to the bridge yourself.
+# itself. Without this section you attach a card to the bridge yourself. If the
+# host has only one card, run "strato-agent host-uplink move" instead, which moves
+# the host's addresses to the bridge too (docs/deployment/single-nic-ovn.md).
 #
 # Taking the section out and restarting the agent undoes what the agent added,
 # unless [ovn_uplink] or the site's settings still ask for a bridge.

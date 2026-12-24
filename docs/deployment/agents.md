@@ -168,8 +168,8 @@ server-selected value and a fresh one-time SPIRE join token.
   bootstrap bearer. A previously copied long command remains usable until its
   original expiry; otherwise revoke and recreate the enrollment.
 
-For a single management NIC, read the [OVN setup plan](single-nic-ovn.md).
-The installer does not migrate management networking into OVS.
+The installer doesn't change the host's own network. If the host has only one
+network card, see [Hosts with one network card](single-nic-ovn.md) afterward.
 
 ## One-command install
 

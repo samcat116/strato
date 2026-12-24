@@ -94,9 +94,7 @@ An available artifact does not bypass wire equality or update-bridge rollout
 ordering below. Existing main binaries that baked only `main` have ambiguous
 identity and need explicit operator attention. Publication does not change
 update enrollment or assign an update; an already opted-in rollout still follows
-its configured target when that target's artifacts become available. See the [single-NIC discovery and migration plan](../deployment/single-nic-ovn.md)
-before connecting a management NIC to the provider bridge.
-
+its configured target when that target's artifacts become available. 
 ## The update mechanism (agent side)
 
 `AgentUpdater` (in `StratoAgentCore`) performs the swap:

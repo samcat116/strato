@@ -37,6 +37,8 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     var uplinkPortNames: [UUID: String] = [:]
     /// Keeps VMs away from this host's own services at a routed site (STR-444).
     let uplinkFirewall: UplinkFirewall
+    /// Says when an operator is moving the host's only card (STR-440).
+    let hostUplinkMoves = HostUplinkMoveStore.standard
     /// Absolute paths to iproute2's `ip` and `tc`, plus procps's `sysctl`,
     /// resolved once at agent start. The sandbox netns path invokes them directly
     /// rather than through `/usr/bin/env` like the host-namespace path does: a
