@@ -51,7 +51,7 @@ struct GatewayChassisPlanTests {
         #expect(try localSteps([]) == [.create(target("here"))])
         #expect(try localSteps([row("here")]).isEmpty)
         // The host got a new system-id, or the role moved here.
-        #expect(try localSteps([row("old")]) == [.create(target("here")), .delete(uuid: "row-old")])
+        #expect(try localSteps([row("old")]) == [.update(uuid: "row-old", target("here"))])
         // The settings were removed.
         #expect(
             try localSteps([row("there", 3, site: true), row("here", 2, site: true)])
@@ -118,6 +118,41 @@ struct GatewayChassisPlanTests {
         #expect(GatewayChassisPlan.order(routerKey: "p", hosts: ["nc"], networkController: "nc") == ["nc"])
         let many = GatewayChassisPlan.order(routerKey: "p", hosts: ["a", "b", "c", "d", "nc"], networkController: "nc")
         #expect(many.count == GatewayChassisPlan.maxHosts && !many.contains("nc"))
+    }
+
+    // MARK: - A site with two usable gateway hosts
+
+    /// OVN would stop using the one that is left when the other fails.
+    @Test("With two usable hosts, a router is bound to one at a time")
+    func twoHosts() {
+        func host(
+            _ existing: [GatewayChassisBinding] = [], current: String? = nil, unreachable: Set<String> = []
+        ) -> [GatewayChassisTarget]? {
+            GatewayChassisPlan.targets(
+                routerKey: "p", siteHosts: ["a", "nc"], networkController: "nc", existing: existing,
+                current: current, unreachable: unreachable)
+        }
+        #expect(host() == [target("a", 3, site: true)])
+        #expect(host(unreachable: ["a"]) == [target("nc", 3, site: true)])
+        // A sync leaves the gateway where it is. The watch moves it.
+        #expect(host([row("nc", 3, site: true)]) == [target("nc", 3, site: true)])
+        #expect(host([row("a", 3, site: true)], unreachable: ["a"]) == [target("a", 3, site: true)])
+        // From the rows of an older agent, or of a third host that is out now.
+        #expect(host([row("a", 3, site: true), row("nc", 2, site: true)]) == [target("a", 3, site: true)])
+        #expect(
+            host([row("a", 3, site: true), row("nc", 2, site: true)], current: "nc") == [target("nc", 3, site: true)])
+        #expect(host([row("b", 3, site: true)], current: "b") == [target("a", 3, site: true)])
+    }
+
+    @Test("One row moves to its new host in one step")
+    func oneRowMovesInOneStep() {
+        #expect(
+            GatewayChassisPlan.steps(targets: [target("b", 3, site: true)], existing: [row("a", 3, site: true)])
+                == [.update(uuid: "row-a", target("b", 3, site: true))])
+        // Not an operator's.
+        #expect(
+            GatewayChassisPlan.steps(targets: [target("b", 3, site: true)], existing: [row("a", 3, managed: false)])
+                == [.create(target("b", 3, site: true))])
     }
 
     // MARK: - From one order to the next

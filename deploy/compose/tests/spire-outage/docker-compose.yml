@@ -17,7 +17,7 @@ services:
 
   # Stands in for Envoy: uid 101, asking the same socket for its certificate.
   client:
-    image: strato-spire-helper:local
+    image: strato-spire-helper:${SPIRE_VERSION:-1.16.1}
     command: ["sleep", "infinity"]
     user: "101"
     init: true

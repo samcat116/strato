@@ -215,7 +215,7 @@ actor WorkloadPlacementService {
                 // of the agent's desired state and every sync path carries it.
                 try await WorkloadResourceClassService.requireHostReadiness(
                     currentVM.resourceClass,
-                    backend: currentVM.hypervisorType == .qemu ? .qemuVM : nil, agentID: selectedAgentId, on: tx)
+                    backend: currentVM.hypervisorType.resourceClassBackend, agentID: selectedAgentId, on: tx)
                 guard let selectedAgent = storageEligibleAgents.first(where: { $0.id == selectedAgentId }) else {
                     throw Abort(.conflict, reason: "Selected agent is no longer an eligible class placement")
                 }
@@ -517,6 +517,8 @@ actor WorkloadPlacementService {
             let (agents, runningVMCounts, instant) = try await (
                 onlineAgents, groupedCounts, clusterInstant
             )
+            // Read after the rows, so telemetry they carry is never in its future.
+            let evidenceInstant = try await ClusterClock.read(on: db)
 
             // Fail open on nil (store unavailable): the rows said online, and
             // refusing all placement would couple VM creation to Valkey harder
@@ -564,6 +566,7 @@ actor WorkloadPlacementService {
                     supportsSandboxNetworking: agent.effectiveSandboxNetworkingCapable(at: instant),
                     supportsVTPM: agent.tpmCapable,
                     supportsVsock: agent.supportsVsock,
+                    burstableEvidence: BurstableHostEvidence(agent: agent, evaluatedAt: evidenceInstant.date),
                     availableCPUMicroUnits: capacity.cpuMicroUnits
                 )
             }

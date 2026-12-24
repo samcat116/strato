@@ -93,7 +93,6 @@ enum WorkloadResourceClassService {
             let agent = try await Agent.find(agentID, on: db),
             let committed = try await VM.find(vm.id, on: db)
         else { return nil }
-        try requireGrowthAvailable(vm: committed, cpu: cpu, memory: memory)
         if committed.resourceClass?.policy.kind == .burstable, cpu <= committed.cpu, memory <= committed.memory {
             return nil
         }
@@ -112,7 +111,7 @@ enum WorkloadResourceClassService {
         if let snapshot = committed.resourceClass, snapshot.policy.kind == .burstable {
             let current = try await currentPolicy(snapshot, on: db)
             try await requireHostReadiness(
-                current, backend: vm.hypervisorType == .qemu ? .qemuVM : nil, agentID: try agent.requireID().uuidString,
+                current, backend: vm.hypervisorType.resourceClassBackend, agentID: try agent.requireID().uuidString,
                 on: db)
         }
         if let admission = try await growth(
@@ -156,7 +155,7 @@ enum WorkloadResourceClassService {
     }
 
     /// Host readiness is necessary evidence, not proof of a workload's applied limits.
-    /// The runtime must separately guard pre-execution enforcement/readback by generation.
+    /// The runtime separately guards pre-execution enforcement/readback by generation.
     static func hostRefusal(
         _ snapshot: WorkloadResourceClassSnapshot, backend: WorkloadResourceClassBackend, agent: Agent, now: Date
     ) -> String? {
@@ -164,14 +163,7 @@ enum WorkloadResourceClassService {
         guard agent.$site.id == UUID(uuidString: snapshot.siteID) else {
             return "Resource class does not belong to the selected agent's site"
         }
-        let evidence = (agent.resourceClassEnforcement ?? []).filter { $0.backend == backend }
-        guard evidence.count == 1, evidence[0].supportsBurstable else {
-            return "Selected backend lacks complete STR272 enforcement evidence"
-        }
-        guard let receivedAt = agent.resourceTelemetryReceivedAt else {
-            return "Burstable admission requires control-plane-received pressure telemetry"
-        }
-        return snapshot.policy.admissionRefusal(telemetry: agent.resourceTelemetry, now: now, receivedAt: receivedAt)
+        return BurstableHostEvidence(agent: agent, evaluatedAt: now).refusal(of: snapshot.policy, backend: backend)
     }
 
     static func requireHostReadiness(
@@ -180,7 +172,7 @@ enum WorkloadResourceClassService {
     ) async throws {
         guard let snapshot, snapshot.policy.kind == .burstable else { return }
         guard let backend else {
-            throw Abort(.unprocessableEntity, reason: "Ordinary Firecracker VMs cannot enforce the burstable class")
+            throw unenforceableBackend
         }
         guard let id = UUID(uuidString: agentID), let agent = try await Agent.find(id, on: db), agent.status == .online
         else {
@@ -190,18 +182,21 @@ enum WorkloadResourceClassService {
         if let refusal = hostRefusal(snapshot, backend: backend, agent: agent, now: now.date) {
             throw Abort(
                 .unprocessableEntity,
-                reason: "Resource class \(snapshot.classID) revision \(snapshot.revision): \(refusal)")
+                reason: "Host \(agent.name) cannot take burstable work: \(refusal)")
         }
     }
 
-    static func requireGrowthAvailable(vm: VM, cpu: Int, memory: Int64) throws {
-        guard vm.resourceClass?.policy.kind == .burstable,
-            cpu > vm.cpu || memory > vm.memory
-        else { return }
-        throw Abort(
-            .unprocessableEntity,
-            reason: "Burstable growth is unavailable until verified STR272 runtime enforcement is installed")
+    /// Refuses a class at the API that no host could ever enforce for this hypervisor.
+    static func requireEnforceable(
+        _ snapshot: WorkloadResourceClassSnapshot?, hypervisorType: HypervisorType
+    ) throws {
+        guard snapshot?.policy.kind == .burstable, hypervisorType.resourceClassBackend == nil else { return }
+        throw unenforceableBackend
     }
+
+    private static let unenforceableBackend = Abort(
+        .unprocessableEntity,
+        reason: "The burstable class needs a QEMU VM or a sandbox; this hypervisor cannot enforce its limits")
 
     static func resolve(
         _ reference: WorkloadResourceClassReference?, project: Project, req: Request
@@ -221,14 +216,46 @@ enum WorkloadResourceClassService {
         else {
             throw Abort(.notFound, reason: "Resource class not found")
         }
-        // STR272 must replace this gate only after pre-execution enforcement,
-        // ownership and effective readback are complete for every selected backend.
-        guard snapshot.policy.kind == .guaranteed else {
-            throw Abort(
-                .unprocessableEntity,
-                reason:
-                    "Burstable admission is unavailable until verified STR272 runtime enforcement is installed")
-        }
         return snapshot
+    }
+}
+
+extension HypervisorType {
+    /// The backend that enforces resource classes for this kind of VM. Ordinary
+    /// Firecracker VMs run without a jailer and Apple VMs without cgroups, so
+    /// neither has one. Sandboxes always use `jailedFirecrackerSandbox`.
+    var resourceClassBackend: WorkloadResourceClassBackend? { self == .qemu ? .qemuVM : nil }
+}
+
+/// What a host last reported about its ability to take burstable work.
+struct BurstableHostEvidence: Sendable {
+    let enforcement: [WorkloadResourceClassEnforcement]
+    let telemetry: HostResourceTelemetry?
+    let telemetryReceivedAt: Date?
+    /// Cluster time at which the evidence is judged; never earlier than the read.
+    let evaluatedAt: Date
+
+    init(agent: Agent, evaluatedAt: Date) {
+        enforcement = agent.resourceClassEnforcement ?? []
+        telemetry = agent.resourceTelemetry
+        telemetryReceivedAt = agent.resourceTelemetryReceivedAt
+        self.evaluatedAt = evaluatedAt
+    }
+
+    /// Why this host takes no new burstable work right now; nil when it does.
+    func refusal(of policy: WorkloadResourceClassPolicy, backend: WorkloadResourceClassBackend) -> String? {
+        guard Self.supports(backend, enforcement: enforcement) else {
+            return "its agent has not confirmed that it can enforce burstable limits"
+        }
+        guard let telemetryReceivedAt else { return "it has not reported its CPU and memory pressure yet" }
+        return policy.admissionRefusal(telemetry: telemetry, now: evaluatedAt, receivedAt: telemetryReceivedAt)
+    }
+
+    /// Exactly one complete record: a duplicate makes the evidence ambiguous.
+    static func supports(
+        _ backend: WorkloadResourceClassBackend, enforcement: [WorkloadResourceClassEnforcement]
+    ) -> Bool {
+        let records = enforcement.filter { $0.backend == backend }
+        return records.count == 1 && records[0].supportsBurstable
     }
 }

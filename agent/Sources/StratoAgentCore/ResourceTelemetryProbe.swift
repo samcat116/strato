@@ -93,7 +93,7 @@ public struct ResourceTelemetryProbe: Sendable {
                 // root. QEMU applied limits stay unknown until its stable
                 // ownership authority supplies one. Jailer paths are explicit.
                 limitsEvidence[target.workloadID] = .sample(
-                    limits: limits, ownedPath: target.directCgroupPath,
+                    limits: limits, boundary: target.directCgroupPath.map(BurstableCgroupBoundary.init(path:)),
                     pageSize: BurstableCgroupEnforcement.hostPageSizeBytes, readFile: read)
             }
         }

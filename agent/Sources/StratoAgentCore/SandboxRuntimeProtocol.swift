@@ -65,6 +65,10 @@ public protocol SandboxRuntimeService: Sendable {
     /// follow the latest host identity-range evidence.
     func updateJailerBlockedReason(_ reason: String?) async
 
+    /// Refresh what the host can prove about burstable limits. Without it a
+    /// runtime refuses burstable sandboxes.
+    func updateBurstableEnforcement(_ enforcement: WorkloadResourceClassEnforcement) async
+
     /// Materialize the sandbox's rootfs from its OCI image and define the
     /// microVM (ends "exists, not running" — `SandboxStatus.stopped`).
     func createSandbox(
@@ -272,13 +276,13 @@ extension SandboxRuntimeService {
         sandboxId: String, application: ResourceEnforcementProducer.Application,
         desired: BurstableResourceLimits
     ) async -> WorkloadResourceLimitsEvidence {
-        .sample(limits: desired, ownedPath: nil, pageSize: BurstableCgroupEnforcement.hostPageSizeBytes)
+        .sample(limits: desired, boundary: nil, pageSize: BurstableCgroupEnforcement.hostPageSizeBytes)
     }
 
     public func resourceLimitsEvidence(sandboxId: String, desired: BurstableResourceLimits) async
         -> WorkloadResourceLimitsEvidence
     {
-        .sample(limits: desired, ownedPath: nil, pageSize: BurstableCgroupEnforcement.hostPageSizeBytes)
+        .sample(limits: desired, boundary: nil, pageSize: BurstableCgroupEnforcement.hostPageSizeBytes)
     }
     public var requiresJailUID: Bool { false }
     public func leaseJailUID(for sandboxId: String) async throws -> SandboxJailUIDLease? { nil }
@@ -290,6 +294,7 @@ extension SandboxRuntimeService {
     public func releaseJailUID(for sandboxId: String) async throws {}
     public func prepareJailUIDRelease(for sandboxId: String, jailUID: UInt32?) async throws {}
     public func updateJailerBlockedReason(_ reason: String?) async {}
+    public func updateBurstableEnforcement(_ enforcement: WorkloadResourceClassEnforcement) async {}
     public func deleteSandbox(sandboxId: String, jailUID: UInt32?) async throws {
         try await deleteSandbox(sandboxId: sandboxId)
     }

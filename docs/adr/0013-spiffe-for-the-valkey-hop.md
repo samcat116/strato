@@ -59,7 +59,7 @@ The cost is that Valkey now also depends on Envoy and on the SPIRE agent.
 ## Evidence
 
 [`deploy/compose/tests/valkey-spiffe/run.sh`](https://github.com/samcat116/strato/tree/main/deploy/compose/tests/valkey-spiffe)
-runs this matrix on SPIRE 1.9.6, Envoy 1.40.2 and Valkey 9.1.5, with
+runs this matrix on SPIRE 1.16.1, Envoy 1.40.2 and Valkey 9.1.5, with
 certificates that live 40 seconds and a CA that lives 2 minutes.
 
 | Case | Result |

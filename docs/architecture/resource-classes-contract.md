@@ -1,8 +1,9 @@
 # Workload resource classes: STR267 / STR272 contract
 
-Status: shared wire v67 and ratio bounds accepted by parent; gated model implemented. No capability may be
-advertised and no burstable workload may be admitted until STR272 has complete
-runtime enforcement and effective readback for the selected backend.
+Status: active. Burstable can be assigned to QEMU VMs and sandboxes, on hosts
+that report complete enforcement for that backend. [Burstable runtime
+enforcement](./burstable-runtime.md) covers the host side, and
+[Using burstable](#using-burstable) what to expect from it.
 
 STR267 is stacked on STR265 PR1444, exact head
 `be5c7f10b2bddc290bd4841c80cb0152ee91d24f`. Issues #1246 and #1251 govern the
@@ -39,9 +40,34 @@ and manifests resolve to this behavior. They do not imply burstable, and must
 not cause a runtime policy rewrite during adoption. Unknown, corrupt, cross-site,
 or unsupported explicit references fail closed rather than becoming guaranteed.
 Proposed initial burstable defaults are CPU ratio 4, memory ratio 1, weight 100,
-and memory-high percent 80. Ratio bounds above are accepted policy ceilings, not safe overcommit recommendations;
+and memory-high percent 99. Ratio bounds above are accepted policy ceilings, not safe overcommit recommendations;
 apply the values consistently to API, clients, persistence,
 and wire decoding before accepting configurable policies.
+
+## Using burstable
+
+Burstable suits workloads that are mostly idle. By default it shares CPU only:
+four vCPUs take one physical CPU of a host's capacity, while memory is reserved
+in full.
+
+- **CPU under contention follows the weight, not the vCPU count.** Every
+  workload, guaranteed ones included, has weight 100 unless its class says
+  otherwise. On a busy host, a 1-vCPU burstable VM and an 8-vCPU guaranteed VM
+  therefore get the same share. Give burstable a lower `cpuWeight` where
+  guaranteed workloads must come first. Unused CPU is always free to take.
+- **Raising `memoryAllocationRatio` above 1 shares memory too.** Lower
+  `memoryHighPercent` with it, for example to 80, so that a host slows down
+  workloads that near their grant before it runs short.
+- **Leave `memoryHighPercent` at 99 while memory is reserved 1:1.** Above the
+  threshold the kernel delays every new page. On a host without swap it cannot
+  reclaim guest memory, so the guest nearly stops: in a test with the threshold
+  at 80%, filling the next few percent took longer than filling the first 80%.
+  Linux guests fill free memory with file cache, so most reach the threshold
+  sooner or later, and the stalls also raise the host's memory pressure, which
+  makes the host refuse more burstable work.
+- **A pressured host refuses new burstable work and growth**, and says which
+  limit it is over. Guaranteed placement is unaffected, and nothing already
+  running is moved or stopped.
 
 ## Runtime limits and arithmetic
 
@@ -153,9 +179,8 @@ Registration's optional `resourceClassEnforcement` array has entries with
 `backend` (`qemuVM` or `jailedFirecrackerSandbox`), `controllersDelegated`,
 `stableOwnership`, `preExecutionEnforcement`, and `effectiveReadback`.
 `supportsBurstable` requires all four booleans. Nil/empty is unsupported.
-This branch sends none and retains unconditional burstable refusal until the
-complete STR272 runtime is integrated and validated. Listing root controllers
-or setting one backend flag cannot enable placement.
+The agent derives them from the host each time it registers. Listing root
+controllers or setting one backend flag cannot enable placement.
 
 ## Exact source integration points
 
@@ -179,21 +204,24 @@ or setting one backend flag cannot enable placement.
 - `control-plane/Sources/App/Services/DesiredStateAssembler.swift` must read
   persisted admitted snapshots instead of repricing from the mutable catalog.
 
-## Gated implementation and activation boundary
+## Assignment and accounting
 
 The site API exposes immutable guaranteed and configurable burstable catalog
 entries through the existing site permissions. Class references in VM/sandbox
 creation are site-scoped and checked against the project's root organization.
 `strato resource-class list/configure --site <UUID>` uses this catalog; creation
 commands accept `--resource-class-site` and `--resource-class-id` together. The
-UI exposes catalog configuration and guaranteed selection, and disables
-burstable selection. Both detail views expose the admitted class revision.
+UI offers both classes per site and disables burstable where no online host can
+enforce it. Both detail views expose the admitted class revision and what the
+workload reserves on its host. A site reports the backends its online hosts can
+enforce as `burstableBackends`.
 
 Migration columns are optional, with no workload backfill or repricing. API
-assignment, scheduler placement, positive VM growth, and agent realization each
-refuse burstable. The class snapshot and aggregate ledger round-trip through
-models, canonical specs, and manifests. No enabled path admits a discounted
-commitment. Placement holds the workload row lock and a shared site catalog lock through
+assignment refuses burstable for ordinary Firecracker VMs, which have no owned
+cgroup. Placement, positive VM growth and agent realization each refuse it on a
+host without complete enforcement, and placement and growth also refuse it while
+the host is under pressure. The class snapshot and aggregate ledger round-trip through
+models, canonical specs, and manifests. Placement holds the workload row lock and a shared site catalog lock through
 selection and persistence of owner, snapshot and admitted ledger. Repeating a
 committed placement preserves its owner and pricing. Growth plans from the
 freshly locked row and preserves the old aggregate's pricing; sizing, snapshot,
@@ -202,18 +230,14 @@ row missing its ledger cannot infer historical pricing. Lifecycle and metadata
 saves refresh the admitted state so stale models cannot overwrite it.
 Guaranteed uses its existing host physical-footprint path even when a ledger
 is present, and historical nil rows remain unchanged.
-This draft does not claim that runtime activation or full #1246 acceptance
-criteria are complete. STR272 remains the activation dependency.
 
-## Remaining activation evidence
+## Host evidence
 
 `hostRefusal` requires exactly one complete enforcement record for the selected
 backend and site, plus fresh CPU/memory PSI measured by control-plane receipt
 time. Repeated identical samples retain their prior receipt time. The host
-readiness predicate is necessary evidence; helper tests do not prove kernel
-enforcement or a workload's applied limits. The runtime owner must specify
-backend evidence lifetime/invalidation and its generation-guarded workload
-application/readback contract before activation.
+readiness predicate says what the host can do; the acknowledgements below say
+what was applied to one workload.
 
 Generation-specific growth claims use
 `<workload UUID>:growth:<generation>:<mutation UUID>`, so a retry within an
@@ -222,7 +246,8 @@ when an aborted transaction's next generation is reused. The delta is the positi
 admitted aggregate. The producer reserves the positive delta inside the locked mutation before
 committing sizing, snapshot, ledger, quota and generation. Rollback cleanup
 only targets its mutation-owned claim; uncertain commit outcomes retain it.
-This producer is behind the unchanged burstable gate.
+A workload that was deleted or moved never acknowledges its last growth, so a
+complete inventory that no longer lists it releases those claims.
 
 ### Agreed coherent acknowledgement (wire67)
 
@@ -287,9 +312,6 @@ rollback; it is not a successful-enforcement acknowledgement.
 
 STR267 owns canonical DTOs and CP consumption; STR272 owns coherent production
 and runtime acknowledgement; STR266 owns detailed desired/applied telemetry.
-Production activation remains disabled pending stable QEMU ownership, complete
-backend enforcement evidence and actual kernel acceptance. The coordinator
-owns integration and eventual activation.
 
 Independent database regressions cover concurrent mixed-revision growth,
 rollback of snapshot/ledger/sizing/generation, catalog lock serialization,
@@ -331,4 +353,4 @@ until after S2 registers: it cannot restore predecessor capacity, release
 pending charges or poison S2's boot binding. A stale S1 heartbeat is rejected
 as well. STR272 producer correction `8ab18dda` now filters running, error-free and
 phase-free observed entries consistently with the consumer. The receipt-time
-provenance correction adds no shared fields. Activation remains disabled.
+provenance correction adds no shared fields.

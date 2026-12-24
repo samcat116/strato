@@ -8,11 +8,17 @@
 #                        and accepts only spiffe://strato.local/valkey
 name: strato-valkey-spiffe-lab
 
+# The deployment's image and version.
+x-spire-helper: &spire-helper
+  build:
+    context: ../../spiffe
+    args:
+      SPIRE_VERSION: ${SPIRE_VERSION:-1.16.1}
+  image: strato-spire-helper:${SPIRE_VERSION:-1.16.1}
+
 services:
   spire-server:
-    build:
-      context: ../../spiffe
-    image: strato-spire-helper:local
+    <<: *spire-helper
     command: ["spire-server", "run", "-config", "/lab/spire-server.conf"]
     volumes:
       - ./spire-server.conf:/lab/spire-server.conf:ro
@@ -24,7 +30,7 @@ services:
       retries: 60
 
   spire-bootstrap:
-    image: strato-spire-helper:local
+    <<: *spire-helper
     command: ["bash", "/lab/bootstrap.sh"]
     volumes:
       - ./bootstrap.sh:/lab/bootstrap.sh:ro
@@ -37,11 +43,12 @@ services:
 
   # The deployment's own entrypoint, unchanged.
   spire-agent-cp:
-    image: strato-spire-helper:local
+    <<: *spire-helper
     command: ["bash", "/spiffe/agent-cp-entrypoint.sh"]
     pid: host
     volumes:
       - ../../spiffe:/spiffe:ro
+      - spire_server_api:/tmp/spire-server/private:ro
       - handoff:/handoff:ro
       - spire_sockets:/run/spire/agent/sockets
     depends_on:
@@ -52,7 +59,7 @@ services:
   # Valkey and control-plane images both run as uid 999, so a unix:uid:999
   # selector could not tell them apart.
   valkey-svid:
-    image: strato-spire-helper:local
+    <<: *spire-helper
     user: "10101:1000"
     command: ["bash", "/lab/write-svid.sh"]
     volumes:

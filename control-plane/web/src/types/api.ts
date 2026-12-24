@@ -136,6 +136,7 @@ export type AgentEnrollmentListItem = OpenAPISchemas["AgentEnrollmentListItem"];
 export type SiteStatus = OpenAPISchemas["SiteStatus"];
 
 export type Site = OpenAPISchemas["SiteDetail"];
+export type WorkloadResourceClassReference = OpenAPISchemas["WorkloadResourceClassReference"];
 export type CreateSiteRequest = OpenAPISchemas["CreateSiteRequest"];
 export type UpdateSiteRequest = OpenAPISchemas["UpdateSiteRequest"];
 export type SiteUplink = OpenAPISchemas["SiteUplink"];
