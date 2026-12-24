@@ -21,6 +21,7 @@ struct AdvertiserRouterTests {
     func options() {
         let router = AdvertiserRouter(chassis: "h1")
         #expect(router.options["chassis"] == "h1")
+        #expect(router.options["dynamic-routing-redistribute"] == "lb,nat")
         #expect(router.options["dynamic-routing-redistribute-local-only"] == "true")
         #expect(router.options["dynamic-routing-vrf-id"] == "4200")
     }

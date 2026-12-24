@@ -44,15 +44,18 @@ struct LoadBalancerReconcilerTests {
             ])
     }
 
-    private func network(loadBalancers: [DesiredLoadBalancer]) -> DesiredNetworkState {
+    private func network(
+        loadBalancers: [DesiredLoadBalancer], externalAccess: Bool = true, floatingIPs: [DesiredFloatingIP] = []
+    ) -> DesiredNetworkState {
         DesiredNetworkState(
             networkId: vipNetworkID,
             name: "frontend",
             subnet: "10.0.0.0/24",
             gateway: "10.0.0.1",
             routerKey: "project-1",
-            externalAccess: true,
+            externalAccess: externalAccess,
             generation: 1,
+            floatingIPs: floatingIPs,
             loadBalancers: loadBalancers)
     }
 
@@ -235,6 +238,24 @@ struct LoadBalancerReconcilerTests {
         #expect(await actuator.rowCount() == 1)
     }
 
+    @Test("Floating IPs that lead to a load balancer become addresses of it")
+    func passesOutsideAddresses() async throws {
+        let floatingIPs = [
+            DesiredFloatingIP(externalIP: "203.0.113.51", logicalIP: "10.0.0.10"),
+            DesiredFloatingIP(externalIP: "203.0.113.50", logicalIP: "10.0.0.10"),
+            DesiredFloatingIP(externalIP: "203.0.113.9", logicalIP: "10.0.0.9", vmId: vmID, nicIndex: 0),
+        ]
+        for (externalAccess, expected) in [(true, ["203.0.113.50", "203.0.113.51"]), (false, [])] {
+            let actuator = FakeLoadBalancerActuator(backendHealth: [])
+            _ = await LoadBalancerReconciler.reconcileWithOutcome(
+                networks: [
+                    network(loadBalancers: [desired()], externalAccess: externalAccess, floatingIPs: floatingIPs)
+                ],
+                actuator: actuator, logger: Logger(label: "LoadBalancerReconcilerTests"))
+            #expect(await actuator.outsideAddresses == expected)
+        }
+    }
+
     @Test("A stale network payload protects all load balancers owned by that network")
     func protectsLoadBalancersForStaleNetwork() async throws {
         let actuator = FakeLoadBalancerActuator(backendHealth: [])
@@ -263,6 +284,7 @@ private actor FakeLoadBalancerActuator: LoadBalancerActuator {
     private var rows: [String: ManagedLoadBalancerObservation] = [:]
     private var creations = 0
     private var removals = 0
+    private(set) var outsideAddresses: [String]?
     private let backendHealth: [ObservedLoadBalancerBackend]
     private let failingRemovalRows: Set<String>
 
@@ -284,11 +306,13 @@ private actor FakeLoadBalancerActuator: LoadBalancerActuator {
 
     func ensureLoadBalancer(
         _ desired: DesiredLoadBalancer,
+        outsideAddresses: [String],
         networkID: UUID,
         routerName: String,
         switchNames: Set<String>,
         existing: ManagedLoadBalancerObservation?
     ) -> String {
+        self.outsideAddresses = outsideAddresses
         let rowUUID: String
         if let existing {
             rowUUID = existing.rowUUID
