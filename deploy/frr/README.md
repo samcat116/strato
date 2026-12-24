@@ -1,5 +1,9 @@
 # FRR for floating-IP BGP advertisement (issue #344)
 
+> At a BGP site ([ADR 0017](../../docs/adr/0017-routed-site-uplinks.md)) the agent
+> writes FRR's config itself, and nothing on this page applies. This page is for
+> the older `[ovn_dynamic_routing]` setup.
+
 OVN's native dynamic routing (≥ 25.03) advertises floating IPs and tenant
 routes northbound — but **OVN does not speak BGP**. On each egress host (the
 site's network-controller agent, which holds the gateway chassis), an FRR

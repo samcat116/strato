@@ -1302,6 +1302,16 @@ struct AgentConfigTests {
         }
     }
 
+    @Test("[frr] manage turns off writing FRR's config, and is on when absent")
+    func frrSection() async throws {
+        let base = "control_plane_url = \"ws://toml:8080/agent/ws\"\n"
+        #expect(try await loadConfig(toml: base).manageFRR == nil)
+        #expect(try await loadConfig(toml: base + "\n[frr]\nmanage = false\n").manageFRR == false)
+        await #expect(throws: AgentConfigError.self) {
+            _ = try await loadConfig(toml: base + "\n[frr]\nmanaged = false\n")
+        }
+    }
+
     private func loadConfig(toml: String) async throws -> AgentConfig {
         try await withTempDirectory { directory in
             let path = directory.appendingPathComponent("config.toml").path

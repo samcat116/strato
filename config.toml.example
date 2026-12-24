@@ -431,6 +431,19 @@ log_level = "info"
 # # Optional - defaults to 1024
 # rate_limit_pps = 1024
 
+# FRR, the routing daemon (Linux, network_mode = "ovn" only)
+#
+# At a BGP site the agent writes /etc/frr/frr.conf and reloads FRR, so this host
+# peers with the site's upstream routers over the links in [host_uplink]. It
+# needs FRR 10.0 or later with frr-pythontools, and bgpd and bfdd turned on in
+# /etc/frr/daemons. At other sites the agent doesn't touch FRR.
+#
+# [frr]
+# # False leaves FRR to you: the agent never reads or changes its config.
+# # Even when true, the agent leaves a config alone that it didn't write.
+# # Optional - defaults to true
+# manage = true
+
 # OVN native dynamic routing (issue #344): advertise floating IPs and tenant
 # routes northbound over BGP. Requires OVN >= 25.03 on this host plus an
 # operator-configured FRR daemon (with `redistribute connected` in the VRF

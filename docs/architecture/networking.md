@@ -1139,6 +1139,42 @@ described under Phase 3 with one uplink layout per site. Every host gets the
 uplink and announces its own addresses, and gateways fail over between hosts. It
 is accepted but not built yet.
 
+### FRR's config at a BGP site
+
+At a BGP site ([ADR 0017](../adr/0017-routed-site-uplinks.md)), the agent on every
+host writes FRR's config (STR-435). The site gives the AS number and the address
+pools, and `[host_uplink]` in the agent's config gives the host's loopback and its
+upstream links. The control plane doesn't offer this site type yet.
+
+- **Sessions.** Each link gets a BGP session without addresses, or one to the
+  neighbor's address when the link names one. Every session has BFD and its own
+  timers (3 and 9 seconds). Routes with the same path length are used together,
+  over all links. A session to an IPv4 or IPv6 address carries only that family.
+- **Announcements.** The host announces its loopback and the routes in kernel
+  table 4200. The outbound filter lets through only the host's own loopback and
+  single addresses (`/32` and `/128`) from the site's pools, and only routes that
+  start on this host. Without that last part a host with two links would pass one
+  router's routes on to the other.
+- **Loading.** The agent checks a new config with `vtysh -C`, loads it with
+  FRR's `frr-reload.py`, and only then saves it as `/etc/frr/frr.conf`. The
+  script changes only the lines that differ, so other sessions stay up. If the
+  config fails to load, the agent puts the saved one back and waits 10 minutes
+  before it tries the same one again. FRR and the host therefore always start
+  from a config that worked, also when the control plane can't be reached.
+- **Ownership.** The agent replaces the file that FRR's packages install, and
+  never a config that someone else wrote. `manage = false` under `[frr]` keeps
+  the agent away from FRR. When a site stops being a BGP site, the agent leaves
+  FRR as it is, because the host may have no other way to the control plane.
+
+The agent doesn't roll back a config that loads and then doesn't connect, such as
+one with an AS number the upstream router refuses.
+
+FRR must be 10.0 or later, which `redistribute table-direct` needs, with `bgpd`
+and `bfdd` turned on in `/etc/frr/daemons`. `frr-reload.py` undoes every line that
+the config file doesn't have, including the ones FRR adds by itself. A change to
+the generated config should therefore be compared with `show running-config` on a
+real FRR.
+
 ## Phased roadmap
 
 Ordered by dependency. Priorities noted; the top product ask is **multi-node

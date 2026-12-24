@@ -21,7 +21,10 @@ Systemd remains the process supervisor for ordinary host services. Ceph daemon
 lifecycle remains with cephadm. The generic systemd adapter must not start or
 stop individual MON, MGR, or OSD units. Operator-managed FRR begins as
 `observeOnly`; Strato may own it only when site configuration explicitly makes
-Strato authoritative for the FRR configuration.
+Strato authoritative for the FRR configuration. At a BGP site the agent already
+writes that configuration (see
+[networking](networking.md#frr-s-config-at-a-bgp-site)), but not the service
+itself: it never starts or restarts FRR.
 
 Module construction may derive desired state and an allowed ownership mode from
 typed configuration. The initial SPIRE, libvirt, and OVN/OVS registry is fixed

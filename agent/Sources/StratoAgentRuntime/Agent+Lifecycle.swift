@@ -115,6 +115,9 @@ extension Agent {
                         logger: logger)
                 }
                 self.resolverSupervisor = resolverSupervisor
+                if configuration.managesFRR {
+                    frrConfigurator = FRRConfigurator(host: FRRHost(), logger: logger)
+                }
                 networkService = NetworkServiceLinux(
                     nbConnection: configuration.ovnNorthbound, nbTLS: configuration.ovnNorthboundTLS,
                     chassisConfig: configuration.ovnChassisConfig,

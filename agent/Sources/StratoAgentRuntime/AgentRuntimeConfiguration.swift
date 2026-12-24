@@ -84,4 +84,6 @@ struct AgentRuntimeConfiguration: Sendable {
     // receives guests when the tunnel address is not the right one.
     var liveMigrationEnabled = true
     var liveMigrationEndpoint: PeerEndpoint?
+    // Whether the agent writes FRR's config at a BGP site (STR-435).
+    var managesFRR = true
 }

@@ -64,6 +64,7 @@ extension AgentConfig {
         ["host_uplink", "links"],
         ["host_uplink", "bridge"],
         ["host_uplink", "physnet"],
+        ["frr", "manage"],
         ["ovn_uplink", "external_cidr"],
         ["ovn_uplink", "gateway"],
         ["ovn_uplink", "bridge"],
@@ -99,6 +100,7 @@ extension AgentConfig {
         ["ovn_northbound_tls"],
         ["spiffe"],
         ["host_uplink"],
+        ["frr"],
         ["ovn_uplink"],
         ["ovn_dynamic_routing"],
         ["resolver"],
@@ -425,6 +427,8 @@ extension AgentConfig {
 
         let hostUplink = try await hostUplink(from: values.scoped(to: "host_uplink"), ovnUplink: ovnUplink)
 
+        let manageFRR = try await values.scoped(to: "frr").bool("manage")
+
         // Parse OVN native dynamic routing from its scoped values (issue #344).
         let routingValues = values.scoped(to: "ovn_dynamic_routing")
         let routingEnabled = try await routingValues.bool("enabled")
@@ -571,6 +575,7 @@ extension AgentConfig {
             sandboxWarmCacheMaxSizeGB: sandboxWarmCacheMaxSizeGB,
             hypervisorType: hypervisorType,
             hostUplink: hostUplink,
+            manageFRR: manageFRR,
             ovnUplink: ovnUplink,
             ovnDynamicRouting: ovnDynamicRouting,
             resolver: resolver,
