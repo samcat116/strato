@@ -25,6 +25,12 @@ import { describeCephCapacity } from "@/lib/ceph-capacity";
 import { formatCapacity } from "@/lib/format-bytes";
 import { errorMessage } from "@/lib/errors";
 import { confirmAction } from "@/providers/confirmation-provider";
+import {
+  CephDiskActions,
+  CephHostActions,
+  CephUpgrade,
+  describeCephRecovery,
+} from "./managed-ceph-operations";
 import type {
   Agent,
   CephCluster,
@@ -168,6 +174,7 @@ export function ManagedCephClusterPanel({
   const updateController = useUpdateStorageController(site.id);
   const { management, status } = cluster;
   const isCreated = !!management.bootstrappedAt;
+  const recovery = describeCephRecovery(status);
   // Only hosts with a monitor have the admin key of a cluster that exists.
   const otherHosts = management.hosts.filter(
     (host) =>
@@ -224,6 +231,23 @@ export function ManagedCephClusterPanel({
             Storage controller: {management.conditions.phase}…
           </div>
         )}
+        {recovery && (
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            {recovery}
+          </div>
+        )}
+        {cluster.capacity.state === "full" && (
+          <Note tone="destructive">
+            A disk is full, so Ceph takes no writes at all and VMs with volumes here stand still. Add disks, or remove
+            volumes that nobody needs.
+          </Note>
+        )}
+        {cluster.capacity.state === "near_full" && (
+          <Note tone="warning">
+            The cluster is nearly full, so it takes no new volumes. Add disks before existing ones have no room left.
+          </Note>
+        )}
         {management.storageControllerIssue && (
           <Note tone="destructive">{management.storageControllerIssue}.</Note>
         )}
@@ -266,43 +290,53 @@ export function ManagedCephClusterPanel({
                   host.isStorageController && "Storage controller",
                   host.isMember && host.runsMonitor && "Monitor",
                 ]}
-                disks={host.disks}
+                actions={<CephHostActions siteId={site.id} host={host} />}
+                disks={host.disks.map((disk) => (
+                  <DiskRow
+                    key={disk.deviceId ?? `osd-${disk.osdId}`}
+                    disk={disk}
+                    actions={<CephDiskActions siteId={site.id} host={host} disk={disk} />}
+                  />
+                ))}
                 {...hostState(host, isCreated)}
               />
             ))}
           </ul>
         </div>
 
-        {otherHosts.length > 0 && (
-          <Field
-            id="ceph-other-controller"
-            label={isCreated ? "Move the storage controller" : "Create it on another host"}
-            hint={
-              isCreated
-                ? "To another host with a monitor. The cluster itself keeps running."
-                : "Strato then starts over on that host."
-            }
-          >
-            <NativeSelect
+        <div className="grid items-start gap-4 sm:grid-cols-2">
+          {isCreated && <CephUpgrade siteId={site.id} management={management} />}
+          {otherHosts.length > 0 && (
+            <Field
               id="ceph-other-controller"
-              value=""
-              disabled={updateController.isPending}
-              onChange={(event) =>
-                updateController.mutate(event.target.value, {
-                  onError: (error) =>
-                    toast.error(errorMessage(error, "Failed to change the storage controller")),
-                })
+              label={isCreated ? "Move the storage controller" : "Create it on another host"}
+              hint={
+                isCreated
+                  ? "To another host with a monitor. The cluster itself keeps running."
+                  : "Strato then starts over on that host."
               }
             >
-              <option value="">Choose a host…</option>
-              {otherHosts.map((host) => (
-                <option key={host.agentId} value={host.agentId}>
-                  {host.name}
-                </option>
-              ))}
-            </NativeSelect>
-          </Field>
-        )}
+              <NativeSelect
+                id="ceph-other-controller"
+                value=""
+                disabled={updateController.isPending}
+                onChange={(event) =>
+                  updateController.mutate(event.target.value, {
+                    onError: (error) =>
+                      toast.error(errorMessage(error, "Failed to change the storage controller")),
+                  })
+                }
+              >
+                <option value="">Choose a host…</option>
+                {otherHosts.map((host) => (
+                  <option key={host.agentId} value={host.agentId}>
+                    {host.name}
+                  </option>
+                ))}
+              </NativeSelect>
+            </Field>
+          )}
+        </div>
       </div>
       <DialogFooter>
         <Button
@@ -326,6 +360,13 @@ export function ManagedCephClusterPanel({
 type HostState = "ready" | "waiting" | "problem";
 
 function hostState(host: CephClusterHost, isCreated: boolean): { state: HostState; detail: string } {
+  if (host.departure) {
+    const { isDone, isLost, remainingDaemons } = host.departure;
+    if (isDone) return { state: "waiting", detail: "Taken out of the cluster" };
+    if (isLost) return { state: "waiting", detail: "Being given up" };
+    const left = remainingDaemons && ` · ${remainingDaemons} ${remainingDaemons === 1 ? "daemon" : "daemons"} left`;
+    return { state: "waiting", detail: `Leaving the cluster${left || ""}` };
+  }
   if (host.issue) return { state: "problem", detail: host.issue };
   if (host.isMember) {
     return { state: "ready", detail: host.disks.length ? "Part of the cluster" : "Part of the cluster, without disks" };
@@ -350,28 +391,27 @@ function HostRow({
   state,
   detail,
   disks = [],
+  actions,
 }: {
   name: string;
   roles?: (string | false)[];
   state: HostState;
   detail: string;
-  disks?: CephClusterDisk[];
+  disks?: React.ReactNode[];
+  actions?: React.ReactNode;
 }) {
   return (
-    <li className="flex items-start gap-3 px-3 py-2 text-sm">
-      <span className="mt-0.5">{stateIcons[state]}</span>
-      <div className="min-w-0 flex-1">
-        <span className="font-medium">{name}</span>
-        <div className="break-words text-xs text-muted-foreground">{detail}</div>
-        {disks.length > 0 && (
-          <ul className="mt-2 space-y-1">
-            {disks.map((disk) => (
-              <DiskRow key={disk.deviceId ?? `osd-${disk.osdId}`} disk={disk} />
-            ))}
-          </ul>
-        )}
+    <li className="px-3 py-2 text-sm">
+      <div className="flex items-start gap-3">
+        <span className="mt-0.5">{stateIcons[state]}</span>
+        <div className="min-w-0 flex-1">
+          <span className="font-medium">{name}</span>
+          <div className="break-words text-xs text-muted-foreground">{detail}</div>
+        </div>
+        {roles.map((role) => role && <Badge key={role} variant="secondary">{role}</Badge>)}
+        {actions}
       </div>
-      {roles.map((role) => role && <Badge key={role} variant="secondary">{role}</Badge>)}
+      {disks.length > 0 && <ul className="mt-2 space-y-1 pl-7">{disks}</ul>}
     </li>
   );
 }
@@ -381,9 +421,11 @@ const diskStates: Record<CephClusterDisk["state"], { label: string; className: s
   up: { label: "In use", className: "text-success" },
   down: { label: "Down", className: "text-destructive" },
   out: { label: "Holds no data", className: "text-warning" },
+  leaving: { label: "Leaving", className: "text-warning" },
+  replaceable: { label: "Waiting for a new disk", className: "text-warning" },
 };
 
-function DiskRow({ disk }: { disk: CephClusterDisk }) {
+function DiskRow({ disk, actions }: { disk: CephClusterDisk; actions: React.ReactNode }) {
   const { label, className } = diskStates[disk.state];
   const details = [
     disk.model,
@@ -391,15 +433,22 @@ function DiskRow({ disk }: { disk: CephClusterDisk }) {
       ? formatCapacity(disk.sizeBytes)
       : `${formatCapacity(disk.usedBytes)} of ${formatCapacity(disk.sizeBytes)} used`,
     disk.osdId !== undefined && `OSD ${disk.osdId}`,
+    !!disk.remainingGroups &&
+      `${disk.remainingGroups} placement ${disk.remainingGroups === 1 ? "group" : "groups"} to move`,
   ].filter(Boolean);
   return (
-    <li className="text-xs">
-      <div className="flex flex-wrap items-baseline gap-x-2">
-        <span className="font-mono">{disk.devicePath ?? "Unknown disk"}</span>
-        <span className="text-muted-foreground">{details.join(" · ")}</span>
-        <span className={className}>{disk.issue ? "Can't be used" : label}</span>
+    <li className="flex items-center gap-2 text-xs">
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <span className="font-mono">
+            {disk.devicePath ?? (disk.state === "replaceable" ? "Empty slot" : "Unknown disk")}
+          </span>
+          <span className="text-muted-foreground">{details.join(" · ")}</span>
+          <span className={className}>{disk.issue ? "Can't be used" : label}</span>
+        </div>
+        {disk.issue && <div className="text-muted-foreground">{disk.issue}.</div>}
       </div>
-      {disk.issue && <div className="text-muted-foreground">{disk.issue}.</div>}
+      {actions}
     </li>
   );
 }

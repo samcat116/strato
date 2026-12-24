@@ -27,6 +27,7 @@ const agent = (name: string, missing?: string, more: Partial<Agent> = {}) =>
 const host = (id: string, more: Partial<CephClusterHost> = {}): CephClusterHost => ({
   agentId: id,
   name: `host-${id}`,
+  isOnline: true,
   isStorageController: false,
   isMember: false,
   runsMonitor: false,
@@ -232,6 +233,112 @@ describe("ManagedCephClusterPanel", () => {
     ]);
     fireEvent.change(select, { target: { value: "b" } });
     await waitFor(() => expect(update).toHaveBeenCalledWith("s1", "b"));
+  });
+});
+
+describe("operating a cluster", () => {
+  const member = { isMember: true, isAuthorized: true };
+  const disk = { devicePath: "/dev/sdb", sizeBytes: 2 ** 30, usedBytes: 0 };
+  const open = (management: Partial<Managed["management"]>, more: Partial<CephCluster> = {}) => {
+    const confirm = vi.spyOn(confirmation, "confirmAction").mockResolvedValue(true);
+    show(
+      <ManagedCephClusterPanel
+        site={site}
+        cluster={cluster({ bootstrappedAt: "2026-12-24T00:00:00Z", ...management }, more)}
+        onClose={() => {}}
+      />
+    );
+    return confirm;
+  };
+  const choose = async (menu: string, item: string) => {
+    fireEvent.keyDown(screen.getByRole("button", { name: menu }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: item }));
+  };
+
+  it("replaces a broken disk, and calls off the removal of another", async () => {
+    const remove = vi.spyOn(sitesApi, "removeCephDisk").mockResolvedValue(cluster());
+    const keep = vi.spyOn(sitesApi, "keepCephDisk").mockResolvedValue(cluster());
+    const confirm = open({
+      hosts: [
+        host("a", {
+          ...member,
+          disks: [
+            { ...disk, deviceId: "d1", osdId: 3, state: "down" },
+            { ...disk, deviceId: "d2", osdId: 4, state: "leaving", remainingGroups: 7 },
+            { sizeBytes: 2 ** 30, osdId: 5, state: "replaceable" },
+          ],
+        }),
+      ],
+    });
+    screen.getByText(/OSD 4 · 7 placement groups to move/);
+    screen.getByText("Empty slot");
+    screen.getByText("Waiting for a new disk");
+    await choose("Actions for OSD 3 of host-a", "Replace Disk…");
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("s1", 3, true));
+    expect(confirm.mock.calls[0][0]).toMatchObject({ description: expect.stringContaining("isn't erased") });
+    await choose("Actions for OSD 4 of host-a", "Keep Disk");
+    await waitFor(() => expect(keep).toHaveBeenCalledWith("s1", 4));
+  });
+
+  it("takes a host out, gives up one that is offline, and never the storage controller", async () => {
+    const remove = vi.spyOn(sitesApi, "removeCephHost").mockResolvedValue(cluster());
+    const keep = vi.spyOn(sitesApi, "keepCephHost").mockResolvedValue(cluster());
+    open({
+      hosts: [
+        host("a", { ...member, isStorageController: true }),
+        host("b", member),
+        host("c", { ...member, isOnline: false }),
+        host("d", { ...member, departure: { isLost: false, isDone: false, remainingDaemons: 2 } }),
+        host("e", { departure: { isLost: false, isDone: true } }),
+      ],
+    });
+    expect(screen.queryByRole("button", { name: "Actions for host-a" })).toBeNull();
+    screen.getByText("Leaving the cluster · 2 daemons left");
+    screen.getByText("Taken out of the cluster");
+    await choose("Actions for host-b", "Take Host Out…");
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("s1", "b", false));
+    await choose("Actions for host-c", "Give Up Lost Host…");
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("s1", "c", true));
+    await choose("Actions for host-e", "Let It In Again");
+    await waitFor(() => expect(keep).toHaveBeenCalledWith("s1", "e"));
+  });
+
+  it("upgrades to another image", async () => {
+    const upgrade = vi.spyOn(sitesApi, "upgradeCephCluster").mockResolvedValue(cluster());
+    open({ version: "20.2.6" });
+    screen.getByText("To another image. The cluster runs 20.2.6.");
+    fireEvent.change(screen.getByLabelText("Upgrade Ceph"), { target: { value: " ceph:v21 " } });
+    fireEvent.click(screen.getByRole("button", { name: "Upgrade" }));
+    await waitFor(() => expect(upgrade).toHaveBeenCalledWith("s1", "ceph:v21"));
+  });
+
+  it("shows why an upgrade stopped, and goes on with it", async () => {
+    const upgrade = vi.spyOn(sitesApi, "upgradeCephCluster").mockResolvedValue(cluster());
+    open({ upgrade: { containerImage: "ceph:v21", progress: "3/9 daemons upgraded", error: "Pull failed" } });
+    screen.getByText("The upgrade stopped · 3/9 daemons upgraded");
+    screen.getByText("Pull failed");
+    fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
+    await waitFor(() => expect(upgrade).toHaveBeenCalledWith("s1", "ceph:v21"));
+  });
+
+  it("shows what Ceph is moving and warns before the cluster is full", () => {
+    open(
+      {},
+      {
+        capacity: { state: "near_full", admissionCeilingRatio: 0.85, acceptsNewStorage: false },
+        status: {
+          checks: [],
+          monCount: 3,
+          monQuorumCount: 3,
+          osdCount: 3,
+          osdUpCount: 3,
+          osdInCount: 3,
+          recovery: { totalCopies: 1000, missingCopies: 25, misplacedCopies: 0, bytesPerSecond: 2 ** 20 },
+        },
+      }
+    );
+    screen.getByText("2.5% of all copies are missing and being made anew · 1 MiB/s");
+    screen.getByText(/takes no new volumes/);
   });
 });
 

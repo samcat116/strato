@@ -115,10 +115,10 @@ struct ManagedCephFixture {
     }
 
     /// Reports the cluster as the storage controller finds it when everything it
-    /// was asked for is done.
+    /// was asked for is done. `change` makes that differ.
     func reportController(
         _ agent: UUID, name: String, osds: [ObservedCephOsd] = [], clients: [String]? = nil,
-        generation: Int64? = nil
+        generation: Int64? = nil, change: (inout ObservedCephCluster) -> Void = { _ in }
     ) async throws {
         let desired = try #require(try await desired(agent))
         var observed = created(desired)
@@ -133,7 +133,14 @@ struct ManagedCephFixture {
             observed.controller.pool = ObservedCephPool(name: pool.name, storedBytes: 5, availableBytes: 90)
         }
         observed.controller.clients.values = clients ?? desired.controller.clients.values.map(\.name)
+        change(&observed)
         try await report(observed, from: agent)
+    }
+
+    func setOnline(_ isOnline: Bool, agent: UUID) async throws {
+        let row = try #require(try await Agent.find(agent, on: app.db))
+        row.lastHeartbeat = isOnline ? Date() : Date().addingTimeInterval(-600)
+        try await row.save(on: app.db)
     }
 
     /// Adds a disk to the host. `mark` gives it to Ceph through the API.

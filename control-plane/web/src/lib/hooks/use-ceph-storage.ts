@@ -49,6 +49,41 @@ export function useUpdateStorageController(siteId: string) {
   });
 }
 
+/** Something an operator has a running cluster do. The API answers before it is done. */
+export type CephClusterOperation =
+  | { kind: "removeHost"; agentId: string; isLost: boolean }
+  | { kind: "keepHost"; agentId: string }
+  | { kind: "removeDisk"; osdId: number; isReplaced: boolean }
+  | { kind: "keepDisk"; osdId: number }
+  | { kind: "upgrade"; containerImage: string }
+  | { kind: "stopUpgrade" };
+
+export function useCephClusterOperation(siteId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (operation: CephClusterOperation) => {
+      switch (operation.kind) {
+        case "removeHost":
+          return sitesApi.removeCephHost(siteId, operation.agentId, operation.isLost);
+        case "keepHost":
+          return sitesApi.keepCephHost(siteId, operation.agentId);
+        case "removeDisk":
+          return sitesApi.removeCephDisk(siteId, operation.osdId, operation.isReplaced);
+        case "keepDisk":
+          return sitesApi.keepCephDisk(siteId, operation.osdId);
+        case "upgrade":
+          return sitesApi.upgradeCephCluster(siteId, operation.containerImage);
+        case "stopUpgrade":
+          return sitesApi.stopCephUpgrade(siteId);
+      }
+    },
+    onSuccess: (cluster) => {
+      queryClient.setQueryData(["sites", siteId, "ceph-cluster"], cluster);
+      queryClient.invalidateQueries({ queryKey: ["storage-devices"] });
+    },
+  });
+}
+
 export function useRegisterCephCluster(siteId: string) {
   const queryClient = useQueryClient();
   return useMutation({

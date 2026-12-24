@@ -64,6 +64,11 @@ final class StorageDevice: Model, @unchecked Sendable {
     @OptionalField(key: "osd_id")
     var osdId: Int?
 
+    /// When an operator replaced the disk because it was broken. It counts as
+    /// faulted until somebody wiped it.
+    @OptionalField(key: "failed_at")
+    var failedAt: Date?
+
     @Field(key: "present")
     var present: Bool
 

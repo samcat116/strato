@@ -1006,7 +1006,7 @@ struct AgentController: RouteCollection {
         }
 
         try await VMMigration.requireNoneActive(on: agent, before: "deregistering it", db: req.db)
-        try await ManagedCephCluster.requireNotController(agent, before: "deregistering it", on: req.db)
+        try await ManagedCephCluster.requireNoPart(of: agent, before: "deregistering it", on: req.db)
 
         // Under the node's enrollment lock, so a credential renewal or a
         // redemption in progress can't add a SPIRE identity after this

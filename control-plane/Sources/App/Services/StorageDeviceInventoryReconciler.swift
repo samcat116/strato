@@ -90,7 +90,8 @@ struct StorageDeviceInventoryReconciler: Sendable {
                 device.wwn = item.observation.optionalWwn
                 device.rotational = item.observation.rotational
                 device.uses = item.uses
-                device.state = item.observation.state
+                if item.observation.state == .available { device.failedAt = nil }
+                device.state = device.failedAt == nil ? item.observation.state : .faulted
                 device.present = true
                 device.lastSeenAt = receivedAt
                 if !item.observation.hasIdentity {

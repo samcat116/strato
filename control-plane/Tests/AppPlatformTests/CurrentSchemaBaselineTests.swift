@@ -88,6 +88,8 @@ struct CurrentSchemaBaselineTests {
             // network announcements, the STR-167 guest certificates, the STR-172
             // identity daemon, the STR-157 managed Ceph clusters and the STR-158
             // members of theirs.
+            let cephOperations = AddCephClusterOperations()
+            try await cephOperations.revert(on: app.db)
             let cephMembership = AddCephClusterMembership()
             try await cephMembership.revert(on: app.db)
             let managedCeph = AddManagedCephClusters()
@@ -149,6 +151,7 @@ struct CurrentSchemaBaselineTests {
             try await identityDaemon.prepare(on: app.db)
             try await managedCeph.prepare(on: app.db)
             try await cephMembership.prepare(on: app.db)
+            try await cephOperations.prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
             // due index) and three image_artifacts columns with a partial index.
@@ -179,8 +182,9 @@ struct CurrentSchemaBaselineTests {
             // unique constraint).
             // STR-158 adds three ceph_clusters columns, two ceph_cluster_hosts
             // columns and one storage_devices column.
+            // STR-159 adds one ceph_cluster_hosts and one storage_devices column.
             #expect(upgradedCounts.tables == 90)
-            #expect(upgradedCounts.columns == 1200)
+            #expect(upgradedCounts.columns == 1202)
             #expect(upgradedCounts.constraints == 420)
             #expect(upgradedCounts.indexes == 275)
             #expect(upgradedCounts.enums == baselineCounts.enums)
@@ -200,6 +204,7 @@ struct CurrentSchemaBaselineTests {
     @Test("The Apple backend constraint is the only change from the reviewed pre-Apple catalog")
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
+            try await AddCephClusterOperations().revert(on: app.db)
             try await AddCephClusterMembership().revert(on: app.db)
             try await AddManagedCephClusters().revert(on: app.db)
             try await AddVMGuestIdentityDaemon().revert(on: app.db)
@@ -260,6 +265,7 @@ struct CurrentSchemaBaselineTests {
             // STR-439 uplink switch moves, the STR-447 peering and the STR-448
             // announcements, reverted only once the fixture rows exist: the Site and
             // Agent models read those columns.
+            try await AddCephClusterOperations().revert(on: app.db)
             try await AddCephClusterMembership().revert(on: app.db)
             try await AddManagedCephClusters().revert(on: app.db)
             try await AddVMGuestIdentityDaemon().revert(on: app.db)

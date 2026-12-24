@@ -10,11 +10,6 @@ needs. A site gets its cluster in one of two ways:
   keyring. Strato's hosts are then only clients of it. One of them looks at its
   health and usage every minute.
 
-::: warning Under construction
-Strato can't replace a failed disk, take a host out of the cluster, or upgrade Ceph
-yet. The [design](/architecture/distributed-storage) says what comes next.
-:::
-
 A cluster needs **three hosts with at least one spare disk each**. Every volume is
 kept three times, on different hosts, so one host can fail without anyone noticing.
 
@@ -83,7 +78,8 @@ empty: no partitions, no file system, no LVM. **Ceph overwrites it.** Strato nam
 disks to Ceph by their serial numbers, so one that has none can't be used.
 
 The site's Ceph Storage dialog lists each host's disks and whether Ceph uses them.
-Once a disk holds data, it can't be unmarked.
+Once a disk holds data, it can't be unmarked, but it can be
+[taken out](#replace-or-remove-a-disk).
 
 When three hosts have a disk, Strato creates the pool `strato`, which holds the
 volumes of all projects.
@@ -115,9 +111,88 @@ daemons use the newer keys. [More about it](/architecture/distributed-storage#wh
 ## How full it is
 
 The dialog shows the space on all disks, and how much more volumes can hold. That is
-about a third of it, because of the three copies. From 85% on, Strato refuses new
-volumes. Quotas are separate: they count the size that volumes were given and not what
-they use.
+about a third of it, because of the three copies. Quotas are separate: they count the
+size that volumes were given and not what they use.
+
+| How full | What happens |
+| --- | --- |
+| 85% of all disks, or of a single one | Strato refuses new volumes, snapshots and larger sizes in the cluster |
+| 90% of a disk | Ceph moves no more data to that disk |
+| 95% of a disk | Ceph takes no more writes at all. Every VM with a volume in the cluster stands still |
+
+Add disks at the first of these. Data isn't spread evenly, so one disk gets there
+before the others do.
+
+## Replace or remove a disk
+
+Open the menu next to the disk in the site's Ceph Storage dialog.
+
+- **Replace Disk** is for a disk that gets a successor in the same host. Ceph keeps its
+  number for the new one, so less data moves.
+- **Remove Disk** is for one that doesn't.
+
+**A disk that is down** is given up at once. Swap it, wait until the new one shows under
+**Storage → Devices**, and mark it for Ceph there. Its row then says In use, and the
+progress of the copying is at the top of the dialog. If a daemon is down but its disk
+is fine, look at that first: on the host, `cephadm logs --name osd.<number>` says why.
+
+**A disk that works** is emptied first. That can take hours, and the dialog shows how
+many placement groups are left. **Keep Disk** calls it off. At the end Ceph erases the
+disk. Strato refuses to start when the other disks have no room for the data. Every copy
+needs a host of its own, so with three hosts that have one disk each, none of the
+disks can be emptied. In that case swap the disk while its host is off, and replace it
+once Ceph shows it as down.
+
+A disk that was given up while it was down keeps its old contents. Strato shows it as
+faulted and won't give it to Ceph again until it is erased, with
+`wipefs --all` and `sgdisk --zap-all`, for example.
+
+The same through the API:
+
+```bash
+curl -X DELETE "$STRATO/api/sites/$SITE/ceph-cluster/osds/3?replace=true" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+## Take a host out
+
+Before an agent can be removed or moved to another site, its host has to leave the
+cluster. Choose **Take Host Out** in the host's menu. Ceph moves its data to the other
+hosts, erases its disks in the cluster, and removes its own daemons. VMs on the host aren't
+affected, and they keep access to their volumes. **Keep Host** calls it off.
+
+At least three other hosts need disks with enough room, once there is a pool. If the
+host is the storage controller, [give that job to another one](#when-the-storage-controller-is-gone)
+first.
+
+**Give Up Lost Host** is for a host that is broken for good, and only offered while its
+agent is offline. Ceph then makes new copies of its data from the others. Should the host
+come back after all, run this there before it joins again. **It deletes the Ceph data on
+that host:**
+
+```bash
+cephadm rm-cluster --fsid <FSID> --force --zap-osds
+```
+
+A host that was taken out stays out until you choose **Let It In Again**. Its disks then
+have to be marked for Ceph anew.
+
+To empty a whole site, set its status to `draining` first. Ceph gets no new hosts and
+disks there while the site isn't `active`.
+
+## Upgrade Ceph
+
+Strato doesn't upgrade Ceph by itself. Read Ceph's release notes, because there is no
+way back to an older version, then enter the new image under **Upgrade Ceph**, such as
+`quay.io/ceph/ceph:v20.2.7`. Ceph's orchestrator pulls it on every host and restarts one
+daemon after another, while volumes stay usable. The cluster needs two hosts for it.
+
+An upgrade stops at the first daemon that fails, and the dialog says why. **Try Again**
+makes it go on. **Stop Upgrade** leaves the cluster with two versions, which works, but
+isn't meant to last.
+
+The hosts' own Ceph libraries, which VMs use, come from the operating system and are
+upgraded with it. Upgrade the cluster before them.
 
 ## Who can do what
 

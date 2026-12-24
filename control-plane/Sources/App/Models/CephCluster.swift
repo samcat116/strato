@@ -165,6 +165,17 @@ struct CephHealthCheckResponse: Content, Equatable {
     let summary: String
 }
 
+/// Data that Ceph is moving or copying. An object counts once for each of its
+/// copies.
+struct CephRecoveryResponse: Content, Equatable {
+    let totalCopies: Int64
+    /// Copies that a disk or host took with it.
+    let missingCopies: Int64
+    /// Copies that are to move to another disk.
+    let misplacedCopies: Int64
+    let bytesPerSecond: Int64
+}
+
 /// The parts of `ceph status` that Strato keeps.
 struct CephClusterStatusDetails: Content, Equatable {
     let checks: [CephHealthCheckResponse]
@@ -173,6 +184,8 @@ struct CephClusterStatusDetails: Content, Equatable {
     let osdCount: Int
     let osdUpCount: Int
     let osdInCount: Int
+    /// Nil while every copy is where it belongs.
+    let recovery: CephRecoveryResponse?
 
     init(_ status: ObservedCephStatus) {
         checks = status.checks.values.map {
@@ -183,6 +196,11 @@ struct CephClusterStatusDetails: Content, Equatable {
         osdCount = Int(status.osdCount)
         osdUpCount = Int(status.osdUpCount)
         osdInCount = Int(status.osdInCount)
+        recovery = status.optionalRecovery.map {
+            CephRecoveryResponse(
+                totalCopies: $0.totalCopies, missingCopies: $0.missingCopies, misplacedCopies: $0.misplacedCopies,
+                bytesPerSecond: $0.bytesPerSecond)
+        }
     }
 }
 
@@ -198,6 +216,21 @@ struct CephClusterContents: Codable, Equatable {
         let isIn: Bool
         let capacityBytes: Int64
         let usedBytes: Int64
+        // These and the optional ones below are missing in what an older control
+        // plane recorded.
+        /// Whether only its number is left, for the next disk of the host.
+        var isDestroyed: Bool?
+        /// The placement groups that Ceph still has to move off it.
+        var remainingGroups: Int?
+    }
+
+    struct Upgrade: Codable, Equatable {
+        /// That of the request in the plan.
+        let attempt: Int64
+        let isDone: Bool
+        let progress: String?
+        let message: String?
+        let error: String?
     }
 
     struct Pool: Codable, Equatable {
@@ -210,6 +243,10 @@ struct CephClusterContents: Codable, Equatable {
     var pool: Pool?
     /// The names of the project identities that work.
     var clients: [String]
+    /// Ceph's daemons on each host that is leaving, by the host's name.
+    var remainingDaemons: [String: Int]?
+    var version: String?
+    var upgrade: Upgrade?
 }
 
 extension CephClusterHealth {

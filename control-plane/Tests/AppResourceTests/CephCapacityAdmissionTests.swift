@@ -46,6 +46,19 @@ struct CephCapacityAdmissionTests {
         #expect(full.usedRatio == 1)
     }
 
+    @Test(
+        "One disk that is nearly full refuses, however much room the others have",
+        arguments: [
+            ("OSD_NEARFULL", CephCapacityState.nearFull), ("OSD_BACKFILLFULL", .nearFull), ("OSD_FULL", .full),
+            ("OSD_DOWN", .available),
+        ])
+    func singleDisk(check: String, state: CephCapacityState) {
+        let assessment = CephCapacityAdmission.assess(
+            capacityBytes: 100 * gib, usedBytes: 60 * gib, observedAt: now, checks: [check], at: now)
+        #expect(assessment.state == state)
+        #expect(assessment.acceptsNewStorage == (state == .available))
+    }
+
     @Test("A stale observation admits even when it last read near-full")
     func staleFailsOpen() {
         let edge = now.addingTimeInterval(-CephCapacityAdmission.observationStaleAfter)

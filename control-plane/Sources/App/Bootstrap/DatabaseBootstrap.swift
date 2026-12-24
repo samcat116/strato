@@ -308,5 +308,6 @@ extension Application {
         // STR-157: Ceph clusters that Strato creates and runs.
         migrations.add(AddManagedCephClusters())
         migrations.add(AddCephClusterMembership())
+        migrations.add(AddCephClusterOperations())
     }
 }
