@@ -563,7 +563,9 @@ needs `sandbox:exec` besides `sandbox:read`.
   (1–600, default 60) and `maxOutputBytes` (at most 1 MiB, stdout and stderr
   together) are limits, not errors: the caller gets what was printed so far,
   with `timedOut` or `truncated` set. A 502 says whether the command may have
-  run. Internally it is an ordinary exec session whose client is a
+  run. After a timeout the response waits up to 5 seconds for the agent to
+  confirm that the command is gone. A guest that doesn't confirm a start within
+  10 seconds counts as a command that didn't start, and the agent stops it. Internally it is an ordinary exec session whose client is a
   `GuestExecCapture` instead of a browser. A client that disconnects doesn't
   stop the command; its timeout does. Proxies in front of the API need a
   request timeout above the longest `timeoutSeconds` in use.

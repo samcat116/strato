@@ -98,9 +98,6 @@ protocol CoordinationStore: Sendable {
 
     func getValue(_ key: String) async throws -> String?
 
-    /// Read and remove a value in one step, so only one caller can get it.
-    func takeValue(_ key: String) async throws -> String?
-
     /// Store a value and return the one it replaces, as one step.
     func swapValue(_ key: String, value: String, ttlSeconds: Int) async throws -> String?
 
@@ -248,10 +245,6 @@ struct ValkeyCoordinationStore: CoordinationStore {
 
     func getValue(_ key: String) async throws -> String? {
         try await client.get(ValkeyKey(key)).map(String.init)
-    }
-
-    func takeValue(_ key: String) async throws -> String? {
-        try await client.getdel(ValkeyKey(key)).map(String.init)
     }
 
     func swapValue(_ key: String, value: String, ttlSeconds: Int) async throws -> String? {
@@ -448,11 +441,6 @@ actor InMemoryCoordinationStore: CoordinationStore {
             return nil
         }
         return stored.value
-    }
-
-    func takeValue(_ key: String) -> String? {
-        defer { values.removeValue(forKey: key) }
-        return getValue(key)
     }
 
     func swapValue(_ key: String, value: String, ttlSeconds: Int) throws -> String? {
@@ -754,9 +742,8 @@ actor CoordinationService {
         try await storeCall { try await self.store.getValue(Self.pendingSessionKey(sessionId)) }
     }
 
-    /// Claim a shared session. Only one replica gets a value back.
-    func takePendingSession(_ sessionId: String) async throws -> String? {
-        try await storeCall { try await self.store.takeValue(Self.pendingSessionKey(sessionId)) }
+    func removePendingSession(_ sessionId: String) async {
+        try? await storeCall { try await self.store.deleteKey(Self.pendingSessionKey(sessionId)) }
     }
 
     func clearAgentRoute(agentKey: String, replicaId: String) async {

@@ -38,7 +38,6 @@ actor CoordinationFixtureStore: CoordinationStore {
         try await base.setValue(key, value: value, ttlSeconds: ttlSeconds)
     }
     func getValue(_ key: String) async throws -> String? { await base.getValue(key) }
-    func takeValue(_ key: String) async throws -> String? { await base.takeValue(key) }
     func swapValue(_ key: String, value: String, ttlSeconds: Int) async throws -> String? {
         try await base.swapValue(key, value: value, ttlSeconds: ttlSeconds)
     }

@@ -117,7 +117,11 @@ final class ExecWSClient: Sendable {
 
         let ws: WebSocket = try await withCheckedThrowingContinuation { continuation in
             let resumed = NIOLockedValueBox(false)
-            let future = WebSocket.connect(to: url, headers: headers, on: eventLoopGroup) { ws in
+            let future = WebSocket.connect(
+                to: url, headers: headers,
+                // What the real agent accepts.
+                configuration: .init(maxFrameSize: 1 << 24), on: eventLoopGroup
+            ) { ws in
                 ws.onBinary { _, buffer in
                     let data = Data(buffer.readableBytesView)
                     inboundContinuation.yield(.binary(data))

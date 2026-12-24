@@ -100,38 +100,92 @@ struct GuestExecRunTests {
             try print("partial", to: "stdout", sessionID, in: replicas)
             let close = try await replicas.fixture.nextForAgent().decode(as: GuestExecCloseMessage.self)
             #expect(close.sessionID == sessionID)
+            // The sandbox stays busy until the agent says the process is gone.
+            #expect(try await activityLeases(on: replicas.edge.db) == 1)
+            try replicas.fixture.report(GuestExecClosedMessage(sessionId: sessionID, reason: "closed"))
 
             #expect(try await response.status == .ok)
             let result = try await response.content.decode(GuestExecRunResponse.self)
             #expect(result.stdout == "partial")
             #expect(result.timedOut)
             #expect(result.exitCode == nil)
-
-            // The sandbox stays busy until the agent says the process is gone.
-            #expect(try await activityLeases(on: replicas.edge.db) == 1)
-            try replicas.fixture.report(GuestExecClosedMessage(sessionId: sessionID, reason: "closed"))
-            for _ in 0..<200 where try await activityLeases(on: replicas.edge.db) > 0 {
-                try await Task.sleep(for: .milliseconds(20))
-            }
             #expect(try await activityLeases(on: replicas.edge.db) == 0)
         }
     }
 
-    @Test("A failure says whether the command may have run", arguments: [false, true])
-    func reportsFailure(afterStart: Bool) async throws {
+    @Test("A timeout during a slow start is only reported once the agent answers", arguments: [true, false])
+    func timesOutBeforeStart(agentAnswers: Bool) async throws {
+        try await withExecReplicas { replicas in
+            async let response = run(RunBody(timeoutSeconds: 1), in: replicas)
+            let start = try await replicas.fixture.nextForAgent().decode(as: GuestExecStartMessage.self)
+            #expect(try await replicas.fixture.nextForAgent().type == .guestExecClose)
+            if agentAnswers {
+                try replicas.fixture.report(GuestExecClosedMessage(sessionId: start.sessionID, reason: "closed"))
+                let result = try await response.content.decode(GuestExecRunResponse.self)
+                #expect(result.timedOut)
+            } else {
+                #expect(try await response.status == .badGateway)
+                let reason = try await response.content.decode(Failure.self).reason
+                #expect(reason.contains("may have run"))
+            }
+        }
+    }
+
+    private enum Loss: CaseIterable { case refused, lostBeforeStart, lostAfterStart }
+
+    @Test("A failure says whether the command may have run", arguments: Loss.allCases)
+    private func reportsFailure(_ loss: Loss) async throws {
         try await withExecReplicas { replicas in
             async let response = run(in: replicas)
-            if afterStart {
-                _ = try await start(in: replicas)
-                try await replicas.fixture.agent.close()
-            } else {
+            switch loss {
+            case .refused:
                 let start = try await replicas.fixture.nextForAgent().decode(as: GuestExecStartMessage.self)
                 try replicas.fixture.report(
                     GuestExecClosedMessage(sessionId: start.sessionID, reason: "no such file"))
+            case .lostBeforeStart:
+                #expect(try await replicas.fixture.nextForAgent().type == .guestExecStart)
+                try await replicas.fixture.agent.close()
+            case .lostAfterStart:
+                _ = try await start(in: replicas)
+                try await replicas.fixture.agent.close()
             }
             #expect(try await response.status == .badGateway)
             let reason = try await response.content.decode(Failure.self).reason
-            #expect(reason.contains(afterStart ? "may have run" : "did not start: no such file"))
+            let expected = loss == .refused ? "did not start: no such file" : "may have run"
+            #expect(reason.contains(expected))
+        }
+    }
+
+    @Test("Cancelling the caller doesn't stop the command")
+    func survivesCancellation() async throws {
+        try await withExecReplicas { replicas in
+            let minted = try await replicas.fixture.mint(.sandbox, port: replicas.edgePort, on: replicas.edge)
+                .content.decode(ExecMintResponse.self)
+            let stored = try #require(try await replicas.edge.coordination.pendingSession(minted.sessionId))
+            let pending = try JSONDecoder().decode(
+                GuestExecSessionManager.PendingExecSession.self, from: Data(stored.utf8))
+            let manager = replicas.edge.guestExecSessionManager
+            let caller = Task { try await manager.run(pending, timeout: .seconds(30), outputLimit: 100) }
+            let sessionID = try await start(in: replicas)
+            caller.cancel()
+            try print("done", to: "stdout", sessionID, in: replicas)
+            try replicas.fixture.report(GuestExecExitMessage(sessionId: sessionID, exitCode: 0))
+            let result = try await caller.value
+            #expect(result.exitCode == 0)
+            #expect(result.output.stdout == Data("done".utf8))
+        }
+    }
+
+    @Test("A replica without a free session slot leaves the sandbox idle")
+    func refusesAtCapacity() async throws {
+        try await withExecReplicas { replicas in
+            replicas.edge.interactiveSessionAdmission = InteractiveSessionAdmission(
+                limits: InteractiveOutputLimits(
+                    sessionBytes: 1024, sessionFrames: 8, replicaBytes: 4096, replicaSessions: 0),
+                logger: replicas.edge.logger)
+            let refused = try await run(in: replicas)
+            #expect(refused.status == .serviceUnavailable)
+            #expect(try await activityLeases(on: replicas.edge.db) == 0)
         }
     }
 

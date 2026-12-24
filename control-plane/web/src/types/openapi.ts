@@ -6893,7 +6893,7 @@ export interface components {
             };
             workingDir?: string;
             /**
-             * @description How long the command may run. A proxy in front of the API may end a quiet request sooner.
+             * @description How long the command may take, counted from when it is sent to the sandbox. Stopping it can take a few seconds more. A proxy in front of the API may end a quiet request sooner.
              * @default 60
              */
             timeoutSeconds: number;
@@ -13425,7 +13425,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
-            /** @description The command did not start, or its result was lost after it started. The reason says which. */
+            /** @description The command did not start, or it may have run and its result was lost. The reason says which. */
             502: {
                 headers: {
                     [name: string]: unknown;

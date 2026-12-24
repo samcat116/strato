@@ -1368,10 +1368,16 @@ extension Agent {
                 "strato.session.kind": .string("guest_exec"), "strato.session.id": .string(message.sessionID),
                 "reason": .string(message.optionalReason ?? ""),
             ])
-        // The control plane already tore its side down; closing is terminal
-        // and needs no reply. Guest-side, this kills the exec process group if
-        // exec_exit has not arrived.
+        // Guest-side, this kills the exec process group if exec_exit has not
+        // arrived.
+        let closesSandboxExec = guestExecSessions[message.sessionID]?.resourceKind == .sandbox
         await closeGuestExec(sessionId: message.sessionID, reason: message.optionalReason)
+        // The control plane keeps a sandbox awake until it knows that nothing
+        // runs in it. This may be its only proof: a `started` that was still
+        // queued is dropped with the session.
+        if closesSandboxExec {
+            await sendGuestExecClosed(sessionId: message.sessionID, reason: message.optionalReason)
+        }
     }
 
     func closeGuestExec(sessionId: String, reason: String? = nil) async {
