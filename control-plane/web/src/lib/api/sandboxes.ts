@@ -9,6 +9,8 @@ import type {
   SandboxExecRequest,
   SandboxExecSession,
   SandboxLogEntry,
+  SandboxPreview,
+  SandboxPreviewSettings,
   SandboxLogsQueryParams,
   AcceptedMutation,
   SandboxSnapshot,
@@ -126,6 +128,15 @@ export const sandboxesApi = {
       undefined,
       idempotencyKey
     );
+  },
+
+  previewSettings(signal?: AbortSignal): Promise<SandboxPreviewSettings> {
+    return api.get<SandboxPreviewSettings>("/api/sandbox-previews", undefined, signal);
+  },
+
+  // The returned `url` works for a minute, so follow it at once.
+  openPreview(id: string, port: number, path: string): Promise<SandboxPreview> {
+    return api.post<SandboxPreview>(`/api/sandboxes/${id}/ports/${port}/preview`, { path });
   },
 
   // Creates a pending exec session (201). Attach to the returned

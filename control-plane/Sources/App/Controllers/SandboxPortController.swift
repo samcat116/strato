@@ -12,16 +12,25 @@ import Vapor
 /// its ports already.
 struct SandboxPortController: RouteCollection {
     func boot(routes: RoutesBuilder) throws {
-        routes.grouped("api", "sandboxes", ":sandboxID", "ports", ":port").get("connect", use: connect)
+        let port = routes.grouped("api", "sandboxes", ":sandboxID", "ports", ":port")
+        port.get("connect", use: connect)
+        port.post("preview", use: openPreview)
+        routes.get("api", "sandbox-previews", use: previewSettings)
     }
 
-    func connect(req: Request) async throws -> Response {
+    /// Checks that the caller may reach the port in the route.
+    private func authorizedPort(_ req: Request) async throws -> SandboxPreviewTarget {
         let sandboxID = try req.requireUUIDParameter("sandboxID", reason: "Invalid sandbox ID")
         guard let port = req.parameters.get("port").flatMap(UInt16.init), port > 0 else {
             throw Abort(.badRequest, reason: "The port must be a number from 1 to 65535")
         }
-        // Checked before the upgrade, so that a refusal is an ordinary response.
         _ = try await req.authorizedSandbox(sandboxID, action: "sandbox:exec")
+        return SandboxPreviewTarget(sandboxID: sandboxID, port: port)
+    }
+
+    func connect(req: Request) async throws -> Response {
+        // Checked before the upgrade, so that a refusal is an ordinary response.
+        let target = try await authorizedPort(req)
         guard req.headers[canonicalForm: "upgrade"].contains(where: { $0.lowercased() == "websocket" }) else {
             throw Abort(.upgradeRequired, reason: "This endpoint only speaks WebSocket")
         }
@@ -32,14 +41,15 @@ struct SandboxPortController: RouteCollection {
             shouldUpgrade: { req.eventLoop.makeSucceededFuture([:]) },
             onUpgrade: { websocket in
                 let client = WebSocketByteStream(websocket)
-                Task { await Self.serve(client, sandboxID: sandboxID, port: port, on: req) }
+                Task { await Self.serve(client, target: target, on: req) }
             })
         return response
     }
 
-    private static func serve(_ client: WebSocketByteStream, sandboxID: UUID, port: UInt16, on req: Request) async {
+    private static func serve(_ client: WebSocketByteStream, target: SandboxPreviewTarget, on req: Request) async {
         do {
-            let stream = try await req.application.sandboxStreams.open(sandboxID: sandboxID, target: .port(port))
+            let stream = try await req.application.sandboxStreams.open(
+                sandboxID: target.sandboxID, target: .port(target.port))
             do {
                 try await client.start()
                 try await stream.relay(with: client)
@@ -55,6 +65,63 @@ struct SandboxPortController: RouteCollection {
             }
             await client.fail(error as? SandboxStreamError ?? SandboxStreamError(.failed))
         }
+    }
+}
+
+// MARK: - Previews
+
+extension SandboxPortController {
+    struct PreviewSettings: Content {
+        let enabled: Bool
+        /// All previews are served at one address, so a browser shows one at a
+        /// time.
+        let sharedAddress: Bool
+    }
+
+    struct PreviewRequest: Content {
+        /// Where in the preview to go first.
+        let path: String?
+    }
+
+    struct PreviewResponse: Content {
+        let url: String
+        let origin: String
+        let token: String
+        let expiresAt: Date
+    }
+
+    func previewSettings(req: Request) async throws -> PreviewSettings {
+        let address = req.application.sandboxPreviews?.address
+        return PreviewSettings(enabled: address != nil, sharedAddress: address?.isShared ?? false)
+    }
+
+    /// `POST /api/sandboxes/:id/ports/:port/preview`: what it takes to see the
+    /// port in a browser, or to reach it from a program over HTTPS.
+    func openPreview(req: Request) async throws -> PreviewResponse {
+        let target = try await authorizedPort(req)
+        guard let previews = req.application.sandboxPreviews else {
+            throw Abort(
+                .notImplemented,
+                reason: "This Strato has no address for previews (SANDBOX_PREVIEW_ORIGIN); "
+                    + "use 'strato sandbox forward' instead")
+        }
+        let path = req.body.data == nil ? "/" : try req.content.decode(PreviewRequest.self).path ?? "/"
+        // It ends up in a Location header, where "//host" and "/\\host" would
+        // lead somewhere else.
+        guard path.hasPrefix("/"), !path.hasPrefix("//"), path.utf8.count <= 2048,
+            path.utf8.allSatisfy({ (0x21...0x7e).contains($0) && $0 != UInt8(ascii: "\\") })
+        else {
+            throw Abort(.badRequest, reason: "The path must begin with a single / and be percent-encoded")
+        }
+        let principal = try req.requireActingPrincipal()
+        let pass = SandboxPreviewPass(
+            kind: .access, target: target, principalType: principal.type, principalID: principal.id,
+            sessionEpoch: principal.type == .user ? req.auth.get(User.self)?.sessionEpoch : nil,
+            credentialKind: req.credential?.kind, credentialID: req.credential?.id, expiresAt: Date())
+        let (token, expiresAt) = try previews.token(for: pass)
+        return PreviewResponse(
+            url: try previews.url(opening: pass, path: path), origin: previews.address.origin(of: target),
+            token: token, expiresAt: expiresAt)
     }
 }
 

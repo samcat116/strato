@@ -10,6 +10,7 @@ import {
   Cpu,
   MemoryStick,
   Clock,
+  ExternalLink,
   Terminal,
   ScrollText,
   GitFork,
@@ -43,6 +44,7 @@ import {
   usePermissions,
   useSandbox,
 } from "@/lib/hooks";
+import { OpenPortDialog } from "@/components/sandboxes/open-port-dialog";
 import { EditSandboxDialog } from "@/components/sandboxes/edit-sandbox-dialog";
 import { OperationHistoryCard } from "@/components/workloads/operation-history-card";
 import { ConvergenceFailureAlert } from "@/components/workloads/convergence-failure-alert";
@@ -67,8 +69,10 @@ export function SandboxDetailPage({ id }: { id: string }) {
   const { data: sandbox, isLoading, error, refetch } = useSandbox(id);
   const invalidateSandboxes = useInvalidateSandboxes();
   const [isEditing, setIsEditing] = useState(false);
+  const [isOpeningPort, setIsOpeningPort] = useState(false);
   const { permissions } = usePermissions([
     { key: "update", action: "sandbox:update", node: { type: "sandbox", id } },
+    { key: "exec", action: "sandbox:exec", node: { type: "sandbox", id } },
   ]);
 
   if (!id) {
@@ -119,6 +123,22 @@ export function SandboxDetailPage({ id }: { id: string }) {
         descriptionClassName="text-muted-foreground mt-1 font-mono text-sm"
         actions={
           <div className="flex items-center gap-2">
+            {permissions.exec && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setIsOpeningPort(true)}
+                disabled={sandbox.status !== "Running"}
+                title={
+                  sandbox.status === "Running"
+                    ? undefined
+                    : "Start the sandbox to open a port"
+                }
+              >
+                <ExternalLink />
+                Open Port
+              </Button>
+            )}
             {permissions.update && (
               <Button
                 size="sm"
@@ -379,6 +399,13 @@ export function SandboxDetailPage({ id }: { id: string }) {
           <OperationHistoryCard kind="sandboxes" resourceId={id} />
         </TabsContent>
       </Tabs>
+      {isOpeningPort && (
+        <OpenPortDialog
+          sandboxId={sandbox.id}
+          sandboxName={sandbox.name}
+          onClose={() => setIsOpeningPort(false)}
+        />
+      )}
       {isEditing && (
         <EditSandboxDialog
           sandbox={sandbox}

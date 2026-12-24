@@ -125,6 +125,11 @@ extension Application {
         // AUDIT_ENABLED=false.
         middleware.use(AuditMiddleware())
 
+        middleware.use(
+            CrossOriginRequestMiddleware(
+                trustedOrigins: [.webauthnRelyingPartyOrigin, .baseURL, .stratoPublicURL]
+                    .compactMap(controlPlaneConfiguration.string)))
+
         // Backstop for the routes a credential restriction cannot reach through the
         // evaluator: the identity-plane and public mutations that authorize by row
         // scoping rather than by decision (STR-115). Everything else is enforced

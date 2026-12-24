@@ -33,5 +33,10 @@ extension Application {
         // API for the trust domain's JWT authorities. Registered after
         // `configureSPIRERegistration` above, which it reads its source from.
         configureJWTSVIDAuthentication()
+
+        // Browser previews of ports inside sandboxes (SANDBOX_PREVIEW_ORIGIN).
+        try await configureSandboxPreviews(
+            origin: controlPlaneConfiguration.string(.sandboxPreviewOrigin),
+            stratoOrigin: controlPlaneConfiguration.requiredString(.webauthnRelyingPartyOrigin))
     }
 }

@@ -131,6 +131,10 @@ export default defineConfig({
             text: 'ADR 0019: Sandboxes Share Snapshot Memory Through One File',
             link: '/adr/0019-share-snapshot-memory-through-one-file',
           },
+          {
+            text: '0020: Sandbox Previews on Their Own Origin',
+            link: '/adr/0020-sandbox-previews-on-their-own-origin',
+          },
           { text: 'Authorization Edge Audit (July 2026)', link: '/architecture/authorization-edge-audit' }
         ]
       },
@@ -161,6 +165,7 @@ export default defineConfig({
           { text: 'Guest Identity', link: '/deployment/guest-identity' },
           { text: 'Hosts With One Network Card', link: '/deployment/single-nic-ovn' },
           { text: 'Resolving Names from Outside', link: '/deployment/outside-dns' },
+          { text: 'Sandbox Previews', link: '/deployment/sandbox-previews' },
           { text: 'Host Memory Profile (Opt-in)', link: '/deployment/host-memory-profile' },
           { text: 'IAM & Permissions', link: '/deployment/iam' },
           { text: 'Health Checks & Controlled Deploys', link: '/deployment/health-checks' },

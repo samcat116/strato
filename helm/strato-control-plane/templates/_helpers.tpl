@@ -245,6 +245,18 @@ namespace when gateway.namespace is unset.
 {{- end }}
 
 {{/*
+The wildcard host name of sandbox previews that the Gateway routes, without the
+port. Empty when previews are off or share one address, which needs a listener
+of its own.
+*/}}
+{{- define "strato-control-plane.gateway.previewsHost" -}}
+{{- $origin := .Values.strato.sandboxPreviews.origin }}
+{{- if hasPrefix "https://*." $origin }}
+{{- regexReplaceAll ":[0-9]+$" (trimPrefix "https://" $origin) "" }}
+{{- end }}
+{{- end }}
+
+{{/*
 Whether browsers reach the control plane over HTTPS, used to gate the Secure
 session cookie + HSTS (HTTP_TLS_ENABLED). Derived from the resolved WebAuthn
 origin's scheme so it can never disagree with it. This covers an explicit

@@ -256,6 +256,8 @@ export type GuestExecRequest = OpenAPISchemas["GuestExecRequest"];
 export type GuestExecSession = OpenAPISchemas["GuestExecSession"];
 export type SandboxExecRequest = GuestExecRequest;
 export type SandboxExecSession = GuestExecSession;
+export type SandboxPreview = OpenAPISchemas["SandboxPreview"];
+export type SandboxPreviewSettings = OpenAPISchemas["SandboxPreviewSettings"];
 
 // Sandbox workload logs (stdout/stderr shipped to Loki). Same envelope as VM
 // logs, but labeled with `stream` instead of level/event_type.
