@@ -193,7 +193,7 @@ type StratoCi {
     }
     swiftEnv(ws, package, "swift-6.4-test-", [package + "/**", "shared/**", "SwiftFirecracker/**", "clients/swift/**", "control-plane/Sources/App/openapi.yaml"])
       .withExec(["sh", "-ec", "apt-get update && apt-get install -y --no-install-recommends python3"])
-      .withFile("/work/scripts/test-guest-agent-bootstrap.py", ws.file("/scripts/test-guest-agent-bootstrap.py"))
+      .withFile("/work/scripts/test-guest-daemon-bootstrap.py", ws.file("/scripts/test-guest-daemon-bootstrap.py"))
       .withFile("/work/config.toml.example", ws.file("/config.toml.example"))
       .withExec(["sh", "/usr/local/bin/dagger-refresh-changed-inputs", ".build/.dagger-inputs.sha256", "swift", "test", "-j", "4", "--force-resolved-versions"])
   }

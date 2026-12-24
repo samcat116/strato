@@ -1324,6 +1324,18 @@ control plane acknowledges that its database result is durable. Agent or host
 restart recovery is outside this contract; no recorded exec state is written
 to the host filesystem.
 
+### VM guest identity daemon (STR-172)
+
+`strato-guest-identity` is a third executable from the same Cargo package. It
+gives a VM the standard SPIFFE Workload API at `/run/spire/sockets/agent.sock`
+by copying bytes between that socket and the host's identity port (vsock CID 2,
+port 1025). It holds no key, certificate, or token, and writes nothing to disk.
+It is separate from `strato-guest-agent` because it needs none of that daemon's
+privilege: it runs as a dynamic user that can open only Unix and vsock sockets.
+See [guest identity](./guest-identity.md#the-vm-daemon) for the channel, and
+`GuestIdentityBootstrap` for the first-boot installer, which follows the same
+rules as the guest agent's.
+
 ## Networking
 
 `NetworkOrchestrator` (runtime target) resolves a VM's `[NetworkSpec]`
