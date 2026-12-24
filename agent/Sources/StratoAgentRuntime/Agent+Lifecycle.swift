@@ -513,6 +513,17 @@ extension Agent {
         // Needs an identity to talk to the other host with, and the drivers.
         await self.liveMigrations?.resume()
 
+        #if os(Linux)
+        if !isSimulationMode {
+            let vmGuestIdentity = VMGuestIdentityService(source: guestCredentials, logger: logger) {
+                [weak self] contextID in
+                await self?.vsockCIDs.holder(of: contextID).flatMap(UUID.init(uuidString:))
+            }
+            self.vmGuestIdentity = vmGuestIdentity
+            await vmGuestIdentity.start()
+        }
+        #endif
+
         // Begin draining inbound frames before the connection opens so the registration
         // response (and any early frames) are processed in order.
         startMessageConsumer()
@@ -625,6 +636,8 @@ extension Agent {
         metadataPersistTrigger = nil
         await metadataServers?.shutdown()
         metadataServers = nil
+        await vmGuestIdentity?.shutdown()
+        vmGuestIdentity = nil
 
         reconnectTask?.cancel()
         reconnectTask = nil

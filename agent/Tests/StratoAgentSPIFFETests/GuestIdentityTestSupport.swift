@@ -64,8 +64,6 @@ struct GuestIdentityHarness: Sendable {
         defer { try? FileManager.default.removeItem(atPath: path) }
         let listener = try await GuestIdentityListener.unix(path: path, api: api, logger: logger)
         let harness = GuestIdentityHarness(guest: guest, source: source, api: api, listener: listener, path: path)
-        // The first state arrives on its own task.
-        try await harness.waitForState { $0 == state }
         do {
             let result = try await body(harness)
             await listener.close()

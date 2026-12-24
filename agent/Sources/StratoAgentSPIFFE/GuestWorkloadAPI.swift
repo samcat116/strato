@@ -36,6 +36,7 @@ public actor GuestWorkloadAPI {
     private var serving: Task<Void, Never>?
     private var following: Task<Void, Never>?
     private var expiry: Task<Void, Never>?
+    private var firstState: CheckedContinuation<Void, Never>?
     private var isShutDown = false
 
     /// - Parameter beforeDelivery: for a sandbox, the credential ledger's
@@ -54,8 +55,9 @@ public actor GuestWorkloadAPI {
         self.logger = logger
     }
 
-    /// Follow the source and be ready for connections.
-    public func start() {
+    /// Follow the source and be ready for connections. Returns once the first
+    /// state is in, so that no early caller is turned away for want of it.
+    public func start() async {
         guard serving == nil, !isShutDown else { return }
         let server = GRPCServer(
             transport: HTTP2ServerTransport.Custom(listenerFactory: intake, config: Self.transportConfig),
@@ -75,6 +77,7 @@ public actor GuestWorkloadAPI {
             }
             if !Task.isCancelled { await self?.receive(.withheld(.notPlaced)) }
         }
+        await withCheckedContinuation { firstState = $0 }
     }
 
     /// Stop serving and close every connection. Returns once they are closed,
@@ -82,6 +85,7 @@ public actor GuestWorkloadAPI {
     /// vsock device with live connections.
     public func shutdown() async {
         isShutDown = true
+        reportFirstState()
         following?.cancel()
         expiry?.cancel()
         for subscriber in subscribers.values { subscriber.finish() }
@@ -190,6 +194,7 @@ public actor GuestWorkloadAPI {
             }
         }
 
+        defer { reportFirstState() }
         guard accepted != state else { return }
         state = accepted
         for subscriber in subscribers.values { subscriber.yield(accepted) }
@@ -197,6 +202,11 @@ public actor GuestWorkloadAPI {
             logger.info("Guest identity withheld", metadata: ["reason": .string(reason.rawValue)])
             await closeConnections()
         }
+    }
+
+    private func reportFirstState() {
+        firstState?.resume()
+        firstState = nil
     }
 
     /// Withdraw `credential` when its time is up, for a source that could not
