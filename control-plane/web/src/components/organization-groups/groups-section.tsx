@@ -2,14 +2,10 @@
 
 import { useState } from "react";
 import { Plus } from "lucide-react";
+import { PageActions } from "@/components/layout/org-access-page";
 import { Button } from "@/components/ui/button";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { useGroups } from "@/lib/hooks";
 import { GroupsTable } from "./groups-table";
 import { GroupFormDialog } from "./group-form-dialog";
@@ -47,22 +43,15 @@ export function GroupsSection({ orgId, canManage }: GroupsSectionProps) {
 
   return (
     <>
+      {canManage && (
+        <PageActions>
+          <Button onClick={handleCreate}>
+            <Plus />
+            Create Group
+          </Button>
+        </PageActions>
+      )}
       <Card className="bg-card border-border">
-        <CardHeader className="flex flex-row items-center justify-between space-y-0">
-          <CardTitle className="text-lg font-semibold text-foreground">
-            Groups
-          </CardTitle>
-          {canManage && (
-            <Button
-              size="sm"
-              className="bg-primary hover:bg-primary/90"
-              onClick={handleCreate}
-            >
-              <Plus className="h-4 w-4" />
-              Create Group
-            </Button>
-          )}
-        </CardHeader>
         <CardContent>
           {!canManage && (
             <p className="text-sm text-muted-foreground mb-4">

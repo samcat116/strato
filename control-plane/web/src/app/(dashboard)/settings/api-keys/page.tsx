@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { APIKeyTable, CreateAPIKeyDialog } from "@/components/api-keys";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
@@ -35,11 +35,6 @@ export default function APIKeysPage() {
 
       {/* Key List */}
       <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle className="text-lg font-semibold text-foreground">
-            Your API Keys
-          </CardTitle>
-        </CardHeader>
         <CardContent>
           <APIKeyTable apiKeys={apiKeys} isLoading={isLoading} />
         </CardContent>

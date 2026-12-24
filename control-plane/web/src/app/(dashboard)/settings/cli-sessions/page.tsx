@@ -1,6 +1,6 @@
 "use client";
 
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { CLISessionTable } from "@/components/cli-sessions";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
@@ -29,11 +29,6 @@ export default function CLISessionsPage() {
       />
 
       <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle className="text-lg font-semibold text-foreground">
-            Active Sessions
-          </CardTitle>
-        </CardHeader>
         <CardContent>
           <CLISessionTable sessions={sessions} isLoading={isLoading} />
         </CardContent>

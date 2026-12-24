@@ -93,11 +93,6 @@ export default function AgentsPage() {
 
       {/* Agent List */}
       <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle className="text-lg font-semibold text-foreground">
-            Registered Agents
-          </CardTitle>
-        </CardHeader>
         <CardContent>
           <ResourceListControls label="agents" {...list.controls} />
           <AgentTable agents={list.pageItems} isLoading={isLoading} />

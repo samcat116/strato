@@ -129,7 +129,10 @@ Conventions that keep pages looking like one application:
   the create button goes in `actions`. Detail pages use `DetailPageShell` and
   `DetailPageHeader`. Loading, no-organization, and administrator-only states
   come from `components/ui/page-states.tsx`; pages about the current
-  organization use `components/layout/org-access-page.tsx`.
+  organization use `components/layout/org-access-page.tsx`, and their sections
+  put the create button in the header with its `PageActions`. A page's main
+  table gets no card title, since the page header already names it. Give a card
+  a title when the page has more than one section.
 - **Colors.** Use `text-success`, `text-warning`, `text-info`, and
   `text-destructive` (and the matching `bg-*/20` and `border-*/30`) for status,
   `neutral` for a status with nothing to report, and `highlight` for a category

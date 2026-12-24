@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Plus } from "lucide-react";
+import { PageActions } from "@/components/layout/org-access-page";
 import { Button } from "@/components/ui/button";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import {
@@ -20,12 +21,15 @@ interface RolesSectionProps {
   ownerId: string;
   /** Whether the current user can create/edit/delete roles (owner admin). */
   canManage: boolean;
+  /** Set where the page has other sections, so this one needs its own title. */
+  embedded?: boolean;
 }
 
 export function RolesSection({
   ownerType,
   ownerId,
   canManage,
+  embedded = false,
 }: RolesSectionProps) {
   const { data: roles = [], isLoading, isLoadingError, error, refetch } = useRoles(ownerType, ownerId);
 
@@ -42,26 +46,25 @@ export function RolesSection({
     setFormOpen(true);
   };
 
+  const createButton = canManage && (
+    <Button size={embedded ? "sm" : "default"} onClick={handleCreate}>
+      <Plus />
+      Create Role
+    </Button>
+  );
+
   return (
     <>
+      {!embedded && <PageActions>{createButton}</PageActions>}
       <Card className="bg-card border-border">
-        <CardHeader className="flex flex-row items-center justify-between space-y-0">
-          <div>
+        {embedded && (
+          <CardHeader className="flex flex-row items-center justify-between space-y-0">
             <CardTitle className="text-lg font-semibold text-foreground">
               Roles
             </CardTitle>
-          </div>
-          {canManage && (
-            <Button
-              size="sm"
-              className="bg-primary hover:bg-primary/90"
-              onClick={handleCreate}
-            >
-              <Plus className="h-4 w-4" />
-              Create Role
-            </Button>
-          )}
-        </CardHeader>
+            {createButton}
+          </CardHeader>
+        )}
         <CardContent>
           <p className="text-sm text-muted-foreground mb-4">
             Roles are named sets of actions, written as Cedar permits. Bind them

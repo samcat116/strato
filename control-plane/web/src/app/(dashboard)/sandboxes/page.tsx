@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { ResourceListControls, useResourceList } from "@/components/ui/resource-list-controls";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
@@ -59,12 +59,6 @@ export default function SandboxesPage() {
 
       {/* Sandbox List */}
       <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle className="text-lg font-semibold text-foreground">
-            {currentProject ? currentProject.name : "All"} Sandboxes (
-            {scopedSandboxes.length})
-          </CardTitle>
-        </CardHeader>
         <CardContent>
           <ResourceListControls label="sandboxes" {...list.controls} />
           <SandboxTable
