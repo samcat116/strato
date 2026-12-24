@@ -19,12 +19,14 @@ struct SandboxIdentityChannelTests {
         struct Wedged: Error {}
         private struct State {
             var requests: [Bool] = []
+            var isOpen = false
             var failures = 0
             var unsupported = false
         }
         private let state = NIOLockedValueBox(State())
 
         var requests: [Bool] { state.withLockedValue { $0.requests } }
+        var isOpen: Bool { state.withLockedValue { $0.isOpen } }
         func failNext(_ count: Int) { state.withLockedValue { $0.failures = count } }
         func beTooOld() { state.withLockedValue { $0.unsupported = true } }
 
@@ -36,14 +38,17 @@ struct SandboxIdentityChannelTests {
                     state.failures -= 1
                     throw Wedged()
                 }
+                state.isOpen = open
             }
         }
     }
 
-    private func makeChannel(for guest: GuestWorkload? = nil) -> SandboxIdentityChannel {
+    private func makeChannel(
+        for guest: GuestWorkload? = nil, retryInterval: Duration = .milliseconds(20)
+    ) -> SandboxIdentityChannel {
         SandboxIdentityChannel(
             guest: guest ?? self.guest, source: source, socketPath: path, owner: nil, logger: Logger(label: "test"),
-            retryInterval: .milliseconds(20), recordDelivery: { _ in },
+            retryInterval: retryInterval, recordDelivery: { _ in },
             setGuestSocket: { [control] in try control.set($0) })
     }
 
@@ -98,6 +103,29 @@ struct SandboxIdentityChannelTests {
         let channel = makeChannel()
         await channel.open()
         try await eventually { control.requests == [true, true, true] }
+        await channel.close(guestIsLive: true)
+    }
+
+    @Test("Identity switched off and on again while the guest does not answer still opens the channel")
+    func opensAfterInterruptedSwitch() async throws {
+        source.publish(.issuing, for: guest)
+        let channel = makeChannel(retryInterval: .zero)
+        await channel.open()
+        // Whether "off" is seen, and by whom, is up to the scheduler, so try many times.
+        for round in 0..<300 {
+            try await eventually { control.isOpen }
+            source.publish(.withheld(.disabled), for: guest)
+            try await eventually { !control.isOpen }
+            control.failNext(.max)
+            let asked = control.requests.count
+            source.publish(.issuing, for: guest)
+            while control.requests.count == asked { await Task.yield() }
+            source.publish(.withheld(.disabled), for: guest)
+            for _ in 0..<(round % 30) { await Task.yield() }
+            source.publish(.issuing, for: guest)
+            control.failNext(0)
+        }
+        try await eventually { control.isOpen }
         await channel.close(guestIsLive: true)
     }
 

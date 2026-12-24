@@ -953,6 +953,8 @@ final class SandboxTests {
 
             // The template travels on the wire spec (issue #428).
             #expect(created.buildSpec().cpuTemplate == "T2")
+            // Snapshot memory may be shared inside the project only (STR-273).
+            #expect(created.buildSpec().memorySharingScope == project.id?.uuidString)
         }
     }
 

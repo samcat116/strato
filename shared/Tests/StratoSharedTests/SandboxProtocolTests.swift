@@ -27,6 +27,19 @@ struct SandboxProtocolTests {
         )
     }
 
+    @Test("The memory sharing scope survives the wire and stored JSON, and its absence does too")
+    func memorySharingScopeRoundTrip() throws {
+        let scope = UUID()
+        for expected in [scope, nil] {
+            let spec = SandboxSpec(image: "alpine:3", cpus: 1, memoryBytes: 1 << 28, memorySharingScope: expected)
+            let state = DesiredSandboxState(sandboxId: UUID(), spec: spec, desiredStatus: .running, generation: 1)
+            let wire = try throughEnvelope(DesiredStateMessage(syncId: "scope", vms: [], sandboxes: [state]))
+            #expect(wire._jsonSandboxes.first?._jsonSpec._jsonMemorySharingScope == expected)
+            let stored = try JSONDecoder().decode(SandboxSpec.self, from: JSONEncoder().encode(spec))
+            #expect(stored._jsonMemorySharingScope == expected)
+        }
+    }
+
     @Test("DesiredStateMessage carries sandboxes through the envelope")
     func desiredSandboxRoundTrip() throws {
         let sandboxId = UUID()

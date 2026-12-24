@@ -1,4 +1,10 @@
-# STR-273 preparatory prototype — BLOCKED on STR-312 / #1330
+# STR-273 preparatory prototype — superseded by ADR 0019
+
+> A live prototype on Firecracker 1.16.1 later showed that UFFD restores cannot
+> share clean pages, and that loading one shared memory file can. Strato does
+> that instead: see [ADR 0019](../../docs/adr/0019-share-snapshot-memory-through-one-file.md).
+> The rest of this file is the record from before that, when the work was
+> blocked on STR-312 / #1330.
 
 This directory is disconnected from production. The native File-only preparation
 hook described below is integrated into restore; it does not implement suspended

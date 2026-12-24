@@ -85,19 +85,22 @@ public actor SandboxIdentityChannel {
         await api.start()
         let (id, states) = await api.states()
         // Renewals are the server's business. This follows only on and off.
-        var wanted: Bool?
+        var applied: Bool?
         for await state in states {
             let isOn = if case .withheld = state { false } else { true }
-            guard isOn != wanted else { continue }
-            wanted = isOn
-            await apply(isOn, unless: { await self.api.isOffering != isOn })
+            guard isOn != applied else { continue }
+            // The state that interrupts an attempt can itself be replaced before
+            // it is read here, so an attempt that was cut short counts for nothing.
+            applied = await apply(isOn, unless: { await self.api.isOffering != isOn }) ? isOn : nil
         }
         await api.unsubscribe(id)
     }
 
     /// Bring both sides to `isOn`, retrying until that works or stops being
     /// what is wanted.
-    private func apply(_ isOn: Bool, unless isStale: () async -> Bool) async {
+    ///
+    /// - Returns: whether it got there, or found a guest that never will.
+    private func apply(_ isOn: Bool, unless isStale: () async -> Bool) async -> Bool {
         var hasWarned = false
         while !Task.isCancelled, await !isStale() {
             do {
@@ -116,7 +119,7 @@ public actor SandboxIdentityChannel {
                     if isChange { logger.info("Sandbox identity channel is \(isOn ? "open" : "off")") }
                 }
                 if !isOn { await closeListener() }
-                return
+                return true
             } catch let error as UnsupportedGuest {
                 if isOn {
                     logger.warning(
@@ -127,7 +130,7 @@ public actor SandboxIdentityChannel {
                         ])
                 }
                 await closeListener()
-                return
+                return true
             } catch {
                 if !hasWarned, !Task.isCancelled {
                     hasWarned = true
@@ -138,6 +141,7 @@ public actor SandboxIdentityChannel {
                 try? await Task.sleep(for: retryInterval)
             }
         }
+        return false
     }
 
     private func closeListener() async {

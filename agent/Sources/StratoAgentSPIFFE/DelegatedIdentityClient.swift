@@ -571,7 +571,7 @@ enum DelegatedIdentityConversion {
     ///
     /// The keys need normalizing to get there. `delegatedidentity.proto`
     /// documents `ca_certificates` as "a map keyed by trust domain name", but
-    /// SPIRE 1.9.6 actually writes `caCerts[td.IDString()]` — the trust domain's
+    /// SPIRE actually writes `caCerts[td.IDString()]` — the trust domain's
     /// SPIFFE ID (`spiffe://strato.local`). Taking the proto comment at its word
     /// produced a map whose keys nothing could look up, which is how this was
     /// found. Both forms are accepted so a future SPIRE that honours its own
