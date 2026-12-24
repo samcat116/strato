@@ -72,30 +72,25 @@ public enum UplinkSwitchMove {
     /// The router to move next, or nil when there is none for now.
     ///
     /// Routers that failed before go last, so one that keeps failing doesn't
-    /// hold up the others. After a router had to be moved back, nothing else
-    /// moves for the same attempt: the cause may be the same for all of them.
+    /// hold up the others. `records` are those of the whole site, also of routers
+    /// that aren't candidates.
     public static func next(
-        among routers: [DesiredRouter], records: [String: UplinkMoveRecord]
+        among candidates: [DesiredRouter], records: [String: UplinkMoveRecord]
     ) -> DesiredRouter? {
-        let waiting = routers.filter { router in
+        let waiting = candidates.filter { router in
             guard let requested = router.uplinkMoveAttempt, router.uplinkAddress != nil, router.needsUplink,
-                !router.usesUplinkSwitch
+                !router.usesUplinkSwitch, !isStopped(attempt: requested, records: records)
             else { return false }
             guard let record = records[router.routerKey], record.state != .checking else { return true }
             return record.attempt < requested
         }
-        guard !isStopped(among: routers, records: records) else { return nil }
         return waiting.first { records[$0.routerKey] == nil } ?? waiting.first
     }
 
-    /// Whether a router had to be moved back in the attempt that was requested last.
-    public static func isStopped(among routers: [DesiredRouter], records: [String: UplinkMoveRecord]) -> Bool {
-        routers.contains { router in
-            guard let requested = router.uplinkMoveAttempt, !router.usesUplinkSwitch,
-                let record = records[router.routerKey], record.state == .movedBack
-            else { return false }
-            return record.attempt >= requested
-        }
+    /// Whether a router had to be moved back in this attempt. Nothing else moves
+    /// in it then: the cause may be the same for all of them.
+    public static func isStopped(attempt: UInt32, records: [String: UplinkMoveRecord]) -> Bool {
+        records.values.contains { $0.state == .movedBack && $0.attempt >= attempt }
     }
 
     /// Where to ask for `router`'s addresses: the one it has on the uplink

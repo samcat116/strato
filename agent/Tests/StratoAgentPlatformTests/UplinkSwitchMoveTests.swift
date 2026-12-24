@@ -51,6 +51,8 @@ struct UplinkSwitchMoveTests {
     func movedBackRouters() {
         let movedBack = ["a": UplinkMoveRecord(state: .movedBack, attempt: 1)]
         #expect(UplinkSwitchMove.next(among: [router("a"), router("b")], records: movedBack) == nil)
+        // Also when a can't move now, because its network failed for example.
+        #expect(UplinkSwitchMove.next(among: [router("b")], records: movedBack) == nil)
         let again = [router("a", attempt: 2), router("b", attempt: 2)]
         #expect(UplinkSwitchMove.next(among: again, records: movedBack)?.routerKey == "b")
     }

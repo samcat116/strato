@@ -67,7 +67,6 @@ extension NetworkServiceLinux {
         let routers = NetworkReconciler.plan(
             networks: networks, routerKeysOnOwnSwitch: observed.routerKeysOnOwnSwitch
         ).routers
-        let isStopped = UplinkSwitchMove.isStopped(among: routers, records: observed.uplinkMoves)
         var switches: [String: ObservedUplinkSwitch] = [:]
         for router in routers
         where router.uplinkAddress != nil && router.needsUplink
@@ -76,7 +75,9 @@ extension NetworkServiceLinux {
             let record = observed.uplinkMoves[router.routerKey]
             if router.usesUplinkSwitch {
                 switches[router.routerKey] = ObservedUplinkSwitch(isShared: record == nil)
-            } else if isStopped, let attempt = router.uplinkMoveAttempt, record.map({ $0.attempt < attempt }) ?? true {
+            } else if let attempt = router.uplinkMoveAttempt, record.map({ $0.attempt < attempt }) ?? true,
+                UplinkSwitchMove.isStopped(attempt: attempt, records: observed.uplinkMoves)
+            {
                 switches[router.routerKey] = ObservedUplinkSwitch(
                     isShared: false, failedMoveAttempt: attempt,
                     moveError: "Not moved, because another project at the site had to be moved back.")
