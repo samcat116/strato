@@ -219,9 +219,9 @@ struct NetworkReconcilerTests {
         let dual = OVNUplinkConfig(
             externalCIDR: "203.0.113.2/24", gateway: "203.0.113.1", bridge: "br-x", physnet: "p",
             externalCIDR6: "2001:db8::2/64", gateway6: "2001:db8:0::1")
-        #expect(try dual.addressed(for: router(nil)) == dual)
+        #expect(try dual.addressed(for: router(nil)).uplink == dual)
 
-        let assigned = try dual.addressed(for: router("203.0.113.18", "2001:db8::12"))
+        let assigned = try dual.addressed(for: router("203.0.113.18", "2001:db8::12")).uplink
         #expect(assigned.externalCIDR == "203.0.113.18/24")
         #expect(assigned.externalCIDR6 == "2001:db8::12/64")
         #expect(assigned.externalIP == "203.0.113.18")
@@ -230,18 +230,49 @@ struct NetworkReconcilerTests {
 
         // This host has no IPv6 uplink, whatever the site's range says.
         let v4 = OVNUplinkConfig(externalCIDR: "203.0.113.2/24")
-        #expect(try v4.addressed(for: router("203.0.113.18", "2001:db8::12")).externalCIDR6 == nil)
+        #expect(try v4.addressed(for: router("203.0.113.18", "2001:db8::12")).uplink.externalCIDR6 == nil)
 
         // A mistake in this host's IPv6 setting leaves the IPv4 uplink usable.
         let malformed = OVNUplinkConfig(externalCIDR: "203.0.113.2/24", externalCIDR6: "2001:db8::2/129")
-        let v4Only = try malformed.addressed(for: router("203.0.113.18", "2001:db8::12"))
+        let v4Only = try malformed.addressed(for: router("203.0.113.18", "2001:db8::12")).uplink
         #expect(v4Only.externalCIDR == "203.0.113.18/24" && v4Only.externalIP6 == nil)
+        // So does an IPv6 address that is outside the subnet, or the gateway.
+        for address6 in ["2001:db8:1::4", "2001:db8::1"] {
+            let (uplink, unusableIPv6) = try dual.addressed(for: router("203.0.113.18", address6))
+            #expect(uplink.externalCIDR == "203.0.113.18/24" && uplink.externalCIDR6 == nil)
+            #expect(unusableIPv6?.address == address6)
+        }
 
-        for unusable in [
-            router("198.51.100.4"), router("203.0.113.1"), router(nil, "2001:db8:1::4"), router(nil, "2001:db8::1"),
-        ] {
+        for unusable in [router("198.51.100.4"), router("203.0.113.1")] {
             #expect(throws: OVNUplinkAddressError.self) { try dual.addressed(for: unusable) }
         }
+    }
+
+    @Test("An obsolete router leaves the uplink before its address goes to another router")
+    func freedUplinkAddressIsWithdrawnFirst() async throws {
+        let old = network(name: "old", subnet: "10.1.0.0/24", gateway: "10.1.0.1", routerKey: "old")
+        var new = network(name: "new", subnet: "10.2.0.0/24", gateway: "10.2.0.1", routerKey: "new")
+        new.optionalUplinkAddress = "203.0.113.18"
+        let actuator = RecordingNetworkActuator(
+            observed: NetworkReconciler.plan(networks: [old]).expectedTopology)
+        _ = try await NetworkReconciler.reconcile(
+            networks: [new], actuator: actuator, logger: Logger(label: "test"))
+
+        let calls = await actuator.calls
+        let ensured = try #require(calls.firstIndex(of: "ensureUplink(lr-new)"))
+        #expect(calls[..<ensured].contains("removeRouterPort(lrp-ext-old)"))
+        #expect(calls[..<ensured].contains("removeSwitchRouterPort(lsp-ext-old-router)"))
+        // Only the uplink is taken early.
+        #expect(!calls[..<ensured].contains("removeRouter(lr-old)"))
+        #expect(calls[ensured...].contains("removeRouter(lr-old)"))
+
+        // A network whose newer state was already applied keeps its uplink.
+        let guarded = RecordingNetworkActuator(
+            observed: NetworkReconciler.plan(networks: [old]).expectedTopology)
+        _ = try await NetworkReconciler.reconcile(
+            networks: [new], actuator: guarded, logger: Logger(label: "test"),
+            protected: NetworkReconciler.protectedTopology(forStale: [old]))
+        #expect(await !guarded.calls.contains("removeRouterPort(lrp-ext-old)"))
     }
 
     @Test("Unparsable IPv6 config degrades the port to v4-only, never drops it")

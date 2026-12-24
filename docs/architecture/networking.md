@@ -1209,8 +1209,12 @@ single network within a site** (Phase 2).
     an address when none is free is refused with `409`.
   - Desired state carries the address on each network. The agent uses it for the
     gateway router port, its MAC and the SNAT rules, and takes the prefix and next
-    hop from `[ovn_uplink]`. It reports an error for an address outside that subnet
-    or equal to the gateway.
+    hop from `[ovn_uplink]`. An IPv4 address outside that subnet, or equal to the
+    gateway, is an error on the network. For IPv6 the agent logs the error and
+    keeps the uplink IPv4-only.
+  - An address can go to another project as soon as it is free. The agent takes
+    obsolete routers off the uplink before it sets up any router, so two routers
+    don't hold it at once.
   - The range must be free on the provider network, and `external_cidr` itself is
     no longer used by a router. The range may lie inside a floating IP pool:
     neither side assigns what the other has.

@@ -64,11 +64,16 @@ public struct OVNUplinkConfig: Sendable, Equatable, Codable {
     /// The uplink as `router` should use it: with the router's own addresses in
     /// place of the configured ones when the control plane assigned any.
     ///
-    /// Throws when an assigned address cannot work on this uplink. Falling back
-    /// to the configured address would give two routers the same one. An
-    /// `externalCIDR6` that isn't valid is kept as it is, for `ensureUplink` to
-    /// report and leave out: it must not take the IPv4 uplink with it.
-    public func addressed(for router: DesiredRouter) throws -> OVNUplinkConfig {
+    /// Throws when an assigned IPv4 address cannot work on this uplink. Falling
+    /// back to the configured address would give two routers the same one.
+    ///
+    /// IPv6 is optional, so a problem there must not take the IPv4 uplink with
+    /// it. An assigned address that cannot work comes back as `unusableIPv6`, on
+    /// an uplink without IPv6. An `externalCIDR6` that isn't valid is kept as it
+    /// is, for `ensureUplink` to report and leave out.
+    public func addressed(
+        for router: DesiredRouter
+    ) throws -> (uplink: OVNUplinkConfig, unusableIPv6: OVNUplinkAddressError?) {
         var externalCIDR = externalCIDR
         if let address = router.uplinkAddress {
             guard let subnet = IPv4CIDR(externalCIDR), let assigned = IPv4Address(address),
@@ -77,15 +82,21 @@ public struct OVNUplinkConfig: Sendable, Equatable, Codable {
             externalCIDR = "\(assigned)/\(subnet.prefix)"
         }
         var externalCIDR6 = externalCIDR6
+        var unusableIPv6: OVNUplinkAddressError?
         if let configured = externalCIDR6, let subnet = IPv6CIDR(configured), let address = router.uplinkAddress6 {
-            guard let assigned = IPv6Address(address), subnet.contains(assigned),
+            if let assigned = IPv6Address(address), subnet.contains(assigned),
                 assigned != gateway6.flatMap(IPv6Address.init)
-            else { throw OVNUplinkAddressError(address: address, subnet: configured, gateway: gateway6) }
-            externalCIDR6 = "\(assigned)/\(subnet.prefix)"
+            {
+                externalCIDR6 = "\(assigned)/\(subnet.prefix)"
+            } else {
+                externalCIDR6 = nil
+                unusableIPv6 = OVNUplinkAddressError(address: address, subnet: configured, gateway: gateway6)
+            }
         }
-        return OVNUplinkConfig(
+        let uplink = OVNUplinkConfig(
             externalCIDR: externalCIDR, gateway: gateway, bridge: bridge, physnet: physnet,
             externalCIDR6: externalCIDR6, gateway6: gateway6)
+        return (uplink, unusableIPv6)
     }
 
     /// The dedicated external IP (host portion of `externalCIDR`), used as the

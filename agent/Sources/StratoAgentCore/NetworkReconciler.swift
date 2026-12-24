@@ -53,8 +53,9 @@ public enum OVNNaming {
     /// The `type=router` switch port peering the external switch to the router's
     /// gateway port (the external-side counterpart of a tenant switch port).
     public static func externalSwitchRouterPortName(routerKey: String) -> String {
-        "lsp-ext-\(routerKey)-router"
+        "\(externalSwitchRouterPortPrefix)\(routerKey)-router"
     }
+    static let externalSwitchRouterPortPrefix = "lsp-ext-"
     public static func localnetPortName(routerKey: String) -> String { "ln-ext-\(routerKey)" }
     /// The `type=localport` switch port publishing a network's *resolver*
     /// addresses (STR-40).
@@ -547,6 +548,16 @@ public enum NetworkTeardownAction: Equatable, Sendable {
     /// Last, so the ports the actions above remove are already off the switch:
     /// it is only deleted once nothing is attached to it.
     case tenantSwitch(name: String)
+
+    /// Whether this takes a router off the uplink: its gateway port, or the
+    /// switch port that connects it.
+    var removesGatewayPort: Bool {
+        switch self {
+        case .routerPort(let name): name.hasPrefix(OVNNaming.externalRouterPortName(routerKey: ""))
+        case .switchRouterPort(let name): name.hasPrefix(OVNNaming.externalSwitchRouterPortPrefix)
+        default: false
+        }
+    }
 }
 
 /// What `NetworkActuator.ensureUplink` found for a router that wants egress.
@@ -1064,7 +1075,9 @@ public protocol NetworkActuator: Sendable {
 extension NetworkReconciler {
     /// Converge the host's OVN L3 topology toward the desired networks. Ensures
     /// desired objects first (idempotent), then tears down owned objects the
-    /// plan no longer wants. Best-effort per object: a single failing network is
+    /// plan no longer wants. Gateway ports are the exception: an obsolete one can
+    /// hold the uplink address a new router was just given, so it goes before any
+    /// router is ensured. Best-effort per object: a single failing network is
     /// logged and skipped so it can't stall the rest of the sync — the periodic
     /// level-triggered sync retries it. Throws only when the topology snapshot
     /// itself can't be read (teardown can't be computed safely without it).
@@ -1111,6 +1124,15 @@ extension NetworkReconciler {
             {
                 failures.append(failure)
             }
+        }
+
+        // Only assigned addresses move between routers, so the others don't pay
+        // for a second snapshot.
+        if topology.routers.contains(where: { $0.uplinkAddress != nil }) {
+            let obsoleteGatewayPorts = teardownActions(
+                desired: topology, observed: try await actuator.observeTopology(), protected: protected
+            ).filter(\.removesGatewayPort)
+            failures += await tearDown(obsoleteGatewayPorts, networks: networks, actuator: actuator, logger: logger)
         }
 
         var withdrawnUplinks = Set<String>()
@@ -1234,9 +1256,18 @@ extension NetworkReconciler {
         }
 
         let observed = try await actuator.observeTopology()
-        for action in teardownActions(
+        let actions = teardownActions(
             desired: topology, observed: observed, protected: protected, withdrawnUplinks: withdrawnUplinks)
-        {
+        failures += await tearDown(actions, networks: networks, actuator: actuator, logger: logger)
+        return failures
+    }
+
+    private static func tearDown(
+        _ actions: [NetworkTeardownAction], networks: [DesiredNetworkState], actuator: any NetworkActuator,
+        logger: Logger
+    ) async -> [ReconcileStepFailure] {
+        var failures: [ReconcileStepFailure] = []
+        for action in actions {
             if let failure = await observeAttempt(
                 logger, "teardown \(action)",
                 affectedNetworkIds: teardownOwners(action, in: networks),

@@ -305,7 +305,11 @@ extension NetworkServiceLinux: NetworkActuator {
                 metadata: ["router": .string(router.name)])
             return try await unconfiguredUplinkState(for: router)
         }
-        let uplink = try configured.addressed(for: router)
+        let (uplink, unusableIPv6) = try configured.addressed(for: router)
+        if let unusableIPv6 {
+            logger.error(
+                "\(unusableIPv6); realizing a v4-only uplink", metadata: ["router": .string(router.name)])
+        }
         guard let externalIP = uplink.externalIP,
             let uplinkMAC = OVNNaming.routerPortMAC(gateway: externalIP)
         else {
@@ -445,7 +449,7 @@ extension NetworkServiceLinux: NetworkActuator {
             throw NetworkError.notConnected("OVN manager not connected")
         }
         let routerName = router.name
-        let uplink = try uplinkConfig?.addressed(for: router)
+        let uplink = try uplinkConfig?.addressed(for: router).uplink
         // SNAT to the router's external IP of the rule's own address family
         // (reconcile only calls this after ensureUplink returned .ready, so the
         // v4 uplink config is present/valid).
