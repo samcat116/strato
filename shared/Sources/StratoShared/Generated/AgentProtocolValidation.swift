@@ -105,6 +105,15 @@ extension Strato_Agent_V1_DesiredSnapshotStatus {
     }
 }
 
+extension Strato_Agent_V1_SiteUplinkType {
+    func validateProtocol() throws {
+        switch self {
+        case .unspecified, .UNRECOGNIZED: throw AgentProtocolDecodeError.invalidField
+        default: break
+        }
+    }
+}
+
 extension Strato_Agent_V1_VMMigrationRole {
     func validateProtocol() throws {
         switch self {
@@ -1304,6 +1313,7 @@ extension Strato_Agent_V1_DesiredStateMessage {
         try cephCredentialRevocations.validateProtocol()
         if hasDnsZones { try dnsZones.validateProtocol() }
         if hasMigrations { try migrations.validateProtocol() }
+        if hasSiteUplink { try siteUplink.validateProtocol() }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
@@ -1318,6 +1328,54 @@ extension Strato_Agent_V1_DesiredStateMessage {
         if hasCephCredentialRevocations { try cephCredentialRevocations.normalizeProtocolValues() }
         if hasDnsZones { try dnsZones.normalizeProtocolValues() }
         if hasMigrations { try migrations.normalizeProtocolValues() }
+        if hasSiteUplink { try siteUplink.normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_DesiredSiteUplink {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasUplinkType)
+        try uplinkType.validateProtocol()
+        try requireProtocolField(hasGatewayCidr)
+        try requireProtocolField(hasAddressPools)
+        try addressPools.validateProtocol()
+        try requireProtocolField(hasGatewayHosts)
+        try gatewayHosts.validateProtocol()
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+        if hasAddressPools { try addressPools.normalizeProtocolValues() }
+        if hasGatewayHosts { try gatewayHosts.normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_DesiredSiteUplinkAddressPoolsSection {
+    public func validateProtocol() throws {
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+    }
+}
+
+extension Strato_Agent_V1_DesiredSiteUplinkGatewayHostsSection {
+    public func validateProtocol() throws {
+        for item in values { try item.validateProtocol() }
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+        for index in values.indices { try values[index].normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_SiteUplinkGatewayHost {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasAgentID)
+        try requireProtocolField(UUID(uuidString: agentID) != nil)
+        try requireProtocolField(hasName)
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+        if hasAgentID { agentID = try UUID(protocolString: agentID).uuidString }
     }
 }
 

@@ -542,7 +542,8 @@ extension Strato_Agent_V1_DesiredStateMessage: WebSocketMessage {
         volumes: [DesiredVolumeState] = [],
         snapshots: [DesiredSnapshotState] = [],
         cephCredentialRevocations: [DesiredCephCredentialRevocation] = [],
-        dnsZones: [DesiredDNSZone]? = nil
+        dnsZones: [DesiredDNSZone]? = nil,
+        siteUplink: DesiredSiteUplink? = nil
     ) {
         self.init()
         self._jsonRequestId = requestId
@@ -560,6 +561,7 @@ extension Strato_Agent_V1_DesiredStateMessage: WebSocketMessage {
         self._jsonSnapshots = snapshots
         self._jsonCephCredentialRevocations = cephCredentialRevocations
         self._jsonDnsZones = dnsZones
+        self.optionalSiteUplink = siteUplink
     }
 
 }

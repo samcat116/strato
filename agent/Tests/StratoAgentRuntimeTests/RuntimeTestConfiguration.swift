@@ -10,6 +10,7 @@ func runtimeTestConfiguration(
     AgentRuntimeConfiguration(
         networkMode: nil,
         ovnChassisConfig: OVNChassisConfig(),
+        hostUplink: nil,
         ovnUplink: nil,
         ovnDynamicRouting: nil,
         resolverConfig: nil,

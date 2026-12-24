@@ -299,13 +299,12 @@ extension NetworkServiceLinux: NetworkActuator {
         // router port claims this address on the provider network, so it must be
         // one the host itself does not own (otherwise host and router conflict).
         // Without it we realize the router + east-west but no uplink/SNAT.
-        guard let configured = uplinkConfig else {
+        guard let (uplink, unusableIPv6) = try resolvedUplink(for: router) else {
             logger.info(
                 "No OVN uplink configured; realizing router without SNAT egress",
                 metadata: ["router": .string(router.name)])
             return try await unconfiguredUplinkState(for: router)
         }
-        let (uplink, unusableIPv6) = try configured.addressed(for: router)
         if let unusableIPv6 {
             logger.error(
                 "\(unusableIPv6); realizing a v4-only uplink", metadata: ["router": .string(router.name)])
@@ -443,13 +442,20 @@ extension NetworkServiceLinux: NetworkActuator {
         #endif
     }
 
+    /// The uplink of `router`, from the site's settings and this host's own.
+    private func resolvedUplink(
+        for router: DesiredRouter
+    ) throws -> (uplink: OVNUplinkConfig, unusableIPv6: OVNUplinkAddressError?)? {
+        try OVNUplinkConfig.resolved(for: router, site: siteUplink, configured: uplinkConfig, host: hostUplink)
+    }
+
     func ensureSNAT(router: DesiredRouter, logicalIP: String) async throws {
         #if os(Linux)
         guard let ovnManager else {
             throw NetworkError.notConnected("OVN manager not connected")
         }
         let routerName = router.name
-        let addressed = try uplinkConfig?.addressed(for: router)
+        let addressed = try resolvedUplink(for: router)
         let uplink = addressed?.uplink
         // SNAT to the router's external IP of the rule's own address family
         // (reconcile only calls this after ensureUplink returned .ready, so the

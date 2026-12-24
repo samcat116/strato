@@ -10,6 +10,7 @@ struct AgentRuntimeConfiguration: Sendable {
     // Chassis-level OVN settings (ovn-remote/encap external_ids) the network
     // service bootstraps onto the local OVS at connect time.
     let ovnChassisConfig: OVNChassisConfig
+    let hostUplink: HostUplinkConfig?
     let ovnUplink: OVNUplinkConfig?
     // OVN native dynamic routing (issue #344): BGP advertisement of floating
     // IPs / connected routes via FRR on the egress host.
