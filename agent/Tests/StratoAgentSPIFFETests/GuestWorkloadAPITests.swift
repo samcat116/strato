@@ -261,6 +261,8 @@ struct GuestWorkloadAPITests {
         ) { harness async throws in
             let answer = try await harness.withClient { try await $0.refusal() }
             #expect(answer == .unavailable)
+            // Clients retry, so a failed stream must leave nothing behind.
+            #expect(await harness.api.subscriberCount == 0)
         }
     }
 }

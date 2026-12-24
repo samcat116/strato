@@ -325,11 +325,15 @@ enum GuestIdentitySocket {
             Darwin.bind(descriptor, pointer, socklen_t(length))
             #endif
         }
-        guard bound == 0,
-            owner.map({ fchownat(directory, name, $0.uid, $0.gid, AT_SYMLINK_NOFOLLOW) == 0 }) ?? true
-        else {
+        guard bound == 0 else {
             let error = IOError(errnoCode: errno, reason: "bind socket")
             close(descriptor)
+            throw error
+        }
+        if let owner, fchownat(directory, name, owner.uid, owner.gid, AT_SYMLINK_NOFOLLOW) != 0 {
+            let error = IOError(errnoCode: errno, reason: "give away socket")
+            close(descriptor)
+            unlinkat(directory, name, 0)
             throw error
         }
         return descriptor
