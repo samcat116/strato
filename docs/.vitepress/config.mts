@@ -64,7 +64,7 @@ export default defineConfig({
           { text: 'Burstable Runtime', link: '/architecture/burstable-runtime' },
           { text: 'Mutation Idempotency', link: '/architecture/idempotency' },
           { text: 'IAM', link: '/architecture/iam' },
-          { text: 'Guest Identity (Proposal)', link: '/architecture/guest-identity' },
+          { text: 'Guest Identity Design', link: '/architecture/guest-identity' },
           { text: 'Webhooks', link: '/architecture/webhooks' },
           { text: 'Agent Updates', link: '/architecture/agent-updates' },
           { text: 'Agent Dependency Management', link: '/architecture/agent-dependency-management' }
@@ -158,6 +158,7 @@ export default defineConfig({
           { text: 'Kubernetes (Helm)', link: '/deployment/kubernetes' },
           { text: 'Agents', link: '/deployment/agents' },
           { text: 'Key Service', link: '/deployment/key-service' },
+          { text: 'Guest Identity', link: '/deployment/guest-identity' },
           { text: 'Hosts With One Network Card', link: '/deployment/single-nic-ovn' },
           { text: 'Resolving Names from Outside', link: '/deployment/outside-dns' },
           { text: 'Host Memory Profile (Opt-in)', link: '/deployment/host-memory-profile' },

@@ -331,6 +331,23 @@ enum SiteUplinkService {
             let uplink = agent.dependencyObservations.first { $0.id == .siteUplink }
             return uplink?.optionalReason.map { "\(agent.name) has no working uplink: \($0.message)" }
         }
+        if site.uplinkType?.isRouted == true {
+            warnings += agents.compactMap { agent in
+                // Healthy ones are left out, because they can have a reason too,
+                // such as FRR stopped where nothing needs it.
+                let frr = agent.dependencyObservations.first { $0.id == .frr && $0.functionalState != .healthy }
+                return frr?.optionalReason.map { "Routing on \(agent.name) needs attention: \($0.message)" }
+            }
+            warnings += try await SiteUplinkAddress.query(on: db)
+                .filter(\.$site.$id == siteID).filter(\.$onUplinkSwitch == false).with(\.$project).all()
+                .sorted { $0.project.name < $1.project.name }
+                .map { row in
+                    "The site doesn't announce the addresses of project \(row.project.name), because its router is "
+                        + "still on an uplink switch of its own. "
+                        + (row.moveError
+                            ?? "The network controller moves it by itself, unless its agent is too old.")
+                }
+        }
         if !gateways.isEmpty, let controller = agents.first(where: { $0.id == site.$networkControllerAgent.id }),
             controller.status != .online
         {

@@ -1,3 +1,4 @@
+import Foundation
 import Logging
 import StratoShared
 import Synchronization
@@ -146,6 +147,83 @@ struct FRRConfiguratorTests {
         }
     }
 
+    @Test("A peered site's host gets VRRP running where AppArmor stopped it, and a BGP site's doesn't need it")
+    func allowsVRRP() async throws {
+        let bgp = FakeFRR(saved: nil)
+        await configurator(bgp).reconcile(try config())
+        #expect(await !bgp.vrrpIsAllowed)
+
+        let host = FakeFRR(saved: nil, daemons: ["zebra", "bgpd", "bfdd", "vrrpd"])
+        let configurator = configurator(host)
+        await host.failLoads(containing: "vrrp 10", with: .loadFailed("no"))
+        await configurator.reconcile(try peered())
+        #expect(await host.vrrpIsAllowed)
+        #expect(await !host.events.contains(.startVRRP(10, "eth0")))
+        // The next load that works makes up for it, and only that one.
+        await host.failLoads(containing: nil, with: .loadFailed("no"))
+        await configurator.reconcile(try peered(asNumber: 64999))
+        await configurator.reconcile(try peered())
+        #expect(await host.events.filter { $0 == .startVRRP(10, "eth0") }.count == 1)
+        #expect(await configurator.status == .configured)
+    }
+
+    @Test("A restarted agent starts VRRP where its last run allowed it but didn't get to start it")
+    func startsVRRPAfterRestart() async throws {
+        let host = FakeFRR(saved: nil, daemons: ["zebra", "bgpd", "bfdd", "vrrpd"])
+        await host.failLoads(containing: "vrrp 10", with: .loadFailed("no"))
+        await configurator(host).reconcile(try peered())
+        #expect(await host.vrrpIsAllowed)
+
+        await host.failLoads(containing: nil, with: .loadFailed("no"))
+        let restarted = configurator(host)
+        for _ in 0..<2 { await restarted.reconcile(try peered()) }
+        #expect(await host.events.filter { $0 == .startVRRP(10, "eth0") }.count == 1)
+    }
+
+    @Test("When VRRP doesn't start, going back to the config before loads that one again")
+    func revertAfterFailedStart() async throws {
+        let host = FakeFRR(saved: nil, daemons: ["zebra", "bgpd", "bfdd", "vrrpd"])
+        let configurator = configurator(host)
+        await configurator.reconcile(try config())
+        let bgp = try #require(await host.saved)
+        await host.failStarts(true)
+        await configurator.reconcile(try peered())
+        #expect(await configurator.status != .configured)
+        #expect(await host.saved == bgp)
+        await configurator.reconcile(try config())
+        #expect(await host.events.last == .load(bgp))
+        #expect(await configurator.status == .configured)
+    }
+
+    @Test("An AppArmor profile that couldn't be loaded is tried again while the config stays the same")
+    func retriesVRRP() async throws {
+        let host = FakeFRR(saved: nil, daemons: ["zebra", "bgpd", "bfdd", "vrrpd"])
+        let configurator = configurator(host)
+        await host.failVRRP(true)
+        for _ in 0..<2 { await configurator.reconcile(try peered()) }
+        #expect(await configurator.status == .configured)
+        #expect(await !host.events.contains(.startVRRP(10, "eth0")))
+
+        let events = await host.events
+        await host.failVRRP(false)
+        for _ in 0..<2 { await configurator.reconcile(try peered()) }
+        #expect(await host.vrrpIsAllowed)
+        // Without loading the config again, and only once.
+        #expect(await host.events == events + [.startVRRP(10, "eth0")])
+    }
+
+    private func peered(asNumber: UInt32 = 64512) throws -> FRRConfig {
+        let id = UUID()
+        return try #require(
+            try FRRConfig(
+                site: DesiredSiteUplink(
+                    type: .peered, gatewayCIDR: "203.0.113.1/24", asNumber: asNumber,
+                    addressPools: ["203.0.113.0/24"], gatewayHosts: [],
+                    hosts: [SiteUplinkHost(agentId: id, name: "h1", chassisName: nil, address: "192.168.50.11")],
+                    sharedAddress: "192.168.50.10", peerSecret: "s3cret"),
+                agentID: id.uuidString, addresses: [.init(device: "eth0", cidr: "192.168.50.11/24")]))
+    }
+
     @Test("Without a config FRR keeps what it has")
     func noConfig() async throws {
         let host = FakeFRR(saved: nil)
@@ -166,7 +244,7 @@ private final class FakeInstant: Sendable {
 }
 
 actor FakeFRR: FRRInstallation {
-    enum Event: Equatable { case load(String), save(String), start(restart: Bool) }
+    enum Event: Equatable { case load(String), save(String), start(restart: Bool), startVRRP(Int, String) }
 
     private(set) var events: [Event] = []
     private(set) var saved: String?
@@ -177,6 +255,9 @@ actor FakeFRR: FRRInstallation {
     private var savesFail = false
     private(set) var enabled: String
     private(set) var routesAreProtected = false
+    private(set) var vrrpIsAllowed = false
+    private var vrrpFails = false
+    private var startsFail = false
     private let neighbors: [FRRSession]
 
     init(
@@ -193,6 +274,8 @@ actor FakeFRR: FRRInstallation {
 
     func set(saved: String) { self.saved = saved }
     func failSaves(_ fail: Bool) { savesFail = fail }
+    func failVRRP(_ fail: Bool) { vrrpFails = fail }
+    func failStarts(_ fail: Bool) { startsFail = fail }
     func failLoads(containing text: String?, with error: FRRError) { failure = text.map { ($0, error) } }
 
     func missingTool() -> String? { missing }
@@ -212,8 +295,107 @@ actor FakeFRR: FRRInstallation {
     }
 
     func protectRoutes() { routesAreProtected = true }
+    func allowVRRP(reloading: Bool) throws -> Bool {
+        if vrrpFails { throw FRRError.unavailable("apparmor_parser failed") }
+        if vrrpIsAllowed, !reloading { return false }
+        vrrpIsAllowed = true
+        return true
+    }
+    func startVRRP(group: Int, on interface: String) throws {
+        if startsFail { throw FRRError.unavailable("vtysh failed") }
+        events.append(.startVRRP(group, interface))
+    }
     func enabledDaemons() -> String { enabled }
     func saveEnabledDaemons(_ text: String) { enabled = text }
     func startService(restart: Bool) { events.append(.start(restart: restart)) }
     func sessions() -> [FRRSession] { neighbors }
+}
+
+@Suite("FRR and AppArmor")
+struct FRRAppArmorTests {
+    private final class Parser: NodeDependencyCommandExecuting {
+        let commands = Mutex<[[String]]>([])
+        /// Nil when the parser can't be started.
+        let status: Int32?
+        init(status: Int32? = 0) { self.status = status }
+
+        func execute(_ command: BoundedHostCommand) async throws -> ProcessResult {
+            commands.withLock { $0.append([command.executable] + command.arguments) }
+            guard let status else { throw CocoaError(.fileNoSuchFile) }
+            return ProcessResult(terminationStatus: status, standardOutput: Data(), standardError: Data("bad".utf8))
+        }
+    }
+
+    private static let rule = "# Added by strato-agent: VRRP needs raw sockets.\ncapability net_raw,\n"
+
+    /// A host with vrrpd's profile, and the rules an operator added to it.
+    private func withHost(
+        rules: String? = nil, loaded: String = "bgpd (enforce)\nvrrpd (enforce)\n",
+        _ body: (_ root: String, _ rules: URL) async throws -> Void
+    ) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("frr-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let local = root.appendingPathComponent("etc/apparmor.d/local/vrrpd")
+        let profiles = root.appendingPathComponent("sys/kernel/security/apparmor/profiles")
+        for file in [local, profiles] {
+            try FileManager.default.createDirectory(
+                at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        }
+        try Data().write(to: root.appendingPathComponent("etc/apparmor.d/vrrpd"))
+        try Data(loaded.utf8).write(to: profiles)
+        if let rules { try Data(rules.utf8).write(to: local) }
+        try await body(root.path, local)
+    }
+
+    @Test("The rule goes after the host's own ones, once, and the profile is loaded again")
+    func addsRule() async throws {
+        try await withHost(rules: "/srv/** r,") { root, rules in
+            let parser = Parser()
+            let host = FRRHost(executor: parser, root: root)
+            let changes = [
+                try await host.allowVRRP(reloading: false), try await host.allowVRRP(reloading: false),
+            ]
+            #expect(changes == [true, false])
+            let text = try String(contentsOf: rules, encoding: .utf8)
+            #expect(text == "/srv/** r,\n" + Self.rule)
+            #expect(
+                parser.commands.withLock { $0 } == [
+                    ["/usr/sbin/apparmor_parser", "--replace", root + "/etc/apparmor.d/vrrpd"]
+                ])
+        }
+    }
+
+    @Test("Where the profile isn't loaded, only the file changes")
+    func notLoaded() async throws {
+        try await withHost(loaded: "bgpd (enforce)\n") { root, rules in
+            let parser = Parser()
+            let hasChanged = try await FRRHost(executor: parser, root: root).allowVRRP(reloading: true)
+            #expect(!hasChanged)
+            let text = try String(contentsOf: rules, encoding: .utf8)
+            #expect(text == Self.rule)
+            #expect(parser.commands.withLock { $0 }.isEmpty)
+        }
+    }
+
+    @Test("A rule that didn't load is loaded again without adding it twice", arguments: [1, nil])
+    func failedLoad(status: Int32?) async throws {
+        try await withHost(rules: "/srv/** r,\n") { root, rules in
+            for _ in 0..<2 {
+                await #expect(throws: (any Error).self) {
+                    try await FRRHost(executor: Parser(status: status), root: root).allowVRRP(reloading: true)
+                }
+            }
+            let hasLoaded = try await FRRHost(executor: Parser(), root: root).allowVRRP(reloading: true)
+            #expect(hasLoaded)
+            let text = try String(contentsOf: rules, encoding: .utf8)
+            #expect(text == "/srv/** r,\n" + Self.rule)
+        }
+    }
+
+    @Test("A host without the profile is left alone")
+    func noProfile() async throws {
+        let root = "/nonexistent-\(UUID())"
+        #expect(try await FRRHost(executor: Parser(), root: root).allowVRRP(reloading: true) == false)
+        #expect(!FileManager.default.fileExists(atPath: root))
+    }
 }

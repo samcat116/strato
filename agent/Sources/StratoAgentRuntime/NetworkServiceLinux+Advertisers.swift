@@ -154,16 +154,17 @@ extension NetworkServiceLinux {
                     name: advertiser.name, options: advertiser.options, external_ids: Self.advertiserExternalIDs))
             logger.info("Added a host's advertiser router", metadata: ["router": .string(advertiser.name)])
         }
-        if port?.uuid.map({ router?.ports?.contains($0) == true }) != true {
-            if port != nil { try await removeRouterPort(name: advertiser.portName) }
-            _ = try await ovnManager.createLogicalRouterPort(
-                OVNLogicalRouterPort(
-                    name: advertiser.portName, mac: advertiser.mac, networks: [],
-                    external_ids: Self.advertiserExternalIDs),
-                onRouter: advertiser.name)
-        }
         let options = ["router-port": advertiser.portName]
-        if switchPort?.uuid.map(switchPorts.contains) != true || switchPort?.options != options {
+        let isOnSwitch = switchPort?.uuid.map(switchPorts.contains) == true && switchPort?.options == options
+        let isOnRouter = port?.uuid.map { router?.ports?.contains($0) == true } == true
+        guard !isOnSwitch || !isOnRouter else { return }
+
+        // The router's port has to be the last one OVN gets. `ovn-controller`
+        // 26.03 only works out a router's routes when the router's own port
+        // changes. If the switch's port comes later, the host claims it later too,
+        // and may announce nothing until something else makes it look again.
+        if port != nil { try await removeRouterPort(name: advertiser.portName) }
+        if !isOnSwitch {
             if switchPort != nil { try await removeSwitchRouterPort(name: advertiser.switchPortName) }
             _ = try await ovnManager.createLogicalSwitchPort(
                 OVNLogicalSwitchPort(
@@ -171,6 +172,11 @@ extension NetworkServiceLinux {
                     external_ids: Self.advertiserExternalIDs),
                 onSwitch: OVNNaming.uplinkSwitchName)
         }
+        _ = try await ovnManager.createLogicalRouterPort(
+            OVNLogicalRouterPort(
+                name: advertiser.portName, mac: advertiser.mac, networks: [],
+                external_ids: Self.advertiserExternalIDs),
+            onRouter: advertiser.name)
     }
 
     /// Make each project's router announce the networks in `plan`, and no others.

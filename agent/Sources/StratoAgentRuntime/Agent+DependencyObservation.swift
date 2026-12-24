@@ -177,7 +177,8 @@ extension Agent {
             expectation: { [weak self] in
                 await self?.frrExpectation() ?? FRRDependencyModule.Expectation(isRequired: false)
             },
-            sessions: { try await host.sessions() })
+            sessions: { try await host.sessions() },
+            vrrpGroups: { try await host.vrrpGroups() })
     }
 
     func frrExpectation() async -> FRRDependencyModule.Expectation {

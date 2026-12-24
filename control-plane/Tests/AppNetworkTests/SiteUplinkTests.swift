@@ -291,6 +291,56 @@ struct SiteUplinkTests {
         }
     }
 
+    @Test("At a routed site the response names hosts and projects that aren't announced", arguments: [false, true])
+    func routedWarnings(isRouted: Bool) async throws {
+        try await withFixture { fixture in
+            let controller = try await fixture.addAgent("host")
+            fixture.site.$networkControllerAgent.id = UUID(uuidString: controller)
+            fixture.site.uplinkCIDR = "192.0.2.16/28"
+            fixture.site.uplinkType = isRouted ? .bgp : .lan
+            fixture.site.uplinkGateway = "192.0.2.1/24"
+            try await fixture.site.save(on: fixture.app.db)
+            _ = try await fixture.builder.createNetwork(name: "a", project: fixture.project, site: fixture.site)
+            try await fixture.app.db.transaction { db in
+                try await SiteUplinkAddressService.refresh(siteID: fixture.site.requireID(), on: db)
+            }
+            #expect(try await fixture.current().warnings.isEmpty)
+
+            let agent = try #require(try await Agent.query(on: fixture.app.db).first())
+            func observe(_ state: NodeDependencyFunctionalState) async throws {
+                agent.dependencyObservations = [
+                    NodeDependencyObservation(
+                        id: .frr, role: .networking, desiredState: .required, ownership: .reconcile,
+                        supervisorState: .active, compatibility: .compatible, functionalState: state,
+                        checkedAt: Date(), reason: .init(code: .functionalProbeFailed, message: "No VRRP."),
+                        affectedCapabilities: [])
+                ]
+                try await agent.save(on: fixture.app.db)
+            }
+            try await observe(.healthy)
+            #expect(try await fixture.current().warnings.isEmpty)
+            try await observe(.degraded)
+            #expect(
+                try await fixture.current().warnings
+                    == (isRouted ? ["Routing on host needs attention: No VRRP."] : []))
+            try await observe(.healthy)
+
+            func report(_ observed: ObservedUplinkSwitch) async throws -> [String] {
+                try await SiteUplinkAddressService.record(
+                    observed, siteID: fixture.site.requireID(), projectID: fixture.project.requireID(),
+                    on: fixture.app.db)
+                return try await fixture.current().warnings
+            }
+            let waiting = try await report(ObservedUplinkSwitch(isShared: false))
+            #expect(waiting.count == (isRouted ? 1 : 0))
+            #expect(waiting.allSatisfy { $0.contains("project A") && $0.contains("by itself") })
+            let refused = try await report(
+                ObservedUplinkSwitch(isShared: false, failedMoveAttempt: 0, moveError: "Not moved: ACLs."))
+            #expect(refused.map { $0.hasSuffix("Not moved: ACLs.") } == (isRouted ? [true] : []))
+            #expect(try await report(ObservedUplinkSwitch(isShared: true)).isEmpty)
+        }
+    }
+
     @Test("The range of uplink addresses and the gateway's subnet have to fit each other")
     func rangeInsideSubnet() async throws {
         try await withFixture { fixture in

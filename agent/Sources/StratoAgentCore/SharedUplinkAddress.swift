@@ -50,6 +50,39 @@ public struct SharedUplinkAddress: Sendable, Equatable {
     }
 }
 
+/// One address family of a VRRP group, as FRR reports it.
+public struct VRRPGroup: Sendable, Equatable {
+    public let isIPv6: Bool
+    /// `Master` on the host that has the address, `Backup` on one that waits to
+    /// take it, and `Initialize` when VRRP isn't running.
+    public let status: String
+
+    public var isRunning: Bool { status != "Initialize" }
+
+    public init(isIPv6: Bool, status: String) {
+        self.isIPv6 = isIPv6
+        self.status = status
+    }
+
+    /// Reads `show vrrp json`, without the families that have no address.
+    static func parse(_ json: Data) throws -> [VRRPGroup] {
+        struct Family: Decodable {
+            let status: String
+            let addresses: [String]?
+        }
+        struct Group: Decodable {
+            let v4: Family?
+            let v6: Family?
+        }
+        return try JSONDecoder().decode([Group].self, from: json).flatMap { group in
+            [(false, group.v4), (true, group.v6)].compactMap { isIPv6, family in
+                guard let family, family.addresses?.isEmpty == false else { return nil }
+                return VRRPGroup(isIPv6: isIPv6, status: family.status)
+            }
+        }
+    }
+}
+
 extension HostNetworkStep {
     /// Settings of the card that leads to the other hosts. The host has the
     /// shared address even while another host holds it, so this card must neither
