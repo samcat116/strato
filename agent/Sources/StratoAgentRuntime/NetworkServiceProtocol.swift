@@ -13,6 +13,8 @@ protocol NetworkServiceProtocol: Sendable {
     /// Read-only functional health for the dependency manager. This must not
     /// create bridges, rewrite chassis configuration, or reconnect sockets.
     func inspectDependencyHealth() async -> NetworkDependencyHealth
+    /// This host's connection to its site's outside network (STR-434).
+    func hostUplinkHealth() async -> HostUplinkStatus
 
     // VM Network Lifecycle
     /// Realizes one NIC for a workload on this host. `nicIndex` is the NIC's
@@ -117,6 +119,7 @@ protocol NetworkServiceProtocol: Sendable {
 
 extension NetworkServiceProtocol {
     func inspectDependencyHealth() async -> NetworkDependencyHealth { .healthy }
+    func hostUplinkHealth() async -> HostUplinkStatus { .notNeeded }
 
     func observedLoadBalancers() async -> [ObservedLoadBalancerState]? { nil }
 

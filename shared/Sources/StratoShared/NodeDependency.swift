@@ -21,6 +21,7 @@ extension Strato_Agent_V1_NodeDependencyID: Codable {
         case .qemuImg: return "qemu_img"
         case .firecracker: return "firecracker"
         case .sandboxGuestImage: return "sandbox_guest_image"
+        case .siteUplink: return "site_uplink"
         case .unspecified, .UNRECOGNIZED: return ""
         }
     }
@@ -38,6 +39,7 @@ extension Strato_Agent_V1_NodeDependencyID: Codable {
         case "qemu_img": self = .qemuImg
         case "firecracker": self = .firecracker
         case "sandbox_guest_image": self = .sandboxGuestImage
+        case "site_uplink": self = .siteUplink
         default: return nil
         }
     }
@@ -45,7 +47,7 @@ extension Strato_Agent_V1_NodeDependencyID: Codable {
     public static var knownCases: [Self] {
         [
             .spire, .libvirt, .ovnOvs, .frr, .cephClient, .cephCluster, .hostMemoryProfile, .hostStorage, .qemuImg,
-            .firecracker, .sandboxGuestImage,
+            .firecracker, .sandboxGuestImage, .siteUplink,
         ]
     }
 
@@ -597,12 +599,15 @@ extension Strato_Agent_V1_NodeDependencyObservation: Codable {
 }
 
 extension Strato_Agent_V1_NodeDependencyObservation {
-    /// Whether this observation names a dependency or capability that only a
-    /// peer agreeing to `AgentProtocolCompatibility.hostRuntimeDependencies`
-    /// can decode (STR-343).
-    public var requiresHostRuntimeDependencyCapability: Bool {
-        NodeDependencyID.hostRuntimeCases.contains(_jsonId)
+    /// The protocol capability that a peer must have agreed to before it can
+    /// decode this observation, or nil when every major-1 peer can: the enums of
+    /// dependencies and of the capabilities they affect are closed.
+    public var requiredProtocolCapability: String? {
+        if _jsonId == .siteUplink { return AgentProtocolCompatibility.siteUplinkDependency }
+        let needsHostRuntime =
+            NodeDependencyID.hostRuntimeCases.contains(_jsonId)
             || _jsonAffectedCapabilities.contains { NodeCapability.hostRuntimeCases.contains($0) }
+        return needsHostRuntime ? AgentProtocolCompatibility.hostRuntimeDependencies : nil
     }
 
     /// The observations a peer can decode, given the capabilities negotiated
@@ -612,9 +617,8 @@ extension Strato_Agent_V1_NodeDependencyObservation {
     public static func reportable(
         _ observations: [Self], agreedCapabilities: [String]?
     ) -> [Self] {
-        if agreedCapabilities?.contains(AgentProtocolCompatibility.hostRuntimeDependencies) == true {
-            return observations
+        observations.filter { observation in
+            observation.requiredProtocolCapability.map { agreedCapabilities?.contains($0) ?? false } ?? true
         }
-        return observations.filter { !$0.requiresHostRuntimeDependencyCapability }
     }
 }

@@ -1,0 +1,358 @@
+import Foundation
+import StratoShared
+
+/// How this host has to connect to its site's outside network (STR-434).
+public struct HostUplinkTarget: Sendable, Equatable {
+    /// Nil on a host whose configuration names none: it keeps the bridge that
+    /// `physnet` is already mapped to, and otherwise gets the default one.
+    public let bridge: String?
+    public let physnet: String
+    /// The card the agent attaches. Nil when the operator does that.
+    public let interface: String?
+
+    public init(bridge: String?, physnet: String, interface: String?) {
+        self.bridge = bridge
+        self.physnet = physnet
+        self.interface = interface
+    }
+
+    /// Nil when nothing asks for an uplink on this host.
+    public init?(site: DesiredSiteUplink?, configured: OVNUplinkConfig?, host: HostUplinkConfig?) throws {
+        if let site, site.uplinkType != .lan { throw SiteUplinkError.unsupportedType(site.uplinkType) }
+        guard site != nil || configured != nil || host?.interface != nil else { return nil }
+        self.init(
+            bridge: host?.bridge ?? configured?.bridge,
+            physnet: host?.physnet ?? configured?.physnet ?? OVNUplinkConfig.defaultPhysnet,
+            interface: host?.interface)
+    }
+}
+
+/// Whether this host is connected to its site's outside network (STR-434).
+public enum HostUplinkStatus: Sendable, Equatable {
+    /// Nothing asks for an uplink here, or no sync has said so yet.
+    case notNeeded
+    case ready
+    case failed(String)
+}
+
+/// What the host has now, as far as its uplink is concerned.
+public struct HostUplinkState: Sendable, Equatable {
+    public struct Bridge: Sendable, Equatable {
+        public let name: String
+        public let externalIDs: [String: String]
+        public let ports: [Port]
+
+        public init(name: String, externalIDs: [String: String] = [:], ports: [Port] = []) {
+            self.name = name
+            self.externalIDs = externalIDs
+            self.ports = ports
+        }
+    }
+
+    public struct Port: Sendable, Equatable {
+        public let name: String
+        public let externalIDs: [String: String]
+        public let interfaces: [Interface]
+
+        public init(name: String, externalIDs: [String: String] = [:], interfaces: [Interface]) {
+            self.name = name
+            self.externalIDs = externalIDs
+            self.interfaces = interfaces
+        }
+    }
+
+    public struct Interface: Sendable, Equatable {
+        public let name: String
+        /// The OVS type. Empty for a device of the host, such as a card.
+        public let type: String
+        /// Why Open vSwitch could not open the device.
+        public let error: String?
+
+        public init(name: String, type: String = "", error: String? = nil) {
+            self.name = name
+            self.type = type
+            self.error = error
+        }
+    }
+
+    /// A network device as the kernel has it.
+    public struct Device: Sendable, Equatable {
+        public let isUp: Bool
+        public let isLoopback: Bool
+        /// Without link-local ones, which every IPv6 device has.
+        public let addresses: [String]
+        /// The destinations routed through the device, again without link-local.
+        public let routes: [String]
+        /// What is stacked on the device: a bond, a Linux bridge or a VLAN.
+        public let users: [String]
+
+        public init(
+            isUp: Bool = true, isLoopback: Bool = false, addresses: [String] = [], routes: [String] = [],
+            users: [String] = []
+        ) {
+            self.isUp = isUp
+            self.isLoopback = isLoopback
+            self.addresses = addresses
+            self.routes = routes
+            self.users = users
+        }
+
+        /// Whether the host itself depends on the device.
+        var isInUse: Bool { !addresses.isEmpty || !routes.isEmpty || !users.isEmpty }
+    }
+
+    /// The `external_ids` of the `Open_vSwitch` record.
+    public let externalIDs: [String: String]
+    public let bridges: [Bridge]
+    public let devices: [String: Device]
+
+    public init(externalIDs: [String: String], bridges: [Bridge], devices: [String: Device]) {
+        self.externalIDs = externalIDs
+        self.bridges = bridges
+        self.devices = devices
+    }
+}
+
+/// The changes that connect a host to its site's outside network, or put it back
+/// as it was once nothing asks for an uplink there (STR-434).
+///
+/// The plan marks in OVS what it adds, so that a later agent process undoes only
+/// that and leaves an operator's own bridge, card and mapping alone.
+///
+/// A card that carries an address, a route or another device is never attached:
+/// Open vSwitch takes all its traffic, so the host would lose that address.
+public struct HostUplinkPlan: Sendable, Equatable {
+    /// On a bridge that the agent created.
+    public static let bridgeKey = "strato-uplink-bridge"
+    /// On a port that the agent added. The value says how the card was before:
+    /// `up` or `down`.
+    public static let cardKey = "strato-uplink-card"
+    /// On the `Open_vSwitch` record: the mapping that the agent added.
+    public static let mappingKey = "strato-uplink-mapping"
+    /// On the `Open_vSwitch` record, when the agent set `ovn-monitor-all`.
+    public static let monitorAllKey = "strato-uplink-monitor-all"
+
+    /// The commands of one `ovs-vsctl` transaction.
+    public private(set) var commands: [[String]] = []
+    /// Cards to bring up after the transaction.
+    public private(set) var cardsUp: [String] = []
+    /// Cards to take down after it, because they were down before.
+    public private(set) var cardsDown: [String] = []
+    /// The bridge that a target asks for. Nil without one.
+    public private(set) var bridge: String?
+    /// Why the host has no working uplink. Nil when it has one or needs none.
+    public private(set) var problem: String?
+
+    public var isEmpty: Bool { commands.isEmpty && cardsUp.isEmpty && cardsDown.isEmpty }
+
+    /// The arguments for `ovs-vsctl`, without its options.
+    public var ovsArguments: [String] { Array(commands.joined(separator: ["--"])) }
+
+    public init(target: HostUplinkTarget?, state: HostUplinkState) {
+        let mappings = OVNBridgeMappings.parse(state.externalIDs["ovn-bridge-mappings"])
+        let recorded = OVNBridgeMappings.parse(state.externalIDs[Self.mappingKey]).first
+        // The agent's record counts only while the mapping is still as it says.
+        let ours = recorded.flatMap { mappings.contains($0) ? $0 : nil }
+
+        var wanted: OVNBridgeMappings.Mapping?
+        if let target {
+            let current = mappings.first { $0.physnet == target.physnet }
+            let name = target.bridge ?? current?.bridge ?? OVNUplinkConfig.defaultBridge
+            bridge = name
+            if let current, current.bridge != name, current != ours {
+                // An operator's own setup. Changing it could cut a working uplink.
+                problem =
+                    "\(current.physnet) is already mapped to the bridge \(current.bridge), and the agent's "
+                    + "configuration names \(name). Set bridge = \"\(current.bridge)\" in [host_uplink], or remove "
+                    + "the mapping from ovn-bridge-mappings."
+                return
+            }
+            wanted = .init(physnet: target.physnet, bridge: name)
+        }
+
+        let blocker = target?.interface.flatMap { Self.blocker(of: $0, bridge: bridge, state: state) }
+        var kept = state.bridges
+        for (index, bridge) in state.bridges.enumerated() {
+            let released = bridge.ports.filter { port in
+                port.externalIDs[Self.cardKey] != nil
+                    && !(bridge.name == self.bridge && port.name == target?.interface && blocker == nil)
+            }
+            for port in released {
+                commands.append(["--if-exists", "del-port", bridge.name, port.name])
+                // A card that the host uses by now stays up. One that moves to
+                // another bridge stays up as well.
+                if port.externalIDs[Self.cardKey] == "down", state.devices[port.name]?.isInUse == false,
+                    port.name != target?.interface
+                {
+                    cardsDown.append(port.name)
+                }
+            }
+            kept[index] = .init(
+                name: bridge.name, externalIDs: bridge.externalIDs,
+                ports: bridge.ports.filter { !released.contains($0) })
+        }
+        planChassis(wanted: wanted, ours: ours, mappings: mappings, state: state)
+        for bridge in kept where bridge.externalIDs[Self.bridgeKey] != nil && bridge.name != self.bridge {
+            let isMapped = mappings.contains { $0.bridge == bridge.name && $0 != ours }
+            guard !isMapped, state.devices[bridge.name]?.isInUse != true,
+                bridge.ports.allSatisfy({ $0.comes(with: bridge.name) })
+            else { continue }
+            commands.append(["--if-exists", "del-br", bridge.name])
+        }
+        guard let target, let name = bridge else { return }
+        planBridge(name, interface: target.interface, blocker: blocker, kept: kept, state: state)
+    }
+
+    /// The bridge mapping and `ovn-monitor-all`.
+    private mutating func planChassis(
+        wanted: OVNBridgeMappings.Mapping?, ours: OVNBridgeMappings.Mapping?, mappings: [OVNBridgeMappings.Mapping],
+        state: HostUplinkState
+    ) {
+        let others = mappings.filter { $0 != ours }
+        let isOperators = wanted.map(others.contains) ?? false
+        let ownMapping = isOperators ? nil : wanted
+        let result = others + [ownMapping].compactMap { $0 }
+        if Set(result) != Set(mappings) {
+            set("ovn-bridge-mappings", to: result.isEmpty ? nil : OVNBridgeMappings.format(result))
+        }
+        if state.externalIDs[Self.mappingKey] != ownMapping?.description {
+            set(Self.mappingKey, to: ownMapping?.description)
+        }
+
+        // Without it, ovn-controller misses changes to ports on other hosts and
+        // can keep answering for a floating IP whose VM has moved away.
+        let monitorAll = state.externalIDs["ovn-monitor-all"]
+        let isOurs = state.externalIDs[Self.monitorAllKey] != nil
+        if wanted != nil, monitorAll == nil {
+            set("ovn-monitor-all", to: "true")
+            set(Self.monitorAllKey, to: "true")
+        } else if wanted == nil, isOurs {
+            if monitorAll == "true" { set("ovn-monitor-all", to: nil) }
+            set(Self.monitorAllKey, to: nil)
+        }
+    }
+
+    private mutating func planBridge(
+        _ name: String, interface: String?, blocker: String?, kept: [HostUplinkState.Bridge], state: HostUplinkState
+    ) {
+        let current = kept.first { $0.name == name }
+        if current == nil {
+            commands.append([
+                "--may-exist", "add-br", name, "--", "set", "bridge", name,
+                "external_ids:\(Self.bridgeKey)=true",
+            ])
+        }
+        if let blocker {
+            problem = blocker
+            return
+        }
+        guard let interface else {
+            let cards = (current?.ports ?? []).filter { !$0.comes(with: name) }.flatMap(\.interfaces)
+                .filter { $0.type != "internal" }
+            // One working card is enough, such as in a bond.
+            guard cards.allSatisfy({ $0.error?.isEmpty == false }) else { return }
+            problem =
+                cards.first.flatMap(Self.openError)
+                ?? "The bridge \(name) has no network card. Set interface in the agent's [host_uplink] section to "
+                + "the card that connects this host to the outside network."
+            return
+        }
+        let port = current?.ports.first { $0.interfaces.contains { $0.name == interface } }
+        let isUp = state.devices[interface]?.isUp ?? false
+        guard let port else {
+            let before = state.bridges.lazy.flatMap(\.ports).first { $0.name == interface }?.externalIDs[Self.cardKey]
+            commands.append([
+                "add-port", name, interface, "--", "set", "port", interface,
+                "external_ids:\(Self.cardKey)=\(before ?? (isUp ? "up" : "down"))",
+            ])
+            cardsUp.append(interface)
+            return
+        }
+        // An operator's own port is theirs to bring up.
+        if !isUp, port.externalIDs[Self.cardKey] != nil { cardsUp.append(interface) }
+        problem = port.interfaces.first { $0.name == interface }.flatMap(Self.openError)
+    }
+
+    private static func openError(of card: HostUplinkState.Interface) -> String? {
+        guard let error = card.error, !error.isEmpty else { return nil }
+        return "Open vSwitch can't use the network card \(card.name): \(error)"
+    }
+
+    private mutating func set(_ key: String, to value: String?) {
+        commands.append(
+            value.map { ["set", "open_vswitch", ".", "external_ids:\(key)=\($0)"] }
+                ?? ["remove", "open_vswitch", ".", "external_ids", key])
+    }
+
+    /// Why `card` cannot be on `bridge`. Nil when it can, or when an operator has
+    /// already put it there.
+    private static func blocker(of card: String, bridge: String?, state: HostUplinkState) -> String? {
+        let owner = state.bridges.first { $0.ports.contains { $0.interfaces.contains { $0.name == card } } }
+        let isOurs = owner?.ports.contains { $0.name == card && $0.externalIDs[cardKey] != nil } ?? false
+        if let owner, !isOurs {
+            guard owner.name != bridge else { return nil }
+            return "The network card \(card) is already on the Open vSwitch bridge \(owner.name)."
+        }
+        guard let device = state.devices[card] else {
+            return "The network card \(card) from the agent's [host_uplink] section does not exist on this host."
+        }
+        if device.isLoopback || state.bridges.contains(where: { $0.name == card }) {
+            return "\(card) is not a network card, so it can't connect this host to the outside network."
+        }
+        let advice = "Use another card, or a VLAN interface on this one that the host doesn't use itself."
+        if !device.addresses.isEmpty {
+            return "The network card \(card) carries this host's address \(device.addresses.joined(separator: ", ")). "
+                + "The host would lose it if the card moved to the bridge. \(advice)"
+        }
+        if !device.users.isEmpty {
+            return "The network card \(card) is in use by \(device.users.joined(separator: ", ")). \(advice)"
+        }
+        if !device.routes.isEmpty {
+            return
+                "This host routes \(device.routes.joined(separator: ", ")) through the network card \(card). \(advice)"
+        }
+        return nil
+    }
+}
+
+extension HostUplinkState.Port {
+    /// Whether the port is the bridge's own or one that ovn-controller added,
+    /// rather than an operator's.
+    func comes(with bridge: String) -> Bool {
+        name == bridge
+            || externalIDs["ovn-localnet-port"] != nil && interfaces.allSatisfy { $0.type == "patch" }
+    }
+}
+
+extension HostUplinkState.Device {
+    private struct Link: Decodable {
+        struct Address: Decodable {
+            let local: String?
+            let scope: String?
+        }
+        let flags: [String]
+        let addresses: [Address]
+
+        enum CodingKeys: String, CodingKey {
+            case flags
+            case addresses = "addr_info"
+        }
+    }
+
+    private struct Route: Decodable {
+        let dst: String
+    }
+
+    /// From the output of `ip -j addr show dev` and `ip -j route show dev`.
+    public init(addressJSON: String, routeJSON: [String], users: [String]) throws {
+        let decoder = JSONDecoder()
+        let link = try decoder.decode([Link].self, from: Data(addressJSON.utf8)).first
+        // Some versions of iproute2 print nothing at all for an empty list.
+        let routes = try routeJSON.filter { !$0.allSatisfy(\.isWhitespace) }
+            .flatMap { try decoder.decode([Route].self, from: Data($0.utf8)) }
+        self.init(
+            isUp: link?.flags.contains("UP") ?? false, isLoopback: link?.flags.contains("LOOPBACK") ?? false,
+            addresses: (link?.addresses ?? []).filter { $0.scope != "link" }.compactMap(\.local),
+            routes: routes.map(\.dst).filter { !$0.hasPrefix("fe80:") }, users: users)
+    }
+}
