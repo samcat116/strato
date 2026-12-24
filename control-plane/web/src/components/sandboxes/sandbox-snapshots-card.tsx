@@ -1,6 +1,5 @@
 "use client";
 
-import { CheckboxField } from "@/components/ui/checkbox-field";
 import { Field } from "@/components/ui/field";
 import { FormDialogFrame } from "@/components/ui/form-dialog";
 import { formatDateTime } from "@/lib/format-time";
@@ -10,6 +9,7 @@ import { useRouter } from "next/navigation";
 import {
   Camera,
   CloudUpload,
+  Download,
   GitFork,
   History,
   Loader2,
@@ -18,7 +18,15 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
+import { DEFAULT_RETENTION, SnapshotRetentionField, retentionSeconds } from "@/components/ui/snapshot-retention-field";
 import { Textarea } from "@/components/ui/textarea";
 import { sandboxesApi } from "@/lib/api/sandboxes";
 import { parseEnv } from "@/lib/env-lines";
@@ -28,8 +36,26 @@ import { usePermissions } from "@/lib/hooks/use-permissions";
 import { sandboxCanBeSnapshotted } from "@/lib/sandbox-guards";
 import { acceptedMutation, useMutationsStore } from "@/lib/stores/mutations-store";
 import { confirmAction } from "@/providers/confirmation-provider";
-import type { AcceptedMutation, Sandbox, SandboxSnapshot } from "@/types/api";
+import type {
+  AcceptedMutation,
+  Sandbox,
+  SandboxSnapshot,
+  SandboxSnapshotArtifactKind,
+} from "@/types/api";
+import { errorMessage } from "@/lib/errors";
 import { formatMemory } from "@/lib/format-bytes";
+import { toast } from "sonner";
+
+/** What an exported snapshot consists of, by the name its reader would use. */
+const SNAPSHOT_FILES: { kind: SandboxSnapshotArtifactKind; label: string }[] = [
+  { kind: "memory", label: "Memory" },
+  { kind: "vmstate", label: "Device state" },
+  { kind: "rootfs", label: "Root filesystem" },
+  { kind: "config", label: "Configuration drive" },
+];
+
+/** What happens to the sandbox once its snapshot is taken. */
+type AfterSnapshot = "resume" | "stop" | "suspend";
 
 /** The most forks one request may create (backend `maxForksPerRequest`). */
 const MAX_FORKS = 32;
@@ -40,7 +66,8 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
   const watchMutation = useMutationsStore((state) => state.watch);
   const [showCreate, setShowCreate] = useState(false);
   const [snapshotName, setSnapshotName] = useState("");
-  const [stopAfterSnapshot, setStopAfterSnapshot] = useState(false);
+  const [afterSnapshot, setAfterSnapshot] = useState<AfterSnapshot>("resume");
+  const [keepFor, setKeepFor] = useState(DEFAULT_RETENTION);
   const [selected, setSelected] = useState<SandboxSnapshot | null>(null);
   const [name, setName] = useState("");
   const [copies, setCopies] = useState("1");
@@ -68,6 +95,11 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
         node: { type: "sandbox_snapshot" as const, id: snapshot.id },
       },
       {
+        key: `download:${snapshot.id}`,
+        action: "sandbox:export",
+        node: { type: "sandbox_snapshot" as const, id: snapshot.id },
+      },
+      {
         key: `delete:${snapshot.id}`,
         action: "sandbox:snapshot",
         node: { type: "sandbox_snapshot" as const, id: snapshot.id },
@@ -80,7 +112,8 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
     setShowCreate(open);
     if (!open) {
       setSnapshotName("");
-      setStopAfterSnapshot(false);
+      setAfterSnapshot("resume");
+      setKeepFor(DEFAULT_RETENTION);
     }
   };
 
@@ -88,7 +121,9 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
     const trimmedName = snapshotName.trim();
     const payload = {
       name: trimmedName || undefined,
-      stop: stopAfterSnapshot || undefined,
+      stop: afterSnapshot !== "resume" || undefined,
+      suspend: afterSnapshot === "suspend" || undefined,
+      ttlSeconds: retentionSeconds(keepFor),
     };
 
     await runCreate({
@@ -102,9 +137,11 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
         resourceName: trimmedName || `${sandbox.name} snapshot`,
       },
       errorMessage: "Failed to snapshot sandbox",
-      successMessage: stopAfterSnapshot
-        ? `Snapshotting and stopping “${sandbox.name}”`
-        : `Snapshotting “${sandbox.name}”`,
+      successMessage: {
+        resume: `Snapshotting “${sandbox.name}”`,
+        stop: `Snapshotting and stopping “${sandbox.name}”`,
+        suspend: `Snapshotting and suspending “${sandbox.name}”`,
+      }[afterSnapshot],
       onSuccess: () => setCreateOpen(false),
     });
   };
@@ -136,6 +173,17 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
       errorMessage: "Failed to export snapshot",
       successMessage: `Exporting snapshot "${snapshot.name}"`,
     });
+
+  const downloadFile = async (
+    snapshot: SandboxSnapshot,
+    kind: SandboxSnapshotArtifactKind
+  ) => {
+    try {
+      await sandboxesApi.downloadSnapshotArtifact(sandbox.id, snapshot.id, kind);
+    } catch (error) {
+      toast.error(errorMessage(error, "Failed to download the snapshot file"));
+    }
+  };
 
   // A restore acts on the sandbox, so it is watched as a sandbox mutation; the
   // snapshot itself does not change.
@@ -307,6 +355,9 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
                       {snapshot.cpuTemplate
                         ? ` · ${snapshot.cpuTemplate} template`
                         : ""}
+                      {snapshot.expiresAt
+                        ? ` · Kept until ${formatDateTime(snapshot.expiresAt)}`
+                        : ""}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -326,6 +377,31 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
                       )}
                       Export
                     </Button>
+                    {snapshot.exportedAt && permissions[`download:${snapshot.id}`] && (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={snapshot.status !== "ready"}
+                            title="Download the exported files, which include everything the sandbox had in memory"
+                          >
+                            <Download />
+                            Download
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          {SNAPSHOT_FILES.map(({ kind, label }) => (
+                            <DropdownMenuItem
+                              key={kind}
+                              onSelect={() => void downloadFile(snapshot, kind)}
+                            >
+                              {label}
+                            </DropdownMenuItem>
+                          ))}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
                     <Button
                       size="sm"
                       variant="outline"
@@ -380,7 +456,11 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
         onOpenChange={setCreateOpen}
         title="Take a snapshot"
         description={`Capture “${sandbox.name}” as it is now, including its memory, device state, and root filesystem.`}
-        submitLabel={stopAfterSnapshot ? "Snapshot and Stop" : "Take Snapshot"}
+        submitLabel={
+          { resume: "Take Snapshot", stop: "Snapshot and Stop", suspend: "Snapshot and Suspend" }[
+            afterSnapshot
+          ]
+        }
         pendingLabel="Starting…"
         isPending={isCreating}
         onSubmit={() => void submitCreate()}
@@ -394,13 +474,34 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
             autoFocus
           />
         </Field>
-        <CheckboxField
-          id="sandbox-snapshot-stop"
-          label="Stop after snapshot"
-          hint="Leave the sandbox stopped after its state is captured. Otherwise it resumes automatically."
-          checked={stopAfterSnapshot}
-          onCheckedChange={setStopAfterSnapshot}
-        />
+        <Field
+          id="sandbox-snapshot-after"
+          label="After the snapshot"
+          hint={
+            {
+              resume:
+                sandbox.status === "Running"
+                  ? "The sandbox pauses while its state is captured, then goes on."
+                  : "The sandbox stays as it is.",
+              stop: "The sandbox stays stopped. It keeps its CPU and memory reserved, so it starts again quickly.",
+              suspend:
+                "The sandbox is saved to disk and gives back its CPU and memory. Starting it, or running a command in it, resumes it.",
+            }[afterSnapshot]
+          }
+        >
+          <NativeSelect
+            id="sandbox-snapshot-after"
+            value={afterSnapshot}
+            onChange={(event) => setAfterSnapshot(event.target.value as AfterSnapshot)}
+          >
+            <option value="resume">
+              {sandbox.status === "Running" ? "Resume" : "Leave as it is"}
+            </option>
+            <option value="stop">Stop</option>
+            <option value="suspend">Stop and suspend</option>
+          </NativeSelect>
+        </Field>
+        <SnapshotRetentionField id="sandbox-snapshot-keep" value={keepFor} onChange={setKeepFor} />
         <p className="text-xs text-muted-foreground">
           The snapshot starts on this sandbox&apos;s agent. Export it afterward
           to keep a copy in object storage and use it on other compatible

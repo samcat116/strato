@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { DEFAULT_RETENTION, SnapshotRetentionField, retentionSeconds } from "@/components/ui/snapshot-retention-field";
 import { vmsApi } from "@/lib/api/vms";
 import { formatMemory } from "@/lib/format-bytes";
 import { useVMSnapshots } from "@/lib/hooks";
@@ -31,6 +32,7 @@ export function VMSnapshotsCard({ vm }: { vm: VM }) {
   const { busyKey: busyId, run: runRowAction } = useAcceptedMutation();
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState("");
+  const [keepFor, setKeepFor] = useState(DEFAULT_RETENTION);
 
   // A checkpoint captures live machine state, so there has to be some: a
   // shut-down VM has no QEMU process to read memory from. The server enforces
@@ -41,14 +43,20 @@ export function VMSnapshotsCard({ vm }: { vm: VM }) {
 
   const setCreateOpen = (open: boolean) => {
     setShowCreate(open);
-    if (!open) setName("");
+    if (!open) {
+      setName("");
+      setKeepFor(DEFAULT_RETENTION);
+    }
   };
 
   const submitCreate = async () => {
     const trimmed = name.trim();
-    const payload = trimmed ? { name: trimmed } : undefined;
+    const payload = {
+      name: trimmed || undefined,
+      ttlSeconds: retentionSeconds(keepFor),
+    };
     await runCreate({
-      intentKey: JSON.stringify(["POST", `/api/vms/${vm.id}/snapshots`, payload ?? null]),
+      intentKey: JSON.stringify(["POST", `/api/vms/${vm.id}/snapshots`, payload]),
       request: (idempotencyKey) =>
         vmsApi.createSnapshot(vm.id, payload, idempotencyKey),
       watch: {
@@ -181,6 +189,9 @@ export function VMSnapshotsCard({ vm }: { vm: VM }) {
                       {snapshot.qemuVersion
                         ? ` · QEMU ${snapshot.qemuVersion}`
                         : ""}
+                      {snapshot.expiresAt
+                        ? ` · Kept until ${formatDateTime(snapshot.expiresAt)}`
+                        : ""}
                     </p>
                     {snapshot.errorMessage && (
                       <p className="mt-1 text-xs text-destructive">
@@ -250,6 +261,7 @@ export function VMSnapshotsCard({ vm }: { vm: VM }) {
             autoFocus
           />
         </Field>
+        <SnapshotRetentionField id="vm-checkpoint-keep" value={keepFor} onChange={setKeepFor} />
       </FormDialogFrame>
     </>
   );
