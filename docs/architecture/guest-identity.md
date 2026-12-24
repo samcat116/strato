@@ -301,6 +301,37 @@ Why this shape:
   restart, and no "certificate expired at 3am" class of incident.
 - **The guest runs unmodified software**, which is the product claim.
 
+### The host's Workload API server
+
+`GuestWorkloadAPI` (`agent/Sources/StratoAgentSPIFFE/`) is one server per guest.
+It is created for a single `GuestWorkload` and refuses a credential whose SPIFFE
+ID belongs to any other, so no request can reach another guest's identity. It
+answers `FetchX509SVID` and `FetchX509Bundles`, both as streams that push each
+change, and nothing else:
+
+| Situation | Answer |
+|---|---|
+| No `workload.spiffe.io: true` header | `INVALID_ARGUMENT` |
+| Certificate not issued yet, or expired without a renewal | `UNAVAILABLE`, which clients retry |
+| Identity switched off, or the guest is not on this host | The connection is closed; a call caught in between gets `PERMISSION_DENIED` |
+| JWT-SVID calls | `UNIMPLEMENTED`; VMs get those tokens from the metadata service |
+
+Certificates come from a `GuestCredentialSource`, which reports `issuing`,
+`issued` or `withheld` for a guest. Until issuance is built, the agent uses a
+source that withholds every identity.
+
+`GuestIdentityListener` accepts the connections and decides whose they are from
+the transport alone:
+
+- **VMs** share one AF_VSOCK listener on port 1025. The kernel reports the
+  caller's context ID, and `VsockCIDAllocator` says which VM holds it.
+- **Sandboxes** each have a Unix socket of their own, because Firecracker
+  connects a guest's dial of port 1025 to `<vsock socket>_1025`. The agent
+  creates it with mode 0600, owned by the sandbox's jail user.
+
+A guest can hold 32 connections, and 32 more that are being refused or have not
+sent their opening line.
+
 ### Per-hypervisor status
 
 - **Sandboxes: ready.** vsock carries the exact current control protocol
@@ -772,7 +803,8 @@ Filed under [#496](https://github.com/samcat116/strato/issues/496):
 5. Agent: per-guest delegated-identity subscription manager — passing
    `expecting:` so a subscription can only ever yield its own guest's identity,
    and deduping re-sends across reconnects.
-6. Agent: minimal Workload API server, one identity per connection.
+6. ~~Agent: minimal Workload API server, one identity per connection.~~
+   **Done** (STR-169), with nothing to serve until item 5.
 7. Sandbox guest control protocol v4 identity channel + in-guest forwarder.
 8. ~~QEMU `vhost-vsock-pci` and host preflight.~~ **Done** — STR-76 (host-global
    CID allocation landed in STR-72).
