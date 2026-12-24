@@ -30,6 +30,8 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     /// The bridge that connects this host to the outside. Nil without an uplink.
     var hostUplinkBridge: String?
     var hostUplinkFailedAt: ContinuousClock.Instant?
+    /// The announced networks that this host doesn't route, with the reasons.
+    var refusedAnnouncements: [UUID: String] = [:]
     /// False after the host's firewall rules couldn't be read, to log that once.
     var canCheckFirewall = true
     /// The external router ports of the networks with external access in the last

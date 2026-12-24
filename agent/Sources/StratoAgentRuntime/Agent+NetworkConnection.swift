@@ -38,7 +38,9 @@ extension Agent {
         isAtBGPSite = site?.uplinkType == .bgp
         guard let frrConfigurator else { return }
         do {
-            await frrConfigurator.reconcile(try FRRConfig(site: site, host: configuration.hostUplink))
+            let refused = await networkService?.refusedAnnouncements(at: site) ?? []
+            await frrConfigurator.reconcile(
+                try FRRConfig(site: site, host: configuration.hostUplink, refused: refused))
         } catch {
             await frrConfigurator.reject(error)
         }

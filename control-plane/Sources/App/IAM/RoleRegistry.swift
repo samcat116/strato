@@ -364,7 +364,13 @@ enum IAMRoleRegistry {
     /// which whoever redeems it can use to read the configuration of every
     /// workload placed there. Placement ignores folders, so that can include
     /// projects a folder's `agent:manage` holder has no access to.
-    static let systemAdminOnlyActions: Set<String> = ["agent:updateArtifact", "agent:renewCredentials"]
+    ///
+    /// `network:announce` puts a project's private subnets into the one routing
+    /// table that everything outside a site shares (STR-448). It claims the range
+    /// from other projects, so whoever runs the site hands it out.
+    static let systemAdminOnlyActions: Set<String> = [
+        "agent:updateArtifact", "agent:renewCredentials", "network:announce",
+    ]
 
     /// Reads of the deployment itself, decided on `IAMNode.platform`.
     /// `platform:readDecisions` covers the decision log and the policy-set

@@ -82,6 +82,11 @@ final class LogicalNetwork: Model, @unchecked Sendable {
     @Field(key: "external_access")
     var externalAccess: Bool
 
+    /// How the site announces the network's private subnets to the outside
+    /// (STR-448). Nil while it doesn't. `NetworkAnnouncementService` sets it.
+    @OptionalField(key: "announcement")
+    var announcement: NetworkAnnouncementKind?
+
     /// When true, agents publish the link-local instance metadata service to
     /// this network's guests — an OVN `localport` on the network's logical
     /// switch, terminated in a per-network namespace on every chassis running
@@ -496,6 +501,9 @@ struct NetworkResponse: Content {
     let uplinkAddress6: String?
     /// Set when the router shares its uplink address with other projects.
     let uplinkWarning: String?
+    /// How the site announces the network's private subnets to the outside
+    /// (STR-448). Nil while it doesn't.
+    let announcement: NetworkAnnouncementKind?
     let conditions: ResourceConditions
     let createdAt: Date?
     let updatedAt: Date?
@@ -531,6 +539,7 @@ struct NetworkResponse: Content {
         self.uplinkAddress = uplink.assignment(for: network)?.address
         self.uplinkAddress6 = uplink.assignment(for: network)?.address6
         self.uplinkWarning = uplink.warning(for: network)
+        self.announcement = network.announcement
         self.conditions = network.conditions
         self.createdAt = network.createdAt
         self.updatedAt = network.updatedAt

@@ -16,7 +16,8 @@ extension Strato_Agent_V1_DesiredSiteUplink {
         asNumber: UInt32? = nil,
         addressPools: [String],
         gatewayHosts: [SiteUplinkGatewayHost],
-        hosts: [SiteUplinkHost] = []
+        hosts: [SiteUplinkHost] = [],
+        announcedNetworks: [SiteUplinkAnnouncedNetwork] = []
     ) {
         self.init()
         self.uplinkType = type
@@ -26,6 +27,7 @@ extension Strato_Agent_V1_DesiredSiteUplink {
         self.addressPools.values = addressPools
         self.gatewayHosts.values = gatewayHosts
         self.hosts.values = hosts
+        self.announcedNetworks.values = announcedNetworks
     }
 
     /// What OVN calls the gateway hosts, as far as it is known.
@@ -57,6 +59,28 @@ extension Strato_Agent_V1_SiteUplinkGatewayHost {
         self.init()
         self.agentID = agentId.uuidString
         self.name = name
+    }
+
+}
+
+public typealias NetworkAnnouncementType = Strato_Agent_V1_NetworkAnnouncementType
+
+/// A project network whose private subnets the site announces (STR-448).
+public typealias SiteUplinkAnnouncedNetwork = Strato_Agent_V1_SiteUplinkAnnouncedNetwork
+extension Strato_Agent_V1_SiteUplinkAnnouncedNetwork {
+
+    public init(
+        networkId: UUID, type: NetworkAnnouncementType, routeTable: UInt32, subnet: String, nextHop: String,
+        subnet6: String? = nil, nextHop6: String? = nil
+    ) {
+        self.init()
+        self.networkID = networkId.uuidString
+        self.announcementType = type
+        self.routeTable = routeTable
+        self.subnet = subnet
+        self.nextHop = nextHop
+        self.optionalSubnet6 = subnet6
+        self.optionalNextHop6 = nextHop6
     }
 
 }

@@ -196,6 +196,61 @@ final class OVNAdvertiserRouterTests {
         }
     }
 
+    @Test("An announced network's port redistributes on its project's router until it is turned off")
+    func announcesNetworks() async throws {
+        try await withUplinkSwitch { agent, manager in
+            let managed = [NetworkServiceLinux.managedKey: NetworkServiceLinux.managedValue]
+            let ids = [UUID(), UUID()]
+            let ports = ids.map { OVNNaming.routerPortName(networkId: $0) }
+            _ = try await manager.createLogicalRouter(
+                OVNLogicalRouter(name: "lr-a", options: ["dynamic_neigh_routers": "true"], external_ids: managed))
+            for (index, port) in ports.enumerated() {
+                _ = try await manager.createLogicalRouterPort(
+                    OVNLogicalRouterPort(
+                        name: port, mac: "02:00:00:00:00:0\(index + 1)", networks: ["10.\(index).0.1/24"]),
+                    onRouter: "lr-a")
+            }
+            func site(_ announced: [UUID], type: SiteUplinkType = .bgp) -> DesiredSiteUplink {
+                DesiredSiteUplink(
+                    type: type, gatewayCIDR: "203.0.113.1/24", asNumber: 64512, addressPools: ["203.0.113.0/24"],
+                    gatewayHosts: [],
+                    announcedNetworks: announced.map {
+                        SiteUplinkAnnouncedNetwork(
+                            networkId: $0, type: .routes, routeTable: 42001, subnet: "10.0.0.0/24",
+                            nextHop: "203.0.113.20")
+                    })
+            }
+            func options() async throws -> [[String: String]] {
+                var result = [try await manager.getLogicalRouters().first { $0.name == "lr-a" }?.options ?? [:]]
+                for port in ports { result.append(try await manager.getLogicalRouterPort(named: port)?.options ?? [:]) }
+                return result
+            }
+
+            try await agent.reconcileAdvertiserRouters(site: site([ids[0]]), chassis: ["h1"])
+            let on = try await options()
+            #expect(
+                on == [
+                    [
+                        "dynamic_neigh_routers": "true", "dynamic-routing": "true",
+                        "dynamic-routing-no-learning": "true", "dynamic-routing-vrf-id": "42001",
+                    ],
+                    ["dynamic-routing-redistribute": "connected"], [:],
+                ])
+            try await agent.reconcileAdvertiserRouters(site: site([ids[0]]), chassis: ["h1"])
+            #expect(try await options() == on)
+
+            // Another network of the project, then none, then no BGP.
+            try await agent.reconcileAdvertiserRouters(site: site([ids[1]]), chassis: ["h1"])
+            #expect(try await options() == [on[0], [:], ["dynamic-routing-redistribute": "connected"]])
+            let off = [["dynamic_neigh_routers": "true"], [:], [:]]
+            try await agent.reconcileAdvertiserRouters(site: site([]), chassis: ["h1"])
+            #expect(try await options() == off)
+            try await agent.reconcileAdvertiserRouters(site: site(ids), chassis: ["h1"])
+            try await agent.reconcileAdvertiserRouters(site: site(ids, type: .lan), chassis: ["h1"])
+            #expect(try await options() == off)
+        }
+    }
+
     @Test("Dynamic routing that an older agent set on a project's router is taken off")
     func stripsOldDynamicRouting() async throws {
         try await withUplinkSwitch { agent, manager in

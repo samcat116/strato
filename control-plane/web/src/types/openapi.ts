@@ -1602,6 +1602,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/networks/{networkId}/announcement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The network's id. */
+                networkId: components["parameters"]["NetworkID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Choose whether a network's private subnets are announced
+         * @description Turns the announcement of the network's private subnets on or off, so that outside clients reach its VMs at their private addresses without a static route. Security groups still apply. Idempotent. Requires `network:announce`, which no built-in role carries, because every project at the site shares the outside's one routing table.
+         *
+         *     Turning it on is refused with `409` unless the network's site is of type `bgp` and has a range of uplink addresses, the network has external access, and its subnets are private ranges that overlap neither another announced network at the site nor the site's own ranges. While it is on, the network's subnets and external access can't change. A change is recorded as a `network.announcement_enabled` or `network.announcement_disabled` audit event.
+         */
+        put: operations["setNetworkAnnouncement"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/networks/{networkId}/acl": {
         parameters: {
             query?: never;
@@ -7505,6 +7530,7 @@ export interface components {
             uplinkAddress6?: string;
             /** @description Set when the router shares its uplink address with other projects, because the site has no range or the agent of its network controller is too old to use one. Outbound replies can then get lost, and only one of the projects can be reached from outside. */
             uplinkWarning?: string;
+            announcement?: components["schemas"]["NetworkAnnouncementType"];
             conditions: components["schemas"]["ResourceConditions"];
             /** Format: date-time */
             createdAt?: string;
@@ -7877,6 +7903,15 @@ export interface components {
         UpdateDNSZoneRequest: {
             name?: string;
             description?: string;
+        };
+        /**
+         * @description How the site announces the network's private subnets to its upstream BGP routers. `routes`: as plain routes. Absent while it doesn't.
+         * @enum {string}
+         */
+        NetworkAnnouncementType: "routes";
+        /** @description Leave out `type` to stop announcing the network. */
+        SetNetworkAnnouncementRequest: {
+            type?: components["schemas"]["NetworkAnnouncementType"];
         };
         SetDNSZoneInboundRequest: {
             /** @description Whether clients outside the overlay may resolve the zone. */
@@ -14204,6 +14239,38 @@ export interface operations {
         requestBody?: never;
         responses: {
             204: components["responses"]["NoContent"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    setNetworkAnnouncement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The network's id. */
+                networkId: components["parameters"]["NetworkID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetNetworkAnnouncementRequest"];
+            };
+        };
+        responses: {
+            /** @description The network, with its updated setting. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Network"];
+                };
+            };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];

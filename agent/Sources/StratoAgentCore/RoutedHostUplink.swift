@@ -25,10 +25,12 @@ public struct RoutedHostUplink: Sendable, Equatable {
     public let links: [String]
     /// The address for tunnels to other hosts. Nil to leave the current one.
     public let tunnelAddress: String?
+    /// The project networks that the site announces.
+    public internal(set) var announced: [AnnouncedNetwork]
 
     public init(
         gateway: IPv4CIDR, gateway6: IPv6CIDR? = nil, pools: [IPv4CIDR] = [], pools6: [IPv6CIDR] = [],
-        links: [String] = [], tunnelAddress: String? = nil
+        links: [String] = [], tunnelAddress: String? = nil, announced: [AnnouncedNetwork] = []
     ) {
         self.gateway = gateway
         self.gateway6 = gateway6
@@ -36,6 +38,7 @@ public struct RoutedHostUplink: Sendable, Equatable {
         self.pools6 = pools6
         self.links = links
         self.tunnelAddress = tunnelAddress
+        self.announced = announced
     }
 
     public init(site: DesiredSiteUplink, host: HostUplinkConfig?, chassis: OVNChassisConfig) throws(SiteUplinkError) {
@@ -46,7 +49,8 @@ public struct RoutedHostUplink: Sendable, Equatable {
             pools: site.addressPools.values.compactMap(IPv4CIDR.init),
             pools6: site.addressPools.values.compactMap(IPv6CIDR.init),
             links: host?.links.map(\.interface) ?? [],
-            tunnelAddress: isOperators ? nil : host?.loopback?.description ?? host?.loopback6?.description)
+            tunnelAddress: isOperators ? nil : host?.loopback?.description ?? host?.loopback6?.description,
+            announced: AnnouncedNetwork.list(from: site))
     }
 
     /// The bridge's MAC address, the same on every host of the site: OVN stores
@@ -100,13 +104,36 @@ public struct RoutedHostUplink: Sendable, Equatable {
         ["\(gateway.base)/\(gateway.prefix)"] + (gateway6.map { ["\($0.base)/\($0.prefix)"] } ?? [])
     }
 
+    /// A route into the bridge.
+    struct Route: Equatable {
+        let destination: String
+        /// The project router that the range is behind. Nil for a range whose
+        /// addresses are on the bridge's own network.
+        var gateway: String?
+
+        /// The arguments for `ip` after the destination.
+        func arguments(bridge: String) -> [String] {
+            guard let gateway else { return ["dev", bridge] }
+            return ["via", gateway, "dev", bridge, "onlink", "metric", String(Self.fallbackMetric)]
+        }
+
+        /// A project's traffic has to enter OVN on its active gateway host, and
+        /// OVN drops it anywhere else. That host announces the network to the
+        /// others, so on those the BGP route has to win. FRR compares the first
+        /// byte of a kernel route's metric with its own distance, which is 20.
+        /// This makes it 254, the last before "never".
+        static let fallbackMetric = 254 << 24
+    }
+
     /// The ranges that the bridge's own subnets don't cover.
-    var routes: [String] {
+    var routes: [Route] {
         let v4 = pools.filter { !(gateway.contains($0.base) && gateway.prefix <= $0.prefix) }
         let v6 = pools6.filter { pool in
             gateway6.map { !($0.contains(pool.base) && $0.prefix <= pool.prefix) } ?? false
         }
-        return v4.map { "\($0.networkAddress)/\($0.prefix)" } + v6.map(\.description)
+        let behindRouters = announced.flatMap(\.routes).filter { !$0.isIPv6 || gateway6 != nil }
+        return (v4.map { "\($0.networkAddress)/\($0.prefix)" } + v6.map(\.description)).map { Route(destination: $0) }
+            + behindRouters.map { Route(destination: $0.subnet, gateway: $0.nextHop) }
     }
 
     /// Why this host can't route the site's ranges to its bridge: it would lose
@@ -309,12 +336,16 @@ extension HostNetworkStep {
                         + (address.contains(":") ? ["nodad"] : [])))
         }
         for route in uplink.routes
-        where (hasIPv6 || !route.contains(":"))
+        where (hasIPv6 || !route.destination.contains(":"))
             && !host.routes.contains(where: {
-                $0.destination == route && $0.device == bridge && $0.origin == routeOrigin
+                $0.destination == route.destination && $0.gateway == route.gateway && $0.device == bridge
+                    && $0.origin == routeOrigin
             })
         {
-            steps.append(.ip(family(of: route) + ["route", "replace", route, "dev", bridge, "proto", routeOrigin]))
+            steps.append(
+                .ip(
+                    family(of: route.destination) + ["route", "replace", route.destination]
+                        + route.arguments(bridge: bridge) + ["proto", routeOrigin]))
         }
 
         for device in [bridge] + links {

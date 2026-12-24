@@ -2343,6 +2343,47 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /api/networks/{networkId}/announcement:
+    parameters:
+      - $ref: "#/components/parameters/NetworkID"
+    put:
+      operationId: setNetworkAnnouncement
+      summary: Choose whether a network's private subnets are announced
+      description: >-
+        Turns the announcement of the network's private subnets on or off, so
+        that outside clients reach its VMs at their private addresses without a
+        static route. Security groups still apply. Idempotent. Requires
+        `network:announce`, which no built-in role carries, because every
+        project at the site shares the outside's one routing table.
+
+
+        Turning it on is refused with `409` unless the network's site is of type
+        `bgp` and has a range of uplink addresses, the network has external
+        access, and its subnets are private ranges that overlap neither another
+        announced network at the site nor the site's own ranges. While it is on,
+        the network's subnets and external access can't change. A change is
+        recorded as a `network.announcement_enabled` or
+        `network.announcement_disabled` audit event.
+      tags: [Networks]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetNetworkAnnouncementRequest"
+      responses:
+        "200":
+          description: The network, with its updated setting.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Network"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
   /api/networks/{networkId}/acl:
     parameters:
       - $ref: "#/components/parameters/NetworkID"
@@ -13170,6 +13211,8 @@ components:
             because the site has no range or the agent of its network controller
             is too old to use one. Outbound replies can then get lost,
             and only one of the projects can be reached from outside.
+        announcement:
+          $ref: "#/components/schemas/NetworkAnnouncementType"
         conditions:
           $ref: "#/components/schemas/ResourceConditions"
         createdAt:
@@ -13837,6 +13880,18 @@ components:
         description:
           type: string
           maxLength: 4096
+    NetworkAnnouncementType:
+      type: string
+      enum: [routes]
+      description: >-
+        How the site announces the network's private subnets to its upstream BGP
+        routers. `routes`: as plain routes. Absent while it doesn't.
+    SetNetworkAnnouncementRequest:
+      type: object
+      properties:
+        type:
+          $ref: "#/components/schemas/NetworkAnnouncementType"
+      description: Leave out `type` to stop announcing the network.
     SetDNSZoneInboundRequest:
       type: object
       required: [enabled]

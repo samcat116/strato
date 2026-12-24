@@ -421,8 +421,8 @@ drops the whole row, which for a guardrail means every ceiling in it.
 
 A few actions are deliberately in **no** seeded role: `project:create` (bare
 org membership grants it), the identity-plane `user:*` set,
-`agent:updateArtifact` and `agent:renewCredentials` (reached through the tier-1
-policies), the deployment's
+`agent:updateArtifact`, `agent:renewCredentials` and `network:announce` (reached
+through the tier-1 policies), the deployment's
 own `platform:*` set (see "The deployment is a resource type"), and in-guest
 execution — see below.
 
@@ -1425,6 +1425,11 @@ guardrail can move them:
   on it. Placement ignores folders, so those workloads can belong to projects
   that a folder admin with `agent:manage` has no access to. The
   foreign-workloads forbid covers it too.
+- **`network:announce`** — a distinct action for announcing a network's private
+  subnets outside its site (STR-448). The outside has one routing table for all
+  projects, so the first to announce a range keeps the others from it. Whoever
+  creates a network administers it, so `network:update` would let any project claim
+  a range. `PUT /api/networks/{id}/announcement` checks it on the network.
 
 ### Enforcement path (shipped with #482)
 

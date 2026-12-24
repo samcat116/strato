@@ -1458,6 +1458,12 @@ message DesiredSiteUplink {
   // OVN calls it.
   // Optional:
   DesiredSiteUplinkHostsSection hosts = 7;
+  // The project networks whose private subnets the site announces upstream
+  // (STR-448). Only a BGP site has any. Every host gets all of them, because any
+  // gateway host can become the one that announces a network. Absent from a
+  // control plane that can't announce networks, which means none.
+  // Optional:
+  DesiredSiteUplinkAnnouncedNetworksSection announced_networks = 8;
 }
 
 message DesiredSiteUplinkHostsSection {
@@ -1476,6 +1482,40 @@ message SiteUplinkHost {
   // reported one. OVN objects can't be bound to the host until then.
   // Optional:
   optional string chassis_name = 3;
+}
+
+message DesiredSiteUplinkAnnouncedNetworksSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated SiteUplinkAnnouncedNetwork values = 1;
+}
+
+// How a project network's private subnets are made known outside the site.
+enum NetworkAnnouncementType {
+  NETWORK_ANNOUNCEMENT_TYPE_UNSPECIFIED = 0;
+  // As plain routes, in the same routing table as everything else upstream.
+  NETWORK_ANNOUNCEMENT_TYPE_ROUTES = 1;
+}
+
+message SiteUplinkAnnouncedNetwork {
+  // Required:
+  // Format: uuid.
+  optional string network_id = 1;
+  // Required:
+  optional NetworkAnnouncementType announcement_type = 2;
+  // The kernel table for the routes of the network's project. Every host of the
+  // site uses the same one, and no other project at the site has it.
+  // Required:
+  optional uint32 route_table = 3;
+  // Required:
+  optional string subnet = 4;
+  // The project router's address on the uplink.
+  // Required:
+  optional string next_hop = 5;
+  // Set together with `next_hop6`, when the network and the site have IPv6.
+  // Optional:
+  optional string subnet6 = 6;
+  // Optional:
+  optional string next_hop6 = 7;
 }
 
 message DesiredSiteUplinkAddressPoolsSection {

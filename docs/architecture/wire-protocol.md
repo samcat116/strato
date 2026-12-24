@@ -66,7 +66,9 @@ reports the shared address as such instead of the assigned one.
 the move when all its agents have it.
 `network/site-uplink-v1` (STR-433) says the agent takes its uplink from
 `site_uplink`. The control plane sends that field to every agent, and lists the
-hosts whose agent would ignore it. UUID strings are validated and
+hosts whose agent would ignore it. Its `announced_networks` (STR-448) list the
+private subnets that a BGP site announces, with each project's kernel table. UUID
+strings are validated and
 canonicalized throughout nested messages at binary encode/decode boundaries,
 preserving the case-insensitive identity semantics of the former UUID models
 without dropping unknown Protobuf fields. Stored-manifest quarantine and salvage

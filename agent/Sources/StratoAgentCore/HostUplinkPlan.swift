@@ -190,6 +190,8 @@ public struct HostUplinkPlan: Sendable, Equatable {
     /// The routed uplink that the plan sets up or keeps. Nil when the target has
     /// none, or when a `problem` keeps the host from having it at all.
     public private(set) var routed: RoutedHostUplink?
+    /// The announced networks that this host doesn't route, with the reasons.
+    public private(set) var refused: [UUID: String] = [:]
     /// The devices that the kernel routes its traffic to and from.
     public private(set) var uplinkDevices: [String] = []
 
@@ -246,6 +248,11 @@ public struct HostUplinkPlan: Sendable, Equatable {
         planChassis(wanted: wanted, ours: ours, mappings: mappings, state: state)
         let routedProblem = target?.routed.flatMap { routedBlocker(of: $0, kept: kept, state: state) }
         routed = routedProblem == nil ? target?.routed : nil
+        // One project's choice of subnet must not cost the host its uplink.
+        for network in routed?.announced ?? [] {
+            if let reason = network.conflict(with: state.routing) { refused[network.networkID] = reason }
+        }
+        routed?.announced.removeAll { refused[$0.networkID] != nil }
         if let routed { uplinkDevices = Self.uplinkDevices(of: routed, bridge: bridge, state: state) }
         for bridge in kept where bridge.name != self.bridge || routed == nil { undoRouted(bridge, state: state) }
         planForwarding(state: state, read: read)
@@ -418,10 +425,13 @@ public struct HostUplinkPlan: Sendable, Equatable {
     ) {
         for route in state.routing.routes
         where route.device == bridge && route.origin == HostNetworkStep.routeOrigin
-            && routed?.routes.contains(route.destination) != true
+            && routed?.routes.contains(.init(destination: route.destination, gateway: route.gateway)) != true
         {
             before.append(
-                .ip(HostNetworkStep.family(of: route.destination) + ["route", "del", route.destination, "dev", bridge]))
+                .ip(
+                    HostNetworkStep.family(of: route.destination) + ["route", "del", route.destination]
+                        // Another route of ours can have the same destination.
+                        + (route.gateway.map { ["via", $0] } ?? []) + ["dev", bridge]))
         }
         for address in marked
         where routed?.addresses.contains(address) != true

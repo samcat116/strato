@@ -13,6 +13,9 @@ public struct FRRConfig: Sendable, Equatable {
     public let links: [UplinkLink]
     public let pools: [IPv4CIDR]
     public let pools6: [IPv6CIDR]
+    /// The project networks to announce while OVN has them in their tables,
+    /// which it does on the project's gateway host.
+    public let announced: [AnnouncedNetwork]
 
     /// Whether any session carries IPv6 routes. This doesn't depend on the site
     /// having IPv6 addresses: turning IPv6 on later would reset every session.
@@ -21,15 +24,22 @@ public struct FRRConfig: Sendable, Equatable {
     /// The site or host has IPv6 addresses, and no link can announce them.
     public var hasUnannouncedIPv6: Bool { (loopback6 != nil || !pools6.isEmpty) && !peersOverIPv6 }
 
-    /// Nil when FRR has nothing to do at this site.
-    public init?(site: DesiredSiteUplink?, host: HostUplinkConfig?) throws(FRRConfigError) {
+    /// Nil when FRR has nothing to do at this site. The networks in `refused`
+    /// aren't announced, because this host can't route them.
+    public init?(
+        site: DesiredSiteUplink?, host: HostUplinkConfig?, refused: Set<UUID> = []
+    ) throws(FRRConfigError) {
         guard let site, site.uplinkType == .bgp else { return nil }
-        try self.init(asNumber: site.optionalAsNumber, addressPools: site.addressPools.values, host: host)
+        try self.init(
+            asNumber: site.optionalAsNumber, addressPools: site.addressPools.values, host: host,
+            announced: AnnouncedNetwork.list(from: site).filter { !refused.contains($0.networkID) })
     }
 
     /// Without address pools the host announces only its loopbacks, which is
     /// enough to reach the control plane and get the rest (STR-437).
-    public init(asNumber: UInt32?, addressPools: [String] = [], host: HostUplinkConfig?) throws(FRRConfigError) {
+    public init(
+        asNumber: UInt32?, addressPools: [String] = [], host: HostUplinkConfig?, announced: [AnnouncedNetwork] = []
+    ) throws(FRRConfigError) {
         guard let asNumber, asNumber != 0 else { throw .missingASNumber }
         guard let loopback = host?.loopback else { throw .missingLoopback }
         guard let links = host?.links, !links.isEmpty else { throw .missingLinks }
@@ -57,6 +67,7 @@ public struct FRRConfig: Sendable, Equatable {
         self.links = links
         self.pools = pools
         self.pools6 = pools6
+        self.announced = announced
     }
 }
 
@@ -171,15 +182,19 @@ public enum FRRConfigRenderer {
         }
 
         // Only single addresses: a whole pool announced by one host would draw
-        // in traffic for the others.
+        // in traffic for the others. An announced network goes out as a whole and
+        // not in parts.
+        let subnets = config.announced.flatMap(\.routes)
         let prefixes =
             ["\(config.loopback)/32"]
             + config.pools.map { hostRoutes(in: "\($0.networkAddress)/\($0.prefix)", length: $0.prefix, of: 32) }
+            + subnets.filter { !$0.isIPv6 }.map(\.subnet)
         lines += prefixList(prefixes, family: "ip", name: filter)
         if config.peersOverIPv6 {
             let prefixes =
                 (config.loopback6.map { ["\($0)/128"] } ?? [])
                 + config.pools6.map { hostRoutes(in: $0.description, length: $0.prefix, of: 128) }
+                + subnets.filter(\.isIPv6).map(\.subnet)
             lines += prefixList(prefixes, family: "ipv6", name: filter6)
         }
 
@@ -198,12 +213,14 @@ public enum FRRConfigRenderer {
             " bgp bestpath as-path multipath-relax",
         ]
         for link in config.links { lines += neighbor(link, version: version) }
+        let tables = Set(config.announced.map(\.routeTable) + [AdvertiserRouter.routeTable]).sorted()
         lines += addressFamily(
-            "ipv4", network: "\(config.loopback)/32", links: config.links.filter(\.carriesIPv4), filter: filter)
+            "ipv4", network: "\(config.loopback)/32", links: config.links.filter(\.carriesIPv4),
+            tables: tables, filter: filter)
         if config.peersOverIPv6 {
             lines += addressFamily(
                 "ipv6", network: config.loopback6.map { "\($0)/128" }, links: config.links.filter(\.carriesIPv6),
-                filter: filter6)
+                tables: tables, filter: filter6)
         }
         lines += ["exit", "!"]
         return lines.joined(separator: "\n") + "\n"
@@ -233,11 +250,11 @@ public enum FRRConfigRenderer {
     }
 
     private static func addressFamily(
-        _ family: String, network: String?, links: [UplinkLink], filter: String
+        _ family: String, network: String?, links: [UplinkLink], tables: [Int], filter: String
     ) -> [String] {
         var lines = [" !", " address-family \(family) unicast"]
         if let network { lines.append("  network \(network)") }
-        lines.append("  redistribute table-direct \(AdvertiserRouter.routeTable)")
+        lines += tables.map { "  redistribute table-direct \($0)" }
         for link in links {
             lines += [
                 "  neighbor \(link.peer) activate",

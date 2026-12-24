@@ -39,13 +39,19 @@ final class SiteUplinkAddress: Model, @unchecked Sendable {
     @OptionalField(key: "move_error")
     var moveError: String?
 
+    /// The kernel table for the project's announced networks (STR-448). Nil until
+    /// it first announces one, and kept after that.
+    @OptionalField(key: "route_table")
+    var routeTable: Int?
+
     init() {}
 
-    init(siteID: UUID, projectID: UUID, address: String, address6: String?) {
+    init(siteID: UUID, projectID: UUID, address: String, address6: String?, routeTable: Int? = nil) {
         self.$site.id = siteID
         self.$project.id = projectID
         self.address = address
         self.address6 = address6
+        self.routeTable = routeTable
     }
 }
 

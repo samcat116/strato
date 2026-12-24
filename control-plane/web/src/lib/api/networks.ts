@@ -31,6 +31,14 @@ export const networksApi = {
     return api.delete(`/api/networks/${id}`);
   },
 
+  /** Announce the network's private subnets at its site, or stop doing so. */
+  setAnnounced(id: string, announced: boolean): Promise<Network> {
+    return api.put<Network>(
+      `/api/networks/${id}/announcement`,
+      announced ? { type: "routes" } : {}
+    );
+  },
+
   async getACL(
     networkId: string,
     signal?: AbortSignal

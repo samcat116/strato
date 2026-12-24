@@ -55,6 +55,11 @@ enum SiteUplinkAddressService {
         // half of a dual-stack pair can still be valid when the other is not.
         var kept: [UUID: IPv4Address] = [:]
         var kept6: [UUID: IPv6Address] = [:]
+        // The project's announcements stay in the same table when it gets another
+        // address.
+        let routeTables = Dictionary(
+            rows.compactMap { row in row.routeTable.map { (row.$project.id, $0) } },
+            uniquingKeysWith: { first, _ in first })
         for row in rows where needsAddress.contains(row.$project.id) {
             if let address = IPv4Address(row.address), usable(range).contains(address.raw),
                 !reserved.contains(address.raw)
@@ -90,7 +95,7 @@ enum SiteUplinkAddressService {
             if let address6 { used6.insert(address6) }
             try await SiteUplinkAddress(
                 siteID: siteID, projectID: projectID, address: address.description,
-                address6: address6?.description
+                address6: address6?.description, routeTable: routeTables[projectID]
             ).save(on: db)
         }
     }
@@ -117,6 +122,7 @@ enum SiteUplinkAddressService {
         // transaction retry handles.
         _ = try await advanceExternalNetworks(siteID: siteID, except: advanced, on: db)
         try await refresh(siteID: siteID, on: db)
+        try await NetworkAnnouncementService.assertSiteAllowsAnnouncements(siteID: siteID, on: db)
     }
 
     /// Give the site's networks with external access a new generation, and

@@ -7,7 +7,7 @@ struct NetworkCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "network",
         abstract: "Manage logical networks.",
-        subcommands: [List.self, Get.self, Create.self, Update.self, Delete.self],
+        subcommands: [List.self, Get.self, Create.self, Update.self, Announcement.self, Delete.self],
         defaultSubcommand: List.self
     )
 
@@ -82,6 +82,9 @@ struct NetworkCommand: AsyncParsableCommand {
                     }
                     if let warning = network.uplinkWarning {
                         table.addRow(["uplink", warning])
+                    }
+                    if network.announcement != nil {
+                        table.addRow(["announced outside", "yes"])
                     }
                     table.addRow(["attached NICs", String(network.attachedInterfaceCount)])
                     table.addRow(["created", formatDate(network.createdAt)])
@@ -219,6 +222,61 @@ struct NetworkCommand: AsyncParsableCommand {
                 switch global.output {
                 case .table:
                     print("Network '\(network.name)' updated.")
+                case .json:
+                    print(try renderJSON(network))
+                }
+            }
+        }
+    }
+
+    struct Announcement: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(
+            commandName: "announcement",
+            abstract: "Choose whether outside clients can reach a network's VMs at their private addresses.",
+            discussion: """
+                A site of type BGP can announce the network's private subnets to its upstream routers. \
+                This needs the network:announce permission.
+                """,
+            subcommands: [Enable.self, Disable.self]
+        )
+
+        struct Enable: AsyncParsableCommand {
+            static let configuration = CommandConfiguration(abstract: "Announce a network's private subnets.")
+
+            @OptionGroup var global: GlobalOptions
+
+            @Argument(help: "Network id.")
+            var id: String
+
+            func run() async throws {
+                try await Announcement.set(.routes, network: id, global: global)
+            }
+        }
+
+        struct Disable: AsyncParsableCommand {
+            static let configuration = CommandConfiguration(abstract: "Stop announcing a network's private subnets.")
+
+            @OptionGroup var global: GlobalOptions
+
+            @Argument(help: "Network id.")
+            var id: String
+
+            func run() async throws {
+                try await Announcement.set(nil, network: id, global: global)
+            }
+        }
+
+        fileprivate static func set(
+            _ type: Components.Schemas.NetworkAnnouncementType?, network id: String, global: GlobalOptions
+        ) async throws {
+            try await runHandlingCLIErrors {
+                let environment = try CLIEnvironment.resolve(global)
+                let network = try await environment.makeClient().setNetworkAnnouncement(
+                    path: .init(networkId: id), body: .json(.init(_type: type))
+                ).ok.body.json
+                switch global.output {
+                case .table:
+                    print("Network '\(network.name)' is \(type == nil ? "no longer" : "now") announced outside.")
                 case .json:
                     print(try renderJSON(network))
                 }

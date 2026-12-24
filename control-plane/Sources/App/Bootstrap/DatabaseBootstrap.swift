@@ -296,5 +296,7 @@ extension Application {
         migrations.add(AddGatewayHostState())
         // STR-439: moving those routers to the site's shared uplink switch.
         migrations.add(AddUplinkSwitchMoves())
+        // STR-448: announcing a network's private subnets at a BGP site.
+        migrations.add(AddNetworkAnnouncements())
     }
 }

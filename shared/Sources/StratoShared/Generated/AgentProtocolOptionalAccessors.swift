@@ -1763,6 +1763,13 @@ extension Strato_Agent_V1_DesiredSiteUplink {
             if let newValue { hosts = newValue } else { clearHosts() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalAnnouncedNetworks: Strato_Agent_V1_DesiredSiteUplinkAnnouncedNetworksSection? {
+        get { hasAnnouncedNetworks ? announcedNetworks : nil }
+        set {
+            if let newValue { announcedNetworks = newValue } else { clearAnnouncedNetworks() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_SiteUplinkHost {
@@ -1785,6 +1792,58 @@ extension Strato_Agent_V1_SiteUplinkHost {
         get { hasChassisName ? chassisName : nil }
         set {
             if let newValue { chassisName = newValue } else { clearChassisName() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_SiteUplinkAnnouncedNetwork {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalNetworkID: String? {
+        get { hasNetworkID ? networkID : nil }
+        set {
+            if let newValue { networkID = newValue } else { clearNetworkID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalAnnouncementType: Strato_Agent_V1_NetworkAnnouncementType? {
+        get { hasAnnouncementType ? announcementType : nil }
+        set {
+            if let newValue { announcementType = newValue } else { clearAnnouncementType() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalRouteTable: UInt32? {
+        get { hasRouteTable ? routeTable : nil }
+        set {
+            if let newValue { routeTable = newValue } else { clearRouteTable() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalSubnet: String? {
+        get { hasSubnet ? subnet : nil }
+        set {
+            if let newValue { subnet = newValue } else { clearSubnet() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalNextHop: String? {
+        get { hasNextHop ? nextHop : nil }
+        set {
+            if let newValue { nextHop = newValue } else { clearNextHop() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalSubnet6: String? {
+        get { hasSubnet6 ? subnet6 : nil }
+        set {
+            if let newValue { subnet6 = newValue } else { clearSubnet6() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalNextHop6: String? {
+        get { hasNextHop6 ? nextHop6 : nil }
+        set {
+            if let newValue { nextHop6 = newValue } else { clearNextHop6() }
         }
     }
 }

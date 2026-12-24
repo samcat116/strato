@@ -725,7 +725,8 @@ extension NetworkServiceLinux {
         var networkFailures: [ReconcileStepFailure] = []
         do {
             networkFailures += try await NetworkReconciler.reconcile(
-                networks: current, actuator: self, logger: logger, protected: protected)
+                networks: current, actuator: self, logger: logger, protected: protected,
+                announced: Set(AnnouncedNetwork.list(from: siteUplink).map(\.networkID)))
         } catch {
             // observeTopology failed (can't compute teardown safely); the
             // periodic level-triggered sync retries. Ensures already applied.

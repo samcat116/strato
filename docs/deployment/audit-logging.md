@@ -36,6 +36,7 @@ Event types:
 | `iam.cross_org_grant` | A role granted to a principal (user or group) outside the resource's organization. Cross-org access is explicit-only and deliberately loud; the metadata names the principal and the role. |
 | `iam.cross_org_revoke` | A cross-org principal's role revoked — the visible end of external access. |
 | `dns.inbound_enabled` / `dns.inbound_disabled` | A system administrator let clients outside the overlay resolve a DNS zone, or stopped them. The metadata names the zone and its project. |
+| `network.announcement_enabled` / `network.announcement_disabled` | Someone with `network:announce` made a site announce a network's private subnets outside, or stopped it. The metadata names the network, its project, its subnets and the site. |
 | `vm.command.requested` | A durable captured command was accepted for dispatch. |
 | `vm.command.completed` | A captured command reached a terminal result. A late exit after a timeout appends a second event with `correctsOutcome=timed_out`; it does not replace the timeout fact. |
 | `vm.exec.requested` | An interactive VM exec session was accepted and minted. |

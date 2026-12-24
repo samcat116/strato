@@ -25,7 +25,8 @@ enum SiteUplinkService {
             addressPools: Set(pools + ranges).sorted(),
             gatewayHosts: hosts.filter { isGatewayHost($0.id, at: site) && $0.canCarryTraffic }
                 .map { SiteUplinkGatewayHost(agentId: $0.id, name: $0.name) },
-            hosts: hosts.map { SiteUplinkHost(agentId: $0.id, name: $0.name, chassisName: $0.chassisName) })
+            hosts: hosts.map { SiteUplinkHost(agentId: $0.id, name: $0.name, chassisName: $0.chassisName) },
+            announcedNetworks: try await NetworkAnnouncementService.desired(at: site, on: db))
     }
 
     private static func isGatewayHost(_ id: UUID, at site: Site) -> Bool {
@@ -133,6 +134,7 @@ enum SiteUplinkService {
         _ = try await SiteUplinkAddressService.advanceExternalNetworks(siteID: siteID, except: advanced, on: db)
         // The gateway's address may have belonged to a project router.
         try await SiteUplinkAddressService.refresh(siteID: siteID, on: db)
+        try await NetworkAnnouncementService.assertSiteAllowsAnnouncements(siteID: siteID, on: db)
     }
 
     /// On a LAN the project routers and the gateway share one subnet, so a range
