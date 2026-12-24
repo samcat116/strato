@@ -129,8 +129,12 @@ struct HostUplinkMover {
         for unit in ["openvswitch-switch.service", "openvswitch.service"] where !startsAtBoot {
             startsAtBoot = await succeeds("systemctl", ["is-enabled", unit])
         }
-        let dropIns = try await run(
-            "systemctl", ["show", "--value", "--property=DropInPaths", "systemd-networkd-wait-online.service"])
+        var waitOnlineFiles: [String] = []
+        for property in ["FragmentPath", "DropInPaths"] {
+            let paths = try await run(
+                "systemctl", ["show", "--value", "--property=\(property)", "systemd-networkd-wait-online.service"])
+            waitOnlineFiles += paths.split(whereSeparator: \.isWhitespace).map(String.init)
+        }
         let entries = try FileManager.default.contentsOfDirectory(atPath: "/sys/class/net/\(name)")
         return HostUplinkMoveObservation(
             card: card, configuration: try files.map { try String(contentsOfFile: $0, encoding: .utf8) },
@@ -138,9 +142,7 @@ struct HostUplinkMover {
             cardUsers: entries.filter { $0.hasPrefix("upper_") || $0.hasPrefix("master") }
                 .map { $0.hasPrefix("upper_") ? String($0.dropFirst(6)) : "another device" }.sorted(),
             networkFiles: networkFiles, switchStartsAtBoot: startsAtBoot,
-            waitOnlineDropIns: try dropIns.split(whereSeparator: \.isWhitespace).map {
-                try String(contentsOfFile: String($0), encoding: .utf8)
-            })
+            waitOnlineUnit: try waitOnlineFiles.map { try String(contentsOfFile: $0, encoding: .utf8) })
     }
 
     private func observeBridge(_ name: String) async throws -> HostUplinkMoveObservation.Bridge {

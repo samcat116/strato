@@ -122,14 +122,14 @@ public struct HostUplinkMoveObservation: Sendable, Equatable {
     /// The names of all `.network` files that networkd reads.
     public var networkFiles: Set<String>
     public var switchStartsAtBoot: Bool
-    /// The drop-ins of `systemd-networkd-wait-online.service`. Netplan writes one
-    /// that names the cards to wait for at boot.
-    public var waitOnlineDropIns: [String]
+    /// The text of `systemd-networkd-wait-online.service`, followed by its drop-ins.
+    /// Netplan writes one that names the cards to wait for at boot.
+    public var waitOnlineUnit: [String]
 
     public init(
         card: NetworkdLink, configuration: [String], bridge: Bridge? = nil, currentBridge: String? = nil,
         cardUsers: [String] = [], networkFiles: Set<String> = [], switchStartsAtBoot: Bool = true,
-        waitOnlineDropIns: [String] = []
+        waitOnlineUnit: [String] = []
     ) {
         self.card = card
         self.configuration = configuration
@@ -138,7 +138,7 @@ public struct HostUplinkMoveObservation: Sendable, Equatable {
         self.cardUsers = cardUsers
         self.networkFiles = networkFiles
         self.switchStartsAtBoot = switchStartsAtBoot
-        self.waitOnlineDropIns = waitOnlineDropIns
+        self.waitOnlineUnit = waitOnlineUnit
     }
 }
 
@@ -270,9 +270,12 @@ public struct HostUplinkMovePlan: Sendable, Equatable {
     /// address, and start the agent only then. Nil when nothing names the card.
     private static func waitOnlineFile(_ host: HostUplinkMoveObservation, bridge: String) -> String? {
         let card = host.card.name
-        let commands = host.waitOnlineDropIns.map(NetworkdFile.init).flatMap(\.sections)
-            .filter { $0.name == "Service" }.flatMap(\.lines)
-            .filter { NetworkdFile.key(of: $0) == "ExecStart" && !$0.hasSuffix("=") }
+        var commands: [String] = []
+        for command in host.waitOnlineUnit.map(NetworkdFile.init).flatMap({ $0.values(of: "ExecStart", in: "Service") })
+        {
+            // An empty one drops all that came before it.
+            if command.isEmpty { commands = [] } else { commands.append(command) }
+        }
         let renamed = commands.map { command in
             command.split(separator: " ", omittingEmptySubsequences: false).map { word in
                 // A device can come with the state to wait for, as in `ens18:degraded`.
@@ -283,7 +286,7 @@ public struct HostUplinkMovePlan: Sendable, Equatable {
             }.joined(separator: " ")
         }
         guard renamed != commands else { return nil }
-        return header(card, bridge) + "[Service]\nExecStart=\n" + renamed.map { $0 + "\n" }.joined()
+        return header(card, bridge) + "[Service]\nExecStart=\n" + renamed.map { "ExecStart=\($0)\n" }.joined()
     }
 
     // MARK: - Refusals

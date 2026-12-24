@@ -111,7 +111,7 @@ struct HostUplinkMovePlanTests {
             ExecStart=/lib/systemd/systemd-networkd-wait-online -i ens18:degraded -i ens180
             ExecStart=/lib/systemd/systemd-networkd-wait-online --any -o routable --interface=ens18
             """
-        let plan = try HostUplinkMovePlan(host { $0.waitOnlineDropIns = [dropIn] }, bridge: "br-ex")
+        let plan = try HostUplinkMovePlan(host { $0.waitOnlineUnit = [dropIn] }, bridge: "br-ex")
         #expect(plan.files.count == 3)
         #expect(
             settings(plan.files.last) == [
@@ -123,10 +123,28 @@ struct HostUplinkMovePlanTests {
         #expect(written == Set(HostUplinkMovePlan.filePaths(card: "ens18", bridge: "br-ex")))
     }
 
+    @Test("Wait commands that a later drop-in cleared stay cleared, and the unit's own one counts")
+    func followsResets() throws {
+        let wait = "/lib/systemd/systemd-networkd-wait-online"
+        let unit = "[Service]\nExecStart=\(wait)"
+        func commands(_ dropIns: String...) throws -> [String] {
+            settings(
+                try HostUplinkMovePlan(host { $0.waitOnlineUnit = [unit] + dropIns }, bridge: "br-ex").files.last)
+        }
+        #expect(
+            try commands(
+                "[Service]\nExecStart=\nExecStart=\(wait) -i ens18 -i ens19",
+                "[Service]\nExecStart = \nExecStart=\(wait) -i ens18")
+                == ["[Service]", "ExecStart=", "ExecStart=\(wait) -i br-ex"])
+        #expect(
+            try commands("[Service]\nExecStart=\(wait) -i ens18")
+                == ["[Service]", "ExecStart=", "ExecStart=\(wait)", "ExecStart=\(wait) -i br-ex"])
+    }
+
     @Test("A host that waits for any card needs no change at boot")
     func leavesWaitOnlineAlone() throws {
         let dropIn = "[Service]\nExecStart=\nExecStart=/lib/systemd/systemd-networkd-wait-online --any"
-        #expect(try HostUplinkMovePlan(host { $0.waitOnlineDropIns = [dropIn] }, bridge: "br-ex").files.count == 2)
+        #expect(try HostUplinkMovePlan(host { $0.waitOnlineUnit = [dropIn] }, bridge: "br-ex").files.count == 2)
     }
 
     // MARK: - Open vSwitch
