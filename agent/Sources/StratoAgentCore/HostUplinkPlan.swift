@@ -7,23 +7,40 @@ public struct HostUplinkTarget: Sendable, Equatable {
     /// `physnet` is already mapped to, and otherwise gets the default one.
     public let bridge: String?
     public let physnet: String
-    /// The card the agent attaches. Nil when the operator does that.
+    /// The card the agent attaches. Nil when the operator does that, and at a
+    /// routed site, which has none.
     public let interface: String?
+    /// Set at a routed site.
+    public let routed: RoutedHostUplink?
 
-    public init(bridge: String?, physnet: String, interface: String?) {
+    public init(bridge: String?, physnet: String, interface: String?, routed: RoutedHostUplink? = nil) {
         self.bridge = bridge
         self.physnet = physnet
-        self.interface = interface
+        self.interface = routed == nil ? interface : nil
+        self.routed = routed
     }
 
     /// Nil when nothing asks for an uplink on this host.
-    public init?(site: DesiredSiteUplink?, configured: OVNUplinkConfig?, host: HostUplinkConfig?) throws {
-        if let site, site.uplinkType != .lan { throw SiteUplinkError.unsupportedType(site.uplinkType) }
+    public init?(
+        site: DesiredSiteUplink?, configured: OVNUplinkConfig?, host: HostUplinkConfig?,
+        chassis: OVNChassisConfig = .init()
+    ) throws {
+        var routed: RoutedHostUplink?
+        if let site {
+            switch site.uplinkType {
+            case .lan: break
+            case .bgp, .peered:
+                switch host?.path ?? .kernel {
+                case .kernel: routed = try RoutedHostUplink(site: site, host: host, chassis: chassis)
+                }
+            default: throw SiteUplinkError.unsupportedType(site.uplinkType)
+            }
+        }
         guard site != nil || configured != nil || host?.interface != nil else { return nil }
         self.init(
             bridge: host?.bridge ?? configured?.bridge,
             physnet: host?.physnet ?? configured?.physnet ?? OVNUplinkConfig.defaultPhysnet,
-            interface: host?.interface)
+            interface: host?.interface, routed: routed)
     }
 }
 
@@ -40,11 +57,15 @@ public struct HostUplinkState: Sendable, Equatable {
     public struct Bridge: Sendable, Equatable {
         public let name: String
         public let externalIDs: [String: String]
-        public let ports: [Port]
+        public let otherConfig: [String: String]
+        public internal(set) var ports: [Port]
 
-        public init(name: String, externalIDs: [String: String] = [:], ports: [Port] = []) {
+        public init(
+            name: String, externalIDs: [String: String] = [:], otherConfig: [String: String] = [:], ports: [Port] = []
+        ) {
             self.name = name
             self.externalIDs = externalIDs
+            self.otherConfig = otherConfig
             self.ports = ports
         }
     }
@@ -80,9 +101,9 @@ public struct HostUplinkState: Sendable, Equatable {
         public let isUp: Bool
         public let isLoopback: Bool
         /// Without link-local ones, which every IPv6 device has.
-        public let addresses: [String]
+        public internal(set) var addresses: [String]
         /// The destinations routed through the device, again without link-local.
-        public let routes: [String]
+        public internal(set) var routes: [String]
         /// What is stacked on the device: a bond, a Linux bridge or a VLAN.
         public let users: [String]
 
@@ -105,11 +126,16 @@ public struct HostUplinkState: Sendable, Equatable {
     public let externalIDs: [String: String]
     public let bridges: [Bridge]
     public let devices: [String: Device]
+    /// Read only when a routed uplink is wanted or has to be undone.
+    public let routing: HostRouting
 
-    public init(externalIDs: [String: String], bridges: [Bridge], devices: [String: Device]) {
+    public init(
+        externalIDs: [String: String], bridges: [Bridge], devices: [String: Device], routing: HostRouting = .init()
+    ) {
         self.externalIDs = externalIDs
         self.bridges = bridges
         self.devices = devices
+        self.routing = routing
     }
 }
 
@@ -131,7 +157,23 @@ public struct HostUplinkPlan: Sendable, Equatable {
     public static let mappingKey = "strato-uplink-mapping"
     /// On the `Open_vSwitch` record, when the agent set `ovn-monitor-all`.
     public static let monitorAllKey = "strato-uplink-monitor-all"
+    /// On a bridge: the addresses that the agent gave it at a routed site.
+    public static let addressesKey = "strato-uplink-addresses"
+    /// On a bridge: the MAC address that the agent set.
+    public static let macKey = "strato-uplink-mac"
+    /// On the `Open_vSwitch` record: the devices that the agent made the kernel
+    /// forward packets from.
+    public static let forwardingKey = "strato-uplink-forwarding"
+    /// On the `Open_vSwitch` record: the tunnel address that the agent set, and
+    /// the one before it, as `new/old`.
+    public static let tunnelKey = "strato-uplink-tunnel"
 
+    /// Changes to the host that come before the transaction. They undo a routed
+    /// uplink, because a card must not join a bridge that still has the gateway's
+    /// address.
+    public private(set) var before: [HostNetworkStep] = []
+    /// Changes to the host that come after it.
+    public private(set) var after: [HostNetworkStep] = []
     /// The commands of one `ovs-vsctl` transaction.
     public private(set) var commands: [[String]] = []
     /// Cards to bring up after the transaction.
@@ -142,13 +184,22 @@ public struct HostUplinkPlan: Sendable, Equatable {
     public private(set) var bridge: String?
     /// Why the host has no working uplink. Nil when it has one or needs none.
     public private(set) var problem: String?
+    /// The routed uplink that the plan sets up or keeps. Nil when the target has
+    /// none, or when a `problem` keeps the host from having it at all.
+    public private(set) var routed: RoutedHostUplink?
+    /// The devices that the kernel routes its traffic to and from.
+    public private(set) var uplinkDevices: [String] = []
 
-    public var isEmpty: Bool { commands.isEmpty && cardsUp.isEmpty && cardsDown.isEmpty }
+    public var isEmpty: Bool {
+        commands.isEmpty && cardsUp.isEmpty && cardsDown.isEmpty && before.isEmpty && after.isEmpty
+    }
 
     /// The arguments for `ovs-vsctl`, without its options.
     public var ovsArguments: [String] { Array(commands.joined(separator: ["--"])) }
 
-    public init(target: HostUplinkTarget?, state: HostUplinkState) {
+    /// `read` returns a kernel setting by its path under `/proc/sys`. Only a
+    /// routed uplink needs it.
+    public init(target: HostUplinkTarget?, state: HostUplinkState, read: (String) -> String? = { _ in nil }) {
         let mappings = OVNBridgeMappings.parse(state.externalIDs["ovn-bridge-mappings"])
         let recorded = OVNBridgeMappings.parse(state.externalIDs[Self.mappingKey]).first
         // The agent's record counts only while the mapping is still as it says.
@@ -187,19 +238,32 @@ public struct HostUplinkPlan: Sendable, Equatable {
                     cardsDown.append(port.name)
                 }
             }
-            kept[index] = .init(
-                name: bridge.name, externalIDs: bridge.externalIDs,
-                ports: bridge.ports.filter { !released.contains($0) })
+            kept[index].ports.removeAll(where: released.contains)
         }
         planChassis(wanted: wanted, ours: ours, mappings: mappings, state: state)
+        let routedProblem = target?.routed.flatMap { routedBlocker(of: $0, kept: kept, state: state) }
+        routed = routedProblem == nil ? target?.routed : nil
+        if let routed { uplinkDevices = Self.uplinkDevices(of: routed, bridge: bridge, state: state) }
+        for bridge in kept where bridge.name != self.bridge || routed == nil { undoRouted(bridge, state: state) }
+        planForwarding(state: state, read: read)
+        planTunnels(target?.routed, state: state)
         for bridge in kept where bridge.externalIDs[Self.bridgeKey] != nil && bridge.name != self.bridge {
             let isMapped = mappings.contains { $0.bridge == bridge.name && $0 != ours }
-            guard !isMapped, state.devices[bridge.name]?.isInUse != true,
+            guard !isMapped, !Self.isInUse(bridge, state: state),
                 bridge.ports.allSatisfy({ $0.comes(with: bridge.name) })
             else { continue }
             commands.append(["--if-exists", "del-br", bridge.name])
         }
         guard let target, let name = bridge else { return }
+        guard target.routed == nil else {
+            if !kept.contains(where: { $0.name == name }) { addBridge(name) }
+            guard let routed else {
+                problem = routedProblem
+                return
+            }
+            planRoutedBridge(name, routed, current: kept.first { $0.name == name }, state: state, read: read)
+            return
+        }
         planBridge(name, interface: target.interface, blocker: blocker, kept: kept, state: state)
     }
 
@@ -232,16 +296,17 @@ public struct HostUplinkPlan: Sendable, Equatable {
         }
     }
 
+    private mutating func addBridge(_ name: String) {
+        commands.append([
+            "--may-exist", "add-br", name, "--", "set", "bridge", name, "external_ids:\(Self.bridgeKey)=true",
+        ])
+    }
+
     private mutating func planBridge(
         _ name: String, interface: String?, blocker: String?, kept: [HostUplinkState.Bridge], state: HostUplinkState
     ) {
         let current = kept.first { $0.name == name }
-        if current == nil {
-            commands.append([
-                "--may-exist", "add-br", name, "--", "set", "bridge", name,
-                "external_ids:\(Self.bridgeKey)=true",
-            ])
-        }
+        if current == nil { addBridge(name) }
         if let blocker {
             problem = blocker
             return
@@ -271,6 +336,164 @@ public struct HostUplinkPlan: Sendable, Equatable {
         // An operator's own port is theirs to bring up.
         if !isUp, port.externalIDs[Self.cardKey] != nil { cardsUp.append(interface) }
         problem = port.interfaces.first { $0.name == interface }.flatMap(Self.openError)
+    }
+
+    // MARK: - Routed sites
+
+    private static func list(_ text: String?) -> [String] {
+        (text ?? "").split(separator: ",").map(String.init)
+    }
+
+    /// Why the kernel path cannot be set up here at all. Nil when it can.
+    private func routedBlocker(
+        of routed: RoutedHostUplink, kept: [HostUplinkState.Bridge], state: HostUplinkState
+    ) -> String? {
+        if let current = kept.first(where: { $0.name == bridge }) {
+            // The bridges of all hosts have the same addresses, so none of them
+            // may be connected to a network.
+            let card = current.ports.filter { !$0.comes(with: current.name) }.flatMap(\.interfaces)
+                .first { $0.type != "internal" }
+            if let card {
+                return "The bridge \(current.name) has the network card \(card.name). At a routed site the host's "
+                    + "kernel connects the bridge to the outside, so take the card off the bridge."
+            }
+            if let mac = current.otherConfig["hwaddr"], mac != current.externalIDs[Self.macKey],
+                mac.lowercased() != routed.macAddress
+            {
+                return "The bridge \(current.name) has the MAC address \(mac) in other_config:hwaddr. Remove it: at a "
+                    + "routed site every host's bridge needs the same one."
+            }
+        }
+        return routed.conflict(with: state.routing, bridge: bridge)
+    }
+
+    private static func uplinkDevices(
+        of routed: RoutedHostUplink, bridge: String?, state: HostUplinkState
+    ) -> [String] {
+        guard routed.links.isEmpty else { return routed.links.filter(state.routing.devices.contains) }
+        return Set(state.routing.defaultRoutes.compactMap(\.device)).subtracting([bridge].compactMap { $0 }).sorted()
+    }
+
+    /// Whether the host itself depends on a bridge, apart from what the agent
+    /// added there at a routed site.
+    private static func isInUse(_ bridge: HostUplinkState.Bridge, state: HostUplinkState) -> Bool {
+        guard var device = state.devices[bridge.name] else { return false }
+        let marked = list(bridge.externalIDs[addressesKey])
+        // Every address brings a route to its subnet.
+        let routes =
+            marked.compactMap { address in
+                IPv4CIDR(address).map { "\($0.networkAddress)/\($0.prefix)" } ?? IPv6CIDR(address)?.description
+            }
+            + state.routing.routes
+            .filter { $0.device == bridge.name && $0.origin == HostNetworkStep.routeOrigin }.map(\.destination)
+        device.addresses.removeAll { address in marked.contains { $0.hasPrefix("\(address)/") } }
+        device.routes.removeAll(where: routes.contains)
+        return device.isInUse
+    }
+
+    /// Take what the agent added at a routed site off a bridge.
+    private mutating func undoRouted(_ bridge: HostUplinkState.Bridge, state: HostUplinkState) {
+        if let marked = bridge.externalIDs[Self.addressesKey] {
+            undoAddresses(of: bridge.name, except: nil, marked: Self.list(marked), state: state)
+            commands.append(["remove", "bridge", bridge.name, "external_ids", Self.addressesKey])
+        }
+        if let marked = bridge.externalIDs[Self.macKey] {
+            if bridge.otherConfig["hwaddr"] == marked {
+                commands.append(["remove", "bridge", bridge.name, "other-config", "hwaddr"])
+            }
+            commands.append(["remove", "bridge", bridge.name, "external_ids", Self.macKey])
+        }
+    }
+
+    /// Take the addresses and routes that `routed` doesn't have off the bridge.
+    private mutating func undoAddresses(
+        of bridge: String, except routed: RoutedHostUplink?, marked: [String], state: HostUplinkState
+    ) {
+        for route in state.routing.routes
+        where route.device == bridge && route.origin == HostNetworkStep.routeOrigin
+            && routed?.routes.contains(route.destination) != true
+        {
+            before.append(
+                .ip(HostNetworkStep.family(of: route.destination) + ["route", "del", route.destination, "dev", bridge]))
+        }
+        for address in marked
+        where routed?.addresses.contains(address) != true
+            && state.routing.addresses.contains(.init(device: bridge, cidr: address))
+        {
+            before.append(.ip(HostNetworkStep.family(of: address) + ["addr", "del", address, "dev", bridge]))
+        }
+    }
+
+    /// Remember which devices the agent makes the kernel forward from, and put
+    /// back the ones that no longer have to.
+    private mutating func planForwarding(state: HostUplinkState, read: (String) -> String?) {
+        let marked = Self.list(state.externalIDs[Self.forwardingKey])
+        let wanted = routed == nil ? [] : [bridge].compactMap { $0 } + uplinkDevices
+        for device in marked where !wanted.contains(device) {
+            // What a device gets when nobody has said anything about it.
+            let isBridge = state.bridges.contains { $0.name == device }
+            for key in isBridge ? HostNetworkStep.bridgeSettings : HostNetworkStep.linkSettings {
+                guard let current = read(key(device)), let value = read(key("default")), value != current else {
+                    continue
+                }
+                before.append(.set(key(device), value))
+            }
+        }
+        // A device that forwarded already is the operator's to turn off.
+        let ours = wanted.filter { marked.contains($0) || read(HostNetworkStep.forwarding($0)) != "1" }
+        let mark = ours.isEmpty ? nil : ours.joined(separator: ",")
+        if mark != state.externalIDs[Self.forwardingKey] { set(Self.forwardingKey, to: mark) }
+    }
+
+    /// The tunnels move only for a site that is routed or no longer is. They keep
+    /// the loopback while a problem with the bridge stops outside traffic.
+    private mutating func planTunnels(_ routed: RoutedHostUplink?, state: HostUplinkState) {
+        let current = state.externalIDs["ovn-encap-ip"]
+        let record = state.externalIDs[Self.tunnelKey]?.split(
+            separator: "/", maxSplits: 1, omittingEmptySubsequences: false
+        ).map(String.init)
+        let address = routed?.tunnelAddress.flatMap { address in
+            // Tunnels from an address that the host doesn't have carry nothing.
+            state.routing.addresses.contains { $0.ip == address } ? address : nil
+        }
+        if let address {
+            guard current != address else { return }
+            set("ovn-encap-ip", to: address)
+            // Keep the first one: `current` may be an earlier loopback of ours.
+            let old = record.flatMap { $0.first == current ? $0.last : nil } ?? current
+            set(Self.tunnelKey, to: "\(address)/\(old ?? "")")
+        } else if routed?.tunnelAddress == nil, let record {
+            if current == record.first, let old = record.last, !old.isEmpty { set("ovn-encap-ip", to: old) }
+            set(Self.tunnelKey, to: nil)
+        }
+    }
+
+    private mutating func planRoutedBridge(
+        _ name: String, _ routed: RoutedHostUplink, current: HostUplinkState.Bridge?, state: HostUplinkState,
+        read: (String) -> String?
+    ) {
+        let marks = [Self.addressesKey: routed.addresses.joined(separator: ","), Self.macKey: routed.macAddress]
+        for (key, value) in marks.sorted(by: { $0.key < $1.key }) where current?.externalIDs[key] != value {
+            commands.append(["set", "bridge", name, "external_ids:\(key)=\(value)"])
+        }
+        if current?.otherConfig["hwaddr"] != routed.macAddress {
+            commands.append(["set", "bridge", name, "other-config:hwaddr=\(routed.macAddress)"])
+        }
+        undoAddresses(
+            of: name, except: routed, marked: Self.list(current?.externalIDs[Self.addressesKey]), state: state)
+        after = HostNetworkStep.kernelPath(
+            routed, bridge: name, links: uplinkDevices, isUp: state.devices[name]?.isUp ?? false, host: state.routing,
+            read: read)
+
+        let missing = routed.links.filter { !state.routing.devices.contains($0) }
+        if let address = routed.tunnelAddress, !state.routing.addresses.contains(where: { $0.ip == address }) {
+            problem = "This host doesn't have the address \(address) that [host_uplink] names as its loopback."
+        } else if !missing.isEmpty {
+            problem =
+                "This host has no network device \(missing.joined(separator: ", ")), which [host_uplink] links names."
+        } else if uplinkDevices.isEmpty {
+            problem = "This host has no default route. Name its upstream links in [host_uplink] links."
+        }
     }
 
     private static func openError(of card: HostUplinkState.Interface) -> String? {

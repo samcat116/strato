@@ -405,6 +405,15 @@ log_level = "info"
 # interface = "enp2s0"               # card on the outside network
 # bridge = "br-ex"                   # OVS provider bridge (default br-ex)
 # physnet = "physnet-strato"         # must be the same on every host of the site
+#
+# At a routed site the bridge has no card, and the host's kernel routes between
+# the bridge and the upstream links. The control plane doesn't offer routed sites
+# yet. The agent then reads these settings instead of interface:
+#
+# loopback = "10.255.0.11"           # this host's own address, used for tunnels
+# loopback6 = "fd00:255::11"
+# links = ["enp1s0f0", "enp1s0f1"]   # default: the cards of the default routes
+# path = "kernel"                    # how traffic leaves the host; the only choice
 
 # Per-network DNS resolver (Linux, network_mode = "ovn" only)
 #
