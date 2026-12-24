@@ -15,19 +15,17 @@ struct ImageInfoArtifactTests {
                     downloadURL: "/download?artifact=disk-image")
             ])
 
-        let decoded = try JSONDecoder().decode(ImageInfo.self, from: JSONEncoder().encode(info))
+        let decoded = try throughProtobuf(info)
 
         #expect(decoded._jsonArchitecture == .arm64)
         #expect(decoded.artifact(ofKind: .diskImage)?._jsonFilename == "cloud.qcow2")
     }
 
     @Test("Payload without typed artifacts is rejected")
-    func legacyPayloadRejected() {
-        let legacyJSON = """
-            {"imageId":"\(UUID())","projectId":"\(UUID())","filename":"legacy.qcow2"}
-            """
-        #expect(throws: DecodingError.self) {
-            _ = try JSONDecoder().decode(ImageInfo.self, from: Data(legacyJSON.utf8))
-        }
+    func payloadWithoutArtifactsRejected() throws {
+        var info = ImageInfo(imageId: UUID(), projectId: UUID(), architecture: .arm64, artifacts: [])
+        try info.validateProtocol()
+        info.clearArtifacts()
+        #expect(throws: AgentProtocolDecodeError.self) { try info.validateProtocol() }
     }
 }

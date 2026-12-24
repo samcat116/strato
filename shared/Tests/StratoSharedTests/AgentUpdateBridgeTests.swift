@@ -22,9 +22,7 @@ struct AgentUpdateBridgeTests {
         let response = AgentUpdateBridgeResponse(workloadWireVersion: 69, update: update)
         #expect(try response.skewUpdate(agentWireVersion: 69) == nil)
         let ordinary = DesiredStateMessage(syncId: "ordinary", vms: [], desiredAgentUpdate: update)
-        let decoded = try WireProtocol.makeDecoder().decode(
-            DesiredStateMessage.self,
-            from: WireProtocol.makeEncoder().encode(ordinary))
+        let decoded = try throughEnvelope(ordinary)
         #expect(decoded._jsonDesiredAgentUpdate?._jsonTargetVersion == "new")
     }
 

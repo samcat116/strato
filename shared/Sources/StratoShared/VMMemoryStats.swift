@@ -13,7 +13,7 @@ import SwiftProtobuf
 /// values today; they are the observability groundwork for reclaim/overcommit
 /// policy later.
 public typealias VMMemoryStats = Strato_Agent_V1_VMMemoryStats
-extension Strato_Agent_V1_VMMemoryStats: Codable {
+extension Strato_Agent_V1_VMMemoryStats {
 
     public init(
         totalBytes: Int64,
@@ -24,24 +24,6 @@ extension Strato_Agent_V1_VMMemoryStats: Codable {
         self._jsonTotalBytes = totalBytes
         self._jsonAvailableBytes = availableBytes
         self._jsonBalloonActualBytes = balloonActualBytes
-    }
-
-    private enum CodingKeys: String, CodingKey { case totalBytes; case availableBytes; case balloonActualBytes }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonTotalBytes = try container.decode(Int64.self, forKey: .totalBytes)
-        self._jsonAvailableBytes = try container.decode(Int64.self, forKey: .availableBytes)
-        self._jsonBalloonActualBytes = try container.decodeIfPresent(Int64.self, forKey: .balloonActualBytes)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonTotalBytes, forKey: .totalBytes)
-        try container.encode(_jsonAvailableBytes, forKey: .availableBytes)
-        try container.encodeIfPresent(_jsonBalloonActualBytes, forKey: .balloonActualBytes)
     }
 
 }

@@ -65,36 +65,6 @@ struct VolumeIOLimitsTests {
 
     // MARK: - Field placement
 
-    /// A v33 payload — no `ioLimits` key anywhere — must still decode, and must
-    /// decode as "no caps" rather than failing the whole sync.
-    @Test func aPreV34DesiredVolumeStateDecodesWithNoLimits() throws {
-        let json = """
-            {
-              "volumeId": "\(UUID().uuidString)",
-              "desiredStatus": "Present",
-              "generation": 3,
-              "sizeBytes": 10737418240,
-              "format": "qcow2"
-            }
-            """
-        let decoded = try decodeJSON(DesiredVolumeState.self, from: json)
-        #expect(decoded._jsonIoLimits == nil)
-        #expect(decoded._jsonStorage == .local)
-        #expect(decoded._jsonSizeBytes == 10_737_418_240)
-    }
-
-    @Test func aPreV34ObservedVolumeStateDecodesWithNoLimits() throws {
-        let json = """
-            {
-              "volumeId": "\(UUID().uuidString)",
-              "present": true,
-              "observedGeneration": 3
-            }
-            """
-        let decoded = try decodeJSON(ObservedVolumeState.self, from: json)
-        #expect(decoded._jsonIoLimits == nil)
-    }
-
     @Test func desiredAndObservedStatesCarryLimitsOnTheWire() throws {
         let desired = DesiredVolumeState(
             volumeId: UUID(),
@@ -103,16 +73,14 @@ struct VolumeIOLimitsTests {
             sizeBytes: 1 << 30,
             format: "qcow2",
             ioLimits: VolumeIOLimits(iopsTotal: 500))
-        #expect(try encodedKeys(desired).contains("ioLimits"))
-        #expect(try roundTrip(desired)._jsonIoLimits?._jsonIopsTotal == 500)
+        #expect(try throughProtobuf(desired)._jsonIoLimits?._jsonIopsTotal == 500)
 
         let observed = ObservedVolumeState(
             volumeId: UUID(),
             present: true,
             observedGeneration: 1,
             ioLimits: VolumeIOLimits(iopsTotal: 500))
-        #expect(try encodedKeys(observed).contains("ioLimits"))
-        #expect(try roundTrip(observed)._jsonIoLimits?._jsonIopsTotal == 500)
+        #expect(try throughProtobuf(observed)._jsonIoLimits?._jsonIopsTotal == 500)
     }
 
     @Test func observedStateCarriesMeasuredRateOnTheWire() throws {
@@ -123,14 +91,14 @@ struct VolumeIOLimitsTests {
             ioLimits: VolumeIOLimits(iopsTotal: 500),
             ioObservedRate: VolumeIOObservedRate(iops: 487.5, bytesPerSecond: 1_024_000))
 
-        let decoded = try roundTrip(observed)
+        let decoded = try throughProtobuf(observed)
         #expect(decoded._jsonIoObservedRate?._jsonIops == 487.5)
         #expect(decoded._jsonIoObservedRate?._jsonBytesPerSecond == 1_024_000)
     }
 
-    /// An uncapped desired entry omits the key entirely, which is what the
+    /// An uncapped desired entry omits the field entirely, which is what the
     /// normalization rule buys: one spelling of "uncapped" on the wire.
-    @Test func anUncappedDesiredStateOmitsTheKey() throws {
+    @Test func anUncappedDesiredStateOmitsTheField() throws {
         let desired = DesiredVolumeState(
             volumeId: UUID(),
             desiredStatus: .present,
@@ -138,7 +106,7 @@ struct VolumeIOLimitsTests {
             sizeBytes: 1 << 30,
             format: "qcow2",
             ioLimits: VolumeIOLimits.normalized(iopsTotal: nil, bpsTotal: nil))
-        #expect(try encodedKeys(desired).contains("ioLimits") == false)
+        #expect(try throughProtobuf(desired).hasIoLimits == false)
     }
 
     @Test func volumeSpecCarriesLimitsAndRequiresManagedIdentity() throws {

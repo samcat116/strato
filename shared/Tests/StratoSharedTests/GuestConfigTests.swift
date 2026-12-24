@@ -23,21 +23,14 @@ struct GuestConfigTests {
         #expect(decoded._jsonVms[0]._jsonGeneration == 19)
     }
 
-    @Test func olderPayloadAndNullAreInert() throws {
+    @Test func absentGuestConfigIsInert() throws {
         let desired = DesiredVMState(
             vmId: UUID(), hypervisorType: .qemu,
             spec: VMSpec(cpus: 2, memoryBytes: 1024, boot: .disk(firmware: nil)),
             desiredStatus: .running, generation: 3)
-        let encoded = try WireProtocol.makeEncoder().encode(desired)
-        var json = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
-        #expect(json["guestConfig"] == nil)
-        for null in [false, true] {
-            if null { json["guestConfig"] = NSNull() }
-            let data = try JSONSerialization.data(withJSONObject: json)
-            let decoded = try WireProtocol.makeDecoder().decode(DesiredVMState.self, from: data)
-            #expect(decoded._jsonGuestConfig == nil)
-            #expect(decoded._jsonGeneration == 3)
-        }
+        let decoded = try throughProtobuf(desired)
+        #expect(decoded._jsonGuestConfig == nil)
+        #expect(decoded._jsonGeneration == 3)
     }
 
     @Test func requiredSectionsAndUnknownFields() throws {

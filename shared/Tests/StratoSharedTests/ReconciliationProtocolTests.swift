@@ -52,7 +52,7 @@ struct ReconciliationProtocolTests {
         let sourceVMId = UUID()
         let source = DesiredVolumeSource.clone(
             from: sourceVolumeId, sourceVMId: sourceVMId, format: "qcow2")
-        let decoded = try roundTrip(source)
+        let decoded = try throughProtobuf(source)
 
         #expect(decoded._jsonKind == DesiredVolumeSource.clone)
         #expect(decoded._jsonSourceVolumeId == sourceVolumeId)
@@ -124,12 +124,16 @@ struct ReconciliationProtocolTests {
 
     @Test("DesiredNetworkState requires authoritative service fields")
     func desiredNetworkStateRequiresServiceFields() throws {
-        let legacy = """
-            {"networkId":"\(UUID().uuidString)","name":"default","subnet":"192.168.1.0/24",
-             "gateway":"192.168.1.1","routerKey":"project-x","externalAccess":true,"generation":1}
-            """
-        #expect(throws: DecodingError.self) {
-            try decodeJSON(DesiredNetworkState.self, from: legacy)
+        let network = DesiredNetworkState(
+            networkId: UUID(), name: "default", subnet: "192.168.1.0/24", gateway: "192.168.1.1",
+            routerKey: "project-x", externalAccess: true, generation: 1)
+        try network.validateProtocol()
+        for clear: (inout DesiredNetworkState) -> Void in [
+            { $0.clearDhcpEnabled() }, { $0.clearDnsServers() }, { $0.clearMetadataEnabled() },
+        ] {
+            var missing = network
+            clear(&missing)
+            #expect(throws: AgentProtocolDecodeError.self) { try missing.validateProtocol() }
         }
     }
 
@@ -156,28 +160,19 @@ struct ReconciliationProtocolTests {
 
         // Absent, not zero: an agent reads absence as "write unfenced".
         let legacy = DesiredStateMessage(syncId: "sync-legacy", vms: [])
-        let encoded = try WireProtocol.makeEncoder().encode(legacy)
-        let object = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
-        #expect(object["networkControllerEpoch"] == nil)
         let decodedLegacy = try MessageEnvelope(message: legacy).decode(as: DesiredStateMessage.self)
         #expect(decodedLegacy.optionalNetworkControllerEpoch == nil)
     }
 
     @Test("The current desired schema requires every authoritative collection")
     func desiredStateRequiresCurrentCollections() throws {
-        let encoded = try WireProtocol.makeEncoder().encode(DesiredStateMessage(syncId: "s", vms: []))
-        let object = try #require(
-            JSONSerialization.jsonObject(with: encoded) as? [String: Any])
-
-        for key in [
-            "sandboxes", "networks", "networksAuthoritative", "tombstones", "volumes", "snapshots",
+        for clear: (inout DesiredStateMessage) -> Void in [
+            { $0.clearSandboxes() }, { $0.clearNetworks() }, { $0.clearNetworksAuthoritative() },
+            { $0.clearTombstones() }, { $0.clearVolumes() }, { $0.clearSnapshots() },
         ] {
-            var malformed = object
-            malformed.removeValue(forKey: key)
-            let data = try JSONSerialization.data(withJSONObject: malformed)
-            #expect(throws: DecodingError.self, "missing required key: \(key)") {
-                try WireProtocol.makeDecoder().decode(DesiredStateMessage.self, from: data)
-            }
+            var malformed = DesiredStateMessage(syncId: "s", vms: [])
+            clear(&malformed)
+            #expect(throws: AgentProtocolDecodeError.self) { try throughEnvelope(malformed) }
         }
     }
 
@@ -270,19 +265,12 @@ struct ReconciliationProtocolTests {
 
     @Test("The current observed schema requires sandbox and unrecognized inventories")
     func observedStateRequiresCurrentCollections() throws {
-        let report = ObservedStateReport(
-            agentId: "agent-1", vms: [], resources: Fixtures.resources)
-        let encoded = try WireProtocol.makeEncoder().encode(report)
-        let object = try #require(
-            JSONSerialization.jsonObject(with: encoded) as? [String: Any])
-
-        for key in ["sandboxes", "unrecognized"] {
-            var malformed = object
-            malformed.removeValue(forKey: key)
-            let data = try JSONSerialization.data(withJSONObject: malformed)
-            #expect(throws: DecodingError.self, "missing required key: \(key)") {
-                try WireProtocol.makeDecoder().decode(ObservedStateReport.self, from: data)
-            }
+        for clear: (inout ObservedStateReport) -> Void in [
+            { $0.clearSandboxes() }, { $0.clearUnrecognized() },
+        ] {
+            var malformed = ObservedStateReport(agentId: "agent-1", vms: [], resources: Fixtures.resources)
+            clear(&malformed)
+            #expect(throws: AgentProtocolDecodeError.self) { try throughEnvelope(malformed) }
         }
     }
 
@@ -389,17 +377,15 @@ struct ReconciliationProtocolTests {
         let original = ObservedVMState(
             vmId: UUID(), status: .running, observedGeneration: 1,
             resourceTelemetry: resourceTelemetry)
-        let decoded = try roundTrip(original)
+        let decoded = try throughProtobuf(original)
 
         #expect(decoded._jsonResourceTelemetry == resourceTelemetry)
         #expect(decoded._jsonResourceTelemetry?._jsonMemoryCurrentBytes._jsonValue == 0)
         #expect(decoded._jsonResourceTelemetry?._jsonGuestStealMicroseconds._jsonAvailability == .unavailable)
 
-        let legacy = """
-            {"vmId":"\(UUID().uuidString)","status":"Running","observedGeneration":2,
-             "appliedNetworkInterfaceIds":[]}
-            """
-        let absent = try decodeJSON(ObservedVMState.self, from: legacy)
+        let absent = try throughProtobuf(
+            ObservedVMState(
+                vmId: UUID(), status: .running, observedGeneration: 2, appliedNetworkInterfaceIds: []))
         #expect(absent._jsonResourceTelemetry == nil)
         #expect(absent._jsonGuestInfo == nil)
         #expect(absent._jsonMemoryStats == nil)
@@ -409,19 +395,19 @@ struct ReconciliationProtocolTests {
     @Test("ObservedVMState carries applied interface ids and preserves an authoritative empty list")
     func observedStateAppliedInterfaceIDsRoundTrip() throws {
         let first = UUID()
-        let withNIC = try roundTrip(
+        let withNIC = try throughProtobuf(
             ObservedVMState(
                 vmId: UUID(), status: .running, observedGeneration: 8,
                 appliedNetworkInterfaceIds: [first]))
         #expect(withNIC._jsonAppliedNetworkInterfaceIds == [first])
 
-        let networkless = try roundTrip(
+        let networkless = try throughProtobuf(
             ObservedVMState(
                 vmId: UUID(), status: .shutdown, observedGeneration: 9,
                 appliedNetworkInterfaceIds: []))
         #expect(networkless._jsonAppliedNetworkInterfaceIds == [])
 
-        let unknown = try roundTrip(
+        let unknown = try throughProtobuf(
             ObservedVMState(vmId: UUID(), status: .unknown, observedGeneration: 0))
         #expect(unknown._jsonAppliedNetworkInterfaceIds == nil)
     }
@@ -484,13 +470,8 @@ struct ReconciliationProtocolTests {
     func desiredDNSZonesSemanticAbsence() throws {
         // Nil is what makes the agent leave every managed DNS row alone; `[]`
         // would have it sweep the site's rows.
-        let nonAuthoritative = """
-            {"requestId":"r","timestamp":0,"syncId":"s","vms":[],"sandboxes":[],
-             "networks":[],"networksAuthoritative":false,"tombstones":[],"volumes":[],"snapshots":[],
-             "cephCredentialRevocations":[]}
-            """
-        let decoded = try WireProtocol.makeDecoder().decode(
-            DesiredStateMessage.self, from: Data(nonAuthoritative.utf8))
+        let decoded = try throughEnvelope(
+            DesiredStateMessage(syncId: "s", vms: [], networksAuthoritative: false))
         #expect(decoded._jsonDnsZones == nil)
 
         let empty = DesiredStateMessage(vms: [], dnsZones: [])
@@ -502,12 +483,9 @@ struct ReconciliationProtocolTests {
     func desiredDNSRecordUnknownType() throws {
         // Types travel as strings precisely so a newer control plane's
         // vocabulary reaches an older agent as an entry it can skip.
-        let payload = """
-            {"name":"acme.internal","type":"CAA","ttl":300,"values":["0 issue \\"letsencrypt.org\\""]}
-            """
-        let decoded = try WireProtocol.makeDecoder().decode(
-            DesiredDNSRecord.self, from: Data(payload.utf8))
-        #expect(decoded._jsonType == "CAA")
+        let record = DesiredDNSRecord(
+            name: "acme.internal", type: "CAA", values: [#"0 issue "letsencrypt.org""#], ttl: 300)
+        #expect(try throughProtobuf(record)._jsonType == "CAA")
     }
 
     // MARK: - Per-network resolver (wire v37, STR-40)
@@ -529,13 +507,10 @@ struct ReconciliationProtocolTests {
         // resolver's addresses from every localport on the host during a
         // rollback — the teardown-on-omission failure the protocol's absence
         // rules exist to prevent.
-        let legacy = """
-            {"networkId":"\(UUID().uuidString)","name":"default","subnet":"10.0.0.0/24",\
-            "routerKey":"k","externalAccess":false,"dhcpEnabled":false,"dnsServers":[],\
-            "metadataEnabled":false,"floatingIPs":[],"loadBalancers":[],"generation":1}
-            """
-        let decoded = try WireProtocol.makeDecoder().decode(
-            DesiredNetworkState.self, from: Data(legacy.utf8))
+        let decoded = try throughProtobuf(
+            DesiredNetworkState(
+                networkId: UUID(), name: "default", subnet: "10.0.0.0/24", gateway: nil, routerKey: "k",
+                externalAccess: false, metadataEnabled: false, generation: 1))
         #expect(decoded._jsonResolverEnabled == nil)
         #expect(decoded._jsonMetadataEnabled == false)
     }
@@ -570,20 +545,14 @@ struct ReconciliationProtocolTests {
     @Test("A record's TTL travels, which is what a zone file needs and OVN never did")
     func desiredDNSRecordTTLRoundTrip() throws {
         let record = DesiredDNSRecord(name: "web.acme.internal", type: "A", values: ["10.0.0.5"], ttl: 60)
-        let data = try WireProtocol.makeEncoder().encode(record)
-        let decoded = try WireProtocol.makeDecoder().decode(DesiredDNSRecord.self, from: data)
-        #expect(decoded._jsonTtl == 60)
+        #expect(try throughProtobuf(record)._jsonTtl == 60)
     }
 
     @Test("A record requires an explicit TTL")
     func desiredDNSRecordRequiresTTL() throws {
-        let legacy = """
-            {"name":"web.acme.internal","type":"A","values":["10.0.0.5"]}
-            """
-        #expect(throws: DecodingError.self) {
-            try WireProtocol.makeDecoder().decode(
-                DesiredDNSRecord.self, from: Data(legacy.utf8))
-        }
+        var record = DesiredDNSRecord(name: "web.acme.internal", type: "A", values: ["10.0.0.5"], ttl: 60)
+        record.clearTtl()
+        #expect(throws: AgentProtocolDecodeError.self) { try record.validateProtocol() }
     }
 
     @Test("resolverCapable rides registration and is required")
@@ -599,16 +568,9 @@ struct ReconciliationProtocolTests {
         let decoded = try MessageEnvelope(message: message).decode(as: AgentRegisterMessage.self)
         #expect(decoded._jsonResolverCapable == true)
 
-        let withoutCapability = """
-            {"requestId":"r","timestamp":0,"agentId":"a","hostname":"h","version":"1",\
-            "resources":{"totalCPU":1,"totalMemory":1,"totalDisk":1,\
-            "availableCPU":1,"availableMemory":1,"availableDisk":1},\
-            "protocolVersion":\(Int(AgentProtocolCompatibility.major)),"dependencyObservations":[]}
-            """
-        #expect(throws: DecodingError.self) {
-            try WireProtocol.makeDecoder().decode(
-                AgentRegisterMessage.self, from: Data(withoutCapability.utf8))
-        }
+        var withoutCapability = message
+        withoutCapability.clearResolverCapable()
+        #expect(throws: AgentProtocolDecodeError.self) { try throughEnvelope(withoutCapability) }
     }
 
     @Test("Each network's resolver addresses are distinct and derive from one index")
