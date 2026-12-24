@@ -150,8 +150,20 @@ and runs without branch or commit information. If no worktree uses a
 Each check reads selected workspace paths; docs changes do not become Swift
 build inputs, and frontend changes do not become backend build inputs.
 Dependencies install before application source is copied so source changes can
-reuse package installation. Swift scratch caches use locked mounts to prevent
-concurrent builds from writing the same tree.
+reuse package installation; `web-browser` installs Chromium at that point too,
+so a frontend edit does not download it again. Swift scratch caches use locked
+mounts to prevent concurrent builds from writing the same tree.
+
+Each Swift build check lists its own inputs: the package and the local packages
+its manifest names with `.package(path:)`. The agent does not read the API
+client and the control plane does not read `SwiftFirecracker`, so a change to
+one does not rerun the other's build. When a manifest gains or loses a path
+dependency, change that check's list in `main.dang` to match. The opt-in
+`swift-test` call keeps the wider set because it serves several packages.
+
+The build checks run `swift build --quiet`, which prints errors and warnings but
+not one line per compile step. Those lines count toward the Dagger Cloud
+telemetry limit, and past the limit a trace loses its call tree.
 
 Workspace files reach the container with one fixed modification time, while
 the `.build` cache volume keeps whatever the previous run built, often from
