@@ -314,9 +314,9 @@ answers depends on whether the artifact is finished when it is captured.
 machine state and a sandbox snapshot's archive. `currentSizeBytes` is re-measured
 on every report, for volume snapshots: they were overlays that started as an
 empty qcow2, so their capture-time figure was a header and nothing else. Since
-STR-375 they are full copies, so the figure settles. The control plane exposes the live figure for observability
-and billing, while the storage quota keeps the parent-sized admission bound
-reserved as the snapshot's upper bound.
+STR-375 they are full copies, so the figure settles. The control plane exposes
+the live figure for observability and billing, while the storage quota keeps the
+parent-sized admission bound reserved as the snapshot's upper bound.
 Splitting the fields rather than redefining `sizeBytes` also makes a pre-v39
 agent safe: it sends only the frozen header size under a name whose meaning did
 not change, and the nil in the new field means "does not re-measure".

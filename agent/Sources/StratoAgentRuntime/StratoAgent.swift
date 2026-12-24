@@ -179,7 +179,6 @@ private func launchAgent(options: AgentOptions) async throws {
         ?? AgentConfig.defaultSandboxJailerChrootDir(vmStoragePath: finalVMStoragePath)
     let finalSandboxJailerUidBase = config.sandboxJailerUidBase ?? AgentConfig.defaultSandboxJailerUidBase
     // Used only to clean up a leaked warm template whose uid was not recorded.
-    // An explicit operator base remains its own legacy base.
     let legacySandboxJailerUidBase =
         config.sandboxJailerUidBase ?? AgentConfig.legacySandboxJailerUidBase
 

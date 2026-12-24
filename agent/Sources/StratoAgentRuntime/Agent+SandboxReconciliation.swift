@@ -537,7 +537,9 @@ extension Agent {
             return
         }
         let jailUID = entry.jailUID
-        if runtime.requiresJailUID, entry.jailerUsed != false, jailUID == nil {
+        // Checked whatever the current jailer mode: only an entry recorded as
+        // unjailed has no jail to clean up.
+        if entry.jailerUsed != false, jailUID == nil {
             throw SandboxRuntimeError.jailIdentityUnavailable(
                 "sandbox \(item.id) has no persisted jail uid/gid")
         }
