@@ -35,48 +35,21 @@ struct GuestExecMessageTests {
             #expect(decoded._jsonTty)
             #expect(decoded._jsonRows == 32)
             #expect(decoded._jsonCols == 120)
-            let keys = try encodedKeys(message)
-            #expect(keys.contains("resourceKind"))
-            #expect(keys.contains("resourceId"))
-            #expect(keys.contains("sessionKind"))
-            #expect(keys.contains("sandboxId") == false)
         }
-    }
-
-    @Test("resource kinds use the resource-operation wire spelling")
-    func resourceKindWireSpellings() throws {
-        #expect(
-            String(decoding: try encodeJSON(GuestResourceKind.virtualMachine), as: UTF8.self) == #""virtual_machine""#)
-        #expect(String(decoding: try encodeJSON(GuestResourceKind.sandbox), as: UTF8.self) == #""sandbox""#)
-    }
-
-    @Test("session kinds use explicit wire spellings")
-    func sessionKindWireSpellings() throws {
-        #expect(
-            String(decoding: try encodeJSON(GuestExecSessionKind.interactive), as: UTF8.self)
-                == #""interactive""#)
-        #expect(
-            String(decoding: try encodeJSON(GuestExecSessionKind.recorded), as: UTF8.self)
-                == #""recorded""#)
     }
 
     @Test("exec start requires a session kind")
     func execStartRequiresSessionKind() throws {
-        let message = GuestExecStartMessage(
+        var message = GuestExecStartMessage(
             resourceKind: .virtualMachine,
             resourceId: Fixtures.uuidA.uuidString,
             sessionKind: .interactive,
             sessionId: Fixtures.uuidB.uuidString,
             command: ["true"]
         )
-        var object = try #require(
-            JSONSerialization.jsonObject(with: encodeJSON(message)) as? [String: Any])
-        object.removeValue(forKey: "sessionKind")
-        let missingSessionKind = try JSONSerialization.data(withJSONObject: object)
+        message.clearSessionKind()
 
-        #expect(throws: DecodingError.self) {
-            try decodeJSON(GuestExecStartMessage.self, from: missingSessionKind)
-        }
+        #expect(throws: AgentProtocolDecodeError.self) { try throughEnvelope(message) }
     }
 
     @Test("recorded states carry authoritative bounded output and terminal outcomes")
@@ -133,19 +106,9 @@ struct GuestExecMessageTests {
         #expect(closed._jsonTruncated)
 
         #expect(GuestExecRecordedStateMessage.outputLimitBytes == 1_048_576)
-        let keys = try encodedKeys(closed)
-        #expect(keys.contains("stdout"))
-        #expect(keys.contains("stderr"))
-        #expect(keys.contains("revision"))
-        #expect(keys.contains("truncated"))
-
-        var object = try #require(
-            JSONSerialization.jsonObject(with: encodeJSON(closed)) as? [String: Any])
-        object.removeValue(forKey: "revision")
-        let missingRevision = try JSONSerialization.data(withJSONObject: object)
-        #expect(throws: DecodingError.self) {
-            try decodeJSON(GuestExecRecordedStateMessage.self, from: missingRevision)
-        }
+        var missingRevision = closed
+        missingRevision.clearRevision()
+        #expect(throws: AgentProtocolDecodeError.self) { try throughEnvelope(missingRevision) }
     }
 
     @Test("recorded acknowledgement is keyed by session, not request id")

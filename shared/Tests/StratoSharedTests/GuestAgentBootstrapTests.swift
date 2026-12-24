@@ -31,8 +31,6 @@ struct GuestAgentBootstrapTests {
         let data = try JSONEncoder().encode(metadata)
         #expect(try JSONDecoder().decode(InstanceMetadata.self, from: data)._jsonGuestAgentRelease == nil)
         let observation = ObservedVMState(vmId: UUID(), status: .running, observedGeneration: 1)
-        #expect(
-            try JSONDecoder().decode(ObservedVMState.self, from: JSONEncoder().encode(observation))
-                .hasGuestAgentObservation == false)
+        #expect(try throughProtobuf(observation).hasGuestAgentObservation == false)
     }
 }

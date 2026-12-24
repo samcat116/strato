@@ -157,28 +157,12 @@ extension Strato_Agent_V1_DesiredSnapshotStatus: Codable {
 /// is holding — and what makes "pause the guest to take it" safe to express
 /// declaratively at all.
 public typealias DesiredSnapshotCapture = Strato_Agent_V1_DesiredSnapshotCapture
-extension Strato_Agent_V1_DesiredSnapshotCapture: Codable {
+extension Strato_Agent_V1_DesiredSnapshotCapture {
 
     public init(sandboxMode: SandboxSnapshotMode? = nil, attachedVMId: UUID? = nil) {
         self.init()
         self._jsonSandboxMode = sandboxMode
         self._jsonAttachedVMId = attachedVMId
-    }
-
-    private enum CodingKeys: String, CodingKey { case sandboxMode; case attachedVMId }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonSandboxMode = try container.decodeIfPresent(SandboxSnapshotMode.self, forKey: .sandboxMode)
-        self._jsonAttachedVMId = try container.decodeIfPresent(UUID.self, forKey: .attachedVMId)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encodeIfPresent(_jsonSandboxMode, forKey: .sandboxMode)
-        try container.encodeIfPresent(_jsonAttachedVMId, forKey: .attachedVMId)
     }
 
 }
@@ -197,25 +181,11 @@ extension Strato_Agent_V1_DesiredSnapshotCapture: Codable {
 /// copy — never "delete the one you made", which is the control plane's own
 /// object-store bookkeeping to undo.
 public typealias DesiredSnapshotExport = Strato_Agent_V1_DesiredSnapshotExport
-extension Strato_Agent_V1_DesiredSnapshotExport: Codable {
+extension Strato_Agent_V1_DesiredSnapshotExport {
 
     public init(uploads: [SandboxSnapshotArtifactUploadTarget]) {
         self.init()
         self._jsonUploads = uploads
-    }
-
-    private enum CodingKeys: String, CodingKey { case uploads }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonUploads = try container.decode([SandboxSnapshotArtifactUploadTarget].self, forKey: .uploads)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonUploads, forKey: .uploads)
     }
 
 }
@@ -228,7 +198,7 @@ extension Strato_Agent_V1_DesiredSnapshotExport: Codable {
 /// and is the only party that can measure what it wrote, so both travel the
 /// other way, on the observed report.
 public typealias DesiredSnapshotState = Strato_Agent_V1_DesiredSnapshotState
-extension Strato_Agent_V1_DesiredSnapshotState: Codable {
+extension Strato_Agent_V1_DesiredSnapshotState {
 
     public init(
         snapshotId: UUID,
@@ -249,37 +219,6 @@ extension Strato_Agent_V1_DesiredSnapshotState: Codable {
         self._jsonCapture = capture
         self._jsonVolumeStorage = volumeStorage
         self._jsonExport = export
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case snapshotId; case kind; case parentId; case desiredStatus; case generation; case capture;
-        case volumeStorage; case export
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonSnapshotId = try container.decode(UUID.self, forKey: .snapshotId)
-        self._jsonKind = try container.decode(SnapshotArtifactKind.self, forKey: .kind)
-        self._jsonParentId = try container.decode(UUID.self, forKey: .parentId)
-        self._jsonDesiredStatus = try container.decode(DesiredSnapshotStatus.self, forKey: .desiredStatus)
-        self._jsonGeneration = try container.decode(Int64.self, forKey: .generation)
-        self._jsonCapture = try container.decodeIfPresent(DesiredSnapshotCapture.self, forKey: .capture)
-        self._jsonVolumeStorage = try container.decodeIfPresent(DesiredVolumeStorage.self, forKey: .volumeStorage)
-        self._jsonExport = try container.decodeIfPresent(DesiredSnapshotExport.self, forKey: .export)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonSnapshotId, forKey: .snapshotId)
-        try container.encode(_jsonKind, forKey: .kind)
-        try container.encode(_jsonParentId, forKey: .parentId)
-        try container.encode(_jsonDesiredStatus, forKey: .desiredStatus)
-        try container.encode(_jsonGeneration, forKey: .generation)
-        try container.encodeIfPresent(_jsonCapture, forKey: .capture)
-        try container.encodeIfPresent(_jsonVolumeStorage, forKey: .volumeStorage)
-        try container.encodeIfPresent(_jsonExport, forKey: .export)
     }
 
 }
@@ -373,7 +312,7 @@ extension Strato_Agent_V1_ObservedSnapshotFacts: Codable {
 /// The convergence metadata matches `ObservedVMState` — see the doc comments
 /// there.
 public typealias ObservedSnapshotState = Strato_Agent_V1_ObservedSnapshotState
-extension Strato_Agent_V1_ObservedSnapshotState: Codable {
+extension Strato_Agent_V1_ObservedSnapshotState {
 
     public init(
         snapshotId: UUID,
@@ -400,44 +339,6 @@ extension Strato_Agent_V1_ObservedSnapshotState: Codable {
         self._jsonLastError = lastError
         self._jsonFailedGeneration = failedGeneration
         self._jsonFailureClassification = failureClassification
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case snapshotId; case kind; case parentId; case present; case exported; case facts; case observedGeneration;
-        case convergencePhase; case lastError; case failedGeneration; case failureClassification
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonSnapshotId = try container.decode(UUID.self, forKey: .snapshotId)
-        self._jsonKind = try container.decode(SnapshotArtifactKind.self, forKey: .kind)
-        self._jsonParentId = try container.decode(UUID.self, forKey: .parentId)
-        self._jsonPresent = try container.decode(Bool.self, forKey: .present)
-        self._jsonExported = try container.decode(Bool.self, forKey: .exported)
-        self._jsonFacts = try container.decodeIfPresent(ObservedSnapshotFacts.self, forKey: .facts)
-        self._jsonObservedGeneration = try container.decode(Int64.self, forKey: .observedGeneration)
-        self._jsonConvergencePhase = try container.decodeIfPresent(String.self, forKey: .convergencePhase)
-        self._jsonLastError = try container.decodeIfPresent(String.self, forKey: .lastError)
-        self._jsonFailedGeneration = try container.decodeIfPresent(Int64.self, forKey: .failedGeneration)
-        self._jsonFailureClassification = try container.decodeIfPresent(
-            ObservedFailureClassification.self, forKey: .failureClassification)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonSnapshotId, forKey: .snapshotId)
-        try container.encode(_jsonKind, forKey: .kind)
-        try container.encode(_jsonParentId, forKey: .parentId)
-        try container.encode(_jsonPresent, forKey: .present)
-        try container.encode(_jsonExported, forKey: .exported)
-        try container.encodeIfPresent(_jsonFacts, forKey: .facts)
-        try container.encode(_jsonObservedGeneration, forKey: .observedGeneration)
-        try container.encodeIfPresent(_jsonConvergencePhase, forKey: .convergencePhase)
-        try container.encodeIfPresent(_jsonLastError, forKey: .lastError)
-        try container.encodeIfPresent(_jsonFailedGeneration, forKey: .failedGeneration)
-        try container.encodeIfPresent(_jsonFailureClassification, forKey: .failureClassification)
     }
 
 }

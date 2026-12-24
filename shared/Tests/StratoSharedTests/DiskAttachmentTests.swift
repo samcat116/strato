@@ -82,6 +82,6 @@ struct DiskAttachmentTests {
             volumeId: volumeID, present: true, attachment: attachment, observedGeneration: 4)
 
         #expect(try roundTrip(spec)._jsonAttachment == attachment)
-        #expect(try roundTrip(observed)._jsonAttachment == attachment)
+        #expect(try throughProtobuf(observed)._jsonAttachment == attachment)
     }
 }

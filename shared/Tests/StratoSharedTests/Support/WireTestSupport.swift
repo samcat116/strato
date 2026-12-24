@@ -1,4 +1,5 @@
 import Foundation
+import SwiftProtobuf
 @testable import StratoShared
 
 // Explicit legacy JSON codecs preserve stored, public API, and guest payloads.
@@ -17,6 +18,12 @@ func decodeJSON<T: Decodable>(_ type: T.Type, from json: String) throws -> T {
 /// Round-trip the stored/public JSON representation; not the workload wire format.
 func roundTrip<T: Codable>(_ value: T) throws -> T {
     try decodeJSON(T.self, from: encodeJSON(value))
+}
+
+/// Round-trip one Protobuf message through the binary encoding that carries it
+/// between control plane and agent.
+func throughProtobuf<T: SwiftProtobuf.Message>(_ message: T) throws -> T {
+    try T(serializedBytes: message.serializedData() as Data)
 }
 
 /// Round-trip the binary Protobuf envelope used between control plane and agent.

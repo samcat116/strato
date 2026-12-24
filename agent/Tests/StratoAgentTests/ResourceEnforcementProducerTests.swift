@@ -156,9 +156,6 @@ struct ResourceEnforcementProducerTests {
         #expect(ack.accountedReservation == application.reservation && ack.runtimeGuestBytes == application.guestBytes)
         #expect(ack.appliedLimits == (try ack.desiredLimits.aligned(pageSizeBytes: ack.pageSizeBytes)))
         #expect(accounting(application).available.cpuMicroUnits == 8_000_000 - ack.accountedReservation.cpuMicroUnits)
-        let roundTrip = try WireProtocol.makeDecoder().decode(
-            ResourceEnforcementSnapshot.self, from: WireProtocol.makeEncoder().encode(snapshot))
-        #expect(roundTrip == snapshot)
     }
     @Test("unknown, failed, malformed and partial controls never acknowledge a footprint")
     func negativeEvidence() throws {

@@ -40,7 +40,7 @@ public enum MessageType: String, Codable, Sendable {
 
 // MARK: - Base Message Protocol
 
-public protocol WebSocketMessage: SwiftProtobuf.Message, Codable {
+public protocol WebSocketMessage: SwiftProtobuf.Message {
     var type: MessageType { get }
     var requestID: String { get }
     var timestamp: Google_Protobuf_Timestamp { get }
@@ -95,63 +95,6 @@ extension Strato_Agent_V1_AgentRegisterMessage: WebSocketMessage {
         self._jsonDependencyObservations = dependencyObservations
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case requestId; case timestamp; case agentId; case hostname; case version; case resources; case architecture;
-        case hypervisors; case networkCapability; case protocolOffer; case sandboxCapable;
-        case sandboxNetworkingCapable; case tpmCapable; case operatingSystem; case hostInfo; case resolverCapable;
-        case metadataServiceCapable; case resourceClassEnforcement; case dependencyObservations
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonRequestId = try container.decode(String.self, forKey: .requestId)
-        self._jsonTimestamp = try container.decode(Date.self, forKey: .timestamp)
-        self._jsonAgentId = try container.decode(String.self, forKey: .agentId)
-        self._jsonHostname = try container.decode(String.self, forKey: .hostname)
-        self._jsonVersion = try container.decode(String.self, forKey: .version)
-        self._jsonResources = try container.decode(AgentResources.self, forKey: .resources)
-        self._jsonArchitecture = try container.decode(CPUArchitecture.self, forKey: .architecture)
-        self._jsonHypervisors = try container.decode([HypervisorSupport].self, forKey: .hypervisors)
-        self._jsonNetworkCapability = try container.decodeIfPresent(NetworkCapability.self, forKey: .networkCapability)
-        self._jsonProtocolOffer = try container.decode(Strato_Agent_V1_ProtocolOffer.self, forKey: .protocolOffer)
-        self._jsonSandboxCapable = try container.decode(Bool.self, forKey: .sandboxCapable)
-        self._jsonSandboxNetworkingCapable = try container.decode(Bool.self, forKey: .sandboxNetworkingCapable)
-        self._jsonTpmCapable = try container.decode(Bool.self, forKey: .tpmCapable)
-        self._jsonOperatingSystem = try container.decode(OperatingSystem.self, forKey: .operatingSystem)
-        self._jsonHostInfo = try container.decodeIfPresent(HostInfo.self, forKey: .hostInfo)
-        self._jsonResolverCapable = try container.decode(Bool.self, forKey: .resolverCapable)
-        self._jsonMetadataServiceCapable = try container.decode(Bool.self, forKey: .metadataServiceCapable)
-        self._jsonResourceClassEnforcement = try container.decodeIfPresent(
-            [WorkloadResourceClassEnforcement].self, forKey: .resourceClassEnforcement)
-        self._jsonDependencyObservations = try container.decode(
-            [NodeDependencyObservation].self, forKey: .dependencyObservations)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonRequestId, forKey: .requestId)
-        try container.encode(_jsonTimestamp, forKey: .timestamp)
-        try container.encode(_jsonAgentId, forKey: .agentId)
-        try container.encode(_jsonHostname, forKey: .hostname)
-        try container.encode(_jsonVersion, forKey: .version)
-        try container.encode(_jsonResources, forKey: .resources)
-        try container.encode(_jsonArchitecture, forKey: .architecture)
-        try container.encode(_jsonHypervisors, forKey: .hypervisors)
-        try container.encodeIfPresent(_jsonNetworkCapability, forKey: .networkCapability)
-        try container.encode(_jsonProtocolOffer, forKey: .protocolOffer)
-        try container.encode(_jsonSandboxCapable, forKey: .sandboxCapable)
-        try container.encode(_jsonSandboxNetworkingCapable, forKey: .sandboxNetworkingCapable)
-        try container.encode(_jsonTpmCapable, forKey: .tpmCapable)
-        try container.encode(_jsonOperatingSystem, forKey: .operatingSystem)
-        try container.encodeIfPresent(_jsonHostInfo, forKey: .hostInfo)
-        try container.encode(_jsonResolverCapable, forKey: .resolverCapable)
-        try container.encode(_jsonMetadataServiceCapable, forKey: .metadataServiceCapable)
-        try container.encodeIfPresent(_jsonResourceClassEnforcement, forKey: .resourceClassEnforcement)
-        try container.encode(_jsonDependencyObservations, forKey: .dependencyObservations)
-    }
-
 }
 
 public typealias AgentHeartbeatMessage = Strato_Agent_V1_AgentHeartbeatMessage
@@ -175,35 +118,6 @@ extension Strato_Agent_V1_AgentHeartbeatMessage: WebSocketMessage {
         self._jsonHostResourceTelemetry = hostResourceTelemetry
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case requestId; case timestamp; case agentId; case resources; case dependencyObservations;
-        case hostResourceTelemetry
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonRequestId = try container.decode(String.self, forKey: .requestId)
-        self._jsonTimestamp = try container.decode(Date.self, forKey: .timestamp)
-        self._jsonAgentId = try container.decode(String.self, forKey: .agentId)
-        self._jsonResources = try container.decode(AgentResources.self, forKey: .resources)
-        self._jsonDependencyObservations = try container.decode(
-            [NodeDependencyObservation].self, forKey: .dependencyObservations)
-        self._jsonHostResourceTelemetry = try container.decodeIfPresent(
-            HostResourceTelemetry.self, forKey: .hostResourceTelemetry)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonRequestId, forKey: .requestId)
-        try container.encode(_jsonTimestamp, forKey: .timestamp)
-        try container.encode(_jsonAgentId, forKey: .agentId)
-        try container.encode(_jsonResources, forKey: .resources)
-        try container.encode(_jsonDependencyObservations, forKey: .dependencyObservations)
-        try container.encodeIfPresent(_jsonHostResourceTelemetry, forKey: .hostResourceTelemetry)
-    }
-
 }
 
 public typealias AgentUnregisterMessage = Strato_Agent_V1_AgentUnregisterMessage
@@ -219,24 +133,6 @@ extension Strato_Agent_V1_AgentUnregisterMessage: WebSocketMessage {
         self._jsonRequestId = requestId
         self._jsonTimestamp = timestamp
         self._jsonAgentId = agentId
-    }
-
-    private enum CodingKeys: String, CodingKey { case requestId; case timestamp; case agentId }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonRequestId = try container.decode(String.self, forKey: .requestId)
-        self._jsonTimestamp = try container.decode(Date.self, forKey: .timestamp)
-        self._jsonAgentId = try container.decode(String.self, forKey: .agentId)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonRequestId, forKey: .requestId)
-        try container.encode(_jsonTimestamp, forKey: .timestamp)
-        try container.encode(_jsonAgentId, forKey: .agentId)
     }
 
 }
@@ -296,30 +192,6 @@ extension Strato_Agent_V1_AgentRegisterResponseMessage: WebSocketMessage {
         self._jsonAgentId = agentId
         self._jsonName = name
         self._jsonAgreement = agreement
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case requestId; case timestamp; case agentId; case name; case agreement
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonRequestId = try container.decode(String.self, forKey: .requestId)
-        self._jsonTimestamp = try container.decode(Date.self, forKey: .timestamp)
-        self._jsonAgentId = try container.decode(String.self, forKey: .agentId)
-        self._jsonName = try container.decode(String.self, forKey: .name)
-        self._jsonAgreement = try container.decode(Strato_Agent_V1_ProtocolAgreement.self, forKey: .agreement)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonRequestId, forKey: .requestId)
-        try container.encode(_jsonTimestamp, forKey: .timestamp)
-        try container.encode(_jsonAgentId, forKey: .agentId)
-        try container.encode(_jsonName, forKey: .name)
-        try container.encode(_jsonAgreement, forKey: .agreement)
     }
 
 }
@@ -402,7 +274,7 @@ extension Strato_Agent_V1_AgentResources: Codable {
 /// authenticates the fetch with its SPIFFE SVID over mTLS — there is no
 /// credential in the URL itself (issue #493).
 public typealias ArtifactInfo = Strato_Agent_V1_ArtifactInfo
-extension Strato_Agent_V1_ArtifactInfo: Codable {
+extension Strato_Agent_V1_ArtifactInfo {
 
     public init(
         kind: ArtifactKind,
@@ -419,28 +291,6 @@ extension Strato_Agent_V1_ArtifactInfo: Codable {
         self._jsonDownloadURL = downloadURL
     }
 
-    private enum CodingKeys: String, CodingKey { case kind; case filename; case checksum; case size; case downloadURL }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonKind = try container.decode(ArtifactKind.self, forKey: .kind)
-        self._jsonFilename = try container.decode(String.self, forKey: .filename)
-        self._jsonChecksum = try container.decode(String.self, forKey: .checksum)
-        self._jsonSize = try container.decode(Int64.self, forKey: .size)
-        self._jsonDownloadURL = try container.decode(String.self, forKey: .downloadURL)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonKind, forKey: .kind)
-        try container.encode(_jsonFilename, forKey: .filename)
-        try container.encode(_jsonChecksum, forKey: .checksum)
-        try container.encode(_jsonSize, forKey: .size)
-        try container.encode(_jsonDownloadURL, forKey: .downloadURL)
-    }
-
 }
 
 /// Contains information for the agent to download and cache an image.
@@ -448,7 +298,7 @@ extension Strato_Agent_V1_ArtifactInfo: Codable {
 /// Every stored file is represented exactly once in `artifacts`. Hypervisor
 /// drivers select the kind they require and fail explicitly when it is absent.
 public typealias ImageInfo = Strato_Agent_V1_ImageInfo
-extension Strato_Agent_V1_ImageInfo: Codable {
+extension Strato_Agent_V1_ImageInfo {
 
     public init(
         imageId: UUID,
@@ -466,26 +316,6 @@ extension Strato_Agent_V1_ImageInfo: Codable {
     /// The artifact of a given kind, if present in the set.
     public func artifact(ofKind kind: ArtifactKind) -> ArtifactInfo? {
         _jsonArtifacts.first { $0._jsonKind == kind }
-    }
-
-    private enum CodingKeys: String, CodingKey { case imageId; case projectId; case architecture; case artifacts }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonImageId = try container.decode(UUID.self, forKey: .imageId)
-        self._jsonProjectId = try container.decode(UUID.self, forKey: .projectId)
-        self._jsonArchitecture = try container.decode(CPUArchitecture.self, forKey: .architecture)
-        self._jsonArtifacts = try container.decode([ArtifactInfo].self, forKey: .artifacts)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonImageId, forKey: .imageId)
-        try container.encode(_jsonProjectId, forKey: .projectId)
-        try container.encode(_jsonArchitecture, forKey: .architecture)
-        try container.encode(_jsonArtifacts, forKey: .artifacts)
     }
 
 }
@@ -507,24 +337,6 @@ extension Strato_Agent_V1_SuccessMessage: WebSocketMessage {
         self._jsonRequestId = requestId
         self._jsonTimestamp = timestamp
         self._jsonMessage = message
-    }
-
-    private enum CodingKeys: String, CodingKey { case requestId; case timestamp; case message }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonRequestId = try container.decode(String.self, forKey: .requestId)
-        self._jsonTimestamp = try container.decode(Date.self, forKey: .timestamp)
-        self._jsonMessage = try container.decodeIfPresent(String.self, forKey: .message)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonRequestId, forKey: .requestId)
-        try container.encode(_jsonTimestamp, forKey: .timestamp)
-        try container.encodeIfPresent(_jsonMessage, forKey: .message)
     }
 
 }
@@ -562,28 +374,6 @@ extension Strato_Agent_V1_ErrorMessage: WebSocketMessage {
         self._jsonError = error
         self._jsonDetails = details
         self._jsonCode = code
-    }
-
-    private enum CodingKeys: String, CodingKey { case requestId; case timestamp; case error; case details; case code }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonRequestId = try container.decode(String.self, forKey: .requestId)
-        self._jsonTimestamp = try container.decode(Date.self, forKey: .timestamp)
-        self._jsonError = try container.decode(String.self, forKey: .error)
-        self._jsonDetails = try container.decodeIfPresent(String.self, forKey: .details)
-        self._jsonCode = try container.decodeIfPresent(String.self, forKey: .code)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonRequestId, forKey: .requestId)
-        try container.encode(_jsonTimestamp, forKey: .timestamp)
-        try container.encode(_jsonError, forKey: .error)
-        try container.encodeIfPresent(_jsonDetails, forKey: .details)
-        try container.encodeIfPresent(_jsonCode, forKey: .code)
     }
 
 }
@@ -680,7 +470,7 @@ public enum JSONValue: Codable, Sendable, Equatable {
 /// it by `sessionId`, and the bytes in either direction are opaque, so
 /// `console_data` and `console_disconnect` stay stream-agnostic.
 public typealias ConsoleStream = Strato_Agent_V1_ConsoleStream
-extension Strato_Agent_V1_ConsoleStream: Codable {
+extension Strato_Agent_V1_ConsoleStream {
 
     public var protocolValue: String {
         switch self {
@@ -698,22 +488,6 @@ extension Strato_Agent_V1_ConsoleStream: Codable {
         }
     }
 
-    public init(from decoder: any Swift.Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        guard let value = Self(rawValue: try container.decode(String.self)) else {
-            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown enum value")
-        }
-        self = value
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        guard !protocolValue.isEmpty else {
-            throw EncodingError.invalidValue(
-                self, .init(codingPath: encoder.codingPath, debugDescription: "Unknown enum value"))
-        }
-        var container = encoder.singleValueContainer()
-        try container.encode(protocolValue)
-    }
 }
 
 public typealias ConsoleConnectMessage = Strato_Agent_V1_ConsoleConnectMessage
@@ -735,30 +509,6 @@ extension Strato_Agent_V1_ConsoleConnectMessage: WebSocketMessage {
         self._jsonStream = stream
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case requestId; case timestamp; case vmId; case sessionId; case stream
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonRequestId = try container.decode(String.self, forKey: .requestId)
-        self._jsonTimestamp = try container.decode(Date.self, forKey: .timestamp)
-        self._jsonVmId = try container.decode(String.self, forKey: .vmId)
-        self._jsonSessionId = try container.decode(String.self, forKey: .sessionId)
-        self._jsonStream = try container.decode(ConsoleStream.self, forKey: .stream)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonRequestId, forKey: .requestId)
-        try container.encode(_jsonTimestamp, forKey: .timestamp)
-        try container.encode(_jsonVmId, forKey: .vmId)
-        try container.encode(_jsonSessionId, forKey: .sessionId)
-        try container.encode(_jsonStream, forKey: .stream)
-    }
-
 }
 
 public typealias ConsoleDisconnectMessage = Strato_Agent_V1_ConsoleDisconnectMessage
@@ -776,26 +526,6 @@ extension Strato_Agent_V1_ConsoleDisconnectMessage: WebSocketMessage {
         self._jsonTimestamp = timestamp
         self._jsonVmId = vmId
         self._jsonSessionId = sessionId
-    }
-
-    private enum CodingKeys: String, CodingKey { case requestId; case timestamp; case vmId; case sessionId }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonRequestId = try container.decode(String.self, forKey: .requestId)
-        self._jsonTimestamp = try container.decode(Date.self, forKey: .timestamp)
-        self._jsonVmId = try container.decode(String.self, forKey: .vmId)
-        self._jsonSessionId = try container.decode(String.self, forKey: .sessionId)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonRequestId, forKey: .requestId)
-        try container.encode(_jsonTimestamp, forKey: .timestamp)
-        try container.encode(_jsonVmId, forKey: .vmId)
-        try container.encode(_jsonSessionId, forKey: .sessionId)
     }
 
 }
@@ -838,28 +568,6 @@ extension Strato_Agent_V1_ConsoleDataMessage: WebSocketMessage {
         hasData ? data : nil
     }
 
-    private enum CodingKeys: String, CodingKey { case requestId; case timestamp; case vmId; case sessionId; case data }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonRequestId = try container.decode(String.self, forKey: .requestId)
-        self._jsonTimestamp = try container.decode(Date.self, forKey: .timestamp)
-        self._jsonVmId = try container.decode(String.self, forKey: .vmId)
-        self._jsonSessionId = try container.decode(String.self, forKey: .sessionId)
-        self._jsonData = try container.decode(String.self, forKey: .data)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonRequestId, forKey: .requestId)
-        try container.encode(_jsonTimestamp, forKey: .timestamp)
-        try container.encode(_jsonVmId, forKey: .vmId)
-        try container.encode(_jsonSessionId, forKey: .sessionId)
-        try container.encode(_jsonData, forKey: .data)
-    }
-
 }
 
 public typealias ConsoleConnectedMessage = Strato_Agent_V1_ConsoleConnectedMessage
@@ -877,26 +585,6 @@ extension Strato_Agent_V1_ConsoleConnectedMessage: WebSocketMessage {
         self._jsonTimestamp = timestamp
         self._jsonVmId = vmId
         self._jsonSessionId = sessionId
-    }
-
-    private enum CodingKeys: String, CodingKey { case requestId; case timestamp; case vmId; case sessionId }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonRequestId = try container.decode(String.self, forKey: .requestId)
-        self._jsonTimestamp = try container.decode(Date.self, forKey: .timestamp)
-        self._jsonVmId = try container.decode(String.self, forKey: .vmId)
-        self._jsonSessionId = try container.decode(String.self, forKey: .sessionId)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonRequestId, forKey: .requestId)
-        try container.encode(_jsonTimestamp, forKey: .timestamp)
-        try container.encode(_jsonVmId, forKey: .vmId)
-        try container.encode(_jsonSessionId, forKey: .sessionId)
     }
 
 }
@@ -920,30 +608,6 @@ extension Strato_Agent_V1_ConsoleDisconnectedMessage: WebSocketMessage {
         self._jsonReason = reason
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case requestId; case timestamp; case vmId; case sessionId; case reason
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonRequestId = try container.decode(String.self, forKey: .requestId)
-        self._jsonTimestamp = try container.decode(Date.self, forKey: .timestamp)
-        self._jsonVmId = try container.decode(String.self, forKey: .vmId)
-        self._jsonSessionId = try container.decode(String.self, forKey: .sessionId)
-        self._jsonReason = try container.decodeIfPresent(String.self, forKey: .reason)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonRequestId, forKey: .requestId)
-        try container.encode(_jsonTimestamp, forKey: .timestamp)
-        try container.encode(_jsonVmId, forKey: .vmId)
-        try container.encode(_jsonSessionId, forKey: .sessionId)
-        try container.encodeIfPresent(_jsonReason, forKey: .reason)
-    }
-
 }
 
 // MARK: - Message Envelope
@@ -952,7 +616,7 @@ extension Strato_Agent_V1_ConsoleDisconnectedMessage: WebSocketMessage {
 
 /// Log level for VM log messages
 public typealias VMLogLevel = Strato_Agent_V1_VMLogLevel
-extension Strato_Agent_V1_VMLogLevel: Codable {
+extension Strato_Agent_V1_VMLogLevel {
 
     public var protocolValue: String {
         switch self {
@@ -978,27 +642,11 @@ extension Strato_Agent_V1_VMLogLevel: Codable {
 
     public static var knownCases: [Self] { [.debug, .info, .warning, .error, .unknown] }
 
-    public init(from decoder: any Swift.Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        guard let value = Self(rawValue: try container.decode(String.self)) else {
-            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown enum value")
-        }
-        self = value
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        guard !protocolValue.isEmpty else {
-            throw EncodingError.invalidValue(
-                self, .init(codingPath: encoder.codingPath, debugDescription: "Unknown enum value"))
-        }
-        var container = encoder.singleValueContainer()
-        try container.encode(protocolValue)
-    }
 }
 
 /// Source of the log message
 public typealias VMLogSource = Strato_Agent_V1_VMLogSource
-extension Strato_Agent_V1_VMLogSource: Codable {
+extension Strato_Agent_V1_VMLogSource {
 
     public var protocolValue: String {
         switch self {
@@ -1018,27 +666,11 @@ extension Strato_Agent_V1_VMLogSource: Codable {
 
     public static var knownCases: [Self] { [.agent, .unknown] }
 
-    public init(from decoder: any Swift.Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        guard let value = Self(rawValue: try container.decode(String.self)) else {
-            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown enum value")
-        }
-        self = value
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        guard !protocolValue.isEmpty else {
-            throw EncodingError.invalidValue(
-                self, .init(codingPath: encoder.codingPath, debugDescription: "Unknown enum value"))
-        }
-        var container = encoder.singleValueContainer()
-        try container.encode(protocolValue)
-    }
 }
 
 /// Type of VM event
 public typealias VMEventType = Strato_Agent_V1_VMEventType
-extension Strato_Agent_V1_VMEventType: Codable {
+extension Strato_Agent_V1_VMEventType {
 
     public var protocolValue: String {
         switch self {
@@ -1064,22 +696,6 @@ extension Strato_Agent_V1_VMEventType: Codable {
 
     public static var knownCases: [Self] { [.statusChange, .operation, .error, .info, .unknown] }
 
-    public init(from decoder: any Swift.Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        guard let value = Self(rawValue: try container.decode(String.self)) else {
-            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown enum value")
-        }
-        self = value
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        guard !protocolValue.isEmpty else {
-            throw EncodingError.invalidValue(
-                self, .init(codingPath: encoder.codingPath, debugDescription: "Unknown enum value"))
-        }
-        var container = encoder.singleValueContainer()
-        try container.encode(protocolValue)
-    }
 }
 
 /// VM log message sent from agent to control plane
@@ -1106,36 +722,6 @@ extension Strato_Agent_V1_VMLogMessage: WebSocketMessage {
         self._jsonEventType = eventType
         self._jsonMessage = message
         self._jsonOperation = operation
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case requestId; case timestamp; case vmId; case level; case source; case eventType; case message; case operation
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonRequestId = try container.decode(String.self, forKey: .requestId)
-        self._jsonTimestamp = try container.decode(Date.self, forKey: .timestamp)
-        self._jsonVmId = try container.decode(String.self, forKey: .vmId)
-        self._jsonLevel = try container.decode(VMLogLevel.self, forKey: .level)
-        self._jsonSource = try container.decode(VMLogSource.self, forKey: .source)
-        self._jsonEventType = try container.decode(VMEventType.self, forKey: .eventType)
-        self._jsonMessage = try container.decode(String.self, forKey: .message)
-        self._jsonOperation = try container.decodeIfPresent(String.self, forKey: .operation)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonRequestId, forKey: .requestId)
-        try container.encode(_jsonTimestamp, forKey: .timestamp)
-        try container.encode(_jsonVmId, forKey: .vmId)
-        try container.encode(_jsonLevel, forKey: .level)
-        try container.encode(_jsonSource, forKey: .source)
-        try container.encode(_jsonEventType, forKey: .eventType)
-        try container.encode(_jsonMessage, forKey: .message)
-        try container.encodeIfPresent(_jsonOperation, forKey: .operation)
     }
 
 }
