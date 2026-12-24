@@ -595,6 +595,10 @@ someone added ports, ACLs or other settings to its old switch (`ls-ext-<key>` in
 `ovn-nbctl show`). The dialog says which. A VLAN tag on the old switch's port is
 kept, but all projects at the site need the same one.
 
+Move the projects while the site's uplink is a LAN. At a routed site the network
+controller can't reach a project whose gateway is on another host to check it, so it
+doesn't move that project.
+
 ## Configuration
 
 Most settings have platform defaults; see

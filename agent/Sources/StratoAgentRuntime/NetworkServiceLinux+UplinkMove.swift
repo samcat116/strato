@@ -149,7 +149,7 @@ extension NetworkServiceLinux {
     /// Keep the router on the uplink switch if it works there, or move it back.
     private func finish(_ move: RouterMove, record: UplinkMoveRecord) async throws {
         guard let reason = try await problem(with: move, expecting: record.addresses) else {
-            try await removeExternalSwitch(name: move.ownSwitch)
+            try await removeOwnSwitch(of: move)
             logger.info("The router works on the uplink switch; removed its own", metadata: move.metadata)
             return
         }
@@ -250,6 +250,18 @@ extension NetworkServiceLinux {
         try await ovnManager.updateLogicalSwitch(
             uuid: uuid,
             OVNLogicalSwitch(name: switchName, external_ids: others.merging(record.externalIDs) { $1 }))
+    }
+
+    /// Remove the switch and its localnet port together: OVSDB deletes a port in
+    /// the transaction that deletes its switch. `removeExternalSwitch` deletes the
+    /// port first. An agent that stopped after that would leave a `checking` switch
+    /// without its VLAN tag, and the next one would check in the wrong VLAN.
+    private func removeOwnSwitch(of move: RouterMove) async throws {
+        guard let ovnManager else { throw NetworkError.notConnected("OVN manager not connected") }
+        try await deleteConfirmingAbsence(
+            "logical switch \(move.ownSwitch)",
+            delete: { try await ovnManager.deleteLogicalSwitch(named: move.ownSwitch) },
+            exists: { try await ovnManager.getLogicalSwitch(named: move.ownSwitch) != nil })
     }
 
     /// Move the router's switch port and write `record` to its own switch, in one

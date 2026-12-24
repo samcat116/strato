@@ -83,5 +83,7 @@ private func interfaceName(prefix: String, workloadId: String, nicIndex: Int) ->
 /// metadata foot's `mdp` and from VM TAPs, which matters more here because this
 /// one is in the *host's* `ip link` output rather than tucked in a namespace.
 public func resolverHostInterfaceName(networkId: String) -> String {
-    interfaceName(prefix: "rsv", workloadId: networkId, nicIndex: 0)
+    interfaceName(prefix: resolverHostInterfacePrefix, workloadId: networkId, nicIndex: 0)
 }
+
+let resolverHostInterfacePrefix = "rsv"

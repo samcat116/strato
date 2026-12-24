@@ -170,6 +170,22 @@ extension OVNUplinkSwitchTests {
         }
     }
 
+    /// An agent can stop at any time. An old switch without its localnet port has
+    /// lost the VLAN tag that the check of an unfinished move needs.
+    @Test("The old switch and its localnet port go in one transaction")
+    func oldSwitchGoesAtOnce() async throws {
+        try await withOldLayout { northbound, agent, manager in
+            let before = try northbound.deletions().count
+            await move(
+                [a.network(17, moveAttempt: 1), b.network(18, moveAttempt: 1)], agent: agent,
+                path: Path(manager: manager))
+            #expect(try await externalSwitches(manager) == sharedSwitch)
+            #expect(
+                try northbound.deletions().dropFirst(before)
+                    == Array(repeating: ["Logical_Switch": 1, "Logical_Switch_Port": 1], count: 2)[...])
+        }
+    }
+
     @Test("A VM that stops during the move doesn't count against it")
     func stoppedVM() async throws {
         try await withOldLayout { _, agent, manager in
