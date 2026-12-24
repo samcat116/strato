@@ -21280,7 +21280,7 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
 
 nonisolated extension Strato_Agent_V1_DesiredSiteUplink: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DesiredSiteUplink"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}uplink_type\0\u{3}gateway_cidr\0\u{3}gateway_cidr6\0\u{3}as_number\0\u{3}address_pools\0\u{3}gateway_hosts\0\u{1}hosts\0\u{3}announced_networks\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}uplink_type\0\u{3}gateway_cidr\0\u{3}gateway_cidr6\0\u{3}as_number\0\u{3}address_pools\0\u{3}gateway_hosts\0\u{1}hosts\0\u{4}\u{4}announced_networks\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -21295,7 +21295,7 @@ nonisolated extension Strato_Agent_V1_DesiredSiteUplink: SwiftProtobuf.Message, 
       case 5: try { try decoder.decodeSingularMessageField(value: &self._addressPools) }()
       case 6: try { try decoder.decodeSingularMessageField(value: &self._gatewayHosts) }()
       case 7: try { try decoder.decodeSingularMessageField(value: &self._hosts) }()
-      case 8: try { try decoder.decodeSingularMessageField(value: &self._announcedNetworks) }()
+      case 11: try { try decoder.decodeSingularMessageField(value: &self._announcedNetworks) }()
       default: break
       }
     }
@@ -21328,7 +21328,7 @@ nonisolated extension Strato_Agent_V1_DesiredSiteUplink: SwiftProtobuf.Message, 
       try visitor.visitSingularMessageField(value: v, fieldNumber: 7)
     } }()
     try { if let v = self._announcedNetworks {
-      try visitor.visitSingularMessageField(value: v, fieldNumber: 8)
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 11)
     } }()
     try unknownFields.traverse(visitor: &visitor)
   }

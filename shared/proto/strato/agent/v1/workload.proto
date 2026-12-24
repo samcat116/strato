@@ -1463,7 +1463,7 @@ message DesiredSiteUplink {
   // gateway host can become the one that announces a network. Absent from a
   // control plane that can't announce networks, which means none.
   // Optional:
-  DesiredSiteUplinkAnnouncedNetworksSection announced_networks = 8;
+  DesiredSiteUplinkAnnouncedNetworksSection announced_networks = 11;
 }
 
 message DesiredSiteUplinkHostsSection {
