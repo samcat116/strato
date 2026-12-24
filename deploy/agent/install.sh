@@ -803,8 +803,9 @@ apt_packages() {
   pkgs+=(libvirt-daemon-system libvirt-clients swtpm swtpm-tools)
   if [ "$NETWORK_MODE" = "ovn" ]; then
     # procps supplies `sysctl`, which the per-network resolver foot uses for
-    # isolation settings. iproute2's `ip` has no `sysctl` subcommand.
-    pkgs+=(ovn-host ovn-common openvswitch-switch openvswitch-common procps)
+    # isolation settings. iproute2's `ip` has no `sysctl` subcommand. nftables
+    # supplies `nft`, for the firewall at a routed site.
+    pkgs+=(ovn-host ovn-common openvswitch-switch openvswitch-common procps nftables)
   fi
   if [ "$INSTALL_TELEMETRY" -eq 1 ]; then
     # Grafana Alloy releases ship as zip archives.

@@ -27,6 +27,8 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     var siteUplink: DesiredSiteUplink?
     /// The result of the last `reconcileHostUplink`.
     var hostUplinkStatus = HostUplinkStatus.notNeeded
+    /// False after the host's firewall rules couldn't be read, to log that once.
+    var canCheckFirewall = true
     /// OVN native dynamic routing (issue #344): BGP advertisement of floating
     /// IPs / tenant routes via FRR. Nil or disabled strips any previously
     /// applied `dynamic-routing*` options during reconcile.

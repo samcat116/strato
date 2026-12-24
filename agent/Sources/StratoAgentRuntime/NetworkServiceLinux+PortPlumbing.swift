@@ -76,7 +76,9 @@ extension NetworkServiceLinux {
 
         var detectedEncapIP: String?
         if chassisConfig.encapIP == nil, existing["ovn-encap-ip"] == nil {
-            detectedEncapIP = await detectEncapIP()
+            // A host whose links have no addresses may have no default route yet.
+            detectedEncapIP =
+                await detectEncapIP() ?? hostUplink?.loopback?.description ?? hostUplink?.loopback6?.description
         }
 
         let plan = OVNChassisBootstrap.plan(
