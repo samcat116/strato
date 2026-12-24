@@ -954,14 +954,12 @@ change to the façade's initiator fallback.
 
 Off by default (`SPIFFE_JWT_SVID_AUTH_ENABLED`): it widens the credential
 surface from mTLS-only to bearer tokens accepted, which is an operator's
-decision. Requires `SPIRE_ENABLED` and `SPIRE_SERVER_API_ADDRESS`. Identities
-in **per-org trust domains** are not accepted yet — the control plane only
-holds the platform domain's JWT authorities — so those workloads continue on
-X.509 mTLS.
+decision. Requires `SPIRE_ENABLED` and `SPIRE_SERVER_API_ADDRESS`. Only
+identities in the configured trust domain are accepted, because the control
+plane holds only that domain's JWT authorities.
 
-Still future: per-org trust domains for JWT-SVID auth, and the impersonation
-flow (minting short-lived credentials as a service account), which brings an
-action of its own when it ships.
+Still future: the impersonation flow (minting short-lived credentials as a
+service account), which brings an action of its own when it ships.
 
 ### Guest identities (issue #496)
 
@@ -975,12 +973,8 @@ bindings as any other machine principal.
 
 **A VM is that principal today (STR-55).** Every VM is registered under
 `spiffe://<trust-domain>/vm/<vm-id>` (the id lowercased) in its create
-transaction, and the row is cascade-deleted with the VM. The trust domain is the
-organization's own when per-org trust domains are enabled and that domain is one
-the control plane would accept identities from, else the platform domain — a
-**degraded** fallback, not an equivalent one. The choice is made once and the URI
-never moves, so turning `SPIRE_ORG_TRUST_DOMAINS_ENABLED` on later leaves
-existing VMs on the platform domain until a migration re-issues them. The VM's
+transaction, and the row is cascade-deleted with the VM. The trust domain is
+the platform's, for every organization, and the URI never moves. The VM's
 SPIFFE ID is published to the guest through the instance metadata service:
 publishable precisely because it is a *name*. STR-57 now lets the hosting agent
 obtain a short-lived bearer credential naming that same principal through a

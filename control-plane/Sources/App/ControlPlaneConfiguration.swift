@@ -25,8 +25,6 @@ enum ControlPlaneBoolKey: String, CaseIterable, Sendable {
     case ssfAllowUnverifiedTokens = "SSF_ALLOW_UNVERIFIED_TOKENS"
     case ssfPollEnabled = "SSF_POLL_ENABLED"
     case spireEnabled = "SPIRE_ENABLED"
-    case spireLegacyEnrollments = "SPIRE_LEGACY_ENROLLMENTS"
-    case spireOrgTrustDomainsEnabled = "SPIRE_ORG_TRUST_DOMAINS_ENABLED"
     case spiffeJWTSVIDAuthEnabled = "SPIFFE_JWT_SVID_AUTH_ENABLED"
 
     func defaultValue(for environment: Environment) -> Bool? {
@@ -40,12 +38,11 @@ enum ControlPlaneBoolKey: String, CaseIterable, Sendable {
         case .outboundFetchAllowPrivateHosts, .imageFetchAllowPrivateHosts:
             nil
         case .runMigrations, .selfRegistrationEnabled, .rateLimitTrustForwardedFor,
-            .auditEnabled, .otelMetricsEnabled, .otelLogsEnabled, .otelTracesEnabled,
-            .spireLegacyEnrollments:
+            .auditEnabled, .otelMetricsEnabled, .otelLogsEnabled, .otelTracesEnabled:
             true
         case .sandboxIdleSuspendEnabled, .observedInventoryAllowBulkLoss, .httpTLSEnabled, .auditIncludeReads,
             .ssfAllowUnverifiedTokens,
-            .imageS3VirtualHostStyle, .spireEnabled, .spireOrgTrustDomainsEnabled,
+            .imageS3VirtualHostStyle, .spireEnabled,
             .spiffeJWTSVIDAuthEnabled:
             false
         }

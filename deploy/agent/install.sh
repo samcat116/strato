@@ -421,9 +421,9 @@ need_root "configuring spire-agent"
 # data_dir and ignores the join token from then on. That is right for an
 # ordinary re-run (upgrading binaries must not force re-attestation), and wrong
 # for a re-enrollment: the operator has revoked the old grant and been handed a
-# fresh bootstrap command, so the stored identity is dead. Worse, with per-org
-# trust domains (issue #600) re-enrollment can move the node into a *different*
-# trust domain, where the old SVID is not merely revoked but meaningless.
+# fresh bootstrap command, so the stored identity is dead. Re-enrollment can also
+# move the node into a *different* trust domain, where the old SVID is not merely
+# revoked but meaningless.
 #
 # Distinguish the two by what the new bootstrap command carries: a changed trust
 # domain, or a join token this node has not already redeemed. A plain re-run
@@ -1428,11 +1428,10 @@ svid_file_name = "svid.pem"
 svid_key_file_name = "svid_key.pem"
 svid_bundle_file_name = "bundle.pem"
 # Write the federated domains' roots into bundle.pem alongside our own.
-# Alloy pushes to the control plane's Envoy listener, which presents a
-# platform-trust-domain SVID — and with per-org trust domains (issue #600)
-# this node is issued in its organization's domain, so our own roots cannot
-# verify that peer. Without this, telemetry mTLS fails with an unknown-CA
-# error while the agent's own WebSocket keeps working.
+# Alloy pushes to the control plane's Envoy listener. If the control plane is in
+# another trust domain than this node, our own roots cannot verify that peer:
+# without this, telemetry mTLS fails with an unknown-CA error while the agent's
+# own WebSocket keeps working.
 include_federated_domains = true
 daemon_mode = true
 EOF

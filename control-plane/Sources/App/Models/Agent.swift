@@ -13,10 +13,8 @@ final class Agent: Model, Content, @unchecked Sendable {
     @Field(key: "name")
     var name: String
 
-    /// SPIFFE trust domain the agent's SVID is issued in. The platform domain
-    /// for every agent until per-org trust domains are switched on (issue
-    /// #613); `(trust_domain, name)` is the agent's unique identity, because
-    /// two organizations may each enroll an `agent-1`.
+    /// SPIFFE trust domain the agent's SVID is issued in. `(trust_domain,
+    /// name)` is the agent's unique identity (issue #613).
     @Field(key: "trust_domain")
     var trustDomain: String
 

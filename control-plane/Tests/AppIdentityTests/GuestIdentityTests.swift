@@ -25,30 +25,6 @@ final class GuestIdentityTests {
         try await app.shutdownForTesting()
     }
 
-    private func configuration(orgTrustDomainsEnabled: Bool) async throws
-        -> ControlPlaneConfiguration
-    {
-        try await ControlPlaneConfiguration.load(
-            environmentVariables: [
-                "SPIRE_ORG_TRUST_DOMAINS_ENABLED": orgTrustDomainsEnabled ? "true" : "false"
-            ],
-            for: .testing)
-    }
-
-    @discardableResult
-    private func claimTrustDomain(
-        _ app: Application, organizationID: UUID, phase: OrgTrustDomainPhase, bundlePEM: String?
-    ) async throws -> OrgTrustDomain {
-        let row = OrgTrustDomain(
-            organizationID: organizationID,
-            trustDomain: OrgTrustDomain.trustDomain(
-                forOrganization: organizationID, platformTrustDomain: PlatformTrustDomain.current),
-            phase: phase)
-        row.orgBundlePEM = bundlePEM
-        try await row.save(on: app.db)
-        return row
-    }
-
     // MARK: - Composition
 
     @Test("A VM's SPIFFE ID lowercases the id and keeps the trust domain verbatim")
@@ -75,84 +51,6 @@ final class GuestIdentityTests {
         #expect(parsed.path == "/vm/\(vmID.uuidString.lowercased())")
         // The reserved namespace a VM must never land in.
         #expect(!parsed.isAgent)
-    }
-
-    // MARK: - Trust domain resolution
-
-    @Test("With the feature flag off, an active org domain is still not used")
-    func flagOffFallsBackToPlatform() async throws {
-        try await withApp { app in
-            let orgID = UUID()
-            let row = try await claimTrustDomain(
-                app, organizationID: orgID, phase: .active, bundlePEM: "-----BEGIN CERTIFICATE-----")
-
-            let configuration = try await self.configuration(orgTrustDomainsEnabled: false)
-            // The row exists and would qualify — the flag alone keeps the
-            // multi-domain path dormant, which is the whole point of phase 2.
-            let resolved = try await GuestIdentity.trustDomain(
-                forOrganization: orgID, configuration: configuration, on: app.db)
-            #expect(resolved == PlatformTrustDomain.current)
-            #expect(resolved != row.trustDomain)
-        }
-    }
-
-    @Test("With the flag on, an active org domain holding a bundle is used")
-    func flagOnUsesActiveOrgDomain() async throws {
-        try await withApp { app in
-            let configuration = try await self.configuration(orgTrustDomainsEnabled: true)
-            let orgID = UUID()
-            let row = try await claimTrustDomain(
-                app, organizationID: orgID, phase: .active,
-                bundlePEM: "-----BEGIN CERTIFICATE-----")
-
-            let resolved = try await GuestIdentity.trustDomain(
-                forOrganization: orgID, configuration: configuration, on: app.db)
-            #expect(resolved == row.trustDomain)
-        }
-    }
-
-    @Test("An active domain with no cached bundle falls back to the platform")
-    func activeWithoutBundleFallsBack() async throws {
-        try await withApp { app in
-            let configuration = try await self.configuration(orgTrustDomainsEnabled: true)
-            let orgID = UUID()
-            // `acceptsIdentities` demands the bundle: the control plane
-            // holds no roots for this domain, so it would refuse an SVID
-            // minted into it. Minting one anyway is the mistake this guards.
-            try await claimTrustDomain(
-                app, organizationID: orgID, phase: .active, bundlePEM: nil)
-
-            let resolved = try await GuestIdentity.trustDomain(
-                forOrganization: orgID, configuration: configuration, on: app.db)
-            #expect(resolved == PlatformTrustDomain.current)
-        }
-    }
-
-    @Test("A domain that is not active falls back to the platform, whatever its phase")
-    func nonActivePhasesFallBack() async throws {
-        try await withApp { app in
-            let configuration = try await self.configuration(orgTrustDomainsEnabled: true)
-            for phase in [OrgTrustDomainPhase.pending, .provisioning, .failed, .deleting] {
-                let orgID = UUID()
-                try await claimTrustDomain(
-                    app, organizationID: orgID, phase: phase,
-                    bundlePEM: "-----BEGIN CERTIFICATE-----")
-
-                let resolved = try await GuestIdentity.trustDomain(
-                    forOrganization: orgID, configuration: configuration, on: app.db)
-                #expect(resolved == PlatformTrustDomain.current, "phase \(phase.rawValue)")
-            }
-        }
-    }
-
-    @Test("A VM in no organization gets the platform trust domain")
-    func noOrganizationUsesPlatform() async throws {
-        try await withApp { app in
-            let configuration = try await self.configuration(orgTrustDomainsEnabled: true)
-            let resolved = try await GuestIdentity.trustDomain(
-                forOrganization: nil, configuration: configuration, on: app.db)
-            #expect(resolved == PlatformTrustDomain.current)
-        }
     }
 
     // MARK: - Registration

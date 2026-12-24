@@ -471,11 +471,10 @@ extension Agent {
 
         do {
             let spiffeClient = try createSPIFFEClient(config: spiffe)
-            // The control plane's trust domain, not necessarily our own: with
-            // per-org trust domains (issue #600) the agent is issued in
-            // `org-<id>.<platform>` while the control plane stays in the
-            // platform domain, so every peer verification has to select that
-            // domain's federated roots rather than the SVID's own bundle.
+            // The control plane's trust domain, not necessarily our own: a
+            // configured `controlPlaneSPIFFEID` may name another domain, and
+            // peer verification has to select that domain's federated roots
+            // rather than the SVID's own bundle.
             svidManager = SVIDManager(
                 client: spiffeClient,
                 logger: logger,

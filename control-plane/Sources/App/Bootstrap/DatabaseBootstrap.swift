@@ -268,12 +268,11 @@ extension Application {
         migrations.add(AddSiteNetworkControllerEpoch())
 
         // STR-166: every sandbox is an IAM principal, as every VM is. The
-        // backfill chooses trust domains by the runtime rule, so it reads the
-        // same settings `GuestIdentity.trustDomain` does.
+        // backfill uses the configured trust domain, as `GuestIdentity.register`
+        // does.
         migrations.add(
             AddSandboxWorkloadRegistrations(
-                platformTrustDomain: loadedControlPlaneConfiguration?.requiredString(.spireTrustDomain),
-                orgTrustDomainsEnabled: loadedControlPlaneConfiguration?.bool(.spireOrgTrustDomainsEnabled)))
+                platformTrustDomain: loadedControlPlaneConfiguration?.requiredString(.spireTrustDomain)))
 
         // STR-382: how long a checkpoint's memory may hold a live credential.
         migrations.add(AddSandboxSnapshotGuestCredentialExpiry())

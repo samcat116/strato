@@ -19,12 +19,9 @@ struct AddSandboxWorkloadRegistrations: AsyncMigration {
     /// The backfill's platform trust domain: `SPIRE_TRUST_DOMAIN` when the
     /// application has loaded its configuration, else the model default.
     let platformTrustDomain: String
-    /// `SPIRE_ORG_TRUST_DOMAINS_ENABLED`, off when no configuration is loaded.
-    let orgTrustDomainsEnabled: Bool
 
-    init(platformTrustDomain: String? = nil, orgTrustDomainsEnabled: Bool? = nil) {
+    init(platformTrustDomain: String? = nil) {
         self.platformTrustDomain = platformTrustDomain ?? PlatformTrustDomain.current
-        self.orgTrustDomainsEnabled = orgTrustDomainsEnabled ?? false
     }
 
     /// One partial **unique** index: one registration per sandbox, and only
@@ -65,36 +62,20 @@ struct AddSandboxWorkloadRegistrations: AsyncMigration {
     }
 
     /// The VM backfill's statement with `sandboxes` in place of `vms`: the
-    /// trust domain follows `GuestIdentity.trustDomain`'s runtime rule, read
-    /// from the loaded configuration, and the SPIFFE path is
+    /// trust domain is the configured one, as in `GuestIdentity.register`, and
+    /// the SPIFFE path is
     /// `GuestIdentity.path(forSandbox:)` spelled in SQL (`lower(s.id::text)`).
     private func backfill(sql: any SQLDatabase, logger: Logger) async throws {
-        let orgDomainsEnabled = orgTrustDomainsEnabled
+        let uri: SQLQueryString =
+            "'spiffe://' || \(bind: platformTrustDomain) || '/sandbox/' || lower(s.id::text)"
 
-        var uri: SQLQueryString = "'spiffe://' || "
-        if orgDomainsEnabled {
-            uri += "COALESCE(otd.trust_domain, \(bind: platformTrustDomain))"
-        } else {
-            uri += "\(bind: platformTrustDomain)"
-        }
-        uri += " || '/sandbox/' || lower(s.id::text)"
-
-        var walk: SQLQueryString = """
+        let walk: SQLQueryString = """
             FROM sandboxes s
             LEFT JOIN projects p ON p.id = s.project_id
             LEFT JOIN organizational_units ou ON ou.id = p.organizational_unit_id
             LEFT JOIN organizations org
                    ON org.id = COALESCE(p.organization_id, ou.organization_id)
             """
-        if orgDomainsEnabled {
-            walk += """
-
-                LEFT JOIN org_trust_domains otd
-                       ON otd.organization_id = org.id
-                      AND otd.phase = 'active'::org_trust_domain_phase
-                      AND otd.org_bundle_pem IS NOT NULL
-                """
-        }
 
         let missing: SQLQueryString = """
             WHERE NOT EXISTS (

@@ -115,10 +115,7 @@ struct SPIREServiceTests {
         let leafPEM = try pki.issueLeafPEM(spiffeURI: "spiffe://strato.local/agent/agent-1")
 
         let validated = try await service.validateCertificate(leafPEM)
-        #expect(validated.identity.uri == "spiffe://strato.local/agent/agent-1")
-        // No org trust domains registered, so the platform domain resolves to
-        // no organization — the dormant, flag-off shape.
-        #expect(validated.organizationID == nil)
+        #expect(validated.uri == "spiffe://strato.local/agent/agent-1")
 
         await service.stop()
     }
@@ -131,7 +128,7 @@ struct SPIREServiceTests {
         let chainPEM = leafPEM + "\n" + pki.caPEM
 
         let validated = try await service.validateCertificate(chainPEM)
-        #expect(validated.identity.agentID == "agent-1")
+        #expect(validated.agentID == "agent-1")
 
         await service.stop()
     }
@@ -189,6 +186,10 @@ struct SPIREServiceTests {
         await #expect(throws: SPIREServiceError.self) {
             _ = try await service.validateCertificate(foreignPEM)
         }
+        let foreignID = try #require(SPIFFEIdentity(uri: "spiffe://evil.example/agent/agent-1"))
+        await #expect(throws: SPIREServiceError.self) {
+            _ = try await service.validateAgentIdentity(foreignID)
+        }
 
         await service.stop()
     }
@@ -227,7 +228,7 @@ struct SPIREServiceTests {
 
         let leafPEM = try pki.issueLeafPEM(spiffeURI: "spiffe://strato.local/agent/agent-1")
         let validated = try await service.validateCertificate(leafPEM)
-        #expect(validated.identity.agentID == "agent-1")
+        #expect(validated.agentID == "agent-1")
 
         await service.stop()
     }

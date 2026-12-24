@@ -146,15 +146,6 @@ struct OrganizationController: RouteCollection {
                 createdBy: userID,
                 on: db
             )
-            // Claim the organization's trust domain with its Cedar bindings,
-            // so an org can never exist without the row the reconciler (issue
-            // #614) provisions its SPIRE instance from. Off by default: with
-            // the feature flag down no row is written and only the platform
-            // trust domain exists.
-            try await OrgTrustDomainProvisioning.claim(
-                organizationID: organizationID,
-                configuration: req.controlPlaneConfiguration,
-                on: db)
 
             // Set as current organization if user doesn't have one. Written
             // as a conditional update rather than through the request's user
@@ -385,11 +376,6 @@ struct OrganizationController: RouteCollection {
                         + "or external Ceph storage access. Delete or move the workloads and revoke "
                         + "Ceph project access first.")
             }
-            // The trust domain row deliberately outlives the organization: it
-            // is the instruction to destroy the org's CA, and the reconciler
-            // has to be able to read it after the org is gone. Mark it for
-            // teardown rather than deleting it.
-            try await OrgTrustDomainProvisioning.markForTeardown(organizationID: organizationID, on: db)
             var removedRoles = try await RoleStore.deleteOwned(
                 by: .organization, ownerID: organizationID, on: db)
             var removedPolicies = try await PolicyStore.deleteOwned(

@@ -310,13 +310,10 @@ use in code, tests, docs, and review. Architecture-level maps live in
   have no metadata service, so theirs is published only on the API.
 
 - **Trust domain** — the authority half of a SPIFFE ID. The **platform** trust
-  domain (`SPIRE_TRUST_DOMAIN`, default `strato.local`) owns the control plane
-  and every agent; an **organization** trust domain (`org-<16 hex>.<platform>`,
-  an `org_trust_domains` row) owns that org's guests once per-org trust domains
-  are enabled and its SPIRE instance is `active` with a cached bundle. Falling
-  back to the platform domain is **degraded**, not equivalent — it cross-signs
-  tenants under one root. A guest's domain is chosen once, when its registration
-  is written, and the URI never moves.
+  domain (`SPIRE_TRUST_DOMAIN`, default `strato.local`) owns the control plane,
+  every agent and every guest, so all tenants share one root. A guest's URI is
+  written once, with its registration, and never moves. The `org_trust_domains`
+  table is kept for a per-organization design (STR-22) and nothing reads it.
 
 ## Networking
 

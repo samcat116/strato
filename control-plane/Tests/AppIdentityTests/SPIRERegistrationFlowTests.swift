@@ -459,16 +459,15 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
         }
     }
 
-    // MARK: - Revoking a grant whose trust domain no longer exists
+    // MARK: - Revoking a grant from another trust domain
 
-    /// An enrollment naming an org trust domain with no `org_trust_domains`
-    /// row: what is left after that org's teardown completes, or after a row is
-    /// lost, while the enrollment still records the domain.
+    /// An enrollment naming a trust domain other than the configured one, as
+    /// is left behind when `SPIRE_TRUST_DOMAIN` changes.
     private func makeOrphanedDomainEnrollment(agentName: String = "node-orphan") -> AgentEnrollment {
         AgentEnrollment(
             agentName: agentName,
-            spiffeID: "spiffe://org-deadbeefdeadbeef.strato.local/agent/\(agentName)",
-            trustDomain: "org-deadbeefdeadbeef.strato.local",
+            spiffeID: "spiffe://former.example/agent/\(agentName)",
+            trustDomain: "former.example",
             expirationHours: 1)
     }
 
@@ -488,8 +487,8 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
             }
 
             // Nothing was deleted anywhere — in particular not against the
-            // *platform* server, which would have reported success while the
-            // org's entries stood.
+            // configured domain's server, which would have reported success while
+            // the other domain's entries stood.
             let deleted = await fake.deletedSPIFFEIDs
             #expect(deleted.isEmpty)
 
@@ -508,8 +507,8 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
             try await enrollment.save(on: app.db)
 
             // Without this escape hatch the row is permanently undeletable:
-            // no `org_trust_domains` row will ever come back, so there is
-            // nothing to retry.
+            // no server for its domain is configured, so there is nothing to
+            // retry.
             try await app.test(
                 .DELETE, "/api/agent-enrollments/\(enrollment.id!)?skipSpireDeprovision=true"
             ) { req in
@@ -519,7 +518,7 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
             }
 
             // The override skips deprovisioning; it must not silently retarget
-            // the platform server.
+            // the configured server.
             let deleted = await fake.deletedSPIFFEIDs
             #expect(deleted.isEmpty)
 
@@ -535,7 +534,7 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
             let fake = installFakeSPIRE(on: app, fake: FakeSPIREServerAPI())
 
             let agent = try await makeAgent(named: "node-orphan", on: app)
-            agent.trustDomain = "org-deadbeefdeadbeef.strato.local"
+            agent.trustDomain = "former.example"
             try await agent.save(on: app.db)
             await app.replicaBridge.recordRoute(agentKey: agent.identity.key)
 
@@ -1226,8 +1225,6 @@ actor FakeSPIREServerAPI: SPIREServerAPI {
         let parentID: String
         let selectors: [SPIRESelector]
         let x509SVIDTTLSeconds: Int32
-        let federatesWith: [String]
-        let admin: Bool
     }
 
     struct MintJWTSVIDRequest: Sendable {
@@ -1239,19 +1236,14 @@ actor FakeSPIREServerAPI: SPIREServerAPI {
     private(set) var joinTokenRequests: [JoinTokenRequest] = []
     private(set) var createdEntries: [CreateEntryRequest] = []
     private(set) var mintedJWTSVIDs: [MintJWTSVIDRequest] = []
-    private(set) var entryUpdates: [SPIREEntryUpdate] = []
     private(set) var deletedSPIFFEIDs: [String] = []
     private(set) var evictedAgentIDs: [String] = []
-    private(set) var createdFederationRelationships: [SPIREFederationRelationshipInput] = []
-    private(set) var updatedFederationRelationships: [SPIREFederationRelationshipInput] = []
-    private(set) var deletedFederationTrustDomains: [String] = []
 
     private var failJoinToken = false
     private var holdNextJoinToken = false
     private var heldJoinTokenContinuation: CheckedContinuation<Void, Never>?
     private var joinTokenRequestWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
     private var failCreateEntry = false
-    private var failEntryUpdates = false
     private var failMintJWTSVID = false
     private var mintedSPIFFEIDOverride: String?
     private var failDelete = false
@@ -1296,10 +1288,6 @@ actor FakeSPIREServerAPI: SPIREServerAPI {
     /// attested agent (a node that never redeemed its join token).
     func setEvictInvalidArgument(_ fail: Bool) { evictInvalidArgument = fail }
     func setEntryResult(_ result: SPIREEntryCreationResult) { entryResult = result }
-    /// updateEntries throws, as SPIRE does when the server is unreachable —
-    /// used to check that a failed federation reconcile fails the provisioning
-    /// rather than yielding an entry with the wrong federation set.
-    func setFailEntryUpdates(_ fail: Bool) { failEntryUpdates = fail }
 
     func createJoinToken(ttlSeconds: Int32, agentID: String?) async throws -> SPIREJoinToken {
         if failJoinToken {
@@ -1327,9 +1315,7 @@ actor FakeSPIREServerAPI: SPIREServerAPI {
         spiffeID: String,
         parentID: String,
         selectors: [SPIRESelector],
-        x509SVIDTTLSeconds: Int32,
-        federatesWith: [String],
-        admin: Bool
+        x509SVIDTTLSeconds: Int32
     ) async throws -> SPIREEntryCreationResult {
         if failCreateEntry {
             throw SPIREServerAPIError.unreachable("fake: SPIRE server down")
@@ -1339,19 +1325,9 @@ actor FakeSPIREServerAPI: SPIREServerAPI {
                 spiffeID: spiffeID,
                 parentID: parentID,
                 selectors: selectors,
-                x509SVIDTTLSeconds: x509SVIDTTLSeconds,
-                federatesWith: federatesWith,
-                admin: admin
+                x509SVIDTTLSeconds: x509SVIDTTLSeconds
             ))
         return entryResult
-    }
-
-    func updateEntries(_ updates: [SPIREEntryUpdate]) async throws -> [SPIREEntry] {
-        if failEntryUpdates {
-            throw SPIREServerAPIError.unreachable("fake: SPIRE server down")
-        }
-        entryUpdates.append(contentsOf: updates)
-        return []
     }
 
     func deleteEntries(spiffeID: String) async throws -> Int {
@@ -1405,33 +1381,5 @@ actor FakeSPIREServerAPI: SPIREServerAPI {
             throw SPIREServerAPIError.unreachable("fake: SPIRE bundle API down")
         }
         return bundle
-    }
-
-    func createFederationRelationships(
-        _ relationships: [SPIREFederationRelationshipInput]
-    ) async throws -> [SPIREFederationRelationshipCreationResult] {
-        if failFederation {
-            throw SPIREServerAPIError.unreachable("fake: SPIRE trustdomain API down")
-        }
-        createdFederationRelationships.append(contentsOf: relationships)
-        return relationships.map { .created(trustDomain: $0.trustDomain) }
-    }
-
-    func updateFederationRelationships(
-        _ relationships: [SPIREFederationRelationshipInput]
-    ) async throws -> [SPIREFederationRelationship] {
-        if failFederation {
-            throw SPIREServerAPIError.unreachable("fake: SPIRE trustdomain API down")
-        }
-        updatedFederationRelationships.append(contentsOf: relationships)
-        return federationRelationships
-    }
-
-    func deleteFederationRelationships(trustDomains: [String]) async throws -> [String] {
-        if failFederation {
-            throw SPIREServerAPIError.unreachable("fake: SPIRE trustdomain API down")
-        }
-        deletedFederationTrustDomains.append(contentsOf: trustDomains)
-        return trustDomains
     }
 }

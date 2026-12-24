@@ -527,12 +527,8 @@ their authorized row sets in memory.
 - **Agents are keyed by full SPIFFE ID, never by bare name.** The connection
   map, the Valkey presence key and console/exec session ownership all use
   `spiffe://<trust-domain>/agent/<name>` (`AgentIdentity.key`), and
-  `agents`/`agent_enrollments` are unique on `(trust_domain, name)`. With one
-  trust domain this is invisible; with a trust domain per organization
-  ([per-org trust domains](#per-organization-trust-domains)) two tenants may
-  each enroll an `agent-1`, and a name-keyed map would hand one org's socket
-  the other's desired state. Bare names remain what logs and metric labels
-  show.
+  `agents`/`agent_enrollments` are unique on `(trust_domain, name)`. Bare names
+  remain what logs and metric labels show.
 - Message dispatch switches on the envelope type: registration, heartbeats,
   observed-state reports, console/exec/log frames (see
   [wire-protocol](./wire-protocol.md) for the catalog). There is no arm for
@@ -578,74 +574,21 @@ their authorized row sets in memory.
   organization whose projects still hold VMs or sandboxes used to succeed; it
   now returns 409 naming the projects that block it.
 
-## Per-organization trust domains
+## Trust domain
 
-Each organization is getting its own SPIFFE trust domain — and therefore its own
-SPIRE server — federated with the platform trust domain that holds the control
-plane's identities (umbrella issue #600). The trust boundary follows the org,
-not the site, so a compromised CA blast-radiuses to one tenant and org deletion
-becomes CA destruction.
+Every identity Strato issues, for the control plane, agents and guests, lives in
+one SPIFFE trust domain (`SPIRE_TRUST_DOMAIN`, default `strato.local`).
+`SPIREService` holds that domain's roots and refuses a certificate that names
+any other. Agents and enrollments still record their trust domain, and
+`(trust_domain, name)` is an agent's identity. If the configured domain changes,
+rows from the old one can't be enrolled or renewed, and their SPIRE entries can
+only be revoked with `?skipSpireDeprovision=true` after removing them out of
+band.
 
-**Currently shipped, and dormant behind `SPIRE_ORG_TRUST_DOMAINS_ENABLED`
-(default off):**
-
-- **`org_trust_domains`** (`Models/OrgTrustDomain.swift`) — one row per org:
-  the immutable domain string (`org-<shortid>.<platform-td>`, derived once from
-  the org UUID), a lifecycle `phase`, `generation`/`observed_generation`, the
-  server/bundle/node addresses, the cached `org_bundle_pem`, federation
-  checkpoints, and a `deleted_at` tombstone. The row deliberately carries **no
-  foreign key** to `organizations` and is not Fluent-soft-deletable: a
-  `deleting` row is the instruction to destroy the org's CA and must outlive —
-  and stay findable after — the organization it names.
-- **`SPIREService` holds a trust-domain-keyed bundle map, never a union.**
-  `validateCertificate` reads the leaf's SPIFFE ID *first*, uses its trust
-  domain to select that domain's roots, and verifies against those alone.
-  Verifying against a union would let any org's CA mint an identity in any
-  other org's domain, which is exactly what per-org domains exist to prevent.
-  It returns a `ValidatedSPIFFEIdentity { identity, organizationID? }`, threaded
-  through `AgentMTLSAuthenticator` to the agent WebSocket and the image /
-  snapshot download routes.
-- **Org resolution is a registry lookup that scopes a Cedar principal, never an
-  authorization claim** (see [iam](./iam.md), issue #491). The trust domain says
-  whose CA vouched for the identity; the decision is still Cedar's. At
-  registration it only supplies the owning scope when the enrollment carries
-  none, and refuses a node whose enrollment scope belongs to a different org
-  than its CA.
-- **Organization lifecycle hooks** (`Services/SPIFFE/OrgTrustDomainProvisioning.swift`)
-  claim the domain inside the org-create transaction and mark it `deleting` inside
-  the org-delete transaction. Only the claim is flag-gated; teardown is not, so
-  an organization created with the flag on and deleted with it off still records
-  the intent to destroy its CA rather than orphaning the row.
-
-- **Enrollment resolves to the owning org's SPIRE instance**
-  (`Services/SPIFFE/OrgSPIREClientRegistry.swift`, issue #615).
-  `AgentController.createEnrollment` asks the registry which instance owns the
-  enrollment scope's organization; a folder-scoped enrollment resolves to its
-  root org, because a folder has no CA of its own. A ready domain (`active`
-  *and* holding a cached bundle — the same gate `SPIREService` verifies
-  against) provisions against that org's own server, with the workload entry
-  carrying `federatesWith: [platform-td]` so the node's Workload API hands the
-  agent the platform roots it needs to verify the control plane at all. The
-  bootstrap command then names the org's node-attestation address and passes
-  `--control-plane-spiffe-id` explicitly, since an org-domain agent cannot
-  derive `spiffe://<platform-td>/control-plane` from its own domain.
-  - Organizations whose domain is not ready yet fall back to the platform
-    domain while `SPIRE_LEGACY_ENROLLMENTS` is not `false` (the default), which
-    is what keeps enrollment working for every org the reconciler has yet to
-    reach. Setting it to `false` makes "no new platform-domain agents"
-    enforceable (phase 7).
-  - **Deprovisioning resolves by trust domain, not by current organization.**
-    The enrollment/agent row records the domain that was actually provisioned,
-    while an agent's org can be reassigned afterwards — resolving a revocation
-    by scope would aim at the wrong server, delete nothing, and report success.
-    It also ignores the feature flag and accepts any phase: entries issued
-    while the flag was on must stay revocable after it is switched off, and a
-    domain being torn down is exactly when its entries most need removing.
-
-Provisioning the SPIRE instances, establishing federation and caching bundles is
-the reconciler's job and has not shipped yet (issue #614); until it does, no row
-ever reaches `active`, so the enrollment path above always takes the platform
-fallback.
+An earlier design gave each organization its own trust domain and SPIRE server
+(issue #600). The reconciler that would have activated those domains was never
+written, so the code for them was removed. The `org_trust_domains` table stays
+for STR-22, and nothing reads or writes it.
 
 ## Background work
 
