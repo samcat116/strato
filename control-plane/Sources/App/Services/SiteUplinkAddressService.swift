@@ -55,7 +55,9 @@ enum SiteUplinkAddressService {
             {
                 kept[row.$project.id] = address
             }
-            if let address6 = row.address6.flatMap(IPv6Address.init), range6?.contains(address6) == true {
+            if let address6 = row.address6.flatMap(IPv6Address.init), range6?.contains(address6) == true,
+                address6 != site.gatewayAddress6
+            {
                 kept6[row.$project.id] = address6
             }
         }
@@ -72,7 +74,7 @@ enum SiteUplinkAddressService {
         }
 
         var used = reserved.union(kept.values.map(\.raw))
-        var used6 = Set(kept6.values)
+        var used6 = Set(kept6.values).union([site.gatewayAddress6].compactMap { $0 })
         for projectID in needsAddress.sorted(by: { $0.uuidString < $1.uuidString }) {
             let address = try kept[projectID] ?? freeAddress(in: range, used: used, siteName: site.name)
             let address6 = try range6.map { range6 in
