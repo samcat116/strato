@@ -1301,8 +1301,8 @@ single network within a site** (Phase 2).
     for its address.
   - The range must lie inside the gateway's subnet. Routers and floating IPs never
     get the gateway's address.
-  - The choice of gateway hosts is stored and sent, but does not move traffic yet.
-    The network controller's host is still the only gateway (STR-438).
+  - Which of the chosen gateway hosts carries a project's traffic is described
+    under "Gateway hosts" below.
   - An agent that is too old keeps its own configuration, and the site's settings
     name it in a warning.
   - A site without settings behaves as before. The API refuses the types `bgp` and
