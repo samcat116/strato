@@ -38,6 +38,22 @@ struct TelemetrySupportTests {
         #expect(metrics.recorders.isEmpty)
     }
 
+    @Test("a report without a kind of guest takes the last one's numbers away")
+    func guestIdentityHealthOmission() throws {
+        let metrics = TestMetrics()
+        let kind = GuestIdentityKindHealth(renewals: .none, openStreams: 1)
+        func reported() -> Set<String> {
+            Set(metrics.recorders.compactMap { $0.dimensions.first { $0.0 == "guest" }?.1 })
+        }
+        Telemetry.recordGuestIdentityHealth(
+            agentID: "a", health: GuestIdentityHealth(vms: kind, sandboxes: kind), factory: metrics)
+        #expect(reported() == ["vm", "sandbox"])
+        Telemetry.recordGuestIdentityHealth(agentID: "a", health: GuestIdentityHealth(vms: kind), factory: metrics)
+        #expect(reported() == ["vm"])
+        Telemetry.recordGuestIdentityHealth(agentID: "a", health: nil, factory: metrics)
+        #expect(reported().isEmpty)
+    }
+
     @Test("guest signer metrics name the organization but no guest")
     func guestSignerMetrics() throws {
         let metrics = TestMetrics()

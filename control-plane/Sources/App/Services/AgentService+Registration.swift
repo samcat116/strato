@@ -481,8 +481,8 @@ extension AgentService {
             to: agent,
             at: instant)
         guard !agent.administrativelyOffline else { return false }
-        if let health = message.optionalGuestIdentityHealth, let agentID = agent.id?.uuidString {
-            Telemetry.recordGuestIdentityHealth(agentID: agentID, health: health)
+        if let agentID = agent.id?.uuidString {
+            Telemetry.recordGuestIdentityHealth(agentID: agentID, health: message.optionalGuestIdentityHealth)
         }
         let changesUplink = applyUplinkFacts(message, to: agent)
         if stateChanged || changesUplink { try await saveActiveAgent(agent, on: db) }

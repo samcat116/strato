@@ -1336,11 +1336,18 @@ enum Telemetry {
     /// By host and kind of guest, never by guest: the agent's log names those.
     /// Counters are reported as gauges because the agent owns their
     /// monotonicity and starts them over when it restarts.
+    ///
+    /// A report replaces the one before it. What it leaves out is forgotten: an
+    /// agent that restarted without such guests says nothing about them, and its
+    /// new connection can take over from the old one without a disconnect.
     static func recordGuestIdentityHealth(
-        agentID: String, health: GuestIdentityHealth, factory: (any MetricsFactory)? = nil
+        agentID: String, health: GuestIdentityHealth?, factory: (any MetricsFactory)? = nil
     ) {
-        for (guest, health) in [("vm", health.optionalVms), ("sandbox", health.optionalSandboxes)] {
-            guard let health else { continue }
+        for (guest, health) in [("vm", health?.optionalVms), ("sandbox", health?.optionalSandboxes)] {
+            guard let health else {
+                removeGuestIdentityHealth(agentID: agentID, guest: guest, factory: factory)
+                continue
+            }
             for signal in guestIdentitySignals(agentID: agentID, guest: guest, health) {
                 recordGauge(
                     label: signal.label, dimensions: signal.dimensions, value: signal.value, factory: factory)
@@ -1352,9 +1359,13 @@ enum Telemetry {
     /// stand for good, also after it reconnected to another replica.
     static func removeGuestIdentityHealth(agentID: String, factory: (any MetricsFactory)? = nil) {
         for guest in ["vm", "sandbox"] {
-            for signal in guestIdentitySignals(agentID: agentID, guest: guest, GuestIdentityKindHealth()) {
-                destroyGauge(label: signal.label, dimensions: signal.dimensions, factory: factory)
-            }
+            removeGuestIdentityHealth(agentID: agentID, guest: guest, factory: factory)
+        }
+    }
+
+    private static func removeGuestIdentityHealth(agentID: String, guest: String, factory: (any MetricsFactory)?) {
+        for signal in guestIdentitySignals(agentID: agentID, guest: guest, GuestIdentityKindHealth()) {
+            destroyGauge(label: signal.label, dimensions: signal.dimensions, factory: factory)
         }
     }
 
