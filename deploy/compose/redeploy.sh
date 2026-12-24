@@ -3,8 +3,8 @@
 # Redeploy services of the Strato compose stack.
 #
 # Pulls (or builds) the images, stops the old control plane before starting the
-# new one, and leaves everything else running. control-plane, envoy and
-# spire-api-bridge share the network namespace of control-plane-netns, so agents
+# new one, and leaves everything else running. control-plane, envoy,
+# spire-api-bridge and key-service share the network namespace of control-plane-netns, so agents
 # reconnect through the same Envoy once the new control plane is up.
 #
 # Usage:
@@ -51,11 +51,11 @@ esac
 
 docker compose up -d --force-recreate "${SERVICES[@]}"
 
-# Recreates these two only if their own configuration changed. That includes a
+# Recreates these only if their own configuration changed. That includes a
 # stack from before control-plane-netns existed, where they still sit in the
 # old control-plane container's namespace.
 if [[ "$TARGET" != frontend ]]; then
-  docker compose up -d spire-api-bridge envoy
+  docker compose up -d spire-api-bridge envoy key-service
 fi
 
 # The proxy re-resolves upstream IPs via Docker's embedded DNS (nginx.conf

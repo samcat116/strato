@@ -468,6 +468,13 @@ services:
       # GUEST_IDENTITY_AUDIENCES: spiffe://strato.local/example-relying-party
       # GUEST_IDENTITY_JWT_TTL: "300"
       # GUEST_IDENTITY_JWT_MAX_TTL: "3600"
+      # The key-service container below, which signs guest certificates (STR-167).
+      KEY_SERVICE_ADDRESS: http://127.0.0.1:8200
+      KEY_SERVICE_SECRET: ${KEY_SERVICE_SECRET}
+      # How long guest certificates live, in seconds (300 to 86400). Hosts renew
+      # them at half of that.
+      # GUEST_CERTIFICATE_TTL: "3600"
+      # GUEST_SANDBOX_CERTIFICATE_TTL: "900"
       # Workload Identity "Issuance" panel: read SPIRE's SVID-signing counters
       # from the compose Prometheus over a rolling 24h window. Unset this to
       # leave the panel unavailable. Metric names default to SPIRE's server CA
@@ -500,6 +507,34 @@ services:
     # itself unready on SIGTERM and finishes in-flight requests and agent
     # WebSockets. Docker's 10s default would SIGKILL through that.
     stop_grace_period: 60s
+    restart: unless-stopped
+
+  # Creates and keeps the keys that sign VM and sandbox certificates, one per
+  # organization, and signs with them on the control plane's request. The keys
+  # never leave it. It listens on loopback in the control plane's network
+  # namespace, so nothing else can reach it. Its volume and
+  # KEY_SERVICE_UNSEAL_KEY have to be backed up together: see
+  # docs/deployment/key-service.md.
+  key-service:
+    image: openbao/openbao:2.7.4
+    network_mode: "service:control-plane-netns"
+    command: ["bao", "server", "-config=/etc/strato/key-service"]
+    environment:
+      KEY_SERVICE_UNSEAL_KEY: ${KEY_SERVICE_UNSEAL_KEY:?run ./setup.sh to add the key service secrets to .env}
+      # Used once, when it starts on an empty volume.
+      KEY_SERVICE_SECRET: ${KEY_SERVICE_SECRET:?run ./setup.sh to add the key service secrets to .env}
+      KEY_SERVICE_OPERATOR_PASSWORD: ${KEY_SERVICE_OPERATOR_PASSWORD:?run ./setup.sh to add the key service secrets to .env}
+      BAO_ADDR: http://127.0.0.1:8200
+    volumes:
+      - ./key-service:/etc/strato/key-service:ro
+      - key_service_data:/openbao/file
+    healthcheck:
+      # Fails while it is sealed, not only while it is down.
+      test: ["CMD", "bao", "status"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
     restart: unless-stopped
 
   # ---------------------------------------------------------------------------
@@ -665,6 +700,7 @@ services:
     restart: unless-stopped
 
 volumes:
+  key_service_data:
   postgres_data:
   valkey_data:
   image_storage:

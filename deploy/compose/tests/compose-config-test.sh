@@ -24,6 +24,9 @@ common_env=(
   WEBAUTHN_RELYING_PARTY_ID=strato.example.test
   WEBAUTHN_RELYING_PARTY_ORIGIN=https://strato.example.test
   CONTROL_PLANE_URL=https://strato.example.test
+  KEY_SERVICE_UNSEAL_KEY=test
+  KEY_SERVICE_SECRET=test
+  KEY_SERVICE_OPERATOR_PASSWORD=test
 )
 
 legacy_address="$(render_public_address 2>/dev/null)"

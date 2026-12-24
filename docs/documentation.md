@@ -29,6 +29,7 @@ and observability. Additional procedures:
 
 | Procedure | Scope |
 | --- | --- |
+| [Key service](./deployment/key-service.md) | Backing up, restoring and changing the service that signs VM and sandbox certificates |
 | [Host memory profile](./deployment/host-memory-profile.md) | Explicit opt-in host policy and prerequisite validation |
 | [QEMU block policy benchmark](./operations/qemu-block-policy-benchmark.md) | Acceptance matrix; does not claim measured benchmark results |
 
@@ -82,6 +83,7 @@ and prerequisite notes before treating it as enabled behavior. Code present in
 | [0014](./adr/0014-ceph-rgw-for-object-storage.md) | Ceph RGW for object storage |
 | [0016](./adr/0016-outside-dns-served-from-exported-zones.md) | Outside DNS served from exported zones |
 | [0017](./adr/0017-routed-site-uplinks.md) | One uplink layout per site, routed by the hosts |
+| [0018](./adr/0018-key-service-for-guest-certificates.md) | A key service signs guest certificates |
 | [0019](./adr/0019-share-snapshot-memory-through-one-file.md) | Sandboxes share snapshot memory through one file |
 
 Repository automation instructions under `docs/agents/` are intentionally

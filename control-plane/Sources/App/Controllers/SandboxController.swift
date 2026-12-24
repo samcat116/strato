@@ -16,6 +16,7 @@ struct SandboxController: RouteCollection {
         sandboxes.group(":sandboxID") { sandbox in
             sandbox.get(use: show)
             sandbox.put(use: update)
+            sandbox.put("certificate-issuance", use: setCertificateIssuance)
             sandbox.delete(use: delete).supportsIdempotency()
             sandbox.post("start", use: start).supportsIdempotency()
             sandbox.post("stop", use: stop).supportsIdempotency()
@@ -108,7 +109,8 @@ struct SandboxController: RouteCollection {
             SandboxDetailResponse(
                 from: sandbox,
                 securityGroupsEnforced: sandbox.id.flatMap { enforcedBySandbox[$0] },
-                spiffeId: sandbox.id.flatMap { identities[$0]?.spiffeID })
+                spiffeId: sandbox.id.flatMap { identities[$0]?.spiffeID },
+                certificateSpiffeId: sandbox.id.flatMap { identities[$0]?.certificateSPIFFEID })
         }
         return PagedResponse(items: items, total: visibleIDs.count, limit: paging.limit, offset: paging.offset)
     }
@@ -153,7 +155,8 @@ struct SandboxController: RouteCollection {
                 for: sandbox,
                 offlineGrace: req.controlPlaneConfiguration.double(.siteControllerOfflineGraceSeconds),
                 on: database),
-            spiffeId: identity?.spiffeID)
+            spiffeId: identity?.spiffeID,
+            certificateSpiffeId: identity?.certificateSPIFFEID)
     }
 
     func show(req: Request) async throws -> SandboxDetailResponse {
@@ -306,6 +309,35 @@ struct SandboxController: RouteCollection {
             try await SandboxIdleFenceService.cancelForUserActivity(sandbox, on: db)
             SandboxActivityService.touch(sandbox, at: try await ClusterClock.read(on: db))
             try await sandbox.save(on: db)
+        }
+        return try await Self.detailResponse(for: sandbox, on: req)
+    }
+
+    /// Turn the sandbox's X.509 certificates on or off (STR-167). The VM
+    /// handler's twin.
+    func setCertificateIssuance(req: Request) async throws -> SandboxDetailResponse {
+        _ = try req.requireActingPrincipal()
+        let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:update")
+        let sandboxID = try sandbox.requireID()
+        let enabled = try req.content.decode(GuestCertificateIssuanceRequest.self).enabled
+        let trustDomain =
+            enabled
+            ? try await GuestCertificatePolicy.trustDomain(
+                forProject: sandbox.$project.id, authority: req.application.guestCertificateAuthority, on: req.db)
+            : nil
+
+        try await req.db.transaction { db in
+            guard try await sandbox.lockAndRefresh(on: db), sandbox.desiredStatus != .absent else {
+                throw Abort(.conflict, reason: "Sandbox is being deleted")
+            }
+            guard
+                let registration = try await WorkloadRegistration.query(on: db)
+                    .filter(\.$sandbox.$id == sandboxID).first()
+            else { throw Abort(.conflict, reason: "This sandbox's identity has been revoked") }
+            try await registration.setCertificateIssuance(inTrustDomain: trustDomain, on: db)
+        }
+        if let agentID = sandbox.hypervisorId {
+            await req.application.agentService.syncDesiredState(agentId: agentID)
         }
         return try await Self.detailResponse(for: sandbox, on: req)
     }
