@@ -10,6 +10,7 @@ import { Plus } from "lucide-react";
 import { toast } from "sonner";
 import { KpiCard, reservedPercent } from "@/components/overview";
 import { CephStorageDialog } from "@/components/sites/ceph-storage-dialog";
+import { UplinkDialog } from "@/components/sites/uplink-dialog";
 import { UplinkAddressesDialog } from "@/components/sites/uplink-addresses-dialog";
 import { Button } from "@/components/ui/button";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
@@ -90,6 +91,7 @@ export default function SitesPage() {
   const [editingSite, setEditingSite] = useState<Site | null>(null);
   const [cephSite, setCephSite] = useState<Site | null>(null);
   const [uplinkSite, setUplinkSite] = useState<Site | null>(null);
+  const [uplinkAddressesSite, setUplinkAddressesSite] = useState<Site | null>(null);
   const [form, setForm] = useState<SiteFormState>(EMPTY_FORM);
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["sites"] });
@@ -411,15 +413,23 @@ export default function SitesPage() {
         onCreate={openCreate}
         onEdit={openEdit}
         onCephStorage={setCephSite}
-        onUplinkAddresses={setUplinkSite}
+        onUplink={setUplinkSite}
+        onUplinkAddresses={setUplinkAddressesSite}
         onDelete={handleDelete}
       />
 
       {uplinkSite && (
-        <UplinkAddressesDialog
+        <UplinkDialog
           key={uplinkSite.id}
           site={uplinkSite}
           onClose={() => setUplinkSite(null)}
+        />
+      )}
+      {uplinkAddressesSite && (
+        <UplinkAddressesDialog
+          key={uplinkAddressesSite.id}
+          site={uplinkAddressesSite}
+          onClose={() => setUplinkAddressesSite(null)}
         />
       )}
 

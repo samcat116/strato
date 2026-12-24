@@ -1,0 +1,235 @@
+import AppTestSupport
+import Fluent
+import StratoShared
+import Testing
+import Vapor
+import VaporTesting
+
+@testable import App
+
+/// The uplink settings that a site's hosts share (STR-433).
+@Suite("Site uplink settings", .serialized, .postgresFixture)
+struct SiteUplinkTests {
+    private struct Fixture {
+        let app: Application
+        let builder: TestDataBuilder
+        let project: Project
+        let site: Site
+        let token: String
+        let memberToken: String
+
+        func send<Body: Content>(
+            _ method: HTTPMethod, _ path: String, token: String? = nil, body: Body?
+        ) async throws -> TestingHTTPResponse {
+            var response: TestingHTTPResponse?
+            try await app.test(method, "/api/sites/\(try site.requireID())/\(path)") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token ?? self.token)
+                if let body { try req.content.encode(body) }
+            } afterResponse: {
+                response = $0
+            }
+            return try #require(response)
+        }
+
+        func set(
+            _ gateway: String?, _ gateway6: String? = nil, type: SiteUplinkKind? = .lan, hosts: [UUID]? = nil,
+            token: String? = nil
+        ) async throws -> TestingHTTPResponse {
+            try await send(
+                .PUT, "uplink", token: token,
+                body: UpdateSiteUplinkRequest(
+                    type: type, gateway: gateway, gateway6: gateway6, gatewayHostIds: hosts))
+        }
+
+        func setRange(_ cidr: String?, _ cidr6: String? = nil) async throws -> TestingHTTPResponse {
+            try await send(
+                .PUT, "uplink-addresses", body: UpdateSiteUplinkAddressesRequest(cidr: cidr, cidr6: cidr6))
+        }
+
+        func current() async throws -> SiteUplinkResponse {
+            try await SiteUplinkService.response(for: site.requireID(), on: app.db)
+        }
+
+        /// Returns the agent's ID.
+        func addAgent(
+            _ name: String, capabilities: [String] = [AgentProtocolCompatibility.siteUplink]
+        ) async throws -> String {
+            _ = try await builder.registerAgent(
+                on: app, named: name, protocolCapabilities: capabilities, siteID: site.requireID())
+            return try #require(try await Agent.query(on: app.db).filter(\.$name == name).first())
+                .requireID().uuidString
+        }
+
+        func desired(_ agentID: String) async throws -> DesiredSiteUplink? {
+            try await DesiredStateAssembler(app: app).assemble(agentId: agentID).optionalSiteUplink
+        }
+
+        func addPool(_ cidr: String) async throws -> FloatingIPPool {
+            let pool = FloatingIPPool(
+                name: cidr, cidr: cidr, gateway: nil, siteID: try site.requireID(),
+                organizationScope: try #require(site.organizationScope))
+            try await pool.save(on: app.db)
+            return pool
+        }
+    }
+
+    private struct ErrorBody: Content { let reason: String }
+
+    private func withFixture(_ test: (Fixture) async throws -> Void) async throws {
+        try await withTestApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let admin = try await builder.createUser(
+                username: "uplink-admin", email: "uplink@example.com", isSystemAdmin: true)
+            let member = try await builder.createUser(username: "uplink-member", email: "member@example.com")
+            let organization = try await builder.createOrganization(name: "Uplink")
+            try await builder.addUserToOrganization(user: member, organization: organization, role: "member")
+            let project = try await builder.createProject(name: "A", description: "", organization: organization)
+            let site = try await builder.createSite(
+                name: "Uplink site", organizationScope: .organization(organization.requireID()))
+            try await test(
+                Fixture(
+                    app: app, builder: builder, project: project, site: site,
+                    token: try await admin.generateAPIKey(on: app.db),
+                    memberToken: try await member.generateAPIKey(on: app.db)))
+        }
+    }
+
+    @Test("Every agent of the site gets the same settings, and a change changes what it is served")
+    func reachesEveryAgent() async throws {
+        try await withFixture { fixture in
+            let agents = [try await fixture.addAgent("host-b"), try await fixture.addAgent("host-a")]
+            for agent in agents { #expect(try await fixture.desired(agent) == nil) }
+
+            _ = try await fixture.addPool("198.51.100.0/24")
+            #expect(try await fixture.setRange("192.0.2.16/28", "2001:db8::40/122").status == .ok)
+            // Not in canonical form, which is what agents compare.
+            #expect(try await fixture.set("192.0.2.1/24", "2001:DB8:0::1/64").status == .ok)
+            let expected = DesiredSiteUplink(
+                type: .lan, gatewayCIDR: "192.0.2.1/24", gatewayCIDR6: "2001:db8::1/64",
+                addressPools: ["192.0.2.16/28", "198.51.100.0/24", "2001:db8::40/122"],
+                gatewayHosts: [
+                    SiteUplinkGatewayHost(agentId: try #require(UUID(uuidString: agents[1])), name: "host-a"),
+                    SiteUplinkGatewayHost(agentId: try #require(UUID(uuidString: agents[0])), name: "host-b"),
+                ])
+            for agent in agents { #expect(try await fixture.desired(agent) == expected) }
+
+            func digest() async throws -> String {
+                try await DesiredStateDigest.digest(
+                    of: DesiredStateAssembler(app: fixture.app).assemble(agentId: agents[0]))
+            }
+            let before = try await digest()
+            #expect(try await digest() == before)
+            let onlyB = try #require(UUID(uuidString: agents[0]))
+            #expect(try await fixture.set("192.0.2.2/24", hosts: [onlyB]).status == .ok)
+            #expect(try await digest() != before)
+            for agent in agents {
+                let changed = try #require(try await fixture.desired(agent))
+                #expect(changed.gatewayCidr == "192.0.2.2/24" && changed.optionalGatewayCidr6 == nil)
+                #expect(changed.gatewayHosts.values.map(\.name) == ["host-b"])
+            }
+
+            #expect(try await fixture.set(nil, type: nil).status == .ok)
+            for agent in agents { #expect(try await fixture.desired(agent) == nil) }
+        }
+    }
+
+    @Test("The response names hosts whose agent is too old, and a choice of gateway hosts that all left")
+    func warnings() async throws {
+        try await withFixture { fixture in
+            let new = try #require(UUID(uuidString: try await fixture.addAgent("new")))
+            _ = try await fixture.addAgent("old", capabilities: [])
+            // Nothing to warn about while the site has no settings.
+            #expect(try await fixture.current().warnings.isEmpty)
+            #expect(try await fixture.set("192.0.2.1/24", hosts: [new]).status == .ok)
+
+            let set = try await fixture.current()
+            #expect(set.hosts.map(\.name) == ["new", "old"])
+            #expect(set.hosts.map(\.isSupported) == [true, false])
+            #expect(set.hosts.map(\.isGatewayHost) == [true, false])
+            #expect(set.warnings.count == 1 && set.warnings[0].contains("old. Update"))
+
+            try await Agent.query(on: fixture.app.db).filter(\.$id == new).delete()
+            #expect(try await fixture.current().warnings.count == 2)
+            let left = try #require(try await fixture.current().hosts.first)
+            #expect(try await fixture.desired(left.agentId.uuidString)?.gatewayHosts.values.isEmpty == true)
+        }
+    }
+
+    @Test("The range of uplink addresses and the gateway's subnet have to fit each other")
+    func rangeInsideSubnet() async throws {
+        try await withFixture { fixture in
+            #expect(try await fixture.setRange("192.0.2.16/28", "2001:db8::40/122").status == .ok)
+            let refused = try await fixture.set("198.51.100.1/24")
+            #expect(refused.status == .conflict)
+            #expect(try refused.content.decode(ErrorBody.self).reason.contains("192.0.2.16/28 is not inside"))
+            #expect(try await fixture.set("192.0.2.17/29").status == .conflict)
+            #expect(try await fixture.set("192.0.2.1/24", "2001:db8:1::1/64").status == .conflict)
+            #expect(try await fixture.current().type == nil)
+
+            #expect(try await fixture.set("192.0.2.1/24", "2001:db8::1/64").status == .ok)
+            #expect(try await fixture.setRange("198.51.100.16/28").status == .conflict)
+            #expect(try await fixture.setRange("192.0.2.32/28").status == .ok)
+        }
+    }
+
+    @Test("Nothing else gets the gateway's address")
+    func gatewayIsReserved() async throws {
+        try await withFixture { fixture in
+            #expect(try await fixture.setRange("192.0.2.0/28").status == .ok)
+            let network = try await fixture.builder.createNetwork(
+                name: "a", project: fixture.project, site: fixture.site)
+            try await fixture.app.db.transaction { db in
+                try await SiteUplinkAddressService.refresh(siteID: fixture.site.requireID(), on: db)
+            }
+            func address() async throws -> String? {
+                try await SiteUplinkAddress.query(on: fixture.app.db).first()?.address
+            }
+            #expect(try await address() == "192.0.2.1")
+
+            // The router gives the address up, and its network gets a new
+            // generation so that an older sync can't undo the move.
+            #expect(try await fixture.set("192.0.2.1/24").status == .ok)
+            #expect(try await address() == "192.0.2.2")
+            let moved = try #require(try await LogicalNetwork.find(network.requireID(), on: fixture.app.db))
+            #expect(moved.generation == network.generation + 1)
+
+            let pool = try await fixture.addPool("198.51.100.0/29")
+            func allocate() async throws -> String {
+                try await fixture.app.db.transaction { db in
+                    let address = try await IPAMService.allocateFloatingIP(for: pool, on: db)
+                    try await FloatingIP(
+                        poolID: pool.requireID(), address: address, projectID: fixture.project.requireID()
+                    ).save(on: db)
+                    return address
+                }
+            }
+            #expect(try await fixture.setRange(nil).status == .ok)
+            #expect(try await fixture.set("198.51.100.1/24").status == .ok)
+            #expect(try await allocate() == "198.51.100.2")
+            #expect(try await fixture.set("198.51.100.2/24").status == .conflict)
+        }
+    }
+
+    @Test("Settings that cannot work are refused, and only a site's managers see or change them")
+    func validationAndAccess() async throws {
+        try await withFixture { fixture in
+            for (gateway, gateway6) in [
+                (nil, nil), ("192.0.2.1", nil), ("192.0.2.0/24", nil), ("192.0.2.255/24", nil), ("192.0.2.1/31", nil),
+                ("192.0.2.1/24", "2001:db8::/64"), ("192.0.2.1/24", "2001:db8::1"),
+            ] as [(String?, String?)] {
+                #expect(try await fixture.set(gateway, gateway6).status == .badRequest, "\(gateway ?? "none")")
+            }
+            #expect(try await fixture.set("192.0.2.1/24", type: nil).status == .badRequest)
+            #expect(try await fixture.set("192.0.2.1/24", hosts: []).status == .badRequest)
+            #expect(try await fixture.set("192.0.2.1/24", hosts: [UUID()]).status == .badRequest)
+            for type in [SiteUplinkKind.bgp, .peered] {
+                #expect(try await fixture.set("192.0.2.1/24", type: type).status == .badRequest)
+            }
+
+            let set = try await fixture.set("192.0.2.1/24", token: fixture.memberToken)
+            let read = try await fixture.send(.GET, "uplink", token: fixture.memberToken, body: String?.none)
+            let managerRead = try await fixture.send(.GET, "uplink", body: String?.none)
+            #expect([set.status, read.status, managerRead.status] == [.forbidden, .forbidden, .ok])
+        }
+    }
+}

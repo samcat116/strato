@@ -370,6 +370,10 @@ log_level = "info"
 # with Happy Eyeballs fall back to v4; anything preferring v6 hangs). These are
 # additive: external_cidr stays required either way.
 #
+# A site can hold the gateway instead (Sites page, or PUT /api/sites/{id}/uplink).
+# It then replaces gateway, gateway6 and both prefixes here, and a site that also
+# has a range of uplink addresses needs none of this section.
+#
 # [ovn_uplink]
 # external_cidr = "203.0.113.2/24"   # dedicated router IP on the provider net
 #                                    # (one project; for more, give the site a

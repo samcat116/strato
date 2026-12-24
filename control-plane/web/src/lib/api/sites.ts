@@ -12,8 +12,10 @@ import type {
   RegisterCephClusterRequest,
   StoragePool,
   UpdateCephClusterRequest,
+  SiteUplink,
   SiteUplinkAddresses,
   UpdateSiteRequest,
+  UpdateSiteUplinkRequest,
   UpdateSiteUplinkAddressesRequest,
 } from "@/types/api";
 
@@ -42,6 +44,15 @@ export const sitesApi = {
 
   assignAgent(id: string, agentId: string): Promise<Agent> {
     return api.post<Agent>(`/api/sites/${id}/agents/${agentId}`);
+  },
+
+  getUplink(id: string, signal?: AbortSignal): Promise<SiteUplink> {
+    return api.get<SiteUplink>(`/api/sites/${id}/uplink`, undefined, signal);
+  },
+
+  // PUT is full-replace: without a type the settings are removed.
+  updateUplink(id: string, data: UpdateSiteUplinkRequest): Promise<SiteUplink> {
+    return api.put<SiteUplink>(`/api/sites/${id}/uplink`, data);
   },
 
   getUplinkAddresses(id: string, signal?: AbortSignal): Promise<SiteUplinkAddresses> {
