@@ -283,6 +283,7 @@ extension HostNetworkStep {
         _ uplink: RoutedHostUplink, bridge: String, links: [String], isUp: Bool, host: HostRouting,
         read: (String) -> String?
     ) -> [HostNetworkStep] {
+        let hasIPv6 = hasIPv6(read)
         var steps: [HostNetworkStep] = []
         func ensure(_ key: String, _ value: String) {
             if read(key) != value { steps.append(.set(key, value)) }
@@ -297,9 +298,10 @@ extension HostNetworkStep {
         // The kernel sends redirects if either of these is on.
         ensure("net/ipv4/conf/\(bridge)/send_redirects", "0")
         ensure("net/ipv4/conf/all/send_redirects", "0")
-        ensure("net/ipv6/conf/\(bridge)/accept_ra", "0")
+        if hasIPv6 { ensure("net/ipv6/conf/\(bridge)/accept_ra", "0") }
 
-        for address in uplink.addresses where !host.addresses.contains(.init(device: bridge, cidr: address)) {
+        for address in uplink.addresses
+        where (hasIPv6 || !address.contains(":")) && !host.addresses.contains(.init(device: bridge, cidr: address)) {
             steps.append(
                 .ip(
                     family(of: address) + ["addr", "replace", address, "dev", bridge]
@@ -307,9 +309,11 @@ extension HostNetworkStep {
                         + (address.contains(":") ? ["nodad"] : [])))
         }
         for route in uplink.routes
-        where !host.routes.contains(where: {
-            $0.destination == route && $0.device == bridge && $0.origin == routeOrigin
-        }) {
+        where (hasIPv6 || !route.contains(":"))
+            && !host.routes.contains(where: {
+                $0.destination == route && $0.device == bridge && $0.origin == routeOrigin
+            })
+        {
             steps.append(.ip(family(of: route) + ["route", "replace", route, "dev", bridge, "proto", routeOrigin]))
         }
 
@@ -327,7 +331,7 @@ extension HostNetworkStep {
             steps.append(.set("net/ipv4/fib_multipath_hash_policy", "1"))
         }
 
-        guard uplink.gateway6 != nil else { return steps }
+        guard hasIPv6, uplink.gateway6 != nil else { return steps }
         if read("net/ipv6/fib_multipath_hash_policy") == "0" {
             steps.append(.set("net/ipv6/fib_multipath_hash_policy", "1"))
         }
@@ -344,6 +348,9 @@ extension HostNetworkStep {
         steps.append(.set("net/ipv6/conf/all/forwarding", "1"))
         return steps
     }
+
+    /// False when the kernel was started without IPv6.
+    static func hasIPv6(_ read: (String) -> String?) -> Bool { read("net/ipv6/conf/all/forwarding") != nil }
 
     /// Whether the kernel forwards IPv4 packets that arrive on `device`.
     static func forwarding(_ device: String) -> String { "net/ipv4/conf/\(device)/forwarding" }

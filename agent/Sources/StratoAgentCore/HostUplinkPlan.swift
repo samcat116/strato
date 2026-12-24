@@ -493,6 +493,8 @@ public struct HostUplinkPlan: Sendable, Equatable {
                 "This host has no network device \(missing.joined(separator: ", ")), which [host_uplink] links names."
         } else if uplinkDevices.isEmpty {
             problem = "This host has no default route. Name its upstream links in [host_uplink] links."
+        } else if routed.gateway6 != nil, !HostNetworkStep.hasIPv6(read) {
+            problem = "The site has an IPv6 gateway, and this host's kernel runs without IPv6. Only IPv4 works here."
         }
     }
 

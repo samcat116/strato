@@ -37,10 +37,12 @@ struct RoutedHostUplinkTests {
             "accept_ra": "1",
         ]
         var settings: [String: String] = [:]
+        var hasIPv6 = true
         /// In the order in which they were made.
         var written: [String] = []
 
         func read(_ key: String) -> String? {
+            guard hasIPv6 || !key.hasPrefix("net/ipv6") else { return nil }
             if let value = settings[key] { return value }
             let parts = key.split(separator: "/").map(String.init)
             guard parts.count == 5 else { return "0" }
@@ -236,6 +238,28 @@ struct RoutedHostUplinkTests {
         host.apply(host.plan(try target(site)))
         #expect(host.written.filter { $0.contains("ipv6") } == ["net/ipv6/conf/br-ex/accept_ra"])
         #expect(host.plan(try target(site)).isEmpty)
+    }
+
+    @Test("A host without IPv6 in its kernel gets IPv4, and says so when the site has more", arguments: [true, false])
+    func kernelWithoutIPv6(isDualStack: Bool) throws {
+        let site =
+            isDualStack
+            ? site
+            : DesiredSiteUplink(
+                type: .bgp, gatewayCIDR: "203.0.113.1/24", addressPools: ["203.0.113.0/24"], gatewayHosts: [])
+        var host = Host()
+        host.hasIPv6 = false
+        let plan = host.plan(try target(site))
+        #expect((plan.problem?.contains("without IPv6") == true) == isDualStack)
+        // Setting up anything of IPv6 would fail, and stop the rest.
+        host.apply(plan)
+        #expect(!host.written.contains { $0.contains("ipv6") })
+        #expect(host.routing.addresses.filter { $0.device == "br-ex" }.map(\.cidr) == ["203.0.113.1/24"])
+        #expect(!host.routing.routes.contains { $0.destination.contains(":") })
+        #expect(host.read("net/ipv4/conf/br-ex/forwarding") == "1")
+        #expect(host.plan(try target(site)).isEmpty)
+        host.apply(host.plan(nil))
+        #expect(host.bridges.isEmpty)
     }
 
     @Test("Without links in the configuration, the default routes name them")
