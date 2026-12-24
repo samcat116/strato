@@ -240,7 +240,9 @@ struct NetworkController: RouteCollection {
                     createdBy: creatorID,
                     on: db
                 )
-                try await SiteUplinkAddressService.refresh(siteID: siteId, on: db)
+                if network.externalAccess {
+                    try await SiteUplinkAddressService.refresh(siteID: siteId, on: db)
+                }
             }
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "A network named '\(name)' already exists")
@@ -734,7 +736,9 @@ struct NetworkController: RouteCollection {
             // them with the node.
             try await RoleBindingService.revokeAll(
                 nodeType: .network, nodeID: network.id!, on: db)
-            try await SiteUplinkAddressService.refresh(siteID: current.$site.id, on: db)
+            if current.externalAccess {
+                try await SiteUplinkAddressService.refresh(siteID: current.$site.id, on: db)
+            }
         }
 
         req.logger.info(
