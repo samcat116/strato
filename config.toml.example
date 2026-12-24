@@ -6,7 +6,7 @@
 #   control_plane_url -> CONTROL_PLANE_URL
 #   [spiffe] trust_domain -> SPIFFE_TRUST_DOMAIN
 # Array environment values are comma-separated; for example:
-#   OVN_DYNAMIC_ROUTING_ROUTING_PROTOCOLS=BGP,BFD
+#   HOST_UPLINK_LINKS=enp1s0f0,enp1s0f1
 # Invalid values from any source prevent the agent from starting.
 #
 # Default config file locations:
@@ -474,20 +474,6 @@ log_level = "info"
 # # Even when true, the agent leaves a config alone that it didn't write.
 # # Optional - defaults to true
 # manage = true
-
-# OVN native dynamic routing (issue #344): advertise floating IPs and tenant
-# routes northbound over BGP. Requires OVN >= 25.03 on this host plus an
-# operator-configured FRR daemon (with `redistribute connected` in the VRF
-# below); OVN itself never speaks BGP. Applied by the site's network
-# controller agent to every uplinked router. Disabled (or absent) strips any
-# previously applied dynamic-routing options.
-#
-# [ovn_dynamic_routing]
-# enabled = true
-# redistribute = ["connected", "nat"] # connected|connected-as-host|static|nat|lb
-# vrf_name = "ovnvrf"                 # VRF the advertised routes land in
-# maintain_vrf = true                 # let ovn-controller create the VRF netdev
-# routing_protocols = ["BGP"]         # protocol traffic punted to host FRR
 
 # SPIFFE/SPIRE Configuration — REQUIRED
 #

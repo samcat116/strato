@@ -1,0 +1,205 @@
+#if os(Linux)
+import Foundation
+import NIOPosix
+import StratoAgentCore
+import StratoShared
+import SwiftOVN
+import Testing
+
+@testable import StratoAgentRuntime
+
+/// STR-443: the routers through which hosts announce their addresses, against a
+/// real `ovsdb-server`. An advertiser's port has no address, which the
+/// northbound schema of OVN 24.03 refuses, so older schemas skip this.
+@Suite(
+    "OVN advertiser routers", .serialized, .timeLimit(.minutes(2)),
+    .enabled(if: northboundAllowsPortsWithoutAddresses(), "needs ovsdb-server and the NB schema of OVN 26.03"))
+final class OVNAdvertiserRouterTests {
+    private let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+
+    deinit {
+        // Never `syncShutdownGracefully()` from a test's deinit.
+        group.shutdownGracefully { _ in }
+    }
+
+    private static func site(_ type: SiteUplinkType) -> DesiredSiteUplink {
+        DesiredSiteUplink(
+            type: type, gatewayCIDR: "203.0.113.1/24", gatewayCIDR6: nil, asNumber: 64512,
+            addressPools: ["203.0.113.0/24"], gatewayHosts: [])
+    }
+
+    /// Runs `body` with an agent, and a manager that has added the uplink switch.
+    private func withUplinkSwitch(_ body: (NetworkServiceLinux, OVNManager) async throws -> Void) async throws {
+        let northbound = try RealNorthbound(group: group)
+        do {
+            try northbound.start()
+            let manager = try await northbound.manager()
+            let agent = try await northbound.agent()
+            _ = try await manager.createLogicalSwitch(
+                OVNLogicalSwitch(
+                    name: OVNNaming.uplinkSwitchName,
+                    external_ids: [
+                        NetworkServiceLinux.managedKey: NetworkServiceLinux.managedValue,
+                        NetworkServiceLinux.externalRoleKey: "uplink",
+                    ]))
+            try await body(agent, manager)
+        } catch {
+            await northbound.shutDown()
+            throw error
+        }
+        await northbound.shutDown()
+    }
+
+    private func routerNames(_ manager: OVNManager) async throws -> Set<String> {
+        Set(try await manager.getLogicalRouters().map(\.name))
+    }
+
+    @Test("Each host gets a router without an address on the uplink switch")
+    func createsRouters() async throws {
+        try await withUplinkSwitch { agent, manager in
+            try await agent.reconcileAdvertiserRouters(site: Self.site(.bgp), chassis: ["h1", "h2"])
+
+            #expect(try await routerNames(manager) == ["adv-h1", "adv-h2"])
+            let router = try #require(await manager.getLogicalRouters().first { $0.name == "adv-h1" })
+            #expect(router.options == AdvertiserRouter(chassis: "h1").options)
+            let port = try #require(await manager.getLogicalRouterPort(named: "lrp-adv-h1"))
+            #expect(port.networks == [])
+            #expect(router.ports == [try #require(port.uuid)])
+            let uplink = try #require(await manager.getLogicalSwitch(named: OVNNaming.uplinkSwitchName))
+            let switchPort = try #require(await manager.getLogicalSwitchPort(named: "lsp-adv-h1-router"))
+            #expect(switchPort.options == ["router-port": "lrp-adv-h1"])
+            #expect(uplink.ports?.count == 2)
+
+            // The network plan must not see them, or it would remove them.
+            let topology = try await agent.observeTopology()
+            #expect(topology.routerNames.isEmpty)
+            #expect(topology.routerPortNames.isEmpty)
+            #expect(topology.switchRouterPortNames.isEmpty)
+        }
+    }
+
+    @Test("A second pass keeps the same rows and repairs changed options")
+    func isIdempotent() async throws {
+        try await withUplinkSwitch { agent, manager in
+            try await agent.reconcileAdvertiserRouters(site: Self.site(.peered), chassis: ["h1"])
+            let router = try #require(await manager.getLogicalRouters().first)
+            let port = try #require(await manager.getLogicalRouterPort(named: "lrp-adv-h1"))
+            let switchPort = try #require(await manager.getLogicalSwitchPort(named: "lsp-adv-h1-router"))
+            try await manager.updateLogicalRouter(
+                uuid: try #require(router.uuid), OVNLogicalRouter(name: router.name, options: ["chassis": "h1"]))
+
+            try await agent.reconcileAdvertiserRouters(site: Self.site(.peered), chassis: ["h1"])
+            #expect(
+                try await manager.getLogicalRouters().map(\.options) == [AdvertiserRouter(chassis: "h1").options])
+            #expect(try await manager.getLogicalRouters().map(\.uuid) == [router.uuid])
+            #expect(try await manager.getLogicalRouterPort(named: "lrp-adv-h1")?.uuid == port.uuid)
+            #expect(try await manager.getLogicalSwitchPort(named: "lsp-adv-h1-router")?.uuid == switchPort.uuid)
+        }
+    }
+
+    @Test("A host that leaves loses its router, and a LAN site has none", arguments: [SiteUplinkType.lan, nil])
+    func removesRouters(type: SiteUplinkType?) async throws {
+        try await withUplinkSwitch { agent, manager in
+            try await agent.reconcileAdvertiserRouters(site: Self.site(.bgp), chassis: ["h1", "h2"])
+            try await agent.reconcileAdvertiserRouters(site: Self.site(.bgp), chassis: ["h2"])
+            #expect(try await routerNames(manager) == ["adv-h2"])
+            #expect(try await manager.getLogicalRouterPorts().map(\.name) == ["lrp-adv-h2"])
+            #expect(try await manager.getLogicalSwitchPorts().map(\.name) == ["lsp-adv-h2-router"])
+
+            try await agent.reconcileAdvertiserRouters(site: type.map(Self.site), chassis: ["h2"])
+            #expect(try await routerNames(manager).isEmpty)
+            #expect(try await manager.getLogicalSwitchPorts().isEmpty)
+        }
+    }
+
+    @Test("A floating IP's port that is created or replaced changes an advertiser router")
+    func noticesFloatingIPPorts() async throws {
+        try await withUplinkSwitch { agent, manager in
+            func externalIDs() async throws -> [String: [String: String]] {
+                Dictionary(
+                    uniqueKeysWithValues: try await manager.getLogicalRouters().map {
+                        ($0.name, $0.external_ids ?? [:])
+                    })
+            }
+            _ = try await manager.createLogicalRouter(OVNLogicalRouter(name: "lr-a"))
+            _ = try await manager.createNATRule(
+                OVNNAT(
+                    natType: "dnat_and_snat", external_ip: "203.0.113.101", logical_ip: "10.0.0.11",
+                    external_mac: "02:01:cb:00:71:65", logical_port: "vm-1"), onRouter: "lr-a")
+            try await agent.reconcileAdvertiserRouters(site: Self.site(.bgp), chassis: ["h1", "h2"])
+            let noPort = try await externalIDs()
+
+            // Other ports don't matter.
+            func add(_ name: String) async throws {
+                _ = try await manager.createLogicalSwitchPort(
+                    OVNLogicalSwitchPort(name: name), onSwitch: OVNNaming.uplinkSwitchName)
+            }
+            try await add("vm-2")
+            try await agent.refreshAnnouncedPorts()
+            #expect(try await externalIDs() == noPort)
+
+            try await add("vm-1")
+            try await agent.refreshAnnouncedPorts()
+            let withPort = try await externalIDs()
+            #expect(withPort["adv-h1"] != noPort["adv-h1"])
+            #expect(withPort["adv-h2"] == noPort["adv-h2"])
+
+            // The controller's own pass keeps the value.
+            try await agent.reconcileAdvertiserRouters(site: Self.site(.bgp), chassis: ["h1", "h2"])
+            #expect(try await externalIDs() == withPort)
+
+            try await manager.deleteLogicalSwitchPort(named: "vm-1")
+            try await add("vm-1")
+            try await agent.refreshAnnouncedPorts()
+            let replaced = try await externalIDs()
+            #expect(replaced["adv-h1"] != withPort["adv-h1"])
+            #expect(NetworkServiceLinux.isAdvertiser(replaced["adv-h1"]))
+        }
+    }
+
+    @Test("Another system's router with an advertiser's name is left alone")
+    func leavesForeignRouter() async throws {
+        try await withUplinkSwitch { agent, manager in
+            _ = try await manager.createLogicalRouter(OVNLogicalRouter(name: "adv-h9", options: ["chassis": "h9"]))
+            try await agent.reconcileAdvertiserRouters(site: Self.site(.bgp), chassis: ["h1"])
+            try await agent.reconcileAdvertiserRouters(site: nil, chassis: [])
+            #expect(try await routerNames(manager) == ["adv-h9"])
+        }
+    }
+
+    @Test("Dynamic routing that an older agent set on a project's router is taken off")
+    func stripsOldDynamicRouting() async throws {
+        try await withUplinkSwitch { agent, manager in
+            _ = try await manager.createLogicalRouter(
+                OVNLogicalRouter(
+                    name: "lr-a",
+                    options: [
+                        "dynamic-routing": "true", "dynamic-routing-redistribute": "connected,nat",
+                        "dynamic_neigh_routers": "true",
+                    ],
+                    external_ids: [NetworkServiceLinux.managedKey: NetworkServiceLinux.managedValue]))
+            _ = try await manager.createLogicalRouterPort(
+                OVNLogicalRouterPort(
+                    name: "lrp-ext-a", mac: "02:00:00:00:00:01", networks: ["203.0.113.17/24"],
+                    options: ["routing-protocols": "BGP", "dynamic-routing-maintain-vrf": "true"]),
+                onRouter: "lr-a")
+
+            // At a site without uplink settings too.
+            try await agent.reconcileAdvertiserRouters(site: nil, chassis: [])
+            #expect(try await manager.getLogicalRouters().map(\.options) == [["dynamic_neigh_routers": "true"]])
+            let port = try #require(await manager.getLogicalRouterPort(named: "lrp-ext-a"))
+            #expect(port.options?.isEmpty != false)
+            #expect(port.networks == ["203.0.113.17/24"])
+        }
+    }
+}
+
+private func northboundAllowsPortsWithoutAddresses() -> Bool {
+    guard RealNorthbound.isAvailable, let data = FileManager.default.contents(atPath: RealNorthbound.schema),
+        let schema = try? JSONDecoder().decode(StratoShared.JSONValue.self, from: data)
+    else { return false }
+    let networks = schema["tables"]?["Logical_Router_Port"]?["columns"]?["networks"]
+    guard case .int(0)? = networks?["type"]?["min"] else { return false }
+    return true
+}
+#endif

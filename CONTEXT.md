@@ -411,8 +411,7 @@ use in code, tests, docs, and review. Architecture-level maps live in
 
 - **Advertiser router** — an OVN router tied to one host of a routed site, with
   no address and no traffic. OVN uses it to write the addresses that live on that
-  host to the kernel table FRR announces from. Decided in ADR 0017, not built
-  yet.
+  host to the kernel table FRR announces from (ADR 0017).
 
 - **Fleet run**: a confirmed immutable VM target list and argv, with a durable
   parent record aggregating individually authorized recorded command operations.

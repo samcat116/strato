@@ -1,5 +1,5 @@
-# 26.04 LTS: OVN native dynamic routing (issue #344) needs northd/SB schema
-# >= 25.03 (Advertised_Route/Learned_Route tables); 24.04 ships OVN 24.03.
+# 26.04 LTS: hosts of a BGP site announce their addresses through OVN's dynamic
+# routing (STR-443), which needs OVN 26.03; 24.04 ships OVN 24.03.
 FROM ubuntu:26.04
 
 # Per-site OVN central: northbound DB, southbound DB, and ovn-northd for one

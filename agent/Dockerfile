@@ -87,8 +87,8 @@ RUN chmod +x ./StratoAgent && \
 # ================================
 # Run image
 # ================================
-# 26.04 LTS rather than noble: OVN native dynamic routing (issue #344, BGP
-# advertisement of floating IPs via FRR) needs OVN >= 25.03, and noble ships
+# 26.04 LTS rather than noble: hosts of a BGP site announce their addresses
+# through OVN's dynamic routing (STR-443), which needs OVN 26.03, and noble ships
 # 24.03. Resolute ships OVN 26.03. The Swift runtime .so files copied from the
 # noble build stage run unchanged on the newer glibc.
 FROM ubuntu:26.04
@@ -131,10 +131,9 @@ RUN export DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true \
     openvswitch-common \
     # The host's firewall at a routed site: `nft` finds rules that drop VM traffic.
     nftables \
-    # FRR for north-south BGP advertisement of floating IPs (issue #344):
-    # OVN's native dynamic routing fills a Linux VRF; FRR peers with the
-    # fabric and redistributes it. Inert until the operator configures it
-    # (see deploy/frr/) and enables [ovn_dynamic_routing] in the agent config.
+    # FRR announces a host's addresses at a BGP site: OVN writes them to a
+    # kernel table, and FRR redistributes that (see deploy/frr/). Inert at
+    # other sites.
     frr \
     # The agent imports FoundationNetworking (AgentUpdater, ImageCacheService,
     # OCI transport), whose Swift runtime library links libcurl at load time.

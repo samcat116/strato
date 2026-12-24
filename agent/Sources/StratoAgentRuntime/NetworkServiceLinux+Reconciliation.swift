@@ -736,6 +736,21 @@ extension NetworkServiceLinux {
         }
 
         #if os(Linux)
+        do {
+            try await reconcileAdvertiserRouters(
+                site: siteUplink, chassis: siteUplink?.hosts.values.compactMap(\.optionalChassisName) ?? [])
+        } catch {
+            logger.error(
+                "Could not set up what the site's hosts announce",
+                metadata: ["error": .string(error.localizedDescription)])
+            networkFailures.append(
+                ReconcileStepFailure(
+                    message: "Announcing the site's addresses: \(error.localizedDescription)",
+                    classification: (error as? any ClassifiableError)?.failureClassification ?? .transient,
+                    affectedNetworkIds: Set(
+                        current.filter(\.externalAccess).map { validatedProtocolUUID($0.networkID) })))
+        }
+
         let loadBalancerOutcome = await LoadBalancerReconciler.reconcileWithOutcome(
             networks: current,
             actuator: self,

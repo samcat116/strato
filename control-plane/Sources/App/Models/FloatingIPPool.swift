@@ -5,7 +5,7 @@ import Vapor
 /// allocates `FloatingIP`s from (issue #344). The pool's CIDR is address
 /// space the *customer* owns and routes to the site's provider network —
 /// typically the uplink subnet itself, or a separate prefix their fabric
-/// statically routes (or BGP-learns, with OVN dynamic routing + FRR) toward
+/// statically routes (or learns over BGP) toward
 /// the site's gateway.
 ///
 /// Pools are infrastructure, scoped like sites: an org-or-OU owner, plus an

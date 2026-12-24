@@ -139,9 +139,6 @@ public struct FRRVersion: Sendable, Comparable, CustomStringConvertible {
 /// line by line, and undoes every line it doesn't find here. So the text must
 /// also hold the lines FRR adds by itself.
 public enum FRRConfigRenderer {
-    /// The kernel table that OVN writes this host's own addresses to.
-    public static let routeTable = 4200
-
     static let header = "! Written by strato-agent, which overwrites changes made here."
     private static let filter = "STRATO-OUT4"
     private static let filter6 = "STRATO-OUT6"
@@ -232,7 +229,7 @@ public enum FRRConfigRenderer {
     ) -> [String] {
         var lines = [" !", " address-family \(family) unicast"]
         if let network { lines.append("  network \(network)") }
-        lines.append("  redistribute table-direct \(routeTable)")
+        lines.append("  redistribute table-direct \(AdvertiserRouter.routeTable)")
         for link in links {
             lines += [
                 "  neighbor \(link.peer) activate",
