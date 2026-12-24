@@ -305,5 +305,7 @@ extension Application {
         migrations.add(AddGuestCertificateIssuance())
         // STR-172: VMs with Strato's identity daemon.
         migrations.add(AddVMGuestIdentityDaemon())
+        // STR-160: the images that Ceph pools hold, which new volumes clone.
+        migrations.add(CreateCephImageBases())
     }
 }

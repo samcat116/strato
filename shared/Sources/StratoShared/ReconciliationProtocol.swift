@@ -282,8 +282,13 @@ extension Strato_Agent_V1_DesiredVolumeSource {
         self._jsonSourceFormat = sourceFormat
     }
 
-    public static func image(_ info: ImageInfo, artifactKind: ArtifactKind) -> DesiredVolumeSource {
-        DesiredVolumeSource(kind: Self.image, imageInfo: info, artifactKind: artifactKind)
+    /// `imageBaseVolumeId` names the Ceph volume that already holds these bytes.
+    public static func image(
+        _ info: ImageInfo, artifactKind: ArtifactKind, imageBaseVolumeId: UUID? = nil
+    ) -> DesiredVolumeSource {
+        var source = DesiredVolumeSource(kind: Self.image, imageInfo: info, artifactKind: artifactKind)
+        source.optionalImageBaseVolumeID = imageBaseVolumeId?.uuidString
+        return source
     }
 
     public static func clone(

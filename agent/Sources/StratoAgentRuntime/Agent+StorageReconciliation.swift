@@ -479,9 +479,22 @@ extension Agent {
                 throw ConvergenceError.unsupported(
                     "image create strategy requires image info and an artifact kind")
             }
-            attachment = try await backend.createVolumeFromImage(
-                volumeId: item.id, imageInfo: desired.source.imageInfo, format: format,
-                artifactKind: desired.source.artifactKind)
+            if desired.source.hasImageBaseVolumeID, let ceph = backend as? any CephStorageBackend {
+                let baseID = desired.source.imageBaseVolumeID
+                guard let clone = try await ceph.cloneImageBase(baseVolumeId: baseID, targetVolumeId: item.id)
+                else {
+                    // Another agent may be importing it. The control plane stops
+                    // naming the base when its import fails, and this volume
+                    // then imports the image itself.
+                    throw ConvergenceError.sourceNotReady(
+                        "the image's base \(baseID) is not in the Ceph pool yet")
+                }
+                attachment = clone
+            } else {
+                attachment = try await backend.createVolumeFromImage(
+                    volumeId: item.id, imageInfo: desired.source.imageInfo, format: format,
+                    artifactKind: desired.source.artifactKind)
+            }
         default:
             attachment = try await backend.createVolume(
                 volumeId: item.id, sizeBytes: desired.sizeBytes, format: format)

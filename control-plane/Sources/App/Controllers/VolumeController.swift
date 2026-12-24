@@ -282,6 +282,7 @@ struct VolumeController: RouteCollection {
         // Bind to a `let` so the `@Sendable` dispatch closure captures an
         // immutable copy rather than the mutable `sourceImage` var.
         let poolID = try pool.requireID()
+        let sourceImageID = request.sourceImageId
         let localPlacementAgents =
             pool.mode == .local ? await app.agentService.getAgentList() : []
 
@@ -411,6 +412,8 @@ struct VolumeController: RouteCollection {
                         throw ResourceMutation.WorkError(
                             "No configured Ceph client is online in storage pool '\(currentPool.name)'.")
                     }
+                    await CephImageBaseService(app: app).prepare(
+                        imageID: sourceImageID, kind: .diskImage, pool: currentPool, on: db)
                     if try await VolumeService.assignInitialCephReconciler(
                         volumeID: volumeId,
                         expectedGeneration: accepted.targetGeneration,

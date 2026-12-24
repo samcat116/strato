@@ -8290,6 +8290,21 @@ public nonisolated struct Strato_Agent_V1_DesiredVolumeSource: Sendable {
   /// Clears the value of `sourceFormat`. Subsequent reads from it will return its default value.
   public mutating func clearSourceFormat() {self._sourceFormat = nil}
 
+  /// For `image` on a Ceph pool: the volume that holds this artifact's bytes in
+  /// the same pool and namespace (STR-160). The agent clones it instead of
+  /// importing the image, and waits while it is not there. An agent without
+  /// `storage/ceph-image-base-v1` ignores the field and imports the image.
+  /// Optional:
+  /// Format: uuid.
+  public var imageBaseVolumeID: String {
+    get {_imageBaseVolumeID ?? String()}
+    set {_imageBaseVolumeID = newValue}
+  }
+  /// Returns true if `imageBaseVolumeID` has been explicitly set.
+  public var hasImageBaseVolumeID: Bool {self._imageBaseVolumeID != nil}
+  /// Clears the value of `imageBaseVolumeID`. Subsequent reads from it will return its default value.
+  public mutating func clearImageBaseVolumeID() {self._imageBaseVolumeID = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -8300,6 +8315,7 @@ public nonisolated struct Strato_Agent_V1_DesiredVolumeSource: Sendable {
   fileprivate var _sourceVolumeID: String? = nil
   fileprivate var _sourceVmID: String? = nil
   fileprivate var _sourceFormat: String? = nil
+  fileprivate var _imageBaseVolumeID: String? = nil
 }
 
 /// One volume's authoritative desired state (ADR 0001 stage 5, STR-148).
@@ -23014,7 +23030,7 @@ nonisolated extension Strato_Agent_V1_DesiredVolumeAttachment: SwiftProtobuf.Mes
 
 nonisolated extension Strato_Agent_V1_DesiredVolumeSource: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DesiredVolumeSource"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}kind\0\u{3}image_info\0\u{3}artifact_kind\0\u{3}source_volume_id\0\u{3}source_vm_id\0\u{3}source_format\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}kind\0\u{3}image_info\0\u{3}artifact_kind\0\u{3}source_volume_id\0\u{3}source_vm_id\0\u{3}source_format\0\u{3}image_base_volume_id\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -23028,6 +23044,7 @@ nonisolated extension Strato_Agent_V1_DesiredVolumeSource: SwiftProtobuf.Message
       case 4: try { try decoder.decodeSingularStringField(value: &self._sourceVolumeID) }()
       case 5: try { try decoder.decodeSingularStringField(value: &self._sourceVmID) }()
       case 6: try { try decoder.decodeSingularStringField(value: &self._sourceFormat) }()
+      case 7: try { try decoder.decodeSingularStringField(value: &self._imageBaseVolumeID) }()
       default: break
       }
     }
@@ -23056,6 +23073,9 @@ nonisolated extension Strato_Agent_V1_DesiredVolumeSource: SwiftProtobuf.Message
     try { if let v = self._sourceFormat {
       try visitor.visitSingularStringField(value: v, fieldNumber: 6)
     } }()
+    try { if let v = self._imageBaseVolumeID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 7)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -23066,6 +23086,7 @@ nonisolated extension Strato_Agent_V1_DesiredVolumeSource: SwiftProtobuf.Message
     if lhs._sourceVolumeID != rhs._sourceVolumeID {return false}
     if lhs._sourceVmID != rhs._sourceVmID {return false}
     if lhs._sourceFormat != rhs._sourceFormat {return false}
+    if lhs._imageBaseVolumeID != rhs._imageBaseVolumeID {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

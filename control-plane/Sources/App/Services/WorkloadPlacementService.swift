@@ -102,6 +102,9 @@ actor WorkloadPlacementService {
                     reason:
                         "VM \(vmId)'s network and Ceph boot pool belong to different sites")
             }
+            await CephImageBaseService(app: app).prepare(
+                imageID: bootVolume.$sourceImage.id,
+                kind: currentVM.hypervisorType == .firecracker ? .rootfs : .diskImage, pool: bootPool, on: tx)
 
             let storageEligibleAgents: [SchedulableAgent]
             switch bootPool.mode {

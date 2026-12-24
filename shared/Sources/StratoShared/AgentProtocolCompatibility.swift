@@ -12,7 +12,7 @@ public enum AgentProtocolCompatibility {
         offer.major = major
         offer.capabilities = [
             hostRuntimeDependencies, siteUplinkDependency, siteUplink, uplinkAddresses, uplinkSwitchMove, peeredSite,
-            bgpSite, vmGuestIdentity,
+            bgpSite, vmGuestIdentity, cephImageBase,
         ]
         return offer
     }
@@ -60,6 +60,11 @@ public enum AgentProtocolCompatibility {
     /// capability ignores the field and starts the VM without either, so the
     /// control plane must not place such a VM there.
     public static let vmGuestIdentity = "workload/vm-guest-identity-v1"
+
+    /// The agent clones a Ceph volume from `DesiredVolumeSource.image_base_volume_id`,
+    /// and can delete a volume that has such clones (STR-160). The control plane
+    /// must give image bases only to agents with this capability.
+    public static let cephImageBase = "storage/ceph-image-base-v1"
 
     /// Errors intentionally contain no remote values: callers can log them
     /// without leaking arbitrary peer-controlled contents.

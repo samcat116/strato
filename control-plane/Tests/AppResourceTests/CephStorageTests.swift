@@ -189,6 +189,7 @@ final class CephStorageTests {
         hypervisorType: HypervisorType = .qemu,
         architecture: CPUArchitecture = .current,
         cephCapable: Bool = true,
+        imageBases: Bool = false,
         availableDisk: Int64 = 1 << 40
     ) async throws -> String {
         let now = Date()
@@ -206,7 +207,10 @@ final class CephStorageTests {
                     type: hypervisorType, available: true, accelerated: true)
             ],
             networkCapability: hypervisorType == .firecracker ? .overlay : .userMode,
-            protocolOffer: .with { $0.major = UInt32(Int(AgentProtocolCompatibility.major)) },
+            protocolOffer: .with {
+                $0.major = UInt32(Int(AgentProtocolCompatibility.major))
+                $0.capabilities = imageBases ? [AgentProtocolCompatibility.cephImageBase] : []
+            },
             metadataServiceCapable: hypervisorType == .firecracker,
             dependencyObservations: (cephCapable
                 ? [
@@ -240,7 +244,8 @@ final class CephStorageTests {
     }
 
     private func report(
-        agentId: String, volumes: [ObservedVolumeState]?
+        agentId: String, volumes: [ObservedVolumeState]?,
+        confirmedAbsences: [ConfirmedWorkloadAbsence]? = nil
     ) -> ObservedStateReport {
         ObservedStateReport(
             agentId: agentId, vms: [],
@@ -248,7 +253,241 @@ final class CephStorageTests {
                 totalCPU: 16, availableCPU: 16,
                 totalMemory: 1 << 34, availableMemory: 1 << 34,
                 totalDisk: 1 << 40, availableDisk: 1 << 40),
-            volumes: volumes)
+            volumes: volumes, confirmedAbsences: confirmedAbsences)
+    }
+
+    // MARK: - Image bases (STR-160)
+
+    /// A pool, an image and one agent that knows image bases.
+    private func imageBaseFixture(_ fixture: Fixture) async throws -> (poolID: UUID, image: Image, agentID: String) {
+        try await registerCluster(fixture)
+        let poolID = try #require(await configureAccess(fixture).storagePool.id)
+        let image = try await fixture.builder.createImage(project: fixture.project, uploadedBy: fixture.user)
+        let agentID = try await registerCephAgent(fixture, name: "image-agent", imageBases: true)
+        return (poolID, image, agentID)
+    }
+
+    /// Creates a volume from the image and waits until an agent has it.
+    private func createImageVolume(_ fixture: Fixture, name: String, image: Image, poolID: UUID) async throws -> UUID {
+        var created: UUID?
+        try await fixture.app.test(.POST, "/api/volumes") { req in
+            req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+            try req.content.encode(
+                CreateVolumeRequest(
+                    name: name, description: "", projectId: try fixture.project.requireID(), environment: nil,
+                    sizeGB: 10, format: nil, volumeType: "data", sourceImageId: try image.requireID(),
+                    iopsTotal: nil, bpsTotal: nil, poolId: poolID))
+        } afterResponse: { response in
+            #expect(response.status == .accepted)
+            created = try response.content.decode(AcceptedMutation<VolumeResponse>.self).resource.id
+        }
+        let volumeID = try #require(created)
+        for _ in 0..<200 {
+            if try await Volume.find(volumeID, on: fixture.app.db)?.reconcilerAgentId != nil { return volumeID }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        Issue.record("Volume \(name) was not placed")
+        return volumeID
+    }
+
+    private func importsImage(_ volume: DesiredVolumeState) -> Bool {
+        volume.source.hasImageInfo
+    }
+
+    private func onlyImageBase(_ fixture: Fixture) async throws -> CephImageBase {
+        let bases = try await CephImageBase.query(on: fixture.app.db).all()
+        #expect(bases.count == 1)
+        return try #require(bases.first)
+    }
+
+    private func desiredVolume(_ fixture: Fixture, _ id: UUID, agentID: String) async throws -> DesiredVolumeState? {
+        try await fixture.app.desiredStateAssembler.assemble(agentId: agentID)
+            .volumes.values.first { $0.volumeID == id.uuidString }
+    }
+
+    @Test("Volumes made from one image in a Ceph pool share one stored copy of it")
+    func volumesShareImageBase() async throws {
+        try await withFixture { fixture in
+            let (poolID, image, agentID) = try await imageBaseFixture(fixture)
+            let first = try await createImageVolume(fixture, name: "first", image: image, poolID: poolID)
+            let second = try await createImageVolume(fixture, name: "second", image: image, poolID: poolID)
+
+            let base = try await onlyImageBase(fixture)
+            let baseID = try base.requireID()
+            #expect(base.agentId == agentID)
+            #expect(!base.ready)
+
+            let desiredBase = try #require(await desiredVolume(fixture, baseID, agentID: agentID))
+            #expect(desiredBase.desiredStatus == .present)
+            #expect(importsImage(desiredBase))
+            #expect(!desiredBase.source.hasImageBaseVolumeID)
+            guard case .ceph(let storage) = desiredBase.storage.value else {
+                Issue.record("The image base was not assembled as Ceph storage")
+                return
+            }
+            #expect(storage.configuration.namespace == "project-a")
+            for volumeID in [first, second] {
+                let desired = try #require(await desiredVolume(fixture, volumeID, agentID: agentID))
+                #expect(desired.source.imageBaseVolumeID == baseID.uuidString)
+            }
+
+            // Users see only the volumes they made.
+            try await fixture.app.test(.GET, "/api/volumes") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+            } afterResponse: { response in
+                #expect(response.status == .ok)
+                #expect(!response.body.string.contains(baseID.uuidString))
+            }
+
+            _ = try await fixture.app.observedStateApplier.apply(
+                report(
+                    agentId: agentID,
+                    volumes: [ObservedVolumeState(volumeId: baseID, present: true, observedGeneration: 1)]))
+            #expect(try await onlyImageBase(fixture).ready)
+        }
+    }
+
+    @Test("Volumes import the image themselves when the Ceph pool can't have a stored copy")
+    func imageBaseFallsBackToImport() async throws {
+        try await withFixture { fixture in
+            let (poolID, image, agentID) = try await imageBaseFixture(fixture)
+            let first = try await createImageVolume(fixture, name: "first", image: image, poolID: poolID)
+            let baseID = try await onlyImageBase(fixture).requireID()
+            _ = try await fixture.app.observedStateApplier.apply(
+                report(
+                    agentId: agentID,
+                    volumes: [
+                        ObservedVolumeState(
+                            volumeId: baseID, present: false, observedGeneration: 0,
+                            lastError: "checksum mismatch", failedGeneration: 1)
+                    ]))
+            #expect(try await onlyImageBase(fixture).lastError == "checksum mismatch")
+            let desired = try #require(await desiredVolume(fixture, first, agentID: agentID))
+            #expect(importsImage(desired))
+            #expect(!desired.source.hasImageBaseVolumeID)
+
+            // The next volume gives the stored copy another try.
+            let second = try await createImageVolume(fixture, name: "second", image: image, poolID: poolID)
+            let retried = try await onlyImageBase(fixture)
+            #expect(retried.id == baseID)
+            #expect(retried.generation == 2)
+            #expect(retried.lastError == nil)
+            let desiredSecond = try #require(await desiredVolume(fixture, second, agentID: agentID))
+            #expect(desiredSecond.source.imageBaseVolumeID == baseID.uuidString)
+        }
+    }
+
+    @Test("Agents from before stored images import the image for each volume")
+    func olderAgentsHaveNoImageBase() async throws {
+        try await withFixture { fixture in
+            try await registerCluster(fixture)
+            let poolID = try #require(await configureAccess(fixture).storagePool.id)
+            let image = try await fixture.builder.createImage(project: fixture.project, uploadedBy: fixture.user)
+            let agentID = try await registerCephAgent(fixture, name: "older-agent")
+            let volumeID = try await createImageVolume(fixture, name: "first", image: image, poolID: poolID)
+            #expect(try await CephImageBase.query(on: fixture.app.db).count() == 0)
+            let desired = try #require(await desiredVolume(fixture, volumeID, agentID: agentID))
+            #expect(importsImage(desired))
+            #expect(!desired.source.hasImageBaseVolumeID)
+        }
+    }
+
+    @Test("Deleting an image removes its stored copy once the agent confirms that")
+    func imageDeletionRemovesImageBase() async throws {
+        try await withFixture { fixture in
+            let (poolID, image, agentID) = try await imageBaseFixture(fixture)
+            _ = try await createImageVolume(fixture, name: "first", image: image, poolID: poolID)
+            let baseID = try await onlyImageBase(fixture).requireID()
+
+            let imagePath = "/api/projects/\(try fixture.project.requireID())/images/\(try image.requireID())"
+            try await fixture.app.test(.DELETE, imagePath) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+            } afterResponse: { response in
+                #expect(response.status == .noContent)
+            }
+            let removing = try await onlyImageBase(fixture)
+            #expect(removing.desiredStatus == .absent)
+            #expect(removing.generation == 2)
+            let desired = try #require(await desiredVolume(fixture, baseID, agentID: agentID))
+            #expect(desired.desiredStatus == .absent)
+            #expect(!desired.hasSource)
+
+            // A report from before the agent read the request names neither.
+            _ = try await fixture.app.observedStateApplier.apply(report(agentId: agentID, volumes: []))
+            _ = try await fixture.app.observedStateApplier.apply(
+                report(
+                    agentId: agentID, volumes: [],
+                    confirmedAbsences: [.init(kind: .volume, workloadId: baseID, generation: 1)]))
+            #expect(try await CephImageBase.query(on: fixture.app.db).count() == 1)
+
+            _ = try await fixture.app.observedStateApplier.apply(
+                report(
+                    agentId: agentID, volumes: [],
+                    confirmedAbsences: [.init(kind: .volume, workloadId: baseID, generation: 2)]))
+            #expect(try await CephImageBase.query(on: fixture.app.db).count() == 0)
+        }
+    }
+
+    @Test("An unfinished stored image moves to another agent, or volumes stop waiting for it")
+    func unfinishedImageBaseLeavesOfflineAgent() async throws {
+        try await withFixture { fixture in
+            let (poolID, image, agentID) = try await imageBaseFixture(fixture)
+            let volumeID = try await createImageVolume(fixture, name: "first", image: image, poolID: poolID)
+            let service = CephImageBaseService(app: fixture.app)
+            await service.sweep()
+            #expect(try await onlyImageBase(fixture).agentId == agentID)
+
+            let agent = try #require(await Agent.find(UUID(uuidString: agentID), on: fixture.app.db))
+            agent.status = .offline
+            try await agent.save(on: fixture.app.db)
+            await service.sweep()
+            #expect(try await onlyImageBase(fixture).agentId == nil)
+            let desired = try #require(await desiredVolume(fixture, volumeID, agentID: agentID))
+            #expect(importsImage(desired))
+            #expect(!desired.source.hasImageBaseVolumeID)
+
+            let other = try await registerCephAgent(fixture, name: "second-image-agent", imageBases: true)
+            await service.sweep()
+            #expect(try await onlyImageBase(fixture).agentId == other)
+        }
+    }
+
+    @Test("A project leaves a Ceph pool only after its stored images are removed")
+    func accessDeletionRemovesImageBases() async throws {
+        try await withFixture { fixture in
+            let (poolID, image, agentID) = try await imageBaseFixture(fixture)
+            let volumeID = try await createImageVolume(fixture, name: "first", image: image, poolID: poolID)
+            let baseID = try await onlyImageBase(fixture).requireID()
+            func deleteAccess() async throws -> HTTPStatus {
+                var status = HTTPStatus.ok
+                try await fixture.app.test(.DELETE, "\(try accessPath(fixture))?cephxRevoked=true") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+                } afterResponse: {
+                    status = $0.status
+                }
+                return status
+            }
+
+            // With a volume there, the refusal leaves the stored image alone.
+            #expect(try await deleteAccess() == .conflict)
+            #expect(try await onlyImageBase(fixture).desiredStatus == .present)
+
+            try await #require(await Volume.find(volumeID, on: fixture.app.db)).delete(on: fixture.app.db)
+            #expect(try await deleteAccess() == .conflict)
+            #expect(try await onlyImageBase(fixture).desiredStatus == .absent)
+
+            // The key is already revoked, so the agent can't remove it.
+            _ = try await fixture.app.observedStateApplier.apply(
+                report(
+                    agentId: agentID,
+                    volumes: [
+                        ObservedVolumeState(
+                            volumeId: baseID, present: true, observedGeneration: 1,
+                            lastError: "Operation not permitted", failedGeneration: 2)
+                    ]))
+            #expect(try await deleteAccess() == .noContent)
+            #expect(try await CephImageBase.query(on: fixture.app.db).count() == 0)
+        }
     }
 
     @Test("Ceph credentials are encrypted, atomically rotated, and redacted from reads")

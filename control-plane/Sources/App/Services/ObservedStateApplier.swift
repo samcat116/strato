@@ -432,6 +432,8 @@ struct ObservedStateApplier {
             }
         }
 
+        try await CephImageBaseService(app: app).apply(report, on: db)
+
         // One dependency query per report, not per VM. It runs after volume
         // application so the snapshot includes this heartbeat's observed size,
         // phase, and attachment.

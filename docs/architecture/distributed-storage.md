@@ -364,25 +364,52 @@ two boundaries rather than adding imperative `volume_*` RPCs back.
 
 ## Images on RBD
 
-Ceph changes the image path for the better. Instead of every agent
-downloading and copying an image per VM:
+An image is written to a Ceph pool once, and every boot disk and
+image-sourced volume there is a copy-on-write clone of it (STR-160,
+[ADR 0020](../adr/0020-ceph-volumes-clone-one-image-base.md)). Create time no
+longer depends on the image's size, and a clone stores only its own writes.
+`ImageCacheService` still serves `local` pools, the one import into each Ceph
+pool, and Firecracker artifacts that are not disk images (kernel, initramfs).
 
-1. Import the image once into the site's RBD pool as a base image.
-2. Snapshot it and `rbd snap protect` the snapshot.
-3. Every VM boot disk is `rbd clone` of that snapshot — instant, COW,
-   consuming only its own writes.
+The stored copy is an **image base**: a row in `ceph_image_bases` for one
+storage pool and one image artifact. A Strato pool belongs to one project in
+one site, so a base in one site or project says nothing about another.
 
-That removes the per-agent `ImageCacheService` copy from VM create on Ceph
-pools, and makes create latency independent of image size. The existing
-cache stays for `local` pools and for Firecracker artifacts that are not
-disk images (kernel, initramfs).
+1. The first volume made from an artifact creates the row
+   (`CephImageBaseService`). It is placed on an online agent of the site that
+   reaches the pool and offers the `storage/ceph-image-base-v1` capability.
+2. That agent sees the base as an ordinary volume with an image source that is
+   never attached. It downloads the artifact through the same grant-scoped route
+   as any other import and writes `strato-volume-<base id>`.
+3. A volume's desired source names the base in `image_base_volume_id`. Its agent
+   protects the base's `strato-base` snapshot and clones it. Until the base is
+   there the volume waits, without using up an attempt, and the control plane
+   wakes its agent when the import finishes.
 
-Two consequences to design for: a protected base snapshot cannot be deleted
-while clones exist (image deletion must either refuse or `rbd flatten` the
-children), and the import needs somewhere to run — the storage controller is
-the natural place, driven by the same grant-scoped download route agents
-already use (`storage.md`, "Why agents still fetch through the control
-plane").
+A base only makes creates faster, so nothing depends on having one. If its
+import fails, or no online agent can do it, the control plane stops naming it
+and each volume imports the image itself. The next new volume retries a failed
+base. An agent without the capability ignores the field and imports.
+
+**Deleting an image** never fails because of its clones and never copies data.
+The base's row turns `absent` once its artifact is gone. If the base still has
+clones, the agent renames it to `strato-retired-<base id>`, which librbd's
+clones follow, and removes it after the last clone is deleted. Until then it
+takes space in the pool although the image is gone. The row goes only when an
+agent confirms the removal.
+
+**Leaving a pool** (deleting a project's access, or pointing it at another pool
+or namespace) first removes the bases, and answers `409` while an agent is at
+it. If no agent can, for example because the operator has already revoked the
+key, the images stay in the namespace and the control plane logs their names.
+
+Bases are charged to no quota and appear in no list. An unused base stays for as
+long as its image does.
+
+To test against a real cluster, set `STRATO_TEST_CEPH_LAB` to a directory with
+`ceph.conf` and `p1.keyring`, whose user `client.p1` may use namespace `p1` of
+the pool `strato`, and run `swift test --package-path agent --filter
+CephRBDCluster`. The namespace must be empty.
 
 Separately, and independently of the block work: Ceph RGW speaks S3, so it
 can back `ImageObjectStore`'s existing `s3` mode with no code change. Offering

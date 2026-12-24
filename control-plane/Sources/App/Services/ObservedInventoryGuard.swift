@@ -48,8 +48,11 @@ struct ObservedInventoryGuard {
         /// Only a row that is being deleted, and only at the generation it is
         /// at now. The agent's word never explains the loss of a live row.
         func cover<R: FinalizableResource>(_ resource: R, id: UUID, kind: WorkloadKind) -> Bool {
-            guard resource.isTerminating, let generation = generations[Key(kind: kind, id: id)] else { return false }
-            return generation >= resource.generation
+            resource.isTerminating && covers(id: id, kind: kind, generation: resource.generation)
+        }
+
+        func covers(id: UUID, kind: WorkloadKind, generation: Int64) -> Bool {
+            generations[Key(kind: kind, id: id)].map { $0 >= generation } ?? false
         }
     }
 
