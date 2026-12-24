@@ -28,7 +28,10 @@ final class OVNAdvertiserRouterTests {
             addressPools: ["203.0.113.0/24"], gatewayHosts: [])
     }
 
-    /// Runs `body` with an agent, and a manager that has added the uplink switch.
+    private static let projectPort = "lsp-ext-project"
+
+    /// Runs `body` with an agent, and a manager that has added the uplink switch
+    /// with the port of a project's router.
     private func withUplinkSwitch(_ body: (NetworkServiceLinux, OVNManager) async throws -> Void) async throws {
         let northbound = try RealNorthbound(group: group)
         do {
@@ -42,6 +45,11 @@ final class OVNAdvertiserRouterTests {
                         NetworkServiceLinux.managedKey: NetworkServiceLinux.managedValue,
                         NetworkServiceLinux.externalRoleKey: "uplink",
                     ]))
+            _ = try await manager.createLogicalSwitchPort(
+                OVNLogicalSwitchPort(
+                    name: Self.projectPort, portType: "router",
+                    external_ids: [NetworkServiceLinux.managedKey: NetworkServiceLinux.managedValue]),
+                onSwitch: OVNNaming.uplinkSwitchName)
             try await body(agent, manager)
         } catch {
             await northbound.shutDown()
@@ -68,13 +76,13 @@ final class OVNAdvertiserRouterTests {
             let uplink = try #require(await manager.getLogicalSwitch(named: OVNNaming.uplinkSwitchName))
             let switchPort = try #require(await manager.getLogicalSwitchPort(named: "lsp-adv-h1-router"))
             #expect(switchPort.options == ["router-port": "lrp-adv-h1"])
-            #expect(uplink.ports?.count == 2)
+            #expect(uplink.ports?.count == 3)
 
             // The network plan must not see them, or it would remove them.
             let topology = try await agent.observeTopology()
             #expect(topology.routerNames.isEmpty)
             #expect(topology.routerPortNames.isEmpty)
-            #expect(topology.switchRouterPortNames.isEmpty)
+            #expect(topology.switchRouterPortNames == [Self.projectPort])
         }
     }
 
@@ -104,11 +112,32 @@ final class OVNAdvertiserRouterTests {
             try await agent.reconcileAdvertiserRouters(site: Self.site(.bgp), chassis: ["h2"])
             #expect(try await routerNames(manager) == ["adv-h2"])
             #expect(try await manager.getLogicalRouterPorts().map(\.name) == ["lrp-adv-h2"])
-            #expect(try await manager.getLogicalSwitchPorts().map(\.name) == ["lsp-adv-h2-router"])
+            #expect(
+                try await manager.getLogicalSwitchPorts().map(\.name).sorted() == [
+                    "lsp-adv-h2-router", Self.projectPort,
+                ])
 
             try await agent.reconcileAdvertiserRouters(site: type.map(Self.site), chassis: ["h2"])
             #expect(try await routerNames(manager).isEmpty)
-            #expect(try await manager.getLogicalSwitchPorts().isEmpty)
+            #expect(try await manager.getLogicalSwitchPorts().map(\.name) == [Self.projectPort])
+        }
+    }
+
+    @Test("The advertisers and the uplink switch go when the last project leaves")
+    func removesUnusedSwitch() async throws {
+        try await withUplinkSwitch { agent, manager in
+            try await agent.reconcileAdvertiserRouters(site: Self.site(.bgp), chassis: ["h1"])
+            try await manager.deleteLogicalSwitchPort(named: Self.projectPort)
+
+            // One sync removes the topology first and the advertisers after it.
+            try await agent.removeExternalSwitch(name: OVNNaming.uplinkSwitchName)
+            #expect(try await manager.getLogicalSwitch(named: OVNNaming.uplinkSwitchName) != nil)
+            try await agent.reconcileAdvertiserRouters(site: Self.site(.bgp), chassis: ["h1"])
+            #expect(try await routerNames(manager).isEmpty)
+
+            // The next one can remove the switch.
+            try await agent.removeExternalSwitch(name: OVNNaming.uplinkSwitchName)
+            #expect(try await manager.getLogicalSwitch(named: OVNNaming.uplinkSwitchName) == nil)
         }
     }
 

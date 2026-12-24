@@ -29,10 +29,16 @@ extension NetworkServiceLinux {
             throw NetworkError.notConnected("OVN manager not connected")
         }
         let uplinkSwitch = try await ovnManager.getLogicalSwitch(named: OVNNaming.uplinkSwitchName)
-        // Without the switch no project reaches the outside here, so there is
-        // nothing to announce.
-        let desired =
-            Self.isManaged(uplinkSwitch?.external_ids) ? AdvertiserRouter.desired(site: site, chassis: chassis) : []
+        let switchPorts = try await ovnManager.getLogicalSwitchPorts()
+        // Without a project's router on the switch there is nothing to announce.
+        // The switch itself doesn't count, because `removeExternalSwitch` keeps it
+        // for as long as the advertisers' ports are on it.
+        let uplinkPorts = Self.isManaged(uplinkSwitch?.external_ids) ? Set(uplinkSwitch?.ports ?? []) : []
+        let hasProjects = switchPorts.contains { port in
+            port.portType == "router" && !Self.isAdvertiser(port.external_ids)
+                && port.uuid.map(uplinkPorts.contains) == true
+        }
+        let desired = hasProjects ? AdvertiserRouter.desired(site: site, chassis: chassis) : []
 
         let routers = try await ovnManager.getLogicalRouters()
         try await removeRouterDynamicRouting(from: routers)
@@ -40,7 +46,6 @@ extension NetworkServiceLinux {
             routers.filter { Self.isManaged($0.external_ids) && Self.isAdvertiser($0.external_ids) }
                 .map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
         let ports = existing.isEmpty && desired.isEmpty ? [] : try await ovnManager.getLogicalRouterPorts()
-        let switchPorts = existing.isEmpty && desired.isEmpty ? [] : try await ovnManager.getLogicalSwitchPorts()
 
         let wanted = Set(desired.map(\.name))
         for switchPort in switchPorts
