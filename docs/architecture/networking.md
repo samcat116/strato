@@ -1182,6 +1182,14 @@ start over. The network controller checks the same value on every pass. While a
 floating IP's VM has no port at all, all hosts announce the address, and packets to
 it are dropped.
 
+`ovn-controller` 26.03.0 has another one (STR-451). It works out the routes of an
+advertiser router when that router's own port changes, but the router only counts
+once the host has claimed the switch's port as well. When the switch's port came
+last, some hosts announced nothing until something made them start over, such as
+`ovn-appctl -t ovn-controller inc-engine/recompute`. So the agent creates the
+switch's port first and the router's port after it, and replaces both when the
+switch's port is missing.
+
 ### Announcing private subnets at a BGP site
 
 A BGP site can announce a network's private subnets, so that outside clients reach
@@ -1291,7 +1299,8 @@ upstream links.
 - **Health.** The agent reports FRR with its other dependencies. At a BGP site a
   stopped FRR, a config that failed or no session at all is unhealthy, and one
   session of several being down is degraded. At other sites FRR isn't needed, so
-  a stopped FRR is mentioned but healthy.
+  a stopped FRR is mentioned but healthy. The site's uplink settings show a warning
+  for each host whose FRR needs attention.
 
 The agent doesn't roll back a config that loads and then doesn't connect, such as
 one with an AS number the upstream router refuses.
@@ -1338,6 +1347,12 @@ passes each packet on to the host that it is for.
   `strato-vip6`, with the MAC address that VRRP prescribes. FRR turns them on only on
   the holder. The agent also stops the network card from answering ARP requests for
   addresses that aren't on it. The holders for IPv4 and IPv6 can be different hosts.
+- **AppArmor.** Ubuntu 26.04 has a profile for `vrrpd` that doesn't allow raw sockets,
+  which VRRP needs. FRR then runs, but no host ever takes the shared address (STR-449).
+  Before the agent loads a config with VRRP, it adds `capability net_raw,` to
+  `/etc/apparmor.d/local/vrrpd` and reloads that profile. `vrrpd` doesn't try again by
+  itself, so the agent turns the VRRP group off and on once. A group that doesn't start
+  makes FRR degraded, or unhealthy when the host has no session either.
 - **VRRP priorities.** Every host has its own, by the order of their addresses. With
   equal ones, all hosts would keep the IPv6 address after an outage, because FRR sends
   IPv6 advertisements from the same source address on every host.
@@ -1540,8 +1555,8 @@ single network within a site** (Phase 2).
     keeps one external switch per project.
   - A router that already has its own switch stays there when the site gets a
     range, and takes its new address there. Projects added later join
-    `ls-uplink`. The two layouts work side by side, also between projects. The
-    next item moves the existing routers. Removing the range puts every router
+    `ls-uplink`. On a LAN the two layouts work side by side, also between projects.
+    The next items move the existing routers. Removing the range puts every router
     back on its own switch.
   - Two options on each router on `ls-uplink` keep OVN from storing something for
     every pair of projects. `dynamic_neigh_routers=true` makes a router ask for
@@ -1586,6 +1601,14 @@ single network within a site** (Phase 2).
   becomes the network controller, first finishes a router marked `checking`, with
   the same check. Until then the old switch is kept. The agent reports the result
   per network as `uplink_switch`.
+- **At a BGP or peered site, routers move by themselves (STR-450).** Hosts announce
+  only what is on `ls-uplink`, so a router on a switch of its own can't be reached
+  from outside there. The network controller moves all of them with the same
+  transaction, before it sets up what the hosts announce. It doesn't probe
+  anything, because there is no working path to compare with. It still leaves a
+  router alone that would lose something an operator set, or whose VLAN tag differs
+  from the one of `ls-uplink`, and tries that one again in every pass. The site's
+  uplink settings name the projects that aren't announced, with the reason.
 - **Keeping VMs away from the hosts of a routed site (STR-444).** At a routed site
   the host's kernel forwards VM traffic, so a VM could connect to whatever
   listens on any of the site's hosts. The agent loads the nftables table
