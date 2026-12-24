@@ -65,7 +65,9 @@ public struct OVNUplinkConfig: Sendable, Equatable, Codable {
     /// place of the configured ones when the control plane assigned any.
     ///
     /// Throws when an assigned address cannot work on this uplink. Falling back
-    /// to the configured address would give two routers the same one.
+    /// to the configured address would give two routers the same one. An
+    /// `externalCIDR6` that isn't valid is kept as it is, for `ensureUplink` to
+    /// report and leave out: it must not take the IPv4 uplink with it.
     public func addressed(for router: DesiredRouter) throws -> OVNUplinkConfig {
         var externalCIDR = externalCIDR
         if let address = router.uplinkAddress {
@@ -75,9 +77,9 @@ public struct OVNUplinkConfig: Sendable, Equatable, Codable {
             externalCIDR = "\(assigned)/\(subnet.prefix)"
         }
         var externalCIDR6 = externalCIDR6
-        if let configured = externalCIDR6, let address = router.uplinkAddress6 {
-            guard let subnet = IPv6CIDR(configured), let assigned = IPv6Address(address),
-                subnet.contains(assigned), assigned != gateway6.flatMap(IPv6Address.init)
+        if let configured = externalCIDR6, let subnet = IPv6CIDR(configured), let address = router.uplinkAddress6 {
+            guard let assigned = IPv6Address(address), subnet.contains(assigned),
+                assigned != gateway6.flatMap(IPv6Address.init)
             else { throw OVNUplinkAddressError(address: address, subnet: configured, gateway: gateway6) }
             externalCIDR6 = "\(assigned)/\(subnet.prefix)"
         }

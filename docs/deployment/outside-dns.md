@@ -125,6 +125,12 @@ Strato also serves reverse zones for the addresses in the zones that are on: one
 for each IPv4 `/24` and each IPv6 `/64`. Forward them the same way. For
 `10.20.0.0/24` the zone is `0.20.10.in-addr.arpa`.
 
+Projects share these reverse zones when their addresses fall in the same range. A
+reverse zone that someone made by hand is not checked against them either: if you
+turn on `7.0.20.10.in-addr.arpa`, it decides the name of `10.20.0.7`, whichever
+project that VM is in. Turn on hand-made reverse zones only for projects you trust
+with those addresses.
+
 - BIND needs the reverse zone in `validate-except` too.
 - Unbound answers for private reverse zones itself until told not to:
 

@@ -232,6 +232,11 @@ struct NetworkReconcilerTests {
         let v4 = OVNUplinkConfig(externalCIDR: "203.0.113.2/24")
         #expect(try v4.addressed(for: router("203.0.113.18", "2001:db8::12")).externalCIDR6 == nil)
 
+        // A mistake in this host's IPv6 setting leaves the IPv4 uplink usable.
+        let malformed = OVNUplinkConfig(externalCIDR: "203.0.113.2/24", externalCIDR6: "2001:db8::2/129")
+        let v4Only = try malformed.addressed(for: router("203.0.113.18", "2001:db8::12"))
+        #expect(v4Only.externalCIDR == "203.0.113.18/24" && v4Only.externalIP6 == nil)
+
         for unusable in [
             router("198.51.100.4"), router("203.0.113.1"), router(nil, "2001:db8:1::4"), router(nil, "2001:db8::1"),
         ] {
