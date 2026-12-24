@@ -202,6 +202,10 @@ final class VM: Model, @unchecked Sendable {
     @OptionalField(key: "guest_agent_observation")
     var guestAgentObservation: GuestAgentObservation?
 
+    /// What the VM's host last knew of the identity daemon (STR-172).
+    @OptionalField(key: "guest_identity_observation")
+    var guestIdentityObservation: GuestIdentityObservation?
+
     @OptionalField(key: "observed_hostname")
     var observedHostname: String?
 
@@ -350,6 +354,12 @@ final class VM: Model, @unchecked Sendable {
     @Field(key: "guest_agent_enabled")
     var guestAgentEnabled: Bool
 
+    /// Whether Strato's identity daemon is installed at first boot (STR-172).
+    /// Fixed at creation for the same reason. It does not decide whether the VM
+    /// may have a certificate; that belongs to its workload registration.
+    @Field(key: "guest_identity_enabled")
+    var guestIdentityEnabled: Bool
+
     /// Root-level guest intent; returned only by the deliberately privileged config endpoint.
     @OptionalField(key: "guest_config")
     private var storedGuestConfig: StoredGuestConfig?
@@ -420,6 +430,7 @@ final class VM: Model, @unchecked Sendable {
         secureBoot: Bool = false,
         tpmEnabled: Bool = false,
         guestAgentEnabled: Bool = false,
+        guestIdentityEnabled: Bool = false,
         graphicsConsole: Bool = false,
         metadataEnabled: Bool = true,
         metadataSource: MetadataSource = .iso,
@@ -452,6 +463,7 @@ final class VM: Model, @unchecked Sendable {
         self.secureBoot = secureBoot
         self.tpmEnabled = tpmEnabled
         self.guestAgentEnabled = guestAgentEnabled
+        self.guestIdentityEnabled = guestIdentityEnabled
         self.graphicsConsole = graphicsConsole
         self.metadataEnabled = hypervisorType == .appleVirtualization ? false : metadataEnabled
         self.metadataSource = metadataSource
@@ -764,6 +776,8 @@ struct VMDetailResponse: Content {
     let tpmEnabled: Bool
     /// Whether this VM was created with Strato's vsock guest-agent channel.
     let guestAgentEnabled: Bool
+    /// Whether this VM was created with Strato's identity daemon (STR-172).
+    let guestIdentityEnabled: Bool
     /// Graphics console (issue #566): whether the guest has a display device
     /// whose framebuffer the web UI can attach to. Fixed at create.
     let graphicsConsole: Bool
@@ -786,6 +800,8 @@ struct VMDetailResponse: Content {
     /// guest OS's own hostname when it reported one.
     let qgaAvailable: Bool?
     let guestAgentObservation: GuestAgentObservation?
+    /// What the VM's host last knew of the identity daemon.
+    let guestIdentityObservation: GuestIdentityObservation?
     let observedHostname: String?
     /// Observed guest memory usage from the virtio-balloon device (issue
     /// #567), nil until a guest with the virtio_balloon driver reports.
@@ -880,6 +896,7 @@ struct VMDetailResponse: Content {
         self.secureBoot = vm.secureBoot
         self.tpmEnabled = vm.tpmEnabled
         self.guestAgentEnabled = vm.guestAgentEnabled
+        self.guestIdentityEnabled = vm.guestIdentityEnabled
         self.graphicsConsole = vm.graphicsConsole
         self.metadataEnabled = vm.effectiveMetadataEnabled
         self.metadataSource = vm.metadataSource
@@ -887,6 +904,8 @@ struct VMDetailResponse: Content {
         self.sshAuthorizedKeys = vm.effectiveSSHAuthorizedKeys
         self.qgaAvailable = vm.qgaAvailable
         self.guestAgentObservation = vm.isRunning && vm.guestAgentEnabled ? vm.guestAgentObservation : nil
+        self.guestIdentityObservation =
+            vm.isRunning && vm.guestIdentityEnabled ? vm.guestIdentityObservation : nil
         self.observedHostname = vm.observedHostname
         self.guestMemoryTotalBytes = vm.guestMemoryTotalBytes
         self.guestMemoryAvailableBytes = vm.guestMemoryAvailableBytes

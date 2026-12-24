@@ -300,5 +300,7 @@ extension Application {
         migrations.add(AddSiteUplinkPeering())
         // STR-448: announcing a network's private subnets at a BGP site.
         migrations.add(AddNetworkAnnouncements())
+        // STR-172: VMs with Strato's identity daemon.
+        migrations.add(AddVMGuestIdentityDaemon())
     }
 }

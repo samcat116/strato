@@ -186,6 +186,16 @@ extension Strato_Agent_V1_GraphicsMode {
     }
 }
 
+extension Strato_Agent_V1_GuestIdentityDaemonState {
+    func validateProtocol() throws {
+        try requireProtocolField(self != .unspecified)
+    }
+    /// Open enum: a newer peer's value degrades to the documented fallback.
+    mutating func normalizeProtocolValue() {
+        if case .UNRECOGNIZED = self { self = .unknown }
+    }
+}
+
 extension Strato_Agent_V1_GuestExecRecordedStatus {
     func validateProtocol() throws {
         switch self {
@@ -1760,6 +1770,19 @@ extension Strato_Agent_V1_GuestAgentObservation {
     }
 }
 
+extension Strato_Agent_V1_GuestIdentityObservation {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasDaemon)
+        try daemon.validateProtocol()
+        try requireProtocolField(hasCheckedAt)
+        try checkedAt.validateProtocol()
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+        if case .UNRECOGNIZED = daemon { daemon.normalizeProtocolValue() }
+    }
+}
+
 extension Strato_Agent_V1_GuestConfig {
     public func validateProtocol() throws {
         try requireProtocolField(hasPackages)
@@ -2586,6 +2609,7 @@ extension Strato_Agent_V1_ObservedVMState {
         if hasMemoryStats { try memoryStats.validateProtocol() }
         if hasResourceTelemetry { try resourceTelemetry.validateProtocol() }
         if hasAppliedNetworkInterfaceIds { try appliedNetworkInterfaceIds.validateProtocol(); for item in appliedNetworkInterfaceIds.values { try requireProtocolField(UUID(uuidString: item) != nil) } }
+        if hasGuestIdentityObservation { try guestIdentityObservation.validateProtocol() }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
@@ -2598,6 +2622,7 @@ extension Strato_Agent_V1_ObservedVMState {
         if hasResourceTelemetry { try resourceTelemetry.normalizeProtocolValues() }
         if hasAppliedNetworkInterfaceIds { try appliedNetworkInterfaceIds.normalizeProtocolValues() }
         if hasAppliedNetworkInterfaceIds { appliedNetworkInterfaceIds.values = try appliedNetworkInterfaceIds.values.map { try UUID(protocolString: $0).uuidString } }
+        if hasGuestIdentityObservation { try guestIdentityObservation.normalizeProtocolValues() }
     }
 }
 

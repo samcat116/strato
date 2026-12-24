@@ -2453,6 +2453,30 @@ extension Strato_Agent_V1_GuestAgentObservation {
     }
 }
 
+extension Strato_Agent_V1_GuestIdentityObservation {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalDaemon: Strato_Agent_V1_GuestIdentityDaemonState? {
+        get { hasDaemon ? daemon : nil }
+        set {
+            if let newValue { daemon = newValue } else { clearDaemon() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalDaemonVersion: String? {
+        get { hasDaemonVersion ? daemonVersion : nil }
+        set {
+            if let newValue { daemonVersion = newValue } else { clearDaemonVersion() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalCheckedAt: SwiftProtobuf.Google_Protobuf_Timestamp? {
+        get { hasCheckedAt ? checkedAt : nil }
+        set {
+            if let newValue { checkedAt = newValue } else { clearCheckedAt() }
+        }
+    }
+}
+
 extension Strato_Agent_V1_GuestConfig {
     /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
     public var optionalPackages: Strato_Agent_V1_GuestConfigPackagesSection? {
@@ -3723,6 +3747,13 @@ extension Strato_Agent_V1_InstanceMetadata {
         get { hasServiceEnabled ? serviceEnabled : nil }
         set {
             if let newValue { serviceEnabled = newValue } else { clearServiceEnabled() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalGuestIdentityRelease: String? {
+        get { hasGuestIdentityRelease ? guestIdentityRelease : nil }
+        set {
+            if let newValue { guestIdentityRelease = newValue } else { clearGuestIdentityRelease() }
         }
     }
 }
@@ -5041,6 +5072,13 @@ extension Strato_Agent_V1_ObservedVMState {
             if let newValue { appliedNetworkInterfaceIds = newValue } else { clearAppliedNetworkInterfaceIds() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalGuestIdentityObservation: Strato_Agent_V1_GuestIdentityObservation? {
+        get { hasGuestIdentityObservation ? guestIdentityObservation : nil }
+        set {
+            if let newValue { guestIdentityObservation = newValue } else { clearGuestIdentityObservation() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_ObservedVolumeState {
@@ -6247,6 +6285,13 @@ extension Strato_Agent_V1_VMSpec {
         get { hasMetadataSource ? metadataSource : nil }
         set {
             if let newValue { metadataSource = newValue } else { clearMetadataSource() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalGuestIdentityEnabled: Bool? {
+        get { hasGuestIdentityEnabled ? guestIdentityEnabled : nil }
+        set {
+            if let newValue { guestIdentityEnabled = newValue } else { clearGuestIdentityEnabled() }
         }
     }
 }

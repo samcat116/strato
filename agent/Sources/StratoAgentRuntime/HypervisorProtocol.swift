@@ -82,7 +82,7 @@ public protocol HypervisorService: Actor, Sendable {
     ///   - imageInfo: Optional image info for disk caching
     ///   - networkAttachments: Host-realized NICs, in `spec.networks` order
     ///   - vsockCID: Host-global CID reserved for this VM, present only when
-    ///     `spec.guestAgentEnabled` and the backend uses the host namespace.
+    ///     `spec.needsGuestVsock` and the backend uses the host namespace.
     ///   - metadata: What the control plane publishes about this instance, from
     ///     the desired-state sync. A driver's guest-bootstrap media renders from
     ///     it — today only the hostname, which the seed ISO must agree with

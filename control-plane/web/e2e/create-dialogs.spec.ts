@@ -195,6 +195,22 @@ test("a VM is created in the chosen environment", async ({ page }) => {
   expect(body).not.toHaveProperty("cmdline");
 });
 
+test("a VM is created with the identity daemon only when asked", async ({ page }) => {
+  await fixture(page);
+  const dialog = await openDialog(page, "/vms", "Create VM");
+  await dialog.getByLabel("Name", { exact: true }).fill("web-1");
+  await dialog.getByLabel("Disk Image").selectOption("image-1");
+  await dialog.getByLabel("Network", { exact: true }).selectOption("net-1");
+  await dialog.getByRole("tab", { name: "Guest Setup" }).click();
+  const daemon = dialog.getByLabel(/Install Strato identity daemon/);
+  await expect(daemon).not.toBeChecked();
+  await daemon.click();
+  await expect(daemon).toBeChecked();
+  const request = page.waitForRequest((candidate) => candidate.method() === "POST" && candidate.url().endsWith("/api/vms"));
+  await dialog.getByRole("button", { name: "Create VM" }).click();
+  expect((await request).postDataJSON()).toMatchObject({ guestIdentityEnabled: true });
+});
+
 test("a Firecracker VM can replace its image's kernel command line", async ({ page }) => {
   await fixture(page);
   const dialog = await openDialog(page, "/vms", "Create VM");

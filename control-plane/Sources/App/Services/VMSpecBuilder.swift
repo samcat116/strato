@@ -286,6 +286,7 @@ struct VMSpecBuilder {
             ),
             machine: MachineProfile(secureBoot: vm.secureBoot, tpm: vm.tpmEnabled),
             guestAgentEnabled: vm.guestAgentEnabled,
+            guestIdentityEnabled: vm.guestIdentityEnabled,
             volumes: volumeSpecs,
             networks: networkSpecs(
                 fromResolved: resolvedInterfaces,

@@ -72,7 +72,12 @@ private subnets that a BGP site announces, with each project's kernel table.
 hosts of a peered site, and `network/bgp-site-v1` (STR-448) says it announces the
 site's addresses and `announced_networks` upstream at a BGP site. A host whose
 agent lacks the one that its site needs can't join the site through the API, and
-is never a gateway host there. UUID strings are validated and
+is never a gateway host there.
+`workload/vm-guest-identity-v1` (STR-172) says the agent acts on a VM's
+`guest_identity_enabled`: it adds the vsock device and delivers the identity
+daemon's installer. An agent without it would ignore the field and boot a VM with
+no daemon, so the scheduler places such VMs only on agents that offer it.
+UUID strings are validated and
 canonicalized throughout nested messages at binary encode/decode boundaries,
 preserving the case-insensitive identity semantics of the former UUID models
 without dropping unknown Protobuf fields. Stored-manifest quarantine and salvage

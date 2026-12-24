@@ -44,6 +44,7 @@ final class VMNetworkSelectionTests {
         var userData: String? = nil
         var hypervisorType: String? = nil
         var guestAgentEnabled: Bool? = nil
+        var guestIdentityEnabled: Bool? = nil
         var metadataEnabled: Bool? = nil
         var metadataSource: String? = nil
     }
@@ -496,6 +497,28 @@ final class VMNetworkSelectionTests {
             let defaulted = try await VM.query(on: app.db).filter(\.$name == "guest-agent-off").first()
             #expect(optedIn?.guestAgentEnabled == true)
             #expect(defaulted?.guestAgentEnabled == false)
+        }
+    }
+
+    @Test("POST /api/vms persists an explicit identity daemon opt-in and defaults it off")
+    func createWithGuestIdentityFlag() async throws {
+        try await withApp { app, _, _, project, image, token in
+            for (name, enabled) in [("identity-on", true), ("identity-off", nil)] {
+                try await app.test(.POST, "/api/vms") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(
+                        CreateVMBody(
+                            name: name, imageId: image.id, projectId: project.id,
+                            environment: "development", cpu: 1, memory: gb(1), disk: gb(10),
+                            networkId: nil, networkName: "default", guestIdentityEnabled: enabled))
+                } afterResponse: { res in
+                    #expect(res.status == .accepted)
+                    #expect(res.body.string.contains("\"guestIdentityEnabled\":\(enabled ?? false)"))
+                }
+                let vm = try await VM.query(on: app.db).filter(\.$name == name).first()
+                #expect(vm?.guestIdentityEnabled == (enabled ?? false))
+                #expect(vm?.guestAgentEnabled == false)
+            }
         }
     }
 

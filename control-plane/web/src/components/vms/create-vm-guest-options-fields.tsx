@@ -20,6 +20,8 @@ interface VMGuestOptionsFieldsProps {
   selectedImage?: Image;
   guestAgentEnabled: boolean;
   setGuestAgentEnabled: Dispatch<SetStateAction<boolean>>;
+  guestIdentityEnabled: boolean;
+  setGuestIdentityEnabled: Dispatch<SetStateAction<boolean>>;
   userData: string;
   onUserDataChange: (value: string) => void;
 }
@@ -38,6 +40,8 @@ export function VMGuestOptionsFields({
   selectedImage,
   guestAgentEnabled,
   setGuestAgentEnabled,
+  guestIdentityEnabled,
+  setGuestIdentityEnabled,
   userData,
   onUserDataChange,
 }: VMGuestOptionsFieldsProps) {
@@ -106,6 +110,25 @@ export function VMGuestOptionsFields({
               first-boot user data, where the guest can see it, and yours is
               kept. No automatic updates. Recreation is required to change this
               setting.
+            </>
+          }
+        />
+
+        <CheckboxField
+          id="guestIdentityEnabled"
+          label="Install Strato identity daemon (SPIFFE certificates)"
+          checked={
+            !isFirecracker && !isAppleVirtualization && guestIdentityEnabled
+          }
+          onCheckedChange={setGuestIdentityEnabled}
+          disabled={isLoading || isFirecracker || isAppleVirtualization}
+          hint={
+            <>
+              Lets any program in this VM get the VM&apos;s SPIFFE certificate
+              from <code>/run/spire/sockets/agent.sock</code>. It has the same
+              requirements as the guest agent, but runs without root. The
+              first-boot user data never contains a key or certificate.
+              Recreation is required to change this setting.
             </>
           }
         />

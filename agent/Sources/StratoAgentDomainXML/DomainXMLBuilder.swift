@@ -70,7 +70,7 @@ public struct DomainXMLInput: Sendable {
     /// hosts without a usable cgroup-v2 memory controller.
     public var memoryHardLimitBytes: Int64?
     /// Host-global CID for the VM's virtio-vsock device. It must be present
-    /// exactly when `spec.guestAgentEnabled` is true.
+    /// exactly when `spec.needsGuestVsock` is true.
     public var vsockCID: UInt32?
 
     public init(
@@ -135,9 +135,9 @@ public enum DomainXMLBuilderError: Error, Equatable, CustomStringConvertible {
         case .invalidMemorySize(let bytes):
             return "a domain needs a non-zero memory size; the spec asked for \(bytes) bytes"
         case .missingVsockCID:
-            return "guestAgentEnabled requires a host-global vsock CID"
+            return "guestAgentEnabled and guestIdentityEnabled require a host-global vsock CID"
         case .unexpectedVsockCID(let cid):
-            return "vsock CID \(cid) was supplied for a VM whose guest agent is disabled"
+            return "vsock CID \(cid) was supplied for a VM that has no Strato guest daemon"
         case .invalidVsockCID(let cid):
             return "vsock CID \(cid) is reserved or is the wildcard and cannot be assigned to a guest"
         }
@@ -276,7 +276,7 @@ public enum DomainXMLBuilder {
         guard input.spec.memoryBytes > 0 else {
             throw DomainXMLBuilderError.invalidMemorySize(input.spec.memoryBytes)
         }
-        if input.spec.guestAgentEnabled {
+        if input.spec.needsGuestVsock {
             guard let cid = input.vsockCID else { throw DomainXMLBuilderError.missingVsockCID }
             guard VsockCID.isAssignable(cid) else {
                 throw DomainXMLBuilderError.invalidVsockCID(cid)

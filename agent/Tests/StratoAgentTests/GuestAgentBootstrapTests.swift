@@ -54,11 +54,35 @@ struct GuestAgentBootstrapTests {
         #expect(result.terminationStatus == 0, "\(result.combinedOutput)")
     }
 
+    @Test("Each daemon has an installer of its own, the same from the ISO and the metadata service")
+    func identityInstaller() throws {
+        let tenant = "#cloud-config\npackages: [nginx]\n"
+        let agentInstaller = "filename=\"strato-guest-agent-install.sh\""
+        let identityInstaller = "filename=\"strato-guest-identity-install.sh\""
+        for agentRelease in [nil, GuestAgentBootstrap.defaultRelease] {
+            let iso = try CloudInitProvisioner.seedDocuments(
+                metadataSource: .iso, vmId: "test", hostname: nil, sshAuthorizedKeys: [], userData: tenant,
+                networkAttachments: [], guestAgentRelease: agentRelease,
+                guestIdentityRelease: GuestIdentityBootstrap.defaultRelease)
+            let metadata = InstanceMetadata(
+                instanceId: UUID(), projectId: UUID(), userData: tenant, guestAgentRelease: agentRelease,
+                guestIdentityRelease: GuestIdentityBootstrap.defaultRelease, serviceEnabled: true)
+            let document = try #require(iso["user-data"])
+            #expect(document == CloudInitProvisioner.userDataDocument(for: metadata))
+            #expect(document.components(separatedBy: identityInstaller).count == 2)
+            #expect(document.contains(agentInstaller) == (agentRelease != nil))
+            #expect(document.contains("packages: [nginx]"))
+            // The VM's certificate only ever comes over its channel to the host.
+            for marker in ["PRIVATE KEY", "BEGIN CERTIFICATE", "spiffe://"] { #expect(!document.contains(marker)) }
+        }
+    }
+
     @Test func imdsStubDoesNotDuplicateInstallation() throws {
         let docs = try CloudInitProvisioner.seedDocuments(
             metadataSource: .imds, noCloudSeedToken: UUID(),
             vmId: "test", hostname: nil, sshAuthorizedKeys: [], userData: "#!/bin/sh\necho tenant",
-            networkAttachments: [], guestAgentRelease: GuestAgentBootstrap.defaultRelease)
+            networkAttachments: [], guestAgentRelease: GuestAgentBootstrap.defaultRelease,
+            guestIdentityRelease: GuestIdentityBootstrap.defaultRelease)
         #expect(docs["user-data"] == "")
     }
 }

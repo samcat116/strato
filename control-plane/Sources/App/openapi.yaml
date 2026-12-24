@@ -11123,6 +11123,16 @@ components:
             Requires Linux/QEMU, cloud-init, Python 3, systemd and HTTPS egress.
             SHA-256 verified; no automatic updates. Distinct from QEMU guest agent
             (qga). Fixed at creation; changing it requires recreation.
+        guestIdentityEnabled:
+          type: boolean
+          default: false
+          description: >-
+            Install Strato's identity daemon through visible first-boot cloud-init,
+            and attach its virtio-vsock channel. Programs in the VM then ask for the
+            VM's SPIFFE certificate at /run/spire/sockets/agent.sock. Default off.
+            Requires Linux/QEMU, cloud-init, Python 3, systemd and HTTPS egress.
+            SHA-256 verified; no automatic updates; cloud-init never carries a key or
+            certificate. Fixed at creation; changing it requires recreation.
         graphicsConsole:
           type: boolean
           default: false
@@ -11367,6 +11377,12 @@ components:
             virtio-vsock channel at creation. Changing requires recreation. This
             does not prove installation or reachability; see guestAgentObservation.
             Distinct from qgaAvailable.
+        guestIdentityEnabled:
+          type: boolean
+          description: >-
+            Whether this VM opted into Strato's identity daemon at creation.
+            Changing requires recreation. This proves neither that the daemon was
+            installed nor that the VM has a certificate.
         graphicsConsole:
           type: boolean
           description: >-
@@ -11403,6 +11419,28 @@ components:
           properties:
             reachable:
               type: boolean
+            checkedAt:
+              type: string
+              format: date-time
+        guestIdentityObservation:
+          type: object
+          description: >-
+            What the VM's host last knew of the identity daemon. Missing or older
+            than 90 seconds means unknown. It says nothing about the VM's
+            certificate.
+          required: [daemon, checkedAt]
+          properties:
+            daemon:
+              type: string
+              enum: [connected, absent, incompatible, unknown]
+              description: >-
+                `connected` means the daemon runs and can reach its host. `absent`
+                means no daemon is connected, because it is not installed, has not
+                started yet, or stopped. `incompatible` means the daemon called with
+                a protocol version that its host does not support.
+            daemonVersion:
+              type: string
+              description: The version that a connected daemon reports.
             checkedAt:
               type: string
               format: date-time

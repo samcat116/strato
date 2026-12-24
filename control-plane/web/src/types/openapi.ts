@@ -6454,6 +6454,11 @@ export interface components {
              */
             guestAgentEnabled: boolean;
             /**
+             * @description Install Strato's identity daemon through visible first-boot cloud-init, and attach its virtio-vsock channel. Programs in the VM then ask for the VM's SPIFFE certificate at /run/spire/sockets/agent.sock. Default off. Requires Linux/QEMU, cloud-init, Python 3, systemd and HTTPS egress. SHA-256 verified; no automatic updates; cloud-init never carries a key or certificate. Fixed at creation; changing it requires recreation.
+             * @default false
+             */
+            guestIdentityEnabled: boolean;
+            /**
              * @description Give the guest a display device and a VNC server, so its framebuffer can be driven from the web UI — what a graphical OS installer needs. Requires a QEMU VM placed on an agent new enough to realize it; rejected for firecracker, which emulates no display device. Fixed at creation: the display lives in the hypervisor process's arguments, so an existing VM cannot gain or lose one.
              * @default false
              */
@@ -6555,6 +6560,8 @@ export interface components {
             tpmEnabled?: boolean;
             /** @description Whether this VM opted into Strato's root guest-agent installation and virtio-vsock channel at creation. Changing requires recreation. This does not prove installation or reachability; see guestAgentObservation. Distinct from qgaAvailable. */
             guestAgentEnabled?: boolean;
+            /** @description Whether this VM opted into Strato's identity daemon at creation. Changing requires recreation. This proves neither that the daemon was installed nor that the VM has a certificate. */
+            guestIdentityEnabled?: boolean;
             /** @description Whether the guest has a display device whose framebuffer the web UI can attach to. Fixed at creation. */
             graphicsConsole?: boolean;
             /** @description Whether the instance metadata service answers this VM. This is the VM's own switch, not the effective answer: a VM on a network with metadata turned off still reports `true` here unless someone turned it off for this VM. Apple Virtualization always reports false because its NAT backend has no metadata transport. */
@@ -6570,6 +6577,18 @@ export interface components {
             /** @description Last read-only Strato vsock probe. Missing or older than 90 seconds means unknown, not reachable. */
             guestAgentObservation?: {
                 reachable: boolean;
+                /** Format: date-time */
+                checkedAt: string;
+            };
+            /** @description What the VM's host last knew of the identity daemon. Missing or older than 90 seconds means unknown. It says nothing about the VM's certificate. */
+            guestIdentityObservation?: {
+                /**
+                 * @description `connected` means the daemon runs and can reach its host. `absent` means no daemon is connected, because it is not installed, has not started yet, or stopped. `incompatible` means the daemon called with a protocol version that its host does not support.
+                 * @enum {string}
+                 */
+                daemon: "connected" | "absent" | "incompatible" | "unknown";
+                /** @description The version that a connected daemon reports. */
+                daemonVersion?: string;
                 /** Format: date-time */
                 checkedAt: string;
             };

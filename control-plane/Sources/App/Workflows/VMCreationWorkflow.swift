@@ -60,6 +60,9 @@ enum VMCreationWorkflow {
             // Strato guest agent (STR-76), distinct from QEMU's qga. Default
             // off; when enabled the QEMU domain gets a fixed-CID vsock device.
             let guestAgentEnabled: Bool?
+            // Strato's identity daemon (STR-172). Default off, and also fixed at
+            // create, because it needs the same vsock device.
+            let guestIdentityEnabled: Bool?
             // Graphics console (issue #566): whether the guest boots with a
             // display device whose framebuffer the web UI can attach to.
             // Defaults false — headless, today's behavior. Fixed at create,
@@ -339,6 +342,7 @@ enum VMCreationWorkflow {
             secureBoot: createRequest.secureBoot ?? false,
             tpmEnabled: createRequest.tpm ?? false,
             guestAgentEnabled: createRequest.guestAgentEnabled ?? false,
+            guestIdentityEnabled: createRequest.guestIdentityEnabled ?? false,
             graphicsConsole: createRequest.graphicsConsole ?? false,
             metadataEnabled: metadataEnabled,
             metadataSource: metadataSource
@@ -386,6 +390,12 @@ enum VMCreationWorkflow {
             throw Abort(
                 .badRequest,
                 reason: "'guestAgentEnabled' is not supported for \(vm.hypervisorType.protocolValue) VMs; use qemu")
+        }
+
+        if vm.guestIdentityEnabled, vm.hypervisorType != .qemu {
+            throw Abort(
+                .badRequest,
+                reason: "'guestIdentityEnabled' is not supported for \(vm.hypervisorType.protocolValue) VMs; use qemu")
         }
 
         // Firecracker emulates no display device at all — it boots a kernel

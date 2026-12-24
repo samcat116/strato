@@ -89,12 +89,14 @@ struct DomainXMLBuilderTests {
         boot: BootSource = .disk(firmware: nil),
         machine: MachineProfile? = nil,
         guestAgentEnabled: Bool = false,
+        guestIdentityEnabled: Bool = false,
         graphics: GraphicsMode? = nil,
         metadataSource: MetadataSource = .iso
     ) -> VMSpec {
         VMSpec(
             cpus: cpus, maxCpus: maxCpus, memoryBytes: memoryBytes, maxMemoryBytes: maxMemoryBytes,
             boot: boot, machine: machine, guestAgentEnabled: guestAgentEnabled,
+            guestIdentityEnabled: guestIdentityEnabled,
             console: ConsoleSpec(graphics: graphics), metadataSource: metadataSource)
     }
 
@@ -552,6 +554,18 @@ struct DomainXMLBuilderTests {
         #expect(xml.contains("<cid auto='no' address='42'/>"))
         #expect(xml.components(separatedBy: "<vsock ").count == 2)
         #expect(!xml.contains("vsock.sock"))
+    }
+
+    @Test("the identity daemon alone, or both daemons, need one vsock device")
+    func guestIdentityVsockDevice() throws {
+        for agent in [false, true] {
+            let spec = Self.spec(guestAgentEnabled: agent, guestIdentityEnabled: true)
+            let xml = try DomainXMLBuilder.build(Self.input(spec: spec, vsockCID: 42))
+            #expect(xml.components(separatedBy: "<vsock ").count == 2)
+            #expect(throws: DomainXMLBuilderError.missingVsockCID) {
+                try DomainXMLBuilder.build(Self.input(spec: spec))
+            }
+        }
     }
 
     @Test("vsock CID and guest-agent opt-in must agree")

@@ -48,7 +48,8 @@ struct SchedulerServiceTests {
         supportsSandboxWorkloads: Bool = false,
         supportsSandboxNetworking: Bool = false,
         supportsVTPM: Bool = false,
-        supportsVsock: Bool = false
+        supportsVsock: Bool = false,
+        supportsVMGuestIdentity: Bool = false
     ) -> SchedulableAgent {
         return SchedulableAgent(
             id: id,
@@ -71,7 +72,8 @@ struct SchedulerServiceTests {
             supportsSandboxWorkloads: supportsSandboxWorkloads,
             supportsSandboxNetworking: supportsSandboxNetworking,
             supportsVTPM: supportsVTPM,
-            supportsVsock: supportsVsock
+            supportsVsock: supportsVsock,
+            supportsVMGuestIdentity: supportsVMGuestIdentity
         )
     }
 
@@ -1010,6 +1012,30 @@ struct SchedulerServiceTests {
         let managed = createTestVM(cpu: 2)
         managed.guestAgentEnabled = true
         #expect(SchedulerService.placementRequirements(for: managed).requiresVsock)
+        #expect(!SchedulerService.placementRequirements(for: managed).requiresVMGuestIdentity)
+    }
+
+    // MARK: - Identity daemon placement (STR-172)
+
+    @Test("A VM with the identity daemon only places on an agent that installs it")
+    func testGuestIdentityPlacement() throws {
+        let vm = createTestVM(cpu: 2)
+        vm.guestIdentityEnabled = true
+        let requirements = SchedulerService.placementRequirements(for: vm)
+        #expect(requirements.requiresVsock)
+
+        let scheduler = SchedulerService(logger: Logger(label: "test"))
+        // An older agent has the device, but would start the VM without the daemon.
+        let older = createTestAgent(id: "older", name: "older", availableCPU: 8, supportsVsock: true)
+        let current = createTestAgent(
+            id: "current", name: "current", availableCPU: 2, supportsVsock: true, supportsVMGuestIdentity: true)
+        #expect(try scheduler.selectAgent(requirements: requirements, from: [older, current]) == "current")
+        do {
+            _ = try scheduler.selectAgent(requirements: requirements, from: [older])
+            Issue.record("Expected vmGuestIdentityUnsatisfied error")
+        } catch SchedulerError.vmGuestIdentityUnsatisfied(let eligibleAgents) {
+            #expect(eligibleAgents == 1)
+        }
     }
 
 }

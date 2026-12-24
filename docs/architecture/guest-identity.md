@@ -309,7 +309,7 @@ Why this shape:
   Every health handshake now requires the sandbox identity, nonce, and protocol
   version before the host trusts the guest.
 - **VM transport: ready behind an opt-in.** A VM created with
-  `guestAgentEnabled` receives a fixed-CID `<vsock model='virtio'>` device from
+  `guestAgentEnabled` or `guestIdentityEnabled` receives a fixed-CID `<vsock model='virtio'>` device from
   `DomainXMLBuilder`; VMs that do not opt in keep their existing PCI topology.
   `VsockCIDAllocator` assigns from the host-global namespace and the VM manifest
   persists each assignment, so collisions across re-adoption and restart are
@@ -349,7 +349,9 @@ knows which guest dialed from the transport.
   call fails with `UNAVAILABLE`, which standard clients retry.
 - `presence` is one silent connection that a VM daemon holds open. It lets the
   host tell a missing or incompatible daemon apart from an issuance or renewal
-  failure, even when nothing in the VM is asking for an identity.
+  failure, even when nothing in the VM is asking for an identity. It stays open
+  while identity is switched off, so an installed daemon never reads as missing.
+  Only a `stream` is refused as `disabled`.
 
 ### The VM daemon
 
@@ -364,6 +366,24 @@ A release publishes `strato-guest-identity-<arch>.tar.gz` and
 `guest-identity-manifest.json`. `GuestIdentityBootstrap` renders the installer,
 which verifies the SHA-256 for a pinned release and never updates the daemon
 afterwards.
+
+`guestIdentityEnabled` on a VM installs the daemon at first boot. It is off by
+default, fixed when the VM is created (it adds a vsock device), and needs a QEMU
+host whose agent offers `workload/vm-guest-identity-v1`. It says only that the VM
+has the daemon. Whether the VM may be issued certificates is a separate setting
+on its workload registration, which can change at any time without touching the VM.
+
+The hosting agent reports the presence connection as
+`guestIdentityObservation { daemon, daemonVersion, checkedAt }`. Daemon trouble
+therefore never looks like an issuance failure:
+
+| `daemon` | Meaning |
+|---|---|
+| `connected` | The daemon is running, and `daemonVersion` says which one |
+| `absent` | No daemon is connected: still booting, not installed, or stopped. Also for up to a minute after the agent restarts |
+| `incompatible` | A daemon connected with a channel version the host doesn't speak |
+
+Clients show an observation older than 90 seconds, or none, as Unknown.
 
 ## Rotation, revocation, migration, and forks
 
@@ -756,9 +776,8 @@ Filed under [#496](https://github.com/samcat116/strato/issues/496):
 7. Sandbox guest control protocol v4 identity channel + in-guest forwarder.
 8. ~~QEMU `vhost-vsock-pci` and host preflight.~~ **Done** — STR-76 (host-global
    CID allocation landed in STR-72).
-9. `strato-guest-identity` daemon for VMs, installed by cloud-init (STR-172). The
-   daemon, its release package and its installer exist. The VM setting that
-   delivers the installer does not yet.
+9. ~~`strato-guest-identity` daemon for VMs, installed by cloud-init, and the VM
+   setting that delivers it.~~ **Done** — STR-172.
 10. Fork/clone identity safety (STR-173). **Done** for registration and archive
     state: forks are new principals and the archive is pinned credential-free.
     The guest-memory fence is done too (STR-382). The fork-side channel, and

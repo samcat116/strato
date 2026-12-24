@@ -105,6 +105,23 @@ for (const [name, width, height] of [["desktop", 1600, 1100], ["mobile", 390, 84
 test.describe("VM workspace behavior", () => {
   test.skip(before, "Baseline capture only");
 
+  for (const [daemon, label] of [["connected", "Connected (version 0.1.3)"], ["absent", "Not connected"], ["incompatible", "Incompatible"]]) {
+    test(`an identity daemon that is ${daemon} reads as "${label}"`, async ({ page }) => {
+      await fixture(page, { vm: {
+        instanceIdentityPrincipalId: "identity-1",
+        spiffeId: "spiffe://strato.local/vm/vm-1",
+        guestIdentityEnabled: true,
+        guestIdentityObservation: {
+          daemon, checkedAt: "2026-10-16T12:00:00Z",
+          ...(daemon === "connected" ? { daemonVersion: "0.1.3" } : {}),
+        },
+      } });
+      await page.goto("/vms/vm-1");
+      await page.locator("summary").filter({ hasText: "Instance identity" }).click();
+      await expect(page.getByText(label, { exact: true })).toBeVisible();
+    });
+  }
+
   test("secondary controls expand by keyboard and console shortcut opens the existing terminal", async ({ page }) => {
     const { mutations } = await fixture(page);
     await page.routeWebSocket(/\/api\/vms\/vm-1\/console$/, ws => ws.send("ready"));
