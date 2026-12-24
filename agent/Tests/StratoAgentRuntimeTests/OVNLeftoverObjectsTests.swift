@@ -52,12 +52,15 @@ final class OVNLeftoverObjectsTests {
             let agent = try await northbound.agent()
             let service: any NetworkServiceProtocol = agent
             #expect(await service.hostUplinkHealth() == .notNeeded)
+            // Unknown rather than broken, or every restart would move gateways.
+            #expect(await service.uplinkReady() == nil)
             // No Open vSwitch here, so the host step has to fail.
             _ = await reconcile([], on: agent)
             guard case .failed = await service.hostUplinkHealth() else {
                 Issue.record("a failed host step was not reported")
                 return
             }
+            #expect(await service.uplinkReady() == false)
         }
     }
 

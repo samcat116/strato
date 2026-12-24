@@ -157,6 +157,7 @@ extension Agent {
         // Registration carries this initial authoritative snapshot, avoiding a
         // placement window before the first heartbeat.
         await manager.refresh()
+        await refreshGatewayFacts()
         dependencyObservationTask = Task { [weak self] in
             await self?.runDependencyObservationLoop()
         }
@@ -231,6 +232,15 @@ extension Agent {
             // Delivery 1 is observation-only. Even a future module accidentally
             // registered as repair-capable receives no lifecycle authority here.
             await dependencyManager.refresh()
+            await refreshGatewayFacts()
         }
+    }
+
+    /// What the control plane needs to know to make this host a gateway (STR-438).
+    private func refreshGatewayFacts() async {
+        guard effectiveNetworkMode == .ovn, let networkService else { return }
+        // Kept when it can't be read: the host doesn't lose its name in OVN.
+        if let name = try? await networkService.chassisName() { chassisName = name }
+        uplinkReady = await networkService.uplinkReady()
     }
 }

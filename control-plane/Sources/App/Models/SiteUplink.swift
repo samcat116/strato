@@ -43,6 +43,18 @@ struct SiteUplinkResponse: Content {
         let isGatewayHost: Bool
         /// False when the host's agent is too old to use the site's settings.
         let isSupported: Bool
+        /// Whether it can do so now: its uplink works and nobody took it offline.
+        let canCarryTraffic: Bool
+    }
+
+    struct ProjectGateway: Content {
+        let projectId: UUID
+        let projectName: String
+        /// Nil for a host outside Strato, and while there is no gateway.
+        let agentId: UUID?
+        /// The host that carries the project's outbound traffic now. Nil while
+        /// there is none.
+        let hostName: String?
     }
 
     let type: SiteUplinkKind?
@@ -51,6 +63,8 @@ struct SiteUplinkResponse: Content {
     let gatewayHostIds: [UUID]?
     /// The site's hosts, ordered by name.
     let hosts: [Host]
+    /// The projects with outbound traffic at this site, ordered by name.
+    let projectGateways: [ProjectGateway]
     /// What keeps the settings from working on every host. Empty when nothing does.
     let warnings: [String]
 }

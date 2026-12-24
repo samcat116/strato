@@ -292,5 +292,7 @@ extension Application {
         migrations.add(CreateSiteUplinkAddresses())
         // STR-433: the uplink settings that a site's hosts share.
         migrations.add(AddSiteUplinkSettings())
+        // STR-438: which hosts can be a project's gateway, and which one is.
+        migrations.add(AddGatewayHostState())
     }
 }

@@ -747,6 +747,12 @@ extension Agent {
             : await reconciler.confirmedAbsences().omittingListed(
                 vms: observed, sandboxes: sandboxes, volumes: volumes, snapshots: snapshots)
         let loadBalancers = await networkService?.observedLoadBalancers()
+        let gateways = await networkService?.currentGateways() ?? [:]
+        let networks = observedNetworkFabric.networks?.map { network in
+            var network = network
+            network.optionalGatewayChassis = gateways[validatedProtocolUUID(network.id)]
+            return network
+        }
         let storageDevices = await storageDeviceInventory.snapshot()
         let resourceCapture = await captureResourceEnforcement(observedVMs: observed, observedSandboxes: sandboxes)
         var report = ObservedStateReport(
@@ -779,7 +785,7 @@ extension Agent {
             // a point in time nothing can recreate (STR-150).
             snapshots: snapshots,
             loadBalancers: loadBalancers,
-            networks: observedNetworkFabric.networks,
+            networks: networks,
             securityGroups: observedNetworkFabric.securityGroups,
             portMemberships: observedNetworkFabric.portMemberships,
             storageDevices: storageDevices,

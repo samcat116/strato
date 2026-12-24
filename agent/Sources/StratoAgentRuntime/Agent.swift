@@ -131,6 +131,10 @@ actor Agent {
     /// each desired-state message and included in every later observed report,
     /// so a persistent failure remains visible between syncs.
     var observedNetworkFabric = NetworkReconcileOutcome.noOpinion
+    /// What OVN calls this host and whether its uplink works, for the heartbeat.
+    /// The dependency observation loop refreshes both.
+    var chassisName: String?
+    var uplinkReady: Bool?
     // What this host's link-local metadata service serves its guests (STR-52),
     // written by the reconciler from each sync's `DesiredVMState.metadata`.
     // Owned here rather than by the reconciler because the guest-facing

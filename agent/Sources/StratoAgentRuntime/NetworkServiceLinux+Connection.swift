@@ -15,6 +15,8 @@ extension NetworkServiceLinux {
         #if os(Linux)
         guard !disconnecting else { throw CancellationError() }
         if isConnected { return }
+        // Doesn't need OVN, and the control plane may be out of reach for now.
+        await uplinkFirewall.resume()
 
         let task: Task<Void, any Error>
         if let connecting {

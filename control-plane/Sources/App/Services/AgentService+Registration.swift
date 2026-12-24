@@ -425,15 +425,21 @@ extension AgentService {
         guard let agentID = UUID(uuidString: message.agentID), observedInventorySessions[agentKey] == session else {
             return
         }
-        try await InventorySessionFence.withLock(agentID: agentID, on: app.db, logger: app.logger) { db in
-            guard try await InventorySessionFence.current(agentID: agentID, on: db) == session else { return }
-            try await self.applyFencedHeartbeat(message, fromAgentKey: agentKey, on: db)
+        let changesGateways = try await InventorySessionFence.withLock(
+            agentID: agentID, on: app.db, logger: app.logger
+        ) { db in
+            guard try await InventorySessionFence.current(agentID: agentID, on: db) == session else { return false }
+            return try await self.applyFencedHeartbeat(message, fromAgentKey: agentKey, on: db)
         }
+        // After the lock: the doorbell reads from the pool, and this lease can be
+        // its only connection.
+        if changesGateways { await syncDesiredState(agentId: agentID.uuidString) }
     }
 
+    /// Returns whether the site's gateway hosts may have changed with it.
     private func applyFencedHeartbeat(
         _ message: AgentHeartbeatMessage, fromAgentKey agentKey: String, on db: any Database
-    ) async throws {
+    ) async throws -> Bool {
         let instant = try await ClusterClock.read(on: db)
         guard let agentUUID = UUID(uuidString: message.agentID),
             let agent = try await Agent.find(agentUUID, on: db)
@@ -441,7 +447,7 @@ extension AgentService {
             app.logger.warning(
                 "Received heartbeat from unknown agent",
                 metadata: ["strato.agent.claimed.id": .string(message.agentID)])
-            return
+            return false
         }
 
         guard agent.identity.key == agentKey else {
@@ -452,7 +458,7 @@ extension AgentService {
                     "strato.agent.claimed.identity": .string(agent.identity.key),
                     "strato.agent.connection.identity": .string(agentKey),
                 ])
-            return
+            return false
         }
 
         // The database row is the registry (issue #261), but the heartbeat
@@ -463,22 +469,33 @@ extension AgentService {
         // cannot overwrite the accepted accounting snapshot. The existing
         // session fence serializes this read/save with reports and reconnects.
         let accepted = try await AgentResourceAdmission.find(agentUUID, on: db)?.state.resources
-        if applyPeriodicAgentState(
+        let stateChanged = applyPeriodicAgentState(
             accepted ?? message.resources,
             dependencyObservations: message.dependencyObservations.values,
             hostResourceTelemetry: message.optionalHostResourceTelemetry,
             to: agent,
             at: instant)
-        {
-            try await saveActiveAgent(agent, on: db)
-        }
+        guard !agent.administrativelyOffline else { return false }
+        let changesGateways = applyGatewayFacts(message, to: agent)
+        if stateChanged || changesGateways { try await saveActiveAgent(agent, on: db) }
 
-        guard !agent.administrativelyOffline else { return }
         // Refresh the agent's presence key so its liveness stays visible
         // cluster-wide, not just to the process holding this socket.
         await refreshAgentPresenceIfNeeded(agentKey: agentKey, on: db)
 
         app.logger.debug("Agent heartbeat updated", metadata: ["strato.agent.id": .string(message.agentID)])
+        return changesGateways
+    }
+
+    /// Absent means that the agent hasn't looked since it started, not that the
+    /// answer is gone. Otherwise every restart would move gateways.
+    private func applyGatewayFacts(_ message: AgentHeartbeatMessage, to agent: Agent) -> Bool {
+        let chassisName = message.optionalChassisName ?? agent.ovnChassisName
+        let uplinkReady = message.optionalUplinkReady ?? agent.uplinkReady
+        guard chassisName != agent.ovnChassisName || uplinkReady != agent.uplinkReady else { return false }
+        agent.ovnChassisName = chassisName
+        agent.uplinkReady = uplinkReady
+        return true
     }
 
     /// Serialize report writes with the operator's durable state transition.

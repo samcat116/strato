@@ -1242,10 +1242,10 @@ single network within a site** (Phase 2).
   that is still there defers both to a later pass.
 - SNAT egress uses an external logical switch with a `localnet` port on a
   configured physnet, mapped to a provider bridge, plus a gateway router port and
-  a default route. The agent binds the gateway router port to its own chassis
-  with a `Gateway_Chassis` row (priority 1) — OVN only programs the centralized
-  SNAT on the chassis holding the gateway port, so without the binding the NAT
-  rule sits unprogrammed and traffic egresses un-NAT'd (issue #372). It requires an **operator-configured, dedicated
+  a default route. The agent binds the gateway router port to chassis with
+  `Gateway_Chassis` rows (its own, or the site's gateway hosts, below) — OVN only
+  programs the centralized SNAT on the chassis holding the gateway port, so
+  without a binding the NAT rule sits unprogrammed and traffic egresses un-NAT'd (issue #372). It requires an **operator-configured, dedicated
   external IP** (`[ovn_uplink] external_cidr` in the agent config) that the host
   does not own — the OVN router port claims that address, so auto-detecting and
   reusing the host's own IP would cause an ARP/address conflict. Without the
@@ -1319,14 +1319,14 @@ single network within a site** (Phase 2).
     for its address.
   - The range must lie inside the gateway's subnet. Routers and floating IPs never
     get the gateway's address.
-  - The choice of gateway hosts is stored and sent, but does not move traffic yet.
-    The network controller's host is still the only gateway (STR-438).
+  - Which of the chosen gateway hosts carries a project's traffic is described
+    under "Gateway hosts" below.
   - An agent that is too old keeps its own configuration, and the site's settings
     name it in a warning.
   - A site without settings behaves as before. The API refuses the types `bgp` and
     `peered` of ADR 0017 (`docs/adr/0017-routed-site-uplinks.md`). Agents can set
-    them up (STR-441), but VMs could then reach services on the hosts, and nothing
-    keeps them away yet (STR-444).
+    up the host's part (STR-441, STR-444), but nothing announces the hosts'
+    addresses yet (STR-443, STR-447).
 - **Routed sites (STR-441).** At a `bgp` or `peered` site the provider bridge has no
   network card. The kernel of each host routes between the bridge and the host's
   upstream links, so `HostUplinkPlan` sets up more than at a LAN site:
@@ -1398,6 +1398,79 @@ single network within a site** (Phase 2).
     working if such an agent becomes the network controller.
   - A logical switch named `ls-uplink` that Strato didn't create is an error on
     the networks that need it. Strato doesn't take it over.
+- **Keeping VMs away from the hosts of a routed site (STR-444).** At a routed site
+  the host's kernel forwards VM traffic, so a VM could connect to whatever
+  listens on any of the site's hosts. The agent loads the nftables table
+  `inet strato_uplink` before it opens that path, and doesn't open it when that
+  fails.
+
+  - The host drops everything that the site's address pools send to it, over any
+    link. It still answers ping and neighbor discovery on the pool's gateway
+    address, and accepts replies to connections that it opened itself. A VM on
+    another host is stopped by the same rule, so no host needs a list of the
+    others.
+  - Two kinds of forwarded traffic count as reaching the host: connections that
+    it redirects, such as ports published by Docker, and connections to a Linux
+    bridge or `veth` device that isn't one of its uplinks, which is where
+    containers are. If an uplink is such a device, name it in `[host_uplink]
+    links`.
+  - Packets from the provider bridge whose source isn't in the pools are dropped.
+    That includes replies from a VM's private address, so private subnets can't be
+    reached from outside at a routed site yet (STR-448).
+  - Other tables stay as they are. nftables runs every table, and a drop in one is
+    final, so Docker's, firewalld's or an operator's rules can't let through what
+    this table drops.
+  - The rules are also saved in `/var/lib/strato/uplink-firewall.nft`. The unit
+    `strato-uplink-firewall.service`, which the agent adds, loads them before the
+    host has a network, and again after `nftables.service` is reloaded or
+    restarted. The agent also watches for changes and puts the rules back, which
+    took under half a second in a slow lab VM. Without systemd, as in a container,
+    the host has no rules between its start and the agent's.
+  - An operator's rule that rewrites the source of VM traffic to the host's own
+    address (masquerading) hides from the other hosts that a VM sent it. Don't
+    masquerade the pools.
+  - `nft list table inet strato_uplink` shows how many packets each rule dropped.
+- **Gateway hosts (STR-438).** Traffic from VMs without a floating IP leaves
+  through one host per project, the project's gateway. At a site with uplink
+  settings, the network controller binds each project router to up to three gateway
+  hosts in priority order (`GatewayChassisPlan`). OVN uses the first one it can
+  reach. When that host fails, OVN moves the gateway to the next by itself, without
+  the agent or the control plane.
+  - **Which hosts.** The control plane sends the hosts that can carry traffic now in
+    `DesiredSiteUplink.gateway_hosts`. A host needs a working uplink, which its
+    agent checks every 15 seconds, including the link of the network card. After a
+    failure it has to work for a minute before the host is used again. Forcing an
+    agent offline takes its host out, and after a resume the agent checks the
+    uplink again first. An agent that is only disconnected changes nothing, because
+    OVN runs without it. A host that is gone for good keeps its place until its
+    agent is forced offline or deregistered.
+    At a routed site the agent doesn't check the links yet. A host that loses all
+    of them normally loses its tunnels too, and then OVN moves its gateways.
+  - **Which order.** Each router ranks the hosts by a hash of its own key and the
+    host's OVN name. That spreads the first choices. A host that joins or leaves
+    moves only the projects that it takes or had, and gets the same ones back when
+    it returns.
+  - The network controller's host comes last. The OVN databases run there, and
+    a host that has lost its connection to them can't take over a gateway. In a lab
+    with OVN 26.03, a normal shutdown of that host would have cut its projects off
+    until it was back. As the last choice, it takes nothing down with it. A site
+    with two hosts therefore sends everything through the other one.
+  - Until the databases are back, a failure of a second host isn't always covered
+    either.
+  - Routers without an uplink address of their own share one address and MAC
+    address, so they all use the same host. Set a range of uplink addresses to
+    spread them.
+  - When no host is usable, the gateways stay where they are.
+  - Open connections break when a gateway moves, because OVN doesn't copy their
+    state between hosts.
+  - The uplink settings show each project's current gateway. OVN's northd writes it
+    to the router port (`hosting-chassis`), and the network controller reports it
+    as `ObservedNetworkState.gateway_chassis`.
+  - An operator's own `Gateway_Chassis` rows are left alone.
+  - A site without uplink settings still has one gateway, the network controller's
+    host. Replacing a failed network controller is manual. Before you take that host
+    down for maintenance, move the role to another host, or the gateways can't be
+    changed.
 - **Removing the uplink:** taking `[ovn_uplink]` out of the config and restarting
   the agent, at a site without uplink settings, tears down what it realized: SNAT
   and floating-IP rules, the default routes, the gateway router port, and the
@@ -1630,8 +1703,8 @@ verification on real multi-node hardware (recipe in
   `logical_ip` in place. Rules carry `logical_port` (`vm-<id>[-n]`) and a
   derived `external_mac` (`02:01:` + the floating address), making the NAT
   **distributed**: the VM's own chassis handles the floating IP and answers
-  external ARP, no gateway-chassis hairpin. The gateway port stays pinned to
-  the controller's chassis (`Gateway_Chassis`) as before for subnet SNAT.
+  external ARP, no gateway-chassis hairpin. The gateway port and its
+  hosts matter only for subnet SNAT.
 - **Dynamic routing (reachability tier 2):** opt-in `[ovn_dynamic_routing]`
   agent config (`enabled`, `redistribute` — default `connected,nat`, `nat` is
   what advertises floating IPs — `vrf_name`, `maintain_vrf`,

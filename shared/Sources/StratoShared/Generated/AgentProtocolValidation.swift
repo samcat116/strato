@@ -1341,11 +1341,35 @@ extension Strato_Agent_V1_DesiredSiteUplink {
         try addressPools.validateProtocol()
         try requireProtocolField(hasGatewayHosts)
         try gatewayHosts.validateProtocol()
+        if hasHosts { try hosts.validateProtocol() }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
         if hasAddressPools { try addressPools.normalizeProtocolValues() }
         if hasGatewayHosts { try gatewayHosts.normalizeProtocolValues() }
+        if hasHosts { try hosts.normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_DesiredSiteUplinkHostsSection {
+    public func validateProtocol() throws {
+        for item in values { try item.validateProtocol() }
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+        for index in values.indices { try values[index].normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_SiteUplinkHost {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasAgentID)
+        try requireProtocolField(UUID(uuidString: agentID) != nil)
+        try requireProtocolField(hasName)
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+        if hasAgentID { agentID = try UUID(protocolString: agentID).uuidString }
     }
 }
 
