@@ -4,9 +4,10 @@ import { useState } from "react";
 import { Plus, UserMinus } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageActions } from "@/components/layout/org-access-page";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { NativeSelect } from "@/components/ui/native-select";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import {
@@ -149,17 +150,14 @@ export function OrganizationMembersSection({
 
   return (
     <Card>
-      <CardHeader className="flex flex-row items-center justify-between space-y-0">
-        <CardTitle className="text-lg font-semibold">
-          Members ({members.length})
-        </CardTitle>
-        {canManage && (
-          <Button size="sm" onClick={() => setAddOpen(true)}>
+      {canManage && (
+        <PageActions>
+          <Button onClick={() => setAddOpen(true)}>
             <Plus />
             Add Member
           </Button>
-        )}
-      </CardHeader>
+        </PageActions>
+      )}
       <CardContent>
         {!canManage && (
           <p className="mb-4 text-sm text-muted-foreground">

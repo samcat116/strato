@@ -1,6 +1,6 @@
 "use client";
 
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { ResourceListControls, useResourceList } from "@/components/ui/resource-list-controls";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
@@ -52,15 +52,6 @@ export default function ImagesPage() {
       />
 
       <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle className="text-lg font-semibold text-foreground">
-            {projectsLoading
-              ? "Loading project…"
-              : currentProject
-                ? `${currentProject.name} Images (${images?.length ?? 0})`
-                : "Images"}
-          </CardTitle>
-        </CardHeader>
         <CardContent>
           {!projectsLoading && !currentProject ? (
             <ProjectRequiredState resource="Images" />

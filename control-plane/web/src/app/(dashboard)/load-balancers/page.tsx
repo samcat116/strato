@@ -9,7 +9,7 @@ import {
   LoadBalancerTargetsDialog,
 } from "@/components/load-balancers";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { ProjectRequiredState } from "@/components/ui/project-required-state";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
@@ -95,15 +95,6 @@ export default function LoadBalancersPage() {
       />
 
       <Card>
-        <CardHeader>
-          <CardTitle className="text-lg font-semibold">
-            {projectsLoading
-              ? "Loading project…"
-              : currentProject
-                ? `${currentProject.name} Load Balancers (${loadBalancers.length})`
-                : "Load Balancers"}
-          </CardTitle>
-        </CardHeader>
         <CardContent>
           {!projectsLoading && !currentProject ? (
             <ProjectRequiredState resource="Load balancers" />
