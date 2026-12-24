@@ -15,7 +15,7 @@ what happens during deploys and failures.
 | Desired-state doorbell | Valkey pub/sub `agent:doorbell` | A single fleet-wide broadcast, not `replica:{id}:`-scoped. Latency optimization only (STR-146) |
 | Policy-set change broadcast | Valkey pub/sub `policy-set:version` | A broadcast, not `replica:{id}:`-scoped — every replica refreshes its compiled Cedar policy set; backstopped by a 30s periodic re-read |
 | Placement reservations, sweep locks | Valkey (`resv:*`, `lock:sweep:*`) | Phase 0 (issue #258) |
-| Minted exec sessions waiting for a client | Valkey `guest-session:{id}:pending` (TTL 60s) | Lets a client attach on another replica than the one that minted; taken atomically, so one replica wins (STR-316). Holds the command and its environment for that minute |
+| Minted exec sessions waiting for a client | Valkey `guest-session:{id}:pending` (TTL 60s) | Lets a client attach on another replica than the one that minted; the attach itself is decided in PostgreSQL, so one client wins (STR-316). Holds the command and its environment for that minute |
 
 The stuck-**convergence** sweep is deliberately absent from that table
 (STR-147). Marking a resource degraded past its deadline is idempotent and
@@ -192,6 +192,9 @@ steps aside and messages go straight to the socket.
 - **No gaps.** A batch without an acknowledgement ends the session: resending
   could repeat bytes, and skipping would lose them. The holder queues at most
   what a browser socket may (`InteractiveOutputLimits`), then ends the session.
+  The edge bounds input the same way (`ExecInputQueue`) and joins small frames
+  that wait. After a failed delivery it drops what waits, so the guest never sees
+  input with a hole in it.
 - **Leases.** The edge renews its sessions every 10 seconds. A holder that hears
   nothing for 60 seconds tells the agent to stop the process. An edge that gets
   no answer for 45 seconds, or hears that the holder forgot the session, tells

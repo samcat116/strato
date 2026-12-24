@@ -104,22 +104,28 @@ struct GuestExecMultiReplicaTests {
     }
 
     @Test(
-        "Two replicas attaching at once start the command once",
-        arguments: [GuestResourceKind.sandbox, .virtualMachine])
-    func onlyOneReplicaWinsTheAttach(kind: GuestResourceKind) async throws {
+        "Two clients attaching at once start the command once",
+        arguments: [GuestResourceKind.sandbox, .virtualMachine], Replica.allCases)
+    func onlyOneClientWinsTheAttach(kind: GuestResourceKind, second: Replica) async throws {
         try await withExecReplicas { replicas in
             let fixture = replicas.fixture
             let session = try await fixture.mint(kind, port: replicas.edgePort, on: replicas.edge)
                 .content.decode(ExecMintResponse.self)
-            async let first = fixture.attach(session, port: replicas.edgePort, on: replicas.edge)
-            async let second = fixture.attach(session, port: replicas.holderPort, on: replicas.edge)
-            let clients = try await [first, second]
+            let secondPort = second == .edge ? replicas.edgePort : replicas.holderPort
+            async let client1 = fixture.attach(session, port: replicas.edgePort, on: replicas.edge)
+            async let client2 = fixture.attach(session, port: secondPort, on: replicas.edge)
+            let clients = try await [client1, client2]
 
             #expect(try await fixture.nextForAgent().type == .guestExecStart)
             try fixture.report(GuestExecStartedMessage(sessionId: session.sessionId))
             var types: [String] = []
             for client in clients { types.append(try await client.nextControlFrame().type) }
             #expect(types.sorted() == ["error", "ready"])
+            if kind == .virtualMachine {
+                // The refused client leaves the other one's presence alone.
+                let live = try await VMExecSessionLimits.list(vmID: fixture.vmID, on: replicas.edge.db)
+                #expect(live.map(\.sessionId) == [UUID(uuidString: session.sessionId)])
+            }
 
             // The next thing the agent hears is the close, not a second start.
             for client in clients { try? await client.close() }
@@ -165,6 +171,50 @@ struct GuestExecMultiReplicaTests {
             await replicas.edge.agentSessionRelay.maintain()
             #expect(try await client.nextControlFrame().type == "error")
             try await client.waitForClose()
+        }
+    }
+
+    @Test(
+        "Input or a resize that can't be delivered ends the session",
+        arguments: [
+            WSFrame.binary(Data("rm -rf cache\n".utf8)), .text(#"{"type":"resize","cols":1,"rows":1}"#),
+        ]
+    )
+    func undeliveredInputEndsSession(frame: WSFrame) async throws {
+        try await withExecReplicas { replicas in
+            let (_, client) = try await openSession(in: replicas)
+            // The replica with the agent forgets the session.
+            await replicas.holder.agentSessionRelay.maintain(now: .now + AgentSessionRelay.leaseDuration)
+            #expect(try await replicas.fixture.nextForAgent().type == .guestExecClose)
+
+            switch frame {
+            case .binary(let data): client.send(binary: data)
+            case .text(let text): client.send(text: text)
+            }
+            #expect(try await client.nextControlFrame().type == "error")
+            try await client.waitForClose()
+        }
+    }
+
+    @Test("A burst of input arrives complete and in order, then its end")
+    func relayedInputKeepsOrder() async throws {
+        try await withExecReplicas { replicas in
+            let (_, client) = try await openSession(in: replicas)
+            var expected = Data()
+            for index in 0..<200 {
+                let chunk = Data("line \(index) ".utf8) + Data(repeating: UInt8(index % 251), count: 9000)
+                expected.append(chunk)
+                client.send(binary: chunk)
+            }
+            client.send(text: #"{"type":"stdin_eof"}"#)
+
+            var received = Data()
+            while true {
+                let input = try await replicas.fixture.nextForAgent().decode(as: GuestExecInputMessage.self)
+                if let data = input.rawData { received.append(data) }
+                if input.eof { break }
+            }
+            #expect(received == expected)
         }
     }
 

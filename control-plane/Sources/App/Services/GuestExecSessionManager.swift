@@ -206,19 +206,11 @@ final class GuestExecSessionManager: @unchecked Sendable {
         }
     }
 
-    /// Win the single attach of a shared session, against every other replica.
-    ///
-    /// A store that can't answer doesn't refuse: this replica knows the session,
-    /// and the sandbox and VM leases in PostgreSQL still allow one attach.
-    func claimPendingSession(sessionId: String) async throws {
-        guard lock.withLock({ pendingSessions[sessionId]?.isShared == true }) else { return }
-        do {
-            guard try await app.coordination.takePendingSession(sessionId) == nil else { return }
-        } catch {
-            return
-        }
-        lock.withLock { _ = pendingSessions.removeValue(forKey: sessionId) }
-        throw GuestExecSessionError.sessionNotFound(sessionId)
+    /// Stop offering an attached session to the other replicas. A copy that
+    /// stays behind expires; PostgreSQL refuses to attach it a second time.
+    func unsharePendingSession(_ session: PendingExecSession) async {
+        guard session.isShared else { return }
+        await app.coordination.removePendingSession(session.sessionId)
     }
 
     /// Check that a session can be attached, without consuming it.
