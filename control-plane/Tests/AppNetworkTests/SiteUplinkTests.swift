@@ -39,13 +39,13 @@ struct SiteUplinkTests {
 
         func set(
             _ gateway: String?, _ gateway6: String? = nil, type: SiteUplinkKind? = .lan, hosts: [UUID]? = nil,
-            shared: String? = nil, shared6: String? = nil, token: String? = nil
+            asNumber: Int64? = nil, shared: String? = nil, shared6: String? = nil, token: String? = nil
         ) async throws -> TestingHTTPResponse {
             try await send(
                 .PUT, "uplink", token: token,
                 body: UpdateSiteUplinkRequest(
-                    type: type, gateway: gateway, gateway6: gateway6, sharedAddress: shared, sharedAddress6: shared6,
-                    gatewayHostIds: hosts))
+                    type: type, gateway: gateway, gateway6: gateway6, asNumber: asNumber, sharedAddress: shared,
+                    sharedAddress6: shared6, gatewayHostIds: hosts))
         }
 
         func setRange(_ cidr: String?, _ cidr6: String? = nil) async throws -> TestingHTTPResponse {
@@ -441,6 +441,7 @@ struct SiteUplinkTests {
             let a = try await fixture.addAgent("a")
             let b = try await fixture.addAgent("b")
             _ = try await fixture.addPool("203.0.113.0/24")
+            #expect(try await fixture.setRange("203.0.113.16/28").status == .ok)
             func refusal(_ shared: String = "192.168.50.100", gateway: String = "203.0.113.1/24") async throws -> String
             {
                 let response = try await fixture.set(gateway, type: .peered, shared: shared)
@@ -555,6 +556,42 @@ struct SiteUplinkTests {
         }
     }
 
+    @Test("A BGP site's hosts get its AS number, need an agent that can announce, and learn when addresses are missing")
+    func bgpSite() async throws {
+        try await withFixture { fixture in
+            func set() async throws -> TestingHTTPResponse {
+                try await fixture.set("203.0.113.1/24", type: .bgp, asNumber: 4_200_000_001)
+            }
+            let current = try await fixture.addAgent("a")
+            let outdated = [AgentProtocolCompatibility.siteUplink, AgentProtocolCompatibility.peeredSite]
+            _ = try await fixture.addAgent("b", capabilities: outdated)
+            let refused = try await set()
+            #expect(refused.status == .conflict)
+            #expect(try refused.content.decode(ErrorBody.self).reason.contains("too old for a BGP site"))
+            try await Agent.query(on: fixture.app.db).filter(\.$name == "b").delete()
+
+            let response = try await set()
+            #expect(response.status == .ok, "\(response.body.string)")
+            let settings = try response.content.decode(SiteUplinkResponse.self)
+            #expect(settings.type == .bgp && settings.asNumber == 4_200_000_001)
+            #expect(settings.warnings == [SiteUplinkAddressService.routedSiteWarning])
+            #expect(settings.staticRoutes.isEmpty)
+            // Unlike at a LAN site, it may lie outside the gateway's subnet.
+            #expect(try await fixture.setRange("198.51.100.16/28").status == .ok)
+            #expect(try await fixture.current().warnings.isEmpty)
+
+            let desired = try #require(try await fixture.desired(current))
+            #expect(desired.uplinkType == .bgp && desired.optionalAsNumber == 4_200_000_001)
+            #expect(desired.addressPools.values == ["198.51.100.16/28"])
+            #expect(desired.optionalPeerSecret == nil && desired.optionalSharedAddress == nil)
+
+            #expect(try await fixture.setRange(nil).status == .ok)
+            #expect(try await fixture.set("203.0.113.1/24").status == .ok)
+            #expect(try await fixture.current().asNumber == nil)
+            #expect(try await fixture.desired(current)?.optionalAsNumber == nil)
+        }
+    }
+
     @Test("Settings that cannot work are refused, and only a site's managers see or change them")
     func validationAndAccess() async throws {
         try await withFixture { fixture in
@@ -567,7 +604,11 @@ struct SiteUplinkTests {
             #expect(try await fixture.set("192.0.2.1/24", type: nil).status == .badRequest)
             #expect(try await fixture.set("192.0.2.1/24", hosts: []).status == .badRequest)
             #expect(try await fixture.set("192.0.2.1/24", hosts: [UUID()]).status == .badRequest)
-            #expect(try await fixture.set("192.0.2.1/24", type: .bgp).status == .badRequest)
+            for number in [nil, 0, 23456, 65535, 4_294_967_295, 4_294_967_296, -1] as [Int64?] {
+                #expect(try await fixture.set("192.0.2.1/24", type: .bgp, asNumber: number).status == .badRequest)
+            }
+            #expect(try await fixture.set("192.0.2.1/24", asNumber: 64512).status == .badRequest)
+            #expect(try await fixture.set(nil, type: nil, asNumber: 64512).status == .badRequest)
             for (gateway6, shared, shared6) in [
                 (nil, nil, nil), (nil, "10.0.0.10/24", nil), ("2001:db8::1/64", "10.0.0.10", nil),
                 (nil, "10.0.0.10", "2001:db8:1::10"), ("2001:db8::1/64", "10.0.0.10", "fe80::10"),

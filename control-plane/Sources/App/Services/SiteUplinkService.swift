@@ -109,15 +109,12 @@ enum SiteUplinkService {
     /// The request with its addresses in canonical form.
     static func validated(_ request: UpdateSiteUplinkRequest) throws -> UpdateSiteUplinkRequest {
         guard let type = request.type else {
-            guard request.gateway == nil, request.gateway6 == nil, request.gatewayHostIds == nil,
-                request.sharedAddress == nil, request.sharedAddress6 == nil
+            guard request.gateway == nil, request.gateway6 == nil, request.asNumber == nil,
+                request.gatewayHostIds == nil, request.sharedAddress == nil, request.sharedAddress6 == nil
             else {
                 throw Abort(.badRequest, reason: "type is required. Leave out every field to remove the settings")
             }
             return request
-        }
-        guard type.isAvailable else {
-            throw Abort(.badRequest, reason: "This version of Strato cannot set up a site of type '\(type.rawValue)'")
         }
         guard let gateway = request.gateway.flatMap(IPv4CIDR.init), (8...30).contains(gateway.prefix),
             gateway.base != gateway.networkAddress, gateway.base.raw != gateway.networkAddress.raw | ~gateway.mask
@@ -137,6 +134,7 @@ enum SiteUplinkService {
             }
             result.gateway6 = "\(gateway6.base)/\(gateway6.prefix)"
         }
+        try validateASNumber(request.asNumber, for: type)
         (result.sharedAddress, result.sharedAddress6) = try sharedAddresses(request)
         if let hostIDs = request.gatewayHostIds {
             guard !hostIDs.isEmpty else {
@@ -145,6 +143,21 @@ enum SiteUplinkService {
             result.gatewayHostIds = Set(hostIDs).sorted { $0.uuidString < $1.uuidString }
         }
         return result
+    }
+
+    private static func validateASNumber(_ number: Int64?, for type: SiteUplinkKind) throws {
+        guard type == .bgp else {
+            guard number == nil else {
+                throw Abort(.badRequest, reason: "Only a site of type 'bgp' has an AS number")
+            }
+            return
+        }
+        // Reserved, and FRR or its neighbors refuse them: RFC 7607, 6793 and 7300.
+        guard let number, (1..<4_294_967_295).contains(number), number != 23456, number != 65535 else {
+            throw Abort(
+                .badRequest,
+                reason: "asNumber must be the AS number of the site's hosts, like 64512. Your routers need another one")
+        }
     }
 
     private static func tooOld(_ names: [String], for type: SiteUplinkKind) -> String {
@@ -170,7 +183,7 @@ enum SiteUplinkService {
 
     /// Refuses a host whose agent can't exchange routes at a routed site.
     static func assertCanJoin(_ site: Site, agentID: UUID, on db: any Database) async throws {
-        guard let type = site.uplinkType, type != .lan, let sql = db as? any SQLDatabase else { return }
+        guard let type = site.uplinkType, type.isRouted, let sql = db as? any SQLDatabase else { return }
         let outdated = try await sql.raw(
             """
             SELECT name FROM agents WHERE id = \(bind: agentID) AND NOT protocol_capabilities::jsonb
@@ -225,6 +238,7 @@ enum SiteUplinkService {
         site.uplinkType = request.type
         site.uplinkGateway = request.gateway
         site.uplinkGateway6 = request.gateway6
+        site.uplinkASNumber = request.asNumber
         site.uplinkGatewayHostIDs = request.gatewayHostIds
         site.uplinkSharedAddress = request.sharedAddress
         site.uplinkSharedAddress6 = request.sharedAddress6
@@ -235,7 +249,7 @@ enum SiteUplinkService {
         }
         try assertRangeFits(site)
         try SiteUplinkPeering.assertOutside(try await addressPools(of: site, on: db), site: site)
-        if let type = request.type, type != .lan {
+        if let type = request.type, type.isRouted {
             let outdated = hosts.filter { $0.supported == false }.map(\.name)
             guard outdated.isEmpty else {
                 throw Abort(.conflict, reason: tooOld(outdated, for: type))
@@ -293,6 +307,9 @@ enum SiteUplinkService {
             if !outdated.isEmpty {
                 warnings.append(tooOld(outdated, for: type))
             }
+            if type.isRouted, site.uplinkCIDR == nil {
+                warnings.append(SiteUplinkAddressService.routedSiteWarning)
+            }
             if !hosts.isEmpty, !hosts.contains(where: { isGatewayHost($0.id, at: site) }) {
                 warnings.append(
                     "None of the chosen gateway hosts is still a member of this site. Choose others, or allow every host."
@@ -323,8 +340,9 @@ enum SiteUplinkService {
         }
         return SiteUplinkResponse(
             type: site.uplinkType, gateway: site.uplinkGateway, gateway6: site.uplinkGateway6,
-            gatewayHostIds: site.uplinkGatewayHostIDs, sharedAddress: site.uplinkSharedAddress,
-            sharedAddress6: site.uplinkSharedAddress6, staticRoutes: staticRoutes,
+            asNumber: site.uplinkASNumber, gatewayHostIds: site.uplinkGatewayHostIDs,
+            sharedAddress: site.uplinkSharedAddress, sharedAddress6: site.uplinkSharedAddress6,
+            staticRoutes: staticRoutes,
             hosts: hosts.map {
                 .init(
                     agentId: $0.id, name: $0.name, isGatewayHost: isGatewayHost($0.id, at: site),

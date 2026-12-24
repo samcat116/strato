@@ -26,6 +26,10 @@ enum SiteUplinkAddressService {
         + "agent's configuration and an external switch of its own, instead of the site's shared uplink switch. "
         + "Set a range before a second project needs external access."
 
+    static let routedSiteWarning =
+        "This site has no range of uplink addresses. Its projects can't reach the outside, and can't be reached, "
+        + "until you set one."
+
     static func outdatedControllerWarning(_ controller: String) -> String {
         "The site's network controller '\(controller)' runs an agent that does not support uplink addresses "
             + "for each project, so projects with external access still share one address. Update that agent."
@@ -394,12 +398,13 @@ enum SiteUplinkAddressService {
                     moveError: hasFailed ? row.moveError : nil)
             }.sorted { ($0.projectName, $0.projectId.uuidString) < ($1.projectName, $1.projectId.uuidString) },
             warning: outdated.map(outdatedControllerWarning)
-                ?? (site.uplinkCIDR == nil ? missingRangeWarning(projects: projects.count) : nil))
+                ?? (site.uplinkCIDR == nil ? missingRangeWarning(site, projects: projects.count) : nil))
     }
 
-    private static func missingRangeWarning(projects: Int) -> String? {
+    private static func missingRangeWarning(_ site: Site, projects: Int) -> String? {
         switch projects {
         case 0: nil
+        case _ where site.uplinkType?.isRouted == true: routedSiteWarning
         case 1: singleProjectWarning
         default: sharedAddressWarning
         }

@@ -15,7 +15,8 @@ enum SiteUplinkKind: String, Codable, Sendable {
         }
     }
 
-    var isAvailable: Bool { self != .bgp }
+    /// Whether the hosts' kernels route the traffic of VMs.
+    var isRouted: Bool { self != .lan }
 }
 
 /// Full-replace (PUT) semantics: without a `type` the settings are removed.
@@ -24,6 +25,9 @@ struct UpdateSiteUplinkRequest: Content, ValidatedRequestBody {
     /// The outside network's gateway with its prefix, e.g. `203.0.113.1/24`.
     var gateway: String?
     var gateway6: String?
+    /// The AS number that the site's hosts share. Only for a BGP site, which
+    /// needs it.
+    var asNumber: Int64?
     /// The address that the hosts share, on their own network. Only for a peered
     /// site, which needs it, and `sharedAddress6` as well if it has `gateway6`.
     var sharedAddress: String?
@@ -71,6 +75,8 @@ struct SiteUplinkResponse: Content {
     let type: SiteUplinkKind?
     let gateway: String?
     let gateway6: String?
+    /// Nil unless it is a BGP site.
+    let asNumber: Int64?
     let gatewayHostIds: [UUID]?
     let sharedAddress: String?
     let sharedAddress6: String?
