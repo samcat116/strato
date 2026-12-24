@@ -343,7 +343,7 @@ fn unpack(root: &Path, body: &mut impl Read) -> Result<u64> {
 fn stay_inside(root: &Path, directory: &Path) -> Result<()> {
     let root = root.canonicalize().map_err(at(root))?;
     let directory = directory.canonicalize().map_err(at(directory))?;
-    if directory.starts_with(&root) {
+    if directory.starts_with(root) {
         return Ok(());
     }
     fail(
