@@ -21,6 +21,8 @@ pub mod convergence;
 pub mod convergence_command;
 #[cfg(target_os = "linux")]
 pub mod convergence_linux;
+#[cfg(unix)]
+pub mod files;
 pub mod identity;
 pub mod identity_channel;
 #[cfg(target_os = "linux")]
