@@ -48,10 +48,16 @@ public enum OVNNaming {
     public static func switchRouterPortName(networkId: UUID) -> String {
         "lsp-\(networkId.uuidString.lowercased())-router"
     }
+    /// The site's uplink switch, which every router with an uplink address of
+    /// its own joins.
+    public static let uplinkSwitchName = "ls-uplink"
+    public static let uplinkLocalnetPortName = "ln-uplink"
+    /// The external switch of a router that is not on the uplink switch.
     public static func externalSwitchName(routerKey: String) -> String { "ls-ext-\(routerKey)" }
     public static func externalRouterPortName(routerKey: String) -> String { "lrp-ext-\(routerKey)" }
-    /// The `type=router` switch port peering the external switch to the router's
-    /// gateway port (the external-side counterpart of a tenant switch port).
+    /// The `type=router` switch port peering the uplink switch, or the router's
+    /// own external switch, to the router's gateway port (the external-side
+    /// counterpart of a tenant switch port).
     public static func externalSwitchRouterPortName(routerKey: String) -> String {
         "\(externalSwitchRouterPortPrefix)\(routerKey)-router"
     }
@@ -350,6 +356,9 @@ public struct DesiredRouter: Equatable, Sendable {
     public let snatSubnets: [String]
     /// Floating IPs to realize as `dnat_and_snat` rules on this router.
     public let dnatRules: [DesiredDNATRule]
+    /// Whether the router joins the site's uplink switch or has an external
+    /// switch to itself. See `NetworkReconciler.plan` for which one it gets.
+    public let usesUplinkSwitch: Bool
     /// This router's own addresses on the uplink, from the site's range. Nil
     /// uses the ones in `[ovn_uplink]`, which only one router at a site can hold.
     public let uplinkAddress: String?
@@ -357,7 +366,8 @@ public struct DesiredRouter: Equatable, Sendable {
 
     public init(
         name: String, routerKey: String, ports: [DesiredRouterPort], snatSubnets: [String],
-        dnatRules: [DesiredDNATRule] = [], uplinkAddress: String? = nil, uplinkAddress6: String? = nil
+        dnatRules: [DesiredDNATRule] = [], uplinkAddress: String? = nil, uplinkAddress6: String? = nil,
+        usesUplinkSwitch: Bool = false
     ) {
         self.name = name
         self.routerKey = routerKey
@@ -366,17 +376,23 @@ public struct DesiredRouter: Equatable, Sendable {
         self.dnatRules = dnatRules
         self.uplinkAddress = uplinkAddress
         self.uplinkAddress6 = uplinkAddress6
+        self.usesUplinkSwitch = usesUplinkSwitch
     }
 
     /// Whether this router needs an external uplink attachment (any NAT — a
     /// floating IP needs the uplink exactly like subnet SNAT does).
     public var needsUplink: Bool { !snatSubnets.isEmpty || !dnatRules.isEmpty }
-    public var externalSwitchName: String { OVNNaming.externalSwitchName(routerKey: routerKey) }
+    /// The switch that connects this router to the provider network.
+    public var externalSwitchName: String {
+        usesUplinkSwitch ? OVNNaming.uplinkSwitchName : OVNNaming.externalSwitchName(routerKey: routerKey)
+    }
     public var externalRouterPortName: String { OVNNaming.externalRouterPortName(routerKey: routerKey) }
     public var externalSwitchRouterPortName: String {
         OVNNaming.externalSwitchRouterPortName(routerKey: routerKey)
     }
-    public var localnetPortName: String { OVNNaming.localnetPortName(routerKey: routerKey) }
+    public var localnetPortName: String {
+        usesUplinkSwitch ? OVNNaming.uplinkLocalnetPortName : OVNNaming.localnetPortName(routerKey: routerKey)
+    }
 }
 
 /// The complete desired OVN L3 topology for one agent, derived purely from the
@@ -407,6 +423,7 @@ public struct NetworkTopologyPlan: Equatable, Sendable {
         var routerPortNames = Set<String>()
         var switchRouterPortNames = Set<String>()
         var externalSwitchNames = Set<String>()
+        var routerKeysOnOwnSwitch = Set<String>()
         var snatRules = Set<SNATRuleKey>()
         var dnatRules = Set<DNATRuleKey>()
 
@@ -418,6 +435,7 @@ public struct NetworkTopologyPlan: Equatable, Sendable {
             }
             if router.needsUplink, !withdrawn.contains(router.name) {
                 externalSwitchNames.insert(router.externalSwitchName)
+                if !router.usesUplinkSwitch { routerKeysOnOwnSwitch.insert(router.routerKey) }
                 routerPortNames.insert(router.externalRouterPortName)
                 switchRouterPortNames.insert(router.externalSwitchRouterPortName)
                 for subnet in router.snatSubnets {
@@ -442,7 +460,8 @@ public struct NetworkTopologyPlan: Equatable, Sendable {
             serviceLocalPortNames: Set(
                 switches.compactMap { $0.serviceLocalPort?.name }
                     + switches.compactMap { $0.resolverPort?.name }),
-            tenantSwitchNames: Set(switches.map(\.name)))
+            tenantSwitchNames: Set(switches.map(\.name)),
+            routerKeysOnOwnSwitch: routerKeysOnOwnSwitch)
     }
 }
 
@@ -481,6 +500,7 @@ public struct ObservedNetworkTopology: Equatable, Sendable {
     public var routerNames: Set<String>
     public var routerPortNames: Set<String>
     public var switchRouterPortNames: Set<String>
+    /// The site's uplink switch and the external switches of single routers.
     public var externalSwitchNames: Set<String>
     public var snatRules: Set<SNATRuleKey>
     public var dnatRules: Set<DNATRuleKey>
@@ -492,6 +512,9 @@ public struct ObservedNetworkTopology: Equatable, Sendable {
     /// itself, or `DHCP_Options` rows that outlived it. Both are root tables, so
     /// nothing in OVN collects either once the network is gone (STR-387).
     public var tenantSwitchNames: Set<String>
+    /// The routers connected through an external switch of their own. Says how
+    /// objects are connected rather than naming one, so teardown ignores it.
+    public var routerKeysOnOwnSwitch: Set<String>
 
     public init(
         routerNames: Set<String> = [],
@@ -501,7 +524,8 @@ public struct ObservedNetworkTopology: Equatable, Sendable {
         snatRules: Set<SNATRuleKey> = [],
         dnatRules: Set<DNATRuleKey> = [],
         serviceLocalPortNames: Set<String> = [],
-        tenantSwitchNames: Set<String> = []
+        tenantSwitchNames: Set<String> = [],
+        routerKeysOnOwnSwitch: Set<String> = []
     ) {
         self.routerNames = routerNames
         self.routerPortNames = routerPortNames
@@ -511,6 +535,7 @@ public struct ObservedNetworkTopology: Equatable, Sendable {
         self.dnatRules = dnatRules
         self.serviceLocalPortNames = serviceLocalPortNames
         self.tenantSwitchNames = tenantSwitchNames
+        self.routerKeysOnOwnSwitch = routerKeysOnOwnSwitch
     }
 
     public var isEmpty: Bool {
@@ -529,6 +554,7 @@ public struct ObservedNetworkTopology: Equatable, Sendable {
         dnatRules.formUnion(other.dnatRules)
         serviceLocalPortNames.formUnion(other.serviceLocalPortNames)
         tenantSwitchNames.formUnion(other.tenantSwitchNames)
+        routerKeysOnOwnSwitch.formUnion(other.routerKeysOnOwnSwitch)
     }
 }
 
@@ -597,7 +623,14 @@ public enum NetworkReconciler {
     ///   on its router — outbound internet.
     /// * A router-key group with no gatewayed network yields no router (nothing
     ///   to route). Output is fully sorted, so the plan is deterministic.
-    public static func plan(networks: [DesiredNetworkState]) -> NetworkTopologyPlan {
+    /// * A router with an uplink address of its own joins the site's uplink
+    ///   switch. Without one it would claim the same address and MAC as other
+    ///   routers there, so it gets an external switch to itself.
+    /// * A router in `routerKeysOnOwnSwitch` stays on its own switch, address or
+    ///   not. Moving one that carries traffic is STR-439.
+    public static func plan(
+        networks: [DesiredNetworkState], routerKeysOnOwnSwitch: Set<String> = []
+    ) -> NetworkTopologyPlan {
         // Sorted by (name, id): names are unique only within a project (issue
         // #765), so name alone is not a total order and Swift's sort is not
         // stable — two same-named networks would order arbitrarily.
@@ -723,6 +756,7 @@ public enum NetworkReconciler {
             // No gatewayed network in this group → no router to create.
             guard !ports.isEmpty else { continue }
 
+            let uplinkAddress = members.lazy.compactMap(\.optionalUplinkAddress).first
             routers.append(
                 DesiredRouter(
                     name: OVNNaming.routerName(routerKey: routerKey),
@@ -730,8 +764,9 @@ public enum NetworkReconciler {
                     ports: ports,
                     snatSubnets: snatSubnets,
                     dnatRules: dnatRules.sorted { $0.externalIP < $1.externalIP },
-                    uplinkAddress: members.lazy.compactMap(\.optionalUplinkAddress).first,
-                    uplinkAddress6: members.lazy.compactMap(\.optionalUplinkAddress6).first))
+                    uplinkAddress: uplinkAddress,
+                    uplinkAddress6: members.lazy.compactMap(\.optionalUplinkAddress6).first,
+                    usesUplinkSwitch: uplinkAddress != nil && !routerKeysOnOwnSwitch.contains(routerKey)))
         }
 
         return NetworkTopologyPlan(switches: switches, routers: routers)
@@ -753,6 +788,7 @@ public enum NetworkReconciler {
                 OVNNaming.switchRouterPortName(networkId: validatedProtocolUUID(network.networkID)))
             protected.routerNames.insert(routerName)
             protected.externalSwitchNames.insert(OVNNaming.externalSwitchName(routerKey: network.routerKey))
+            protected.externalSwitchNames.insert(OVNNaming.uplinkSwitchName)
             protected.routerPortNames.insert(OVNNaming.externalRouterPortName(routerKey: network.routerKey))
             protected.switchRouterPortNames.insert(
                 OVNNaming.externalSwitchRouterPortName(routerKey: network.routerKey))
@@ -995,6 +1031,8 @@ public enum NetworkReconciler {
             return servicePortOwners(name, in: networks)
         case .switchRouterPort(let name), .routerPort(let name):
             return routerPortOwners(name, in: networks)
+        case .externalSwitch(OVNNaming.uplinkSwitchName):
+            return Set(networks.filter(\.externalAccess).map { validatedProtocolUUID($0.networkID) })
         case .externalSwitch(let name):
             return Set(
                 networks.filter {
@@ -1026,8 +1064,9 @@ public protocol NetworkActuator: Sendable {
     func ensureRouter(_ router: DesiredRouter) async throws
     /// Create the tenant router port and its peering `type=router` switch port.
     func ensureRouterPort(_ port: DesiredRouterPort, onRouter routerName: String) async throws
-    /// Ensure the external uplink attachment (external switch + localnet + a
-    /// gateway router port) for a router that needs SNAT. Anything but `.ready`
+    /// Ensure the external uplink attachment (the uplink switch or the router's
+    /// own external switch, its localnet port, and a gateway router port) for a
+    /// router that needs SNAT. Anything but `.ready`
     /// skips NAT this pass; `.withdrawn` also tears down what is there. Must
     /// not remove anything itself: only the reconciler knows what is protected.
     func ensureUplink(for router: DesiredRouter) async throws -> UplinkState
@@ -1089,7 +1128,12 @@ extension NetworkReconciler {
         protected: ProtectedTopology = ProtectedTopology()
     ) async throws -> [ReconcileStepFailure] {
         for network in networks { try network.validateProtocol() }
-        let topology = plan(networks: networks)
+        // Only assigned addresses let a router use the uplink switch or take an
+        // address another router had, so other syncs don't pay for this snapshot.
+        let before =
+            networks.contains(where: { $0.optionalUplinkAddress != nil })
+            ? try await actuator.observeTopology() : nil
+        let topology = plan(networks: networks, routerKeysOnOwnSwitch: before?.routerKeysOnOwnSwitch ?? [])
         var failures: [ReconcileStepFailure] = []
 
         for desired in topology.switches {
@@ -1126,12 +1170,9 @@ extension NetworkReconciler {
             }
         }
 
-        // Only assigned addresses move between routers, so the others don't pay
-        // for a second snapshot.
-        if topology.routers.contains(where: { $0.uplinkAddress != nil }) {
-            let obsoleteGatewayPorts = teardownActions(
-                desired: topology, observed: try await actuator.observeTopology(), protected: protected
-            ).filter(\.removesGatewayPort)
+        if let before {
+            let obsoleteGatewayPorts = teardownActions(desired: topology, observed: before, protected: protected)
+                .filter(\.removesGatewayPort)
             failures += await tearDown(obsoleteGatewayPorts, networks: networks, actuator: actuator, logger: logger)
         }
 
