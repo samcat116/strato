@@ -322,11 +322,10 @@ struct SandboxController: RouteCollection {
         let enabled = try req.content.decode(GuestCertificateIssuanceRequest.self).enabled
         let trustDomain =
             enabled
-            ? try await GuestCertificatePolicy.trustDomain(
-                forProject: sandbox.$project.id, authority: req.application.guestCertificateAuthority, on: req.db)
+            ? try await GuestCertificatePolicy.trustDomain(forProject: sandbox.$project.id, req: req)
             : nil
 
-        try await req.db.transaction { db in
+        let changed = try await req.db.transaction { db -> GuestIdentityAudit.Subject? in
             guard try await sandbox.lockAndRefresh(on: db), sandbox.desiredStatus != .absent else {
                 throw Abort(.conflict, reason: "Sandbox is being deleted")
             }
@@ -334,7 +333,14 @@ struct SandboxController: RouteCollection {
                 let registration = try await WorkloadRegistration.query(on: db)
                     .filter(\.$sandbox.$id == sandboxID).first()
             else { throw Abort(.conflict, reason: "This sandbox's identity has been revoked") }
-            try await registration.setCertificateIssuance(inTrustDomain: trustDomain, on: db)
+            guard try await registration.setCertificateIssuance(inTrustDomain: trustDomain, on: db) else {
+                return nil
+            }
+            return try await GuestIdentityAudit.Subject(
+                .init(sandbox), spiffeID: registration.certificateSPIFFEID, on: db)
+        }
+        if let changed {
+            await GuestIdentityAudit.issuanceChanged(to: enabled, for: changed, req: req)
         }
         if let agentID = sandbox.hypervisorId {
             await req.application.agentService.syncDesiredState(agentId: agentID)
