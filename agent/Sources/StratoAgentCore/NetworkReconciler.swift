@@ -731,15 +731,16 @@ public enum NetworkReconciler {
                     // VM's chassis. Gated on `externalAccess` — an isolated
                     // (`-internal`) router must never grow an uplink, and the
                     // control plane rejects attaching to no-egress networks.
-                    for fip in network.floatingIPs.values {
+                    // One that leads to a load balancer is an address of the
+                    // load balancer instead (`LoadBalancerReconciler`).
+                    let balanced = Set(network.loadBalancers.values.map(\.vip))
+                    for fip in network.floatingIPs.values where !balanced.contains(fip.logicalIp) {
                         let logicalPort: String?
                         if fip.hasVmID, fip.hasNicIndex {
                             logicalPort = OVNNaming.vmPortName(
                                 vmId: fip.vmID, nicIndex: Int(fip.nicIndex))
                         } else {
-                            // A floating IP targeting an LB VIP is centralized
-                            // router NAT; there is no single backend LSP or MAC
-                            // to pin distributed NAT to.
+                            // Without a VM's port the NAT stays on the gateway host.
                             logicalPort = nil
                         }
                         dnatRules.append(

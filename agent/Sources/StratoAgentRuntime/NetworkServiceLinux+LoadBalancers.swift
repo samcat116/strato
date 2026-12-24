@@ -48,6 +48,7 @@ extension NetworkServiceLinux: LoadBalancerActuator {
 
     func ensureLoadBalancer(
         _ desired: DesiredLoadBalancer,
+        outsideAddresses: [String],
         networkID: UUID,
         routerName: String,
         switchNames: Set<String>,
@@ -60,7 +61,7 @@ extension NetworkServiceLinux: LoadBalancerActuator {
 
         let externalIDs = Self.loadBalancerExternalIDs(desired, networkID: networkID)
         let initialRow = Self.makeLoadBalancerRow(
-            desired, healthChecks: [], externalIDs: externalIDs)
+            desired, outsideAddresses: outsideAddresses, healthChecks: [], externalIDs: externalIDs)
         let rowUUID: String
         var current: OVNLoadBalancer?
         if let existing {
@@ -77,9 +78,9 @@ extension NetworkServiceLinux: LoadBalancerActuator {
         }
 
         let healthCheckUUIDs = try await reconcileHealthChecks(
-            for: desired, loadBalancerUUID: rowUUID, manager: ovnManager)
+            for: desired, outsideAddresses: outsideAddresses, loadBalancerUUID: rowUUID, manager: ovnManager)
         let wanted = Self.makeLoadBalancerRow(
-            desired, healthChecks: healthCheckUUIDs, externalIDs: externalIDs)
+            desired, outsideAddresses: outsideAddresses, healthChecks: healthCheckUUIDs, externalIDs: externalIDs)
         if current == nil {
             current = try await ovnManager.getLoadBalancers().first { $0.uuid == rowUUID }
         }
@@ -155,6 +156,7 @@ extension NetworkServiceLinux: LoadBalancerActuator {
 
     func reconcileHealthChecks(
         for desired: DesiredLoadBalancer,
+        outsideAddresses: [String],
         loadBalancerUUID: String,
         manager: OVNManager
     ) async throws -> [String] {
@@ -171,9 +173,8 @@ extension NetworkServiceLinux: LoadBalancerActuator {
             return []
         }
 
-        let byListener = Dictionary(grouping: existing) {
-            $0.external_ids?[Self.loadBalancerListenerIDKey] ?? ""
-        }
+        // OVN finds the check of an address and port by comparing `vip`.
+        let byVIP = Dictionary(grouping: existing, by: \.vip)
         let options = [
             "interval": String(desired.healthCheck.intervalSeconds),
             "timeout": String(desired.healthCheck.timeoutSeconds),
@@ -181,7 +182,9 @@ extension NetworkServiceLinux: LoadBalancerActuator {
             "failure_count": String(desired.healthCheck.failureThreshold),
         ]
         var retained: [String] = []
-        for listener in desired.listeners.values {
+        for (listener, address) in desired.listeners.values.flatMap({ listener in
+            ([desired.vip] + outsideAddresses).map { (listener, $0) }
+        }) {
             let listenerID = listener.id
             let externalIDs = [
                 Self.managedKey: Self.managedValue,
@@ -189,16 +192,14 @@ extension NetworkServiceLinux: LoadBalancerActuator {
                 Self.loadBalancerListenerIDKey: listenerID,
             ]
             let wanted = OVNLoadBalancerHealthCheck(
-                vip: "\(desired.vip):\(listener.port)",
+                vip: "\(address):\(listener.port)",
                 options: options,
                 external_ids: externalIDs)
-            let candidates = (byListener[listenerID] ?? []).sorted {
+            let candidates = (byVIP[wanted.vip] ?? []).sorted {
                 ($0.uuid ?? "") < ($1.uuid ?? "")
             }
             if let keep = candidates.first, let uuid = keep.uuid {
-                if keep.vip != wanted.vip || keep.options != options
-                    || keep.external_ids != externalIDs
-                {
+                if keep.options != options || keep.external_ids != externalIDs {
                     try await manager.updateLoadBalancerHealthCheck(uuid: uuid, wanted)
                 }
                 retained.append(uuid)
@@ -233,14 +234,17 @@ extension NetworkServiceLinux: LoadBalancerActuator {
 
     static func makeLoadBalancerRow(
         _ desired: DesiredLoadBalancer,
+        outsideAddresses: [String] = [],
         healthChecks: [String],
         externalIDs: [String: String]
     ) -> OVNLoadBalancer {
         var vips: [String: String] = [:]
         for listener in desired.listeners.values {
-            vips["\(desired.vip):\(listener.port)"] = desired.backends.values
-                .map { "\($0.ipAddress):\(listener.backendPort)" }
-                .joined(separator: ",")
+            for address in [desired.vip] + outsideAddresses {
+                vips["\(address):\(listener.port)"] = desired.backends.values
+                    .map { "\($0.ipAddress):\(listener.backendPort)" }
+                    .joined(separator: ",")
+            }
         }
         var mappings: [String: String] = [:]
         for backend in desired.backends.values {
@@ -255,6 +259,10 @@ extension NetworkServiceLinux: LoadBalancerActuator {
             protocolType: desired.protocolName,
             health_check: healthChecks,
             ip_port_mappings: desired.healthCheck.enabled ? mappings : [:],
+            // By default a router answers ARP only for addresses in its port's
+            // subnet. A floating IP can come from another range, and at a routed
+            // site the port's subnet is its own address alone.
+            options: outsideAddresses.isEmpty ? [:] : ["neighbor_responder": "all"],
             external_ids: externalIDs)
     }
 

@@ -1139,15 +1139,25 @@ options) + shipping FRR on egress hosts, not a custom agent.
 
 At a routed site ([ADR 0017](../adr/0017-routed-site-uplinks.md)) each host
 announces exactly the addresses that live on it (STR-443): the floating IPs of the
-VMs that run there, and the uplink addresses of the projects whose gateway is
-active there. When a VM or a gateway moves, its address goes with it.
+VMs that run there, and for each project whose gateway is active there, its uplink
+address and the floating IPs of its load balancers. When a VM or a gateway moves,
+its addresses go with it.
 
 - **Advertiser routers.** The site's network controller gives every host one OVN
   router, `adv-<chassis>`, tied to that host (`options:chassis`) and connected to
   the uplink switch. It has no address and carries no traffic. With
-  `dynamic-routing-redistribute=nat` and `-local-only=true`, OVN on that host
+  `dynamic-routing-redistribute=lb,nat` and `-local-only=true`, OVN on that host
   writes the host's own addresses to kernel table 4200 as blackhole routes. They
   are there to be announced. Traffic never uses that table.
+- **Load balancers.** A floating IP that leads to a load balancer is an address of
+  the load balancer in OVN, not a NAT rule (STR-445). NAT to the load balancer's
+  inside address can't work: no port has that address, so OVN drops the packet
+  after the translation. OVN lists the inside address in table 4200 as well, and
+  FRR's filter keeps it on the host.
+- **A load balancer without healthy backends** stays announced, and connections to it
+  time out. Its floating IP is announced from the time it is attached until it is
+  detached. Withdrawing it on failed health checks would make every router follow
+  the health of an application, and the client couldn't connect either way.
 - **FRR** announces table 4200 and filters it. The table is the only thing the two
   sides share, so something else can fill it later. ADR 0017 expects that for very
   large sites, because OVN stores a row for every address on every host.
