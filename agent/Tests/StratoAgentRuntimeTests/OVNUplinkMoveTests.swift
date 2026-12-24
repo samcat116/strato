@@ -314,6 +314,8 @@ extension OVNUplinkSwitchTests {
             #expect(observed["a"]?.optionalFailedMoveAttempt == 0)
             #expect(observed["a"]?.moveError.contains("theirs") == true)
             #expect(observed["b"]?.moveError.contains("VLAN") == true)
+            // The uplink switch keeps nothing that is set on it until a project is there.
+            #expect(observed["b"]?.moveError.contains("Change those of ln-ext-b") == true)
             #expect(try await manager.getLogicalSwitchPort(named: "ln-uplink")?.tag == nil)
 
             // Nobody has to ask for another attempt.

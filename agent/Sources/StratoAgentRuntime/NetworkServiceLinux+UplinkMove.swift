@@ -316,7 +316,7 @@ extension NetworkServiceLinux {
             try await ovnManager.getLogicalSwitch(named: OVNNaming.uplinkSwitchName)?.ports == [sharedID]
         else {
             return "the VLAN tag or options of port \(own.name) differ from those of \(shared.name). "
-                + "Set them the same first"
+                + (takingOverVLAN ? "Set them the same first" : "Change those of \(own.name) to match first")
         }
         // Nobody uses the uplink switch yet, so it takes them over.
         try await ovnManager.updateLogicalSwitchPort(
