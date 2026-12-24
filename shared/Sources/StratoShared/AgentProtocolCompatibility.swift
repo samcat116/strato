@@ -12,6 +12,7 @@ public enum AgentProtocolCompatibility {
         offer.major = major
         offer.capabilities = [
             hostRuntimeDependencies, siteUplinkDependency, siteUplink, uplinkAddresses, uplinkSwitchMove, peeredSite,
+            bgpSite,
         ]
         return offer
     }
@@ -47,6 +48,12 @@ public enum AgentProtocolCompatibility {
     /// part in their shared address (STR-447). An agent without this capability
     /// sets up its routed uplink there, but no other host learns its addresses.
     public static let peeredSite = "network/peered-site-v1"
+
+    /// The agent announces the site's addresses, and the networks in
+    /// `DesiredSiteUplink.announced_networks`, to the upstream routers of a BGP
+    /// site (STR-448). An agent without this capability ignores those networks,
+    /// and as the network controller it takes their routers' settings off again.
+    public static let bgpSite = "network/bgp-site-v1"
 
     /// Errors intentionally contain no remote values: callers can log them
     /// without leaking arbitrary peer-controlled contents.

@@ -114,6 +114,15 @@ extension Strato_Agent_V1_SiteUplinkType {
     }
 }
 
+extension Strato_Agent_V1_NetworkAnnouncementType {
+    func validateProtocol() throws {
+        switch self {
+        case .unspecified, .UNRECOGNIZED: throw AgentProtocolDecodeError.invalidField
+        default: break
+        }
+    }
+}
+
 extension Strato_Agent_V1_VMMigrationRole {
     func validateProtocol() throws {
         switch self {
@@ -1352,12 +1361,14 @@ extension Strato_Agent_V1_DesiredSiteUplink {
         try requireProtocolField(hasGatewayHosts)
         try gatewayHosts.validateProtocol()
         if hasHosts { try hosts.validateProtocol() }
+        if hasAnnouncedNetworks { try announcedNetworks.validateProtocol() }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
         if hasAddressPools { try addressPools.normalizeProtocolValues() }
         if hasGatewayHosts { try gatewayHosts.normalizeProtocolValues() }
         if hasHosts { try hosts.normalizeProtocolValues() }
+        if hasAnnouncedNetworks { try announcedNetworks.normalizeProtocolValues() }
     }
 }
 
@@ -1380,6 +1391,32 @@ extension Strato_Agent_V1_SiteUplinkHost {
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
         if hasAgentID { agentID = try UUID(protocolString: agentID).uuidString }
+    }
+}
+
+extension Strato_Agent_V1_DesiredSiteUplinkAnnouncedNetworksSection {
+    public func validateProtocol() throws {
+        for item in values { try item.validateProtocol() }
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+        for index in values.indices { try values[index].normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_SiteUplinkAnnouncedNetwork {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasNetworkID)
+        try requireProtocolField(UUID(uuidString: networkID) != nil)
+        try requireProtocolField(hasAnnouncementType)
+        try announcementType.validateProtocol()
+        try requireProtocolField(hasRouteTable)
+        try requireProtocolField(hasSubnet)
+        try requireProtocolField(hasNextHop)
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+        if hasNetworkID { networkID = try UUID(protocolString: networkID).uuidString }
     }
 }
 

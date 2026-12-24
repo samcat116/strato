@@ -635,10 +635,11 @@ public enum NetworkReconciler {
     /// * A router with an uplink address of its own joins the site's uplink
     ///   switch. Without one it would claim the same address and MAC as other
     ///   routers there, so it gets an external switch to itself.
+    /// * Floating IPs on a network in `announced` stay on the gateway host.
     /// * A router in `routerKeysOnOwnSwitch` stays on its own switch, address or
     ///   not. `UplinkSwitchMove` moves one that carries traffic.
     public static func plan(
-        networks: [DesiredNetworkState], routerKeysOnOwnSwitch: Set<String> = []
+        networks: [DesiredNetworkState], routerKeysOnOwnSwitch: Set<String> = [], announced: Set<UUID> = []
     ) -> NetworkTopologyPlan {
         // Sorted by (name, id): names are unique only within a project (issue
         // #765), so name alone is not a total order and Swift's sort is not
@@ -743,9 +744,13 @@ public enum NetworkReconciler {
                     // One that leads to a load balancer is an address of the
                     // load balancer instead (`LoadBalancerReconciler`).
                     let balanced = Set(network.loadBalancers.values.map(\.vip))
+                    // The VM's own host would also translate its answers to
+                    // clients that reached it at its private address, which only
+                    // an announced network has. The gateway host knows them apart.
+                    let isAnnounced = announced.contains(validatedProtocolUUID(network.networkID))
                     for fip in network.floatingIPs.values where !balanced.contains(fip.logicalIp) {
                         let logicalPort: String?
-                        if fip.hasVmID, fip.hasNicIndex {
+                        if fip.hasVmID, fip.hasNicIndex, !isAnnounced {
                             logicalPort = OVNNaming.vmPortName(
                                 vmId: fip.vmID, nicIndex: Int(fip.nicIndex))
                         } else {
@@ -1129,7 +1134,8 @@ extension NetworkReconciler {
         networks: [DesiredNetworkState],
         actuator: any NetworkActuator,
         logger: Logger,
-        protected: ProtectedTopology = ProtectedTopology()
+        protected: ProtectedTopology = ProtectedTopology(),
+        announced: Set<UUID> = []
     ) async throws -> [ReconcileStepFailure] {
         for network in networks { try network.validateProtocol() }
         // Only assigned addresses let a router use the uplink switch or take an
@@ -1137,7 +1143,8 @@ extension NetworkReconciler {
         let before =
             networks.contains(where: { $0.optionalUplinkAddress != nil })
             ? try await actuator.observeTopology() : nil
-        let topology = plan(networks: networks, routerKeysOnOwnSwitch: before?.routerKeysOnOwnSwitch ?? [])
+        let topology = plan(
+            networks: networks, routerKeysOnOwnSwitch: before?.routerKeysOnOwnSwitch ?? [], announced: announced)
         var failures: [ReconcileStepFailure] = []
 
         for desired in topology.switches {

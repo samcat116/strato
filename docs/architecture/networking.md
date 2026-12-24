@@ -1180,6 +1180,63 @@ start over. The network controller checks the same value on every pass. While a
 floating IP's VM has no port at all, all hosts announce the address, and packets to
 it are dropped.
 
+### Announcing private subnets at a BGP site
+
+A BGP site can announce a network's private subnets, so that outside clients reach
+its VMs at their private addresses without a static route (STR-448). It is off by
+default and set per network, with `PUT /api/networks/{id}/announcement`. Security
+groups apply as usual.
+
+**Who may turn it on.** Everything outside a site shares one routing table, so
+announcing a range takes it away from every other project there. The permission is
+therefore its own, `network:announce`, and no built-in role has it. A custom role
+can grant it.
+
+**What is refused.** The network needs external access, and the site needs a range
+of uplink addresses, which gives each project's router its own. Only private ranges
+can be announced (RFC 1918, 100.64.0.0/10 and `fc00::/7`). The subnet may not
+overlap another announced network at the site, or the site's floating IP pools,
+uplink ranges and gateway subnets. While a network is announced, its subnets and
+external access can't change, and neither can the site in a way that breaks these
+rules. The agents of all the site's hosts have to be new enough
+(`network/bgp-site-v1`).
+
+**How it works.**
+
+- **A table per project.** The project's router in OVN gets
+  `dynamic-routing-vrf-id` with a number from 10001 to 14000 that no other project
+  at the site has. Only the ports of its announced networks get
+  `dynamic-routing-redistribute=connected`. OVN then writes exactly those subnets to
+  that kernel table, on the project's active gateway host and nowhere else. When the
+  gateway moves, the routes move too.
+- **FRR** on every host announces all of these tables. The outbound filter names each
+  announced subnet exactly, so neither a part of it nor anything else gets out.
+- **The way in.** Every host has a route for the subnet to the project's router on
+  `br-ex`. Only the active gateway host can use it, because OVN drops the traffic
+  anywhere else. The route has the metric `4261412864`, which FRR reads as the
+  distance 254, so on the other hosts the route learned over BGP wins.
+- **Address translation.** Replies to a connection from outside keep the VM's private
+  address. A connection that a VM opens itself still leaves with the project's
+  outside address.
+- **Floating IPs** on an announced network are translated on the project's gateway
+  host, instead of on the VM's own. The VM's host would translate its replies to the
+  floating IP even when the client had used the private address. Their traffic takes
+  one more hop, and their connections are interrupted when the setting changes.
+- **The host's firewall** lets packets with a private source address leave OVN only
+  if they are replies.
+
+**A host that uses the range itself.** The control plane doesn't know the networks
+that a host is on. If a host has an address, a next hop or a more specific route
+inside an announced subnet, routing it to OVN could cut the host off. That host
+leaves the network out and logs a warning, and its uplink keeps working for
+everything else. If it is also the project's gateway host, the network can't be
+reached until the gateway moves. Docker's default `172.17.0.0/16` counts as such a
+range on a host that runs Docker.
+
+The setting has a type, and `routes` is the only one. EVPN could be another one
+later, for projects whose subnets overlap. Each project having its own table is a
+step towards that too.
+
 ### FRR's config at a BGP site
 
 At a BGP site ([ADR 0017](../adr/0017-routed-site-uplinks.md)), the agent on every
@@ -1191,9 +1248,11 @@ upstream links. The control plane doesn't offer this site type yet.
   neighbor's address when the link names one. Every session has BFD and its own
   timers (3 and 9 seconds). Routes with the same path length are used together,
   over all links. A session to an IPv4 or IPv6 address carries only that family.
-- **Announcements.** The host announces its loopback and the routes in kernel
-  table 4200. The outbound filter lets through only the host's own loopback and
-  single addresses (`/32` and `/128`) from the site's pools, and only routes that
+- **Announcements.** The host announces its loopback, the routes in kernel
+  table 4200, and those in the tables of projects with
+  [announced networks](#announcing-private-subnets-at-a-bgp-site). The outbound
+  filter lets through only the host's own loopback, single addresses (`/32` and
+  `/128`) from the site's pools and the announced subnets, and only routes that
   start on this host. Without that last part a host with two links would pass one
   router's routes on to the other.
 - **Loading.** The agent checks a new config with `vtysh -C`, loads it with
@@ -1534,8 +1593,8 @@ single network within a site** (Phase 2).
     containers are. If an uplink is such a device, name it in `[host_uplink]
     links`.
   - Packets from the provider bridge whose source isn't in the pools are dropped.
-    That includes replies from a VM's private address, so private subnets can't be
-    reached from outside at a routed site yet (STR-448).
+    From a subnet that its project announces (STR-448), replies pass. A connection
+    that a VM opens from its private address doesn't.
   - Other tables stay as they are. nftables runs every table, and a drop in one is
     final, so Docker's, firewalld's or an operator's rules can't let through what
     this table drops.
@@ -1633,7 +1692,8 @@ single network within a site** (Phase 2).
 
 A project's router forwards from the uplink to its networks as well as the other
 way, so a host outside can use a VM's private address once your own router knows
-the way. Add a static route for the network's subnet with the network's
+the way. A BGP site can [announce the subnet](#announcing-private-subnets-at-a-bgp-site).
+At any other site, add a static route for the network's subnet with the network's
 `uplinkAddress` as the next hop, and `uplinkAddress6` for its IPv6 subnet. For
 example, on a Linux router:
 

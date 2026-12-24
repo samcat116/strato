@@ -25,6 +25,14 @@ protocol NetworkServiceProtocol: Sendable {
     /// The chassis that is the gateway of each network with external access, by
     /// network id. Empty unless this agent is the site's network controller.
     func currentGateways() async -> [UUID: String]
+    /// `site` as this host should apply it: without what is older than the state
+    /// it already has for `networks` (STR-448).
+    func acceptedUplink(
+        _ site: DesiredSiteUplink?, networks: [DesiredNetworkState], authoritative: Bool
+    ) async -> DesiredSiteUplink?
+    /// The networks that `site` announces and this host must not, because it
+    /// uses their addresses itself (STR-448).
+    func refusedAnnouncements(at site: DesiredSiteUplink?) async -> Set<UUID>
 
     // VM Network Lifecycle
     /// Realizes one NIC for a workload on this host. `nicIndex` is the NIC's
@@ -134,6 +142,10 @@ extension NetworkServiceProtocol {
 
     func hostAddresses() async -> [HostRouting.Address]? { nil }
     func currentGateways() async -> [UUID: String] { [:] }
+    func acceptedUplink(
+        _ site: DesiredSiteUplink?, networks: [DesiredNetworkState], authoritative: Bool
+    ) async -> DesiredSiteUplink? { site }
+    func refusedAnnouncements(at site: DesiredSiteUplink?) async -> Set<UUID> { [] }
 
     func observedLoadBalancers() async -> [ObservedLoadBalancerState]? { nil }
 

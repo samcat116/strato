@@ -84,7 +84,10 @@ struct CurrentSchemaBaselineTests {
             // STR-13 live migrations, the STR-424 renewal scope, the STR-426
             // inbound DNS setting, the STR-427 zone serials, the STR-425 uplink
             // addresses, the STR-433 uplink settings, the STR-438 gateway state,
-            // the STR-439 uplink switch moves and the STR-447 peering.
+            // the STR-439 uplink switch moves, the STR-447 peering and the STR-448
+            // network announcements.
+            let announcements = AddNetworkAnnouncements()
+            try await announcements.revert(on: app.db)
             let peering = AddSiteUplinkPeering()
             try await peering.revert(on: app.db)
             let uplinkSwitchMoves = AddUplinkSwitchMoves()
@@ -131,6 +134,7 @@ struct CurrentSchemaBaselineTests {
             try await gatewayState.prepare(on: app.db)
             try await uplinkSwitchMoves.prepare(on: app.db)
             try await peering.prepare(on: app.db)
+            try await announcements.prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
             // due index) and three image_artifacts columns with a partial index.
@@ -149,10 +153,12 @@ struct CurrentSchemaBaselineTests {
             // STR-438 adds two agents columns and one logical_networks column.
             // STR-439 adds one sites column and three site_uplink_addresses columns.
             // STR-447 adds one agents column and three sites columns with a check.
+            // STR-448 adds one logical_networks column and one
+            // site_uplink_addresses column with a unique constraint.
             #expect(upgradedCounts.tables == 89)
-            #expect(upgradedCounts.columns == 1162)
-            #expect(upgradedCounts.constraints == 411)
-            #expect(upgradedCounts.indexes == 271)
+            #expect(upgradedCounts.columns == 1164)
+            #expect(upgradedCounts.constraints == 412)
+            #expect(upgradedCounts.indexes == 272)
             #expect(upgradedCounts.enums == baselineCounts.enums)
             #expect(upgradedCounts.triggers == baselineCounts.triggers + 4)
             #expect(upgradedCounts.functions == baselineCounts.functions + 3)
@@ -170,6 +176,7 @@ struct CurrentSchemaBaselineTests {
     @Test("The Apple backend constraint is the only change from the reviewed pre-Apple catalog")
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
+            try await AddNetworkAnnouncements().revert(on: app.db)
             try await AddSiteUplinkPeering().revert(on: app.db)
             try await AddUplinkSwitchMoves().revert(on: app.db)
             try await AddGatewayHostState().revert(on: app.db)
@@ -220,8 +227,10 @@ struct CurrentSchemaBaselineTests {
             try await agent.save(on: app.db)
             // It also predates the STR-378 controller epoch, the STR-425 uplink
             // range, the STR-433 uplink settings, the STR-438 gateway state and the
-            // STR-439 uplink switch moves and the STR-447 peering, reverted only once
-            // the fixture rows exist: the Site and Agent models read those columns.
+            // STR-439 uplink switch moves, the STR-447 peering and the STR-448
+            // announcements, reverted only once the fixture rows exist: the Site and
+            // Agent models read those columns.
+            try await AddNetworkAnnouncements().revert(on: app.db)
             try await AddSiteUplinkPeering().revert(on: app.db)
             try await AddUplinkSwitchMoves().revert(on: app.db)
             try await AddGatewayHostState().revert(on: app.db)

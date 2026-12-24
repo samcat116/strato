@@ -57,12 +57,18 @@ extension UplinkFirewallRules {
         table inet \(Self.table) {
         \(set("pools4", type: "ipv4_addr", elements: uplink.pools.map { "\($0.networkAddress)/\($0.prefix)" }))
         \(set("pools6", type: "ipv6_addr", elements: uplink.pools6.map(\.description)))
+        \(set("announced4", type: "ipv4_addr", elements: announced.filter { !$0.contains(":") }))
+        \(set("announced6", type: "ipv6_addr", elements: announced.filter { $0.contains(":") }))
             chain from_bridge {
-                type filter hook prerouting priority raw; policy accept;
+                # After connection tracking, which tells replies apart.
+                type filter hook prerouting priority mangle; policy accept;
                 iifname != "\(bridge)" accept
                 icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept
                 ip saddr @pools4 accept
                 ip6 saddr @pools6 accept
+                # VMs answer from their private address, and connect from the project's outside address.
+                ip saddr @announced4 ct state { established, related } ct direction reply accept
+                ip6 saddr @announced6 ct state { established, related } ct direction reply accept
                 counter drop comment "source is not in the site's pools"
             }
             chain to_host {
@@ -95,6 +101,8 @@ extension UplinkFirewallRules {
 
         """
     }
+
+    private var announced: [String] { uplink.announced.flatMap(\.routes).map(\.subnet) }
 
     private func set(_ name: String, type: String, elements: [String]) -> String {
         let elements =

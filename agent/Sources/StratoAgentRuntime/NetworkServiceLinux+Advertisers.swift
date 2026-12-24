@@ -40,8 +40,10 @@ extension NetworkServiceLinux {
         }
         let desired = hasProjects ? AdvertiserRouter.desired(site: site, chassis: chassis) : []
 
+        if !desired.isEmpty { try await checkOVNVersion() }
         let routers = try await ovnManager.getLogicalRouters()
-        try await removeRouterDynamicRouting(from: routers)
+        try await reconcileProjectAnnouncements(
+            .init(desired.isEmpty ? [] : AnnouncedNetwork.list(from: site)), routers: routers)
         let existing = Dictionary(
             routers.filter { Self.isManaged($0.external_ids) && Self.isAdvertiser($0.external_ids) }
                 .map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
@@ -61,13 +63,6 @@ extension NetworkServiceLinux {
         }
 
         guard !desired.isEmpty else { return }
-        if let text = try await ovnManager.getNBGlobal()?.options?["northd_internal_version"],
-            let version = OVNVersion(text), version < AdvertiserRouter.minimumOVN
-        {
-            throw NetworkError.invalidConfiguration(
-                "Hosts at a routed site need OVN \(AdvertiserRouter.minimumOVN) or later to announce their "
-                    + "addresses, and this site's central service runs \(version)")
-        }
         let portsByName = Dictionary(ports.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
         let switchPortsByName = Dictionary(
             switchPorts.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
@@ -78,6 +73,16 @@ extension NetworkServiceLinux {
                 switchPorts: Set(uplinkSwitch?.ports ?? []))
         }
         try await refreshAnnouncedPorts()
+    }
+
+    private func checkOVNVersion() async throws {
+        if let text = try await ovnManager?.getNBGlobal()?.options?["northd_internal_version"],
+            let version = OVNVersion(text), version < AdvertiserRouter.minimumOVN
+        {
+            throw NetworkError.invalidConfiguration(
+                "Hosts at a routed site need OVN \(AdvertiserRouter.minimumOVN) or later to announce their "
+                    + "addresses, and this site's central service runs \(version)")
+        }
     }
 
     /// Make OVN look again at which host each floating IP is on.
@@ -164,29 +169,44 @@ extension NetworkServiceLinux {
         }
     }
 
-    /// Remove what `[ovn_dynamic_routing]` once set on project routers. OVN keeps
-    /// it otherwise, and would go on installing those routes.
-    private func removeRouterDynamicRouting(from routers: [OVNLogicalRouter]) async throws {
+    /// Make each project's router announce the networks in `plan`, and no others.
+    /// This also removes what the `[ovn_dynamic_routing]` of older agents set.
+    private func reconcileProjectAnnouncements(
+        _ plan: AnnouncedNetwork.RouterPlan, routers: [OVNLogicalRouter]
+    ) async throws {
         guard let ovnManager else {
             throw NetworkError.notConnected("OVN manager not connected")
         }
-        for router in routers where Self.isManaged(router.external_ids) && !Self.isAdvertiser(router.external_ids) {
-            guard router.dynamicRoutingEnabled, let uuid = router.uuid else { continue }
-            // The ports go first: the router's own option is what brings this back.
-            let ports = Set(router.ports ?? [])
-            for port in try await ovnManager.getLogicalRouterPorts() {
-                guard let portUUID = port.uuid, ports.contains(portUUID), let options = port.options else { continue }
+        let routers = routers.filter { Self.isManaged($0.external_ids) && !Self.isAdvertiser($0.external_ids) }
+        guard !plan.isEmpty || routers.contains(where: \.dynamicRoutingEnabled) else { return }
+        let portsByUUID = Dictionary(
+            try await ovnManager.getLogicalRouterPorts().compactMap { port in port.uuid.map { ($0, port) } },
+            uniquingKeysWith: { first, _ in first })
+        for router in routers {
+            guard let uuid = router.uuid else { continue }
+            let ports = (router.ports ?? []).compactMap { portsByUUID[$0] }
+            let options = AnnouncedNetwork.options(
+                router.options, replacedBy: plan.options(forRouterWith: ports.map(\.name)))
+            // The ports go first. The router's own option is what brings this
+            // back after a failure halfway, and without a port's option the
+            // router announces nothing.
+            for port in ports {
+                let options = AnnouncedNetwork.options(port.options, replacedBy: plan.options(forPort: port.name))
+                guard options != port.options ?? [:], let portUUID = port.uuid else { continue }
                 // An explicit empty map: a missing one would leave the column alone.
-                let kept = port.withoutDynamicRoutingOverrides().options ?? [:]
-                guard kept != options else { continue }
                 try await ovnManager.updateLogicalRouterPort(
                     uuid: portUUID,
-                    OVNLogicalRouterPort(name: port.name, mac: port.mac, networks: port.networks, options: kept))
+                    OVNLogicalRouterPort(name: port.name, mac: port.mac, networks: port.networks, options: options))
             }
+            guard options != router.options ?? [:] else { continue }
             try await ovnManager.updateLogicalRouter(
-                uuid: uuid,
-                OVNLogicalRouter(name: router.name, options: router.withoutDynamicRouting().options ?? [:]))
-            logger.info("Removed dynamic routing from a project's router", metadata: ["router": .string(router.name)])
+                uuid: uuid, OVNLogicalRouter(name: router.name, options: options))
+            logger.info(
+                "Changed what a project's router announces",
+                metadata: [
+                    "router": .string(router.name),
+                    "table": .string(options["dynamic-routing-vrf-id"] ?? "none"),
+                ])
         }
     }
 }

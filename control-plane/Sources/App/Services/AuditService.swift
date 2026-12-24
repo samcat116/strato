@@ -40,6 +40,8 @@ enum AuditEventType: String, Sendable {
     /// record of the same request cannot say which.
     case dnsInboundEnabled = "dns.inbound_enabled"
     case dnsInboundDisabled = "dns.inbound_disabled"
+    case networkAnnouncementEnabled = "network.announcement_enabled"
+    case networkAnnouncementDisabled = "network.announcement_disabled"
     /// A hosting agent successfully minted a JWT-SVID naming one of its VMs.
     case guestIdentityMinted = "identity.guest_svid_minted"
     /// A verified agent was refused a guest JWT-SVID after authentication.

@@ -185,6 +185,7 @@ struct FloatingIPController: RouteCollection {
                 try await SiteUplinkAddressService.assertNotAssigned(
                     [gateway].compactMap { $0 }, siteID: siteId, on: db)
                 try await pool.save(on: db)
+                try await NetworkAnnouncementService.assertSiteAllowsAnnouncements(siteID: siteId, on: db)
             }
         } catch let error as any DatabaseError where error.isConstraintFailure {
             // Names are unique per owner (STR-105), so this only ever reports a
@@ -295,6 +296,7 @@ struct FloatingIPController: RouteCollection {
             current.gateway = preparedGateway
             current.$site.id = siteId
             try await current.save(on: db)
+            try await NetworkAnnouncementService.assertSiteAllowsAnnouncements(siteID: siteId, on: db)
             return current
         }
 

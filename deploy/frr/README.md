@@ -9,6 +9,13 @@ FRR announces that table. If you run FRR yourself (`manage = false` under
 `[frr]`), add `redistribute table-direct 4200` to your own config. See
 [networking](../../docs/architecture/networking.md#what-each-host-of-a-routed-site-announces).
 
+Each project with an
+[announced private network](../../docs/architecture/networking.md#announcing-private-subnets-at-a-bgp-site)
+has another table, from 10001 up. With your own config you also need a
+`redistribute table-direct` line for each of those, in both address families, and
+the subnets in your outbound filter. `ip route show table all` on the project's
+gateway host shows the number.
+
 To see what a host announces:
 
 ```sh

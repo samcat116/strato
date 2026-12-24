@@ -7,7 +7,7 @@ import { errorMessage } from "@/lib/errors";
 import { confirmAction } from "@/providers/confirmation-provider";
 
 import { useState } from "react";
-import { Pencil, Shield, Trash2 } from "lucide-react";
+import { Pencil, RadioTower, Shield, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { networksApi } from "@/lib/api/networks";
@@ -37,6 +37,7 @@ export function NetworkTable({
         ? [
             { key: `read:${network.id}`, action: "network:read", node: { type: "network", id: network.id } },
             { key: `update:${network.id}`, action: "network:update", node: { type: "network", id: network.id } },
+            { key: `announce:${network.id}`, action: "network:announce", node: { type: "network", id: network.id } },
             { key: `delete:${network.id}`, action: "network:delete", node: { type: "network", id: network.id } },
           ]
         : []
@@ -57,6 +58,40 @@ export function NetworkTable({
       toast.error(
         errorMessage(error, "Failed to delete network")
       );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleAnnounce = async (network: Network) => {
+    if (!network.id) return;
+    const announced = !!network.announcement;
+    const subnets = [network.subnet, network.subnet6].filter(Boolean).join(" and ");
+    const confirmed = await confirmAction(
+      announced
+        ? {
+            title: `Stop announcing "${network.name}"`,
+            description: `Outside clients will no longer reach ${subnets} without a static route. Connections to floating IPs on this network are interrupted briefly.`,
+            confirmLabel: "Stop Announcing",
+          }
+        : {
+            title: `Announce "${network.name}"`,
+            description: `The site announces ${subnets} to its BGP routers, so outside clients reach these VMs at their private addresses. Security groups still apply. Floating IPs on this network then go through the project's gateway host, and their connections are interrupted briefly.`,
+            confirmLabel: "Announce",
+          }
+    );
+    if (!confirmed) return;
+    setBusyId(network.id);
+    try {
+      await networksApi.setAnnounced(network.id, !announced);
+      toast.success(
+        announced
+          ? `"${network.name}" is no longer announced`
+          : `"${network.name}" is announced outside`
+      );
+      onRefresh?.();
+    } catch (error) {
+      toast.error(errorMessage(error, "Failed to change the announcement"));
     } finally {
       setBusyId(null);
     }
@@ -93,6 +128,15 @@ export function NetworkTable({
                   title="Guests on this network can't reach anything outside the project"
                 >
                   Internal only
+                </Badge>
+              )}
+              {network.announcement && (
+                <Badge
+                  variant="outline"
+                  className="ml-2 border-input text-muted-foreground"
+                  title="Outside clients reach this network's VMs at their private addresses"
+                >
+                  Announced
                 </Badge>
               )}
             </TableCell>
@@ -185,6 +229,21 @@ export function NetworkTable({
                   disabled={busyId === network.id}
                 />
               )}
+              {/* Without an uplink address of its own the server would refuse. */}
+              {permissions[`announce:${network.id}`] &&
+                (network.announcement || network.uplinkAddress) && (
+                  <RowAction
+                    icon={RadioTower}
+                    label={`${network.announcement ? "Stop announcing" : "Announce"} ${network.name}`}
+                    title={
+                      network.announcement
+                        ? "Stop announcing the private subnets outside"
+                        : "Announce the private subnets outside"
+                    }
+                    onClick={() => void handleAnnounce(network)}
+                    disabled={busyId === network.id}
+                  />
+                )}
               {permissions[`update:${network.id}`] && (
                 <RowAction
                   icon={Pencil}

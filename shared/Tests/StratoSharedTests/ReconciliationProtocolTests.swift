@@ -173,6 +173,18 @@ struct ReconciliationProtocolTests {
         #expect(decoded.optionalSiteUplink == settings)
         #expect(decoded.siteUplink.optionalGatewayCidr6 == nil && decoded.siteUplink.optionalAsNumber == nil)
 
+        #expect(decoded.siteUplink.announcedNetworks.values.isEmpty)
+
+        var announcing = settings
+        announcing.announcedNetworks.values = [
+            SiteUplinkAnnouncedNetwork(
+                networkId: UUID(), type: .routes, routeTable: 10001, subnet: "10.20.0.0/24", nextHop: "203.0.113.20",
+                subnet6: "fd20::/64", nextHop6: "2001:db8:1::20")
+        ]
+        #expect(
+            try throughEnvelope(DesiredStateMessage(syncId: "s", vms: [], siteUplink: announcing)).optionalSiteUplink
+                == announcing)
+
         // Absent, not empty: the agent then goes by its own configuration.
         #expect(try throughEnvelope(DesiredStateMessage(syncId: "s", vms: [])).optionalSiteUplink == nil)
 

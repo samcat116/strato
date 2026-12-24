@@ -18,7 +18,17 @@ design.
 3. **Route to the VMs.** The answers are private addresses. The network needs
    external access, your router needs a route to its subnet, and its security
    groups must allow the traffic. The zone's page names networks without external
-   access. See
+   access.
+
+   At a site of type BGP, Strato can give your router that route. Someone with the
+   `network:announce` permission, such as a system administrator, turns it on for
+   each network: with **Announce** on the Networks page, or with
+   `strato network announcement enable <network-id>`. Nothing has to be added to
+   your router, as long as it accepts private ranges from the site's hosts. A
+   subnet that another project at the site already announces is refused. At any
+   other site, add a static route.
+
+   Both ways are described in
    [Reaching private subnets from outside](/architecture/networking#reaching-private-subnets-from-outside).
 
 Then ask the server directly, before changing anything else:

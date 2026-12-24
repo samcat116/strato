@@ -14,6 +14,7 @@ struct NetworkController: RouteCollection {
         protected.get(":networkId", use: getNetwork)
         protected.put(":networkId", use: updateNetwork)
         protected.delete(":networkId", use: deleteNetwork)
+        protected.put(":networkId", "announcement", use: setAnnouncement)
     }
 
     // MARK: - List Networks
@@ -556,6 +557,7 @@ struct NetworkController: RouteCollection {
                     current.gateway6 = validated6.gateway6
                 }
                 if changesSubnet || current.subnet6 != oldSubnet6 {
+                    try NetworkAnnouncementService.assertNotAnnounced(current, toChange: "subnets")
                     try await Self.assertNoSubnetOverlap(
                         subnet: current.subnet, subnet6: current.subnet6,
                         projectId: current.$project.id, excluding: current.id, on: db)
@@ -563,6 +565,7 @@ struct NetworkController: RouteCollection {
 
                 if let externalAccess = request.externalAccess {
                     if !externalAccess && current.externalAccess {
+                        try NetworkAnnouncementService.assertNotAnnounced(current, toChange: "external access")
                         let attachedFloatingIPs = try await Self.attachedFloatingIPCount(
                             networkID: networkID, on: db)
                         guard attachedFloatingIPs == 0 else {
@@ -691,6 +694,58 @@ struct NetworkController: RouteCollection {
 
         return NetworkResponse(
             from: network, attachedInterfaceCount: interfaceCount,
+            zoneResolutionWarning: try await zoneResolutionWarning(for: network, on: req.db),
+            uplink: try await SiteUplinkAddressService.index(for: [network], on: req.db))
+    }
+
+    // MARK: - Announcing private subnets
+
+    /// PUT /api/networks/:networkId/announcement — whether the site announces the
+    /// network's private subnets to the outside (STR-448). Idempotent.
+    ///
+    /// `network:announce` is apart from `network:update`, because outside clients
+    /// share one routing table: announcing a range takes it from every other
+    /// project at the site.
+    @Sendable
+    func setAnnouncement(req: Request) async throws -> NetworkResponse {
+        let user = try req.auth.require(User.self)
+        let networkID = try await fetchNetworkWithAction(req: req, action: "network:announce").requireID()
+        let kind = try req.content.decode(SetNetworkAnnouncementRequest.self).type
+        let (network, changed) = try await DatabaseTransactionRetry.run(on: req.db) { db in
+            try await NetworkAnnouncementService.set(kind, networkID: networkID, on: db)
+        }
+
+        if changed {
+            await req.application.agentService.syncDesiredStateToFleet()
+            let event: AuditEventType = kind == nil ? .networkAnnouncementDisabled : .networkAnnouncementEnabled
+            await req.audit.record(
+                AuditRecord(
+                    eventType: event.rawValue,
+                    userID: user.id,
+                    username: user.username,
+                    apiKeyID: req.apiKey?.id,
+                    organizationID: try? await CrossOrgBindingGate.rootOrganizationID(
+                        of: IAMNode(type: .network, id: networkID), on: req.db),
+                    method: req.method.rawValue,
+                    path: req.url.path,
+                    resourceType: "networks",
+                    resourceID: networkID.uuidString,
+                    action: "network:announce",
+                    sourceIP: req.auditClientIP,
+                    metadata: [
+                        "network": network.name, "projectId": network.$project.id.uuidString,
+                        "subnets": [network.subnet, network.subnet6].compactMap { $0 }.joined(separator: ", "),
+                        "siteId": network.$site.id.uuidString,
+                    ]))
+            req.logger.info(
+                "Announcement of a network changed",
+                metadata: [
+                    "networkId": .string(networkID.uuidString),
+                    "type": .string(kind?.rawValue ?? "none"),
+                ])
+        }
+        return NetworkResponse(
+            from: network, attachedInterfaceCount: try await attachedInterfaceCount(for: network, on: req.db),
             zoneResolutionWarning: try await zoneResolutionWarning(for: network, on: req.db),
             uplink: try await SiteUplinkAddressService.index(for: [network], on: req.db))
     }

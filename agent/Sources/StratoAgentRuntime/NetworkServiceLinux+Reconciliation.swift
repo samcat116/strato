@@ -39,7 +39,7 @@ extension NetworkServiceLinux {
             logger.error("Invalid network desired state; skipping reconciliation")
             return .noOpinion
         }
-        self.siteUplink = siteUplink
+        self.siteUplink = await acceptedUplink(siteUplink, networks: networks, authoritative: authoritative)
         topologyAuthority = authoritative
         topologyEpoch = authoritative ? networkControllerEpoch : nil
         uplinkPortNames = Dictionary(
@@ -702,6 +702,21 @@ extension NetworkServiceLinux {
 }
 
 extension NetworkServiceLinux {
+    /// Announcing a network is part of its state, so an old sync must not turn it
+    /// on or off (STR-448). Only the network controller gets the networks, and
+    /// only its word decides what OVN announces.
+    func acceptedUplink(
+        _ site: DesiredSiteUplink?, networks: [DesiredNetworkState], authoritative: Bool
+    ) async -> DesiredSiteUplink? {
+        guard authoritative else { return site }
+        let stale = networks.filter { network in
+            let accepted = networkGenerationLedger.acceptedGeneration(for: validatedProtocolUUID(network.networkID))
+            return accepted.map { $0 > network.generation } ?? false
+        }
+        return AnnouncedNetwork.keeping(
+            Set(stale.map { validatedProtocolUUID($0.networkID) }), from: siteUplink, in: site)
+    }
+
     /// The authoritative half of a network pass: topology, load balancers,
     /// DHCP options, DNS zones, security groups and network ACLs. Everything
     /// here writes the site's shared topology, which is why the caller runs it
@@ -725,7 +740,8 @@ extension NetworkServiceLinux {
         var networkFailures: [ReconcileStepFailure] = []
         do {
             networkFailures += try await NetworkReconciler.reconcile(
-                networks: current, actuator: self, logger: logger, protected: protected)
+                networks: current, actuator: self, logger: logger, protected: protected,
+                announced: Set(AnnouncedNetwork.list(from: siteUplink).map(\.networkID)))
         } catch {
             // observeTopology failed (can't compute teardown safely); the
             // periodic level-triggered sync retries. Ensures already applied.

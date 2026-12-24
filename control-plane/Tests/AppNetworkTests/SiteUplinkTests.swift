@@ -60,7 +60,10 @@ struct SiteUplinkTests {
         /// Returns the agent's ID.
         func addAgent(
             _ name: String,
-            capabilities: [String] = [AgentProtocolCompatibility.siteUplink, AgentProtocolCompatibility.peeredSite]
+            capabilities: [String] = [
+                AgentProtocolCompatibility.siteUplink, AgentProtocolCompatibility.peeredSite,
+                AgentProtocolCompatibility.bgpSite,
+            ]
         ) async throws -> String {
             _ = try await builder.registerAgent(
                 on: app, named: name, protocolCapabilities: capabilities, siteID: site.requireID())

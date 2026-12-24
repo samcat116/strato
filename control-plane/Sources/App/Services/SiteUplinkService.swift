@@ -38,7 +38,8 @@ enum SiteUplinkService {
             sharedAddress: site.uplinkSharedAddress, sharedAddress6: site.uplinkSharedAddress6,
             // Without it the hosts keep their sessions. Failing here would keep
             // everything else from them too.
-            peerSecret: site.uplinkPeerSecret.flatMap { try? secrets.decrypt($0) })
+            peerSecret: site.uplinkPeerSecret.flatMap { try? secrets.decrypt($0) },
+            announcedNetworks: try await NetworkAnnouncementService.desired(at: site, on: db))
     }
 
     /// The ranges that the site's floating IPs and project routers have addresses
@@ -80,7 +81,11 @@ enum SiteUplinkService {
 
     /// The capability that an agent needs to use a site's settings.
     private static func capability(for type: SiteUplinkKind?) -> String {
-        type == .peered ? AgentProtocolCompatibility.peeredSite : AgentProtocolCompatibility.siteUplink
+        switch type {
+        case .peered: AgentProtocolCompatibility.peeredSite
+        case .bgp: AgentProtocolCompatibility.bgpSite
+        case .lan, nil: AgentProtocolCompatibility.siteUplink
+        }
     }
 
     private static func hosts(
@@ -142,21 +147,37 @@ enum SiteUplinkService {
         return result
     }
 
-    private static func tooOldForPeering(_ names: [String]) -> String {
-        "These hosts run an agent that is too old for a peered site, so the other hosts can't reach their floating "
-            + "IPs: \(names.joined(separator: ", ")). Update those agents."
+    private static func tooOld(_ names: [String], for type: SiteUplinkKind) -> String {
+        let hosts = names.joined(separator: ", ")
+        return switch type {
+        case .lan:
+            "These hosts run an agent that is too old for the site's uplink settings and keep using their own: "
+                + "\(hosts). Update those agents."
+        case .bgp:
+            "These hosts run an agent that is too old for a BGP site, so their floating IPs and the site's private "
+                + "networks may not be announced: \(hosts). Update those agents."
+        case .peered:
+            "These hosts run an agent that is too old for a peered site, so the other hosts can't reach their "
+                + "floating IPs: \(hosts). Update those agents."
+        }
     }
 
-    /// Refuses a host whose agent can't exchange routes with the others.
+    /// Whether the agents of all hosts can do what a site of its type needs. One
+    /// that has not registered yet counts as able.
+    static func hasOutdatedHosts(_ site: Site, on db: any Database) async throws -> Bool {
+        try await hosts(of: site.requireID(), type: site.uplinkType, on: db).contains { $0.supported == false }
+    }
+
+    /// Refuses a host whose agent can't exchange routes at a routed site.
     static func assertCanJoin(_ site: Site, agentID: UUID, on db: any Database) async throws {
-        guard site.uplinkType == .peered, let sql = db as? any SQLDatabase else { return }
+        guard let type = site.uplinkType, type != .lan, let sql = db as? any SQLDatabase else { return }
         let outdated = try await sql.raw(
             """
             SELECT name FROM agents WHERE id = \(bind: agentID) AND NOT protocol_capabilities::jsonb
-                @> to_jsonb(\(bind: capability(for: .peered))::text)
+                @> to_jsonb(\(bind: capability(for: type))::text)
             """
         ).first(decodingColumn: "name", as: String.self)
-        if let outdated { throw Abort(.conflict, reason: tooOldForPeering([outdated])) }
+        if let outdated { throw Abort(.conflict, reason: tooOld([outdated], for: type)) }
     }
 
     private static func sharedAddresses(_ request: UpdateSiteUplinkRequest) throws -> (String?, String?) {
@@ -214,10 +235,10 @@ enum SiteUplinkService {
         }
         try assertRangeFits(site)
         try SiteUplinkPeering.assertOutside(try await addressPools(of: site, on: db), site: site)
-        if request.type == .peered {
+        if let type = request.type, type != .lan {
             let outdated = hosts.filter { $0.supported == false }.map(\.name)
             guard outdated.isEmpty else {
-                throw Abort(.conflict, reason: tooOldForPeering(outdated))
+                throw Abort(.conflict, reason: tooOld(outdated, for: type))
             }
         }
         try SiteUplinkPeering.assertFits(site, hosts: hosts.map(\.peer))
@@ -233,6 +254,7 @@ enum SiteUplinkService {
         _ = try await SiteUplinkAddressService.advanceExternalNetworks(siteID: siteID, except: advanced, on: db)
         // The gateway's address may have belonged to a project router.
         try await SiteUplinkAddressService.refresh(siteID: siteID, on: db)
+        try await NetworkAnnouncementService.assertSiteAllowsAnnouncements(siteID: siteID, on: db)
     }
 
     /// On a LAN the project routers and the gateway share one subnet, so a range
@@ -266,14 +288,10 @@ enum SiteUplinkService {
         guard let site = try await Site.find(siteID, on: db) else { throw Abort(.notFound) }
         let hosts = try await hosts(of: siteID, type: site.uplinkType, on: db)
         var warnings: [String] = []
-        if site.uplinkType != nil {
+        if let type = site.uplinkType {
             let outdated = hosts.filter { $0.supported == false }.map(\.name)
             if !outdated.isEmpty {
-                warnings.append(
-                    site.uplinkType == .peered
-                        ? tooOldForPeering(outdated)
-                        : "These hosts run an agent that is too old for the site's uplink settings and keep using "
-                            + "their own: \(outdated.joined(separator: ", ")). Update those agents.")
+                warnings.append(tooOld(outdated, for: type))
             }
             if !hosts.isEmpty, !hosts.contains(where: { isGatewayHost($0.id, at: site) }) {
                 warnings.append(

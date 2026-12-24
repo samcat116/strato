@@ -70,11 +70,34 @@ extension NetworkServiceLinux {
         hostUplinkStatus = status
     }
 
+    /// FRR is set up first in a sync, so this can't wait for `convergeHostUplink`.
+    func refusedAnnouncements(at site: DesiredSiteUplink?) async -> Set<UUID> {
+        let announced = AnnouncedNetwork.list(from: site)
+        guard !announced.isEmpty else { return [] }
+        do {
+            let host = try await observeRouting(guestDevices: [])
+            return Set(announced.filter { $0.conflict(with: host) != nil }.map(\.networkID))
+        } catch {
+            logger.warning(
+                "Can't read this host's routes to compare them with the networks to announce",
+                metadata: ["error": .string(error.localizedDescription)])
+            return Set(refusedAnnouncements.keys)
+        }
+    }
+
     private func convergeHostUplink() async throws -> HostUplinkStatus {
         let target = try HostUplinkTarget(
             site: siteUplink, configured: uplinkConfig, host: hostUplink, chassis: chassisConfig)
         let plan = HostUplinkPlan(
             target: target, state: try await observeHostUplink(target: target), read: Self.readKernelSetting)
+        if plan.refused != refusedAnnouncements {
+            for (network, reason) in plan.refused where refusedAnnouncements[network] != reason {
+                logger.warning(
+                    "This host can't announce a network's private subnet or reach it",
+                    metadata: ["networkId": .string(network.uuidString), "reason": .string(reason)])
+            }
+            refusedAnnouncements = plan.refused
+        }
         if let routed = plan.routed, let bridge = plan.bridge {
             // First, because every step after it opens a way from VMs to this host.
             try await uplinkFirewall.install(.init(bridge: bridge, uplink: routed, links: plan.uplinkDevices))

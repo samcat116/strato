@@ -39,7 +39,8 @@ extension Agent {
         peeredHosts = site?.uplinkType == .peered ? peeredHosts ?? [] : nil
         guard let frrConfigurator else { return }
         do {
-            var config = try FRRConfig(site: site, host: configuration.hostUplink)
+            let refused = await networkService?.refusedAnnouncements(at: site) ?? []
+            var config = try FRRConfig(site: site, host: configuration.hostUplink, refused: refused)
             if site?.uplinkType == .peered, let assignedAgentID {
                 // Without the addresses, FRR keeps what it has until the next sync.
                 guard let addresses = await networkService?.hostAddresses() else { return }
