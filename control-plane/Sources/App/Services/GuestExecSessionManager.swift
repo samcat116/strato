@@ -40,7 +40,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
     private var sessions: [String: AttachedExecSession] = [:]
 
     /// Maps sessionId -> browser WebSocket.
-    private var frontendConnections: [String: WebSocket] = [:]
+    private var frontends: [String: Frontend] = [:]
     /// Maps sessionId -> bounded, ordered output toward the browser (STR-330).
     private var outputs: [String: BoundedBrowserOutput] = [:]
     /// Maps sessionId -> this session's slot under the replica-wide ceiling.
@@ -268,14 +268,15 @@ final class GuestExecSessionManager: @unchecked Sendable {
     /// pending to attached and the returned value carries the exec request for
     /// `sendExecStart(for:)`.
     ///
-    /// `websocket` is optional only so unit tests can exercise the lifecycle
-    /// without a live socket; the controller always passes one.
+    /// `capture` takes the place of a browser for `run`. Unit tests pass neither
+    /// to exercise the lifecycle without a live socket.
     func attachSession(
         sessionId: String,
         resourceKind: GuestResourceKind,
         resourceId: String,
         userId: String,
         websocket: WebSocket?,
+        capture: GuestExecCapture? = nil,
         outputSink: (any BrowserFrameSink)? = nil,
         reservedLease: InteractiveSessionLease? = nil,
         now: Date = Date()
@@ -295,7 +296,8 @@ final class GuestExecSessionManager: @unchecked Sendable {
         do {
             session = try attachSessionLocked(
                 sessionId: sessionId, resourceKind: resourceKind, resourceId: resourceId, userId: userId,
-                websocket: websocket, output: output, lease: lease, now: now)
+                frontend: capture.map(Frontend.capture) ?? websocket.map(Frontend.browser), output: output,
+                lease: lease, now: now)
         } catch {
             lease.release()
             throw error
@@ -334,7 +336,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
         resourceKind: GuestResourceKind,
         resourceId: String,
         userId: String,
-        websocket: WebSocket?,
+        frontend: Frontend?,
         output: BoundedBrowserOutput?,
         lease: InteractiveSessionLease,
         now: Date
@@ -356,9 +358,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
                 attachedAt: now,
                 lastActivityAt: now
             )
-            if let websocket {
-                frontendConnections[sessionId] = websocket
-            }
+            frontends[sessionId] = frontend
             if let output {
                 outputs[sessionId] = output
             }
@@ -375,7 +375,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
     /// that never answers the close, because the pump's own final frame would
     /// otherwise wait forever behind the stalled output.
     func abortOutput(sessionId: String, failure: BoundedBrowserOutput.Failure) {
-        let websocket = lock.withLock { frontendConnections[sessionId] }
+        let frontend = lock.withLock { frontends[sessionId] }
         Telemetry.interactiveOutputAborted(kind: InteractiveSessionKind.exec.rawValue, reason: failure.telemetryReason)
         app.logger.warning(
             "Closing guest exec session: browser output \(failure.telemetryReason)",
@@ -383,7 +383,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
                 "strato.session.kind": .string("guest_exec"), "strato.session.id": .string(sessionId),
             ])
         requestTermination(sessionId: sessionId, reason: failure.userMessage)
-        websocket?.pingInterval = WebSocket.stalledCloseGrace
+        if case .browser(let websocket) = frontend { websocket.pingInterval = WebSocket.stalledCloseGrace }
     }
 
     // MARK: - Session lifecycle
@@ -549,9 +549,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
                     "strato.session.id": .string(removed.session.sessionId),
                     "strato.agent.identity": .string(removed.session.agentKey),
                 ])
-            guard let websocket = removed.websocket else { continue }
-            Self.sendControlFrameAndClose(
-                BrowserControlFrame(type: "error", message: reason), to: websocket)
+            removed.frontend?.failed(reason: reason)
         }
         for removed in closed {
             await recordEnded(removed, outcome: .disconnected, reason: reason)
@@ -561,7 +559,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
     // MARK: - Browser → agent
 
     /// Send the exec start message to the agent for a freshly attached session.
-    func sendExecStart(for session: PendingExecSession) async throws {
+    func sendExecStart(for session: PendingExecSession, outputLimit: Int? = nil) async throws {
         let message = GuestExecStartMessage(
             resourceKind: session.resourceKind,
             resourceId: session.resourceId,
@@ -574,11 +572,93 @@ final class GuestExecSessionManager: @unchecked Sendable {
             rows: session.rows,
             cols: session.cols
         )
-        try await app.agentSessionRelay.open(
-            sessionID: session.sessionId, kind: .guestExec, agentKey: session.agentKey,
-            first: MessageEnvelope(message: message),
-            abandon: MessageEnvelope(
-                message: GuestExecCloseMessage(sessionId: session.sessionId, reason: "client connection lost")))
+        do {
+            try await app.agentSessionRelay.open(
+                sessionID: session.sessionId, kind: .guestExec, agentKey: session.agentKey,
+                first: MessageEnvelope(message: message),
+                abandon: MessageEnvelope(
+                    message: GuestExecCloseMessage(sessionId: session.sessionId, reason: "client connection lost")),
+                outputLimit: outputLimit)
+        } catch {
+            if AgentSessionRelay.neverReachedAgent(error) {
+                await releaseSandboxActivity(sessionId: session.sessionId, agentKey: session.agentKey)
+            }
+            throw error
+        }
+    }
+
+    // MARK: - Run to completion
+
+    struct RunResult: Sendable {
+        let output: GuestExecCapture.Output
+        /// Nil when the command was stopped at its timeout.
+        let exitCode: Int?
+    }
+
+    enum RunError: Error {
+        /// The command didn't start, so running it again is safe.
+        case notStarted(reason: String)
+        /// The command started, and how it ended is unknown.
+        case interrupted(reason: String)
+    }
+
+    /// Run a minted sandbox session to its end and return what it printed
+    /// (STR-315). The command gets no input: its stdin is closed at once.
+    func run(_ pending: PendingExecSession, timeout: Duration, outputLimit: Int) async throws -> RunResult {
+        guard let sandboxID = UUID(uuidString: pending.resourceId), let leaseID = UUID(uuidString: pending.sessionId)
+        else { throw GuestExecSessionError.sessionNotFound(pending.sessionId) }
+        let sessionId = pending.sessionId
+        let capture = GuestExecCapture(outputLimit: outputLimit)
+
+        // The same order as an attach: a refusal for capacity leaves the
+        // activity lease alone.
+        let slot = try reserveExecCapacity()
+        do {
+            try await SandboxActivityService.activate(id: sandboxID, sessionID: leaseID, on: app.db)
+        } catch {
+            slot.release()
+            throw error
+        }
+        do {
+            _ = try attachSession(
+                sessionId: sessionId, resourceKind: pending.resourceKind, resourceId: pending.resourceId,
+                userId: pending.userId, websocket: nil, capture: capture, reservedLease: slot)
+        } catch {
+            try? await SandboxActivityService.end(id: sandboxID, sessionID: leaseID, on: app.db)
+            throw error
+        }
+
+        do {
+            try await sendExecStart(for: pending, outputLimit: outputLimit)
+        } catch {
+            await endSession(sessionId: sessionId, outcome: .refused, reason: "Could not dispatch exec start")
+            throw AgentSessionRelay.neverReachedAgent(error)
+                ? RunError.notStarted(reason: error.localizedDescription)
+                : RunError.interrupted(reason: error.localizedDescription)
+        }
+
+        let deadline = Task {
+            try await Task.sleep(for: timeout)
+            capture.stopWaiting()
+        }
+        defer { deadline.cancel() }
+        var started = false
+        for await event in capture.events {
+            switch event {
+            case .started:
+                started = true
+                try? await routeInput(sessionId: sessionId, data: nil, eof: true)
+            case .exited(let code):
+                return RunResult(output: capture.output, exitCode: code)
+            case .failed(let reason):
+                throw started ? RunError.interrupted(reason: reason) : RunError.notStarted(reason: reason)
+            }
+        }
+        // Timed out, or the caller was cancelled. The agent's answer to the
+        // close releases the sandbox's activity lease.
+        try? await sendExecClose(sessionId: sessionId, reason: "command timed out")
+        await endSession(sessionId: sessionId, outcome: .terminated, reason: "command timed out")
+        return RunResult(output: capture.output, exitCode: nil)
     }
 
     /// Relay browser stdin bytes (and/or EOF) to the agent.
@@ -721,7 +801,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
         let transition = claimAgentConfirmedStart(
             sessionId: sessionId, fromAgentKey: agentKey, timestamp: timestamp)
         switch transition {
-        case .started(let session, let websocket):
+        case .started(let session, let frontend):
             if let context = session.auditContext,
                 let startedAt = session.agentConfirmedStartedAt
             {
@@ -730,9 +810,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
                     timestamp: startedAt)
                 await app.audit.recordFailOpen(auditRecord)
             }
-            if let websocket {
-                Self.sendControlFrame(BrowserControlFrame(type: "ready"), to: websocket)
-            }
+            frontend?.started()
         case .duplicate:
             app.logger.debug(
                 "Ignoring duplicate guest exec started event",
@@ -762,6 +840,15 @@ final class GuestExecSessionManager: @unchecked Sendable {
     /// terminal contract; multiplexed sessions receive one stream tag byte
     /// followed by the exact agent payload.
     func handleOutput(sessionId: String, fromAgentKey agentKey: String, stream: String, data: Data) {
+        let capture = lock.withLock { () -> GuestExecCapture? in
+            guard sessions[sessionId]?.agentKey == agentKey, case .capture(let capture) = frontends[sessionId]
+            else { return nil }
+            return capture
+        }
+        if let capture {
+            capture.append(data, stream: stream)
+            return
+        }
         guard
             let connection = frontendConnection(
                 sessionId: sessionId, fromAgentKey: agentKey, event: "output")
@@ -827,10 +914,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
             sessionId: sessionId, ownedBy: agentKey, timestamp: timestamp)
         {
         case .removed(let removed):
-            if let websocket = removed.websocket {
-                Self.sendControlFrameAndClose(
-                    BrowserControlFrame(type: "exit", exitCode: exitCode), to: websocket)
-            }
+            removed.frontend?.exited(code: exitCode)
             await recordEnded(removed, outcome: .exited, exitCode: exitCode)
         case .unknown:
             app.logger.debug(
@@ -872,10 +956,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
         {
         case .removed(let removed):
             let message = reason ?? "exec session closed by agent"
-            if let websocket = removed.websocket {
-                Self.sendControlFrameAndClose(
-                    BrowserControlFrame(type: "error", message: message), to: websocket)
-            }
+            removed.frontend?.failed(reason: message)
             await recordEnded(
                 removed,
                 outcome: removed.session.agentConfirmedStarted ? .disconnected : .refused,
@@ -910,12 +991,12 @@ final class GuestExecSessionManager: @unchecked Sendable {
 
     private struct RemovedExecSession {
         let session: AttachedExecSession
-        let websocket: WebSocket?
+        let frontend: Frontend?
         let endedAt: Date
     }
 
     private enum AgentConfirmedStartTransition {
-        case started(AttachedExecSession, WebSocket?)
+        case started(AttachedExecSession, Frontend?)
         case duplicate
         case unknown
         case wrongAgent(expectedAgentKey: String)
@@ -941,7 +1022,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
             session.agentConfirmedStarted = true
             session.agentConfirmedStartedAt = timestamp ?? Date()
             sessions[sessionId] = session
-            return .started(session, frontendConnections[sessionId])
+            return .started(session, frontends[sessionId])
         }
     }
 
@@ -987,7 +1068,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
         } else {
             endedAt = observedAt
         }
-        let websocket = frontendConnections.removeValue(forKey: sessionId)
+        let frontend = frontends.removeValue(forKey: sessionId)
         outputs.removeValue(forKey: sessionId)?.close()
         app.agentSessionRelay.finish(sessionID: sessionId)
         leases.removeValue(forKey: sessionId)?.release()
@@ -1000,7 +1081,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
                 LogMetadata.guestResourceIDKey(for: session.resourceKind): .string(
                     session.resourceId),
             ])
-        return RemovedExecSession(session: session, websocket: websocket, endedAt: endedAt)
+        return RemovedExecSession(session: session, frontend: frontend, endedAt: endedAt)
     }
 
     private func releaseSandboxActivity(sessionId: String, agentKey: String) async {
@@ -1101,40 +1182,6 @@ final class GuestExecSessionManager: @unchecked Sendable {
             ])
     }
 
-    /// JSON control frame sent to the browser as a text message.
-    private struct BrowserControlFrame: Encodable {
-        let type: String
-        var exitCode: Int?
-        var message: String?
-    }
-
-    private static func controlFrame(_ frame: BrowserControlFrame) -> String {
-        guard let data = try? JSONEncoder().encode(frame),
-            let text = String(data: data, encoding: .utf8)
-        else {
-            // Encodable String/Int fields cannot fail to encode in practice;
-            // fall back to a bare error frame just in case.
-            return #"{"type":"error","message":"internal encoding error"}"#
-        }
-        return text
-    }
-
-    /// Queue browser delivery without awaiting socket I/O. Lifecycle audit
-    /// must not depend on whether a broken browser can accept its final frame.
-    private static func sendControlFrame(_ frame: BrowserControlFrame, to websocket: WebSocket) {
-        websocket.send(controlFrame(frame))
-    }
-
-    private static func sendControlFrameAndClose(
-        _ frame: BrowserControlFrame,
-        to websocket: WebSocket
-    ) {
-        sendControlFrame(frame, to: websocket)
-        // The session is already gone, so a browser that stopped reading
-        // could otherwise hold this socket and its queued output budget open.
-        websocket.closeAbandoningStalledPeer(code: .normalClosure)
-    }
-
     /// Must be called while holding `lock`.
     private func sweepExpiredPendingLocked(now: Date) {
         for (sessionId, pending) in pendingSessions where pending.expiresAt <= now {
@@ -1163,6 +1210,62 @@ final class GuestExecSessionManager: @unchecked Sendable {
             throw GuestExecSessionError.agentNotConnected(session.agentKey)
         }
         websocket.send(try WireProtocol.encodeEnvelope(message))
+    }
+}
+
+// MARK: - Frontends
+
+extension GuestExecSessionManager {
+    /// Who hears about a session: a browser, or a request waiting for the result.
+    ///
+    /// Nothing here awaits delivery. Lifecycle audit must not depend on whether a
+    /// broken browser can accept its final frame.
+    private enum Frontend: Sendable {
+        case browser(WebSocket)
+        case capture(GuestExecCapture)
+
+        /// JSON control frame sent to the browser as a text message.
+        private struct ControlFrame: Encodable {
+            let type: String
+            var exitCode: Int?
+            var message: String?
+        }
+
+        func started() {
+            switch self {
+            case .browser(let websocket): Self.send(ControlFrame(type: "ready"), to: websocket)
+            case .capture(let capture): capture.started()
+            }
+        }
+
+        func exited(code: Int) {
+            switch self {
+            case .browser(let websocket):
+                Self.send(ControlFrame(type: "exit", exitCode: code), to: websocket)
+                Self.close(websocket)
+            case .capture(let capture): capture.finish(.exited(code: code))
+            }
+        }
+
+        func failed(reason: String) {
+            switch self {
+            case .browser(let websocket):
+                Self.send(ControlFrame(type: "error", message: reason), to: websocket)
+                Self.close(websocket)
+            case .capture(let capture): capture.finish(.failed(reason: reason))
+            }
+        }
+
+        private static func send(_ frame: ControlFrame, to websocket: WebSocket) {
+            guard let data = try? JSONEncoder().encode(frame) else { return }
+            websocket.send(String(decoding: data, as: UTF8.self))
+        }
+
+        /// The session is already gone, so a browser that stopped reading could
+        /// otherwise hold this socket and its queued output budget open.
+        private static func close(_ websocket: WebSocket) {
+            websocket.closeAbandoningStalledPeer(code: .normalClosure)
+        }
     }
 }
 

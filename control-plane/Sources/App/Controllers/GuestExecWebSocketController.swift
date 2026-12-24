@@ -21,6 +21,52 @@ struct GuestExecRequest: Content {
     }
 }
 
+/// Run a command to its end in one request (STR-315).
+struct GuestExecRunRequest: Content {
+    static let timeoutRange = 1...600
+    static let defaultTimeoutSeconds = 60
+    /// Combined stdout and stderr bytes, like a recorded VM command.
+    static let maxOutputBytes = VMCommandExecutionService.outputLimitBytes
+
+    let command: [String]
+    let env: [String: String]?
+    let workingDir: String?
+    let timeoutSeconds: Int?
+    let maxOutputBytes: Int?
+
+    /// The same command as an exec session without a terminal.
+    var session: GuestExecRequest {
+        GuestExecRequest(
+            command: command, env: env, workingDir: workingDir, tty: false, rows: nil, cols: nil,
+            outputMode: .multiplexed)
+    }
+
+    func validate() throws {
+        try session.validate()
+        if let timeoutSeconds, !Self.timeoutRange.contains(timeoutSeconds) {
+            throw Abort(
+                .badRequest,
+                reason:
+                    "timeoutSeconds must be between \(Self.timeoutRange.lowerBound) and \(Self.timeoutRange.upperBound)"
+            )
+        }
+        if let maxOutputBytes, !(1...Self.maxOutputBytes).contains(maxOutputBytes) {
+            throw Abort(.badRequest, reason: "maxOutputBytes must be between 1 and \(Self.maxOutputBytes)")
+        }
+    }
+}
+
+struct GuestExecRunResponse: Content {
+    /// Names this run in logs and audit records.
+    let sessionId: String
+    let stdout: String
+    let stderr: String
+    /// Missing when the command was stopped at its timeout.
+    let exitCode: Int?
+    let truncated: Bool
+    let timedOut: Bool
+}
+
 /// Browser-facing output framing. Raw mode is the original terminal contract;
 /// multiplexed mode keeps stdout and stderr distinct for script-oriented CLI
 /// callers without changing the agent wire protocol.

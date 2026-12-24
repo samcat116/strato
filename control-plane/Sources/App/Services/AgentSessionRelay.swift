@@ -65,6 +65,12 @@ final class AgentSessionRelay: Sendable {
         }
     }
 
+    /// Whether a failed `open` proves that the agent never got the message.
+    static func neverReachedAgent(_ error: any Error) -> Bool {
+        if case RelayError.agentNotConnected = error { return true }
+        return (error as? ReplicaMessageBridge.DeliveryError)?.isDefinitive == true
+    }
+
     // MARK: Wire
 
     private enum Call: Codable {
@@ -194,7 +200,7 @@ final class AgentSessionRelay: Sendable {
                 to: holder)
         } catch {
             state.withLockedValue { _ = $0.edge.removeValue(forKey: sessionID) }
-            if (error as? ReplicaMessageBridge.DeliveryError)?.isDefinitive != true {
+            if !Self.neverReachedAgent(error) {
                 // The agent may have started it. Stop it now if the holder can
                 // hear us; its lease runs out if not.
                 Task { _ = try? await call(.end(sessionID: sessionID, envelope: abandonFrame), to: holder) }

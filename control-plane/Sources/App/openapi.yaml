@@ -1519,6 +1519,49 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/sandboxes/{sandboxID}/exec/run:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    post:
+      operationId: runSandboxCommand
+      summary: Run a command in a sandbox and return its output
+      description: >-
+        Runs one command to its end, without a terminal and with an empty
+        stdin, and answers with its output and exit code. Requires
+        sandbox:exec. Output past `maxOutputBytes` is dropped and `truncated`
+        is set; a command still running at `timeoutSeconds` is stopped and
+        `timedOut` is set. Neither is an error. The command keeps running if
+        the client disconnects, until it ends or times out. Suspended
+        sandboxes first return 202 with a wake mutation, like exec.
+      tags: [Sandboxes]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GuestExecRunRequest"
+      responses:
+        "200":
+          description: The command ran, whatever its exit code.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GuestExecRunResult"
+        "202": { $ref: "#/components/responses/AcceptedSandboxMutation" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "502":
+          description: >-
+            The command did not start, or its result was lost after it started.
+            The reason says which.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
   /api/sandboxes/{sandboxID}/status:
     parameters:
       - $ref: "#/components/parameters/SandboxID"
@@ -11946,6 +11989,54 @@ components:
           description: >-
             The selected output framing. Missing means a legacy server using
             raw framing; multiplexed CLI exec must fail closed in that case.
+    GuestExecRunRequest:
+      type: object
+      required: [command]
+      properties:
+        command:
+          type: array
+          minItems: 1
+          items:
+            type: string
+          description: The program and its arguments. No shell unless you name one.
+        env:
+          type: object
+          additionalProperties:
+            type: string
+        workingDir:
+          type: string
+        timeoutSeconds:
+          type: integer
+          minimum: 1
+          maximum: 600
+          default: 60
+          description: >-
+            How long the command may run. A proxy in front of the API may end
+            a quiet request sooner.
+        maxOutputBytes:
+          type: integer
+          minimum: 1
+          maximum: 1048576
+          default: 1048576
+          description: How much stdout and stderr to keep, counted together.
+    GuestExecRunResult:
+      type: object
+      required: [sessionId, stdout, stderr, truncated, timedOut]
+      properties:
+        sessionId:
+          type: string
+        stdout:
+          type: string
+          description: Bytes that are not valid UTF-8 are replaced.
+        stderr:
+          type: string
+        exitCode:
+          type: integer
+          description: Omitted when the command was stopped at its timeout.
+        truncated:
+          type: boolean
+        timedOut:
+          type: boolean
     UpdateSandboxRequest:
       type: object
       properties:

@@ -1,0 +1,155 @@
+import Fluent
+import Foundation
+import SQLKit
+import StratoShared
+import Testing
+import Vapor
+
+import AppTestSupport
+@testable import App
+
+/// `POST /api/sandboxes/:id/exec/run` (STR-315): one request runs a command and
+/// returns what it printed. The request goes to a replica that doesn't hold the
+/// agent's socket, so every case also crosses the relay.
+@Suite("Sandbox Exec Run", .serialized, .postgresFixture)
+struct GuestExecRunTests {
+
+    private struct RunBody: Content {
+        var command = ["/bin/sh", "-c", "true"]
+        var timeoutSeconds: Int?
+        var maxOutputBytes: Int?
+    }
+
+    private struct Failure: Content { let reason: String }
+
+    private func run(
+        _ body: RunBody = RunBody(), key: String? = nil, in replicas: ExecReplicas
+    ) async throws -> ClientResponse {
+        let fixture = replicas.fixture
+        let url = URI(string: "http://127.0.0.1:\(replicas.edgePort)\(fixture.path(.sandbox))/exec/run")
+        return try await replicas.edge.client.post(url) { req in
+            req.headers.bearerAuthorization = .init(token: key ?? fixture.apiKey)
+            try req.content.encode(body)
+        }
+    }
+
+    /// Accept the command as the agent would, and check that its stdin closes.
+    private func start(in replicas: ExecReplicas) async throws -> String {
+        let start = try await replicas.fixture.nextForAgent().decode(as: GuestExecStartMessage.self)
+        #expect(!start.tty)
+        try replicas.fixture.report(GuestExecStartedMessage(sessionId: start.sessionID))
+        let input = try await replicas.fixture.nextForAgent().decode(as: GuestExecInputMessage.self)
+        #expect(input.eof)
+        return start.sessionID
+    }
+
+    private func print(_ text: String, to stream: String, _ sessionID: String, in replicas: ExecReplicas) throws {
+        try replicas.fixture.report(
+            GuestExecOutputMessage(sessionId: sessionID, stream: stream, rawData: Data(text.utf8)))
+    }
+
+    private func activityLeases(on db: any Database) async throws -> Int {
+        struct Row: Decodable { let count: Int }
+        let sql = try #require(db as? any SQLDatabase)
+        return try await sql.raw("SELECT COUNT(*)::int AS count FROM sandbox_activity_leases")
+            .first(decoding: Row.self)?.count ?? 0
+    }
+
+    @Test("Output and exit code come back in one response")
+    func returnsResult() async throws {
+        try await withExecReplicas { replicas in
+            async let response = run(in: replicas)
+            let sessionID = try await start(in: replicas)
+            try print("out", to: "stdout", sessionID, in: replicas)
+            try print("err", to: "stderr", sessionID, in: replicas)
+            try print("put", to: "stdout", sessionID, in: replicas)
+            try replicas.fixture.report(GuestExecExitMessage(sessionId: sessionID, exitCode: 3))
+
+            #expect(try await response.status == .ok)
+            let result = try await response.content.decode(GuestExecRunResponse.self)
+            #expect(result.sessionId == sessionID)
+            #expect(result.stdout == "output")
+            #expect(result.stderr == "err")
+            #expect(result.exitCode == 3)
+            #expect(!result.truncated)
+            #expect(!result.timedOut)
+            #expect(try await activityLeases(on: replicas.edge.db) == 0)
+        }
+    }
+
+    @Test("Output past the cap is dropped and flagged, and the exit code still arrives")
+    func truncatesOutput() async throws {
+        try await withExecReplicas { replicas in
+            async let response = run(RunBody(maxOutputBytes: 5), in: replicas)
+            let sessionID = try await start(in: replicas)
+            for text in ["abc", "defg", "hij"] { try print(text, to: "stdout", sessionID, in: replicas) }
+            try replicas.fixture.report(GuestExecExitMessage(sessionId: sessionID, exitCode: 0))
+
+            let result = try await response.content.decode(GuestExecRunResponse.self)
+            #expect(result.stdout == "abcde")
+            #expect(result.truncated)
+            #expect(result.exitCode == 0)
+        }
+    }
+
+    @Test("A command that runs too long is stopped, and its output so far is returned")
+    func timesOut() async throws {
+        try await withExecReplicas { replicas in
+            async let response = run(RunBody(timeoutSeconds: 2), in: replicas)
+            let sessionID = try await start(in: replicas)
+            try print("partial", to: "stdout", sessionID, in: replicas)
+            let close = try await replicas.fixture.nextForAgent().decode(as: GuestExecCloseMessage.self)
+            #expect(close.sessionID == sessionID)
+
+            #expect(try await response.status == .ok)
+            let result = try await response.content.decode(GuestExecRunResponse.self)
+            #expect(result.stdout == "partial")
+            #expect(result.timedOut)
+            #expect(result.exitCode == nil)
+
+            // The sandbox stays busy until the agent says the process is gone.
+            #expect(try await activityLeases(on: replicas.edge.db) == 1)
+            try replicas.fixture.report(GuestExecClosedMessage(sessionId: sessionID, reason: "closed"))
+            for _ in 0..<200 where try await activityLeases(on: replicas.edge.db) > 0 {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            #expect(try await activityLeases(on: replicas.edge.db) == 0)
+        }
+    }
+
+    @Test("A failure says whether the command may have run", arguments: [false, true])
+    func reportsFailure(afterStart: Bool) async throws {
+        try await withExecReplicas { replicas in
+            async let response = run(in: replicas)
+            if afterStart {
+                _ = try await start(in: replicas)
+                try await replicas.fixture.agent.close()
+            } else {
+                let start = try await replicas.fixture.nextForAgent().decode(as: GuestExecStartMessage.self)
+                try replicas.fixture.report(
+                    GuestExecClosedMessage(sessionId: start.sessionID, reason: "no such file"))
+            }
+            #expect(try await response.status == .badGateway)
+            let reason = try await response.content.decode(Failure.self).reason
+            #expect(reason.contains(afterStart ? "may have run" : "did not start: no such file"))
+        }
+    }
+
+    @Test("It takes the same permission as an exec session, and rejects limits out of range")
+    func refusesBadRequests() async throws {
+        try await withExecReplicas { replicas in
+            let db = replicas.edge.db
+            let user = try #require(try await User.find(replicas.fixture.userID, on: db))
+            let readOnly = try await user.generateAPIKey(
+                on: db, name: "read only",
+                restriction: CredentialRestriction(storedActions: ["sandbox:read"], nodeType: nil, nodeID: nil))
+            #expect(try await run(key: readOnly, in: replicas).status == .forbidden)
+            let execOnly = try await user.generateAPIKey(
+                on: db, name: "exec only",
+                restriction: CredentialRestriction(storedActions: ["sandbox:exec"], nodeType: nil, nodeID: nil))
+            for body in [RunBody(timeoutSeconds: 0), RunBody(timeoutSeconds: 601), RunBody(maxOutputBytes: 0)] {
+                #expect(try await run(body, key: execOnly, in: replicas).status == .badRequest)
+            }
+        }
+    }
+}

@@ -527,6 +527,18 @@ endpoint.
   stdin, text frames carry JSON `resize` or `stdin_eof`. CP→browser: binary
   frames use the selected output mode; text frames carry JSON
   `ready`/`exit`/`error` controls.
+- `POST /api/sandboxes/:id/exec/run` — run one command to its end and answer
+  with `{sessionId, stdout, stderr, exitCode, truncated, timedOut}` (STR-315).
+  This is the endpoint for scripts and coding agents: no WebSocket, no session
+  to attach. It passes the same admission as `exec` and needs the same
+  permission. The command has no terminal and an empty stdin. `timeoutSeconds`
+  (1–600, default 60) and `maxOutputBytes` (at most 1 MiB, stdout and stderr
+  together) are limits, not errors: the caller gets what was printed so far,
+  with `timedOut` or `truncated` set. A 502 says whether the command may have
+  run. Internally it is an ordinary exec session whose client is a
+  `GuestExecCapture` instead of a browser. A client that disconnects doesn't
+  stop the command; its timeout does. Proxies in front of the API need a
+  request timeout above the longest `timeoutSeconds` in use.
 - `POST /api/vms/:id/exec` and `GET
   /api/vms/:id/exec/:sessionId/attach` — the same mint/attach exchange for a
   running VM, guarded and re-checked with `vm:exec`. The pending session keeps
