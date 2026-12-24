@@ -37,6 +37,10 @@ Event types:
 | `iam.cross_org_revoke` | A cross-org principal's role revoked — the visible end of external access. |
 | `dns.inbound_enabled` / `dns.inbound_disabled` | A system administrator let clients outside the overlay resolve a DNS zone, or stopped them. The metadata names the zone and its project. |
 | `network.announcement_enabled` / `network.announcement_disabled` | Someone with `network:announce` made a site announce a network's private subnets outside, or stopped it. The metadata names the network, its project, its subnets and the site. |
+| `identity.guest_identity_enabled` / `identity.guest_identity_disabled` | Certificates were turned on or off for a VM or sandbox, also by creating a VM with its identity on. A request that changes nothing leaves no event. |
+| `identity.guest_identity_invalidated` | A guest's identity ended without being turned off. `reason` is `deleted`, `placement_changed` (the guest is on another host, and the old one is refused from now on) or `revoked` (an administrator deleted its registration). The first two only for guests with certificates on. |
+| `identity.guest_svid_minted` / `identity.guest_svid_refused` | A host was given a credential for one of its guests, or refused one. See [Guest identity](#guest-identity) for which of them are recorded. |
+| `identity.guest_signer_created` / `identity.guest_signer_replaced` / `identity.guest_signer_retired` | An organization got its certificate authority, got a new one because the key service no longer had the first, or was deleted. A replacement nobody planned means that the key service lost its data. |
 | `vm.command.requested` | A durable captured command was accepted for dispatch. |
 | `vm.command.completed` | A captured command reached a terminal result. A late exit after a timeout appends a second event with `correctsOutcome=timed_out`; it does not replace the timeout fact. |
 | `vm.exec.requested` | An interactive VM exec session was accepted and minted. |
@@ -67,6 +71,39 @@ asynchronous outcome that HTTP middleware cannot know.
 Guest-execution refusal facts deliberately omit raw error text because request
 validation errors can echo caller-controlled environment variable names; the
 HTTP status and VM resource reference remain available for investigation.
+
+### Guest identity
+
+Guest identity events use `resourceType=virtual_machine` or `sandbox` and the
+guest's UUID as `resourceID`; signer events use `organization`. The metadata:
+
+- `outcome` is what happened: `enabled`, `disabled`, `invalidated`, `issued`,
+  `refused`, `created`, `replaced` or `retired`;
+- `reason` is one of a fixed set, for example `not_placed_here`,
+  `stale_placement` or `issuance_disabled`;
+- `agentId`, `placementGeneration` and `spiffeId` say which host, which
+  placement and which name it was about. After a move, `newAgentId` is where the
+  guest is now, and the other two describe the placement that ended;
+- `trustDomain` and `bundleSequence` describe a signer;
+- `correlationID` is the request ID in the control plane's log. Events without a
+  request behind them, such as a finished deletion, have none.
+
+They never contain a private key, a signing request, a certificate, a bundle, a
+token or guest traffic.
+
+**Certificate renewals are not audited.** A guest renews every few minutes for as
+long as it lives. For X.509 (`action=mint_x509_svid`) there is an event when the
+answer to a host about a guest differs from the last one: the first certificate of
+a placement, the first refusal, and the first certificate after a refusal. Every
+request is in the control plane's log and in the
+[metrics](/deployment/observability#guest-identity).
+
+Two outcomes are never audited, because they say nothing about the guest and would
+come once for each guest there is: `signer_unavailable` and `rate_limited`. Watch
+the metrics for those.
+
+The last answers are kept in Valkey for a day. If it loses them, some events
+repeat; none is lost. Every guest JWT-SVID (`action=mint_jwt_svid`) is audited.
 
 ## Configuration
 

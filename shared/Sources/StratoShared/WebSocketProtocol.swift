@@ -117,7 +117,8 @@ extension Strato_Agent_V1_AgentHeartbeatMessage: WebSocketMessage {
         hostResourceTelemetry: HostResourceTelemetry? = nil,
         chassisName: String? = nil,
         uplinkReady: Bool? = nil,
-        hostAddresses: [String]? = nil
+        hostAddresses: [String]? = nil,
+        guestIdentityHealth: GuestIdentityHealth? = nil
     ) {
         self.init()
         self._jsonRequestId = requestId
@@ -129,6 +130,7 @@ extension Strato_Agent_V1_AgentHeartbeatMessage: WebSocketMessage {
         self.optionalChassisName = chassisName
         self.optionalUplinkReady = uplinkReady
         if let hostAddresses { self.hostAddresses.values = hostAddresses }
+        if let guestIdentityHealth { self.guestIdentityHealth = guestIdentityHealth }
     }
 
 }

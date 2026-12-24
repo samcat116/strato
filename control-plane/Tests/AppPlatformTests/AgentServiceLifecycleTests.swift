@@ -87,6 +87,67 @@ final class AgentServiceLifecycleTests {
         }
     }
 
+    @Test("a silent host's guest identity numbers go after a minute, and a talking one's stay")
+    func quietGuestIdentityReports() async throws {
+        try await withTestApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let organization = try await builder.createOrganization(name: "Quiet Host Org")
+            let agent = try await builder.createAgent(
+                named: "quiet-host", status: .online,
+                organizationScope: .organization(try organization.requireID()))
+            let agentID = try agent.requireID().uuidString
+            let health = GuestIdentityHealth(vms: GuestIdentityKindHealth())
+            func heartbeat(_ health: GuestIdentityHealth?) async throws {
+                try await app.agentService.updateAgentHeartbeat(
+                    AgentHeartbeatMessage(
+                        agentId: agentID,
+                        resources: AgentResources(
+                            totalCPU: 8, availableCPU: 8, totalMemory: 1024, availableMemory: 1024,
+                            totalDisk: 1024, availableDisk: 1024),
+                        guestIdentityHealth: health),
+                    fromAgentKey: agent.identity.key)
+            }
+            let metrics = TestMetrics()
+            Telemetry.recordGuestIdentityHealth(agentID: agentID, health: health, factory: metrics)
+
+            try await heartbeat(health)
+            let reportedAt = try #require(await app.agentService.guestIdentityReportedAt[agentID])
+            await app.agentService.forgetQuietGuestIdentityReports(
+                at: reportedAt + .seconds(60), factory: metrics)
+            #expect(!metrics.recorders.isEmpty)
+            await app.agentService.forgetQuietGuestIdentityReports(
+                at: reportedAt + .seconds(61), factory: metrics)
+            #expect(metrics.recorders.isEmpty)
+            #expect(await app.agentService.guestIdentityReportedAt.isEmpty)
+
+            try await heartbeat(health)
+            #expect(await app.agentService.guestIdentityReportedAt[agentID] != nil)
+            try await heartbeat(nil)
+            #expect(await app.agentService.guestIdentityReportedAt.isEmpty)
+        }
+    }
+
+    @Test("every replica exports the trust bundles in the database, and drops a deleted organization's")
+    func guestTrustBundleMetrics() async throws {
+        try await withTestApp { app in
+            let domain = OrgTrustDomain()
+            domain.organizationID = UUID()
+            domain.trustDomain = "org-1.strato.local"
+            domain.phase = .active
+            domain.bundleSequence = 4
+            try await domain.save(on: app.db)
+            let organization = [("organization_id", domain.organizationID.uuidString.lowercased())]
+            let loop = AgentMaintenanceLoop(app: app, interval: .seconds(3600))
+            let metrics = TestMetrics()
+            await loop.recordGuestTrustBundles(factory: metrics)
+            #expect(try metrics.expectGauge("strato_guest_trust_bundle_sequence", organization).lastValue == 4)
+            // As another replica would.
+            try await OrgTrustDomain.retire(organizationID: domain.organizationID, on: app.db)
+            await loop.recordGuestTrustBundles(factory: metrics)
+            #expect(metrics.recorders.isEmpty)
+        }
+    }
+
     @Test("app shutdown cancels the agent maintenance heartbeat loop")
     func shutdownCancelsHeartbeat() async throws {
         let app = try await Application.makeForTesting()

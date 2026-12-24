@@ -270,8 +270,7 @@ public struct GuestExecSessionClient: Sendable {
     }
 
     private func attach(_ session: MintedSession) async throws -> any GuestExecSocket {
-        let websocketURL = try Self.websocketURL(
-            serverURL: serverURL, websocketPath: session.websocketPath)
+        let websocketURL = try websocketURL(serverURL: serverURL, path: session.websocketPath)
 
         while now() < session.expiresAt {
             let token = try await credentials.accessToken()
@@ -381,25 +380,6 @@ public struct GuestExecSessionClient: Sendable {
             }
             throw CLIError.network("Guest exec ended without an exit status.")
         }
-    }
-
-    private static func websocketURL(serverURL: URL, websocketPath: String) throws -> URL {
-        let request = HTTPRequest(
-            method: .get, scheme: nil, authority: nil, path: websocketPath)
-        let httpURL = try URLSessionClientTransport.url(baseURL: serverURL, request: request)
-        guard var components = URLComponents(url: httpURL, resolvingAgainstBaseURL: false) else {
-            throw CLIError.network("Could not build the guest exec WebSocket URL.")
-        }
-        switch components.scheme?.lowercased() {
-        case "https": components.scheme = "wss"
-        case "http": components.scheme = "ws"
-        default:
-            throw CLIError.config("The control plane URL must use http or https.")
-        }
-        guard let url = components.url else {
-            throw CLIError.network("Could not build the guest exec WebSocket URL.")
-        }
-        return url
     }
 
     private static func outputMode(

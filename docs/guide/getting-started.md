@@ -174,6 +174,13 @@ with the command's status. `attach` requires a local terminal and starts a new
 PTY shell; it does not reconnect to the sandbox's main process or an earlier
 session.
 
+To open a server that runs in the sandbox, forward its port to your computer
+and use `http://localhost:3000` there:
+
+```bash
+strato sandbox forward <sandbox-id> 3000
+```
+
 ### Move files with one HTTP call
 
 A script or an agent harness can put a working tree into a running sandbox and

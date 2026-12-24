@@ -303,6 +303,11 @@ public struct MTLSArtifactDownloader: Sendable {
         public var description: String { "HTTP \(status): \(reason)" }
     }
 
+    /// An answer arrived and said that all is well, but can't be decoded.
+    public struct UnreadableGuestCertificate: Error, CustomStringConvertible {
+        public let description: String
+    }
+
     /// Get or renew the certificate of a guest that is placed here (STR-167).
     public func issueGuestCertificate(
         controlPlaneBaseURL: String, collection: String, guestID: UUID, request body: GuestCertificateRequest
@@ -323,7 +328,12 @@ public struct MTLSArtifactDownloader: Sendable {
                     reason: (try? JSONDecoder().decode(Problem.self, from: answer))?.reason
                         ?? response.status.reasonPhrase)
             }
-            return try WireProtocol.makeDecoder().decode(GuestCertificateResponse.self, from: answer)
+            do {
+                return try WireProtocol.makeDecoder().decode(GuestCertificateResponse.self, from: answer)
+            } catch {
+                // The error's text could hold parts of the answer.
+                throw UnreadableGuestCertificate(description: "Unreadable answer: \(type(of: error))")
+            }
         }
     }
 

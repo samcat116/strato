@@ -487,6 +487,9 @@ final class WorkloadTombstoneTests {
             held.hypervisorId = oldId
             try await held.save(on: app.db)
             try await attachBootVolume(to: held, on: oldId, using: app.db)
+            let registration = try await GuestIdentity.register(
+                vmID: held.requireID(), organizationID: org.requireID(), createdBy: nil, on: app.db)
+            try await registration.setCertificateIssuance(inTrustDomain: "org-1.strato.local", on: app.db)
             // A second VM on the old record that the node does *not* report
             // holding — it must stay put, whatever the operator clicks.
             let unheld = try await builder.createVM(name: "unheld-vm", project: project)
@@ -517,6 +520,11 @@ final class WorkloadTombstoneTests {
 
             #expect(try await VM.find(held.id, on: app.db)?.hypervisorId == newId)
             #expect(try await VM.find(unheld.id, on: app.db)?.hypervisorId == oldId)
+            let moved = try await AuditEvent.query(on: app.db)
+                .filter(\.$eventType == AuditEventType.guestIdentityInvalidated.rawValue).all()
+            #expect(moved.map(\.resourceID) == [try held.requireID().uuidString])
+            #expect(moved.first?.metadata?["agentId"] == oldId)
+            #expect(moved.first?.metadata?["newAgentId"] == newId)
             // The claim is consumed; the VM now appears in the new agent's own
             // sync rather than as something it holds unaccounted for.
             #expect(try await self.claims(for: newId, on: app).isEmpty)

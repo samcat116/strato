@@ -9,7 +9,7 @@ struct SandboxCommand: AsyncParsableCommand {
         abstract: "Manage sandboxes (OCI-image microVMs).",
         subcommands: [
             List.self, Get.self, Create.self, Delete.self, Start.self, Stop.self, Restart.self,
-            Exec.self, Attach.self,
+            Exec.self, Attach.self, Forward.self,
         ],
         defaultSubcommand: List.self
     )
@@ -379,6 +379,49 @@ struct SandboxCommand: AsyncParsableCommand {
             if let terminationSignal { reraiseTerminationSignal(terminationSignal) }
             if remoteExitCode != 0 {
                 throw ExitCode(remoteExitCode)
+            }
+        }
+    }
+
+    struct Forward: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "Reach ports inside a sandbox from this computer.",
+            discussion: """
+                Listens on this computer and carries each connection to the port in the \
+                sandbox, until you press Control-C. Whatever listens there can be bound \
+                to localhost. For example, to open a web server that listens on port 3000:
+
+                  strato sandbox forward <id> 3000
+                  open http://localhost:3000
+                """)
+
+        @OptionGroup var connection: ConnectionOptions
+
+        @Argument(help: "Sandbox id.")
+        var id: String
+
+        @Argument(help: "Port in the sandbox, or LOCAL:PORT to listen on another local port; repeatable.")
+        var ports: [String]
+
+        @Option(name: .long, help: "Local address to listen on.")
+        var address = "127.0.0.1"
+
+        func run() async throws {
+            try await runHandlingCLIErrors {
+                let mappings = try ports.map(PortMapping.init)
+                let environment = try CLIEnvironment.resolve(connection)
+                let forwarder = SandboxPortForwarder(
+                    serverURL: environment.serverURL, sandboxID: id,
+                    credentials: environment.makeAuthenticatedSession().credentials)
+                try await forwarder.run(mappings, address: address) { event in
+                    let line =
+                        switch event {
+                        case .listening(let address, let port): "\(address) leads to port \(port) in the sandbox"
+                        case .nothingListening(let port): "Nothing in the sandbox listens on port \(port) yet"
+                        case .connectionFailed(let port, let message): "Port \(port): \(message)"
+                        }
+                    FileHandle.standardError.write(Data("\(line)\n".utf8))
+                }
             }
         }
     }
