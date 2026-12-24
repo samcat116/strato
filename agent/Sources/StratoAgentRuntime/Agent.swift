@@ -189,6 +189,16 @@ actor Agent {
     // manifest entry goes, so the two never drift.
     var vsockCIDs = VsockCIDAllocator()
 
+    /// Where guest identities come from. Read once, when the services that hand
+    /// them out are built, so an issuer has to be in place before `start()`.
+    var guestCredentials: any GuestCredentialSource = DisabledGuestCredentialSource()
+    /// Serves them to QEMU guests (STR-169). Nil off Linux and in simulation;
+    /// sandboxes are served by their runtime.
+    var vmGuestIdentity: VMGuestIdentityService?
+    /// Keeps the guests on this host supplied with certificates (STR-168). Nil
+    /// until `start()`.
+    var guestCertificates: GuestCertificateManager?
+
     // Sandbox workload tracking (issue #417): same manifest contract as VMs,
     // kept in separate maps so the VM paths never have to filter by kind.
     // `sandboxRuntime` is the driver seam (issue #421): the Firecracker

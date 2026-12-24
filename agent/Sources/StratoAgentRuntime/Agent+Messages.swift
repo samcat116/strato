@@ -176,6 +176,7 @@ extension Agent {
                 // the generation-guarded store after `apply`, including
                 // equal-generation metadata-only edits and withdrawals.
                 await refreshFirecrackerMetadata(for: message.vms.values)
+                await reconcileGuestCertificates(message)
                 // Declarative agent self-update (issue #434), after the
                 // reconciler so freshly enqueued work items are visible to the
                 // precondition gate — the update only runs on a sync that
@@ -592,6 +593,7 @@ extension Agent {
     /// and releasing it is always right.
     func releaseVsockCID(_ vmId: String) {
         guard let cid = vsockCIDs.release(vmId) else { return }
+        if let vmGuestIdentity, let id = UUID(uuidString: vmId) { Task { await vmGuestIdentity.remove(vmID: id) } }
         logger.debug(
             "Released vsock context ID", metadata: ["strato.vm.id": .string(vmId), "vsockCID": .stringConvertible(cid)])
     }

@@ -129,6 +129,7 @@ struct VMController: RouteCollection {
                 .supportsIdempotency()
             vm.put(use: update).supportsIdempotency()
             vm.patch(use: patchMetadata)
+            vm.put("certificate-issuance", use: setCertificateIssuance)
             vm.delete(use: delete).supportsIdempotency()
             vm.post("start", use: start).supportsIdempotency()
             vm.post("retry-placement", use: retryPlacement).supportsIdempotency()
@@ -595,6 +596,7 @@ struct VMController: RouteCollection {
                 from: vm,
                 securityGroupsEnforced: enforcement[id],
                 spiffeId: identities[id]?.spiffeID,
+                certificateSpiffeId: identities[id]?.certificateSPIFFEID,
                 instanceIdentityPrincipalId: identities[id]?.principalID,
                 instanceIdentityStatus: identities[id] == nil ? .revoked : .enabled)
         }
@@ -1027,6 +1029,37 @@ struct VMController: RouteCollection {
         return try await Self.detailResponse(for: updatedVM, on: req)
     }
 
+    /// Turn the VM's X.509 certificates on or off (STR-167).
+    ///
+    /// No generation moves: this changes nothing about the VM that its agent
+    /// has to converge. The agent hears of it in the next desired state.
+    func setCertificateIssuance(req: Request) async throws -> VMDetailResponse {
+        _ = try req.requireActingPrincipal()
+        let vm = try await fetchVMWithAction(req: req, action: "vm:update")
+        let vmID = try vm.requireID()
+        let enabled = try req.content.decode(GuestCertificateIssuanceRequest.self).enabled
+        let trustDomain =
+            enabled
+            ? try await GuestCertificatePolicy.trustDomain(
+                forProject: vm.$project.id, authority: req.application.guestCertificateAuthority, on: req.db)
+            : nil
+
+        try await req.db.transaction { db in
+            guard try await vm.lockAndRefresh(on: db), vm.desiredStatus != .absent else {
+                throw Abort(.conflict, reason: "VM is being deleted")
+            }
+            guard
+                let registration = try await WorkloadRegistration.query(on: db)
+                    .filter(\.$vm.$id == vmID).first()
+            else { throw Abort(.conflict, reason: "This VM's identity has been revoked") }
+            try await registration.setCertificateIssuance(inTrustDomain: trustDomain, on: db)
+        }
+        if let agentID = vm.hypervisorId {
+            await req.application.agentService.syncDesiredState(agentId: agentID)
+        }
+        return try await Self.detail(for: vm, on: req)
+    }
+
     private static func validateAppleResize(vm: VM, balloonTarget: Int64?) throws {
         guard vm.hypervisorType == .appleVirtualization else { return }
         guard balloonTarget == nil else {
@@ -1289,6 +1322,7 @@ struct VMController: RouteCollection {
             // lookup, and a client polling a delete still wants to know which
             // identity is going away.
             spiffeId: identity?.spiffeID,
+            certificateSpiffeId: identity?.certificateSPIFFEID,
             instanceIdentityPrincipalId: identity?.principalID,
             instanceIdentityStatus: identity == nil ? .revoked : .enabled)
     }

@@ -78,11 +78,13 @@ export default function ProjectDetailPage() {
             ownerType="project"
             ownerId={projectId}
             canManage={canManage}
+            embedded
           />
           <PoliciesSection
             ownerType="project"
             ownerId={projectId}
             canManage={canManage}
+            embedded
           />
         </>
       ) : null}

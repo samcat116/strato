@@ -133,7 +133,12 @@ struct DesiredStateAssembler {
         // whole sync — mirroring `securityGroupsByInterface` above, and for the
         // same reason: this runs for every agent on every sync, so a per-VM
         // lookup would be a fleet-wide load multiplier.
-        let spiffeIDsByVM = try await GuestIdentity.spiffeIDs(forVMs: vms.compactMap(\.id), on: db)
+        let vmRegistrations = try await GuestIdentity.registrations(
+            forVMs: vms.compactMap(\.id), on: db)
+        // Which of them this agent is to fetch certificates for (STR-167).
+        let vmCertificates = try await GuestCertificatePolicy.assignments(
+            for: vms.map(GuestCertificatePolicy.Guest.init), agentID: agentUUID,
+            registrations: vmRegistrations, on: db)
         let identityIssuance = app.guestIdentityIssuanceConfig
         let identityAudiences = identityIssuance.allowedAudiences.sorted()
         // STR-57 may permit longer lifetimes for other trusted agent callers;
@@ -211,7 +216,7 @@ struct DesiredStateAssembler {
             let metadata = InstanceMetadata.build(
                 vm: vm, vmId: vmId, resolvedInterfaces: resolvedInterfaces,
                 region: region, availabilityZone: availabilityZone,
-                instanceSPIFFEID: spiffeIDsByVM[vmId],
+                instanceSPIFFEID: vmRegistrations[vmId]?.spiffeID,
                 identityAudiences: identityAudiences,
                 identityTTLSeconds: identityTTLSeconds,
                 siteResolverCapable: siteResolverCapable)
@@ -241,7 +246,8 @@ struct DesiredStateAssembler {
                 rebootGeneration: rebootGeneration,
                 restore: restore,
                 guestConfig: vm.guestConfig,
-                guestConfigFailedGeneration: vm.guestConfigFailedGeneration
+                guestConfigFailedGeneration: vm.guestConfigFailedGeneration,
+                guestCertificate: vmCertificates[vmId]
             )
             if vm.hypervisorId == agentId { entries.append(entry) }
             if incomingVMIDs.contains(vmId) { incomingEntries[vmId] = entry }
@@ -327,6 +333,9 @@ struct DesiredStateAssembler {
             ? [:]
             : SandboxIdleFenceService.assemblyStates(
                 ids: sandboxIDs, at: ClusterClock.read(on: db), on: db)
+        let sandboxCertificates = try await GuestCertificatePolicy.assignments(
+            for: sandboxes.map(GuestCertificatePolicy.Guest.init), agentID: agentUUID,
+            registrations: GuestIdentity.registrations(forSandboxes: sandboxIDs, on: db), on: db)
         var sandboxEntries: [DesiredSandboxState] = []
         // Both snapshot references a sandbox entry can carry, fetched together:
         // the create-strategy `restoredFromSnapshotId` (a fork's lineage) and the
@@ -464,7 +473,8 @@ struct DesiredStateAssembler {
                     },
                     automaticSuspensionFence: idleFence,
                     idleControlPlaneRevision: idle?.activity_revision,
-                    idlePendingCommandCount: idleBusy ? 1 : 0
+                    idlePendingCommandCount: idleBusy ? 1 : 0,
+                    guestCertificate: sandboxCertificates[sandboxId]
                 ))
         }
 

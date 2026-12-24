@@ -116,6 +116,25 @@ struct SPIFFETestPKI {
         return response
     }
 
+    /// The credential an issuer would publish for `guest`.
+    func makeGuestCredential(
+        for guest: GuestWorkload,
+        validFor lifetime: TimeInterval = 900,
+        bundleSequence: UInt64 = 1,
+        federatedWith: [String] = []
+    ) throws -> GuestCredential {
+        let identity = SPIFFEIdentity(trustDomain: "strato.local", path: guest.spiffePath)
+        let material = try makeLeaf(
+            spiffeURI: identity.uri, notValidAfter: Date().addingTimeInterval(lifetime))
+        return try GuestCredential(
+            identity: identity,
+            certificateChain: [[UInt8](material.leafDER), [UInt8](caDER)],
+            privateKey: [UInt8](material.keyDER),
+            bundle: [[UInt8](caDER)],
+            bundleSequence: bundleSequence,
+            federatedBundles: Dictionary(uniqueKeysWithValues: federatedWith.map { ($0, [[UInt8](caDER)]) }))
+    }
+
     // MARK: - Private
 
     private struct LeafMaterial {

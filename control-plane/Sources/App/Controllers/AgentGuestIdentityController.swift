@@ -7,7 +7,7 @@ import Vapor
 /// Stable refusal labels shared by audit and telemetry. Keeping the set closed
 /// bounds metric cardinality and prevents the two observability surfaces from
 /// disagreeing about why a mint was refused.
-enum GuestIdentityRefusal: String, Sendable {
+enum GuestIdentityRefusal: String, Error, Sendable {
     case noClientCertificate = "no_client_certificate"
     case unauthenticated
     case rateLimited = "rate_limited"
@@ -21,6 +21,13 @@ enum GuestIdentityRefusal: String, Sendable {
     case spireUnconfigured = "spire_unconfigured"
     case spireUnavailable = "spire_unavailable"
     case spiffeIDMismatch = "spiffe_id_mismatch"
+    // X.509 only (`GuestCertificatePolicy`).
+    case guestNotFound = "guest_not_found"
+    case issuanceDisabled = "issuance_disabled"
+    case stalePlacement = "stale_placement"
+    case notRunning = "not_running"
+    case organizationMismatch = "organization_mismatch"
+    case signerUnavailable = "signer_unavailable"
 }
 
 /// `POST /agent/vms/:vmID/jwt-svid` — mint a guest JWT-SVID only after

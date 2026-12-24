@@ -311,6 +311,8 @@ for a cosmetic gain. The resolver's port is `lsp-<uuid>-resolver` with
 `strato-role=resolver`, new in STR-40 and free to be named plainly.
 `external_ids:strato-resolver-addresses` records which addresses its interface
 was built for, so a re-indexed network re-realizes.
+The mark alone doesn't say that the interface still works, because it is on disk
+and the interface's addresses are not: see [dns](./dns.md) §Where it runs.
 `external_ids:strato-services` records which services a namespace
 was actually built for, so turning a resolver on re-realizes exactly the
 namespaces that need it rather than all of them or none.

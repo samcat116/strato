@@ -21,6 +21,15 @@ enum GuestIdentity {
     struct RegistrationReference: Sendable {
         let principalID: UUID
         let spiffeID: String
+        /// The name in the guest's X.509 certificates, in its organization's
+        /// trust domain. Nil while issuance is off.
+        let certificateSPIFFEID: String?
+
+        fileprivate init(principalID: UUID, _ row: WorkloadRegistration) {
+            self.principalID = principalID
+            self.spiffeID = row.spiffeID
+            self.certificateSPIFFEID = row.certificateIssuanceEnabled ? row.certificateSPIFFEID : nil
+        }
     }
 
     /// The guest-VM SPIFFE namespace (`docs/architecture/guest-identity.md`).
@@ -158,8 +167,7 @@ enum GuestIdentity {
                 .all()
             for row in rows {
                 guard let vmID = row.$vm.id, let principalID = row.id else { continue }
-                result[vmID] = RegistrationReference(
-                    principalID: principalID, spiffeID: row.spiffeID)
+                result[vmID] = RegistrationReference(principalID: principalID, row)
             }
         }
         return result
@@ -252,8 +260,7 @@ enum GuestIdentity {
                 .all()
             for row in rows {
                 guard let sandboxID = row.$sandbox.id, let principalID = row.id else { continue }
-                result[sandboxID] = RegistrationReference(
-                    principalID: principalID, spiffeID: row.spiffeID)
+                result[sandboxID] = RegistrationReference(principalID: principalID, row)
             }
         }
         return result

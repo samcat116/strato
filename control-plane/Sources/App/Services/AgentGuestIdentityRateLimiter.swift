@@ -32,10 +32,19 @@ struct AgentGuestIdentityRateLimiter: Sendable {
         self.backend = backend
     }
 
+    /// JWTs are minted when a guest asks, certificates on the agent's own
+    /// schedule. Counted apart, so a guest that polls for JWTs can't hold up its
+    /// neighbours' certificate renewals.
+    enum Credential: String, Sendable {
+        case jwt = "agent-mint"
+        case x509 = "agent-x509"
+    }
+
     /// Count one request for a verified agent. Nil means limiting is disabled or
     /// the backend failed; like the global limiter, backend failures fail open.
     func hit(
         authenticatedAgent: AuthenticatedAgent,
+        credential: Credential = .jwt,
         request: Request
     ) async -> FixedWindowRateLimitResult? {
         guard enabled else { return nil }
@@ -44,7 +53,7 @@ struct AgentGuestIdentityRateLimiter: Sendable {
         let count: RateLimitCount
         do {
             count = try await backend.hit(
-                "rl:agent-mint:\(identity)",
+                "rl:\(credential.rawValue):\(identity)",
                 window: window,
                 useValkey: request.application.valkeyEnabled)
         } catch {

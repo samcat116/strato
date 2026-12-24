@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Plus } from "lucide-react";
+import { PageActions } from "@/components/layout/org-access-page";
 import { Button } from "@/components/ui/button";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import {
@@ -20,12 +21,15 @@ interface PoliciesSectionProps {
   ownerId: string;
   /** Whether the current user can create/edit/delete policies (owner admin). */
   canManage: boolean;
+  /** Set where the page has other sections, so this one needs its own title. */
+  embedded?: boolean;
 }
 
 export function PoliciesSection({
   ownerType,
   ownerId,
   canManage,
+  embedded = false,
 }: PoliciesSectionProps) {
   const {
     data: policies = [],
@@ -48,24 +52,25 @@ export function PoliciesSection({
     setFormOpen(true);
   };
 
+  const createButton = canManage && (
+    <Button size={embedded ? "sm" : "default"} onClick={handleCreate}>
+      <Plus />
+      Create Policy
+    </Button>
+  );
+
   return (
     <>
+      {!embedded && <PageActions>{createButton}</PageActions>}
       <Card className="bg-card border-border">
-        <CardHeader className="flex flex-row items-center justify-between space-y-0">
-          <CardTitle className="text-lg font-semibold text-foreground">
-            Policies
-          </CardTitle>
-          {canManage && (
-            <Button
-              size="sm"
-              className="bg-primary hover:bg-primary/90"
-              onClick={handleCreate}
-            >
-              <Plus className="h-4 w-4" />
-              Create Policy
-            </Button>
-          )}
-        </CardHeader>
+        {embedded && (
+          <CardHeader className="flex flex-row items-center justify-between space-y-0">
+            <CardTitle className="text-lg font-semibold text-foreground">
+              Policies
+            </CardTitle>
+            {createButton}
+          </CardHeader>
+        )}
         <CardContent>
           <p className="text-sm text-muted-foreground mb-4">
             Authored Cedar permits and forbids scoped to this owner&apos;s

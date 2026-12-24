@@ -124,15 +124,6 @@ export default function FloatingIPsPage() {
       />
 
       <Card>
-        <CardHeader>
-          <CardTitle className="text-lg font-semibold">
-            {projectsLoading
-              ? "Loading project…"
-              : currentProject
-                ? `${currentProject.name} Floating IPs (${floatingIPs.length})`
-                : "Floating IPs"}
-          </CardTitle>
-        </CardHeader>
         <CardContent>
           {!projectsLoading && !currentProject ? (
             <ProjectRequiredState resource="Floating IPs" />
