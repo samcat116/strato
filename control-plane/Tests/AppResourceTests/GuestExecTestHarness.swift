@@ -489,3 +489,26 @@ private func stopExecReplicas(
     await edge.backgroundTasks.drain(timeout: .seconds(10))
     try? await edge.asyncShutdown()
 }
+
+/// An agent's messages as its socket delivers them, for tests without one.
+extension GuestExecSessionManager {
+    func agentStarted(_ sessionId: String, from agentKey: String, at timestamp: Date? = nil) async throws {
+        try await handleAgentMessage(
+            MessageEnvelope(message: GuestExecStartedMessage(sessionId: sessionId)), fromAgentKey: agentKey,
+            timestamp: timestamp)
+    }
+
+    func agentExited(
+        _ sessionId: String, from agentKey: String, exitCode: Int, at timestamp: Date? = nil
+    ) async throws {
+        try await handleAgentMessage(
+            MessageEnvelope(message: GuestExecExitMessage(sessionId: sessionId, exitCode: exitCode)),
+            fromAgentKey: agentKey, timestamp: timestamp)
+    }
+
+    func agentClosed(_ sessionId: String, from agentKey: String, reason: String?) async throws {
+        try await handleAgentMessage(
+            MessageEnvelope(message: GuestExecClosedMessage(sessionId: sessionId, reason: reason)),
+            fromAgentKey: agentKey)
+    }
+}
