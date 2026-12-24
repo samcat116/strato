@@ -213,10 +213,10 @@ Useful flags (`--help` lists them all):
   [Host requirements](#host-requirements) for what it must contain)
 - `--trust-bundle PATH` — pin the SPIRE trust bundle instead of
   trust-on-first-use bootstrap
-- `--enable-guest-identity` — opt this node into SPIRE delegated identity for
-  guest workloads. This grants strato-agent access to every SVID in the node's
-  SPIRE cache and is deliberately off by default; see
-  [Guest workload identity](../architecture/guest-identity.md#trust-and-blast-radius).
+- `--enable-guest-identity` — leave this off. It opts the node into an experiment
+  with SPIRE delegated identity, which only `strato-agent spiffe-delegated-probe`
+  uses, and grants strato-agent access to every SVID in the node's SPIRE cache.
+  [Certificates for VMs and sandboxes](/deployment/guest-identity) don't need it.
 - `--no-telemetry` — skip the host telemetry stack
 - `--uplink-link`, `--uplink-loopback`, `--uplink-loopback6` and
   `--uplink-as-number` — set up a [host with only routed links](#hosts-with-only-routed-links)

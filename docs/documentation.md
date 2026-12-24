@@ -30,6 +30,7 @@ and observability. Additional procedures:
 | Procedure | Scope |
 | --- | --- |
 | [Key service](./deployment/key-service.md) | Backing up, restoring and changing the service that signs VM and sandbox certificates |
+| [Guest identity](./deployment/guest-identity.md) | Turning SPIFFE certificates on for VMs and sandboxes, finding problems, and responding to an incident |
 | [Host memory profile](./deployment/host-memory-profile.md) | Explicit opt-in host policy and prerequisite validation |
 | [QEMU block policy benchmark](./operations/qemu-block-policy-benchmark.md) | Acceptance matrix; does not claim measured benchmark results |
 
@@ -53,8 +54,8 @@ and prerequisite notes before treating it as enabled behavior. Code present in
 - [Distributed storage](./architecture/distributed-storage.md) is a proposal
   with partial implementation; use [storage](./architecture/storage.md) for
   the current backend contract.
-- [Guest identity](./architecture/guest-identity.md) distinguishes the shipped
-  VM principal/JWT path from proposed guest X.509 and Workload API delivery.
+- [Guest identity](./deployment/guest-identity.md) is built, but a guest has not
+  yet been given a certificate by a real control plane and key service.
 - [Resource classes](./architecture/resource-classes-contract.md) and
   [burstable runtime](./architecture/burstable-runtime.md) describe
   burstable workloads: what they share, how hosts enforce it, and what to expect.

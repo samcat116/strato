@@ -3,7 +3,8 @@
 The key service holds the keys that sign the certificates of VMs and sandboxes,
 one for each organization. It is an [OpenBao](https://openbao.org) server that
 Strato installs next to the control plane. [ADR 0018](/adr/0018-key-service-for-guest-certificates)
-explains why it is separate.
+explains why it is separate. For the certificates themselves, see
+[Guest Identity](/deployment/guest-identity).
 
 It runs by itself once installed. What it needs from you is a backup.
 
@@ -129,11 +130,9 @@ Without a snapshot or without its unseal key, the authorities are gone, and with
 them the trust that other services placed in them.
 
 1. Start the key service on an empty volume.
-2. In each organization, turn certificates off and on again for one guest. That
-   creates the organization's new authority. The other guests follow when their
-   agents next renew.
-3. Give the new bundle to every service outside Strato that checks these
-   certificates. Guests receive it by themselves.
+2. In each organization, [bring its new key into
+   use](/deployment/guest-identity#after-an-organization-gets-a-new-key). Until
+   every guest has its new certificate, some of them refuse each other.
 
 ## Upgrade
 
@@ -195,8 +194,9 @@ This can't be undone, except from a snapshot.
 ## When it is down
 
 No certificates are signed or renewed, and turning them on answers `503`. Guests
-keep the certificates they have until those expire, by default at least 30 more
-minutes for a VM and 7 for a sandbox. Nothing else in Strato is affected.
+keep the certificates they have until those expire, by default at least 24 more
+minutes for a VM and 6 for a sandbox. Don't restart `strato-agent` meanwhile: it
+holds them only in memory. Nothing else in Strato is affected.
 
 `strato_guest_certificates_total{outcome="signer_unavailable"}` counts the
 requests that failed this way. The server writes every request to its log, with

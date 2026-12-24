@@ -1,12 +1,13 @@
-# Guest Identity (Proposal)
+# Guest Identity Design
 
-**Status: design proposal, with the VM principal, the JWT path and certificate
-issuance built.** Certificates come from the control plane and a key service
-([Certificates](#certificates), STR-167 and STR-168), not from SPIRE's delegated
-identity API as this page first proposed. Where the two differ, that section is
-current. Serving them inside a guest is STR-169 to STR-172. The node-side attestation
-mechanism has been proven against a real SPIRE 1.9.6 server and agent with a
-spike (`strato-agent spiffe-delegated-probe` — see
+**Status: built, but not yet tested with a real control plane, key service and
+guest together.** To run it, see the operator page,
+[Guest Identity](/deployment/guest-identity). Certificates come from the control
+plane and a key service ([Certificates](#certificates), STR-167 and STR-168), not
+from SPIRE's delegated identity API as this page first proposed. Where the two
+differ, that section is current. Serving them inside a guest is STR-169 to
+STR-172. The node-side attestation mechanism has been proven against a real SPIRE
+1.9.6 server and agent with a spike (`strato-agent spiffe-delegated-probe` — see
 [What the spike proved](#what-the-spike-proved)). The **principal half for VMs**
 is implemented: STR-55 gives every VM a `workload_registrations` row under
 `spiffe://<trust-domain>/vm/<vm-id>` and publishes that ID through the instance
@@ -896,7 +897,8 @@ Filed under [#496](https://github.com/samcat116/strato/issues/496):
 11. Audit events and metrics for guest identity issuance and refusal. **Done for
     the STR-57 JWT path**; the future delegated X.509 path still needs its own
     lifecycle signals.
-12. Operator documentation.
+12. ~~Operator documentation.~~ **Done** — STR-174, in
+    [Guest Identity](/deployment/guest-identity).
 
 **Blocking item 0**, which has no issue yet because it is a choice rather than a
 task: resolve [the placement prerequisite](#the-placement-prerequisite) — either
