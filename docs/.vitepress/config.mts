@@ -123,6 +123,10 @@ export default defineConfig({
             text: 'ADR 0017: Routed Site Uplinks',
             link: '/adr/0017-routed-site-uplinks',
           },
+          {
+            text: 'ADR 0019: Sandboxes Share Snapshot Memory Through One File',
+            link: '/adr/0019-share-snapshot-memory-through-one-file',
+          },
           { text: 'Authorization Edge Audit (July 2026)', link: '/architecture/authorization-edge-audit' }
         ]
       },
