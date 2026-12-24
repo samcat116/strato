@@ -17,13 +17,15 @@ enum SiteUplinkService {
         else { return nil }
         let pools = try await FloatingIPPool.query(on: db).filter(\.$site.$id == siteID).all().map(\.cidr)
         let ranges = [site.uplinkCIDR, site.uplinkCIDR6].compactMap { $0 }
+        let hosts = try await hosts(of: siteID, on: db)
         return DesiredSiteUplink(
             type: kind.wireType, gatewayCIDR: gateway, gatewayCIDR6: site.uplinkGateway6,
             asNumber: site.uplinkASNumber.flatMap(UInt32.init(exactly:)),
             // Sorted, or an unchanged site would look changed to its agents.
             addressPools: Set(pools + ranges).sorted(),
-            gatewayHosts: try await hosts(of: siteID, on: db).filter { isGatewayHost($0.id, at: site) }
-                .map { SiteUplinkGatewayHost(agentId: $0.id, name: $0.name) })
+            gatewayHosts: hosts.filter { isGatewayHost($0.id, at: site) && $0.canCarryTraffic }
+                .map { SiteUplinkGatewayHost(agentId: $0.id, name: $0.name) },
+            hosts: hosts.map { SiteUplinkHost(agentId: $0.id, name: $0.name, chassisName: $0.chassisName) })
     }
 
     private static func isGatewayHost(_ id: UUID, at site: Site) -> Bool {
@@ -36,6 +38,14 @@ enum SiteUplinkService {
         /// Null capabilities: the agent has not registered yet, so it is not
         /// known to be too old.
         let supported: Bool?
+        let chassisName: String?
+        let uplinkReady: Bool?
+        let administrativelyOffline: Bool
+
+        /// Whether the host can be a gateway now. An agent that is only
+        /// disconnected doesn't count against it: OVN runs without the agent, and
+        /// notices by itself when the host is gone.
+        var canCarryTraffic: Bool { !administrativelyOffline && uplinkReady == true && chassisName != nil }
     }
 
     private static func hosts(of siteID: UUID, on db: any Database) async throws -> [Host] {
@@ -43,7 +53,9 @@ enum SiteUplinkService {
         return try await sql.raw(
             """
             SELECT id, name, protocol_capabilities::jsonb
-                @> to_jsonb(\(bind: AgentProtocolCompatibility.siteUplink)::text) AS supported
+                @> to_jsonb(\(bind: AgentProtocolCompatibility.siteUplink)::text) AS supported,
+                ovn_chassis_name AS "chassisName", uplink_ready AS "uplinkReady",
+                administratively_offline AS "administrativelyOffline"
             FROM agents WHERE site_id = \(bind: siteID) ORDER BY name, id
             """
         ).all(decoding: Host.self)
@@ -167,10 +179,18 @@ enum SiteUplinkService {
                 )
             }
         }
+        let gateways = try await projectGateways(at: siteID, on: db)
         let agents = try await Agent.query(on: db).filter(\.$site.$id == siteID).sort(\.$name).all()
         warnings += agents.compactMap { agent in
             let uplink = agent.dependencyObservations.first { $0.id == .siteUplink }
             return uplink?.optionalReason.map { "\(agent.name) has no working uplink: \($0.message)" }
+        }
+        if !gateways.isEmpty, let controller = agents.first(where: { $0.id == site.$networkControllerAgent.id }),
+            controller.status != .online
+        {
+            warnings.append(
+                "The site's network controller \(controller.name) is not connected. The current gateways may be out of "
+                    + "date, and changes to the gateway hosts wait for it.")
         }
         return SiteUplinkResponse(
             type: site.uplinkType, gateway: site.uplinkGateway, gateway6: site.uplinkGateway6,
@@ -178,8 +198,30 @@ enum SiteUplinkService {
             hosts: hosts.map {
                 .init(
                     agentId: $0.id, name: $0.name, isGatewayHost: isGatewayHost($0.id, at: site),
-                    isSupported: $0.supported != false)
+                    isSupported: $0.supported != false, canCarryTraffic: $0.canCarryTraffic)
             },
-            warnings: warnings)
+            projectGateways: gateways, warnings: warnings)
+    }
+
+    /// The projects at the site whose networks reach the outside, by name.
+    private static func projectGateways(
+        at siteID: UUID, on db: any Database
+    ) async throws -> [SiteUplinkResponse.ProjectGateway] {
+        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        // The networks of a project share a router, so any that has been reported
+        // answers for all of them.
+        return try await sql.raw(
+            """
+            SELECT p.id AS "projectId", p.name AS "projectName", a.id AS "agentId",
+                COALESCE(a.name, g.chassis) AS "hostName"
+            FROM (
+                SELECT project_id, max(gateway_chassis) AS chassis FROM logical_networks
+                WHERE site_id = \(bind: siteID) AND external_access GROUP BY project_id
+            ) g
+            JOIN projects p ON p.id = g.project_id
+            LEFT JOIN agents a ON a.site_id = \(bind: siteID) AND a.ovn_chassis_name = g.chassis
+            ORDER BY p.name, p.id
+            """
+        ).all(decoding: SiteUplinkResponse.ProjectGateway.self)
     }
 }

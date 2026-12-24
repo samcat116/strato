@@ -9954,6 +9954,21 @@ export interface components {
                 isGatewayHost: boolean;
                 /** @description False when the host's agent is too old to use the settings. */
                 isSupported: boolean;
+                /** @description Whether the host can be a gateway now. False until its agent has reported a working uplink, and while an operator has forced the agent offline. */
+                canCarryTraffic: boolean;
+            }[];
+            /** @description The projects with outbound traffic at this site and the host that carries it now, ordered by project name. */
+            projectGateways: {
+                /** Format: uuid */
+                projectId: string;
+                projectName: string;
+                /**
+                 * Format: uuid
+                 * @description Absent when the gateway is not a host of this site.
+                 */
+                agentId?: string;
+                /** @description Absent while the project has no gateway. */
+                hostName?: string;
             }[];
             /** @description What keeps the settings from working on every host. */
             warnings: string[];

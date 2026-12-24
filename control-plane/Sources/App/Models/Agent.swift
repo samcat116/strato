@@ -147,6 +147,16 @@ final class Agent: Model, Content, @unchecked Sendable {
     @OptionalField(key: "dependency_observations_received_at")
     var dependencyObservationsReceivedAt: Date?
 
+    /// What OVN calls the host (its `system-id`). Nil until the agent has
+    /// reported it.
+    @OptionalField(key: "ovn_chassis_name")
+    var ovnChassisName: String?
+
+    /// Whether the host's connection to the site's outside network worked when
+    /// the agent last checked. A host is a gateway only if it did (STR-438).
+    @OptionalField(key: "uplink_ready")
+    var uplinkReady: Bool?
+
     /// Latest pressure/reclaim/swap snapshot reported by the agent. Every
     /// signal embeds availability, so nil is reserved for "no v59 sample has
     /// arrived yet" rather than overloading zero.
