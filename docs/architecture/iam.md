@@ -961,11 +961,6 @@ in **per-org trust domains** are not accepted yet — the control plane only
 holds the platform domain's JWT authorities — so those workloads continue on
 X.509 mTLS.
 
-On the agent side, `WorkloadAPISPIFFEClient` implements the full JWT-SVID
-profile (`FetchJWTSVID` / `FetchJWTBundles` / `ValidateJWTSVID`); the
-file-based SVID source refuses all three rather than pretending an empty
-answer is a valid one.
-
 Still future: per-org trust domains for JWT-SVID auth, and the impersonation
 flow (minting short-lived credentials as a service account), which brings an
 action of its own when it ships.

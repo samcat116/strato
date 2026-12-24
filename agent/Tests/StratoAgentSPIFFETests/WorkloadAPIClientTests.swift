@@ -99,19 +99,6 @@ struct WorkloadAPIClientTests {
         }
     }
 
-    @Test("Converts an X509BundlesResponse keyed by trust domain")
-    func convertsBundlesResponse() throws {
-        let pki = try SPIFFETestPKI()
-        var response = Workload_X509BundlesResponse()
-        response.bundles = ["spiffe://strato.local": pki.caDER]
-
-        let bundles = try WorkloadAPIConversion.makeTrustBundles(from: response)
-        let bundle = try #require(bundles["spiffe://strato.local"])
-        #expect(bundle.trustDomain == "strato.local")
-        #expect(bundle.x509Authorities.count == 1)
-        #expect(bundle.x509Authorities[0].hasPrefix("-----BEGIN CERTIFICATE-----"))
-    }
-
     // MARK: - Against a fake Workload API server
 
     @Test("Fetches the initial SVID over a Unix domain socket", .timeLimit(.minutes(1)))
@@ -289,19 +276,7 @@ private final class MockSPIFFEClient: SPIFFEClientProtocol, Sendable {
 
     func fetchX509SVID() async throws -> X509SVID { initial }
 
-    func fetchTrustBundles() async throws -> [String: SPIFFETrustBundle] { [:] }
-
     nonisolated func watchX509SVID() -> AsyncStream<X509SVID> { stream }
-
-    func fetchJWTSVID(audience: [String], spiffeID: SPIFFEIdentity?) async throws -> JWTSVID {
-        throw SPIFFEError.unsupportedOperation("mock")
-    }
-
-    func fetchJWTBundles() async throws -> [String: JWTBundle] { [:] }
-
-    func validateJWTSVID(token: String, audience: String) async throws -> ValidatedJWTSVID {
-        throw SPIFFEError.unsupportedOperation("mock")
-    }
 
     func close() async {}
 
