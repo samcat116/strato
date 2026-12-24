@@ -1,6 +1,6 @@
 # ADR 0019: Sandboxes share snapshot memory by loading one file, not through a page server
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-24
 - **Deciders**: Sam Schmitt
 - **Scope**: STR-273 (issue #1252), memory used by sandboxes restored from the same snapshot
