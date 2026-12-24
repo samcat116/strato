@@ -118,6 +118,8 @@ public actor GuestWorkloadAPI {
         return !isShutDown
     }
 
+    var subscriberCount: Int { subscribers.count }
+
     public func unsubscribe(_ id: UInt64) {
         subscribers.removeValue(forKey: id)?.finish()
     }
@@ -315,24 +317,29 @@ struct GuestWorkloadAPIService: RegistrableRPCService {
         mayWrite: @Sendable (GuestCredential) async throws -> Bool = { _ in true }
     ) async throws {
         let (id, states) = await api.states()
-        try await withRPCCancellationHandler {
-            var last: Message?
-            for await state in states {
-                guard case .issued(let credential) = state, credential.notAfter > Date() else {
-                    await api.unsubscribe(id)
-                    throw Self.status(for: state)
+        do {
+            try await withRPCCancellationHandler {
+                var last: Message?
+                for await state in states {
+                    guard case .issued(let credential) = state, credential.notAfter > Date() else {
+                        throw Self.status(for: state)
+                    }
+                    let next = message(credential)
+                    // A renewal does not change the bundles, and a source that
+                    // reconnected may repeat itself. Neither is news to a client.
+                    guard next != last else { continue }
+                    guard try await mayWrite(credential) else { continue }
+                    try await writer.write(next)
+                    last = next
                 }
-                let next = message(credential)
-                // A renewal does not change the bundles, and a source that
-                // reconnected may repeat itself. Neither is news to a client.
-                guard next != last else { continue }
-                guard try await mayWrite(credential) else { continue }
-                try await writer.write(next)
-                last = next
+                throw RPCError(code: .unavailable, message: "the guest identity channel is closing")
+            } onCancelRPC: {
+                Task { await api.unsubscribe(id) }
             }
-            throw RPCError(code: .unavailable, message: "the guest identity channel is closing")
-        } onCancelRPC: {
-            Task { await api.unsubscribe(id) }
+        } catch {
+            // A stream only ever ends by throwing, for whatever reason.
+            await api.unsubscribe(id)
+            throw error
         }
     }
 
