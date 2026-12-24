@@ -1134,6 +1134,11 @@ OVN gained native dynamic routing in **25.03** (experimental; latest docs
 Implication: floating-IP advertisement is OVN config (router/router-port
 options) + shipping FRR on egress hosts, not a custom agent.
 
+[ADR 0017](../adr/0017-routed-site-uplinks.md) replaces the per-project setup
+described under Phase 3 with one uplink layout per site. Every host gets the
+uplink and announces its own addresses, and gateways fail over between hosts. It
+is accepted but not built yet.
+
 ## Phased roadmap
 
 Ordered by dependency. Priorities noted; the top product ask is **multi-node
@@ -1221,8 +1226,9 @@ single network within a site** (Phase 2).
   - An agent from before STR-425 ignores the address. While such an agent is the
     site's network controller, networks report `uplinkWarning` and no
     `uplinkAddress`. Update the agent before you point routes at the addresses.
-  - Without a range nothing changes. Networks then report `uplinkWarning` once a
-    second project at the site has external access.
+  - Without a range the routers use `external_cidr`. The site's uplink addresses
+    then carry a `warning` that says what is missing, and networks report
+    `uplinkWarning` once a second project at the site has external access.
   - Set the IPv6 range too when the uplink has `external_cidr6`. Without it the
     routers keep sharing that address.
 - **Uplink settings of a site (STR-433).** What all hosts of a site must agree on
@@ -1247,12 +1253,40 @@ single network within a site** (Phase 2).
   - A site without settings behaves as before. The API refuses the types `bgp` and
     `peered` of ADR 0017 (`docs/adr/0017-routed-site-uplinks.md`) until agents can
     set them up.
+- **One uplink switch per site (STR-436).** Routers with an uplink address of
+  their own join one logical switch, `ls-uplink`, whose only link to the provider
+  network is the localnet port `ln-uplink`.
+
+  - A router without its own address gets an external switch to itself
+    (`ls-ext-<router key>`). It holds the same address and MAC as other such
+    routers, and two of those can't be on one switch. So a site without a range
+    keeps one external switch per project.
+  - A router that already has its own switch stays there when the site gets a
+    range, and takes its new address there. Projects added later join
+    `ls-uplink`. The two layouts work side by side, also between projects. Moving
+    the existing routers is STR-439. Removing the range puts every router back on
+    its own switch.
+  - Two options on each router on `ls-uplink` keep OVN from storing something for
+    every pair of projects. `dynamic_neigh_routers=true` makes a router ask for
+    another one's MAC address when it needs it.
+    `always_learn_from_arp_request=false` stops it from storing the sender of
+    every ARP request. A known neighbor that gets a new MAC address, such as a
+    gateway that failed over, is still updated. In a lab with 32 projects, OVN
+    stored 6 learned addresses with the second option, and 1,469 without it.
+  - `nat-addresses=router` on the switch ports makes the host that a floating IP
+    moved to announce it. Without that, traffic kept going to the old host.
+  - The switch has the role `uplink`, not `external`. Agents from before STR-436
+    remove an `external` switch that they didn't plan, so this keeps the uplink
+    working if such an agent becomes the network controller.
+  - A logical switch named `ls-uplink` that Strato didn't create is an error on
+    the networks that need it. Strato doesn't take it over.
 - **Removing the uplink:** taking `[ovn_uplink]` out of the config and restarting
   the agent, at a site without uplink settings, tears down what it realized: SNAT
   and floating-IP rules, the default routes, the gateway router port, and the
-  external switch. Egress stops, and networks that ask for it report that no
-  uplink is available. This waits a pass when the sync carries an outdated
-  generation of a network on the same router.
+  external switch. The uplink switch goes with the last router on it. Egress
+  stops, and networks that ask for it report that no uplink is available. This
+  waits a pass when the sync carries an outdated generation of a network on the
+  same router.
   Two cases keep the live uplink instead: an invalid `external_cidr` (a typo must
   not cut traffic), and a gateway port bound to another chassis (the site's
   network controller moved to a host without an uplink, while the previous one
