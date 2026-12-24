@@ -145,7 +145,10 @@ extension NetworkServiceLinux {
         let observedMemberships = await SecurityGroupReconciler.reconcileMembership(
             memberships: portMemberships, actuator: self, logger: logger)
 
-        let observedNetworks = observeNetworks(current, failures: networkFailures)
+        var observedNetworks = observeNetworks(current, failures: networkFailures)
+        for (index, network) in current.enumerated() {
+            observedNetworks[index].optionalUplinkSwitch = pass.uplinkSwitches[network.routerKey]
+        }
         return NetworkReconcileOutcome(
             networks: observedNetworks,
             securityGroups: observedSecurityGroups,
@@ -722,6 +725,7 @@ extension NetworkServiceLinux {
                     message: error.localizedDescription,
                     classification: (error as? any ClassifiableError)?.failureClassification ?? .transient))
         }
+        let topologyFailures = networkFailures
 
         #if os(Linux)
         let loadBalancerOutcome = await LoadBalancerReconciler.reconcileWithOutcome(
@@ -853,8 +857,16 @@ extension NetworkServiceLinux {
                         classification: .blocked))
             }
         }
+
+        // Last, because checking a router that moved can take a while.
+        var uplinkSwitches: [String: ObservedUplinkSwitch] = [:]
+        #if os(Linux)
+        await moveRoutersToUplinkSwitch(current, protected: protected, failures: topologyFailures)
+        uplinkSwitches = await observeUplinkSwitches(current)
+        #endif
         return AuthoritativeTopologyPass(
-            networkFailures: networkFailures, observedSecurityGroups: observedSecurityGroups)
+            networkFailures: networkFailures, observedSecurityGroups: observedSecurityGroups,
+            uplinkSwitches: uplinkSwitches)
     }
 
     private func failedSecurityGroupObservation(
@@ -875,4 +887,6 @@ extension NetworkServiceLinux {
 struct AuthoritativeTopologyPass {
     var networkFailures: [ReconcileStepFailure]
     var observedSecurityGroups: [ObservedSecurityGroupState]?
+    /// By router key, for routers with their own uplink address.
+    var uplinkSwitches: [String: ObservedUplinkSwitch] = [:]
 }

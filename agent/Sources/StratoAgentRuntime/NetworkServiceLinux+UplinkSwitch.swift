@@ -48,6 +48,16 @@ extension NetworkServiceLinux {
             })
     }
 
+    static func uplinkMoves(switches: [OVNLogicalSwitch]) -> [String: UplinkMoveRecord] {
+        Dictionary(
+            switches.compactMap { logicalSwitch in
+                guard let key = routerKey(ofExternalSwitch: logicalSwitch.name),
+                    let record = UplinkMoveRecord(externalIDs: logicalSwitch.external_ids)
+                else { return nil }
+                return (key, record)
+            }, uniquingKeysWith: { first, _ in first })
+    }
+
     /// Ensure the switch that connects `router` to the provider network, and its
     /// localnet port. The role marker is how `observeTopology` tells it apart
     /// from tenant switches and from an operator's.
@@ -145,7 +155,7 @@ extension NetworkServiceLinux {
 
     /// They stay on a router that later gets its own switch, where they make no
     /// difference.
-    private func ensureUplinkSwitchOptions(onRouter routerName: String) async throws {
+    func ensureUplinkSwitchOptions(onRouter routerName: String) async throws {
         guard let ovnManager else {
             throw NetworkError.notConnected("OVN manager not connected")
         }

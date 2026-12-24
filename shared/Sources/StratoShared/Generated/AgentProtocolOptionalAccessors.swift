@@ -1281,6 +1281,13 @@ extension Strato_Agent_V1_DesiredNetworkState {
             if let newValue { uplinkAddress6 = newValue } else { clearUplinkAddress6() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalUplinkMoveAttempt: UInt32? {
+        get { hasUplinkMoveAttempt ? uplinkMoveAttempt : nil }
+        set {
+            if let newValue { uplinkMoveAttempt = newValue } else { clearUplinkMoveAttempt() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredRestore {
@@ -4094,6 +4101,37 @@ extension Strato_Agent_V1_ObservedNetworkState {
         get { hasFailureClassification ? failureClassification : nil }
         set {
             if let newValue { failureClassification = newValue } else { clearFailureClassification() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalUplinkSwitch: Strato_Agent_V1_ObservedUplinkSwitch? {
+        get { hasUplinkSwitch ? uplinkSwitch : nil }
+        set {
+            if let newValue { uplinkSwitch = newValue } else { clearUplinkSwitch() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_ObservedUplinkSwitch {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalIsShared: Bool? {
+        get { hasIsShared ? isShared : nil }
+        set {
+            if let newValue { isShared = newValue } else { clearIsShared() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalFailedMoveAttempt: UInt32? {
+        get { hasFailedMoveAttempt ? failedMoveAttempt : nil }
+        set {
+            if let newValue { failedMoveAttempt = newValue } else { clearFailedMoveAttempt() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalMoveError: String? {
+        get { hasMoveError ? moveError : nil }
+        set {
+            if let newValue { moveError = newValue } else { clearMoveError() }
         }
     }
 }

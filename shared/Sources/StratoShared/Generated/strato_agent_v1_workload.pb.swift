@@ -5840,6 +5840,21 @@ public nonisolated struct Strato_Agent_V1_DesiredNetworkState: @unchecked Sendab
   /// Clears the value of `uplinkAddress6`. Subsequent reads from it will return its default value.
   public mutating func clearUplinkAddress6() {_uniqueStorage()._uplinkAddress6 = nil}
 
+  /// How often an operator has asked to move the site's routers from switches of
+  /// their own to the shared uplink switch (STR-439). The agent moves this
+  /// network's router if it still has its own switch, unless a move for the same
+  /// number already failed. Absent when nobody asked: every router then stays on
+  /// the switch it is on.
+  /// Optional:
+  public var uplinkMoveAttempt: UInt32 {
+    get {_storage._uplinkMoveAttempt ?? 0}
+    set {_uniqueStorage()._uplinkMoveAttempt = newValue}
+  }
+  /// Returns true if `uplinkMoveAttempt` has been explicitly set.
+  public var hasUplinkMoveAttempt: Bool {_storage._uplinkMoveAttempt != nil}
+  /// Clears the value of `uplinkMoveAttempt`. Subsequent reads from it will return its default value.
+  public mutating func clearUplinkMoveAttempt() {_uniqueStorage()._uplinkMoveAttempt = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -11623,6 +11638,18 @@ public nonisolated struct Strato_Agent_V1_ObservedNetworkState: Sendable {
   /// Clears the value of `failureClassification`. Subsequent reads from it will return its default value.
   public mutating func clearFailureClassification() {self._failureClassification = nil}
 
+  /// How this network's router is connected to the provider network. Absent when
+  /// the router has no uplink address of its own, or isn't connected.
+  /// Optional:
+  public var uplinkSwitch: Strato_Agent_V1_ObservedUplinkSwitch {
+    get {_uplinkSwitch ?? Strato_Agent_V1_ObservedUplinkSwitch()}
+    set {_uplinkSwitch = newValue}
+  }
+  /// Returns true if `uplinkSwitch` has been explicitly set.
+  public var hasUplinkSwitch: Bool {self._uplinkSwitch != nil}
+  /// Clears the value of `uplinkSwitch`. Subsequent reads from it will return its default value.
+  public mutating func clearUplinkSwitch() {self._uplinkSwitch = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -11633,6 +11660,55 @@ public nonisolated struct Strato_Agent_V1_ObservedNetworkState: Sendable {
   fileprivate var _lastError: String? = nil
   fileprivate var _failedGeneration: Int64? = nil
   fileprivate var _failureClassification: Strato_Agent_V1_ObservedFailureClassification? = nil
+  fileprivate var _uplinkSwitch: Strato_Agent_V1_ObservedUplinkSwitch? = nil
+}
+
+/// The switch between a project router and the provider network (STR-439).
+public nonisolated struct Strato_Agent_V1_ObservedUplinkSwitch: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// True for the site's uplink switch, false for a switch of the router's own.
+  /// Required:
+  public var isShared: Bool {
+    get {_isShared ?? false}
+    set {_isShared = newValue}
+  }
+  /// Returns true if `isShared` has been explicitly set.
+  public var hasIsShared: Bool {self._isShared != nil}
+  /// Clears the value of `isShared`. Subsequent reads from it will return its default value.
+  public mutating func clearIsShared() {self._isShared = nil}
+
+  /// Present on a router with its own switch after a move to the uplink switch
+  /// failed: the `uplink_move_attempt` it was for, and why.
+  /// Optional:
+  public var failedMoveAttempt: UInt32 {
+    get {_failedMoveAttempt ?? 0}
+    set {_failedMoveAttempt = newValue}
+  }
+  /// Returns true if `failedMoveAttempt` has been explicitly set.
+  public var hasFailedMoveAttempt: Bool {self._failedMoveAttempt != nil}
+  /// Clears the value of `failedMoveAttempt`. Subsequent reads from it will return its default value.
+  public mutating func clearFailedMoveAttempt() {self._failedMoveAttempt = nil}
+
+  /// Optional:
+  public var moveError: String {
+    get {_moveError ?? String()}
+    set {_moveError = newValue}
+  }
+  /// Returns true if `moveError` has been explicitly set.
+  public var hasMoveError: Bool {self._moveError != nil}
+  /// Clears the value of `moveError`. Subsequent reads from it will return its default value.
+  public mutating func clearMoveError() {self._moveError = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _isShared: Bool? = nil
+  fileprivate var _failedMoveAttempt: UInt32? = nil
+  fileprivate var _moveError: String? = nil
 }
 
 /// The result of converging one VM or sandbox port's security-group
@@ -19783,7 +19859,7 @@ nonisolated extension Strato_Agent_V1_DesiredNetworkACLRule: SwiftProtobuf.Messa
 
 nonisolated extension Strato_Agent_V1_DesiredNetworkState: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DesiredNetworkState"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}network_id\0\u{1}name\0\u{1}subnet\0\u{1}gateway\0\u{1}subnet6\0\u{1}gateway6\0\u{3}router_key\0\u{3}external_access\0\u{3}dhcp_enabled\0\u{3}dns_servers\0\u{3}domain_name\0\u{3}lease_time\0\u{3}metadata_enabled\0\u{3}resolver_enabled\0\u{3}resolver_addresses\0\u{1}generation\0\u{3}floating_i_ps\0\u{3}load_balancers\0\u{3}network_ac_ls\0\u{3}uplink_address\0\u{3}uplink_address6\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}network_id\0\u{1}name\0\u{1}subnet\0\u{1}gateway\0\u{1}subnet6\0\u{1}gateway6\0\u{3}router_key\0\u{3}external_access\0\u{3}dhcp_enabled\0\u{3}dns_servers\0\u{3}domain_name\0\u{3}lease_time\0\u{3}metadata_enabled\0\u{3}resolver_enabled\0\u{3}resolver_addresses\0\u{1}generation\0\u{3}floating_i_ps\0\u{3}load_balancers\0\u{3}network_ac_ls\0\u{3}uplink_address\0\u{3}uplink_address6\0\u{3}uplink_move_attempt\0")
 
   fileprivate class _StorageClass {
     var _networkID: String? = nil
@@ -19807,6 +19883,7 @@ nonisolated extension Strato_Agent_V1_DesiredNetworkState: SwiftProtobuf.Message
     var _networkAcLs: Strato_Agent_V1_DesiredNetworkStateNetworkAcLsSection? = nil
     var _uplinkAddress: String? = nil
     var _uplinkAddress6: String? = nil
+    var _uplinkMoveAttempt: UInt32? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -19838,6 +19915,7 @@ nonisolated extension Strato_Agent_V1_DesiredNetworkState: SwiftProtobuf.Message
       _networkAcLs = source._networkAcLs
       _uplinkAddress = source._uplinkAddress
       _uplinkAddress6 = source._uplinkAddress6
+      _uplinkMoveAttempt = source._uplinkMoveAttempt
     }
   }
 
@@ -19877,6 +19955,7 @@ nonisolated extension Strato_Agent_V1_DesiredNetworkState: SwiftProtobuf.Message
         case 19: try { try decoder.decodeSingularMessageField(value: &_storage._networkAcLs) }()
         case 20: try { try decoder.decodeSingularStringField(value: &_storage._uplinkAddress) }()
         case 21: try { try decoder.decodeSingularStringField(value: &_storage._uplinkAddress6) }()
+        case 22: try { try decoder.decodeSingularUInt32Field(value: &_storage._uplinkMoveAttempt) }()
         default: break
         }
       }
@@ -19952,6 +20031,9 @@ nonisolated extension Strato_Agent_V1_DesiredNetworkState: SwiftProtobuf.Message
       try { if let v = _storage._uplinkAddress6 {
         try visitor.visitSingularStringField(value: v, fieldNumber: 21)
       } }()
+      try { if let v = _storage._uplinkMoveAttempt {
+        try visitor.visitSingularUInt32Field(value: v, fieldNumber: 22)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -19982,6 +20064,7 @@ nonisolated extension Strato_Agent_V1_DesiredNetworkState: SwiftProtobuf.Message
         if _storage._networkAcLs != rhs_storage._networkAcLs {return false}
         if _storage._uplinkAddress != rhs_storage._uplinkAddress {return false}
         if _storage._uplinkAddress6 != rhs_storage._uplinkAddress6 {return false}
+        if _storage._uplinkMoveAttempt != rhs_storage._uplinkMoveAttempt {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -24411,7 +24494,7 @@ nonisolated extension Strato_Agent_V1_ObservedManifestStatus: SwiftProtobuf.Mess
 
 nonisolated extension Strato_Agent_V1_ObservedNetworkState: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ObservedNetworkState"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{3}observed_generation\0\u{1}status\0\u{3}last_error\0\u{3}failed_generation\0\u{3}failure_classification\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{3}observed_generation\0\u{1}status\0\u{3}last_error\0\u{3}failed_generation\0\u{3}failure_classification\0\u{3}uplink_switch\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -24425,6 +24508,7 @@ nonisolated extension Strato_Agent_V1_ObservedNetworkState: SwiftProtobuf.Messag
       case 4: try { try decoder.decodeSingularStringField(value: &self._lastError) }()
       case 5: try { try decoder.decodeSingularInt64Field(value: &self._failedGeneration) }()
       case 6: try { try decoder.decodeSingularEnumField(value: &self._failureClassification) }()
+      case 7: try { try decoder.decodeSingularMessageField(value: &self._uplinkSwitch) }()
       default: break
       }
     }
@@ -24453,6 +24537,9 @@ nonisolated extension Strato_Agent_V1_ObservedNetworkState: SwiftProtobuf.Messag
     try { if let v = self._failureClassification {
       try visitor.visitSingularEnumField(value: v, fieldNumber: 6)
     } }()
+    try { if let v = self._uplinkSwitch {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 7)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -24463,6 +24550,51 @@ nonisolated extension Strato_Agent_V1_ObservedNetworkState: SwiftProtobuf.Messag
     if lhs._lastError != rhs._lastError {return false}
     if lhs._failedGeneration != rhs._failedGeneration {return false}
     if lhs._failureClassification != rhs._failureClassification {return false}
+    if lhs._uplinkSwitch != rhs._uplinkSwitch {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_ObservedUplinkSwitch: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ObservedUplinkSwitch"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}is_shared\0\u{3}failed_move_attempt\0\u{3}move_error\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularBoolField(value: &self._isShared) }()
+      case 2: try { try decoder.decodeSingularUInt32Field(value: &self._failedMoveAttempt) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self._moveError) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._isShared {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._failedMoveAttempt {
+      try visitor.visitSingularUInt32Field(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._moveError {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 3)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_ObservedUplinkSwitch, rhs: Strato_Agent_V1_ObservedUplinkSwitch) -> Bool {
+    if lhs._isShared != rhs._isShared {return false}
+    if lhs._failedMoveAttempt != rhs._failedMoveAttempt {return false}
+    if lhs._moveError != rhs._moveError {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

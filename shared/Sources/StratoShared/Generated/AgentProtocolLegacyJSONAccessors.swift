@@ -1346,6 +1346,16 @@ extension Strato_Agent_V1_DesiredNetworkState {
             }
         }
     }
+    var _jsonUplinkMoveAttempt: UInt32? {
+        get { hasUplinkMoveAttempt ? (uplinkMoveAttempt) : nil }
+        set {
+            if let value = newValue {
+                self.uplinkMoveAttempt = value
+            } else {
+                clearUplinkMoveAttempt()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredRestore {
@@ -4422,6 +4432,16 @@ extension Strato_Agent_V1_ObservedNetworkState {
                 self.failureClassification = value
             } else {
                 clearFailureClassification()
+            }
+        }
+    }
+    var _jsonUplinkSwitch: Strato_Agent_V1_ObservedUplinkSwitch? {
+        get { hasUplinkSwitch ? (uplinkSwitch) : nil }
+        set {
+            if let value = newValue {
+                self.uplinkSwitch = value
+            } else {
+                clearUplinkSwitch()
             }
         }
     }

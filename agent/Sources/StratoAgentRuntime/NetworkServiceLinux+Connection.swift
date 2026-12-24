@@ -47,26 +47,27 @@ extension NetworkServiceLinux {
     }
 
     #if os(Linux)
+    /// The string form can't express TLS options (CA, client cert), so an ssl:
+    /// endpoint is re-created with the configured material when the operator
+    /// supplied any.
+    func northboundEndpoint() throws -> OVSDBEndpoint {
+        let endpoint = try OVSDBEndpoint(parsing: ovnNBConnection)
+        guard case .ssl(let host, let port, _) = endpoint, let tls = ovnNBTLS else { return endpoint }
+        return .ssl(
+            host: host, port: port,
+            tls: OVSDBTLSConfiguration(
+                caCertificatePath: tls.caCertPath,
+                clientCertificatePath: tls.clientCertPath,
+                clientPrivateKeyPath: tls.clientKeyPath,
+                verifiesServerCertificate: tls.verifyServerCertificate,
+                serverHostname: tls.serverHostname))
+    }
+
     private func establishConnection() async throws {
         try Task.checkCancellation()
         logger.info("Connecting to OVN/OVS services")
 
-        // Initialize OVN manager. The string form can't express TLS options
-        // (CA, client cert), so an ssl: endpoint is re-created with the
-        // configured material when the operator supplied any.
-        var nbEndpoint = try OVSDBEndpoint(parsing: ovnNBConnection)
-        if case .ssl(let host, let port, _) = nbEndpoint, let tls = ovnNBTLS {
-            nbEndpoint = .ssl(
-                host: host, port: port,
-                tls: OVSDBTLSConfiguration(
-                    caCertificatePath: tls.caCertPath,
-                    clientCertificatePath: tls.clientCertPath,
-                    clientPrivateKeyPath: tls.clientKeyPath,
-                    verifiesServerCertificate: tls.verifyServerCertificate,
-                    serverHostname: tls.serverHostname
-                ))
-        }
-        ovnManager = OVNManager(endpoint: nbEndpoint, logger: logger)
+        ovnManager = OVNManager(endpoint: try northboundEndpoint(), logger: logger)
         try await ovnManager?.connect()
         try Task.checkCancellation()
         logger.info("Connected to OVN database", metadata: ["endpoint": .string(ovnNBConnection)])

@@ -825,7 +825,8 @@ extension Strato_Agent_V1_DesiredNetworkState {
         loadBalancers: [DesiredLoadBalancer] = [],
         networkACLs: [DesiredNetworkACL]? = nil,
         uplinkAddress: String? = nil,
-        uplinkAddress6: String? = nil
+        uplinkAddress6: String? = nil,
+        uplinkMoveAttempt: UInt32? = nil
     ) {
         self.init()
         self._jsonNetworkId = networkId
@@ -849,6 +850,7 @@ extension Strato_Agent_V1_DesiredNetworkState {
         self._jsonNetworkACLs = networkACLs
         self._jsonUplinkAddress = uplinkAddress
         self._jsonUplinkAddress6 = uplinkAddress6
+        self.optionalUplinkMoveAttempt = uplinkMoveAttempt
     }
 }
 
@@ -1286,6 +1288,16 @@ extension Strato_Agent_V1_ObservedNetworkState {
         self._jsonFailureClassification = failureClassification
     }
 
+}
+
+public typealias ObservedUplinkSwitch = Strato_Agent_V1_ObservedUplinkSwitch
+extension Strato_Agent_V1_ObservedUplinkSwitch {
+    public init(isShared: Bool, failedMoveAttempt: UInt32? = nil, moveError: String? = nil) {
+        self.init()
+        self.isShared = isShared
+        self.optionalFailedMoveAttempt = failedMoveAttempt
+        self.optionalMoveError = moveError
+    }
 }
 
 /// What the site's OVN topology authority observed after reconciling one

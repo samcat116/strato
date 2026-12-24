@@ -25,7 +25,7 @@ final class OVNUplinkSwitchTests {
 
     /// The real adapters, except that `ensureUplink` leaves out the parts that
     /// need a running Open vSwitch: the provider bridge and the gateway chassis.
-    private struct Uplink: NetworkActuator {
+    struct Uplink: NetworkActuator {
         let agent: NetworkServiceLinux
         var physnet = "physnet-strato"
 
@@ -77,29 +77,33 @@ final class OVNUplinkSwitchTests {
     }
 
     /// A project with one network, at `203.0.113.<address>` on the uplink.
-    private struct Project {
+    struct Project {
         let key: String
         let octet: Int
         let id = UUID()
 
-        func network(_ address: Int?) -> DesiredNetworkState {
+        func network(_ address: Int?, moveAttempt: UInt32? = nil) -> DesiredNetworkState {
             DesiredNetworkState(
                 networkId: id, name: key, subnet: "10.\(octet).0.0/24", gateway: "10.\(octet).0.1",
                 routerKey: key, externalAccess: true, dhcpEnabled: true, generation: 1,
-                uplinkAddress: address.map { "203.0.113.\($0)" })
+                floatingIPs: [
+                    DesiredFloatingIP(
+                        externalIP: "203.0.113.\(100 + octet)", logicalIP: "10.\(octet).0.5", vmId: id, nicIndex: 0)
+                ],
+                uplinkAddress: address.map { "203.0.113.\($0)" }, uplinkMoveAttempt: moveAttempt)
         }
     }
-    private let a = Project(key: "a", octet: 1)
-    private let b = Project(key: "b", octet: 2)
+    let a = Project(key: "a", octet: 1)
+    let b = Project(key: "b", octet: 2)
 
-    private func reconcile(_ networks: [DesiredNetworkState], on uplink: Uplink) async throws {
+    func reconcile(_ networks: [DesiredNetworkState], on uplink: Uplink) async throws {
         let failures = try await NetworkReconciler.reconcile(
             networks: networks, actuator: uplink, logger: Logger(label: "test"))
         #expect(failures.map(\.message) == [])
     }
 
     /// The external side as `switch: [ports]`, leaving out the tenant switches.
-    private func externalSwitches(_ manager: OVNManager) async throws -> [String: Set<String>] {
+    func externalSwitches(_ manager: OVNManager) async throws -> [String: Set<String>] {
         let names = Dictionary(
             uniqueKeysWithValues: try await manager.getLogicalSwitchPorts().map { ($0.uuid ?? "", $0.name) })
         return Dictionary(
@@ -262,7 +266,7 @@ final class OVNUplinkSwitchTests {
         }
     }
 
-    private func withNorthbound(_ body: (RealNorthbound) async throws -> Void) async throws {
+    func withNorthbound(_ body: (RealNorthbound) async throws -> Void) async throws {
         let northbound = try RealNorthbound(group: group)
         do {
             try northbound.start()

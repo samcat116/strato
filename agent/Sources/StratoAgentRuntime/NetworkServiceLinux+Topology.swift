@@ -62,7 +62,8 @@ extension NetworkServiceLinux: NetworkActuator {
                     .map(\.name)
                     + dhcpRows.compactMap { DHCPRowIdentity.ownerNetworkID($0.external_ids) }
                     .map { OVNNaming.switchName(networkId: $0) }),
-            routerKeysOnOwnSwitch: Self.routerKeysOnOwnSwitch(switches: externalSwitches, ports: switchPorts))
+            routerKeysOnOwnSwitch: Self.routerKeysOnOwnSwitch(switches: externalSwitches, ports: switchPorts),
+            uplinkMoves: Self.uplinkMoves(switches: externalSwitches))
         #else
         return ObservedNetworkTopology()
         #endif
