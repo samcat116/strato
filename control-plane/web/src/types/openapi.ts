@@ -6500,7 +6500,7 @@ export interface components {
              */
             guestAgentEnabled: boolean;
             /**
-             * @description Install Strato's identity daemon through visible first-boot cloud-init, and attach its virtio-vsock channel. Programs in the VM then ask for the VM's SPIFFE certificate at /run/spire/sockets/agent.sock. Default off. Requires Linux/QEMU, cloud-init, Python 3, systemd and HTTPS egress. SHA-256 verified; no automatic updates; cloud-init never carries a key or certificate. Fixed at creation; changing it requires recreation.
+             * @description Install Strato's identity daemon through visible first-boot cloud-init, and attach its virtio-vsock channel. Programs in the VM then ask for the VM's SPIFFE certificate at /run/spire/sockets/agent.sock. Default off. Also turns on the VM's certificates, so the create answers 503 while the key service is missing or unreachable. Requires Linux/QEMU, cloud-init, Python 3, systemd and HTTPS egress. SHA-256 verified; no automatic updates; cloud-init never carries a key or certificate. Fixed at creation; changing it requires recreation.
              * @default false
              */
             guestIdentityEnabled: boolean;
@@ -12021,6 +12021,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     getVM: {

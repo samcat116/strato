@@ -410,6 +410,17 @@ enum VMCreationWorkflow {
 
         let userID = try user.requireID()
 
+        // A VM with the identity daemon starts with certificates switched on, or
+        // the daemon would have nothing to serve. This can wait for the key
+        // service, so it happens before the create transaction, and a create
+        // fails here rather than leaving a VM that asks for an identity it was
+        // promised and never gets.
+        let certificateTrustDomain =
+            vm.guestIdentityEnabled
+            ? try await GuestCertificatePolicy.trustDomain(
+                forProject: projectId, authority: req.application.guestCertificateAuthority, on: req.db)
+            : nil
+
         // A VM's boot disk is a first-class managed volume from its first
         // committed state. Explicit Ceph selection is project-scoped above;
         // omission still selects the seeded local pool exactly as before.
@@ -745,13 +756,17 @@ enum VMCreationWorkflow {
                     // retry wrapper answers by redrawing the VM's id and
                     // therefore its identity, exactly as it answers an IPAM
                     // address race.
-                    try await GuestIdentity.register(
+                    let registration = try await GuestIdentity.register(
                         vmID: vmID,
                         organizationID: rootOrganizationID,
                         createdBy: userID,
                         configuration: req.controlPlaneConfiguration,
                         on: db
                     )
+                    if let certificateTrustDomain {
+                        try await registration.setCertificateIssuance(
+                            inTrustDomain: certificateTrustDomain, on: db)
+                    }
 
                     let accepted = ResourceMutation.Accepted(
                         mutationID: try event.requireID(), targetGeneration: vm.generation)
