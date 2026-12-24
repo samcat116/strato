@@ -81,6 +81,7 @@ extension Strato_Agent_V1_SandboxSpec: Codable {
         network: NetworkSpec? = nil,
         restoreFrom: SandboxSnapshotRef? = nil,
         cpuTemplate: String? = nil,
+        memorySharingScope: UUID? = nil,
         resourceClass: WorkloadResourceClassSnapshot? = nil,
         admittedReservation: WorkloadAdmittedReservation? = nil
     ) {
@@ -98,11 +99,13 @@ extension Strato_Agent_V1_SandboxSpec: Codable {
         self._jsonNetwork = network
         self._jsonRestoreFrom = restoreFrom
         self._jsonCpuTemplate = cpuTemplate
+        self._jsonMemorySharingScope = memorySharingScope
     }
 
     private enum CodingKeys: String, CodingKey {
         case admittedReservation; case resourceClass; case image; case imageDigest; case cpus; case memoryBytes;
-        case entrypoint; case cmd; case env; case workingDir; case network; case restoreFrom; case cpuTemplate
+        case entrypoint; case cmd; case env; case workingDir; case network; case restoreFrom; case cpuTemplate;
+        case memorySharingScope
     }
 
     public init(from decoder: any Swift.Decoder) throws {
@@ -123,6 +126,7 @@ extension Strato_Agent_V1_SandboxSpec: Codable {
         self._jsonNetwork = try container.decodeIfPresent(NetworkSpec.self, forKey: .network)
         self._jsonRestoreFrom = try container.decodeIfPresent(SandboxSnapshotRef.self, forKey: .restoreFrom)
         self._jsonCpuTemplate = try container.decodeIfPresent(String.self, forKey: .cpuTemplate)
+        self._jsonMemorySharingScope = try container.decodeIfPresent(UUID.self, forKey: .memorySharingScope)
     }
 
     public func encode(to encoder: any Swift.Encoder) throws {
@@ -141,6 +145,7 @@ extension Strato_Agent_V1_SandboxSpec: Codable {
         try container.encodeIfPresent(_jsonNetwork, forKey: .network)
         try container.encodeIfPresent(_jsonRestoreFrom, forKey: .restoreFrom)
         try container.encodeIfPresent(_jsonCpuTemplate, forKey: .cpuTemplate)
+        try container.encodeIfPresent(_jsonMemorySharingScope, forKey: .memorySharingScope)
     }
 
 }

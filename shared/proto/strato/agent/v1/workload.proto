@@ -4518,6 +4518,14 @@ message SandboxSpec {
   // CPU models. Placement must verify the target can realize the template.
   // Optional:
   optional string cpu_template = 13;
+  // Which sandboxes this one may share unmodified snapshot memory with
+  // (STR-273): the UUID of its project. An agent may back sandboxes restored
+  // from the same snapshot by the same read-only host pages only when their
+  // scopes are equal, because physically shared pages are a timing side channel.
+  // Absence means share with nobody.
+  // Optional:
+  // Format: uuid.
+  optional string memory_sharing_scope = 14;
 }
 
 // A sandbox's *observed* runtime state, as reported by an agent. Mirrors

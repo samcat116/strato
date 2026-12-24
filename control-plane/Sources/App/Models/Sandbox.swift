@@ -425,6 +425,7 @@ extension Sandbox {
             network: network,
             restoreFrom: restoreFrom,
             cpuTemplate: cpuTemplate,
+            memorySharingScope: $project.id,
             resourceClass: resourceClass,
             admittedReservation: admittedReservation
         )
