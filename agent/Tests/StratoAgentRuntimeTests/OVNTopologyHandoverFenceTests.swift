@@ -414,8 +414,9 @@ final class RealNorthbound: @unchecked Sendable {
             var status: Int32 = 0
             let reaped = waitpid(process.processIdentifier, &status, WNOHANG)
             if reaped == process.processIdentifier { return (status >> 8) & 0xff }
-            // Already reaped by Foundation's own child handling.
-            if reaped == -1 && errno == ECHILD { return process.terminationStatus }
+            // Already reaped by Foundation's own child handling, which records
+            // that a moment later. Until then `terminationStatus` traps.
+            if reaped == -1 && errno == ECHILD && !process.isRunning { return process.terminationStatus }
             Thread.sleep(forTimeInterval: 0.01)
         } while Date() < deadline
         return nil
