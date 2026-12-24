@@ -410,10 +410,10 @@ log_level = "info"
 #
 # At a routed site the bridge has no card, and the host's kernel routes between
 # the bridge and the upstream links. At a BGP site FRR peers over those links. The
-# control plane doesn't offer routed sites yet. The agent then reads these
-# settings instead of interface:
+# agent then reads these settings instead of interface:
 #
-# loopback = "10.255.0.11"           # this host's own address, used for tunnels
+# loopback = "10.255.0.11"           # this host's own address, used for tunnels.
+#                                    # A BGP site needs it
 # loopback6 = "fd00:255::11"
 # links = ["enp1s0f0", "enp1s0f1=192.0.2.1"]  # default: the cards of the default
 #                                    # routes, but a BGP site needs them named. FRR

@@ -18025,7 +18025,7 @@ components:
         `lan`: the hosts share a network with the gateway. `bgp`: each host
         announces its addresses to an upstream BGP router. `peered`: the hosts
         exchange routes with each other, behind a router with static routes to an
-        address that they share. `bgp` is not available so far and is refused.
+        address that they share.
     UpdateSiteUplinkRequest:
       type: object
       properties:
@@ -18044,6 +18044,15 @@ components:
             The IPv6 gateway with its prefix, from /16 to /126. Omit it when
             projects get no IPv6 outside.
           example: 2001:db8::1/64
+        asNumber:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 4294967294
+          description: >-
+            The AS number that the site's hosts share. The upstream routers need
+            another one. Required for a `bgp` site and refused for others.
+          example: 64512
         sharedAddress:
           type: string
           format: ipv4
@@ -18076,6 +18085,10 @@ components:
           type: string
         gateway6:
           type: string
+        asNumber:
+          type: integer
+          format: int64
+          description: Present for a `bgp` site.
         sharedAddress:
           type: string
           format: ipv4

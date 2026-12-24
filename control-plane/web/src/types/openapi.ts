@@ -9978,7 +9978,7 @@ export interface components {
             } | null;
         };
         /**
-         * @description `lan`: the hosts share a network with the gateway. `bgp`: each host announces its addresses to an upstream BGP router. `peered`: the hosts exchange routes with each other, behind a router with static routes to an address that they share. `bgp` is not available so far and is refused.
+         * @description `lan`: the hosts share a network with the gateway. `bgp`: each host announces its addresses to an upstream BGP router. `peered`: the hosts exchange routes with each other, behind a router with static routes to an address that they share.
          * @enum {string}
          */
         SiteUplinkType: "lan" | "bgp" | "peered";
@@ -9994,6 +9994,12 @@ export interface components {
              * @example 2001:db8::1/64
              */
             gateway6?: string;
+            /**
+             * Format: int64
+             * @description The AS number that the site's hosts share. The upstream routers need another one. Required for a `bgp` site and refused for others.
+             * @example 64512
+             */
+            asNumber?: number;
             /**
              * Format: ipv4
              * @description An unused address on the hosts' own network. One host has it at a time, and another takes over when that host fails. Required for a `peered` site and refused for others.
@@ -10013,6 +10019,11 @@ export interface components {
             type?: components["schemas"]["SiteUplinkType"];
             gateway?: string;
             gateway6?: string;
+            /**
+             * Format: int64
+             * @description Present for a `bgp` site.
+             */
+            asNumber?: number;
             /** Format: ipv4 */
             sharedAddress?: string;
             /** Format: ipv6 */

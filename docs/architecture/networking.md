@@ -1242,7 +1242,16 @@ step towards that too.
 At a BGP site ([ADR 0017](../adr/0017-routed-site-uplinks.md)), the agent on every
 host writes FRR's config (STR-435). The site gives the AS number and the address
 pools, and `[host_uplink]` in the agent's config gives the host's loopback and its
-upstream links. The control plane doesn't offer this site type yet.
+upstream links.
+
+- **Setting it up.** Give every host its loopback and links in `[host_uplink]`
+  first, and a range of uplink addresses to the site. Then choose "Routed over BGP"
+  in the site's Uplink dialog. The AS number is the hosts' own, and every host has
+  the same one. The upstream routers need another. The IPv4 gateway is an address in
+  the floating IP range, which every host answers for. The control plane refuses the
+  type while a host's agent lacks `network/bgp-site-v1`. It can't see the links or
+  the routers: a host without them reports why its uplink doesn't work, and the
+  dialog shows that.
 
 - **Sessions.** Each link gets a BGP session without addresses, or one to the
   neighbor's address when the link names one. Every session has BFD and its own
@@ -1476,8 +1485,7 @@ single network within a site** (Phase 2).
     under "Gateway hosts" below.
   - An agent that is too old keeps its own configuration, and the site's settings
     name it in a warning.
-  - A site without settings behaves as before. The API refuses the type `bgp` of
-    ADR 0017 (`docs/adr/0017-routed-site-uplinks.md`) so far.
+  - A site without settings behaves as before.
 - **Routed sites (STR-441).** At a `bgp` or `peered` site the provider bridge has no
   network card. The kernel of each host routes between the bridge and the host's
   upstream links, so `HostUplinkPlan` sets up more than at a LAN site:

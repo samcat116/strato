@@ -99,6 +99,24 @@ describe("UplinkDialog", () => {
     expect(screen.getAllByText("Can't carry traffic right now")).toHaveLength(1);
   });
 
+  it("asks for the AS number at a BGP site only", async () => {
+    const update = open(site({ type: "lan", gateway: "192.0.2.1/24" }));
+    await waitFor(() => expect(field("Type").disabled).toBe(false));
+    expect(screen.queryByLabelText("AS number")).toBeNull();
+    fireEvent.change(field("Type"), { target: { value: "bgp" } });
+    fireEvent.change(field("AS number"), { target: { value: "AS64512" } });
+    expect(save().disabled).toBe(true);
+    fireEvent.change(field("AS number"), { target: { value: " 4200000001 " } });
+    fireEvent.click(save());
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith("s1", {
+        type: "bgp",
+        gateway: "192.0.2.1/24",
+        asNumber: 4200000001,
+      })
+    );
+  });
+
   it("removes the settings when the gateways are emptied", async () => {
     const update = open(site({ type: "lan", gateway: "192.0.2.1/24" }));
     await waitFor(() => expect(field("IPv4 gateway").value).toBe("192.0.2.1/24"));

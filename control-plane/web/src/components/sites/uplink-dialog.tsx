@@ -13,6 +13,15 @@ import { sitesApi } from "@/lib/api/sites";
 import { errorMessage } from "@/lib/errors";
 import type { Site } from "@/types/api";
 
+type UplinkType = "lan" | "peered" | "bgp";
+
+const typeHints: Record<UplinkType, string> = {
+  lan: "Floating IPs come from the network that the hosts and your router are on.",
+  peered:
+    "Hosts tell each other where each floating IP is. Your router only needs static routes to an address that the hosts share. All hosts must be in one subnet.",
+  bgp: "Each host tells your routers over BGP which floating IPs it has. First set every host's loopback address and links in its agent's configuration.",
+};
+
 /** How a site's hosts reach the outside network. */
 export function UplinkDialog({ site, onClose }: { site: Site; onClose: () => void }) {
   const queryClient = useQueryClient();
@@ -24,7 +33,8 @@ export function UplinkDialog({ site, onClose }: { site: Site; onClose: () => voi
   // Set by a save that leaves the operator something to do in this dialog.
   const staysOpen = useRef(false);
   // Undefined until edited, so the fields show what the site has.
-  const [editedType, setType] = useState<"lan" | "peered">();
+  const [editedType, setType] = useState<UplinkType>();
+  const [editedASNumber, setASNumber] = useState<string>();
   const [editedGateway, setGateway] = useState<string>();
   const [editedGateway6, setGateway6] = useState<string>();
   const [editedShared, setShared] = useState<string>();
@@ -32,7 +42,10 @@ export function UplinkDialog({ site, onClose }: { site: Site; onClose: () => voi
   const [editedAllowAll, setAllowAll] = useState<boolean>();
   const [editedHostIds, setHostIds] = useState<string[]>();
 
-  const isPeered = (editedType ?? data?.type) === "peered";
+  const type = editedType ?? data?.type ?? "lan";
+  const isPeered = type === "peered";
+  const isBGP = type === "bgp";
+  const asNumber = editedASNumber ?? data?.asNumber?.toString() ?? "";
   const shared = editedShared ?? data?.sharedAddress ?? "";
   const shared6 = editedShared6 ?? data?.sharedAddress6 ?? "";
   const gateway = editedGateway ?? data?.gateway ?? "";
@@ -46,6 +59,7 @@ export function UplinkDialog({ site, onClose }: { site: Site; onClose: () => voi
   const isRemoving = !gateway.trim();
   const isEdited = [
     editedType,
+    editedASNumber,
     editedGateway,
     editedGateway6,
     editedShared,
@@ -55,9 +69,11 @@ export function UplinkDialog({ site, onClose }: { site: Site; onClose: () => voi
   ].some((value) => value !== undefined);
   const isComplete =
     (allowAll || !!hostIds.length) &&
+    (!isBGP || /^\d+$/.test(asNumber.trim())) &&
     (!isPeered || (!!shared.trim() && !gateway6.trim() === !shared6.trim()));
   const discardEdits = () => {
     setType(undefined);
+    setASNumber(undefined);
     setGateway(undefined);
     setGateway6(undefined);
     setShared(undefined);
@@ -85,9 +101,10 @@ export function UplinkDialog({ site, onClose }: { site: Site; onClose: () => voi
           isRemoving
             ? {}
             : {
-                type: isPeered ? "peered" : "lan",
+                type,
                 gateway: gateway.trim(),
                 gateway6: gateway6.trim() || undefined,
+                asNumber: isBGP ? Number(asNumber) : undefined,
                 sharedAddress: isPeered ? shared.trim() : undefined,
                 sharedAddress6: (isPeered && shared6.trim()) || undefined,
                 gatewayHostIds: allowAll ? undefined : hostIds,
@@ -131,27 +148,40 @@ export function UplinkDialog({ site, onClose }: { site: Site; onClose: () => voi
       <Field
         id="uplink-type"
         label="Type"
-        hint={
-          isPeered
-            ? "Hosts tell each other where each floating IP is. Your router only needs static routes to an address that the hosts share. All hosts must be in one subnet."
-            : "Floating IPs come from the network that the hosts and your router are on."
-        }
+        hint={typeHints[type]}
       >
         <NativeSelect
           id="uplink-type"
           disabled={!data}
-          value={isPeered ? "peered" : "lan"}
-          onChange={(event) => setType(event.target.value === "peered" ? "peered" : "lan")}
+          value={type}
+          onChange={(event) => setType(event.target.value as UplinkType)}
         >
           <option value="lan">Shared network</option>
           <option value="peered">Routed between hosts</option>
+          <option value="bgp">Routed over BGP</option>
         </NativeSelect>
       </Field>
+      {isBGP && (
+        <Field
+          id="uplink-as-number"
+          label="AS number"
+          hint="All hosts of the site use this one. Your routers need a different one."
+        >
+          <Input
+            id="uplink-as-number"
+            className="font-mono"
+            inputMode="numeric"
+            placeholder="64512"
+            value={asNumber}
+            onChange={(event) => setASNumber(event.target.value)}
+          />
+        </Field>
+      )}
       <Field
         id="uplink-gateway"
         label="IPv4 gateway"
         hint={
-          (isPeered
+          (type !== "lan"
             ? "An address in the site's floating IP range, with the range's prefix. Every host answers for it."
             : "The router on the outside network, with the network's prefix.") +
           " Empty leaves the uplink to each agent's own configuration."
