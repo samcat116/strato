@@ -1,0 +1,277 @@
+{{- if and .Values.keyService.enabled (not .Values.keyService.external.address) }}
+{{- $name := printf "%s-key-service" (include "strato-control-plane.fullname" .) }}
+{{- /*
+Secrets and the server certificate, generated once and then read back with
+lookup, as in credentials-secret.yaml. `helm template` pipelines (Argo CD and
+the like) can't look anything up and would generate a new unseal key on every
+render, which makes the volume unreadable: they must set
+keyService.existingSecret.
+*/}}
+{{- if not .Values.keyService.existingSecret }}
+{{- $existing := dict }}
+{{- with lookup "v1" "Secret" .Release.Namespace $name }}
+  {{- $existing = .data | default dict }}
+{{- end }}
+{{- $data := dict }}
+{{- if hasKey $existing "unseal-key" }}
+  {{- $data = $existing }}
+{{- else }}
+  {{- $hosts := list $name (printf "%s.%s" $name .Release.Namespace) (printf "%s.%s.svc" $name .Release.Namespace) }}
+  {{- $ca := genCA (printf "%s CA" $name | trunc 64) 3650 }}
+  {{- $cert := genSignedCert ($name | trunc 64) (list "127.0.0.1") $hosts 3650 $ca }}
+  {{- $data = dict
+      "unseal-key" (randBytes 32 | b64enc)
+      "control-plane-secret" (randAlphaNum 48 | b64enc)
+      "operator-password" (randAlphaNum 48 | b64enc)
+      "ca.crt" ($ca.Cert | b64enc)
+      "tls.crt" ($cert.Cert | b64enc)
+      "tls.key" ($cert.Key | b64enc) }}
+{{- end }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "strato-control-plane.labels" . | nindent 4 }}
+    app.kubernetes.io/component: key-service
+  annotations:
+    # The volume outlives `helm uninstall`, and is unreadable without this.
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  {{- range $key, $value := $data }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}
+---
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "strato-control-plane.labels" . | nindent 4 }}
+    app.kubernetes.io/component: key-service
+data:
+  strato.hcl: |
+    {{- .Files.Get "files/key-service.hcl" | nindent 4 }}
+  server.hcl: |
+    ui           = false
+    api_addr     = "https://{{ $name }}:8200"
+    cluster_addr = "https://127.0.0.1:8201"
+
+    listener "tcp" {
+      address         = "0.0.0.0:8200"
+      cluster_address = "127.0.0.1:8201"
+      tls_cert_file   = "/etc/key-service/tls/tls.crt"
+      tls_key_file    = "/etc/key-service/tls/tls.key"
+    }
+
+    storage "raft" {
+      path    = "/openbao/file"
+      node_id = "key-service"
+    }
+
+    {{- if .Values.keyService.seal }}
+    {{- .Values.keyService.seal | nindent 4 }}
+    {{- else }}
+
+    # Encrypts everything in the volume.
+    seal "static" {
+      current_key_id = "1"
+      current_key    = "env://KEY_SERVICE_UNSEAL_KEY"
+    }
+    {{- end }}
+
+    # Every request, with secrets hashed, in the pod's log.
+    audit "file" "stdout" {
+      options = { file_path = "stdout" }
+    }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "strato-control-plane.labels" . | nindent 4 }}
+    app.kubernetes.io/component: key-service
+spec:
+  type: ClusterIP
+  ports:
+    - name: https
+      port: 8200
+      targetPort: https
+      protocol: TCP
+  selector:
+    {{- include "strato-control-plane.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: key-service
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "strato-control-plane.labels" . | nindent 4 }}
+    app.kubernetes.io/component: key-service
+spec:
+  serviceName: {{ $name }}
+  # One server on one volume. While it is away nothing is signed; guests keep
+  # their certificates until they expire.
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "strato-control-plane.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: key-service
+  template:
+    metadata:
+      labels:
+        {{- include "strato-control-plane.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: key-service
+      annotations:
+        checksum/config: {{ printf "%s%s" (.Files.Get "files/key-service.hcl") .Values.keyService.seal | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: openbao
+          image: "{{ .Values.keyService.image.repository }}:{{ .Values.keyService.image.tag }}"
+          imagePullPolicy: {{ .Values.keyService.image.pullPolicy }}
+          command: ["bao", "server", "-config=/etc/key-service/config"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          env:
+            {{- $secret := .Values.keyService.existingSecret | default $name }}
+            {{- if not .Values.keyService.seal }}
+            - name: KEY_SERVICE_UNSEAL_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: unseal-key
+            {{- end }}
+            # The next two are read once, when it starts on an empty volume.
+            - name: KEY_SERVICE_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: control-plane-secret
+            - name: KEY_SERVICE_OPERATOR_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: operator-password
+            # So that `kubectl exec ... bao` works as it is.
+            - name: BAO_ADDR
+              value: https://127.0.0.1:8200
+            - name: BAO_CACERT
+              value: /etc/key-service/tls/ca.crt
+            - name: HOME
+              value: /tmp
+            {{- with .Values.keyService.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: https
+              containerPort: 8200
+              protocol: TCP
+          readinessProbe:
+            # Answers 200 only when it is unsealed.
+            httpGet:
+              path: /v1/sys/health
+              port: https
+              scheme: HTTPS
+            periodSeconds: 5
+            timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: https
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.keyService.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/key-service/config
+              readOnly: true
+            - name: tls
+              mountPath: /etc/key-service/tls
+              readOnly: true
+            - name: data
+              mountPath: /openbao/file
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $name }}
+        - name: tls
+          secret:
+            secretName: {{ $secret }}
+            items:
+              - { key: tls.crt, path: tls.crt }
+              - { key: tls.key, path: tls.key }
+              - { key: ca.crt, path: ca.crt }
+        - name: tmp
+          emptyDir: {}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        {{- if .Values.keyService.persistence.storageClass }}
+        storageClassName: {{ .Values.keyService.persistence.storageClass }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.keyService.persistence.size }}
+{{- if .Values.networkPolicy.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "strato-control-plane.labels" . | nindent 4 }}
+    app.kubernetes.io/component: key-service
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "strato-control-plane.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: key-service
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "strato-control-plane.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: control-plane
+      ports:
+        - protocol: TCP
+          port: 8200
+{{- end }}
+{{- end }}

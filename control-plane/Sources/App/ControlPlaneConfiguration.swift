@@ -87,6 +87,8 @@ enum ControlPlaneIntKey: String, CaseIterable, Sendable {
     case spireIssuanceWindowHours = "SPIRE_ISSUANCE_WINDOW_HOURS"
     case guestIdentityJWTTTL = "GUEST_IDENTITY_JWT_TTL"
     case guestIdentityJWTMaxTTL = "GUEST_IDENTITY_JWT_MAX_TTL"
+    case guestCertificateTTL = "GUEST_CERTIFICATE_TTL"
+    case guestSandboxCertificateTTL = "GUEST_SANDBOX_CERTIFICATE_TTL"
     case ssfPollIntervalSeconds = "SSF_POLL_INTERVAL_SECONDS"
     case sandboxRetentionHours = "SANDBOX_RETENTION_HOURS"
     case snapshotDefaultTTLSeconds = "SNAPSHOT_DEFAULT_TTL_SECONDS"
@@ -128,6 +130,10 @@ enum ControlPlaneIntKey: String, CaseIterable, Sendable {
         case .spireIssuanceWindowHours: 24
         case .guestIdentityJWTTTL: 300
         case .guestIdentityJWTMaxTTL: 3600
+        case .guestCertificateTTL: 3600
+        // Short, because forks of a checkpoint wait until every certificate
+        // that was in the guest's memory has expired (STR-382).
+        case .guestSandboxCertificateTTL: 900
         case .ssfPollIntervalSeconds: 60
         case .sandboxRetentionHours: AgentMaintenanceLoop.defaultSandboxRetentionHours
         case .snapshotDefaultTTLSeconds: nil
@@ -158,6 +164,10 @@ enum ControlPlaneIntKey: String, CaseIterable, Sendable {
             .spireIssuanceWindowHours, .guestIdentityJWTTTL, .guestIdentityJWTMaxTTL,
             .ssfPollIntervalSeconds:
             1...Int.max
+        // Agents renew at half the lifetime: below five minutes a short outage
+        // leaves guests without a certificate.
+        case .guestCertificateTTL, .guestSandboxCertificateTTL:
+            300...86_400
         case .snapshotDefaultTTLSeconds:
             1...SnapshotRetention.maxTTLSeconds
         // Non-positive values intentionally disable these retention sweeps.
@@ -246,6 +256,9 @@ enum ControlPlaneStringKey: String, CaseIterable, Sendable {
     case iamDecisionLogMaxConcurrency = "IAM_DECISION_LOG_MAX_CONCURRENCY"
     case iamSymCCSolverPath = "IAM_SYMCC_SOLVER_PATH"
     case dnsExportToken = "DNS_EXPORT_TOKEN"
+    case keyServiceAddress = "KEY_SERVICE_ADDRESS"
+    case keyServiceSecret = "KEY_SERVICE_SECRET"
+    case keyServiceCACertPath = "KEY_SERVICE_CA_CERT_PATH"
 
     func defaultValue(for environment: Environment) -> String? {
         switch self {
@@ -278,7 +291,8 @@ enum ControlPlaneStringKey: String, CaseIterable, Sendable {
             .spiffeJWTAudience, .spireMetricsPrometheusURL, .guestIdentityAudiences,
             .ssfTransmitterAllowedHosts, .ssfTransmitterAllowedSuffixes, .ssfCallbackBaseURL,
             .stratoSecretEncryptionKey, .stratoSecretEncryptionKeysPrevious,
-            .iamDecisionLogMaxConcurrency, .iamSymCCSolverPath, .dnsExportToken:
+            .iamDecisionLogMaxConcurrency, .iamSymCCSolverPath, .dnsExportToken,
+            .keyServiceAddress, .keyServiceSecret, .keyServiceCACertPath:
             nil
         }
     }
@@ -303,7 +317,8 @@ enum ControlPlaneStringKey: String, CaseIterable, Sendable {
         switch self {
         case .databasePassword, .valkeyPassword, .sessionValkeyPassword,
             .imageS3AccessKeyID, .imageS3SecretAccessKey, .imageS3SessionToken,
-            .stratoSecretEncryptionKey, .stratoSecretEncryptionKeysPrevious, .dnsExportToken:
+            .stratoSecretEncryptionKey, .stratoSecretEncryptionKeysPrevious, .dnsExportToken,
+            .keyServiceSecret:
             true
         default:
             false

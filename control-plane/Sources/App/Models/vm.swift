@@ -33,6 +33,13 @@ final class VM: Model, @unchecked Sendable {
     @OptionalField(key: "hypervisor_id")
     var hypervisorId: String?
 
+    /// How often this guest has changed hosts, starting at 1. Maintained by the
+    /// database (`AddGuestCertificateIssuance`): never assign it from Swift, and
+    /// read it only from a freshly loaded row. Nil only on a model that was not
+    /// read back.
+    @OptionalField(key: "placement_generation")
+    var placementGeneration: Int64?
+
     // When `status` last changed. Used by the reconciliation sweep to detect VMs
     // stuck in a transitional state past a timeout.
     @OptionalField(key: "status_changed_at")
@@ -822,6 +829,9 @@ struct VMDetailResponse: Content {
     /// do comes from role bindings against that principal. Nil when the caller
     /// did not resolve it, and when an administrator revoked the registration.
     let spiffeId: String?
+    /// The SPIFFE ID in the VM's X.509 certificates, which its organization's
+    /// own trust domain signs (STR-167). Nil while certificates are off.
+    let certificateSpiffeId: String?
     /// The workload-registration row id, which is also the IAM principal id
     /// role bindings name. Nil together with `spiffeId` after revocation.
     let instanceIdentityPrincipalId: UUID?
@@ -843,6 +853,7 @@ struct VMDetailResponse: Content {
         from vm: VM,
         securityGroupsEnforced: Bool? = nil,
         spiffeId: String? = nil,
+        certificateSpiffeId: String? = nil,
         instanceIdentityPrincipalId: UUID? = nil,
         instanceIdentityStatus: InstanceIdentityStatus? = nil
     ) {
@@ -874,6 +885,7 @@ struct VMDetailResponse: Content {
             .map { NetworkInterfaceResponse(from: $0, vm: vm) }
         self.securityGroupsEnforced = securityGroupsEnforced
         self.spiffeId = spiffeId
+        self.certificateSpiffeId = certificateSpiffeId
         self.instanceIdentityPrincipalId = instanceIdentityPrincipalId
         self.instanceIdentityStatus = instanceIdentityStatus
         self.hostname = vm.hostname

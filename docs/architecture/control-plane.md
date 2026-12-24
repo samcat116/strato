@@ -576,8 +576,8 @@ their authorized row sets in memory.
 
 ## Trust domain
 
-Every identity Strato issues, for the control plane, agents and guests, lives in
-one SPIFFE trust domain (`SPIRE_TRUST_DOMAIN`, default `strato.local`).
+The identities of the control plane, agents and guests, as Strato itself knows
+them, live in one SPIFFE trust domain (`SPIRE_TRUST_DOMAIN`, default `strato.local`).
 `SPIREService` holds that domain's roots and refuses a certificate that names
 any other. Agents and enrollments still record their trust domain, and
 `(trust_domain, name)` is an agent's identity. If the configured domain changes,
@@ -585,10 +585,16 @@ rows from the old one can't be enrolled or renewed, and their SPIRE entries can
 only be revoked with `?skipSpireDeprovision=true` after removing them out of
 band.
 
-An earlier design gave each organization its own trust domain and SPIRE server
-(issue #600). The reconciler that would have activated those domains was never
-written, so the code for them was removed. The `org_trust_domains` table stays
-for STR-22, and nothing reads or writes it.
+**Guest certificates use a trust domain per organization** (STR-167),
+`org-<16 hex digits>.<platform trust domain>`, with an authority of its own whose
+key lives in the [key service](../deployment/key-service.md).
+`org_trust_domains` has a row for each organization that has turned a certificate
+on, with the domain's public roots. Deleting the organization marks the row
+`deleting`, which stops issuance for good. See
+[guest identity](./guest-identity.md#certificates).
+
+An earlier design gave each organization its own SPIRE server (issue #600). The
+reconciler for it was never written, and the code was removed.
 
 ## Background work
 

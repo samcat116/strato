@@ -210,6 +210,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/vms/{vmID}/certificate-issuance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The virtual machine's id. */
+                vmID: components["parameters"]["VMID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Turn a VM's X.509 certificates on or off
+         * @description While on, the hosting agent obtains a short-lived certificate for the VM under a name in its organization's own trust domain, reported as `certificateSpiffeId`, and renews it. Turning them off stops renewal and withdraws the certificate from the VM; a copy taken before that stays valid until it expires. Turning them on again after the VM's project moved to another organization gives it a name in that organization's domain. Needs a key service.
+         */
+        put: operations["setVMCertificateIssuance"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/vms/{vmID}/start": {
         parameters: {
             query?: never;
@@ -844,6 +867,29 @@ export interface paths {
          * @description Sets desired state to absent. Poll `GET /api/operations/{operationID}` with the returned `mutationId` rather than the sandbox — see `deleteVM` for why.
          */
         delete: operations["deleteSandbox"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sandboxes/{sandboxID}/certificate-issuance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The sandbox's id. */
+                sandboxID: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Turn a sandbox's X.509 certificates on or off
+         * @description While on, the hosting agent obtains a short-lived certificate for the sandbox under a name in its organization's own trust domain, reported as `certificateSpiffeId`, and renews it. Turning them off stops renewal and withdraws the certificate from the sandbox; a copy taken before that stays valid until it expires. Turning them on again after the sandbox's project moved to another organization gives it a name in that organization's domain. Needs a key service.
+         */
+        put: operations["setSandboxCertificateIssuance"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -6626,6 +6672,8 @@ export interface components {
              * @description The workload-registration row id and IAM principal id for this instance identity. Use it as the subject of a project workload grant. Absent together with `spiffeId` after identity revocation.
              */
             instanceIdentityPrincipalId?: string;
+            /** @description The name in the VM's X.509 certificates, `spiffe://<organization trust domain>/vm/<id>`. Present only while certificates are turned on. It differs from `spiffeId`, which names the same VM to Strato itself. */
+            certificateSpiffeId?: string;
             instanceIdentityStatus?: components["schemas"]["InstanceIdentityStatus"];
             conditions: components["schemas"]["ResourceConditions"];
             /** Format: date-time */
@@ -6847,6 +6895,8 @@ export interface components {
             restoredFromSnapshotId?: string;
             /** @description The SPIFFE ID of the sandbox's instance identity, `spiffe://<trust-domain>/sandbox/<sandbox-id>`. A name, not a credential. A fork's identity is its own, never its source's. Absent after an administrator revokes the registration. */
             spiffeId?: string;
+            /** @description The name in the sandbox's X.509 certificates, `spiffe://<organization trust domain>/sandbox/<id>`. Present only while certificates are turned on. It differs from `spiffeId`, which names the same sandbox to Strato itself. */
+            certificateSpiffeId?: string;
             status: components["schemas"]["SandboxStatus"];
             exitCode?: number;
             resourceTelemetry?: components["schemas"]["WorkloadResourceTelemetry"];
@@ -8928,6 +8978,9 @@ export interface components {
             grantedAt?: string;
             /** @description The group belongs to another organization — a cross-org grant, which UIs should render prominently. */
             external: boolean;
+        };
+        CertificateIssuanceRequest: {
+            enabled: boolean;
         };
         ProjectWorkloadGrant: {
             /**
@@ -12182,6 +12235,47 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    setVMCertificateIssuance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The virtual machine's id. */
+                vmID: components["parameters"]["VMID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertificateIssuanceRequest"];
+            };
+        };
+        responses: {
+            /** @description The VM, with `certificateSpiffeId` set or absent. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VMDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            /** @description The installation has no key service, or it did not answer. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     startVM: {
         parameters: {
             query?: never;
@@ -13074,6 +13168,47 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    setSandboxCertificateIssuance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The sandbox's id. */
+                sandboxID: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertificateIssuanceRequest"];
+            };
+        };
+        responses: {
+            /** @description The sandbox, with `certificateSpiffeId` set or absent. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            /** @description The installation has no key service, or it did not answer. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     startSandbox: {
