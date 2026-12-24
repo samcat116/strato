@@ -90,7 +90,8 @@ struct AuthorizationMiddleware: AsyncMiddleware {
             snapshotAction: "sandbox:snapshot",
             actionVerbs: [
                 "start": "sandbox:start", "stop": "sandbox:stop", "restart": "sandbox:restart",
-                "exec": "sandbox:exec", "ports": "sandbox:exec",
+                // Whoever can run commands can already reach ports and move files.
+                "exec": "sandbox:exec", "ports": "sandbox:exec", "files": "sandbox:exec",
             ]
         ),
     ]
@@ -441,7 +442,7 @@ struct AuthorizationMiddleware: AsyncMiddleware {
                 return resource.createAction
             }
         case .PUT, .PATCH:
-            return resource.updateAction
+            return subpathVerb ?? resource.updateAction
         case .DELETE:
             return isSnapshotSubresource ? resource.snapshotAction : resource.deleteAction
         default:

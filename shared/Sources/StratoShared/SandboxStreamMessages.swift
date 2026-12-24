@@ -55,6 +55,15 @@ extension Strato_Agent_V1_SandboxStreamTarget {
         target.readFiles.path = path
         return target
     }
+
+    /// What an agent must have agreed to before it can be sent this target.
+    public var requiredCapabilities: [String] {
+        switch kind {
+        case .port, nil: [AgentProtocolCompatibility.sandboxStreams]
+        case .writeFiles, .readFiles:
+            [AgentProtocolCompatibility.sandboxStreams, AgentProtocolCompatibility.sandboxFiles]
+        }
+    }
 }
 
 /// Agent → control plane: the stream is connected to its target.

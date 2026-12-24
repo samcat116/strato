@@ -174,6 +174,30 @@ with the command's status. `attach` requires a local terminal and starts a new
 PTY shell; it does not reconnect to the sandbox's main process or an earlier
 session.
 
+### Move files with one HTTP call
+
+A script or an agent harness can put a working tree into a running sandbox and
+fetch what was made there without a shell in between. Use an API key that may
+run commands in the sandbox:
+
+```bash
+files=https://strato.example.com/api/sandboxes/<sandbox-id>/files
+
+# Upload a directory, then a single file
+tar -C ./my-project -cf - . | curl --fail -T - -H "Authorization: Bearer $STRATO_API_KEY" \
+  -H "Content-Type: application/x-tar" "$files?path=/workspace"
+curl --fail -T run.sh -H "Authorization: Bearer $STRATO_API_KEY" "$files?path=/workspace/run.sh&mode=0755"
+
+# Download a file, then a directory
+curl --fail --retry 10 -o fix.patch -H "Authorization: Bearer $STRATO_API_KEY" "$files?path=/workspace/fix.patch"
+curl --fail -H "Authorization: Bearer $STRATO_API_KEY" "$files?path=/workspace/dist" | tar -xf - -C ./dist
+```
+
+The files belong to the user that the sandbox's image runs as, and that user's
+permissions apply. A suspended sandbox is woken by the first request, which
+answers `503` until the sandbox runs; `--retry` waits for it. Limits and errors
+are described in [File transfer](/architecture/sandboxes#file-transfer).
+
 ## Add a hypervisor
 
 VMs run on agents — Linux hosts with KVM.

@@ -1519,6 +1519,223 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/sandboxes/{sandboxID}/files:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+      - name: path
+        in: query
+        required: true
+        description: An absolute path in the sandbox.
+        schema:
+          type: string
+          maxLength: 4096
+          pattern: ^/
+    put:
+      operationId: uploadSandboxFiles
+      summary: Upload a file or a directory to a sandbox
+      description: >-
+        Stores the request body as one file, replacing any file that is there,
+        or unpacks it into the directory `path` if its content type is
+        `application/x-tar`. Missing directories are made. An archive is added
+        to what the directory holds, and it can't write outside it. Files belong
+        to the workload's user, whose permissions apply. A single file
+        appears at its path only once it has arrived whole. An archive that fails
+        partway leaves what was already unpacked. Requires `sandbox:exec`, needs no exec
+        session, and counts as activity. A suspended sandbox is woken, and the
+        answer is `503` with `Retry-After` until it runs. The size limit is 2 GiB
+        unless the operator changed it.
+      tags: [Sandboxes]
+      parameters:
+        - name: mode
+          in: query
+          required: false
+          description: >-
+            Octal permission bits of a single file, such as `0755`. Not allowed
+            with an archive, which has its own.
+          schema:
+            type: string
+            pattern: ^[0-7]{1,4}$
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+          application/x-tar:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "200":
+          description: Everything was stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SandboxFileUpload"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: The caller lacks `sandbox:exec`, or the workload's user can't access the path.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: The sandbox or the path was not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: The sandbox is not running, or something of another type is at the path.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "422":
+          description: The body is not a tar archive that can be unpacked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: The sandbox already has as many transfers as it may have at once.
+          headers:
+            Retry-After:
+              description: Seconds to wait before trying again.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "501":
+          description: The sandbox's host or its guest is too old to transfer files.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "502":
+          description: The transfer failed in the sandbox or on the way to it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: The sandbox can't be reached, or it is starting or waking up. In the latter case there is a `Retry-After` header.
+          headers:
+            Retry-After:
+              description: Seconds to wait before trying again.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "504":
+          description: The transfer stalled or took too long.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "507":
+          description: The sandbox's disk is full.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    get:
+      operationId: downloadSandboxFiles
+      summary: Download a file or a directory from a sandbox
+      description: >-
+        Answers with the bytes of a file, or with a tar archive of a directory's
+        contents, whose paths are relative to that directory. Reads as the
+        workload's user. A transfer that breaks after it has started ends the
+        connection early, so a complete response is a complete download.
+        Requires `sandbox:exec`, needs no exec session, and counts as activity. A
+        suspended sandbox is woken, and the answer is `503` with `Retry-After`
+        until it runs.
+      tags: [Sandboxes]
+      responses:
+        "200":
+          description: The file, or an archive of the directory.
+          headers:
+            X-File-Mode:
+              description: Octal permission bits of the file or directory, such as `0644`.
+              schema:
+                type: string
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+            application/x-tar:
+              schema:
+                type: string
+                format: binary
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: The caller lacks `sandbox:exec`, or the workload's user can't access the path.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: The sandbox or the path was not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: The sandbox is not running, or something of another type is at the path.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "429":
+          description: The sandbox already has as many transfers as it may have at once.
+          headers:
+            Retry-After:
+              description: Seconds to wait before trying again.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "501":
+          description: The sandbox's host or its guest is too old to transfer files.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "502":
+          description: The transfer failed in the sandbox or on the way to it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: The sandbox can't be reached, or it is starting or waking up. In the latter case there is a `Retry-After` header.
+          headers:
+            Retry-After:
+              description: Seconds to wait before trying again.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "504":
+          description: The transfer stalled or took too long.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /api/sandboxes/{sandboxID}/status:
     parameters:
       - $ref: "#/components/parameters/SandboxID"
@@ -11946,6 +12163,25 @@ components:
           description: >-
             The selected output framing. Missing means a legacy server using
             raw framing; multiplexed CLI exec must fail closed in that case.
+    SandboxFileUpload:
+      type: object
+      required: [path, type, sizeBytes, sha256, entries]
+      properties:
+        path:
+          type: string
+        type:
+          type: string
+          enum: [file, directory]
+        sizeBytes:
+          type: integer
+          format: int64
+          description: Bytes of the request body.
+        sha256:
+          type: string
+          description: SHA-256 of the request body, in lowercase hex.
+        entries:
+          type: integer
+          description: Files, directories and links that the upload made.
     UpdateSandboxRequest:
       type: object
       properties:
