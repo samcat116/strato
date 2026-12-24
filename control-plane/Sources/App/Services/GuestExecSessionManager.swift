@@ -111,6 +111,9 @@ final class GuestExecSessionManager: @unchecked Sendable {
         var agentConfirmedStartedAt: Date?
         let attachedAt: Date
         var lastActivityAt: Date
+        /// Set once the control plane told the agent to stop the command and
+        /// waits to hear that it did.
+        var stopReason: String?
     }
 
     init(app: Application) {
@@ -541,7 +544,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
                     "strato.session.id": .string(removed.session.sessionId),
                     "strato.agent.identity": .string(removed.session.agentKey),
                 ])
-            removed.frontend?.failed(reason: reason)
+            removed.frontend?.failed(reason: reason, agentSaysSo: false)
         }
         for removed in closed {
             await recordEnded(removed, outcome: .disconnected, reason: reason)
@@ -588,37 +591,56 @@ final class GuestExecSessionManager: @unchecked Sendable {
     }
 
     enum RunError: Error {
-        /// The command didn't start, so running it again is safe.
+        /// The agent didn't get the command, or answered that it didn't start.
         case notStarted(reason: String)
-        /// The command started, and how it ended is unknown.
+        /// The command may have run, and how it ended is unknown.
         case interrupted(reason: String)
     }
 
+    /// How long a run that timed out waits for the agent to say that the
+    /// command is gone.
+    static let runStopGrace: Duration = .seconds(5)
+
     /// Run a minted sandbox session to its end and return what it printed
     /// (STR-315). The command gets no input: its stdin is closed at once.
+    ///
+    /// Runs in a task of its own, so that cancelling the caller doesn't stop
+    /// the command.
     func run(_ pending: PendingExecSession, timeout: Duration, outputLimit: Int) async throws -> RunResult {
+        try await Task { try await runToEnd(pending, timeout: timeout, outputLimit: outputLimit) }.value
+    }
+
+    private func runToEnd(
+        _ pending: PendingExecSession, timeout: Duration, outputLimit: Int
+    ) async throws -> RunResult {
         guard let sandboxID = UUID(uuidString: pending.resourceId), let leaseID = UUID(uuidString: pending.sessionId)
         else { throw GuestExecSessionError.sessionNotFound(pending.sessionId) }
         let sessionId = pending.sessionId
         let capture = GuestExecCapture(outputLimit: outputLimit)
 
-        // The same order as an attach: a refusal for capacity leaves the
-        // activity lease alone.
-        let slot = try reserveExecCapacity()
         do {
-            try await SandboxActivityService.activate(id: sandboxID, sessionID: leaseID, on: app.db)
+            let slot = try reserveExecCapacity()
+            do {
+                try await SandboxActivityService.activate(id: sandboxID, sessionID: leaseID, on: app.db)
+                _ = try attachSession(
+                    sessionId: sessionId, resourceKind: pending.resourceKind, resourceId: pending.resourceId,
+                    userId: pending.userId, websocket: nil, capture: capture, reservedLease: slot)
+            } catch {
+                slot.release()
+                throw error
+            }
         } catch {
-            slot.release()
-            throw error
-        }
-        do {
-            _ = try attachSession(
-                sessionId: sessionId, resourceKind: pending.resourceKind, resourceId: pending.resourceId,
-                userId: pending.userId, websocket: nil, capture: capture, reservedLease: slot)
-        } catch {
+            // Nobody can retry this session, so it must not keep the sandbox busy.
             try? await SandboxActivityService.end(id: sandboxID, sessionID: leaseID, on: app.db)
             throw error
         }
+
+        // The time it takes to reach the agent counts too.
+        let deadline = Task {
+            try await Task.sleep(for: timeout)
+            capture.timeOut()
+        }
+        defer { deadline.cancel() }
 
         do {
             try await sendExecStart(for: pending, outputLimit: outputLimit)
@@ -629,28 +651,58 @@ final class GuestExecSessionManager: @unchecked Sendable {
                 : RunError.interrupted(reason: error.localizedDescription)
         }
 
-        let deadline = Task {
-            try await Task.sleep(for: timeout)
-            capture.stopWaiting()
-        }
-        defer { deadline.cancel() }
+        let stopReason = "command timed out"
         var started = false
-        for await event in capture.events {
+        var stopping = false
+        var grace: Task<Void, any Error>?
+        defer { grace?.cancel() }
+        events: for await event in capture.events {
             switch event {
             case .started:
                 started = true
-                try? await routeInput(sessionId: sessionId, data: nil, eof: true)
+                if !stopping { try? await routeInput(sessionId: sessionId, data: nil, eof: true) }
             case .exited(let code):
                 return RunResult(output: capture.output, exitCode: code)
-            case .failed(let reason):
+            case .closed(let reason):
+                if stopping { return RunResult(output: capture.output, exitCode: nil) }
                 throw started ? RunError.interrupted(reason: reason) : RunError.notStarted(reason: reason)
+            case .lost(let reason):
+                if stopping, started { return RunResult(output: capture.output, exitCode: nil) }
+                throw RunError.interrupted(reason: reason)
+            case .timedOut:
+                stopping = true
+                // An agent that is still starting the command handles this
+                // after the start, so only its answer proves that nothing runs.
+                guard await requestExecStop(sessionId: sessionId, reason: stopReason) else { break events }
+                grace = Task {
+                    try await Task.sleep(for: Self.runStopGrace)
+                    capture.stopWaiting()
+                }
             }
         }
-        // Timed out, or the caller was cancelled. The agent's answer to the
-        // close releases the sandbox's activity lease.
-        try? await sendExecClose(sessionId: sessionId, reason: "command timed out")
-        await endSession(sessionId: sessionId, outcome: .terminated, reason: "command timed out")
+        try? await sendExecClose(sessionId: sessionId, reason: stopReason)
+        await endSession(sessionId: sessionId, outcome: .terminated, reason: stopReason)
+        guard started else {
+            throw RunError.interrupted(reason: "it had not started when its time was up, and may still start briefly")
+        }
         return RunResult(output: capture.output, exitCode: nil)
+    }
+
+    /// Tell the agent to stop a command, and keep the session for its answer.
+    /// Returns false when the agent can't be told.
+    private func requestExecStop(sessionId: String, reason: String) async -> Bool {
+        let session = lock.withLock { () -> AttachedExecSession? in
+            sessions[sessionId]?.stopReason = reason
+            return sessions[sessionId]
+        }
+        // Without a session its ending is already among the events.
+        guard let session else { return true }
+        do {
+            try await sendMessageToAgent(GuestExecCloseMessage(sessionId: sessionId, reason: reason), session: session)
+            return true
+        } catch {
+            return false
+        }
     }
 
     /// Relay browser stdin bytes (and/or EOF) to the agent.
@@ -922,7 +974,11 @@ final class GuestExecSessionManager: @unchecked Sendable {
         {
         case .removed(let removed):
             let message = reason ?? "exec session closed by agent"
-            removed.frontend?.failed(reason: message)
+            removed.frontend?.failed(reason: message, agentSaysSo: true)
+            if let stopReason = removed.session.stopReason {
+                await recordEnded(removed, outcome: .terminated, reason: stopReason)
+                return
+            }
             await recordEnded(
                 removed,
                 outcome: removed.session.agentConfirmedStarted ? .disconnected : .refused,
@@ -1213,12 +1269,14 @@ extension GuestExecSessionManager {
             }
         }
 
-        func failed(reason: String) {
+        /// `agentSaysSo` is false when the agent was lost, so the command may
+        /// still run.
+        func failed(reason: String, agentSaysSo: Bool) {
             switch self {
             case .browser(let websocket):
                 Self.send(ControlFrame(type: "error", message: reason), to: websocket)
                 Self.close(websocket)
-            case .capture(let capture): capture.finish(.failed(reason: reason))
+            case .capture(let capture): capture.finish(agentSaysSo ? .closed(reason: reason) : .lost(reason: reason))
             }
         }
 

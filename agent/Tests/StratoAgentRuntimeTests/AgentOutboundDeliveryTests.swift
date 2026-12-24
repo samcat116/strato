@@ -56,9 +56,39 @@ struct AgentOutboundDeliveryTests {
         #expect(messages.contains { $0.contains("Failed to send guest exec closed message") })
         await agent.stop()
     }
+
+    @Test(
+        "Closing a sandbox command is confirmed to the control plane",
+        arguments: [GuestResourceKind.sandbox, .virtualMachine])
+    func sandboxCloseIsConfirmed(kind: GuestResourceKind) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let capture = OutboundFailureLog()
+        let logger = Logger(label: "outbound-test") { _ in OutboundFailureLogHandler(capture: capture) }
+        let agent = Agent(
+            agentID: "outbound-test", webSocketURL: "ws://127.0.0.1:1/agent/ws",
+            configuration: runtimeTestConfiguration(path: directory.path, simulation: SimulationConfig(enabled: true)),
+            logger: logger)
+        await agent.installDisconnectedOutboundTestClient()
+        let id = UUID().uuidString
+        await agent.installGuestExecRoute(sessionId: id, kind: kind)
+        // The second close finds nothing to stop, so it has nothing to confirm.
+        for _ in 0..<2 { await agent.handleGuestExecClose(GuestExecCloseMessage(sessionId: id, reason: "timed out")) }
+        // The client isn't connected, so an attempted answer shows as a failure.
+        let answers = capture.messages.withLock { messages in
+            messages.count { $0.contains("Failed to send guest exec closed message") }
+        }
+        #expect(answers == (kind == .sandbox ? 1 : 0))
+        await agent.stop()
+    }
 }
 
 extension Agent {
+    fileprivate func installGuestExecRoute(sessionId: String, kind: GuestResourceKind) {
+        guestExecSessions[sessionId] = GuestExecSessionRoute(resourceKind: kind, sessionKind: .interactive)
+    }
+
     fileprivate func installDisconnectedOutboundTestClient() {
         websocketClient = StratoAgentRuntime.WebSocketClient(
             url: "ws://127.0.0.1:1/agent/ws", agent: self, logger: logger,

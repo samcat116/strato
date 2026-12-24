@@ -12,8 +12,12 @@ final class GuestExecCapture: Sendable {
         /// The process runs and accepts input.
         case started
         case exited(code: Int)
-        /// It ended without an exit code, or never started.
-        case failed(reason: String)
+        /// The agent says that nothing runs, and there is no exit code.
+        case closed(reason: String)
+        /// The agent was lost, which says nothing about the command.
+        case lost(reason: String)
+        /// Its time is up. An ending event may still follow.
+        case timedOut
     }
 
     struct Output: Sendable {
@@ -48,6 +52,8 @@ final class GuestExecCapture: Sendable {
     }
 
     func started() { continuation.yield(.started) }
+
+    func timeOut() { continuation.yield(.timedOut) }
 
     /// Only the first ending counts.
     func finish(_ event: Event) {
