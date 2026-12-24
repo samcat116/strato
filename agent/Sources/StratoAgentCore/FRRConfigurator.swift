@@ -16,8 +16,9 @@ public protocol FRRHosting: Sendable {
     /// Stops the host's network service from deleting the routes FRR makes.
     func protectRoutes() async throws
     /// Lets FRR's VRRP daemon open its sockets where AppArmor forbids it.
-    /// Returns whether that changed anything.
-    func allowVRRP() async throws -> Bool
+    /// `reloading` loads the profile even when its files already allow that.
+    /// Returns whether it loaded the profile.
+    func allowVRRP(reloading: Bool) async throws -> Bool
     /// Starts a VRRP group that isn't running. FRR tries only once by itself.
     func startVRRP(group: Int, on interface: String) async throws
 }
@@ -74,6 +75,9 @@ public actor FRRConfigurator {
     private var refused: (config: FRRConfig, at: ContinuousClock.Instant)?
     private var pending: FRRConfig?
     private var isApplying = false
+    /// The profile that is loaded may be older than its files, because an agent
+    /// can stop in between. So each run of the agent loads it once.
+    private var hasLoadedVRRPProfile = false
     /// VRRP may have failed to start before `allowVRRP`, also under the agent's
     /// last run. `startVRRP` leaves a group alone that runs.
     private var needsVRRPStart = true
@@ -159,9 +163,10 @@ public actor FRRConfigurator {
             throw error
         }
         refused = nil
-        try await startVRRP(config)
-        // A failed save leaves `applied` unset, so the next sync tries again.
+        // FRR has another config now. If the rest fails, `applied` stays unset, so
+        // the next sync tries again.
         applied = nil
+        try await startVRRP(config)
         if text != saved { try await host.saveConfig(text) }
         applied = (config, text)
         logger.info(
@@ -182,14 +187,14 @@ public actor FRRConfigurator {
     /// rest. `FRRDependencyModule` reports a host that can't take the address.
     private func allowVRRP() async {
         do {
-            let hasChanged = try await host.allowVRRP()
+            let hasChanged = try await host.allowVRRP(reloading: !hasLoadedVRRPProfile)
+            hasLoadedVRRPProfile = true
             vrrpFailure = nil
             guard hasChanged else { return }
             needsVRRPStart = true
-            logger.info("Allowed FRR's vrrpd to open raw sockets in its AppArmor profile")
+            logger.info("Loaded the AppArmor profile that lets FRR's vrrpd open raw sockets")
         } catch {
-            // Someone may fix the profile by hand, and then nothing changes here.
-            needsVRRPStart = true
+            hasLoadedVRRPProfile = false
             let failure = String(describing: error)
             guard failure != vrrpFailure else { return }
             vrrpFailure = failure
@@ -198,7 +203,7 @@ public actor FRRConfigurator {
     }
 
     private func startVRRP(_ config: FRRConfig) async throws {
-        guard let peering = config.peering, needsVRRPStart, vrrpFailure == nil else { return }
+        guard let peering = config.peering, needsVRRPStart, hasLoadedVRRPProfile else { return }
         try await host.startVRRP(group: peering.shared.routerID, on: peering.interface)
         needsVRRPStart = false
     }
@@ -344,7 +349,7 @@ public struct FRRHost: FRRInstallation {
         try DurableFileWriter().write(Data(Self.networkdConfig.utf8), to: Self.networkdPath, permissions: 0o644)
     }
 
-    public func allowVRRP() async throws -> Bool {
+    public func allowVRRP(reloading: Bool) async throws -> Bool {
         let profile = root + Self.apparmorDirectory + "/vrrpd"
         guard FileManager.default.fileExists(atPath: profile) else { return false }
         // The profile includes this file, which is there for a host's own rules.
@@ -354,30 +359,23 @@ public struct FRRHost: FRRInstallation {
         if FileManager.default.fileExists(atPath: path) { rules = try String(contentsOfFile: path, encoding: .utf8) }
         let isAllowed = rules.split(whereSeparator: \.isNewline)
             .contains { $0.trimmingCharacters(in: .whitespaces) == Self.vrrpRule }
-        guard !isAllowed else { return false }
-
-        if !rules.isEmpty, !rules.hasSuffix("\n") { rules += "\n" }
-        let previous = rules
-        rules += "# Added by strato-agent: VRRP needs raw sockets.\n\(Self.vrrpRule)\n"
-        try FileManager.default.createDirectory(
-            atPath: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
-        let writer = DurableFileWriter()
-        try writer.write(Data(rules.utf8), to: path, permissions: 0o644)
+        guard !isAllowed || reloading else { return false }
+        if !isAllowed {
+            if !rules.isEmpty, !rules.hasSuffix("\n") { rules += "\n" }
+            rules += "# Added by strato-agent: VRRP needs raw sockets.\n\(Self.vrrpRule)\n"
+            try FileManager.default.createDirectory(
+                atPath: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+            try DurableFileWriter().write(Data(rules.utf8), to: path, permissions: 0o644)
+        }
         // Without a loaded profile, AppArmor is off or doesn't confine vrrpd.
         let loaded = (try? String(contentsOfFile: root + Self.apparmorProfiles, encoding: .utf8)) ?? ""
         guard loaded.split(whereSeparator: \.isNewline).contains(where: { $0.hasPrefix("vrrpd ") }) else {
             return false
         }
-        do {
-            // It also applies to the vrrpd that is running.
-            let result = try await run(Self.apparmorParser, ["--replace", profile])
-            guard result.terminationStatus == 0 else {
-                throw FRRError.unavailable("apparmor_parser failed: \(Self.summary(result))")
-            }
-        } catch {
-            // So that the next try starts over.
-            try writer.write(Data(previous.utf8), to: path, permissions: 0o644)
-            throw error
+        // It also applies to the vrrpd that is running.
+        let result = try await run(Self.apparmorParser, ["--replace", profile])
+        guard result.terminationStatus == 0 else {
+            throw FRRError.unavailable("apparmor_parser failed: \(Self.summary(result))")
         }
         return true
     }

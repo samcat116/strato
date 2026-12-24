@@ -279,15 +279,15 @@ extension OVNUplinkSwitchTests {
         protected: ProtectedTopology = ProtectedTopology()
     ) async throws {
         await agent.becomeRouted()
-        await agent.moveRoutersAtRoutedSite(networks, protected: protected)
         try await reconcile(networks, on: Uplink(agent: agent))
+        await agent.moveRoutersAtRoutedSite(networks, protected: protected, failures: [])
     }
 
     @Test("At a routed site projects move without being asked, and nothing checks for answers on a LAN")
     func routedSiteMovesAll() async throws {
         try await withOldLayout { _, agent, manager in
             let networks = [a.network(17), b.network(18)]
-            await agent.moveRoutersAtRoutedSite(networks, protected: ProtectedTopology())
+            await agent.moveRoutersAtRoutedSite(networks, protected: ProtectedTopology(), failures: [])
             #expect(try await externalSwitches(manager) == ownSwitches, "a LAN site waits for an operator")
 
             let port = try await manager.getLogicalSwitchPort(named: "lsp-ext-a-router")?.uuid
@@ -333,13 +333,17 @@ extension OVNUplinkSwitchTests {
         }
     }
 
-    @Test("Projects that this sync skips don't move at a routed site")
-    func routedSiteSkipsStale() async throws {
+    @Test("Projects whose networks failed or were skipped don't move at a routed site", arguments: [true, false])
+    func routedSiteSkips(failed: Bool) async throws {
         try await withOldLayout { _, agent, manager in
             await agent.becomeRouted()
             await agent.moveRoutersAtRoutedSite(
                 [a.network(17), b.network(18)],
-                protected: NetworkReconciler.protectedTopology(forStale: [a.network(17)]))
+                protected: failed
+                    ? ProtectedTopology() : NetworkReconciler.protectedTopology(forStale: [a.network(17)]),
+                failures: failed
+                    ? [ReconcileStepFailure(message: "no", classification: .transient, affectedNetworkIds: [a.id])]
+                    : [])
             let switches = try await externalSwitches(manager)
             #expect(
                 switches == [

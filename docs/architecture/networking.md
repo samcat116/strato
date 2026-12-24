@@ -1350,7 +1350,8 @@ passes each packet on to the host that it is for.
 - **AppArmor.** Ubuntu 26.04 has a profile for `vrrpd` that doesn't allow raw sockets,
   which VRRP needs. FRR then runs, but no host ever takes the shared address (STR-449).
   Before the agent loads a config with VRRP, it adds `capability net_raw,` to
-  `/etc/apparmor.d/local/vrrpd` and reloads that profile. `vrrpd` doesn't try again by
+  `/etc/apparmor.d/local/vrrpd` and reloads that profile. Each start of the agent
+  reloads it once, in case the last run stopped in between. `vrrpd` doesn't try again by
   itself, so the agent turns the VRRP group off and on once. A group that doesn't start
   makes FRR degraded, or unhealthy when the host has no session either.
 - **VRRP priorities.** Every host has its own, by the order of their addresses. With
@@ -1604,7 +1605,8 @@ single network within a site** (Phase 2).
 - **At a BGP or peered site, routers move by themselves (STR-450).** Hosts announce
   only what is on `ls-uplink`, so a router on a switch of its own can't be reached
   from outside there. The network controller moves all of them with the same
-  transaction, before it sets up what the hosts announce. It doesn't probe
+  transaction, before it sets up what the hosts announce. A router moves only once
+  the pass has given it an address of its own. The controller doesn't probe
   anything, because there is no working path to compare with. It still leaves a
   router alone that would lose something an operator set, or whose VLAN tag differs
   from the one of `ls-uplink`, and tries that one again in every pass. The site's

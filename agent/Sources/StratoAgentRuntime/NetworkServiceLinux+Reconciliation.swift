@@ -760,11 +760,6 @@ extension NetworkServiceLinux {
         // resolver port when the control plane expresses no opinion about it.
         protected.formUnion(NetworkReconciler.serviceLocalPortProtection(for: current))
 
-        #if os(Linux)
-        // First, so that this pass already announces what moved.
-        await moveRoutersAtRoutedSite(current, protected: protected)
-        #endif
-
         var networkFailures: [ReconcileStepFailure] = []
         do {
             networkFailures += try await NetworkReconciler.reconcile(
@@ -784,6 +779,9 @@ extension NetworkServiceLinux {
         let topologyFailures = networkFailures
 
         #if os(Linux)
+        // Now that each router has its own address, and before the advertisers, so
+        // that this pass already announces what moved.
+        await moveRoutersAtRoutedSite(current, protected: protected, failures: topologyFailures)
         do {
             try await reconcileGatewayWatch()
         } catch {

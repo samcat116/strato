@@ -180,10 +180,23 @@ struct FRRConfiguratorTests {
         #expect(await host.events.filter { $0 == .startVRRP(10, "eth0") }.count == 1)
     }
 
-    @Test(
-        "An AppArmor profile that couldn't be changed is tried again while the config stays the same",
-        arguments: [false, true])
-    func retriesVRRP(isFixedByHand: Bool) async throws {
+    @Test("When VRRP doesn't start, going back to the config before loads that one again")
+    func revertAfterFailedStart() async throws {
+        let host = FakeFRR(saved: nil, daemons: ["zebra", "bgpd", "bfdd", "vrrpd"])
+        let configurator = configurator(host)
+        await configurator.reconcile(try config())
+        let bgp = try #require(await host.saved)
+        await host.failStarts(true)
+        await configurator.reconcile(try peered())
+        #expect(await configurator.status != .configured)
+        #expect(await host.saved == bgp)
+        await configurator.reconcile(try config())
+        #expect(await host.events.last == .load(bgp))
+        #expect(await configurator.status == .configured)
+    }
+
+    @Test("An AppArmor profile that couldn't be loaded is tried again while the config stays the same")
+    func retriesVRRP() async throws {
         let host = FakeFRR(saved: nil, daemons: ["zebra", "bgpd", "bfdd", "vrrpd"])
         let configurator = configurator(host)
         await host.failVRRP(true)
@@ -192,7 +205,7 @@ struct FRRConfiguratorTests {
         #expect(await !host.events.contains(.startVRRP(10, "eth0")))
 
         let events = await host.events
-        await host.failVRRP(false, isAllowed: isFixedByHand)
+        await host.failVRRP(false)
         for _ in 0..<2 { await configurator.reconcile(try peered()) }
         #expect(await host.vrrpIsAllowed)
         // Without loading the config again, and only once.
@@ -244,6 +257,7 @@ actor FakeFRR: FRRInstallation {
     private(set) var routesAreProtected = false
     private(set) var vrrpIsAllowed = false
     private var vrrpFails = false
+    private var startsFail = false
     private let neighbors: [FRRSession]
 
     init(
@@ -260,7 +274,8 @@ actor FakeFRR: FRRInstallation {
 
     func set(saved: String) { self.saved = saved }
     func failSaves(_ fail: Bool) { savesFail = fail }
-    func failVRRP(_ fail: Bool, isAllowed: Bool = false) { (vrrpFails, vrrpIsAllowed) = (fail, isAllowed) }
+    func failVRRP(_ fail: Bool) { vrrpFails = fail }
+    func failStarts(_ fail: Bool) { startsFail = fail }
     func failLoads(containing text: String?, with error: FRRError) { failure = text.map { ($0, error) } }
 
     func missingTool() -> String? { missing }
@@ -280,13 +295,16 @@ actor FakeFRR: FRRInstallation {
     }
 
     func protectRoutes() { routesAreProtected = true }
-    func allowVRRP() throws -> Bool {
+    func allowVRRP(reloading: Bool) throws -> Bool {
         if vrrpFails { throw FRRError.unavailable("apparmor_parser failed") }
-        if vrrpIsAllowed { return false }
+        if vrrpIsAllowed, !reloading { return false }
         vrrpIsAllowed = true
         return true
     }
-    func startVRRP(group: Int, on interface: String) { events.append(.startVRRP(group, interface)) }
+    func startVRRP(group: Int, on interface: String) throws {
+        if startsFail { throw FRRError.unavailable("vtysh failed") }
+        events.append(.startVRRP(group, interface))
+    }
     func enabledDaemons() -> String { enabled }
     func saveEnabledDaemons(_ text: String) { enabled = text }
     func startService(restart: Bool) { events.append(.start(restart: restart)) }
@@ -334,7 +352,9 @@ struct FRRAppArmorTests {
         try await withHost(rules: "/srv/** r,") { root, rules in
             let parser = Parser()
             let host = FRRHost(executor: parser, root: root)
-            let changes = [try await host.allowVRRP(), try await host.allowVRRP()]
+            let changes = [
+                try await host.allowVRRP(reloading: false), try await host.allowVRRP(reloading: false),
+            ]
             #expect(changes == [true, false])
             let text = try String(contentsOf: rules, encoding: .utf8)
             #expect(text == "/srv/** r,\n" + Self.rule)
@@ -349,7 +369,7 @@ struct FRRAppArmorTests {
     func notLoaded() async throws {
         try await withHost(loaded: "bgpd (enforce)\n") { root, rules in
             let parser = Parser()
-            let hasChanged = try await FRRHost(executor: parser, root: root).allowVRRP()
+            let hasChanged = try await FRRHost(executor: parser, root: root).allowVRRP(reloading: true)
             #expect(!hasChanged)
             let text = try String(contentsOf: rules, encoding: .utf8)
             #expect(text == Self.rule)
@@ -357,23 +377,25 @@ struct FRRAppArmorTests {
         }
     }
 
-    @Test("A rule that didn't load is tried again", arguments: [1, nil])
+    @Test("A rule that didn't load is loaded again without adding it twice", arguments: [1, nil])
     func failedLoad(status: Int32?) async throws {
         try await withHost(rules: "/srv/** r,\n") { root, rules in
             for _ in 0..<2 {
                 await #expect(throws: (any Error).self) {
-                    try await FRRHost(executor: Parser(status: status), root: root).allowVRRP()
+                    try await FRRHost(executor: Parser(status: status), root: root).allowVRRP(reloading: true)
                 }
-                let text = try String(contentsOf: rules, encoding: .utf8)
-                #expect(text == "/srv/** r,\n")
             }
+            let hasLoaded = try await FRRHost(executor: Parser(), root: root).allowVRRP(reloading: true)
+            #expect(hasLoaded)
+            let text = try String(contentsOf: rules, encoding: .utf8)
+            #expect(text == "/srv/** r,\n" + Self.rule)
         }
     }
 
     @Test("A host without the profile is left alone")
     func noProfile() async throws {
         let root = "/nonexistent-\(UUID())"
-        #expect(try await FRRHost(executor: Parser(), root: root).allowVRRP() == false)
+        #expect(try await FRRHost(executor: Parser(), root: root).allowVRRP(reloading: true) == false)
         #expect(!FileManager.default.fileExists(atPath: root))
     }
 }

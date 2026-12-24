@@ -70,7 +70,12 @@ extension NetworkServiceLinux {
     /// reaches these routers where they are. That is why nobody has to ask for
     /// the move, and why it needs no check: there is no working path to compare
     /// with or to go back to.
-    func moveRoutersAtRoutedSite(_ networks: [DesiredNetworkState], protected: ProtectedTopology) async {
+    ///
+    /// A router with a failure waits: before the site had a range, all routers had
+    /// the same address, and one that still has it must not get next to others.
+    func moveRoutersAtRoutedSite(
+        _ networks: [DesiredNetworkState], protected: ProtectedTopology, failures: [ReconcileStepFailure]
+    ) async {
         guard AdvertiserRouter.isNeeded(at: siteUplink),
             networks.contains(where: { $0.optionalUplinkAddress != nil })
         else { return }
@@ -86,7 +91,10 @@ extension NetworkServiceLinux {
         let routers = NetworkReconciler.plan(
             networks: networks, routerKeysOnOwnSwitch: observed.routerKeysOnOwnSwitch
         ).routers
-        for router in routers where !protected.externalSwitchNames.contains(router.externalSwitchName) {
+        for router in routers
+        where !protected.externalSwitchNames.contains(router.externalSwitchName)
+            && !failures.contains(where: { $0.affects(router, in: networks) })
+        {
             let record = observed.uplinkMoves[router.routerKey]
             do {
                 if router.usesUplinkSwitch {
