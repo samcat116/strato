@@ -213,8 +213,10 @@ struct GuestCertificateManagerTests {
         // Turning certificates off moves no generation.
         await manager.reconcile([guest: .init(generation: 5, certificate: .off)])
         #expect(await manager.state(of: guest) == .withheld(.disabled))
-        // Deleted, then an older snapshot that still wants a certificate.
+        // Deleted and then no longer named, before an older snapshot arrives that
+        // still wants a certificate.
         await manager.reconcile([guest: .init(generation: 6, certificate: .guestRemoved)])
+        await manager.reconcile([:])
         await manager.reconcile([guest: Self.assignment(guest, placement: 3, generation: 5)])
         #expect(authority.requests.count == 1)
         await manager.shutdown()
