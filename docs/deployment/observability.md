@@ -728,6 +728,8 @@ Thresholds are starting points; tune to your fleet size and SLOs.
   | Certificates are `ready` on a host, but `strato_agent_guest_identity_channels{state="missing"}` or `{state="incompatible"}` isn't 0 | Delivery into the guest: the identity daemon isn't running in the VM, or the guest is too old | `guestIdentityObservation` of the VM; the agent's log for a sandbox |
   | `strato_agent_guest_identity_undelivered_total` rising | The host can't record what it hands to sandboxes, so it hands them nothing | Disk space and errors where the agent keeps its sandboxes |
   | `strato_agent_guest_identities{state="refused"}` is above 0 and nothing else is wrong | Policy, for those guests | `strato_guest_certificates_total` by `outcome` for the reason, then the audit events `identity.guest_svid_refused` for the guest |
+  | `strato_guest_certificates_total{outcome="unauthenticated"}` rising | A host can't sign in: it was forced offline or deregistered, or its SPIRE agent has no valid certificate. Such a host may be disconnected and then has no `strato_agent_*` series | Whether that was intended, then the host's [enrollment](/deployment/agents) |
+  | No refusals and no failures, but guests of one organization refuse **each other**, and its `strato_guest_trust_bundle_sequence` rose | Its signer was replaced (audit event `identity.guest_signer_replaced`). Guests that have renewed trust only the new root, and the others only the old one | It ends when all have renewed, which takes less than one certificate lifetime. Services outside Strato need the [new bundle](/deployment/key-service#if-the-data-is-lost) |
 
   To see the signers at a glance:
 
