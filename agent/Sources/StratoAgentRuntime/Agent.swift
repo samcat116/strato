@@ -136,6 +136,9 @@ actor Agent {
     var chassisName: String?
     var uplinkReady: Bool?
     var hostAddresses: [String]?
+    /// The ports of this host's network cards, refreshed by the same loop.
+    var networkPorts: [HostNetworkPort]?
+    var networkPortProbe = HostNetworkPortProbe()
     // What this host's link-local metadata service serves its guests (STR-52),
     // written by the reconciler from each sync's `DesiredVMState.metadata`.
     // Owned here rather than by the reconciler because the guest-facing

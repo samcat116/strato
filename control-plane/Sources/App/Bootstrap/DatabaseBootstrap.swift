@@ -305,5 +305,6 @@ extension Application {
         migrations.add(AddGuestCertificateIssuance())
         // STR-172: VMs with Strato's identity daemon.
         migrations.add(AddVMGuestIdentityDaemon())
+        migrations.add(AddAgentNetworkPorts())
     }
 }

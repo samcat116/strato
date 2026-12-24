@@ -199,7 +199,8 @@ extension Agent {
             chassisName: chassisName,
             uplinkReady: uplinkReady,
             hostAddresses: hostAddresses,
-            guestIdentityHealth: guestIdentityHealth
+            guestIdentityHealth: guestIdentityHealth,
+            networkPorts: networkPorts
         )
 
         guard protocolAgreement?.inventorySessionID == agreement.inventorySessionID else { return }

@@ -22,6 +22,9 @@ protocol NetworkServiceProtocol: Sendable {
     /// The addresses of the host's own network devices. Nil when they can't be
     /// read, or without OVN networking.
     func hostAddresses() async -> [HostRouting.Address]?
+    /// Which of the host's devices VM traffic, tunnels and default routes use. Nil
+    /// when it can't be read, or without OVN networking.
+    func hostNetworkUse() async -> HostNetworkUse?
     /// The chassis that is the gateway of each network with external access, by
     /// network id. Empty unless this agent is the site's network controller.
     func currentGateways() async -> [UUID: String]
@@ -141,6 +144,7 @@ extension NetworkServiceProtocol {
     func uplinkReady() async -> Bool? { nil }
 
     func hostAddresses() async -> [HostRouting.Address]? { nil }
+    func hostNetworkUse() async -> HostNetworkUse? { nil }
     func currentGateways() async -> [UUID: String] { [:] }
     func acceptedUplink(
         _ site: DesiredSiteUplink?, networks: [DesiredNetworkState], authoritative: Bool
