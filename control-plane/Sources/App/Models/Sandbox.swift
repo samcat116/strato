@@ -77,6 +77,13 @@ final class Sandbox: Model, @unchecked Sendable {
     @OptionalField(key: "hypervisor_id")
     var hypervisorId: String?
 
+    /// How often this guest has changed hosts, starting at 1. Maintained by the
+    /// database (`AddGuestCertificateIssuance`): never assign it from Swift, and
+    /// read it only from a freshly loaded row. Nil only on a model that was not
+    /// read back.
+    @OptionalField(key: "placement_generation")
+    var placementGeneration: Int64?
+
     /// Durable lineage for a fork (issue #427). Kept as an opaque id rather
     /// than a foreign key so database cascade rules can never delete a fork;
     /// the controller protects live lineage explicitly.
@@ -499,6 +506,10 @@ struct SandboxDetailResponse: Content {
     /// after an administrator revoked the registration, and on responses
     /// built without the lookup.
     let spiffeId: String?
+    /// The SPIFFE ID in the sandbox's X.509 certificates, which its
+    /// organization's own trust domain signs (STR-167). Nil while certificates
+    /// are off.
+    let certificateSpiffeId: String?
     let cpuTemplate: String?
     let status: SandboxStatus
     let exitCode: Int?
@@ -542,8 +553,12 @@ struct SandboxDetailResponse: Content {
     let createdAt: Date?
     let updatedAt: Date?
 
-    init(from sandbox: Sandbox, securityGroupsEnforced: Bool? = nil, spiffeId: String? = nil) {
+    init(
+        from sandbox: Sandbox, securityGroupsEnforced: Bool? = nil, spiffeId: String? = nil,
+        certificateSpiffeId: String? = nil
+    ) {
         self.spiffeId = spiffeId
+        self.certificateSpiffeId = certificateSpiffeId
         self.suspension = sandbox.suspensionEvidence
         self.id = sandbox.id
         self.admittedReservation = sandbox.admittedReservation

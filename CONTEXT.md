@@ -311,9 +311,18 @@ use in code, tests, docs, and review. Architecture-level maps live in
 
 - **Trust domain** — the authority half of a SPIFFE ID. The **platform** trust
   domain (`SPIRE_TRUST_DOMAIN`, default `strato.local`) owns the control plane,
-  every agent and every guest, so all tenants share one root. A guest's URI is
-  written once, with its registration, and never moves. The `org_trust_domains`
-  table is kept for a per-organization design (STR-22) and nothing reads it.
+  every agent and every guest's registration. A guest's URI there is written
+  once and never moves. Guest *certificates* (STR-167) use a second name in the
+  **organization's** trust domain, `org-<16 hex digits>.<platform domain>`
+  (`org_trust_domains`), whose root only that organization's guests chain to.
+
+- **Key service** — the OpenBao server that holds each organization's
+  certificate authority key and signs with it (ADR 0018). It decides nothing
+  about who gets a certificate; the control plane does.
+
+- **Placement generation** — a count, kept by a database trigger, of how often a
+  guest's host has changed. A host must quote the current one to be issued a
+  certificate for the guest.
 
 ## Networking
 

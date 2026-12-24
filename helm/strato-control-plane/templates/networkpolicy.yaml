@@ -116,6 +116,18 @@ spec:
         - protocol: TCP
           port: {{ include "strato-control-plane.sessionValkeyPort" . }}
     {{- end }}
+    {{- if and .Values.keyService.enabled (not .Values.keyService.external.address) }}
+    # The bundled key service. For an external one, add your own egress rule
+    # unless it answers on 443.
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "strato-control-plane.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: key-service
+      ports:
+        - protocol: TCP
+          port: 8200
+    {{- end }}
     {{- if and .Values.spire.enabled .Values.opentelemetry.enabled .Values.opentelemetry.prometheus.enabled }}
     # Allow the Workload Identity issuance panel to query the chart's Prometheus
     # (SPIRE_METRICS_PROMETHEUS_URL). Appended outside the egress with/else so it

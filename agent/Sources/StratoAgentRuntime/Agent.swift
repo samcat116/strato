@@ -189,9 +189,9 @@ actor Agent {
     // manifest entry goes, so the two never drift.
     var vsockCIDs = VsockCIDAllocator()
 
-    /// Where guest identities come from. Read once, when the services that hand
-    /// them out are built, so an issuer has to be in place before `start()`.
-    var guestCredentials: any GuestCredentialSource = DisabledGuestCredentialSource()
+    /// Keeps the guests on this host supplied with certificates (STR-168). Nil
+    /// until `start()`.
+    var guestCertificates: GuestCertificateManager?
     /// Serves them to QEMU guests (STR-169). Nil off Linux and in simulation;
     /// sandboxes are served by their runtime.
     var vmGuestIdentity: VMGuestIdentityService?

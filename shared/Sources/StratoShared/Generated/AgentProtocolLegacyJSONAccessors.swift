@@ -1524,6 +1524,16 @@ extension Strato_Agent_V1_DesiredSandboxState {
             }
         }
     }
+    var _jsonGuestCertificate: Strato_Agent_V1_GuestCertificateAssignment? {
+        get { hasGuestCertificate ? (guestCertificate) : nil }
+        set {
+            if let value = newValue {
+                self.guestCertificate = value
+            } else {
+                clearGuestCertificate()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredSecurityGroup {
@@ -1965,6 +1975,16 @@ extension Strato_Agent_V1_DesiredVMState {
                 self.guestConfigFailedGeneration = value
             } else {
                 clearGuestConfigFailedGeneration()
+            }
+        }
+    }
+    var _jsonGuestCertificate: Strato_Agent_V1_GuestCertificateAssignment? {
+        get { hasGuestCertificate ? (guestCertificate) : nil }
+        set {
+            if let value = newValue {
+                self.guestCertificate = value
+            } else {
+                clearGuestCertificate()
             }
         }
     }

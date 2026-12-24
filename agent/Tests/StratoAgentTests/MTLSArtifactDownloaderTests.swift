@@ -176,6 +176,29 @@ struct MTLSArtifactDownloaderTests {
         #expect(received == expected)
     }
 
+    @Test("A guest certificate is decoded, and a refusal keeps its status and reason")
+    func issuesGuestCertificate() async throws {
+        let expected = GuestCertificateResponse(
+            spiffeId: "spiffe://org-1.strato.local/vm/1", placementGeneration: 4, certificateChain: [Data([1])],
+            trustBundle: [Data([2])], bundleSequence: 3, expiresAt: Date(timeIntervalSince1970: 2_000_000_300))
+        let request = GuestCertificateRequest(placementGeneration: 4, certificateSigningRequest: Data([5]))
+        let ask: @Sendable (Int) async throws -> GuestCertificateResponse = { port in
+            try await makeDownloader().issueGuestCertificate(
+                controlPlaneBaseURL: "http://127.0.0.1:\(port)", collection: "vms", guestID: UUID(),
+                request: request)
+        }
+
+        let body = String(decoding: try WireProtocol.makeEncoder().encode(expected), as: UTF8.self)
+        #expect(try await withOrigin(body: body, ask) == expected)
+        await #expect(throws: MTLSArtifactDownloader.GuestCertificateRefusal(status: 409, reason: "moved")) {
+            try await withOrigin(status: .conflict, body: #"{"error":true,"reason":"moved"}"#, ask)
+        }
+        let unreadable = MTLSArtifactDownloader.GuestCertificateRefusal(status: 503, reason: "Service Unavailable")
+        await #expect(throws: unreadable) {
+            try await withOrigin(status: .serviceUnavailable, body: "upstream", ask)
+        }
+    }
+
     // MARK: - Failure classification
 
     @Test(

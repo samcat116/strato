@@ -103,6 +103,19 @@ extension Strato_Agent_V1_DesiredRestore {
 
 }
 
+/// Which X.509 identity an agent is to obtain for one guest, and the placement
+/// it may ask under (STR-167).
+public typealias GuestCertificateAssignment = Strato_Agent_V1_GuestCertificateAssignment
+extension Strato_Agent_V1_GuestCertificateAssignment {
+
+    public init(spiffeId: String, placementGeneration: Int64) {
+        self.init()
+        self.spiffeID = spiffeId
+        self.placementGeneration = placementGeneration
+    }
+
+}
+
 /// One VM's authoritative desired state, as assembled by the control plane.
 public typealias DesiredVMState = Strato_Agent_V1_DesiredVMState
 extension Strato_Agent_V1_DesiredVMState {
@@ -118,7 +131,8 @@ extension Strato_Agent_V1_DesiredVMState {
         rebootGeneration: Int64? = nil,
         restore: DesiredRestore? = nil,
         guestConfig: GuestConfig? = nil,
-        guestConfigFailedGeneration: Int64? = nil
+        guestConfigFailedGeneration: Int64? = nil,
+        guestCertificate: GuestCertificateAssignment? = nil
     ) {
         self.init()
         self._jsonVmId = vmId
@@ -132,6 +146,7 @@ extension Strato_Agent_V1_DesiredVMState {
         self._jsonRestore = restore
         self._jsonGuestConfig = guestConfig
         self._jsonGuestConfigFailedGeneration = guestConfigFailedGeneration
+        self._jsonGuestCertificate = guestCertificate
     }
 
 }
@@ -156,7 +171,8 @@ extension Strato_Agent_V1_DesiredSandboxState {
         suspensionCheckpointId: UUID? = nil,
         automaticSuspensionFence: SandboxAutomaticSuspensionFence? = nil,
         idleControlPlaneRevision: Int64? = nil,
-        idlePendingCommandCount: Int? = nil
+        idlePendingCommandCount: Int? = nil,
+        guestCertificate: GuestCertificateAssignment? = nil
     ) {
         self.init()
         self._jsonSandboxId = sandboxId
@@ -171,6 +187,7 @@ extension Strato_Agent_V1_DesiredSandboxState {
         self._jsonAutomaticSuspensionFence = automaticSuspensionFence
         self._jsonIdleControlPlaneRevision = idleControlPlaneRevision
         self._jsonIdlePendingCommandCount = idlePendingCommandCount
+        self._jsonGuestCertificate = guestCertificate
     }
 
 }

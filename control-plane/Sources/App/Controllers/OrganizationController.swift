@@ -369,6 +369,7 @@ struct OrganizationController: RouteCollection {
             // translate that into an answer a caller can act on.
             do {
                 try await organization.delete(on: db)
+                try await OrgTrustDomain.retire(organizationID: organizationID, on: db)
             } catch let error as any DatabaseError where error.isConstraintFailure {
                 throw Abort(
                     .conflict,
