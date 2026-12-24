@@ -3,6 +3,38 @@ import StratoAgentCore
 import StratoShared
 
 extension Agent {
+    /// Hands the host's burstable evidence to the runtimes that must honour it,
+    /// so what the agent accepts always matches what it advertises.
+    func applyBurstableSupport(_ support: [BurstableHostSupport]) async {
+        for host in support {
+            let previous = resourceClassEnforcement.first { $0.backend == host.enforcement.backend }
+            if let reason = host.unavailabilityReason, previous != host.enforcement {
+                logger.info(
+                    "This host cannot run burstable workloads",
+                    metadata: [
+                        "backend": .string(host.enforcement.backend.protocolValue), "reason": .string(reason),
+                    ])
+            }
+            switch host.enforcement.backend {
+            case .qemuVM: await libvirtService?.setBurstableEnforcement(host.enforcement)
+            case .jailedFirecrackerSandbox: await sandboxRuntime?.updateBurstableEnforcement(host.enforcement)
+            default: break
+            }
+        }
+        resourceClassEnforcement = support.map(\.enforcement)
+    }
+
+    /// Refuses a burstable workload that this host cannot enforce, before any
+    /// step touches it. Stopping and deleting stay possible.
+    func requireBurstableSupport(
+        for step: ReconcileStep, resourceClass: WorkloadResourceClassSnapshot?, backend: WorkloadResourceClassBackend?
+    ) throws {
+        guard step != .shutdown, step != .delete else { return }
+        try BurstableRuntimeGate.requireSupport(
+            resourceClass: resourceClass,
+            enforcement: resourceClassEnforcement.first { $0.backend == backend })
+    }
+
     func resourceEnforcementWillConverge(_ item: ReconcileWorkItem) async {
         guard [.vm, .sandbox].contains(item.kind), let id = UUID(uuidString: item.id) else { return }
         resourceEnforcementProducer.begin(.init(kind: item.kind, id: id), generation: item.generation)

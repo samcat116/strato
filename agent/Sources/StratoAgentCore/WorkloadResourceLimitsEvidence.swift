@@ -19,16 +19,17 @@ public struct WorkloadResourceLimitsEvidence: Codable, Sendable, Equatable {
     public let enforcementAcknowledged: ResourceTelemetryFlag
 
     public static func sample(
-        limits: BurstableResourceLimits, ownedPath: String?, pageSize: Int64,
+        limits: BurstableResourceLimits, boundary: BurstableCgroupBoundary?, pageSize: Int64,
         ownershipVerified: Bool? = nil,
         readFile: (String) -> String? = { try? String(contentsOfFile: $0, encoding: .utf8) }
     ) -> Self {
         let target = try? limits.desired.aligned(pageSizeBytes: pageSize)
-        let path = ownedPath.flatMap {
-            BurstableCgroupReadback.sample(ownedPath: $0, readFile: readFile) == nil ? nil : $0
-        }
+        let readback = boundary.flatMap { BurstableCgroupReadback.sample(boundary: $0, readFile: readFile) }
+        let owned = readback == nil ? nil : boundary
         func raw(_ field: String) -> String? {
-            path.flatMap { readFile($0 + "/" + field)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            guard let owned else { return nil }
+            let path = field.hasPrefix("memory.") ? owned.memoryPath : owned.rootPath
+            return readFile(path + "/" + field)?.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         func value(_ field: String) -> ResourceTelemetryValue {
             guard let text = raw(field), let number = Int64(text), number >= 0 else { return .unavailable }
@@ -45,9 +46,7 @@ public struct WorkloadResourceLimitsEvidence: Codable, Sendable, Equatable {
         let weight = value("cpu.weight")
         let highUnlimited = unlimited("memory.high")
         let maximumUnlimited = unlimited("memory.max")
-        let quota = path.flatMap {
-            BurstableCgroupReadback.sample(ownedPath: $0, readFile: readFile)?.cpuQuotaUnlimited
-        }
+        let quota = readback?.cpuQuotaUnlimited
         let quotaFlag = quota.map(ResourceTelemetryFlag.available) ?? .unavailable
         let ownershipFlag = ownershipVerified.map(ResourceTelemetryFlag.available) ?? .unavailable
         let match: ResourceTelemetryFlag
@@ -75,7 +74,8 @@ public struct WorkloadResourceLimitsEvidence: Codable, Sendable, Equatable {
             acknowledged = .unavailable
         }
         return Self(
-            desired: limits.desired, ownedCgroupPath: ownershipVerified == true ? path : nil, alignedTarget: target,
+            desired: limits.desired, ownedCgroupPath: ownershipVerified == true ? owned?.rootPath : nil,
+            alignedTarget: target,
             appliedMemoryHighBytes: high, appliedMemoryMaxBytes: maximum,
             memoryHighUnlimited: highUnlimited, memoryMaxUnlimited: maximumUnlimited,
             appliedCPUWeight: weight, cpuQuotaUnlimited: quotaFlag, ownershipVerified: ownershipFlag,

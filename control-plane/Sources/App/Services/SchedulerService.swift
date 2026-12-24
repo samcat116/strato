@@ -61,6 +61,9 @@ struct SchedulableAgent: Sendable {
     /// Whether this agent's QEMU backend can attach a host-backed
     /// virtio-vsock device for the Strato guest agent.
     let supportsVsock: Bool
+    /// What the host reported about burstable limits and pressure. Nil refuses
+    /// burstable work and changes nothing for guaranteed work.
+    let burstableEvidence: BurstableHostEvidence?
 
     init(
         id: String,
@@ -86,6 +89,7 @@ struct SchedulableAgent: Sendable {
         supportsSandboxNetworking: Bool = false,
         supportsVTPM: Bool = false,
         supportsVsock: Bool = false,
+        burstableEvidence: BurstableHostEvidence? = nil,
         availableCPUMicroUnits: Int64? = nil
     ) {
         self.id = id
@@ -113,6 +117,7 @@ struct SchedulableAgent: Sendable {
         self.supportsSandboxNetworking = supportsSandboxNetworking
         self.supportsVTPM = supportsVTPM
         self.supportsVsock = supportsVsock
+        self.burstableEvidence = burstableEvidence
     }
 
     /// Calculate resource utilization percentage (0.0 to 1.0)
@@ -176,6 +181,7 @@ struct SchedulableAgent: Sendable {
             supportsSandboxNetworking: supportsSandboxNetworking,
             supportsVTPM: supportsVTPM,
             supportsVsock: supportsVsock,
+            burstableEvidence: burstableEvidence,
             availableCPUMicroUnits: remainingCPU
         )
     }
@@ -198,9 +204,12 @@ struct VMPlacementRequirements: Sendable, Equatable {
             qemuOverheadBytes: agent.qemuOverheadBytes)
     }
 
-    func effectiveMemory(on agent: SchedulableAgent) -> Int64 {
-        (resourceClass?.policy ?? .guaranteed).memoryReservation(memoryReservation(on: agent)).effectiveBytes
+    /// What the workload takes from the host once its class has been applied.
+    func effectiveReservation(on agent: SchedulableAgent) -> WorkloadMemoryReservation {
+        (resourceClass?.policy ?? .guaranteed).memoryReservation(memoryReservation(on: agent))
     }
+
+    func effectiveMemory(on agent: SchedulableAgent) -> Int64 { effectiveReservation(on: agent).effectiveBytes }
     let disk: Int64
     /// Hypervisor backend the VM must run under. Hard constraint — agents
     /// that don't support it are never eligible.
@@ -343,11 +352,12 @@ enum SchedulerError: Error, CustomStringConvertible, Sendable {
             let operands = available.map { agent in
                 let accounting = agent.memoryAccounting
                 let reservation = required.memoryReservation(on: agent)
+                let effective = required.effectiveReservation(on: agent)
                 return "\(agent.name): physicalBytes=\(agent.totalMemory), "
                     + "hostReservedBytes=\(accounting.map { String($0.hostReservedBytes) } ?? "unknown"), "
                     + "reportedWorkloadEffectiveBytes=\(accounting.map { String($0.workloadEffectiveBytes) } ?? "unknown"), "
                     + "remainingAfterPlacementClaimsBytes=\(agent.availableMemory), "
-                    + "requiredGuestBytes=\(required.memory), reservedGuestBytes=\(reservation.guestBytes), requiredEffectiveBytes=\(reservation.effectiveBytes), "
+                    + "requiredGuestBytes=\(required.memory), reservedGuestBytes=\(reservation.guestBytes), requiredEffectiveBytes=\(effective.effectiveBytes), "
                     + "backendOverheadBytes=\(reservation.backendOverheadBytes)"
             }.joined(separator: "; ")
             return
@@ -579,11 +589,6 @@ final class SchedulerService: Sendable {
         for requirements: VMPlacementRequirements
     ) throws -> [SchedulableAgent] {
         if let snapshot = requirements.resourceClass {
-            guard snapshot.policy.kind == .guaranteed else {
-                throw SchedulerError.resourceClassAdmissionRefused(
-                    "Resource class \(snapshot.classID) revision \(snapshot.revision): burstable placement requires verified STR272 runtime enforcement"
-                )
-            }
             if let siteID = requirements.siteID, siteID != UUID(uuidString: snapshot.siteID) {
                 throw SchedulerError.resourceClassAdmissionRefused(
                     "Resource class site conflicts with network site pinning")
@@ -722,16 +727,49 @@ final class SchedulerService: Sendable {
             throw SchedulerError.metadataServiceUnsatisfied(eligibleAgents: networkCapable.count)
         }
 
-        let eligible = metadataCapable.filter { agent in
+        let classCapable = try admitting(requirements, among: metadataCapable)
+
+        let eligible = classCapable.filter { agent in
             agent.availableCPUMicroUnits >= requirements.effectiveCPU
                 && agent.availableMemory >= requirements.effectiveMemory(on: agent)
                 && agent.availableDisk >= requirements.disk
         }
         guard !eligible.isEmpty else {
-            throw SchedulerError.insufficientResources(required: requirements, available: metadataCapable)
+            throw SchedulerError.insufficientResources(required: requirements, available: classCapable)
         }
 
         return eligible
+    }
+
+    /// The hosts that take this workload's resource class right now. Guaranteed
+    /// work passes untouched. Burstable work needs a host that proved it can
+    /// enforce the limits and is not under pressure; when none is left, the error
+    /// says for each host why.
+    private func admitting(
+        _ requirements: VMPlacementRequirements, among agents: [SchedulableAgent]
+    ) throws -> [SchedulableAgent] {
+        guard let snapshot = requirements.resourceClass, snapshot.policy.kind == .burstable else { return agents }
+        let backend: WorkloadResourceClassBackend? =
+            requirements.requiresSandboxRuntime
+            ? .jailedFirecrackerSandbox : requirements.hypervisorType.resourceClassBackend
+        guard let backend else {
+            throw SchedulerError.resourceClassAdmissionRefused(
+                "The burstable class needs a QEMU VM or a sandbox; this hypervisor cannot enforce its limits")
+        }
+        var admitted: [SchedulableAgent] = []
+        var refusals: [String] = []
+        for agent in agents {
+            let refusal =
+                agent.burstableEvidence?.refusal(of: snapshot.policy, backend: backend)
+                ?? (agent.burstableEvidence == nil ? "it reports no support for burstable limits" : nil)
+            if let refusal { refusals.append("\(agent.name): \(refusal)") } else { admitted.append(agent) }
+        }
+        guard !admitted.isEmpty else {
+            throw SchedulerError.resourceClassAdmissionRefused(
+                "No host can take burstable work right now (class revision \(snapshot.revision)). "
+                    + refusals.joined(separator: "; ") + ". Try again later, or use the guaranteed class")
+        }
+        return admitted
     }
 
     /// Best-fit strategy: Pack VMs onto agents with least remaining capacity

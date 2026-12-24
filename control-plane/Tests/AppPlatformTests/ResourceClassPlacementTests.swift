@@ -42,23 +42,6 @@ struct ResourceClassPlacementTests {
         #expect(await store.reservedTotal(agentKey: "overflow") == capacity)
     }
 
-    @Test func burstableGrowthIsRefusedButExistingGrantAndLegacySizingRemainUnchanged() throws {
-        let vm = VM(
-            name: "test", description: "", image: "test", projectID: UUID(), environment: "test", cpu: 2, memory: 4096,
-            disk: 0)
-        try WorkloadResourceClassService.requireGrowthAvailable(vm: vm, cpu: 4, memory: 8192)
-        vm.resourceClass = try WorkloadResourceClassSnapshot(
-            classID: WorkloadResourceClassSnapshot.burstableID, siteID: UUID(), revision: 1, policy: .burstable)
-        try WorkloadResourceClassService.requireGrowthAvailable(vm: vm, cpu: 2, memory: 4096)
-        #expect(throws: Abort.self) {
-            try WorkloadResourceClassService.requireGrowthAvailable(vm: vm, cpu: 3, memory: 4096)
-        }
-        #expect(throws: Abort.self) {
-            try WorkloadResourceClassService.requireGrowthAvailable(vm: vm, cpu: 2, memory: 8192)
-        }
-        #expect(vm.cpu == 2 && vm.memory == 4096 && vm.generation == 0)
-    }
-
     @Test func guaranteedReferencePinsItsSiteWithoutRequiringOverlayNetworking() throws {
         let fixture = SchedulerServiceTests()
         let siteID = UUID()
@@ -144,15 +127,128 @@ struct ResourceClassPlacementTests {
         #expect(WorkloadResourceClassService.hostRefusal(snapshot, backend: .qemuVM, agent: agent, now: now) != nil)
     }
 
-    @Test func burstableSchedulerFailsClosedAndOperandsRetainOverhead() throws {
-        let snapshot = try WorkloadResourceClassSnapshot(
-            classID: WorkloadResourceClassSnapshot.burstableID,
-            siteID: UUID(), revision: 1, policy: .burstable)
-        let requirements = VMPlacementRequirements(cpu: 1, memory: 1024, disk: 0, resourceClass: snapshot)
-        #expect(requirements.effectiveCPU == 250_000)
-        #expect(throws: SchedulerError.self) {
-            try SchedulerService(logger: Logger(label: "class-test")).selectAgent(
-                requirements: requirements, from: [], vmName: "burstable")
+    // MARK: - Burstable placement
+
+    private static let burstableSite = UUID()
+
+    private func requirements(
+        _ policy: WorkloadResourceClassPolicy = .burstable, cpu: Int = 1, memory: Int64 = 1024,
+        hypervisorType: HypervisorType = .qemu, sandbox: Bool = false
+    ) throws -> VMPlacementRequirements {
+        VMPlacementRequirements(
+            cpu: cpu, memory: memory, disk: 0, hypervisorType: hypervisorType, requiresSandboxRuntime: sandbox,
+            resourceClass: try WorkloadResourceClassSnapshot(
+                classID: policy.kind == .burstable
+                    ? WorkloadResourceClassSnapshot.burstableID : WorkloadResourceClassSnapshot.guaranteedID,
+                siteID: Self.burstableSite, revision: policy.kind == .burstable ? 3 : 1, policy: policy))
+    }
+
+    private func host(
+        _ name: String, availableCPU: Int = 1, cpuPressure: Double = 0, memoryPressure: Double = 0,
+        supported: Bool = true, backend: WorkloadResourceClassBackend = .qemuVM
+    ) -> SchedulableAgent {
+        func signal(_ average10: Double) -> PressureStallTelemetry {
+            .available(
+                some: .init(average10: average10, average60: 0, average300: 0, totalMicroseconds: 0), full: nil)
         }
+        let now = Date(timeIntervalSince1970: 1000)
+        let agent = Agent(
+            name: name, hostname: "\(name).test", version: "test", siteID: Self.burstableSite,
+            resources: .init(
+                totalCPU: 1, availableCPU: 1, totalMemory: 4096, availableMemory: 4096, totalDisk: 4096,
+                availableDisk: 4096),
+            resourceTelemetry: HostResourceTelemetry(
+                sampledAt: now, health: .healthy, cpuPressure: signal(cpuPressure),
+                memoryPressure: signal(memoryPressure), ioPressure: .unavailable, swapTotalBytes: .unavailable,
+                swapUsedBytes: .unavailable, zswapStoredBytes: .unavailable, zswapPoolBytes: .unavailable,
+                zramUsedBytes: .unavailable, majorFaultsTotal: .unavailable, reclaimScannedPagesTotal: .unavailable,
+                reclaimReclaimedPagesTotal: .unavailable, oomKillsTotal: .unavailable, mglruEnabled: .unavailable),
+            resourceTelemetryReceivedAt: now)
+        agent.resourceClassEnforcement = [
+            .init(
+                backend: backend, controllersDelegated: true, stableOwnership: supported,
+                preExecutionEnforcement: true, effectiveReadback: true)
+        ]
+        return SchedulerServiceTests().createTestAgent(
+            id: name, name: name, availableCPU: availableCPU, supportedHypervisors: [.qemu, .firecracker],
+            siteID: Self.burstableSite, supportsSandboxWorkloads: true,
+            burstableEvidence: BurstableHostEvidence(agent: agent, evaluatedAt: now))
+    }
+
+    private func select(_ requirements: VMPlacementRequirements, from agents: [SchedulableAgent]) throws -> String {
+        try SchedulerService(logger: Logger(label: "class-test")).selectAgent(
+            requirements: requirements, from: agents, vmName: "workload")
+    }
+
+    private func refusal(_ requirements: VMPlacementRequirements, from agents: [SchedulableAgent]) throws -> String {
+        try #require(throws: SchedulerError.self) { _ = try select(requirements, from: agents) }.description
+    }
+
+    @Test func fourBurstableWorkloadsShareOneCPUAndGuaranteedStaysOneToOne() throws {
+        for (policy, fits) in [(WorkloadResourceClassPolicy.burstable, 4), (.guaranteed, 1)] {
+            let wanted = try requirements(policy)
+            var agent = host("host")
+            for _ in 0..<fits {
+                #expect(try select(wanted, from: [agent]) == "host")
+                agent = agent.subtractingReservations(
+                    ReservationAmounts(memory: 0, disk: 0, cpuMicroUnits: wanted.effectiveCPU))
+            }
+            #expect(agent.availableCPUMicroUnits == 0)
+            let reason = try refusal(wanted, from: [agent])
+            #expect(reason.contains("Resource class=\(policy.kind.protocolValue)"))
+            #expect(reason.contains("physicalCPUMicroUnits=\(wanted.effectiveCPU)"))
+        }
+    }
+
+    @Test func pressureRefusesBurstableWithItsReasonButNotGuaranteed() throws {
+        let busy = host("busy", cpuPressure: 42.5)
+        let starved = host("starved", memoryPressure: 9)
+        let reason = try refusal(requirements(), from: [busy, starved])
+        #expect(reason.contains("busy: CPU pressure is 42.5%, above this class's limit of 10.0%"))
+        #expect(reason.contains("starved: memory pressure is 9.0%, above this class's limit of 5.0%"))
+        #expect(reason.contains("use the guaranteed class"))
+        #expect(try select(requirements(.guaranteed), from: [busy]) == "busy")
+        // One calm host is enough.
+        #expect(try select(requirements(), from: [busy, starved, host("calm")]) == "calm")
+    }
+
+    @Test func burstableNeedsAHostThatProvedItsBackend() throws {
+        let unsupported = host("old", supported: false)
+        #expect(try refusal(requirements(), from: [unsupported]).contains("old: its agent has not confirmed"))
+        #expect(try select(requirements(.guaranteed), from: [unsupported]) == "old")
+        // Evidence for one backend says nothing about the other.
+        let jailed = host("jailed", backend: .jailedFirecrackerSandbox)
+        let sandbox = try requirements(hypervisorType: .firecracker, sandbox: true)
+        #expect(try select(sandbox, from: [jailed, host("qemu-only")]) == "jailed")
+        #expect(throws: SchedulerError.self) { try select(requirements(), from: [jailed]) }
+        #expect(throws: SchedulerError.self) { try select(sandbox, from: [host("qemu-only")]) }
+        // An agent from before this contract reports nothing at all.
+        let silent = SchedulerServiceTests().createTestAgent(id: "silent", siteID: Self.burstableSite)
+        #expect(throws: SchedulerError.self) { try select(requirements(), from: [silent]) }
+    }
+
+    @Test func ordinaryFirecrackerAndAppleVMsCannotBeBurstable() throws {
+        let policy = try requirements().resourceClass
+        for hypervisor in [HypervisorType.firecracker, .appleVirtualization] {
+            #expect(throws: Abort.self) {
+                try WorkloadResourceClassService.requireEnforceable(policy, hypervisorType: hypervisor)
+            }
+            try WorkloadResourceClassService.requireEnforceable(nil, hypervisorType: hypervisor)
+        }
+        try WorkloadResourceClassService.requireEnforceable(policy, hypervisorType: .qemu)
+        let ordinary = try requirements(hypervisorType: .firecracker)
+        #expect(try refusal(ordinary, from: [host("host")]).contains("needs a QEMU VM or a sandbox"))
+    }
+
+    @Test func memoryRatioDiscountsGuestMemoryButNeverOverhead() throws {
+        let policy = try WorkloadResourceClassPolicy(
+            kind: .burstable, cpuAllocationRatio: 4, memoryAllocationRatio: 2, memoryHighPercent: 80)
+        let wanted = try requirements(policy, memory: 1 << 30)
+        let agent = host("host")
+        let undiscounted = wanted.memoryReservation(on: agent)
+        let effective = wanted.effectiveReservation(on: agent)
+        #expect(effective.guestBytes == undiscounted.guestBytes / 2)
+        #expect(effective.backendOverheadBytes == undiscounted.backendOverheadBytes)
+        #expect(wanted.effectiveMemory(on: agent) == effective.effectiveBytes)
     }
 }

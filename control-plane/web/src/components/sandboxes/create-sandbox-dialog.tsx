@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { DialogForm } from "@/components/ui/dialog-form";
 import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
-import { WorkloadResourceClassField, GUARANTEED_RESOURCE_CLASS_ID } from "@/components/ui/workload-resource-class-field";
+import { WorkloadResourceClassField } from "@/components/ui/workload-resource-class-field";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -24,6 +24,7 @@ import { useSecurityGroups } from "@/lib/hooks/use-security-groups";
 import { useProjectContext, NO_PROJECT_DESCRIPTION } from "@/providers";
 import { toast } from "sonner";
 import { MAX_SECURITY_GROUPS_PER_NIC } from "@/types/api";
+import type { WorkloadResourceClassReference } from "@/types/api";
 
 interface CreateSandboxDialogProps {
   open: boolean;
@@ -33,7 +34,7 @@ interface CreateSandboxDialogProps {
 
 const EMPTY_FORM = {
   name: "",
-  resourceClassSiteID: "",
+  resourceClass: null as WorkloadResourceClassReference | null,
   image: "",
   cpus: "1",
   memory: "1",
@@ -118,7 +119,7 @@ export function CreateSandboxDialog({
     const env = parseEnv(formData.env);
     const ttl = parseInt(formData.ttlSeconds, 10);
     const payload = {
-      ...(formData.resourceClassSiteID ? { resourceClass: { siteID: formData.resourceClassSiteID, classID: GUARANTEED_RESOURCE_CLASS_ID } } : {}),
+      ...(formData.resourceClass ? { resourceClass: formData.resourceClass } : {}),
       name: formData.name.trim(),
       image: formData.image.trim(),
       projectId,
@@ -336,13 +337,11 @@ export function CreateSandboxDialog({
                 </p>
               )}
               <WorkloadResourceClassField
-                siteID={formData.resourceClassSiteID}
-                onChange={(siteID) =>
-                  setFormData((current) => ({
-                    ...current,
-                    resourceClassSiteID: siteID,
-                  }))
+                value={formData.resourceClass}
+                onChange={(resourceClass) =>
+                  setFormData((current) => ({ ...current, resourceClass }))
                 }
+                backend="jailedFirecrackerSandbox"
                 disabled={isLoading}
               />
             </div>

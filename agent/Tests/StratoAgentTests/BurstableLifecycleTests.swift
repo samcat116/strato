@@ -96,7 +96,7 @@ struct BurstableLifecycleTests {
                 }
                 func readback() throws -> BurstableCgroupReadback {
                     try #require(
-                        BurstableCgroupReadback.sample(ownedPath: "/sys/fs/cgroup/owned/id") { path in
+                        BurstableCgroupReadback.sample(boundary: .init(path: "/sys/fs/cgroup/owned/id")) { path in
                             switch URL(fileURLWithPath: path).lastPathComponent {
                             case "memory.high": return String(high)
                             case "memory.max": return String(maximum)
@@ -140,7 +140,7 @@ struct BurstableLifecycleTests {
         }
     }
 
-    @Test("adoption requires exact process membership and complete controller delegation")
+    @Test("adoption requires exact process membership and both controllers on the host")
     func ownership() throws {
         let root = "/sys/fs/cgroup/firecracker/id"
         let limits = try limits(16384)
@@ -149,12 +149,14 @@ struct BurstableLifecycleTests {
             root + "/memory.high": String(bytes.high), root + "/memory.max": String(bytes.maximum),
             root + "/cpu.weight": "37", root + "/cpu.max": "max 100000", root + "/cgroup.procs": "123\n",
             "/proc/123/cgroup": "0::/firecracker/id\n",
-            "/sys/fs/cgroup/cgroup.controllers": "cpu memory io", "/sys/fs/cgroup/cgroup.subtree_control": "cpu memory",
+            "/sys/fs/cgroup/cgroup.controllers": "cpu memory io",
+            // systemd withdraws cpu here while nothing on the host uses it.
+            "/sys/fs/cgroup/cgroup.subtree_control": "memory pids",
         ]
         try BurstableCgroupEnforcement.requireDelegatedControllers { files[$0] }
         func verify() throws {
             try BurstableCgroupEnforcement.verify(
-                processID: 123, ownedPath: root, expectedPath: root, limits: limits, pageSize: 4096
+                processID: 123, boundary: .init(path: root), expected: .init(path: root), limits: limits, pageSize: 4096
             ) { files[$0] }
         }
         try verify()
@@ -165,34 +167,58 @@ struct BurstableLifecycleTests {
         files["/proc/123/cgroup"] = "0::/firecracker/id\n"
         files[root + "/cgroup.procs"] = "124"
         #expect(throws: ConvergenceError.self) { try verify() }
-        for delegated in ["cpu", "memory", "", "io"] {
-            files["/sys/fs/cgroup/cgroup.subtree_control"] = delegated
+        for available in ["cpu", "memory", "", "io"] {
+            files["/sys/fs/cgroup/cgroup.controllers"] = available
             #expect(throws: ConvergenceError.self) {
                 try BurstableCgroupEnforcement.requireDelegatedControllers { files[$0] }
             }
         }
     }
 
-    @Test("QEMU reads the authoritative root rather than an emulator leaf or another incarnation")
+    @Test("QEMU reads its libvirt machine scope and refuses another process, incarnation or run")
     func qemuIdentity() throws {
         let id = UUID().uuidString
-        let root = "/sys/fs/cgroup/owned/\(id)"
+        let boundary = try #require(BurstableCgroupBoundary.libvirtQEMU(domainID: 4, name: id))
+        let escaped = id.replacingOccurrences(of: "-", with: "\\x2d")
+        let scope = "/machine.slice/machine-qemu\\x2d4\\x2d\(escaped).scope"
+        #expect(boundary.rootPath == "/sys/fs/cgroup" + scope)
         let plan = try limits(16384)
         let values = try plan.kernelMemoryBytes(pageSize: 4096)
         let stat = "123 (qemu system) S " + Array(repeating: "0", count: 18).joined(separator: " ") + " 777"
         var files = [
             "/pid": "123", "/proc/123/stat": stat, "/proc/123/cmdline": "qemu\0-uuid\0\(id)\0",
-            "/proc/123/cgroup": "0::/owned/\(id)/emulator\n", root + "/cgroup.procs": "",
-            root + "/emulator/cgroup.procs": "123",
-            root + "/memory.high": String(values.high), root + "/memory.max": String(values.maximum),
-            root + "/cpu.weight": "37", root + "/cpu.max": "max 100000",
+            // As read on Ubuntu 26.04 with libvirt 12: systemd holds the weight on
+            // the scope, libvirt the memory limits one level down, and the
+            // threaded emulator leaf cannot list its processes.
+            "/proc/123/cgroup": "0::\(scope)/libvirt/emulator\n",
+            boundary.rootPath + "/cpu.weight": "37", boundary.rootPath + "/cpu.max": "max 100000",
+            boundary.rootPath + "/memory.high": "max", boundary.rootPath + "/memory.max": "max",
+            boundary.memoryPath + "/cgroup.procs": "123",
+            boundary.memoryPath + "/cpu.weight": "100", boundary.memoryPath + "/cpu.max": "max 100000",
+            boundary.memoryPath + "/memory.high": String(values.high),
+            boundary.memoryPath + "/memory.max": String(values.maximum),
         ]
         func verify() throws {
             try BurstableQEMUOwnership.verify(
-                vmID: id, ownedPath: root, limits: plan, pageSize: 4096, pidFilePath: "/pid"
+                vmID: id, boundary: boundary, limits: plan, pageSize: 4096, pidFilePath: "/pid"
             ) {
                 files[$0]
             }
+        }
+        try verify()
+        for (path, wrong) in [
+            (boundary.rootPath + "/cpu.weight", "100"), (boundary.rootPath + "/cpu.max", "50000 100000"),
+            (boundary.memoryPath + "/cpu.max", "50000 100000"), (boundary.memoryPath + "/memory.max", "max"),
+            (boundary.memoryPath + "/memory.high", "max"), (boundary.memoryPath + "/cgroup.procs", "124"),
+            // The domain restarted since libvirt was asked for its id.
+            (
+                "/proc/123/cgroup",
+                "0::\(scope.replacingOccurrences(of: "qemu\\x2d4", with: "qemu\\x2d5"))/libvirt/emulator\n"
+            ),
+        ] {
+            let right = files.updateValue(wrong, forKey: path)
+            #expect(throws: ConvergenceError.self, "\(path) = \(wrong)") { try verify() }
+            files[path] = right
         }
         try verify()
         files["/proc/123/cmdline"] = "qemu\0-uuid\0\(UUID().uuidString)\0"
@@ -201,7 +227,7 @@ struct BurstableLifecycleTests {
         var statReads = 0
         #expect(throws: ConvergenceError.self) {
             try BurstableQEMUOwnership.verify(
-                vmID: id, ownedPath: root, limits: plan, pageSize: 4096, pidFilePath: "/pid"
+                vmID: id, boundary: boundary, limits: plan, pageSize: 4096, pidFilePath: "/pid"
             ) {
                 if $0 == "/proc/123/stat" {
                     statReads += 1
