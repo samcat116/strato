@@ -113,7 +113,7 @@ can't connect keeps retrying.
 
 **FRR.** The installer turns on `bgpd`, `bfdd` and `vrrpd` in
 `/etc/frr/daemons` and starts FRR on every SDN host, so that a site can become a
-BGP site without a restart of FRR. Until then FRR has nothing to do. Its BFD
+BGP or peered site without a restart of FRR. Until then FRR has nothing to do. Its BFD
 daemon does listen on UDP ports 3784, 4784 and 7784 on every address, so block
 those where a host faces a network you don't trust. If `/etc/frr/frr.conf` has a
 config that Strato didn't write, the installer says so and leaves both files

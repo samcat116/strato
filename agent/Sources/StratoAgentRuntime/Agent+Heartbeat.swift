@@ -195,7 +195,8 @@ extension Agent {
             dependencyObservations: dependencyObservations,
             hostResourceTelemetry: hostResourceTelemetry,
             chassisName: chassisName,
-            uplinkReady: uplinkReady
+            uplinkReady: uplinkReady,
+            hostAddresses: hostAddresses
         )
 
         guard protocolAgreement?.inventorySessionID == agreement.inventorySessionID else { return }

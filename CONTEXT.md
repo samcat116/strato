@@ -398,8 +398,8 @@ use in code, tests, docs, and review. Architecture-level maps live in
   answers for addresses itself. BGP and peered sites are both **routed sites**:
   the bridge holds no card and the host's kernel routes the traffic. A BGP site
   has an upstream BGP router. A peered site has an ordinary router with static
-  routes to a virtual address that its hosts share. Decided in ADR 0017, not
-  built yet.
+  routes to a virtual address that its hosts share. Decided in ADR 0017. BGP
+  sites can't be chosen yet.
 
 - **Uplink switch** — the one external logical switch of a site, which every
   project router with external access joins through its own uplink address.

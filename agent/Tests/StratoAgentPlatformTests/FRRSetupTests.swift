@@ -118,14 +118,17 @@ struct FRRDependencyModuleTests {
 
     private func inspect(
         load: String = "loaded", active: String = "active", version: String? = "10.5.1", required: Bool = true,
-        peers: [String] = ["eth0", "eth1"], failure: String? = nil, up: [String]? = ["eth0", "eth1"]
+        peers: [String] = ["eth0", "eth1"], hosts: Bool = false, failure: String? = nil,
+        sessions: [String] = ["eth0", "eth1"], up: [String]? = ["eth0", "eth1"]
     ) async -> NodeDependencyInspection {
         await FRRDependencyModule(
             systemd: Systemd(load: load, active: active), version: { version },
-            expectation: { .init(isRequired: required, peers: peers, configurationFailure: failure) },
+            expectation: {
+                .init(isRequired: required, peers: peers, arePeersHosts: hosts, configurationFailure: failure)
+            },
             sessions: {
                 guard let up else { throw FRRError.unavailable("no answer") }
-                return ["eth0", "eth1"].map { FRRSession(peer: $0, state: up.contains($0) ? "Established" : "Idle") }
+                return sessions.map { FRRSession(peer: $0, state: up.contains($0) ? "Established" : "Idle") }
             }
         ).inspect()
     }
@@ -145,6 +148,13 @@ struct FRRDependencyModuleTests {
         #expect(one.reason?.message == "No BGP session with eth1")
         #expect(await inspect(up: []).functionalState == .unhealthy)
         #expect(await inspect(up: nil).functionalState == .unhealthy)
+    }
+
+    @Test("At a peered site, other hosts that are down or missing don't make this host fail")
+    func peeredHosts() async {
+        #expect(await inspect(hosts: true, up: []).functionalState == .degraded)
+        #expect(await inspect(peers: [], hosts: true, sessions: []).functionalState == .healthy)
+        #expect(await inspect(peers: [], hosts: true, failure: "no", sessions: []).functionalState == .unhealthy)
     }
 
     @Test("A stopped or missing FRR fails a BGP site's host, and is only mentioned elsewhere")

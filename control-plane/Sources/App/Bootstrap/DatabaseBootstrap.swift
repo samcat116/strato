@@ -294,5 +294,7 @@ extension Application {
         migrations.add(AddSiteUplinkSettings())
         // STR-438: which hosts can be a project's gateway, and which one is.
         migrations.add(AddGatewayHostState())
+        // STR-447: hosts that exchange routes with each other.
+        migrations.add(AddSiteUplinkPeering())
     }
 }

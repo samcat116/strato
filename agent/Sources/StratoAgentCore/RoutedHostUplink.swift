@@ -25,10 +25,12 @@ public struct RoutedHostUplink: Sendable, Equatable {
     public let links: [String]
     /// The address for tunnels to other hosts. Nil to leave the current one.
     public let tunnelAddress: String?
+    /// Set at a peered site.
+    public let shared: SharedUplinkAddress?
 
     public init(
         gateway: IPv4CIDR, gateway6: IPv6CIDR? = nil, pools: [IPv4CIDR] = [], pools6: [IPv6CIDR] = [],
-        links: [String] = [], tunnelAddress: String? = nil
+        links: [String] = [], tunnelAddress: String? = nil, shared: SharedUplinkAddress? = nil
     ) {
         self.gateway = gateway
         self.gateway6 = gateway6
@@ -36,17 +38,21 @@ public struct RoutedHostUplink: Sendable, Equatable {
         self.pools6 = pools6
         self.links = links
         self.tunnelAddress = tunnelAddress
+        self.shared = shared
     }
 
     public init(site: DesiredSiteUplink, host: HostUplinkConfig?, chassis: OVNChassisConfig) throws(SiteUplinkError) {
         guard let gateway = IPv4CIDR(site.gatewayCidr) else { throw .invalidGateway(site.gatewayCidr) }
-        let isOperators = !chassis.bootstrapEnabled || chassis.encapIP?.isEmpty == false
+        // The hosts of a peered site reach each other without a loopback address.
+        let keepsTunnels =
+            !chassis.bootstrapEnabled || chassis.encapIP?.isEmpty == false || site.uplinkType == .peered
         self.init(
             gateway: gateway, gateway6: site.optionalGatewayCidr6.flatMap(IPv6CIDR.init),
             pools: site.addressPools.values.compactMap(IPv4CIDR.init),
             pools6: site.addressPools.values.compactMap(IPv6CIDR.init),
             links: host?.links.map(\.interface) ?? [],
-            tunnelAddress: isOperators ? nil : host?.loopback?.description ?? host?.loopback6?.description)
+            tunnelAddress: keepsTunnels ? nil : host?.loopback?.description ?? host?.loopback6?.description,
+            shared: SharedUplinkAddress(site: site))
     }
 
     /// The bridge's MAC address, the same on every host of the site: OVN stores
@@ -109,6 +115,17 @@ public struct RoutedHostUplink: Sendable, Equatable {
         return v4.map { "\($0.networkAddress)/\($0.prefix)" } + v6.map(\.description)
     }
 
+    /// The card that leads to the other hosts of a peered site: the one with an
+    /// address in the same network as the shared address.
+    func sharedCard(on host: HostRouting) -> String? {
+        guard let shared else { return nil }
+        return host.addresses.first { address in
+            guard let cidr = IPv4CIDR(address.cidr) else { return false }
+            return !SharedUplinkAddress.devices.contains(address.device) && cidr.base != shared.address
+                && cidr.contains(shared.address)
+        }?.device
+    }
+
     /// Why this host can't route the site's ranges to its bridge: it would lose
     /// the network that the address or next hop is on.
     func conflict(with host: HostRouting, bridge: String?) -> String? {
@@ -147,6 +164,20 @@ public struct HostRouting: Sendable, Equatable {
         }
     }
 
+    /// A device that the agent may have made.
+    public struct Link: Sendable, Equatable {
+        public let mac: String
+        /// The device that it is on top of.
+        public let parent: String?
+        public let isUp: Bool
+
+        public init(mac: String, parent: String?, isUp: Bool = true) {
+            self.mac = mac
+            self.parent = parent
+            self.isUp = isUp
+        }
+    }
+
     public struct Route: Sendable, Equatable {
         public let destination: String
         public let device: String?
@@ -171,16 +202,28 @@ public struct HostRouting: Sendable, Equatable {
     public var guestDevices: Set<String>
     /// Devices whose IPv6 packets the host doesn't forward, by a routing rule.
     public var isolatedDevices: Set<String>
+    /// By name.
+    public var links: [String: Link]
 
     public init(
         addresses: [Address] = [], routes: [Route] = [], devices: Set<String> = [], guestDevices: Set<String> = [],
-        isolatedDevices: Set<String> = []
+        isolatedDevices: Set<String> = [], links: [String: Link] = [:]
     ) {
         self.addresses = addresses
         self.routes = routes
         self.devices = devices
         self.guestDevices = guestDevices
         self.isolatedDevices = isolatedDevices
+        self.links = links
+    }
+
+    /// The addresses by which other hosts can know this one: not those on its
+    /// loopback, on `bridge`, or on devices that lead to VMs.
+    public func ownAddresses(bridge: String?) -> [Address] {
+        addresses.filter { address in
+            !["lo", bridge].contains(address.device) && !SharedUplinkAddress.devices.contains(address.device)
+                && !address.device.hasPrefix(resolverHostInterfacePrefix)
+        }
     }
 
     var defaultRoutes: [Route] { routes.filter { $0.destination == "default" } }
@@ -192,6 +235,9 @@ public struct HostRouting: Sendable, Equatable {
             let scope: String?
         }
         let ifname: String?
+        let address: String?
+        let link: String?
+        let flags: [String]?
         let addr_info: [Address]?
     }
 
@@ -226,7 +272,8 @@ public struct HostRouting: Sendable, Equatable {
             guard !json.allSatisfy(\.isWhitespace) else { return [] }
             return try JSONDecoder().decode([Row].self, from: Data(json.utf8))
         }
-        let addresses = try decode(LinkJSON.self, addressJSON).flatMap { link in
+        let links = try decode(LinkJSON.self, addressJSON)
+        let addresses = links.flatMap { link in
             (link.addr_info ?? []).compactMap { address -> Address? in
                 guard let name = link.ifname, let local = address.local, let length = address.prefixlen,
                     address.scope != "link"
@@ -242,7 +289,12 @@ public struct HostRouting: Sendable, Equatable {
         self.init(
             addresses: addresses, routes: routes, devices: devices, guestDevices: guestDevices,
             isolatedDevices: Set(
-                try decode(RuleJSON.self, ruleJSON).filter { $0.action == "prohibit" }.compactMap(\.iif)))
+                try decode(RuleJSON.self, ruleJSON).filter { $0.action == "prohibit" }.compactMap(\.iif)),
+            links: Dictionary(
+                links.compactMap { link in
+                    guard let name = link.ifname, let mac = link.address else { return nil }
+                    return (name, .init(mac: mac, parent: link.link, isUp: link.flags?.contains("UP") ?? false))
+                }, uniquingKeysWith: { first, _ in first }))
     }
 }
 

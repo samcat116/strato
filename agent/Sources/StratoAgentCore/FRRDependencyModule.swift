@@ -3,22 +3,28 @@ import StratoShared
 
 /// Reports whether this host's FRR runs and has its BGP sessions (STR-437).
 ///
-/// Only a BGP site needs FRR. At other sites a missing or stopped FRR is
+/// Only BGP and peered sites need FRR. At other sites a missing or stopped FRR is
 /// mentioned, but the host stays healthy.
 public struct FRRDependencyModule: NodeDependencyModule {
     /// What the agent expects of FRR at the moment.
     public struct Expectation: Sendable, Equatable {
-        /// Whether this host is at a BGP site.
+        /// Whether this host is at a BGP or peered site.
         public let isRequired: Bool
         /// The neighbors that must have a session. Empty when the operator
         /// configures FRR, and any one session will do.
         public let peers: [String]
+        /// Whether the neighbors are the site's other hosts (STR-447). One that is
+        /// down, or a site with a single host, says nothing about this host.
+        public let arePeersHosts: Bool
         /// Why the agent couldn't configure FRR, if it couldn't.
         public let configurationFailure: String?
 
-        public init(isRequired: Bool, peers: [String] = [], configurationFailure: String? = nil) {
+        public init(
+            isRequired: Bool, peers: [String] = [], arePeersHosts: Bool = false, configurationFailure: String? = nil
+        ) {
             self.isRequired = isRequired
             self.peers = peers
+            self.arePeersHosts = arePeersHosts
             self.configurationFailure = configurationFailure
         }
     }
@@ -93,12 +99,14 @@ public struct FRRDependencyModule: NodeDependencyModule {
         let down = peers.filter { !up.contains($0) }
 
         var problems = expected.configurationFailure.map { [$0] } ?? []
-        if peers.isEmpty { problems.append("FRR has no BGP neighbors") }
+        if peers.isEmpty, !expected.arePeersHosts { problems.append("FRR has no BGP neighbors") }
         if !down.isEmpty { problems.append("No BGP session with \(down.joined(separator: ", "))") }
         guard !problems.isEmpty else { return .healthy }
-        // With one session left the host is still reachable.
+        // With one session left the host is still reachable. At a peered site it
+        // is without any, through the shared address.
+        let isCutOff = down.count == peers.count && (!expected.arePeersHosts || expected.configurationFailure != nil)
         return NodeDependencyFunctionalHealth(
-            state: down.count == peers.count ? .unhealthy : .degraded,
+            state: isCutOff ? .unhealthy : .degraded,
             reason: .init(code: .functionalProbeFailed, message: problems.joined(separator: ". ")))
     }
 }

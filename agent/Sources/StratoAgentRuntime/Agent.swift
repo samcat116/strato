@@ -131,10 +131,11 @@ actor Agent {
     /// each desired-state message and included in every later observed report,
     /// so a persistent failure remains visible between syncs.
     var observedNetworkFabric = NetworkReconcileOutcome.noOpinion
-    /// What OVN calls this host and whether its uplink works, for the heartbeat.
-    /// The dependency observation loop refreshes both.
+    /// What OVN calls this host, whether its uplink works, and its addresses, for
+    /// the heartbeat. The dependency observation loop refreshes them.
     var chassisName: String?
     var uplinkReady: Bool?
+    var hostAddresses: [String]?
     // What this host's link-local metadata service serves its guests (STR-52),
     // written by the reconciler from each sync's `DesiredVMState.metadata`.
     // Owned here rather than by the reconciler because the guest-facing
@@ -313,6 +314,9 @@ actor Agent {
     var frrConfigurator: FRRConfigurator?
     // Whether the last sync put this host at a BGP site. Nil before the first.
     var isAtBGPSite: Bool?
+    // The hosts that this one has BGP sessions with, by address (STR-447). Nil
+    // unless this host is at a peered site.
+    var peeredHosts: [String]?
     // The networking backend actually selected at startup (config value plus
     // platform fallbacks). Drives the typed networking report at registration:
     // a Linux agent configured for user-mode networking must not claim

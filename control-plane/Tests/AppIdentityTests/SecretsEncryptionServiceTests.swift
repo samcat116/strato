@@ -325,7 +325,7 @@ struct SecretsEncryptionServiceTests {
                 on: app.db, logger: app.logger)
             #expect(report.totalRewrapped == 4)
             #expect(report.totalUnopenable == 0)
-            #expect(report.tables.count == 5)
+            #expect(report.tables.count == 6)
             #expect(report.tables.count(where: { $0.rewrapped == 1 }) == 4)
             #expect(
                 report.tables.contains {

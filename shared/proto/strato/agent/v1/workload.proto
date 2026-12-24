@@ -77,6 +77,17 @@ message AgentHeartbeatMessage {
   // started, which leaves the last known value in place.
   // Optional:
   optional bool uplink_ready = 8;
+  // The addresses of the host's own network devices with their prefixes, such
+  // as `192.168.50.11/24`, without loopback, link-local and virtual ones.
+  // Absent until the agent has read them, which leaves the last known ones in
+  // place.
+  // Optional:
+  AgentHeartbeatMessageHostAddressesSection host_addresses = 9;
+}
+
+message AgentHeartbeatMessageHostAddressesSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated string values = 1;
 }
 
 message AgentRegisterMessage {
@@ -1451,6 +1462,19 @@ message DesiredSiteUplink {
   // OVN calls it.
   // Optional:
   DesiredSiteUplinkHostsSection hosts = 7;
+  // The address that the hosts of a peered site share, without a prefix. One
+  // host at a time answers for it, and the site's router sends everything for
+  // the address pools to it. Present on peered sites.
+  // Optional:
+  optional string shared_address = 8;
+  // The IPv6 counterpart. Present on peered sites with `gateway_cidr6`.
+  // Optional:
+  optional string shared_address6 = 9;
+  // The password for BGP sessions between the hosts of a peered site. Absent
+  // when the control plane can't decrypt it: the hosts then keep the sessions
+  // that they have.
+  // Optional:
+  optional string peer_secret = 10;
 }
 
 message DesiredSiteUplinkHostsSection {
@@ -1469,6 +1493,15 @@ message SiteUplinkHost {
   // reported one. OVN objects can't be bound to the host until then.
   // Optional:
   optional string chassis_name = 3;
+  // At a peered site, the host's own address on the network that the site's
+  // hosts share. Absent when the host has none there, and then the other hosts
+  // don't peer with it.
+  // Optional:
+  optional string address = 4;
+  // Whether the host passes on routes between the others at a peered site, so
+  // that not every pair of hosts needs a session. Absent means no.
+  // Optional:
+  optional bool is_route_reflector = 5;
 }
 
 message DesiredSiteUplinkAddressPoolsSection {

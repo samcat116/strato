@@ -348,7 +348,8 @@ struct SiteController: RouteCollection {
         let siteID = try site.requireID()
         let request = try req.content.decodeValidated(UpdateSiteUplinkRequest.self)
         try await DatabaseTransactionRetry.run(on: req.db) { db in
-            try await SiteUplinkService.update(request, siteID: siteID, on: db)
+            try await SiteUplinkService.update(
+                request, siteID: siteID, secrets: req.secretsEncryption, on: db)
         }
         await req.application.agentService.syncDesiredStateToFleet()
         return try await SiteUplinkService.response(for: siteID, on: req.db)

@@ -1,11 +1,13 @@
 import Foundation
 import StratoShared
 
-/// What FRR has to do on one host of a BGP site (STR-435, ADR 0017): peer with
-/// the site's upstream routers and announce the addresses that live here.
+/// What FRR has to do on one host of a routed site (ADR 0017): announce the
+/// addresses that live here.
 ///
-/// The site gives the AS number and the address pools. The host gives its
-/// loopback and its links.
+/// At a BGP site it peers with the site's upstream routers (STR-435). The site
+/// gives the AS number and the address pools, and the host gives its loopback
+/// and its links. At a peered site it peers with the other hosts (STR-447), and
+/// `peering` says how.
 public struct FRRConfig: Sendable, Equatable {
     public let asNumber: UInt32
     public let loopback: IPv4Address
@@ -13,10 +15,13 @@ public struct FRRConfig: Sendable, Equatable {
     public let links: [UplinkLink]
     public let pools: [IPv4CIDR]
     public let pools6: [IPv6CIDR]
+    /// Nil at a BGP site. At a peered site there are no links, and `loopback` is
+    /// the host's address among its peers, which only identifies it.
+    public let peering: FRRPeering?
 
     /// Whether any session carries IPv6 routes. This doesn't depend on the site
     /// having IPv6 addresses: turning IPv6 on later would reset every session.
-    var peersOverIPv6: Bool { links.contains(where: \.carriesIPv6) }
+    var peersOverIPv6: Bool { peering != nil || links.contains(where: \.carriesIPv6) }
 
     /// The site or host has IPv6 addresses, and no link can announce them.
     public var hasUnannouncedIPv6: Bool { (loopback6 != nil || !pools6.isEmpty) && !peersOverIPv6 }
@@ -40,6 +45,30 @@ public struct FRRConfig: Sendable, Equatable {
         let neighbors = links.compactMap(\.neighbor?.description)
         guard Set(neighbors).count == neighbors.count else { throw .repeatedNeighbor }
 
+        self.asNumber = asNumber
+        self.loopback = loopback
+        self.loopback6 = host?.loopback6
+        self.links = links
+        (pools, pools6) = try Self.pools(addressPools)
+        peering = nil
+    }
+
+    /// For a host of a peered site. Nil when FRR has nothing to do there.
+    public init?(
+        site: DesiredSiteUplink?, agentID: String, addresses: [HostRouting.Address]
+    ) throws(FRRConfigError) {
+        guard let site, site.uplinkType == .peered else { return nil }
+        guard let asNumber = site.optionalAsNumber, asNumber != 0 else { throw .missingASNumber }
+        let peering = try FRRPeering(site: site, agentID: agentID, addresses: addresses)
+        self.asNumber = asNumber
+        loopback = peering.address
+        loopback6 = nil
+        links = []
+        (pools, pools6) = try Self.pools(site.addressPools.values)
+        self.peering = peering
+    }
+
+    private static func pools(_ addressPools: [String]) throws(FRRConfigError) -> ([IPv4CIDR], [IPv6CIDR]) {
         var pools: [IPv4CIDR] = []
         var pools6: [IPv6CIDR] = []
         for pool in addressPools {
@@ -51,12 +80,7 @@ public struct FRRConfig: Sendable, Equatable {
                 throw .invalidPool(pool)
             }
         }
-        self.asNumber = asNumber
-        self.loopback = loopback
-        self.loopback6 = host?.loopback6
-        self.links = links
-        self.pools = pools
-        self.pools6 = pools6
+        return (pools, pools6)
     }
 }
 
@@ -68,6 +92,9 @@ public enum FRRConfigError: Error, Equatable, CustomStringConvertible, Localized
     case repeatedNeighbor
     case linkLocalNeighbor(String)
     case invalidPool(String)
+    case missingPeerSecret
+    case notAPeer(String)
+    case missingPeerAddress(String)
 
     public var description: String {
         switch self {
@@ -89,6 +116,13 @@ public enum FRRConfigError: Error, Equatable, CustomStringConvertible, Localized
                 + "links to peer over the link itself"
         case .invalidPool(let pool):
             "The site's address pool '\(pool)' is not an address range"
+        case .missingPeerSecret:
+            "The control plane sent no password for the sessions with the site's other hosts"
+        case .notAPeer(let shared):
+            "This host has no address in the subnet of the site's shared address \(shared), so it can't exchange "
+                + "routes with the other hosts"
+        case .missingPeerAddress(let address):
+            "This host doesn't have the address \(address) anymore, which the site's other hosts know it by"
         }
     }
     public var errorDescription: String? { description }
@@ -147,18 +181,13 @@ public struct FRRVersion: Sendable, Comparable, CustomStringConvertible {
 public enum FRRConfigRenderer {
     static let header = "! Written by strato-agent, which overwrites changes made here."
     fileprivate static let withoutPools = "! The site's address pools are not known yet."
-    private static let filter = "STRATO-OUT4"
-    private static let filter6 = "STRATO-OUT6"
+    static let filter = "STRATO-OUT4"
+    static let filter6 = "STRATO-OUT6"
     private static let localRoutes = "STRATO-LOCAL"
 
     public static func render(_ config: FRRConfig, version: FRRVersion) -> String {
-        var lines = [
-            header,
-            "! To manage FRR yourself, set manage = false under [frr] in the agent's config.",
-            "frr defaults traditional",
-            "log syslog informational",
-            "!",
-        ]
+        if let peering = config.peering { return render(config, peering) }
+        var lines = preamble
         if config.pools.isEmpty && config.pools6.isEmpty { lines.insert(withoutPools, at: 1) }
         lines += loopback(config) + ["!"]
 
@@ -169,27 +198,7 @@ public enum FRRConfigRenderer {
                 "interface \(link.interface)", " ipv6 nd ra-interval 10", " no ipv6 nd suppress-ra", "exit", "!",
             ]
         }
-
-        // Only single addresses: a whole pool announced by one host would draw
-        // in traffic for the others.
-        let prefixes =
-            ["\(config.loopback)/32"]
-            + config.pools.map { hostRoutes(in: "\($0.networkAddress)/\($0.prefix)", length: $0.prefix, of: 32) }
-        lines += prefixList(prefixes, family: "ip", name: filter)
-        if config.peersOverIPv6 {
-            let prefixes =
-                (config.loopback6.map { ["\($0)/128"] } ?? [])
-                + config.pools6.map { hostRoutes(in: $0.description, length: $0.prefix, of: 128) }
-            lines += prefixList(prefixes, family: "ipv6", name: filter6)
-        }
-
-        // Routes that started here have an empty AS path. Without this check the
-        // host would pass one router's routes on to the other, because the other
-        // hosts' addresses are in the same pools.
-        lines += ["bgp as-path access-list \(localRoutes) seq 5 permit ^$", "!"]
-        lines += routeMap(filter, family: "ip")
-        if config.peersOverIPv6 { lines += routeMap(filter6, family: "ipv6") }
-
+        lines += filters(config, loopback: "\(config.loopback)/32", loopback6: config.loopback6.map { "\($0)/128" })
         lines += [
             "router bgp \(config.asNumber)",
             " bgp router-id \(config.loopback)",
@@ -209,8 +218,44 @@ public enum FRRConfigRenderer {
         return lines.joined(separator: "\n") + "\n"
     }
 
+    static var preamble: [String] {
+        [
+            header,
+            "! To manage FRR yourself, set manage = false under [frr] in the agent's config.",
+            "frr defaults traditional",
+            "log syslog informational",
+            "!",
+        ]
+    }
+
+    /// What the host may announce, in a route map for each family.
+    static func filters(_ config: FRRConfig, loopback: String?, loopback6: String?) -> [String] {
+        // Only single addresses: a whole pool announced by one host would draw
+        // in traffic for the others.
+        let prefixes =
+            [loopback].compactMap { $0 }
+            + config.pools.map { hostRoutes(in: "\($0.networkAddress)/\($0.prefix)", length: $0.prefix, of: 32) }
+        var lines = prefixList(prefixes, family: "ip", name: filter)
+        if config.peersOverIPv6 {
+            let prefixes =
+                [loopback6].compactMap { $0 }
+                + config.pools6.map { hostRoutes(in: $0.description, length: $0.prefix, of: 128) }
+            lines += prefixList(prefixes, family: "ipv6", name: filter6)
+        }
+
+        // Routes that started here have an empty AS path. Without this check the
+        // host would pass one router's routes on to the other, because the other
+        // hosts' addresses are in the same pools.
+        lines += ["bgp as-path access-list \(localRoutes) seq 5 permit ^$", "!"]
+        lines += routeMap(filter, family: "ip")
+        if config.peersOverIPv6 { lines += routeMap(filter6, family: "ipv6") }
+        return lines
+    }
+
+    /// What FRR has to have for the host to keep its loopback address.
     static func loopback(_ config: FRRConfig) -> [String] {
-        ["interface lo", " ip address \(config.loopback)/32"]
+        guard config.peering == nil else { return [] }
+        return ["interface lo", " ip address \(config.loopback)/32"]
             + (config.loopback6.map { [" ipv6 address \($0)/128"] } ?? []) + ["exit"]
     }
 
@@ -225,11 +270,14 @@ public enum FRRConfigRenderer {
         case .v4, .v6:
             lines = [" neighbor \(peer) remote-as external"]
         }
+        return lines + timing(peer)
+    }
+
+    /// How fast a session notices that the neighbor is gone.
+    static func timing(_ peer: String) -> [String] {
         // FRR before 10.6.0 keeps a dead neighbor's routes for up to 30 seconds
         // after BFD notices, unless the neighbor has timers of its own.
-        return lines + [
-            " neighbor \(peer) bfd", " neighbor \(peer) timers 3 9", " neighbor \(peer) timers connect 10",
-        ]
+        [" neighbor \(peer) bfd", " neighbor \(peer) timers 3 9", " neighbor \(peer) timers connect 10"]
     }
 
     private static func addressFamily(

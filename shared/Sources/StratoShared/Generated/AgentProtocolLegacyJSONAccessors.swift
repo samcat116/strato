@@ -75,6 +75,16 @@ extension Strato_Agent_V1_AgentHeartbeatMessage {
             }
         }
     }
+    var _jsonHostAddresses: [String]? {
+        get { hasHostAddresses ? (hostAddresses.values) : nil }
+        set {
+            if let value = newValue {
+                self.hostAddresses = Strato_Agent_V1_AgentHeartbeatMessageHostAddressesSection.with { $0.values = value }
+            } else {
+                clearHostAddresses()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_AgentRegisterMessage {

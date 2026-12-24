@@ -225,13 +225,27 @@ extension NetworkServiceLinux {
         var devices: [String: HostUplinkState.Device] = [:]
         for name in names { devices[name] = try await observeDevice(name) }
         var routing = HostRouting()
-        if target?.routed != nil || bridges.contains(where: { $0.externalIDs[HostUplinkPlan.addressesKey] != nil }) {
+        if target?.routed != nil || bridges.contains(where: { $0.externalIDs[HostUplinkPlan.addressesKey] != nil })
+            || externalIDs[HostUplinkPlan.sharedCardKey] != nil
+        {
             let guestDevices = interfaceRows.filter {
                 $0.external_ids?[ChassisServicePlan.roleKey] == ResolverHostPortPlan.roleValue
             }.map(\.name)
             routing = try await observeRouting(guestDevices: Set(guestDevices))
         }
         return HostUplinkState(externalIDs: externalIDs, bridges: bridges, devices: devices, routing: routing)
+    }
+
+    func hostAddresses() async -> [HostRouting.Address]? {
+        do {
+            let routing = try HostRouting(
+                addressJSON: await run("ip", ["-j", "addr", "show"]), routeJSON: [], ruleJSON: "", devices: [],
+                guestDevices: [])
+            return routing.ownAddresses(bridge: hostUplinkBridge ?? hostUplink?.bridge ?? uplinkConfig?.bridge)
+        } catch {
+            logger.warning("Can't read this host's addresses", metadata: ["error": .string("\(error)")])
+            return nil
+        }
     }
 
     private func observeRouting(guestDevices: Set<String>) async throws -> HostRouting {
