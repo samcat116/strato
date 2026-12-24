@@ -174,6 +174,20 @@ struct SandboxForkBatchTests {
         }
     }
 
+    @Test("A long base name is shortened to make room for the ending")
+    func longNamesAreShortened() async throws {
+        let long = String(repeating: "n", count: Validate.nameLength)
+        try await withFixture { fixture in
+            fixture.source.name = long
+            try await fixture.source.save(on: fixture.app.db)
+            #expect(try await fixture.fork(Body(count: 1)).status == .accepted)
+            #expect(try await fixture.fork(Body(count: 2, name: long)).status == .accepted)
+            let names = try await fixture.storedForks().map(\.name)
+            #expect(names.allSatisfy { $0.count == Validate.nameLength })
+            #expect(Set(names.map { $0.drop { $0 == "n" } }) == ["-fork", "-1", "-2"])
+        }
+    }
+
     @Test("A batch the quota cannot hold creates nothing")
     func quotaIsAllOrNone() async throws {
         try await withFixture { fixture in
@@ -292,6 +306,10 @@ struct SandboxForkBatchTests {
 
         sandbox.restoredFromSnapshotId = UUID()
         #expect(sandbox.execEnvironment(overlaying: nil) == ["TASK": "a", "MODEL": "m"])
+        #expect(sandbox.execEnvironment(overlaying: ["TASK": "b"]) == ["TASK": "b", "MODEL": "m"])
+
+        // The guest would read this inherited key as a value for TASK.
+        sandbox.env = ["TASK=X": "a", "MODEL": "m"]
         #expect(sandbox.execEnvironment(overlaying: ["TASK": "b"]) == ["TASK": "b", "MODEL": "m"])
     }
 

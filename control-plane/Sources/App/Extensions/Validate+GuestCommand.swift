@@ -24,18 +24,17 @@ extension Validate {
     /// Variables a guest can put in a process environment: `NAME=value`, ended
     /// by a NUL.
     static func guestEnvironment(_ env: [String: String]) throws {
-        for (key, value) in env {
-            guard
-                !key.isEmpty, !key.contains("="), !key.contains("\0"),
-                !value.contains("\0")
-            else {
-                throw Abort(
-                    .badRequest,
-                    reason:
-                        "Environment keys must be non-empty and contain neither '=' nor NUL; values must not contain NUL"
-                )
-            }
+        guard env.allSatisfy(isGuestVariable) else {
+            throw Abort(
+                .badRequest,
+                reason:
+                    "Environment keys must be non-empty and contain neither '=' nor NUL; values must not contain NUL"
+            )
         }
+    }
+
+    static func isGuestVariable(_ key: String, _ value: String) -> Bool {
+        !key.isEmpty && !key.contains("=") && !key.contains("\0") && !value.contains("\0")
     }
 
     /// Initial terminal size for an exec session, checked before any session
