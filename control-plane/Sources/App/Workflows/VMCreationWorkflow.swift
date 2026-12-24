@@ -296,10 +296,14 @@ enum VMCreationWorkflow {
                 .badRequest,
                 reason: "'maxMemory' must not exceed \(WorkloadSizeLimits.maxMemoryBytes) bytes")
         }
-        let cpuType = try await VMCPUTypePolicy.resolve(
-            requested: try createRequest.cpuType.map(Validate.cpuType), hypervisor: chosenHypervisor,
-            architecture: image.architecture, maxMemory: maxMemoryValue,
-            siteDefault: req.application.controlPlaneConfiguration.defaultVMCPUType, on: req.db)
+        // The default depends on the hosts that the VM's networks allow, so it
+        // is resolved with them, inside the create transaction.
+        let requestedCPUType = try createRequest.cpuType.map(Validate.cpuType)
+        if let requestedCPUType {
+            try VMCPUTypePolicy.validate(
+                requestedCPUType, hypervisor: chosenHypervisor, architecture: image.architecture,
+                maxMemory: maxMemoryValue)
+        }
         let cmdlineValue = createRequest.cmdline ?? image.defaultCmdline
 
         // The kernel cmdline is passed through to the agent's hypervisor
@@ -352,7 +356,7 @@ enum VMCreationWorkflow {
             tpmEnabled: createRequest.tpm ?? false,
             guestAgentEnabled: createRequest.guestAgentEnabled ?? false,
             guestIdentityEnabled: createRequest.guestIdentityEnabled ?? false,
-            cpuType: cpuType,
+            cpuType: requestedCPUType ?? .host,
             graphicsConsole: createRequest.graphicsConsole ?? false,
             metadataEnabled: metadataEnabled,
             metadataSource: metadataSource
@@ -499,6 +503,18 @@ enum VMCreationWorkflow {
                         }
                         resolvedInterfaces.append(
                             (interface, network, try network.requireID(), resolvedRequestedGroupsByIndex[index]))
+                    }
+
+                    if requestedCPUType == nil {
+                        let hosts = try await VMCPUTypePolicy.placementAgents(
+                            for: project, siteID: resolvedInterfaces.first?.network.$site.id, on: db)
+                        let poolMembers = bootPool.memberAgentIds
+                        vm.cpuType = VMCPUTypePolicy.defaultType(
+                            configured: req.application.controlPlaneConfiguration.defaultVMCPUType,
+                            hypervisor: vm.hypervisorType, architecture: image.architecture, maxMemory: vm.maxMemory,
+                            agents: hosts.filter { host in
+                                poolMembers.isEmpty || host.id.map { poolMembers.contains($0.uuidString) } == true
+                            })
                     }
 
                     // Firecracker has no NoCloud disk or another user-data

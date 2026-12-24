@@ -24,6 +24,7 @@ export function cpuTypeHint(type: string): string {
 
 interface VMCPUTypeSelectProps {
   id: string;
+  projectId?: string;
   /** Empty for the default, where `allowDefault` offers it. */
   value: string;
   onValueChange: (value: string) => void;
@@ -31,15 +32,16 @@ interface VMCPUTypeSelectProps {
   disabled?: boolean;
 }
 
-/** Lists the CPU types that some host can run. */
+/** Lists the CPU types that some host of the project can run. */
 export function VMCPUTypeSelect({
   id,
+  projectId,
   value,
   onValueChange,
   allowDefault = false,
   disabled,
 }: VMCPUTypeSelectProps) {
-  const { data } = useVMCPUTypes();
+  const { data } = useVMCPUTypes(projectId);
   // The current type stays listed even when no host offers it any more.
   const types = [
     ...new Set([HOST_CPU_TYPE, ...(data?.types ?? []), ...(value ? [value] : [])]),

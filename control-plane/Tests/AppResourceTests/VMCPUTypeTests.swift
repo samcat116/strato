@@ -57,6 +57,15 @@ final class VMCPUTypeTests {
             }
         }
 
+        func list() async throws -> VMCPUTypesResponse {
+            var response: VMCPUTypesResponse?
+            try await send(.GET, "/api/vm-cpu-types?project_id=\(try fixture.project.requireID())", [:]) { res in
+                #expect(res.status == .ok)
+                response = try res.content.decode(VMCPUTypesResponse.self)
+            }
+            return try #require(response)
+        }
+
         func offer(_ types: [String]?) async throws {
             host.hypervisors = [
                 HypervisorSupport(type: .qemu, available: true, accelerated: true, cpuTypes: types)
@@ -125,11 +134,50 @@ final class VMCPUTypeTests {
             try await lab.offer(["x86-64-v2"])
             try await lab.expectCreated(nil, as: .host)
 
-            // Being offline says nothing about what the fleet can run.
+            // A lost connection says nothing about what a host can run.
             try await lab.offer(["x86-64-v3"])
             lab.host.status = .offline
             try await lab.host.save(on: lab.app.db)
             try await lab.expectCreated(nil, as: .portable(.v3))
+
+            // An administrator who takes a host offline takes its offers along.
+            lab.host.administrativelyOffline = true
+            try await lab.host.save(on: lab.app.db)
+            try await lab.expectCreated(nil, as: .host)
+        }
+    }
+
+    @Test("Hosts where the VM can't be placed don't decide its default")
+    func defaultIgnoresOtherHosts() async throws {
+        try await withLab { lab in
+            try await lab.offer(nil)
+            let v3 = [HypervisorSupport(type: .qemu, available: true, accelerated: true, cpuTypes: ["x86-64-v3"])]
+            let own = OrganizationScope.organization(try lab.fixture.organization.requireID())
+            let foreign = OrganizationScope.organization(
+                try await lab.builder.createOrganization(name: "Other tenant").requireID())
+            for (name, scope) in [("other-tenant", foreign), ("other-site", own)] {
+                let site = try await lab.builder.createSite(name: name, organizationScope: scope)
+                _ = try await lab.builder.createAgent(
+                    named: name, architecture: .x86_64, hypervisors: v3, lastHeartbeat: Date(),
+                    siteID: try site.requireID(), organizationScope: scope)
+                try await lab.expectCreated(nil, as: .host)
+                // The list covers the organization, and never another one.
+                let types = try await lab.list()
+                #expect(types.types == (name == "other-site" ? ["host", "x86-64-v3"] : ["host"]))
+            }
+        }
+    }
+
+    @Test("Only someone who can read the project gets its CPU types")
+    func listNeedsAProject() async throws {
+        try await withLab { lab in
+            try await lab.send(.GET, "/api/vm-cpu-types", [:]) { #expect($0.status == .badRequest) }
+            let organization = try await lab.builder.createOrganization(name: "Other tenant")
+            let project = try await lab.builder.createProject(
+                name: "theirs", description: "", organization: organization)
+            try await lab.send(.GET, "/api/vm-cpu-types?project_id=\(try project.requireID())", [:]) {
+                #expect($0.status == .forbidden)
+            }
         }
     }
 
@@ -226,20 +274,12 @@ final class VMCPUTypeTests {
     @Test("The list has the default and every type some host offers")
     func list() async throws {
         try await withLab { lab in
-            func list() async throws -> VMCPUTypesResponse {
-                var response: VMCPUTypesResponse?
-                try await lab.send(.GET, "/api/vm-cpu-types", [:]) { res in
-                    #expect(res.status == .ok)
-                    response = try res.content.decode(VMCPUTypesResponse.self)
-                }
-                return try #require(response)
-            }
-            var types = try await list()
+            var types = try await lab.list()
             #expect(types.defaultType == "x86-64-v3")
             #expect(types.types == ["host", "x86-64-v2", "x86-64-v3", "EPYC-Milan"])
 
             try await lab.offer(nil)
-            types = try await list()
+            types = try await lab.list()
             #expect(types.defaultType == "host")
             #expect(types.types == ["host"])
         }

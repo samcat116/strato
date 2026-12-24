@@ -29,8 +29,8 @@ strato vm cpu-types                                    # what your hosts offer
 strato vm create web --image <image> --cpu-type x86-64-v2
 ```
 
-In the API, `POST /api/vms` takes `cpuType`, and `GET /api/vm-cpu-types` lists
-the types. If no host can run the type, the VM's placement fails and the error
+In the API, `POST /api/vms` takes `cpuType`, and `GET /api/vm-cpu-types?project_id=<id>`
+lists the types that the project's hosts offer. If no host can run the type, the VM's placement fails and the error
 says so. The **Host** card on an agent's page lists the levels that host offers.
 
 ## Change a CPU Type
@@ -59,7 +59,8 @@ until you change it.
 
 `DEFAULT_VM_CPU_TYPE` on the control plane sets the type of new VMs that name
 none: `x86-64-v3` (the default), `x86-64-v2`, `x86-64-v4` or `host`. While no host
-offers that type, for example before the agents are updated, new VMs get `host`.
+at the VM's site offers that type, for example before the agents are updated, new
+VMs get `host`.
 
 A site with hosts from before about 2013 (Intel) or 2017 (AMD) should use
 `x86-64-v2`, or those hosts stay empty.

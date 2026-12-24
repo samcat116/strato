@@ -221,6 +221,7 @@ export function EditVMDialog({ vm, onClose, onSaved }: EditVMDialogProps) {
           >
             <VMCPUTypeSelect
               id="edit-vm-cpu-type"
+              projectId={vm.projectId}
               value={cpuType}
               onValueChange={setCPUType}
               disabled={!canChangeCPUType}

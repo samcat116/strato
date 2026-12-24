@@ -817,6 +817,7 @@ export function CreateVMDialog({
                   >
                     <VMCPUTypeSelect
                       id="cpuType"
+                      projectId={projectId}
                       value={
                         canChooseCPUType ? formData.cpuType : HOST_CPU_TYPE
                       }

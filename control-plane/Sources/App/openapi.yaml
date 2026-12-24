@@ -911,10 +911,18 @@ paths:
       operationId: listVMCPUTypes
       summary: List the CPU types a VM can have
       description: >-
-        The CPU types that at least one host in the fleet can run, and the one a
-        new VM gets when it names none. A type that only some hosts offer limits
-        where the VM can be placed and moved.
+        The CPU types that at least one host of the project's organization can
+        run, and the one a new VM gets when it names none. A type that only some
+        hosts offer limits where the VM can be placed and moved.
       tags: [Virtual Machines]
+      parameters:
+        - name: project_id
+          in: query
+          required: true
+          description: Project whose VMs to list CPU types for.
+          schema:
+            type: string
+            format: uuid
       responses:
         "200":
           description: The CPU types.
@@ -922,7 +930,9 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/VMCPUTypes"
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /api/vm-fleet-runs:
     post:
       operationId: prepareVMFleetRun
@@ -11108,7 +11118,9 @@ components:
           type: string
           description: >-
             What an x86 QEMU VM gets when it names no type. This is the
-            deployment's `DEFAULT_VM_CPU_TYPE`, or `host` while no host offers that.
+            deployment's `DEFAULT_VM_CPU_TYPE`, or `host` while no host offers
+            that. Only the hosts at the site of the VM's network count, so a site
+            without such a host gives `host` as well.
         types:
           type: array
           items:

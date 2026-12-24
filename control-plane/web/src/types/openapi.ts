@@ -511,7 +511,7 @@ export interface paths {
         };
         /**
          * List the CPU types a VM can have
-         * @description The CPU types that at least one host in the fleet can run, and the one a new VM gets when it names none. A type that only some hosts offer limits where the VM can be placed and moved.
+         * @description The CPU types that at least one host of the project's organization can run, and the one a new VM gets when it names none. A type that only some hosts offer limits where the VM can be placed and moved.
          */
         get: operations["listVMCPUTypes"];
         put?: never;
@@ -6452,7 +6452,7 @@ export interface components {
             error?: string | null;
         };
         VMCPUTypes: {
-            /** @description What an x86 QEMU VM gets when it names no type. This is the deployment's `DEFAULT_VM_CPU_TYPE`, or `host` while no host offers that. */
+            /** @description What an x86 QEMU VM gets when it names no type. This is the deployment's `DEFAULT_VM_CPU_TYPE`, or `host` while no host offers that. Only the hosts at the site of the VM's network count, so a site without such a host gives `host` as well. */
             default: string;
             /** @description `host`, the portable levels, then QEMU's models by name. */
             types: string[];
@@ -12670,7 +12670,10 @@ export interface operations {
     };
     listVMCPUTypes: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Project whose VMs to list CPU types for. */
+                project_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -12686,7 +12689,9 @@ export interface operations {
                     "application/json": components["schemas"]["VMCPUTypes"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     prepareVMFleetRun: {

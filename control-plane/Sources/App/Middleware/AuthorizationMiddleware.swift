@@ -105,7 +105,6 @@ struct AuthorizationMiddleware: AsyncMiddleware {
         // before the `/api/users` handler-checked prefix below.
         "/api/users/me",
         "/api/vm-fleet-runs",  // initiator and exact credential scoped; per-VM checks at confirmation
-        "/api/vm-cpu-types",  // names CPU types only, no resource or host
         "/api/operations",  // initiator-may-read fallback; non-initiators 404
         "/api/oauth",  // the caller's own device approvals and CLI sessions
         "/api/authorization",  // can-i / who-can gate per queried resource internally
@@ -124,6 +123,7 @@ struct AuthorizationMiddleware: AsyncMiddleware {
         "/api/users",
         "/api/organizations",
         "/api/projects",
+        "/api/vm-cpu-types",
         "/api/volumes",
         "/api/volume-snapshots",
         "/api/networks",

@@ -30,19 +30,36 @@ enum VMCPUTypePolicy {
         }
     }
 
-    /// The type of a new VM.
-    static func resolve(
-        requested: VMCPUType?, hypervisor: HypervisorType, architecture: CPUArchitecture, maxMemory: Int64,
-        siteDefault: VMCPUType, on db: any Database
-    ) async throws -> VMCPUType {
-        if let requested {
-            try validate(requested, hypervisor: hypervisor, architecture: architecture, maxMemory: maxMemory)
-            return requested
-        }
+    /// The type of a new VM that names none.
+    ///
+    /// - Parameter agents: The hosts the VM could be placed on. What any other
+    ///   host reports must not count: the VM could then get a type that none of
+    ///   its own hosts can run.
+    static func defaultType(
+        configured: VMCPUType, hypervisor: HypervisorType, architecture: CPUArchitecture, maxMemory: Int64,
+        agents: [Agent]
+    ) -> VMCPUType {
         let allowed: Void? = try? validate(
-            siteDefault, hypervisor: hypervisor, architecture: architecture, maxMemory: maxMemory)
+            configured, hypervisor: hypervisor, architecture: architecture, maxMemory: maxMemory)
         guard allowed != nil else { return .host }
-        return usableDefault(siteDefault, offered: offeredTypes(by: try await Agent.query(on: db).all()))
+        return usableDefault(configured, offered: offeredTypes(by: agents))
+    }
+
+    /// The hosts that can get a project's VMs: those of the site its networks
+    /// are pinned to, or all of its organization's. Hosts that an administrator
+    /// took offline are left out.
+    static func placementAgents(
+        for project: Project, siteID: UUID? = nil, on db: any Database
+    ) async throws -> [Agent] {
+        let query = Agent.query(on: db).filter(\.$administrativelyOffline == false)
+        if let siteID { return try await query.filter(\.$site.$id == siteID).all() }
+        guard let organizationID = try await project.getRootOrganizationId(on: db) else { return [] }
+        let folders = try await OrganizationalUnit.query(on: db)
+            .filter(\.$organization.$id == organizationID).all(\.$id)
+        return try await query.group(.or) { owner in
+            owner.filter(\.$organization.$id == organizationID)
+            owner.filter(\.$organizationalUnit.$id ~~ folders)
+        }.all()
     }
 
     /// The configured default, unless no host can run it. That is so while all
@@ -52,8 +69,8 @@ enum VMCPUTypePolicy {
         offered.contains(configured.rawValue) ? configured : .host
     }
 
-    /// Every type but `host` that some host in the fleet can give a VM. Hosts
-    /// that are offline count, because the default must not change with them.
+    /// Every type but `host` that one of these hosts can give a VM. Hosts that
+    /// lost their connection count, because the default must not change with it.
     static func offeredTypes(by agents: [Agent]) -> Set<String> {
         agents.reduce(into: []) { $0.formUnion($1.hypervisors.offeredCPUTypes ?? []) }
     }
@@ -71,7 +88,7 @@ extension Collection<HypervisorSupport> {
     }
 }
 
-/// `GET /api/vm-cpu-types`: what there is to choose from.
+/// `GET /api/vm-cpu-types?project_id=...`: what a project's VMs can have.
 struct VMCPUTypesResponse: Content {
     /// What an x86 QEMU VM gets when it names no type.
     let defaultType: String
@@ -94,9 +111,18 @@ struct VMCPUTypesResponse: Content {
 
 extension VMController {
     func cpuTypes(req: Request) async throws -> VMCPUTypesResponse {
-        VMCPUTypesResponse(
+        guard let projectID = req.query[UUID.self, at: "project_id"] else {
+            throw Abort(.badRequest, reason: "'project_id' is required")
+        }
+        guard try await req.can("project:read", on: IAMNode(type: .project, id: projectID)),
+            let project = try await Project.find(projectID, on: req.db)
+        else {
+            throw Abort(.forbidden, reason: "You don't have access to this project")
+        }
+        return VMCPUTypesResponse(
             configured: req.application.controlPlaneConfiguration.defaultVMCPUType,
-            offered: VMCPUTypePolicy.offeredTypes(by: try await Agent.query(on: req.db).all()))
+            offered: VMCPUTypePolicy.offeredTypes(
+                by: try await VMCPUTypePolicy.placementAgents(for: project, on: req.db)))
     }
 
     /// Refuses a change that the VM could not be started with on its host.

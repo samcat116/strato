@@ -58,9 +58,9 @@ export const vmsApi = {
     return api.post<AcceptedMutation<VM>>("/api/vms", data, undefined, idempotencyKey);
   },
 
-  /** The CPU types some host can run, and what a new VM gets by default. */
-  cpuTypes(signal?: AbortSignal): Promise<VMCPUTypes> {
-    return api.get<VMCPUTypes>("/api/vm-cpu-types", undefined, signal);
+  /** The CPU types a project's hosts can run, and what its new VMs get by default. */
+  cpuTypes(projectId: string, signal?: AbortSignal): Promise<VMCPUTypes> {
+    return api.get<VMCPUTypes>("/api/vm-cpu-types", { project_id: projectId }, signal);
   },
 
   // Answers 202 only when a running VM has to converge on a new size; every

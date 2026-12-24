@@ -15,10 +15,15 @@ extension VMCommand {
                 """)
 
         @OptionGroup var global: GlobalOptions
+        @Option(name: .long, help: "Project id (defaults to the context's project).")
+        var project: String?
 
         func run() async throws {
             try await runHandlingCLIErrors {
-                let types = try await CLIEnvironment.resolve(global).makeClient().listVMCPUTypes().ok.body.json
+                let env = try CLIEnvironment.resolve(global)
+                let types = try await env.makeClient()
+                    .listVMCPUTypes(query: .init(projectId: try resolveProject(project, environment: env)))
+                    .ok.body.json
                 try printResult(types, format: global.output) {
                     var table = TextTable(headers: ["cpu type", "default"])
                     for type in types.types {

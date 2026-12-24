@@ -12,6 +12,7 @@ const vm = {
   name: "web",
   hostname: "web",
   description: "",
+  projectId: "project-1",
   status: "Running",
   cpu: 2,
   maxCpu: 4,
