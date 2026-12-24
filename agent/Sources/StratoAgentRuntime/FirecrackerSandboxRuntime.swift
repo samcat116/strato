@@ -247,6 +247,7 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
     }
     /// Where sandboxes' identities come from (STR-168).
     let guestCredentials: any GuestCredentialSource
+    let guestIdentityMeter: GuestIdentityMeter
     /// Open while a sandbox's guest can be talked to; see `openGuestStreams`.
     /// The nonce is the guest's, so a replacement is not taken for it.
     var identityChannels: [String: (identityNonce: String, channel: SandboxIdentityChannel)] = [:]
@@ -320,6 +321,7 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
         warmCacheBudgetBytes: Int64? = nil,
         snapshotTransfer: SnapshotArtifactTransfer? = nil,
         guestCredentials: any GuestCredentialSource = DisabledGuestCredentialSource(),
+        guestIdentityMeter: GuestIdentityMeter = GuestIdentityMeter(),
         suspensionRestoreLimit: Int = 2,
         suspensionRestoreTimeoutSeconds: Int = StageBudget.checkpointSeconds,
         idlePolicy: SandboxIdlePolicy = SandboxIdlePolicy.defaults,
@@ -354,6 +356,7 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
         self.jailerBlockedReason = jailerBlockedReason
         self.snapshotTransfer = snapshotTransfer
         self.guestCredentials = guestCredentials
+        self.guestIdentityMeter = guestIdentityMeter
         // Unjailed warm start cannot work (see `warmStartActive`); requesting
         // it on an unjailed runtime silently degrades to cold boots.
         self.warmStartActive = warmStartEnabled && jailNewSandboxes

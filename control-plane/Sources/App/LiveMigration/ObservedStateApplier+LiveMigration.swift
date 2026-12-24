@@ -30,14 +30,16 @@ extension ObservedStateApplier {
         for id in open {
             guard let observed = observations[id] else { continue }
             let applied = try await VMMigration.withLocked(id, on: db) {
-                migration, vm, tx -> (migration: VMMigration, changed: Bool)? in
+                migration, vm, tx -> (migration: VMMigration, changed: Bool, moved: GuestIdentityAudit.Subject?)? in
                 let before = (migration.sourceDirective, migration.targetDirective)
                 guard try await record(observed, from: agentID, heldVolumes: heldVolumes, on: migration, db: tx)
                 else { return nil }
-                try await service.apply(migration, vm: vm, at: instant, on: tx)
-                return (migration, before != (migration.sourceDirective, migration.targetDirective))
+                let moved = try await service.apply(migration, vm: vm, at: instant, on: tx)
+                return (migration, before != (migration.sourceDirective, migration.targetDirective), moved)
             }
-            guard let applied, let (migration, changed) = applied, changed else { continue }
+            guard let applied, let (migration, changed, moved) = applied else { continue }
+            await service.audit(moved, by: migration)
+            guard changed else { continue }
             await service.settleReservation(migration)
             outcome.changed = true
             outcome.peers.formUnion(

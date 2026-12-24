@@ -41,6 +41,7 @@ extension FirecrackerSandboxRuntime {
             source: guestCredentials,
             socketPath: identitySocketPath(vsockUdsPath: managed.vsockUdsPath),
             owner: managed.jail.map { GuestIdentityListener.Owner(uid: $0.uid, gid: $0.gid) },
+            meter: guestIdentityMeter,
             logger: logger,
             recordDelivery: { try ledger.recordDelivery(sandboxId: sandboxId, notAfter: $0.notAfter) },
             setGuestSocket: { [weak self] open in
