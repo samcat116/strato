@@ -64,9 +64,9 @@ struct SiteUplinkTests {
             try await DesiredStateAssembler(app: app).assemble(agentId: agentID).optionalSiteUplink
         }
 
-        func addPool(_ cidr: String) async throws -> FloatingIPPool {
+        func addPool(_ cidr: String, at other: Site? = nil) async throws -> FloatingIPPool {
             let pool = FloatingIPPool(
-                name: cidr, cidr: cidr, gateway: nil, siteID: try site.requireID(),
+                name: cidr, cidr: cidr, gateway: nil, siteID: try (other ?? site).requireID(),
                 organizationScope: try #require(site.organizationScope))
             try await pool.save(on: app.db)
             return pool
@@ -221,6 +221,34 @@ struct SiteUplinkTests {
             #expect(try await fixture.set("198.51.100.1/24").status == .ok)
             #expect(try await allocate() == "198.51.100.2")
             #expect(try await fixture.set("198.51.100.2/24").status == .conflict)
+        }
+    }
+
+    @Test("A pool can't bring the gateway's address to a site as a floating IP")
+    func gatewayIsReservedFromMovedPool() async throws {
+        try await withFixture { fixture in
+            #expect(try await fixture.set("198.51.100.1/24").status == .ok)
+            let elsewhere = try await fixture.builder.createSite(
+                name: "elsewhere", organizationScope: #require(fixture.site.organizationScope))
+            let pool = try await fixture.addPool("198.51.100.0/29", at: elsewhere)
+            let floatingIP = FloatingIP(
+                poolID: try pool.requireID(), address: "198.51.100.1", projectID: try fixture.project.requireID())
+            try await floatingIP.save(on: fixture.app.db)
+
+            func move() async throws -> HTTPStatus? {
+                var status: HTTPStatus?
+                try await fixture.app.test(.PUT, "/api/floating-ip-pools/\(try pool.requireID())") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+                    try req.content.encode(
+                        UpdateFloatingIPPoolRequest(gateway: nil, siteId: fixture.site.requireID()))
+                } afterResponse: {
+                    status = $0.status
+                }
+                return status
+            }
+            #expect(try await move() == .conflict)
+            try await floatingIP.delete(on: fixture.app.db)
+            #expect(try await move() == .ok)
         }
     }
 
