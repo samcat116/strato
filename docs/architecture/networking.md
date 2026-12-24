@@ -1347,7 +1347,8 @@ single network within a site** (Phase 2).
     failure it has to work for a minute before the host is used again. Forcing an
     agent offline takes its host out, and after a resume the agent checks the
     uplink again first. An agent that is only disconnected changes nothing, because
-    OVN runs without it.
+    OVN runs without it. A host that is gone for good keeps its place until its
+    agent is forced offline or deregistered.
   - **Which order.** Each router ranks the hosts by a hash of its own key and the
     host's OVN name. That spreads the first choices. A host that joins or leaves
     moves only the projects that it takes or had, and gets the same ones back when

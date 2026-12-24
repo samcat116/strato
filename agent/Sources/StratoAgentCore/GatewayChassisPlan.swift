@@ -43,8 +43,7 @@ public struct GatewayChassisTarget: Equatable, Sendable {
 /// external port (issue #372). With several rows OVN moves the port by itself
 /// when the host that holds it stops answering.
 public enum GatewayChassisPlan {
-    /// Two hosts can fail at once before a project loses its way out. More would
-    /// only add rows, because a host that is gone for good is replaced.
+    /// Two hosts can be down before a project loses its way out.
     public static let maxHosts = 3
 
     /// The hosts for one router, first choice first.
