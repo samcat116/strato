@@ -297,7 +297,7 @@ extension GuestCertificateManager {
 }
 
 /// Time that passes when a test says so. One sleeper at a time.
-private final class ManualSleep: Sendable {
+final class ManualSleep: Sendable {
     private let slept = AsyncStream<Duration>.makeStream()
     private let sleeper = NIOLockedValueBox<AsyncStream<Void>.Continuation?>(nil)
 
@@ -318,7 +318,7 @@ private final class ManualSleep: Sendable {
     func wake() { sleeper.withLockedValue { $0 }?.yield() }
 }
 
-private final class FakeAuthority: Sendable {
+final class FakeAuthority: Sendable {
     enum Lie: CaseIterable {
         case name, organization, placement, key, root, expired
     }

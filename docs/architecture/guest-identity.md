@@ -369,8 +369,8 @@ change, and nothing else:
 | JWT-SVID calls | `UNIMPLEMENTED`; VMs get those tokens from the metadata service |
 
 Certificates come from a `GuestCredentialSource`, which reports `issuing`,
-`issued` or `withheld` for a guest. Until issuance is built, the agent uses a
-source that withholds every identity.
+`issued` or `withheld` for a guest. The agent uses
+`GuestCertificateManager`, which obtains and renews them.
 
 `GuestIdentityListener` accepts the connections and decides whose they are from
 the transport alone:
@@ -856,11 +856,10 @@ Filed under [#496](https://github.com/samcat116/strato/issues/496):
    sandbox twin of #789, unconditional for the same reason.
 4. Guest SPIRE entry lifecycle parented to the hosting node, including
    re-parenting on placement change.
-5. Agent: per-guest delegated-identity subscription manager — passing
-   `expecting:` so a subscription can only ever yield its own guest's identity,
-   and deduping re-sends across reconnects.
+5. ~~Agent: per-guest certificates.~~ **Done** (STR-168), from the control plane
+   and not through SPIRE's delegated identity API as first planned.
 6. ~~Agent: minimal Workload API server, one identity per connection.~~
-   **Done** (STR-169), with nothing to serve until item 5.
+   **Done** — STR-169.
 7. ~~Sandbox guest control protocol identity channel + in-guest forwarder.~~
    **Done** — STR-170, as control protocol 6.
 8. ~~QEMU `vhost-vsock-pci` and host preflight.~~ **Done** — STR-76 (host-global

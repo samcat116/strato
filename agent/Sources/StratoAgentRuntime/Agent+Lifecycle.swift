@@ -204,6 +204,11 @@ extension Agent {
                     imageSource: cephImageSource)
             })
 
+        // Before the sandbox runtime, which serves from it, and the first sync,
+        // which tells it what to obtain.
+        let guestCertificates = makeGuestCertificateManager()
+        self.guestCertificates = guestCertificates
+
         if isSimulationMode {
             // One mock backend per hypervisor type, so the agent is eligible for
             // both QEMU and Firecracker placements. The mock tracks specs and
@@ -393,7 +398,7 @@ extension Agent {
                     warmStartEnabled: configuration.sandboxWarmStart,
                     warmCacheBudgetBytes: configuration.sandboxWarmCacheMaxSizeBytes,
                     snapshotTransfer: snapshotTransfer,
-                    guestCredentials: guestCredentials,
+                    guestCredentials: guestCertificates,
                     suspensionRestoreTimeoutSeconds: configuration.sandboxSuspensionRestoreTimeoutSeconds,
                     idlePolicy: configuration.sandboxIdlePolicy,
                     automaticSuspensionTransport: SandboxIdleFenceTransport(
@@ -513,12 +518,10 @@ extension Agent {
 
         // Needs an identity to talk to the other host with, and the drivers.
         await self.liveMigrations?.resume()
-        // Before the first sync, which tells it what to obtain.
-        guestCertificates = makeGuestCertificateManager()
 
         #if os(Linux)
         if !isSimulationMode {
-            let vmGuestIdentity = VMGuestIdentityService(source: guestCredentials, logger: logger) {
+            let vmGuestIdentity = VMGuestIdentityService(source: guestCertificates, logger: logger) {
                 [weak self] contextID in
                 await self?.vsockCIDs.holder(of: contextID).flatMap(UUID.init(uuidString:))
             }
