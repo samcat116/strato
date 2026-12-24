@@ -320,19 +320,22 @@ extension NetworkServiceLinux {
         guard let ovsManager, let ipBinaryPath, let sysctlBinaryPath else { return }
         let observed: [ObservedResolverHostPort]
         do {
-            observed = try await observedResolverHostPorts(ovsManager)
+            observed = try await observedResolverHostPorts(ovsManager, ipBinaryPath: ipBinaryPath)
         } catch {
             logger.error(
                 "Could not read resolver host ports; skipping this pass",
                 metadata: ["error": .string(error.localizedDescription)])
             return
         }
+        // The same addresses that CoreDNS is told to bind: on a host without IPv6
+        // the setup of the other one fails, and would take the whole foot with it.
+        let ipv6 = ResolverSupervisionPolicy.supportsIPv6()
         let wanted = Dictionary(
-            desired.map { ($0.networkId, $0) }, uniquingKeysWith: { first, _ in first })
+            desired.map {
+                ($0.networkId, ResolverSupervisionPolicy.bindable($0.addresses, ipv6Available: ipv6))
+            }, uniquingKeysWith: { first, _ in first })
 
-        for action in ResolverHostPortReconciler.actions(
-            desired: wanted.mapValues(\.addresses), observed: observed)
-        {
+        for action in ResolverHostPortReconciler.actions(desired: wanted, observed: observed) {
             switch action {
             case .realize(let networkId, let addresses):
                 await attemptResolverHostPortSetup(
@@ -348,10 +351,11 @@ extension NetworkServiceLinux {
     }
 
     #if os(Linux)
-    func observedResolverHostPorts(_ ovsManager: OVSManager) async throws
+    func observedResolverHostPorts(_ ovsManager: OVSManager, ipBinaryPath: String) async throws
         -> [ObservedResolverHostPort]
     {
         var found: [ObservedResolverHostPort] = []
+        var network: ResolverHostNetwork?
         for interface in try await ovsManager.getInterfaces() {
             guard let ids = interface.external_ids,
                 ids[ChassisServicePlan.managedKey] == ChassisServicePlan.managedValue,
@@ -359,14 +363,32 @@ extension NetworkServiceLinux {
                 let raw = ids[ChassisServicePlan.networkIDKey],
                 let networkId = UUID(uuidString: raw)
             else { continue }
+            let addresses = ResolverHostPortPlan.parseAddresses(ids[ResolverHostPortPlan.addressesKey])
+            let host: ResolverHostNetwork
+            if let network {
+                host = network
+            } else {
+                host = try await observeResolverHostNetwork(ipBinaryPath: ipBinaryPath)
+                network = host
+            }
             found.append(
                 ObservedResolverHostPort(
                     networkId: networkId,
                     interfaceName: interface.name,
-                    addresses: ResolverHostPortPlan.parseAddresses(
-                        ids[ResolverHostPortPlan.addressesKey])))
+                    addresses: addresses,
+                    isIntact: host.isIntact(interface.name, networkId: networkId, addresses: addresses)))
         }
         return found
+    }
+
+    private func observeResolverHostNetwork(ipBinaryPath: String) async throws -> ResolverHostNetwork {
+        let ipv6 = ResolverSupervisionPolicy.supportsIPv6()
+        return try ResolverHostNetwork(
+            addressJSON: await run(ipBinaryPath, ResolverHostNetwork.addressQuery),
+            ruleJSON: await run(ipBinaryPath, ResolverHostNetwork.ruleQuery(ipv6: false)),
+            ruleJSON6: ipv6 ? await run(ipBinaryPath, ResolverHostNetwork.ruleQuery(ipv6: true)) : nil,
+            routeJSON: await run(ipBinaryPath, ResolverHostNetwork.routeQuery(ipv6: false)),
+            routeJSON6: ipv6 ? await run(ipBinaryPath, ResolverHostNetwork.routeQuery(ipv6: true)) : nil)
     }
 
     func attemptResolverHostPortSetup(

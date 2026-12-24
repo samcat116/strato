@@ -244,11 +244,11 @@ struct RateLimitMiddleware: AsyncMiddleware {
         // its own agents throttle each other out of their desired state.
         if path == "/agent/desired-state" { return nil }
 
-        // Guest JWT-SVID minting also arrives from the pod-local sidecar, but it
-        // is a short request that still needs abuse protection. The controller
-        // applies a dedicated fixed-window limit immediately after mTLS
+        // Guest JWT-SVID and certificate minting also arrive from the pod-local
+        // sidecar, but they are short requests that still need abuse protection.
+        // Their controllers apply a dedicated fixed-window limit immediately after mTLS
         // authentication, keyed by the verified agent SPIFFE identity. Leaving
-        // it in this pre-controller limiter would put the whole fleet in the
+        // them in this pre-controller limiter would put the whole fleet in the
         // same `ip:127.0.0.1` API bucket before that identity exists.
         let components = path.split(separator: "/")
         if request.method == .POST,
@@ -259,6 +259,7 @@ struct RateLimitMiddleware: AsyncMiddleware {
         {
             return nil
         }
+        if request.method == .POST, AgentGuestCertificateController.serves(path: path) { return nil }
 
         // Session probes are reads, not login attempts. Anonymous page loads
         // normally return 401, often sharing the frontend server's IP. Keep

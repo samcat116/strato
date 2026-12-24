@@ -124,6 +124,10 @@ export default defineConfig({
             link: '/adr/0017-routed-site-uplinks',
           },
           {
+            text: 'ADR 0018: A Key Service for Guest Certificates',
+            link: '/adr/0018-key-service-for-guest-certificates',
+          },
+          {
             text: 'ADR 0019: Sandboxes Share Snapshot Memory Through One File',
             link: '/adr/0019-share-snapshot-memory-through-one-file',
           },
@@ -153,6 +157,7 @@ export default defineConfig({
           { text: 'Docker Compose', link: '/deployment/docker-compose' },
           { text: 'Kubernetes (Helm)', link: '/deployment/kubernetes' },
           { text: 'Agents', link: '/deployment/agents' },
+          { text: 'Key Service', link: '/deployment/key-service' },
           { text: 'Hosts With One Network Card', link: '/deployment/single-nic-ovn' },
           { text: 'Resolving Names from Outside', link: '/deployment/outside-dns' },
           { text: 'Host Memory Profile (Opt-in)', link: '/deployment/host-memory-profile' },

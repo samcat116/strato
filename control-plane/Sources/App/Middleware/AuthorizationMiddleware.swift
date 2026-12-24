@@ -186,13 +186,14 @@ struct AuthorizationMiddleware: AsyncMiddleware {
         // over mTLS, not a session; the handler authenticates the forwarded
         // client certificate (or a user session) itself.
         let isAgentDownload = path.hasPrefix("/api/projects/") && path.hasSuffix("/download")
-        // Guest JWT-SVID minting authenticates the hosting agent's forwarded
+        // Guest JWT-SVID and certificate minting authenticates the hosting agent's forwarded
         // client certificate in-handler, then performs its own placement and
         // audience-policy checks. A user session is neither accepted nor a
         // substitute for that SVID-mTLS identity.
         let isAgentIdleAdmission = path.hasPrefix("/agent/sandboxes/") && path.hasSuffix("/idle-admission")
         let isAgentGuestIdentityMint =
             path.hasPrefix("/agent/vms/") && path.hasSuffix("/jwt-svid")
+            || AgentGuestCertificateController.serves(path: path)
         // Snapshot artifact transfer (issue #428): agents stream exported
         // snapshot artifacts up and down with their SPIFFE SVID over mTLS;
         // the handler authenticates the forwarded client certificate before

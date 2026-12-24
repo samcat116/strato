@@ -17,3 +17,25 @@ grep -Fq '# Image tag to deploy. `main` is rebuilt' "$test_root/.env"
 grep -q '^STRATO_VERSION=main$' "$test_root/.env"
 
 echo 'setup.sh: generated env comments remain literal and the image tag is intact'
+
+# An install from before the key service gets its secrets without losing any.
+grep -q '^KEY_SERVICE_UNSEAL_KEY=.' "$test_root/.env"
+sed -i.bak '/^KEY_SERVICE_/d' "$test_root/.env"
+before="$(cat "$test_root/.env")"
+(cd "$test_root" && bash ./setup.sh >/dev/null 2>&1) || true
+for secret in KEY_SERVICE_UNSEAL_KEY KEY_SERVICE_SECRET KEY_SERVICE_OPERATOR_PASSWORD; do
+  [[ "$(grep -c "^$secret=." "$test_root/.env")" == 1 ]] || {
+    printf 'not ok: setup.sh did not add %s to an existing .env\n' "$secret" >&2
+    exit 1
+  }
+done
+[[ "$(cat "$test_root/.env")" == "$before"* ]] || {
+  echo 'not ok: setup.sh changed something else in an existing .env' >&2
+  exit 1
+}
+[[ "$(find "$test_root/.env" -perm 600)" ]] || {
+  echo 'not ok: .env is readable by others' >&2
+  exit 1
+}
+
+echo 'setup.sh: an existing .env gains the key service secrets and nothing else changes'
