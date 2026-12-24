@@ -423,6 +423,14 @@ extension FirecrackerSandboxRuntime {
                 "Abandoned warm-template staging cleanup failed; sandbox creation will continue",
                 metadata: ["path": .string(failure.path), "error": .string(failure.reason)])
         }
+        // Nothing can be staging yet: every create waits for this sweep.
+        let abandonedMemory = memoryBases.removeAbandonedStaging()
+        if !abandonedMemory.isEmpty {
+            logger.warning(
+                "Abandoned shared snapshot memory cleanup failed; sandbox creation will continue",
+                metadata: ["files": .string(abandonedMemory.joined(separator: ", "))])
+        }
+        removeUnusedMemoryBases()
         let validationProofs = try validationProofStore.loadAll()
         var leaked = Set(validationProofs.map(\.proofId))
         let storageNames = try directoryContentsIfPresent(atPath: sandboxStoragePath)
@@ -655,10 +663,59 @@ extension FirecrackerSandboxRuntime {
         try FileManager.default.moveItem(atPath: source, toPath: target)
     }
 
+    /// Put a snapshot's memory file into a jail, and say whether the sandbox
+    /// shares its clean pages with others (STR-273).
+    ///
+    /// With a sharing scope the jail gets a hard link to the project's read-only
+    /// base; see ``SandboxMemoryBaseStore`` for why that shares memory and a
+    /// copy does not. Without one, or when sharing fails, it gets a private copy
+    /// owned by its own uid. Both load the same bytes, so this never fails a
+    /// restore that a copy could have served.
+    func stageJailMemory(
+        from source: String, plan: SandboxJailPlan, spec: SandboxSpec,
+        key: (_ scope: UUID) -> SandboxMemoryBaseStore.Key,
+        isSourceCurrent: @escaping @Sendable () -> Bool = { true }
+    ) async throws -> Bool {
+        let target = plan.hostPath(forInJail: SandboxJailPlan.snapshotMemoryPathInJail)
+        if let scope = spec.optionalMemorySharingScope.flatMap(UUID.init(uuidString:)) {
+            do {
+                try await memoryBases.stage(
+                    key(scope), source: source, target: target,
+                    copy: { try await self.reflinkCopy(from: $0, to: $1) },
+                    isSourceCurrent: isSourceCurrent)
+                return true
+            } catch let error as CancellationError {
+                throw error
+            } catch {
+                logger.warning(
+                    "Could not share snapshot memory; this sandbox gets its own copy",
+                    metadata: [
+                        "strato.sandbox.id": .string(plan.sandboxId),
+                        "error": .string(error.localizedDescription),
+                    ])
+            }
+        }
+        try await reflinkCopy(from: source, to: target)
+        try chownPath(target, uid: plan.uid, gid: plan.gid)
+        return false
+    }
+
+    /// Housekeeping only: an unused base costs disk, never correctness.
+    func removeUnusedMemoryBases() {
+        let failed = memoryBases.removeUnused()
+        guard !failed.isEmpty else { return }
+        logger.warning(
+            "Could not remove unused shared snapshot memory",
+            metadata: ["files": .string(failed.joined(separator: ", "))])
+    }
+
     /// Copy a file via `cp --reflink=auto --sparse=auto`: a metadata-only
     /// clone on filesystems that support reflinks (btrfs, XFS, future ZFS
     /// pools — issue #350), a regular copy otherwise. Sparse regions of the
     /// memory file stay sparse either way.
+    ///
+    /// An existing target is unlinked, never written through: in a jail it can
+    /// be a hard link to a memory base that running sandboxes have mapped.
     func reflinkCopy(from source: String, to target: String) async throws {
         let cpCandidates = ["/usr/bin/cp", "/bin/cp"]
         guard let cpBinary = cpCandidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) })
@@ -672,7 +729,7 @@ extension FirecrackerSandboxRuntime {
         }
         let result = try await ProcessRunner.run(
             executableURL: URL(fileURLWithPath: cpBinary),
-            arguments: ["--reflink=auto", "--sparse=auto", "--force", source, target])
+            arguments: ["--reflink=auto", "--sparse=auto", "--remove-destination", source, target])
         if result.terminationStatus != 0 {
             throw SandboxRuntimeError.snapshotIOFailed(
                 "`cp --reflink=auto \(source) \(target)` failed (exit \(result.terminationStatus)): "

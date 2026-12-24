@@ -98,6 +98,8 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
     /// The per-(image, guest, machine shape) template snapshot cache, rooted
     /// under the sandbox storage directory.
     let warmCache: WarmSandboxSnapshotCache
+    /// Snapshot memory that sandboxes of one project load from the same file.
+    let memoryBases: SandboxMemoryBaseStore
     /// LRU budget for `warmCache`, swept after each template publish.
     let warmCacheBudgetBytes: Int64
     /// Cheap identity for the Firecracker binary (size + mtime), part of the
@@ -348,6 +350,7 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
         // it on an unjailed runtime silently degrades to cold boots.
         self.warmStartActive = warmStartEnabled && jailNewSandboxes
         self.warmCache = WarmSandboxSnapshotCache(rootPath: sandboxStoragePath + "/warm-snapshots")
+        self.memoryBases = SandboxMemoryBaseStore(chrootBaseDir: jailer.chrootBaseDir)
         self.warmCacheBudgetBytes = warmCacheBudgetBytes ?? Self.defaultWarmCacheBudgetBytes
         let attributes = try? FileManager.default.attributesOfItem(atPath: firecrackerBinaryPath)
         let binarySize = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
@@ -425,6 +428,7 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
         if let plan {
             try await removeJailArtifactsForUIDRelease(plan)
         }
+        removeUnusedMemoryBases()
         // A failed create ends here and never reaches `deleteSandbox`.
         try credentialLedger.removeIfNoneHeld(sandboxId: sandboxId)
         sandboxes.removeValue(forKey: sandboxId)
