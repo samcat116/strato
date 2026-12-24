@@ -11,7 +11,7 @@ import {
   type FolderRow,
 } from "@/components/folders";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { NoOrganizationSelected } from "@/components/ui/page-states";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
@@ -87,11 +87,6 @@ export default function FoldersPage() {
       />
 
       <Card>
-        <CardHeader>
-          <CardTitle className="text-lg font-semibold">
-            {currentOrg.name} Folders ({rows.length})
-          </CardTitle>
-        </CardHeader>
         <CardContent>
           <ResourceListControls label="folders" {...list.controls} />
           <FolderTable

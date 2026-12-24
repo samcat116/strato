@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import { KeyRound, Loader2, Plus, Trash2 } from "lucide-react";
+import { PageActions } from "@/components/layout/org-access-page";
 import { Button } from "@/components/ui/button";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -115,21 +116,14 @@ export function WebhooksSection({ orgId, canManage }: WebhooksSectionProps) {
 
   return (
     <Card className="bg-card border-border">
-      <CardHeader className="flex flex-row items-center justify-between space-y-0">
-        <CardTitle className="text-lg font-semibold text-foreground">
-          Webhooks
-        </CardTitle>
-        {canManage && (
-          <Button
-            size="sm"
-            className="bg-primary hover:bg-primary/90"
-            onClick={openCreate}
-          >
-            <Plus className="h-4 w-4" />
+      {canManage && (
+        <PageActions>
+          <Button onClick={openCreate}>
+            <Plus />
             Create Webhook
           </Button>
-        )}
-      </CardHeader>
+        </PageActions>
+      )}
       <CardContent>
         <p className="text-sm text-muted-foreground mb-4">
           Webhooks deliver signed HTTP POST notifications to your endpoints

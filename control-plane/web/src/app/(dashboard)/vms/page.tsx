@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { Plus, Terminal } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { ResourceListControls, useResourceList } from "@/components/ui/resource-list-controls";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
@@ -68,12 +68,6 @@ export default function VMsPage() {
 
       {/* VM List */}
       <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle className="text-lg font-semibold text-foreground">
-            {currentProject ? currentProject.name : "All"} Virtual Machines (
-            {scopedVMs.length})
-          </CardTitle>
-        </CardHeader>
         <CardContent>
           <ResourceListControls label="virtual machines" {...list.controls} />
           <VMTable

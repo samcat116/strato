@@ -121,16 +121,6 @@ export default function ProjectsPage() {
 
       <div className="overflow-hidden rounded-lg border border-border bg-card">
         <div className="flex flex-col gap-3 border-b border-border px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="font-semibold text-foreground">
-              All Projects ({projects.length})
-            </h2>
-            {!canCreate && (
-              <p className="text-xs text-muted-foreground">
-                You do not have permission to create projects.
-              </p>
-            )}
-          </div>
           <div className="relative w-full sm:w-80">
             <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
@@ -148,6 +138,16 @@ export default function ProjectsPage() {
               >
                 <X className="h-4 w-4" />
               </button>
+            )}
+          </div>
+          <div className="text-sm text-muted-foreground sm:text-right">
+            <p aria-live="polite">
+              {rows.length} of {projects.length}
+            </p>
+            {!canCreate && (
+              <p className="text-xs">
+                You do not have permission to create projects.
+              </p>
             )}
           </div>
         </div>

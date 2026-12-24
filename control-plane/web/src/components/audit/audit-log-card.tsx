@@ -9,7 +9,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -119,11 +119,6 @@ export function AuditLogCard({ scope }: { scope: AuditScope }) {
 
   return (
     <Card className="bg-card border-border">
-      <CardHeader>
-        <CardTitle className="text-lg font-semibold text-foreground">
-          Events
-        </CardTitle>
-      </CardHeader>
       <CardContent className="space-y-4">
         {/* Filters */}
         <div className="flex flex-wrap items-end gap-3">
