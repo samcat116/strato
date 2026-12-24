@@ -26,7 +26,7 @@ configured for SPIRE (see [Enrolling a node](#enrolling-a-node)).
 | --- | --- |
 | OS | Linux with systemd and KVM. Ubuntu 26.04 or another distribution shipping libvirt 11.5+; **Ubuntu 24.04 is not supported** (libvirt 10.0.0) |
 | libvirt | **11.5.0 or newer**, with `qemu:///system` reachable |
-| Packages | `qemu-utils`, `genisoimage`, `ceph-common`, `qemu-system-<arch>`, `ovmf`/`qemu-efi-aarch64`, `libvirt-daemon-system`, `libvirt-clients`, `swtpm`, `swtpm-tools`, plus `ovn-host`/`openvswitch-switch` for SDN networking |
+| Packages | `qemu-utils`, `genisoimage`, `ceph-common`, `qemu-system-<arch>`, `ovmf`/`qemu-efi-aarch64`, `libvirt-daemon-system`, `libvirt-clients`, `swtpm`, `swtpm-tools`, plus `ovn-host`/`openvswitch-switch` and `frr`/`frr-pythontools` (10.0 or newer) for SDN networking |
 
 The [install script](#one-command-install) installs and configures all of it.
 
@@ -106,7 +106,19 @@ the libvirt socket unit — `virtqemud.socket` on a modular install,
 `libvirtd.socket` on a monolithic one, whichever the host has — so a reboot
 cannot race the agent ahead of the daemon it drives VMs through. `Wants`, not
 `Requires`: a libvirt that fails to start should leave the agent up and
-reporting the problem rather than dead alongside it.
+reporting the problem rather than dead alongside it. On an SDN host
+`frr.service` starts before both `spire-agent.service` and the agent, because the
+host's routes may come from FRR. Neither waits for its sessions: a host that FRR
+can't connect keeps retrying.
+
+**FRR.** The installer turns on `bgpd`, `bfdd` and `vrrpd` in
+`/etc/frr/daemons` and starts FRR on every SDN host, so that a site can become a
+BGP site without a restart of FRR. Until then FRR has nothing to do. Its BFD
+daemon does listen on UDP ports 3784, 4784 and 7784 on every address, so block
+those where a host faces a network you don't trust. If `/etc/frr/frr.conf` has a
+config that Strato didn't write, the installer says so and leaves both files
+alone; the same goes for `manage = false` under `[frr]` in the agent's config. To
+add FRR to a host set up before this, run the installer again.
 
 ## Enrolling a node
 
@@ -206,10 +218,62 @@ Useful flags (`--help` lists them all):
   SPIRE cache and is deliberately off by default; see
   [Guest workload identity](../architecture/guest-identity.md#trust-and-blast-radius).
 - `--no-telemetry` — skip the host telemetry stack
+- `--uplink-link`, `--uplink-loopback`, `--uplink-loopback6` and
+  `--uplink-as-number` — set up a [host with only routed links](#hosts-with-only-routed-links)
 
 The installer is **Linux-only**: `spire-agent`, systemd, and KVM all are, so
 macOS is not a supported agent platform. No published binary for a given
 Linux arch? Use the Docker image below, or build from source.
+
+### Hosts with only routed links
+
+At a BGP site a host can have nothing but links to its upstream routers: no
+address on a shared network, only a loopback that BGP announces. Such a host
+can't reach the control plane before FRR has its first config, so the installer
+writes one from these flags:
+
+```bash
+... | sudo bash -s -- 'enroll_v1_...' \
+  --uplink-link enp1s0f0 --uplink-link enp1s0f1 \
+  --uplink-loopback 10.255.0.1 --uplink-as-number 64512
+```
+
+- `--uplink-link` names a link to an upstream router, once per link. The session
+  needs no addresses on the link. For a router that does need them, add its
+  address: `--uplink-link enp1s0f1=192.0.2.1`.
+- `--uplink-loopback` and `--uplink-loopback6` are the host's own addresses.
+- `--uplink-as-number` is the site's AS number. It must match the site's uplink
+  settings.
+
+The first three go into `[host_uplink]` in `/etc/strato/config.toml`; a section
+that is already there stays as it is. The first config announces only the
+loopback, and the agent replaces it with the site's settings after its first
+sync. The host keeps its last working config on disk, so it comes back after a
+reboot even when the control plane is down.
+
+Before you run the installer:
+
+- The host needs some way to download it, such as a temporary address. Remove it
+  afterwards.
+- Bring the links up at boot with netplan or systemd-networkd, with link-local
+  IPv6 and without DHCP or an address. FRR doesn't bring a link up.
+- The upstream routers must accept the session and announce a default route, or
+  at least routes to the control plane and the SPIRE server.
+
+The installer waits up to 30 seconds and prints the state of each session. If
+none comes up, fix the cause before you reboot. This command tries again, and
+replaces the first config if the AS number was wrong:
+
+```bash
+sudo strato-agent setup-frr --config-file /etc/strato/config.toml --as-number 64512
+```
+
+When systemd-networkd starts, it deletes routes, next hops and rules that it
+didn't make, and FRR doesn't put its own back. Strato therefore writes
+`/etc/systemd/networkd.conf.d/50-strato-frr.conf` when it first configures FRR,
+which makes networkd leave them alone. If you manage FRR yourself, set
+`ManageForeignRoutes=no` and `ManageForeignNextHops=no` too, or a networkd
+package update cuts the host off.
 
 ### State and configuration
 
@@ -378,7 +442,7 @@ monolithic one — use whichever your host has):
 # /etc/systemd/system/strato-agent.service
 [Unit]
 Description=Strato Agent
-After=network-online.target spire-agent.service virtqemud.socket
+After=network-online.target spire-agent.service virtqemud.socket frr.service
 Wants=network-online.target virtqemud.socket
 Requires=spire-agent.service
 

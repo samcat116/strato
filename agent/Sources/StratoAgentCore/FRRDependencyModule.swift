@@ -1,0 +1,104 @@
+import Foundation
+import StratoShared
+
+/// Reports whether this host's FRR runs and has its BGP sessions (STR-437).
+///
+/// Only a BGP site needs FRR. At other sites a missing or stopped FRR is
+/// mentioned, but the host stays healthy.
+public struct FRRDependencyModule: NodeDependencyModule {
+    /// What the agent expects of FRR at the moment.
+    public struct Expectation: Sendable, Equatable {
+        /// Whether this host is at a BGP site.
+        public let isRequired: Bool
+        /// The neighbors that must have a session. Empty when the operator
+        /// configures FRR, and any one session will do.
+        public let peers: [String]
+        /// Why the agent couldn't configure FRR, if it couldn't.
+        public let configurationFailure: String?
+
+        public init(isRequired: Bool, peers: [String] = [], configurationFailure: String? = nil) {
+            self.isRequired = isRequired
+            self.peers = peers
+            self.configurationFailure = configurationFailure
+        }
+    }
+
+    public let id = NodeDependencyID.frr
+    public let role = NodeDependencyRole.routing
+    public let affectedCapabilities = [NodeCapability.dynamicRouting]
+
+    private let systemd: any SystemdControlling
+    private let version: @Sendable () async -> String?
+    private let expectation: @Sendable () async -> Expectation
+    private let sessions: @Sendable () async throws -> [FRRSession]
+
+    public init(
+        systemd: any SystemdControlling,
+        version: @escaping @Sendable () async -> String?,
+        expectation: @escaping @Sendable () async -> Expectation,
+        sessions: @escaping @Sendable () async throws -> [FRRSession]
+    ) {
+        self.systemd = systemd
+        self.version = version
+        self.expectation = expectation
+        self.sessions = sessions
+    }
+
+    public func inspect() async -> NodeDependencyInspection {
+        async let unit = systemd.inspect(unit: FRRHost.service)
+        async let installedVersion = version()
+        let (service, installed, expected) = await (unit, installedVersion, expectation())
+
+        let problem = Self.serviceProblem(service, isInstalled: installed != nil)
+        var health = NodeDependencyFunctionalHealth(state: .healthy, reason: problem)
+        if expected.isRequired {
+            if let problem {
+                health = NodeDependencyFunctionalHealth(state: .unhealthy, reason: problem)
+            } else {
+                health = await sessionHealth(expected)
+            }
+        }
+        // A container agent can reach the host's FRR through a mounted socket
+        // but not the host's systemd.
+        let isElsewhere = [.missing, .unknown].contains(service.supervisorState) && installed != nil
+        return NodeDependencyInspection(
+            supervisorState: isElsewhere ? .notApplicable : service.supervisorState,
+            installedVersion: installed, compatibility: .compatible, functionalState: health.state,
+            reason: health.reason)
+    }
+
+    private static func serviceProblem(
+        _ service: SystemdUnitObservation, isInstalled: Bool
+    ) -> NodeDependencyFailureReason? {
+        guard isInstalled else {
+            return .init(
+                code: .missingBinary, message: "FRR is not installed. Run the agent's installer again to add it")
+        }
+        switch service.supervisorState {
+        case .failed: return .init(code: .failedUnit, message: "\(FRRHost.service) is \(service.activeState)")
+        case .inactive: return .init(code: .inactiveUnit, message: "\(FRRHost.service) is \(service.activeState)")
+        default: return nil
+        }
+    }
+
+    private func sessionHealth(_ expected: Expectation) async -> NodeDependencyFunctionalHealth {
+        let current: [FRRSession]
+        do {
+            current = try await sessions()
+        } catch {
+            return .unhealthy(expected.configurationFailure ?? error.localizedDescription)
+        }
+        let up = Set(current.filter(\.isEstablished).map(\.peer))
+        let peers = expected.peers.isEmpty ? current.map(\.peer) : expected.peers
+        let down = peers.filter { !up.contains($0) }
+
+        var problems = expected.configurationFailure.map { [$0] } ?? []
+        if peers.isEmpty { problems.append("FRR has no BGP neighbors") }
+        if !down.isEmpty { problems.append("No BGP session with \(down.joined(separator: ", "))") }
+        guard !problems.isEmpty else { return .healthy }
+        // With one session left the host is still reachable.
+        return NodeDependencyFunctionalHealth(
+            state: down.count == peers.count ? .unhealthy : .degraded,
+            reason: .init(code: .functionalProbeFailed, message: problems.joined(separator: ". ")))
+    }
+}

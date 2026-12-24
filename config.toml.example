@@ -436,7 +436,8 @@ log_level = "info"
 # At a BGP site the agent writes /etc/frr/frr.conf and reloads FRR, so this host
 # peers with the site's upstream routers over the links in [host_uplink]. It
 # needs FRR 10.0 or later with frr-pythontools, and bgpd and bfdd turned on in
-# /etc/frr/daemons. At other sites the agent doesn't touch FRR.
+# /etc/frr/daemons. The installer sets that up, or `strato-agent setup-frr` on an
+# existing host. At other sites the agent doesn't touch FRR's config.
 #
 # [frr]
 # # False leaves FRR to you: the agent never reads or changes its config.

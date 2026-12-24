@@ -50,6 +50,9 @@ HARNESS="$WORK_DIR/harness.sh"
   extract_function version_ge
   extract_function render_spire_guest_identity_config
   extract_function apt_packages
+  extract_function check_uplink_flags
+  extract_function write_host_uplink
+  extract_function setup_frr
   extract_function install_unit
   extract_function installed_agent_name
   extract_function preflight_renewal
@@ -402,6 +405,59 @@ check "ceph-common is installed exactly once" 1 \
   "$(printf '%s\n' "$PACKAGES" | grep -cx ceph-common)"
 check "namespaced RBD keeps its separate libvirt 11.6 floor" 1 \
   "$(grep -c '^LIBVIRT_NAMESPACED_RBD_MIN_VERSION="11.6.0"$' "$INSTALL_SH")"
+
+check "a node without SDN gets no FRR" 0 "$(printf '%s\n' "$PACKAGES" | grep -c frr)"
+# shellcheck disable=SC2034  # read by functions sourced from install.sh
+NETWORK_MODE=ovn
+check "an SDN node gets FRR and its reload script" "frr frr-pythontools" "$(apt_packages | grep frr | xargs)"
+
+# --- uplink flags ------------------------------------------------------------
+
+echo "check_uplink_flags: refused before the enrollment token is used up"
+# uplink <links> <loopback> <AS number> — echoes "ok" or the error.
+uplink() {
+  (
+    read -r -a UPLINK_LINKS <<< "$1"
+    UPLINK_LOOPBACK="$2" UPLINK_LOOPBACK6="" UPLINK_AS_NUMBER="$3"
+    check_uplink_flags 2>&1 && echo ok
+  )
+}
+TOGETHER="error: --uplink-link, --uplink-loopback and --uplink-as-number go together"
+check "no flags is fine" ok "$(uplink "" "" "")"
+check "two links, one with an address" ok "$(uplink "eth0 eth1=192.0.2.1" 10.255.0.1 64512)"
+check "links alone are refused" "$TOGETHER" "$(uplink "eth0" "" "")"
+check "an AS number alone is refused" "$TOGETHER" "$(uplink "" "" 64512)"
+check "a value that would break the config file is refused" \
+  "error: 'eth0\"]' is not a valid link or address" "$(uplink 'eth0"]' 10.255.0.1 64512)"
+check "an AS number has to be a number" \
+  "error: --uplink-as-number must be a number (got '1.1')" "$(uplink eth0 10.255.0.1 1.1)"
+check "a node without SDN has no uplink" \
+  "error: the --uplink flags need --network-mode ovn" "$(NETWORK_MODE=user uplink eth0 10.255.0.1 64512)"
+
+echo "write_host_uplink: the flags reach the agent's config"
+CONFIG_FILE="$WORK_DIR/uplink.toml"
+printf '[spiffe]\nenabled = true\n' > "$CONFIG_FILE"
+# shellcheck disable=SC2034  # read by functions sourced from install.sh
+UPLINK_LINKS=(eth0 eth1=192.0.2.1) UPLINK_LOOPBACK=10.255.0.1 UPLINK_LOOPBACK6=2001:db8::1 UPLINK_AS_NUMBER=64512
+write_host_uplink
+# shellcheck disable=SC2034  # read by functions sourced from install.sh
+UPLINK_LOOPBACK=10.255.0.99
+write_host_uplink
+check "in a section of their own, written once" \
+  "$(printf '[spiffe]\nenabled = true\n\n[host_uplink]\nloopback = "10.255.0.1"\nloopback6 = "2001:db8::1"\nlinks = ["eth0", "eth1=192.0.2.1"]')" \
+  "$(cat "$CONFIG_FILE")"
+
+echo "setup_frr: the agent sets up FRR"
+STRATO_AGENT_BIN="$STUB_DIR/strato-agent"
+printf '#!/bin/sh\necho "$*"\nexit "${SETUP_STATUS:-0}"\n' > "$STRATO_AGENT_BIN"
+chmod +x "$STRATO_AGENT_BIN"
+cp "$STRATO_AGENT_BIN" "$STUB_DIR/vtysh"
+check "with the site's AS number" "setup-frr --config-file $CONFIG_FILE --as-number 64512" \
+  "$(PATH="$STUB_DIR:$PATH" setup_frr)"
+check "without one when there are no uplink flags" "setup-frr --config-file $CONFIG_FILE" \
+  "$(UPLINK_AS_NUMBER="" PATH="$STUB_DIR:$PATH" setup_frr)"
+if (export SETUP_STATUS=1; PATH="$STUB_DIR:$PATH" setup_frr) >/dev/null; then result=continues; else result=stops; fi
+check "a failure doesn't stop the install" continues "$result"
 
 # --- render_spire_guest_identity_config -------------------------------------
 # Enabling this widens the node's trust boundary, so absence is as important as

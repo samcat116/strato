@@ -35,6 +35,7 @@ extension Agent {
 
     /// Brings FRR in line with this sync's site settings (STR-435).
     func configureFRR(for site: DesiredSiteUplink?) async {
+        isAtBGPSite = site?.uplinkType == .bgp
         guard let frrConfigurator else { return }
         do {
             await frrConfigurator.reconcile(try FRRConfig(site: site, host: configuration.hostUplink))
