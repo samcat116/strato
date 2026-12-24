@@ -1386,6 +1386,76 @@ message DesiredStateMessage {
   // Absence means the same as an empty list: this agent takes part in none.
   // Optional:
   DesiredStateMessageMigrationsSection migrations = 16;
+  // How the receiving agent's site reaches the outside network (STR-433, ADR
+  // 0017). Every agent of a site gets the same value, whether or not it is the
+  // network controller.
+  //
+  // Absence means nobody has set a type for the site: it is a LAN site that
+  // takes its uplink from the agents' own configuration.
+  // Optional:
+  DesiredSiteUplink site_uplink = 17;
+}
+
+// How a site's hosts reach the outside network (ADR 0017).
+enum SiteUplinkType {
+  SITE_UPLINK_TYPE_UNSPECIFIED = 0;
+  // The provider bridge holds a network card, and OVN answers ARP and neighbor
+  // discovery for the addresses.
+  SITE_UPLINK_TYPE_LAN = 1;
+  // The provider bridge holds no card. The host's kernel routes the traffic,
+  // and each host announces its own addresses to an upstream BGP router.
+  SITE_UPLINK_TYPE_BGP = 2;
+  // As BGP, but the hosts exchange routes with each other, and the upstream
+  // router has static routes to a virtual address that they share.
+  SITE_UPLINK_TYPE_PEERED = 3;
+}
+
+// What all hosts of a site must agree on. What differs between hosts (network
+// card, loopback and upstream links) is in each agent's own configuration.
+message DesiredSiteUplink {
+  // Required:
+  optional SiteUplinkType uplink_type = 1;
+  // The gateway of the outside network with its prefix, e.g. `203.0.113.1/24`.
+  // On a LAN site it is the LAN's router. On a routed site every host holds it
+  // on its provider bridge. Project routers use it as their next hop.
+  // Required:
+  optional string gateway_cidr = 2;
+  // The IPv6 counterpart. Absent on a site without IPv6 outside.
+  // Optional:
+  optional string gateway_cidr6 = 3;
+  // The private AS number that the site's hosts share. Present on BGP and
+  // peered sites.
+  // Optional:
+  optional uint32 as_number = 4;
+  // The outside addresses that belong to the site, as IPv4 and IPv6 CIDRs: its
+  // floating IP pools and its ranges of uplink addresses. A host must not
+  // announce anything else except host loopbacks.
+  // Required:
+  DesiredSiteUplinkAddressPoolsSection address_pools = 5;
+  // The hosts that may carry a project's outbound traffic. The control plane
+  // resolves "every host" to the site's current members, so an empty list means
+  // that no host may.
+  // Required:
+  DesiredSiteUplinkGatewayHostsSection gateway_hosts = 6;
+}
+
+message DesiredSiteUplinkAddressPoolsSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated string values = 1;
+}
+
+message DesiredSiteUplinkGatewayHostsSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated SiteUplinkGatewayHost values = 1;
+}
+
+message SiteUplinkGatewayHost {
+  // Required:
+  // Format: uuid.
+  optional string agent_id = 1;
+  // The agent's name, for logs.
+  // Required:
+  optional string name = 2;
 }
 
 // Which side of a live migration the receiving agent is.

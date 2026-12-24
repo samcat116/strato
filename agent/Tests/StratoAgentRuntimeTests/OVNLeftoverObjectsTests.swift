@@ -41,7 +41,7 @@ final class OVNLeftoverObjectsTests {
         await agent.reconcileNetworks(
             networks, authoritative: true, networkControllerEpoch: 1,
             securityGroups: nil, portMemberships: [],
-            metadataNetworks: nil, resolverNetworks: nil, dnsZones: nil)
+            metadataNetworks: nil, resolverNetworks: nil, dnsZones: nil, siteUplink: nil)
     }
 
     // MARK: - Deleted network

@@ -4462,6 +4462,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sites/{siteId}/uplink": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a site's uplink settings
+         * @description How the site's hosts reach the outside network. Requires `manage` on the site.
+         */
+        get: operations["getSiteUplink"];
+        /**
+         * Set a site's uplink settings
+         * @description Full-replace semantics: without a `type` the settings are removed, and each agent goes back to its own `[ovn_uplink]` configuration. While they are set, they replace the subnet and gateway in that section on every host, for IPv4 and IPv6. Agents apply a change without a restart. Refused with `409` when the site's range of uplink addresses is outside the gateway's subnet, or when the gateway's address is a floating IP. Requires `manage` on the site.
+         */
+        put: operations["updateSiteUplink"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sites/{siteId}/uplink-addresses": {
         parameters: {
             query?: never;
@@ -9891,6 +9918,45 @@ export interface components {
             labels?: {
                 [key: string]: string;
             } | null;
+        };
+        /**
+         * @description `lan`: the hosts share a network with the gateway. `bgp`: each host announces its addresses to an upstream BGP router. `peered`: the hosts exchange routes with each other, behind a router with static routes. Only `lan` is available so far; the others are refused.
+         * @enum {string}
+         */
+        SiteUplinkType: "lan" | "bgp" | "peered";
+        UpdateSiteUplinkRequest: {
+            type?: components["schemas"]["SiteUplinkType"];
+            /**
+             * @description The outside network's gateway with its prefix, from /8 to /30. Required with `type`.
+             * @example 192.168.1.1/24
+             */
+            gateway?: string;
+            /**
+             * @description The IPv6 gateway with its prefix, from /16 to /126. Omit it when projects get no IPv6 outside.
+             * @example 2001:db8::1/64
+             */
+            gateway6?: string;
+            /** @description Agents that may carry a project's outbound traffic. Omit it to allow every host, including ones that join later. */
+            gatewayHostIds?: string[];
+        };
+        SiteUplink: {
+            type?: components["schemas"]["SiteUplinkType"];
+            gateway?: string;
+            gateway6?: string;
+            /** @description Absent when every host may carry outbound traffic. */
+            gatewayHostIds?: string[];
+            /** @description The site's hosts, ordered by name. */
+            hosts: {
+                /** Format: uuid */
+                agentId: string;
+                name: string;
+                /** @description Whether the host may carry a project's outbound traffic. */
+                isGatewayHost: boolean;
+                /** @description False when the host's agent is too old to use the settings. */
+                isSupported: boolean;
+            }[];
+            /** @description What keeps the settings from working on every host. */
+            warnings: string[];
         };
         UpdateSiteUplinkAddressesRequest: {
             /**
@@ -19289,6 +19355,65 @@ export interface operations {
         requestBody?: never;
         responses: {
             204: components["responses"]["NoContent"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    getSiteUplink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The site's uplink settings and its hosts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteUplink"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateSiteUplink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSiteUplinkRequest"];
+            };
+        };
+        responses: {
+            /** @description The site's uplink settings and its hosts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteUplink"];
+                };
+            };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];

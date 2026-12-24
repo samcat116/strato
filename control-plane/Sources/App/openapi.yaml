@@ -6629,6 +6629,58 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /api/sites/{siteId}/uplink:
+    parameters:
+      - $ref: "#/components/parameters/SiteID"
+    get:
+      operationId: getSiteUplink
+      summary: Get a site's uplink settings
+      description: >-
+        How the site's hosts reach the outside network. Requires `manage` on the
+        site.
+      tags: [Sites]
+      responses:
+        "200":
+          description: The site's uplink settings and its hosts.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SiteUplink"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      operationId: updateSiteUplink
+      summary: Set a site's uplink settings
+      description: >-
+        Full-replace semantics: without a `type` the settings are removed, and
+        each agent goes back to its own `[ovn_uplink]` configuration. While they
+        are set, they replace the subnet and gateway in that section on every
+        host, for IPv4 and IPv6. Agents apply a change without a restart.
+        Refused with `409` when the site's range of uplink addresses is outside
+        the gateway's subnet, or when the gateway's address is a floating IP.
+        Requires `manage` on the site.
+      tags: [Sites]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSiteUplinkRequest"
+      responses:
+        "200":
+          description: The site's uplink settings and its hosts.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SiteUplink"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
   /api/sites/{siteId}/uplink-addresses:
     parameters:
       - $ref: "#/components/parameters/SiteID"
@@ -17876,6 +17928,80 @@ components:
           additionalProperties:
             type: string
           nullable: true
+
+    SiteUplinkType:
+      type: string
+      enum: [lan, bgp, peered]
+      description: >-
+        `lan`: the hosts share a network with the gateway. `bgp`: each host
+        announces its addresses to an upstream BGP router. `peered`: the hosts
+        exchange routes with each other, behind a router with static routes.
+        Only `lan` is available so far; the others are refused.
+    UpdateSiteUplinkRequest:
+      type: object
+      properties:
+        type:
+          $ref: "#/components/schemas/SiteUplinkType"
+        gateway:
+          type: string
+          description: >-
+            The outside network's gateway with its prefix, from /8 to /30.
+            Required with `type`.
+          example: 192.168.1.1/24
+        gateway6:
+          type: string
+          description: >-
+            The IPv6 gateway with its prefix, from /16 to /126. Omit it when
+            projects get no IPv6 outside.
+          example: 2001:db8::1/64
+        gatewayHostIds:
+          type: array
+          minItems: 1
+          description: >-
+            Agents that may carry a project's outbound traffic. Omit it to allow
+            every host, including ones that join later.
+          items:
+            type: string
+            format: uuid
+    SiteUplink:
+      type: object
+      required: [hosts, warnings]
+      properties:
+        type:
+          $ref: "#/components/schemas/SiteUplinkType"
+        gateway:
+          type: string
+        gateway6:
+          type: string
+        gatewayHostIds:
+          type: array
+          description: Absent when every host may carry outbound traffic.
+          items:
+            type: string
+            format: uuid
+        hosts:
+          type: array
+          description: The site's hosts, ordered by name.
+          items:
+            type: object
+            required: [agentId, name, isGatewayHost, isSupported]
+            properties:
+              agentId:
+                type: string
+                format: uuid
+              name:
+                type: string
+              isGatewayHost:
+                type: boolean
+                description: Whether the host may carry a project's outbound traffic.
+              isSupported:
+                type: boolean
+                description: False when the host's agent is too old to use the settings.
+        warnings:
+          type: array
+          description: What keeps the settings from working on every host.
+          items:
+            type: string
 
     UpdateSiteUplinkAddressesRequest:
       type: object

@@ -143,7 +143,7 @@ extension Agent {
                             portMemberships: derivations.portMemberships,
                             metadataNetworks: derivations.metadataNetworkIDs,
                             resolverNetworks: derivations.resolverNetworks,
-                            dnsZones: dnsZones) ?? .noOpinion
+                            dnsZones: dnsZones, siteUplink: message.optionalSiteUplink) ?? .noOpinion
                 }
                 // One belt survives the version gates' retirement inside
                 // `apply`: a nil `volumes` field skips the volume half

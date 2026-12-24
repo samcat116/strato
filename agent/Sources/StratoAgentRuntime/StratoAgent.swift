@@ -270,6 +270,7 @@ private func launchAgent(options: AgentOptions) async throws {
     let runtimeConfiguration = AgentRuntimeConfiguration(
         networkMode: config.networkMode,
         ovnChassisConfig: config.ovnChassisConfig,
+        hostUplink: config.hostUplink,
         ovnUplink: config.ovnUplink,
         ovnDynamicRouting: config.ovnDynamicRouting,
         resolverConfig: config.resolver,

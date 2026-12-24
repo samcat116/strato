@@ -1,3 +1,4 @@
+import StratoShared
 import Testing
 
 @testable import StratoAgentCore
@@ -85,5 +86,68 @@ struct OVNUplinkConfigTests {
         // A v4 address in the v6 slot is not a valid v6 uplink.
         #expect(
             OVNUplinkConfig(externalCIDR: "203.0.113.2/24", externalCIDR6: "203.0.113.9/24").externalIP6 == nil)
+    }
+}
+
+@Suite("Site uplink settings on a host")
+struct SiteUplinkResolutionTests {
+    private let site = DesiredSiteUplink(
+        type: .lan, gatewayCIDR: "198.51.100.1/24", gatewayCIDR6: "2001:db8:1::1/64",
+        addressPools: ["198.51.100.64/27"], gatewayHosts: [])
+
+    private func router(_ address: String? = nil, _ address6: String? = nil) -> DesiredRouter {
+        DesiredRouter(
+            name: "lr", routerKey: "k", ports: [], snatSubnets: [], uplinkAddress: address, uplinkAddress6: address6)
+    }
+
+    @Test("A host without [ovn_uplink] gets its uplink from the site")
+    func siteOnly() throws {
+        let resolved = try #require(
+            try OVNUplinkConfig.resolved(
+                for: router("198.51.100.65", "2001:db8:1::65"), site: site, configured: nil,
+                host: HostUplinkConfig(bridge: "br-lan")))
+        #expect(
+            resolved.uplink
+                == OVNUplinkConfig(
+                    externalCIDR: "198.51.100.65/24", gateway: "198.51.100.1", bridge: "br-lan",
+                    externalCIDR6: "2001:db8:1::65/64", gateway6: "2001:db8:1::1"))
+        #expect(resolved.unusableIPv6 == nil)
+    }
+
+    @Test("The site's subnet and gateway replace the host's own, and its address stays for a site without a range")
+    func siteReplacesHost() throws {
+        let configured = OVNUplinkConfig(
+            externalCIDR: "198.51.100.2/25", gateway: "198.51.100.126", bridge: "br-lan", physnet: "lan")
+        let resolved = try #require(
+            try OVNUplinkConfig.resolved(for: router(), site: site, configured: configured, host: nil))
+        #expect(
+            resolved.uplink
+                == OVNUplinkConfig(
+                    externalCIDR: "198.51.100.2/24", gateway: "198.51.100.1", bridge: "br-lan", physnet: "lan",
+                    gateway6: "2001:db8:1::1"))
+    }
+
+    @Test("Without site settings the host's own apply")
+    func hostOnly() throws {
+        let configured = OVNUplinkConfig(externalCIDR: "203.0.113.2/24")
+        #expect(
+            try OVNUplinkConfig.resolved(for: router(), site: nil, configured: configured, host: nil)?.uplink
+                == configured)
+        #expect(try OVNUplinkConfig.resolved(for: router(), site: nil, configured: nil, host: nil) == nil)
+    }
+
+    @Test("A router that cannot get an uplink says why")
+    func failures() {
+        #expect(throws: SiteUplinkError.noAddress) {
+            try OVNUplinkConfig.resolved(for: router(), site: site, configured: nil, host: nil)
+        }
+        var bgp = site
+        bgp.uplinkType = .bgp
+        #expect(throws: SiteUplinkError.unsupportedType(.bgp)) {
+            try OVNUplinkConfig.resolved(for: router("198.51.100.65"), site: bgp, configured: nil, host: nil)
+        }
+        #expect(throws: OVNUplinkAddressError.self) {
+            try OVNUplinkConfig.resolved(for: router("192.0.2.5"), site: site, configured: nil, host: nil)
+        }
     }
 }

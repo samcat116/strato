@@ -79,7 +79,7 @@ actor NetworkServiceMacOS: NetworkServiceProtocol {
         _ networks: [DesiredNetworkState], authoritative: Bool, networkControllerEpoch: UInt64?,
         securityGroups: [DesiredSecurityGroup]?, portMemberships: [DesiredPortMembership],
         metadataNetworks: [UUID]?, resolverNetworks: [ResolverNetworkConfig]?,
-        dnsZones: [DesiredDNSZone]?
+        dnsZones: [DesiredDNSZone]?, siteUplink: DesiredSiteUplink?
     ) async -> NetworkReconcileOutcome {
         guard authoritative else {
             lastObservedLoadBalancers = nil

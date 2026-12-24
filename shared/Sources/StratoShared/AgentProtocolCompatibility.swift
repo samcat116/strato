@@ -10,7 +10,7 @@ public enum AgentProtocolCompatibility {
     public static var localOffer: Strato_Agent_V1_ProtocolOffer {
         var offer = Strato_Agent_V1_ProtocolOffer()
         offer.major = major
-        offer.capabilities = [hostRuntimeDependencies, uplinkAddresses]
+        offer.capabilities = [hostRuntimeDependencies, siteUplink, uplinkAddresses]
         return offer
     }
 
@@ -26,6 +26,11 @@ public enum AgentProtocolCompatibility {
     /// fields and keeps the address in its own configuration, so the control
     /// plane must not report the assigned one as the router's.
     public static let uplinkAddresses = "network/uplink-addresses-v1"
+
+    /// The agent takes its uplink from `DesiredStateMessage.site_uplink` (STR-433).
+    /// An agent without this capability ignores the field and keeps the uplink in
+    /// its own configuration, so the site's settings do not apply on that host.
+    public static let siteUplink = "network/site-uplink-v1"
 
     /// Errors intentionally contain no remote values: callers can log them
     /// without leaking arbitrary peer-controlled contents.

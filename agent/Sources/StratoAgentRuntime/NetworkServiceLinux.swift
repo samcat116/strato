@@ -21,6 +21,10 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     /// Site uplink for SNAT egress; nil disables SNAT (issue #342). SNAT needs a
     /// dedicated external IP the host doesn't own, so it is explicit config.
     let uplinkConfig: OVNUplinkConfig?
+    /// This host's `[host_uplink]`, and what its site's hosts share (STR-433),
+    /// from the last sync.
+    let hostUplink: HostUplinkConfig?
+    var siteUplink: DesiredSiteUplink?
     /// OVN native dynamic routing (issue #344): BGP advertisement of floating
     /// IPs / tenant routes via FRR. Nil or disabled strips any previously
     /// applied `dynamic-routing*` options during reconcile.
@@ -95,6 +99,7 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
         ovsSocketPath: String = "/var/run/openvswitch/db.sock",
         chassisConfig: OVNChassisConfig = OVNChassisConfig(),
         uplink: OVNUplinkConfig? = nil,
+        hostUplink: HostUplinkConfig? = nil,
         dynamicRouting: OVNDynamicRoutingConfig? = nil,
         ipBinaryPath: String? = nil,
         tcBinaryPath: String? = nil,
@@ -108,6 +113,7 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
         self.ovsSocketPath = ovsSocketPath
         self.chassisConfig = chassisConfig
         self.uplinkConfig = uplink
+        self.hostUplink = hostUplink
         self.dynamicRoutingConfig = dynamicRouting
         self.ipBinaryPath = ipBinaryPath
         self.tcBinaryPath = tcBinaryPath

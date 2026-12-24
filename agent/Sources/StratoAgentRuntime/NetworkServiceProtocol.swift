@@ -78,6 +78,10 @@ protocol NetworkServiceProtocol: Sendable {
     /// pre-v36 control plane, or an agent with nothing to do for any zone):
     /// leave every managed row and rendered file alone.
     ///
+    /// `siteUplink` is how the site reaches the outside (STR-433), the same for
+    /// every agent of the site. Nil: the site has no such settings, and the
+    /// uplink is what this host's own configuration says.
+    ///
     /// Returns the observations produced by this pass. Nil fields mean this
     /// adapter has no opinion; callers retain the latest result for the next
     /// `ObservedStateReport`.
@@ -85,7 +89,7 @@ protocol NetworkServiceProtocol: Sendable {
         _ networks: [DesiredNetworkState], authoritative: Bool, networkControllerEpoch: UInt64?,
         securityGroups: [DesiredSecurityGroup]?, portMemberships: [DesiredPortMembership],
         metadataNetworks: [UUID]?, resolverNetworks: [ResolverNetworkConfig]?,
-        dnsZones: [DesiredDNSZone]?
+        dnsZones: [DesiredDNSZone]?, siteUplink: DesiredSiteUplink?
     ) async -> NetworkReconcileOutcome
 
     /// Latest native LB programming view. Nil means this service is not the
