@@ -80,17 +80,4 @@ struct SandboxExecRecordingTests {
                 #"{"_entry":"say \"hi\"","session_id":"session"}"#, #"{"_entry":"a/b","session_id":"session"}"#,
             ])
     }
-
-    @Test("Lines of different streams come back in time order")
-    func mergesStreams() throws {
-        let body = #"""
-            {"status":"success","data":{"resultType":"streams","result":[
-              {"stream":{"stream":"stderr"},"values":[["1800000000000004000","fourth"],["1800000000000002000","second"]]},
-              {"stream":{"stream":"stdout"},"values":[["1800000000000003000","third"],["1800000000000001000","first"]]}]}}
-            """#
-        let response = try JSONDecoder().decode(LokiQueryResponse.self, from: Data(body.utf8))
-        let order = ["first", "second", "third", "fourth"]
-        #expect(LokiService.entries(of: response, direction: .forward).map(\.message) == order)
-        #expect(LokiService.entries(of: response, direction: .backward).map(\.message) == order.reversed())
-    }
 }

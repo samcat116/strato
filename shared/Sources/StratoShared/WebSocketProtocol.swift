@@ -36,6 +36,13 @@ public enum MessageType: String, Codable, Sendable {
     case guestExecRecordedAck = "guest_exec_recorded_ack"
 
     case sandboxLog = "sandbox_log"
+
+    // Byte streams into a sandbox, keyed by sessionId.
+    case sandboxStreamOpen = "sandbox_stream_open"
+    case sandboxStreamOpened = "sandbox_stream_opened"
+    case sandboxStreamData = "sandbox_stream_data"
+    case sandboxStreamWindow = "sandbox_stream_window"
+    case sandboxStreamClose = "sandbox_stream_close"
 }
 
 // MARK: - Base Message Protocol

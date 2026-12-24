@@ -87,6 +87,8 @@ API mutations and observations take the same load-balancer row lock and re-read
 before applying generation checks or changes. Listener/backend mutations lock
 the parent first; backend observations update only health fields, preserving
 concurrent configuration changes and never reviving deleted backends.
+A backend that targets a VM interface is deleted with that interface, so
+deleting a VM or detaching the interface takes it out of every load balancer.
 
 ## CIDR admission
 

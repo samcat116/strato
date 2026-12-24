@@ -42,6 +42,7 @@ struct OpenAPISpecDriftTests {
         "GET /api/vms/{}/console/vnc/{}/attach",
         "GET /api/vms/{}/exec/{}/attach",
         "GET /api/sandboxes/{}/exec/{}/attach",
+        "GET /api/sandboxes/{}/ports/{}/connect",
     ]
 
     /// Collapse every path parameter to `{}` so the spec's `{vmID}` and Vapor's

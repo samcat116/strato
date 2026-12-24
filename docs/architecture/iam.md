@@ -474,7 +474,8 @@ edit.
 Sandboxes keep a single `sandbox:exec` (in `operator`), and the asymmetry is
 intended: a sandbox is an ephemeral, project-scoped unit of compute that exists
 to be executed in, and its whole lifetime is the blast radius. A VM is a
-durable machine holding durable data.
+durable machine holding durable data. `sandbox:exec` also covers connecting to
+a port inside the sandbox (STR-318), because a command there can do the same.
 
 **Both route shapes derive the verb.** `AuthorizationMiddleware` maps a
 method and path to a canonical action for the two resource-mapped prefixes, and its

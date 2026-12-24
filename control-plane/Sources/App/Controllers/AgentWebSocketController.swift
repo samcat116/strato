@@ -464,6 +464,22 @@ struct AgentWebSocketController: RouteCollection {
                     try await req.guestExecSessionManager.handleAgentMessage(envelope, fromAgentKey: agentKey)
                 }
 
+            case .sandboxStreamOpened:
+                try await req.application.sandboxStreams.receive(
+                    envelope.decode(as: SandboxStreamOpenedMessage.self), fromAgentKey: agentKey)
+
+            case .sandboxStreamData:
+                try await req.application.sandboxStreams.receive(
+                    envelope.decode(as: SandboxStreamDataMessage.self), fromAgentKey: agentKey)
+
+            case .sandboxStreamWindow:
+                try await req.application.sandboxStreams.receive(
+                    envelope.decode(as: SandboxStreamWindowMessage.self), fromAgentKey: agentKey)
+
+            case .sandboxStreamClose:
+                try await req.application.sandboxStreams.receive(
+                    envelope.decode(as: SandboxStreamCloseMessage.self), fromAgentKey: agentKey)
+
             case .guestExecRecordedState:
                 let message = try envelope.decode(as: GuestExecRecordedStateMessage.self)
                 _ = await req.vmCommandExecutionService.handleRecordedState(
@@ -704,6 +720,8 @@ struct AgentWebSocketController: RouteCollection {
                         agentKey: agentKey, reason: "agent disconnected")
                     await req.application.guestExecSessionManager.closeAllSessions(
                         forAgent: agentKey, reason: "agent disconnected")
+                    await req.application.sandboxStreams.closeAll(
+                        forAgent: agentKey, reason: "agent disconnected")
                     await req.agentService.removeAgent(agentKey)
                 }
             }
@@ -731,6 +749,8 @@ struct AgentWebSocketController: RouteCollection {
                     req.application.agentSessionRelay.agentLost(
                         agentKey: agentKey, reason: "agent reconnected")
                     await req.application.guestExecSessionManager.closeAllSessions(
+                        forAgent: agentKey, reason: "agent reconnected")
+                    await req.application.sandboxStreams.closeAll(
                         forAgent: agentKey, reason: "agent reconnected")
                     self.activateMessageRouting(
                         req: req, ws: ws, state: state, agent: agent, processor: processor)

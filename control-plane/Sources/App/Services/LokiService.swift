@@ -213,7 +213,8 @@ actor LokiService {
         let startTime = start ?? endTime.addingTimeInterval(-86400)  // 24 hours ago
 
         queryItems.append(URLQueryItem(name: "start", value: String(Int(startTime.timeIntervalSince1970))))
-        queryItems.append(URLQueryItem(name: "end", value: String(Int(endTime.timeIntervalSince1970))))
+        // Loki excludes the end, so rounding down would hide the current second.
+        queryItems.append(URLQueryItem(name: "end", value: String(Int(endTime.timeIntervalSince1970) + 1)))
 
         urlComponents.queryItems = queryItems
 
@@ -234,23 +235,7 @@ actor LokiService {
         let decoder = JSONDecoder()
         let lokiResponse = try decoder.decode(LokiQueryResponse.self, from: body)
 
-        return Self.entries(of: lokiResponse, direction: direction)
-    }
-
-    /// Loki orders lines within a stream only, so streams are merged here.
-    static func entries(of response: LokiQueryResponse, direction: QueryDirection) -> [LogEntry] {
-        // value[0] is the timestamp in nanoseconds as a string, value[1] is the log line.
-        let lines = response.data.result.flatMap { stream in
-            stream.values.map { (nanoseconds: Int64($0[0]) ?? 0, line: $0[1], labels: stream.stream) }
-        }
-        let sorted = lines.sorted {
-            direction == .forward ? $0.nanoseconds < $1.nanoseconds : $0.nanoseconds > $1.nanoseconds
-        }
-        return sorted.map {
-            LogEntry(
-                timestamp: Date(timeIntervalSince1970: Double($0.nanoseconds) / 1_000_000_000), message: $0.line,
-                labels: $0.labels)
-        }
+        return lokiResponse.entries(direction)
     }
 }
 
@@ -307,6 +292,25 @@ struct LokiStream: Codable {
 struct LokiQueryResponse: Codable {
     let status: String
     let data: LokiData
+}
+
+extension LokiQueryResponse {
+    /// All lines in the direction of the query. Loki orders only those that
+    /// have the same labels, so stdout and stderr arrive one after the other.
+    func entries(_ direction: QueryDirection) -> [LogEntry] {
+        let lines = data.result.flatMap { stream in
+            // The first value is the time in nanoseconds, the second the line.
+            stream.values.map { (nanoseconds: UInt64($0[0]) ?? 0, message: $0[1], labels: stream.stream) }
+        }
+        let sorted = lines.sorted {
+            direction == .forward ? $0.nanoseconds < $1.nanoseconds : $0.nanoseconds > $1.nanoseconds
+        }
+        return sorted.map {
+            LogEntry(
+                timestamp: Date(timeIntervalSince1970: Double($0.nanoseconds) / 1_000_000_000),
+                message: $0.message, labels: $0.labels)
+        }
+    }
 }
 
 struct LokiData: Codable {
