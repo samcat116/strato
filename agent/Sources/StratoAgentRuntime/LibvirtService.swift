@@ -946,9 +946,10 @@ actor LibvirtService: HypervisorService {
     }
 
     /// Migrates the persistent bootstrap state of IMDS VMs created by an older
-    /// agent. The seed is rebuilt from current desired state so its local
-    /// network document no longer tries to rename an already-active interface,
-    /// and the inactive domain gains the SMBIOS hint that selects NoCloudNet.
+    /// agent. The seed is rebuilt from current desired state so
+    /// cloud-init's local stage accepts it (older agents wrote a `seedfrom`
+    /// stub that it rejects, see `CloudInitProvisioner.seedDocuments`), and
+    /// the inactive domain gains the SMBIOS datasource hint.
     ///
     /// This is required boot convergence, not part of the best-effort resource
     /// widening above. A failed migration must keep the VM stopped: otherwise a

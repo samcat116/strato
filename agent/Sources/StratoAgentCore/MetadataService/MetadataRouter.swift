@@ -156,7 +156,7 @@ public enum MetadataDocumentPath: Sendable, Equatable, Hashable {
 /// any state — that is `MetadataResponder`'s job.
 public enum MetadataRoute: Sendable, Equatable {
     case mintToken(ttlSeconds: Int)
-    /// A NoCloud `seedfrom` read authenticated by the per-VM capability in
+    /// A NoCloud seed read authenticated by the per-VM capability in
     /// the URL. This is intentionally separate from ordinary documents so the
     /// responder cannot accidentally widen the tokenless surface.
     case noCloudSeed(token: UUID, document: MetadataDocumentPath?)

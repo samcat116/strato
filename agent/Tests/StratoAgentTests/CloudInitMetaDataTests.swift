@@ -23,7 +23,7 @@ struct CloudInitMetaDataTests {
         #expect(documents["meta-data"]?.contains("seedfrom:") == false)
     }
 
-    @Test("IMDS source keeps the required local stub and omits the immutable payload")
+    @Test("IMDS source keeps identity and network local and includes user data by URL")
     func imdsSeedDocuments() throws {
         let seedToken = UUID(uuidString: "11111111-2222-4333-8444-555555555555")!
         let attachment = ResolvedNetworkAttachment(
@@ -44,11 +44,22 @@ struct CloudInitMetaDataTests {
 
         #expect(Set(documents.keys) == ["meta-data", "network-config", "user-data"])
         #expect(
-            documents["meta-data"]
-                == "seedfrom: http://169.254.169.254/latest/nocloud/11111111-2222-4333-8444-555555555555/")
+            documents["meta-data"] == """
+                instance-id: 0F6AFCDE-2F3A-4F1C-B704-F8F9AAE2E17B
+                local-hostname: e2e-noble-1
+                dsmode: net
+                """)
         #expect(documents["network-config"]?.contains("192.168.1.5/24") == true)
         #expect(documents["network-config"]?.contains("set-name:") == false)
-        #expect(documents["user-data"] == "")
+        #expect(
+            documents["user-data"] == """
+                #include
+                http://169.254.169.254/latest/nocloud/11111111-2222-4333-8444-555555555555/user-data
+
+                """)
+        // An HTTP `seedfrom` makes cloud-init's local stage skip the seed and
+        // replace this network configuration with its DHCP fallback.
+        #expect(documents.values.allSatisfy { !$0.contains("seedfrom") })
         #expect(documents.values.allSatisfy { !$0.contains("packages: [nginx]") })
     }
 

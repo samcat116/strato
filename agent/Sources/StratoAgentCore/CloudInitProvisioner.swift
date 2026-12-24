@@ -45,10 +45,10 @@ public struct CloudInitProvisioner: Sendable {
     ///     provisioning config into a MIME multipart document; a caller
     ///     payload that is itself a full MIME document is used as the seed's
     ///     `user-data` unchanged, replacing Strato's config entirely.
-    ///   - metadataSource: Whether the ISO carries the complete NoCloud
-    ///     documents or only a `seedfrom` stub plus local network bootstrap.
+    ///   - metadataSource: Whether the ISO carries the caller's user data or
+    ///     only the URL to fetch it from once the guest's network is up.
     ///   - noCloudSeedToken: The per-VM capability embedded in an IMDS-backed
-    ///     seed URL. Required when `metadataSource` is `.imds`.
+    ///     seed's user-data URL. Required when `metadataSource` is `.imds`.
     ///   - networkAttachments: The VM's resolved NICs; ones carrying a static
     ///     IP allocation are configured in the guest via a NoCloud
     ///     `network-config` (v2). User-mode NICs are left on DHCP.
@@ -80,20 +80,18 @@ public struct CloudInitProvisioner: Sendable {
 
             try ManagedStatePermissions.createFreshDirectory(at: documentsDirectory)
 
+            // The warning fires on exactly the condition the renderer decided on.
+            let localHostname = Self.localHostname(vmId: vmId, hostname: hostname)
+            if let hostname, hostname != localHostname {
+                logger.warning(
+                    "Desired hostname is not a valid DNS label; booting under a derived name instead",
+                    metadata: [
+                        "strato.vm.id": .string(vmId),
+                        "hostname": .string(hostname.debugDescription),
+                        "localHostname": .string(localHostname),
+                    ])
+            }
             if metadataSource == .iso {
-                // The warning fires on exactly the condition the full renderer
-                // decided on. An IMDS seed contains no hostname to disagree
-                // with: the live endpoint renders it after networking is up.
-                let localHostname = Self.localHostname(vmId: vmId, hostname: hostname)
-                if let hostname, hostname != localHostname {
-                    logger.warning(
-                        "Desired hostname is not a valid DNS label; booting under a derived name instead",
-                        metadata: [
-                            "strato.vm.id": .string(vmId),
-                            "hostname": .string(hostname.debugDescription),
-                            "localHostname": .string(localHostname),
-                        ])
-                }
                 if let userData, CloudInitUserDataFormat.detect(userData) == nil {
                     logger.warning(
                         "VM user data has no recognizable cloud-init header; embedding as text/plain (the guest will ignore it)"
@@ -173,11 +171,16 @@ public struct CloudInitProvisioner: Sendable {
 
     /// The exact files written to the NoCloud ISO.
     ///
-    /// Network configuration stays local in both modes: a statically addressed
-    /// guest needs it before it can reach the `seedfrom` URL. IMDS mode keeps
-    /// the empty `user-data` file NoCloud requires for filesystem discovery
-    /// and replaces the ordinary identity document with the small redirect
-    /// stub; the live service owns the real payload.
+    /// Identity and network configuration stay local in both modes: a guest
+    /// needs its addresses before it can reach the metadata service. IMDS mode
+    /// replaces only the user data, with an `#include` of the live document.
+    ///
+    /// The seed must not redirect the whole datasource with `seedfrom`.
+    /// cloud-init's local stage refuses an HTTP `seedfrom`, finds no
+    /// datasource, and writes its fallback network configuration (DHCP on one
+    /// NIC) instead of ours. It does that on *every* boot, so a guest on a
+    /// network without DHCP never gets an address, and any other guest loses
+    /// its link-local routes and further NICs at its first restart.
     static func seedDocuments(
         metadataSource: MetadataSource,
         noCloudSeedToken: UUID? = nil,
@@ -203,20 +206,17 @@ public struct CloudInitProvisioner: Sendable {
                 throw CloudInitProvisionerError.missingNoCloudSeedToken
             }
             documents = [
-                "meta-data": seedFromMetaDataDocument(token: noCloudSeedToken),
-                // NoCloud's filesystem seed probe requires both files even
-                // though the real payload is fetched from `seedfrom`.
-                "user-data": "",
+                "meta-data": imdsMetaDataDocument(vmId: vmId, hostname: hostname),
+                "user-data": imdsUserDataDocument(token: noCloudSeedToken),
             ]
         case .unspecified, .UNRECOGNIZED:
             throw AgentProtocolDecodeError.invalidField
         }
 
-        // In IMDS mode this document is applied during init-local solely to
-        // make seedfrom reachable. Leave the kernel name intact: by the time
-        // NoCloudNet consumes the live document during init-network the device
-        // is already active, and cloud-init cannot rename it without finishing
-        // degraded. The live renderer follows the same rule below.
+        // IMDS guests keep the kernel's interface names. cloud-init applies
+        // `set-name` on every boot, even when it leaves the rest of the network
+        // configuration alone, so adding it here would rename the interfaces of
+        // guests that already exist. The live renderer follows the same rule.
         if let networkConfig = networkConfigYAML(
             for: networkAttachments,
             renameInterfaces: metadataSource == .iso
@@ -226,9 +226,24 @@ public struct CloudInitProvisioner: Sendable {
         return documents
     }
 
-    /// The local NoCloud seed's hand-off to the agent's live document tree.
-    static func seedFromMetaDataDocument(token: UUID) -> String {
-        "seedfrom: http://\(InstanceMetadataEndpoint.address)\(MetadataRouter.noCloudSeedPath(for: token))"
+    /// The `meta-data` of an IMDS-backed seed: the ordinary identity document,
+    /// plus `dsmode: net`. cloud-init then applies `network-config` in its local
+    /// stage, before networking starts, and leaves user data to its network
+    /// stage, when the `#include` below can be fetched.
+    ///
+    /// `instance-id` must match the live document's, which is where guests
+    /// seeded by older agents got theirs. A different value would make
+    /// cloud-init treat such a guest as a new instance and replace its SSH host
+    /// keys.
+    static func imdsMetaDataDocument(vmId: String, hostname: String?) -> String {
+        metaDataDocument(vmId: vmId, hostname: hostname) + "\ndsmode: net"
+    }
+
+    /// The `user-data` of an IMDS-backed seed: the URL of the live document.
+    /// Not `#include-once`, so a guest picks up changes when it restarts.
+    static func imdsUserDataDocument(token: UUID) -> String {
+        let root = "http://\(InstanceMetadataEndpoint.address)\(MetadataRouter.noCloudSeedPath(for: token))"
+        return "#include\n\(root)user-data\n"
     }
 
     /// Renders the NoCloud `meta-data` document.
@@ -715,8 +730,7 @@ public struct CloudInitProvisioner: Sendable {
 
             // Common header: always match the NIC by MAC. Full ISO seeds also
             // give it a stable name; both IMDS documents deliberately retain
-            // the kernel name because NoCloudNet applies after the device is
-            // active (see `seedDocuments`).
+            // the kernel name (see `seedDocuments`).
             var section = """
                   nic\(index):
                     match:

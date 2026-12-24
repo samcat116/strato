@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { ResourceListControls, useResourceList } from "@/components/ui/resource-list-controls";
 import { ProjectRequiredState } from "@/components/ui/project-required-state";
@@ -69,16 +69,6 @@ export default function SnapshotsPage() {
       />
 
       <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle className="text-lg font-semibold text-foreground">
-            {projectsLoading
-              ? "Loading project…"
-              : currentProject
-                ? `${currentProject.name} Snapshots (${snapshots.length})`
-                : "Snapshots"
-            }
-          </CardTitle>
-        </CardHeader>
         <CardContent>
           {!projectsLoading && !currentProject ? (
             <ProjectRequiredState resource="Snapshots" />

@@ -87,14 +87,7 @@ export function SitesTable({
 }: SitesTableProps) {
   return (
     <section className="overflow-hidden rounded-[11px] border border-border bg-card">
-      <div className="flex flex-col gap-3 border-b border-border px-4 py-3 sm:flex-row sm:items-center">
-        <div className="flex items-baseline gap-2">
-          <h2 className="text-[13.5px] font-semibold">All sites</h2>
-          <span className="font-mono text-[11.5px] text-muted-foreground">
-            {sites.length}
-          </span>
-        </div>
-        <div className="flex-1" />
+      <div className="flex flex-col gap-3 border-b border-border px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="relative w-full sm:w-52">
           <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
           <Input

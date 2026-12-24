@@ -169,8 +169,8 @@ public actor MetadataResponder {
             return .rejected(404, "not found")
         }
 
-        // 5. NoCloud's narrow bootstrap capability. Stock NoCloud follows a
-        //    `seedfrom` URL with ordinary GETs and cannot mint or attach an
+        // 5. NoCloud's narrow bootstrap capability. cloud-init reads a
+        //    seed's URLs with ordinary GETs and cannot mint or attach an
         //    IMDSv2 session token. The unguessable URL authenticates only the
         //    three NoCloud documents, remains bound to the source VM by step 3,
         //    and remains subject to the kill switch in step 4.

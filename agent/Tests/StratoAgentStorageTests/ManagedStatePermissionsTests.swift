@@ -157,7 +157,7 @@ struct ManagedStatePermissionsTests {
             provisioner.runISO = { _, arguments, _ in
                 let documents = arguments.last!
                 let metadata = try String(contentsOfFile: documents + "/meta-data", encoding: .utf8)
-                #expect(metadata.contains("seedfrom:"))
+                #expect(metadata.contains("dsmode: net"))
                 return ProcessResult(terminationStatus: 1, standardOutput: Data(), standardError: Data())
             }
             await #expect(throws: (any Error).self) {

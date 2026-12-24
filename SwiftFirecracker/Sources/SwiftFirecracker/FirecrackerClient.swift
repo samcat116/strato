@@ -45,6 +45,11 @@ public actor FirecrackerClient {
         }
     }
 
+    /// How long teardown waits for a killed VMM to exit before it reports the
+    /// exit as unconfirmed. The wait ends as soon as the process is gone; the
+    /// margin is for a busy host still releasing a large guest's memory.
+    private static let killConfirmationTimeout: Duration = .seconds(10)
+
     private let firecrackerBinaryPath: String
     private let socketDirectory: String
     private let logger: Logger
@@ -60,9 +65,9 @@ public actor FirecrackerClient {
     ///
     /// A PID discovered at spawn or adoption time is only a snapshot: if the
     /// VMM exits and the host recycles its pid before `destroyVM` runs, a bare
-    /// `kill(pid, SIGTERM)` — and worse, the SIGKILL escalation — would land on
-    /// an unrelated process. Re-checking `/proc/<pid>/cmdline` against the
-    /// identity the pid was found by closes that window.
+    /// `kill(pid, SIGKILL)` would land on an unrelated process. Re-checking
+    /// `/proc/<pid>/cmdline` against the identity the pid was found by closes
+    /// that window.
     enum PIDIdentity: Sendable {
         /// Discovered by the `--id <vmId>` argument (jailed VMs, which all
         /// share one in-chroot socket path).
@@ -391,16 +396,16 @@ public actor FirecrackerClient {
             // A live VMM that nothing is tracking yet would leak for the
             // agent's lifetime, so tear it back down.
             if let trackedProcess, trackedProcess.isRunning {
-                trackedProcess.terminate()
-                await exitLatch.wait(upTo: .seconds(5))
+                Self.forceKill(pid: trackedProcess.processIdentifier)
+                await exitLatch.wait(upTo: Self.killConfirmationTimeout)
             } else if parentExitsOnSuccess,
                 let pid = await Self.offActor({ Self.discoverPID(vmId: vmId) }),
                 let pinned = try? await Self.offActorThrowing({
                     try Self.pinProcess(pid: pid, identity: .vmId(vmId))
                 })
             {
-                if (try? await Self.signal(pinned, signal: SIGTERM, vmId: vmId)) == true {
-                    _ = try? await Self.waitForExit(pinned, timeout: .seconds(5))
+                if (try? await Self.signal(pinned, signal: SIGKILL, vmId: vmId)) == true {
+                    _ = try? await Self.waitForExit(pinned, timeout: Self.killConfirmationTimeout)
                 }
             }
             throw error
@@ -701,25 +706,24 @@ public actor FirecrackerClient {
 
         // Terminate the Firecracker process. Spawned VMs have a child Process
         // handle; re-adopted VMs (issue #433) do not, so signal the PID we
-        // discovered at adoption time — Firecracker exits on SIGTERM. The
-        // adopted path additionally waits (bounded) for the process to die:
-        // the cgroup directory below cannot be removed while the process is
-        // still inside it.
+        // discovered at adoption time. Both paths wait (bounded) for the
+        // process to die: the cgroup directory below cannot be removed while
+        // the process is still inside it.
+        //
+        // SIGKILL goes first, with no SIGTERM grace period. Firecracker
+        // installs no SIGTERM handler, so SIGTERM never let it clean up
+        // anything. Worse, a `--new-pid-ns` VMM is pid 1 of its namespace, and
+        // the kernel drops an unhandled SIGTERM to a namespace init, so every
+        // jailed teardown waited out the whole grace period. SIGKILL is always
+        // delivered, and takes the namespace with it.
         if let process = vm.process {
             if process.isRunning {
-                process.terminate()
+                Self.forceKill(pid: process.processIdentifier)
                 // Suspend rather than block: `waitUntilExit()` would hold this
                 // actor — and a cooperative thread — for the whole teardown,
                 // queueing every other VM's operations behind it.
                 if let latch = vm.exitLatch {
-                    await latch.wait(upTo: .seconds(5))
-                    if process.isRunning {
-                        logger.warning(
-                            "VMM ignored SIGTERM; escalating to SIGKILL",
-                            metadata: ["strato.vm.id": "\(vmId)"])
-                        Self.forceKill(pid: process.processIdentifier)
-                        await latch.wait(upTo: .seconds(5))
-                    }
+                    await latch.wait(upTo: Self.killConfirmationTimeout)
                 } else {
                     throw FirecrackerError.processExitUnconfirmed(
                         "VM \(vmId) has a live child process but no exit latch")
@@ -731,27 +735,12 @@ public actor FirecrackerClient {
             }
         } else if let adoptedProcess = vm.adoptedProcess {
             // The pidfd was opened and validated when this process was
-            // discovered. Keep using that same kernel handle through TERM,
-            // wait, and KILL; reopening from a numeric pid here would restore
-            // the PID-reuse race this handle exists to close.
-            if try await Self.signal(adoptedProcess, signal: SIGTERM, vmId: vmId) {
-                var exited = try await Self.waitForExit(
-                    adoptedProcess, timeout: .seconds(5))
-                // Escalate rather than leak. A `--new-pid-ns` VMM is pid 1 of
-                // its namespace, and the kernel drops an ancestor's SIGTERM to
-                // a namespace init unless that process installed a handler —
-                // SIGKILL is always delivered, and takes the namespace with it.
-                if !exited {
-                    logger.warning(
-                        "VMM ignored SIGTERM; escalating to SIGKILL",
-                        metadata: [
-                            "strato.vm.id": "\(vmId)",
-                            "pid": "\(adoptedProcess.pid)",
-                        ])
-                    _ = try await Self.signal(adoptedProcess, signal: SIGKILL, vmId: vmId)
-                    exited = try await Self.waitForExit(
-                        adoptedProcess, timeout: .seconds(5))
-                }
+            // discovered. Keep using that same kernel handle through the
+            // kill and the wait; reopening from a numeric pid here would
+            // restore the PID-reuse race this handle exists to close.
+            if try await Self.signal(adoptedProcess, signal: SIGKILL, vmId: vmId) {
+                let exited = try await Self.waitForExit(
+                    adoptedProcess, timeout: Self.killConfirmationTimeout)
                 guard exited else {
                     throw FirecrackerError.processExitUnconfirmed(
                         "VM \(vmId) process \(adoptedProcess.pid) remained live after SIGKILL")
@@ -954,19 +943,9 @@ public actor FirecrackerClient {
         defer { Self.closePIDFDs(discovered) }
 
         if !discovered.isEmpty {
-            try await Self.signal(discovered, signal: SIGTERM, vmId: vmId)
-            var survivors = try await Self.waitForExit(discovered, timeout: .seconds(5))
-
-            if !survivors.isEmpty {
-                logger.warning(
-                    "Firecracker processes ignored SIGTERM; escalating to SIGKILL",
-                    metadata: [
-                        "strato.vm.id": "\(vmId)",
-                        "pids": "\(survivors.map { String($0.info.pid) }.joined(separator: ","))",
-                    ])
-                try await Self.signal(survivors, signal: SIGKILL, vmId: vmId)
-                survivors = try await Self.waitForExit(survivors, timeout: .seconds(5))
-            }
+            try await Self.signal(discovered, signal: SIGKILL, vmId: vmId)
+            let survivors = try await Self.waitForExit(
+                discovered, timeout: Self.killConfirmationTimeout)
 
             guard survivors.isEmpty else {
                 throw FirecrackerError.processExitUnconfirmed(
@@ -1530,7 +1509,7 @@ public actor FirecrackerClient {
         return args.contains("--id=\(vmId)")
     }
 
-    /// Sends SIGKILL to a Firecracker process that ignored SIGTERM.
+    /// Sends SIGKILL to a Firecracker process.
     static func forceKill(pid: Int32) {
         #if os(Linux) || canImport(Darwin)
         _ = kill(pid, SIGKILL)

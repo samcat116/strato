@@ -369,6 +369,10 @@ same. No CPU
 cgroup is set (vCPU count already bounds compute; host fairness is the kernel
 scheduler's job). Cgroup-v1 hosts get the rest of the barrier and one warning.
 
+**Teardown kills outright.** Destroy sends SIGKILL with no SIGTERM first. A
+jailed Firecracker is pid 1 of its own pid namespace and handles no SIGTERM, so
+the kernel drops one, and waiting for it to work only delays every delete.
+
 **Policy: `sandbox_jailer_mode`.** `auto` (default) jails when the host can —
 agent running as root, the jailer binary present (it ships in the
 Firecracker release tarball; `task install-firecracker` and the agent's

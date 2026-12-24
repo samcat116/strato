@@ -6,9 +6,8 @@ import SwiftProtobuf
 /// Where a VM reads its first-boot guest configuration.
 ///
 /// The ISO path is the compatibility fallback: the seed carries the complete
-/// NoCloud payload. The IMDS path keeps only the addressing bootstrap on the
-/// ISO, then follows a NoCloud `seedfrom` URL to the agent's link-local
-/// metadata service for mutable meta-data and user-data.
+/// NoCloud payload. The IMDS path keeps identity and addressing on the ISO,
+/// then fetches user-data from the agent's link-local metadata service.
 public typealias MetadataSource = Strato_Agent_V1_MetadataSource
 extension Strato_Agent_V1_MetadataSource: Codable {
 

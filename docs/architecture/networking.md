@@ -1982,11 +1982,10 @@ verification on real multi-node hardware (recipe in
   ([ADR 0006](../adr/0006-imds-session-auth.md)), so a guest that probes
   `/latest/meta-data/instance-id` gets an answer and `/latest/user-data` carries
   the same rendered bytes as a full seed ISO. The rest of the EC2 tree is 404
-  until STR-65 renders it. A VM created with `metadataSource: imds` uses
-  NoCloud-net's exact `meta-data`, `user-data`, and optional `network-config`
-  documents below `/latest/nocloud/<per-VM capability>/`: its ISO retains
-  network bootstrap, an empty discovery `user-data`, and a `seedfrom` stub
-  instead of embedding guest user data. The source-bound capability is the
+  until STR-65 renders it. A VM created with `metadataSource: imds` keeps
+  `meta-data` and `network-config` on its ISO, and an `#include` of
+  `/latest/nocloud/<per-VM capability>/user-data` instead of the guest's user
+  data. The source-bound capability is the
   authentication stock NoCloud can send; ordinary `/latest/*` reads still
   require IMDSv2. New x86_64 QEMU VMs default to `metadataSource: imds`;
   ARM64 QEMU and Firecracker VMs default to `iso`, and existing VMs retain the
