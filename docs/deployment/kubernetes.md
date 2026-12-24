@@ -24,6 +24,10 @@ for reproducible installations and include those image values in your
 production values file. If using local builds, make both images available to
 every eligible cluster node instead.
 
+The bundled PostgreSQL is a single instance of the official `postgres` image,
+without replication or scheduled backups. To run the database elsewhere, set
+`postgresql.enabled=false` and `externalDatabase.*`.
+
 For local browser access, forward the frontend service:
 
 ```bash
@@ -127,9 +131,10 @@ against `spire.<host>:443` — outbound-443-only, the friendliest shape for
 nodes behind home networks. The chart points `EXTERNAL_HOSTNAME` at
 `agents.<host>`, so the bootstrap command and telemetry-ingest origin the UI
 hands you already target the passthrough listener — no manual rewrite needed.
-`TLSRoute` is an experimental Gateway API channel; the chart pins
-`gateway.networking.k8s.io/v1alpha2` for it, matching Envoy Gateway's
-experimental install. Deploying Envoy Gateway itself, and DNS for the three
+The chart uses `TLSRoute` `gateway.networking.k8s.io/v1` when the cluster serves
+it and `v1alpha2` otherwise. Tools that render without asking the cluster, such
+as `helm template`, need `--api-versions gateway.networking.k8s.io/v1/TLSRoute`
+to get `v1`. Deploying Envoy Gateway itself, and DNS for the three
 hosts (external-dns needs `--source=gateway-httproute` and
 `--source=gateway-tlsroute`), are infrastructure concerns handled outside the
 chart.
@@ -357,6 +362,107 @@ The chart still ships startup/liveness/readiness probes and a `preStop` drain
 delay so old requests and agent WebSockets receive the configured shutdown
 budget. See [Health checks & controlled deploys](/deployment/health-checks) for
 what each probe promises and which knobs to raise for a slow database or ingress.
+
+### Moving off the Bitnami PostgreSQL image
+
+Charts from before December 2026 ran the bundled PostgreSQL from a Bitnami
+subchart. An ordinary `helm upgrade` moves such a release to the official image
+and keeps its data: the volume, PostgreSQL major version, Debian release, and
+passwords stay the same. PostgreSQL restarts once, so expect a short outage.
+
+1. Make the current revision one that you can roll back to. It names an image
+   that Bitnami has removed, so point it at Bitnami's archive while you are still
+   on the old chart:
+
+   ```bash
+   helm upgrade strato <old-chart-directory> -f my-values.yaml \
+     --set global.security.allowInsecureImages=true \
+     --set postgresql.image.repository=bitnamilegacy/postgresql --wait
+   ```
+
+2. Take a backup, as described in
+   [Rolling back after migrations](#rolling-back-after-migrations).
+3. Upgrade to the new chart with `-f my-values.yaml`, without the two `--set`
+   options above. Do not use `--reuse-values`: it keeps the old chart's defaults,
+   including its image, and the chart refuses to render with them.
+
+Only these `postgresql` values still apply; remove any others:
+
+- `enabled`, `image.repository`, `image.tag`, `image.pullPolicy`
+- `auth.database`, `auth.username`, `auth.password`, `auth.postgresPassword`
+- `primary.persistence.enabled`, `.size`, `.storageClass`
+- `primary.resources`, `.nodeSelector`, `.affinity`, `.tolerations`,
+  `.maxConnections`
+
+An override that points `postgresql.image` at a Bitnami image must go too. The
+chart refuses it, because that image cannot run in the new pod.
+
+### Rolling back after migrations
+
+`helm rollback` restores the old image, not the old database. A control plane
+refuses to start on a database that a newer build has migrated, so rolling back
+across a migration needs the backup taken before the upgrade. Changes made since
+that backup are lost.
+
+Before upgrading, note the current revision with `helm history strato`, then
+take a backup and check that it is complete:
+
+```bash
+(
+  set -euo pipefail
+  PGPASSWORD=$(kubectl get secret strato-strato-credentials \
+    -o jsonpath='{.data.db-password}' | base64 -d)
+  in_postgres() {
+    kubectl exec -i strato-postgresql-0 -c postgresql -- \
+      env PGPASSWORD="$PGPASSWORD" "$@"
+  }
+
+  in_postgres pg_dump -Fc -U vapor_username vapor_database \
+    > strato-before-upgrade.dump
+  in_postgres pg_restore --file=/dev/null < strato-before-upgrade.dump
+  echo "Backup is complete"
+)
+```
+
+To go back, stop any HPA that can rescale the Deployment, then run this with the
+revision you noted. It restores the backup into a new database and swaps the two
+only if that succeeds. The first failure stops it, so `helm rollback` never runs
+on a database that was not restored. Chart and image return together:
+
+```bash
+(
+  set -euo pipefail
+  PGPASSWORD=$(kubectl get secret strato-strato-credentials \
+    -o jsonpath='{.data.postgres-admin-password}' | base64 -d)
+  in_postgres() {
+    kubectl exec -i strato-postgresql-0 -c postgresql -- \
+      env PGPASSWORD="$PGPASSWORD" "$@"
+  }
+
+  in_postgres psql -v ON_ERROR_STOP=1 -U postgres \
+    -c 'DROP DATABASE IF EXISTS vapor_database_restored' \
+    -c 'CREATE DATABASE vapor_database_restored OWNER vapor_username'
+  in_postgres pg_restore --exit-on-error --no-owner --role=vapor_username \
+    -U postgres -d vapor_database_restored < strato-before-upgrade.dump
+
+  kubectl scale deployment/strato-strato-control-plane --replicas=0
+  kubectl wait --for=delete pod --timeout=120s \
+    -l app.kubernetes.io/component=control-plane
+
+  in_postgres psql -v ON_ERROR_STOP=1 -U postgres --single-transaction \
+    -c 'ALTER DATABASE vapor_database RENAME TO vapor_database_upgraded' \
+    -c 'ALTER DATABASE vapor_database_restored RENAME TO vapor_database'
+
+  helm rollback strato <previous-revision> --wait
+)
+```
+
+The upgraded data stays in `vapor_database_upgraded`. Drop that database once you
+no longer need it, and before you use this procedure again.
+
+If the new version is only failing to start and you have no backup, fix forward:
+upgrading again to a build that supports the applied migrations recovers the
+release. The backup does not cover the SPIRE database or uploaded images.
 
 ### Agent wire-version transitions
 

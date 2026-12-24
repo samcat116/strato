@@ -301,7 +301,7 @@ jobs:
           # password; an empty value auto-generates a strong one (spire-secret.yaml).
           # Check the SPIRE secret's value directly rather than substring-matching
           # the whole render: the token "spire_password" legitimately appears as a
-          # psql variable name in spire-db-init-job.yaml (the credential itself is
+          # psql variable name in spire-server-statefulset.yaml (the credential itself is
           # injected via env from this secret, never inlined).
           python3 - <<'EOF'
           import base64, re, sys
@@ -315,11 +315,11 @@ jobs:
       - name: Start the Envoy sidecar's config and check its key exchange
         run: |
           # The Envoy config lives inside a ConfigMap string, so `helm lint` and
-          # `helm template` cannot see into it, and the kind-install job runs with
-          # SPIRE disabled. Start the pinned Envoy on it here: a typo stops the
-          # sidecar from booting ("Failed to initialize ECDH curves"), which takes
-          # the agent mTLS listener down for every Kubernetes deployment. Two
-          # renders: with the bundled Prometheus and with an external one.
+          # `helm template` cannot see into it, and CI installs no cluster. Start
+          # the pinned Envoy on it here: a typo stops the sidecar from booting
+          # ("Failed to initialize ECDH curves"), which takes the agent mTLS
+          # listener down for every Kubernetes deployment. Two renders: with the
+          # bundled Prometheus and with an external one.
           python3 -c 'import yaml' 2>/dev/null || pip install --quiet pyyaml
           for render in spire external-monitoring; do
             python3 - "$render" <<'EOF'
@@ -337,6 +337,54 @@ jobs:
             bash deploy/compose/tests/envoy-key-exchange-test.sh \
               /tmp/envoy-sidecar.yaml "$(cat /tmp/envoy-sidecar-image)"
           done
+
+      - name: Assert the bundled database can start and SPIRE can use it
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || pip install --quiet pyyaml
+          python3 - <<'EOF'
+          import yaml
+          docs = [d for d in yaml.safe_load_all(open('/tmp/spire-template.yaml')) if d]
+          sets = {d['metadata']['name']: d['spec']['template']['spec']
+                  for d in docs if d['kind'] == 'StatefulSet'}
+
+          # Fields that let `helm upgrade` adopt a StatefulSet and volume from
+          # the former Bitnami subchart. Kubernetes rejects changes to the first
+          # three; a new UID or data path would orphan the data.
+          postgres = next(d['spec'] for d in docs if d['kind'] == 'StatefulSet'
+                          and d['metadata']['name'] == 'strato-spire-postgresql')
+          assert postgres['selector']['matchLabels'] == {
+              'app.kubernetes.io/instance': 'strato-spire',
+              'app.kubernetes.io/name': 'postgresql',
+              'app.kubernetes.io/component': 'primary'}
+          assert postgres['serviceName'] == 'strato-spire-postgresql-hl'
+          assert [c['metadata'] for c in postgres['volumeClaimTemplates']] == [{'name': 'data'}]
+          server = postgres['template']['spec']['containers'][0]
+          assert server['securityContext']['runAsUser'] == 1001
+          mounts = {m['name']: m['mountPath'] for m in server['volumeMounts']}
+          pgdata = next(e['value'] for e in server['env'] if e['name'] == 'PGDATA')
+          assert pgdata == mounts['data'] + '/data', pgdata
+
+          # A failed first start must not leave a half-provisioned database.
+          init = postgres['template']['spec']['initContainers'][0]
+          scratch = next(e['value'] for e in init['env'] if e['name'] == 'PGDATA')
+          assert scratch != pgdata and scratch.startswith(mounts['data'] + '/'), scratch
+
+          # `helm install --wait` waits for the SPIRE server before it runs
+          # post-install hooks, so the server's database must not come from one.
+          spire = sets['strato-spire-strato-control-plane-spire-server']
+          assert [c['name'] for c in spire['initContainers']] == ['spire-db-init']
+          hooks = [d['metadata']['name'] for d in docs
+                   if 'helm.sh/hook' in (d['metadata'].get('annotations') or {})]
+          assert not [name for name in hooks if 'db-init' in name], hooks
+          print("✅ Bundled PostgreSQL and the SPIRE datastore are installable")
+          EOF
+          # `--reuse-values` from a chart with the Bitnami subchart keeps its image.
+          if helm template strato-old-image helm/strato-control-plane/ \
+              --set postgresql.image.repository=bitnami/postgresql > /dev/null 2> /tmp/old-image.err; then
+            echo "❌ a Bitnami PostgreSQL image must be refused"
+            exit 1
+          fi
+          grep -q 'reset-then-reuse-values' /tmp/old-image.err
 
       - name: Template with Gateway API enabled
         run: |
@@ -364,6 +412,19 @@ jobs:
           fi
           for kind in HTTPRoute TLSRoute; do
             grep -q "kind: $kind" /tmp/gateway-template.yaml || { echo "❌ missing $kind in gateway render"; exit 1; }
+          done
+          # TLSRoute follows the cluster: v1 when served, v1alpha2 otherwise.
+          helm template strato-gw-v1 helm/strato-control-plane/ \
+            --api-versions gateway.networking.k8s.io/v1/TLSRoute \
+            --set gateway.enabled=true \
+            --set strato.externalHostname=strato.example.com > /tmp/gateway-v1-template.yaml
+          for render in gateway:v1alpha2 gateway-v1:v1; do
+            versions=$(grep -B 1 '^kind: TLSRoute$' "/tmp/${render%%:*}-template.yaml" \
+              | grep '^apiVersion:' | sort -u)
+            if [ "$versions" != "apiVersion: gateway.networking.k8s.io/${render##*:}" ]; then
+              echo "❌ unexpected TLSRoute version in ${render%%:*}: $versions"
+              exit 1
+            fi
           done
           echo "✅ Gateway API templates generated successfully"
 

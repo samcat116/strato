@@ -23,13 +23,13 @@ postgresql:
   primary:
     persistence:
       enabled: false  # Use emptyDir for testing
-  resources:
-    requests:
-      cpu: 50m
-      memory: 64Mi
-    limits:
-      cpu: 200m
-      memory: 256Mi
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 200m
+        memory: 256Mi
 
 resources:
   requests:

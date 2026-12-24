@@ -97,6 +97,36 @@ See issue #56.
 {{- end }}
 {{- end }}
 
+{{/*
+Selector labels of the bundled PostgreSQL. They deliberately do not carry the
+chart's own name label, and must never change (see postgresql.yaml).
+*/}}
+{{- define "strato-control-plane.postgresql.selectorLabels" -}}
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/name: postgresql
+app.kubernetes.io/component: primary
+{{- end }}
+
+{{- define "strato-control-plane.postgresql.securityContext" -}}
+# The owner of the data files on volumes that Bitnami images created.
+runAsUser: 1001
+runAsGroup: 1001
+runAsNonRoot: true
+allowPrivilegeEscalation: false
+readOnlyRootFilesystem: true
+capabilities:
+  drop:
+    - ALL
+seccompProfile:
+  type: RuntimeDefault
+{{- end }}
+
+{{- define "strato-control-plane.postgresql.labels" -}}
+helm.sh/chart: {{ include "strato-control-plane.chart" . }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+{{ include "strato-control-plane.postgresql.selectorLabels" . }}
+{{- end }}
+
 {{- define "strato-control-plane.databaseUsername" -}}
 {{- if .Values.postgresql.enabled }}
 {{- .Values.strato.database.username }}
@@ -108,8 +138,8 @@ See issue #56.
 {{/*
 Get the database password secret name.
 When the bundled PostgreSQL is enabled this is the release credentials secret
-(see credentials-secret.yaml), which the bitnami subchart also reads via
-auth.existingSecret so there is a single source of truth.
+(see credentials-secret.yaml), which postgresql.yaml also reads, so there is a
+single source of truth.
 */}}
 {{- define "strato-control-plane.databaseSecretName" -}}
 {{- if .Values.postgresql.enabled }}
@@ -153,6 +183,19 @@ Defaults to spire.<webHost>.
 */}}
 {{- define "strato-control-plane.gateway.spireHost" -}}
 {{- default (printf "spire.%s" (include "strato-control-plane.gateway.webHost" .)) .Values.gateway.hostnames.spire -}}
+{{- end }}
+
+{{/*
+TLSRoute API version. Clusters that serve the stable v1 get it, because newer
+Gateway API releases deprecate v1alpha2. Older clusters, and renders without a
+cluster (`helm template` without --api-versions), keep v1alpha2.
+*/}}
+{{- define "strato-control-plane.gateway.tlsRouteAPIVersion" -}}
+{{- if .Capabilities.APIVersions.Has "gateway.networking.k8s.io/v1/TLSRoute" -}}
+gateway.networking.k8s.io/v1
+{{- else -}}
+gateway.networking.k8s.io/v1alpha2
+{{- end -}}
 {{- end }}
 
 {{/*
