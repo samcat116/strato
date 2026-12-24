@@ -127,7 +127,7 @@ final class InteractiveSessionAdmission: @unchecked Sendable {
     /// The queued-bytes gauge is published under the lock on every change, so
     /// concurrent reservations cannot leave an older value as the last one
     /// recorded.
-    fileprivate func reserveBytes(_ count: Int) -> Bool {
+    func reserveBytes(_ count: Int) -> Bool {
         state.withLockedValue { state in
             guard count <= limits.replicaBytes - state.queuedBytes else { return false }
             state.queuedBytes += count
@@ -136,7 +136,7 @@ final class InteractiveSessionAdmission: @unchecked Sendable {
         }
     }
 
-    fileprivate func releaseBytes(_ count: Int) {
+    func releaseBytes(_ count: Int) {
         state.withLockedValue { state in
             state.queuedBytes = max(0, state.queuedBytes - count)
             Telemetry.recordInteractiveQueuedBytes(state.queuedBytes, factory: metricsFactory)

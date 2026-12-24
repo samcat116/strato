@@ -253,6 +253,7 @@ extension AgentService {
         // terminal frame may already be in flight; their deadline is the safe
         // failure backstop.
         app.consoleSessionManager.closeAllSessions(forAgent: agentKey, reason: "agent unregistered")
+        app.agentSessionRelay.agentLost(agentKey: agentKey, reason: "agent unregistered")
         await app.guestExecSessionManager.closeAllSessions(
             forAgent: agentKey, reason: "agent unregistered")
         await endObservedInventorySession(for: agentKey)
@@ -316,7 +317,11 @@ extension AgentService {
     func disconnectLocalAgent(agentKey: String) async {
         await app.websocketManager.closeConnection(agentKey: agentKey)?.value
         app.consoleSessionManager.closeAllSessions(forAgent: agentKey, reason: "agent revoked")
-        await app.guestExecSessionManager.closeAllSessions(forAgent: agentKey, reason: "agent revoked")
+        app.agentSessionRelay.agentLost(agentKey: agentKey, reason: "agent revoked")
+        // Revocation also ends sessions relayed from here, in case the replica
+        // that holds the socket can't be reached.
+        await app.guestExecSessionManager.closeAllSessions(
+            forAgent: agentKey, reason: "agent revoked", includingRelayed: true)
         // Captured commands retain their terminal-event/deadline contract.
         await endObservedInventorySession(for: agentKey)
         presenceRefreshedAt.removeValue(forKey: agentKey)

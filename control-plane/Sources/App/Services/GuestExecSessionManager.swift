@@ -16,10 +16,11 @@ import Vapor
 ///    and the `GuestExecStartMessage` went to the agent. Frames are relayed both
 ///    ways until exit/close.
 ///
-/// Like the console path, messages go to the agent only over a *local*
-/// WebSocket (`app.websocketManager`): exec requires the control-plane
-/// replica that holds the agent's socket (single-replica limitation, accepted
-/// and documented in `docs/architecture/multi-replica.md`).
+/// The mint, the attach and the agent's socket may each be on a different
+/// control-plane replica (STR-316). A minted session is shared through the
+/// coordination store until it is claimed by an attach, and `AgentSessionRelay`
+/// carries the frames when another replica holds the agent's socket. The
+/// attached session itself lives only on the replica with the browser.
 ///
 /// This is NOT an actor to avoid event loop conflicts with NIO WebSockets.
 /// Safety: `app` is immutable and every access to pending, attached, and browser
@@ -49,9 +50,11 @@ final class GuestExecSessionManager: @unchecked Sendable {
 
     /// A minted-but-not-yet-attached exec session: everything needed to build
     /// the `GuestExecStartMessage` once the browser attaches.
-    struct PendingExecSession: Sendable {
+    struct PendingExecSession: Codable, Sendable {
         let sessionId: String
-        let resourceKind: GuestResourceKind
+        /// The protobuf enum is not Codable, so the shared copy holds its raw value.
+        private let resourceKindValue: Int
+        var resourceKind: GuestResourceKind { GuestResourceKind(rawValue: resourceKindValue) ?? .unspecified }
         let resourceId: String
         let agentKey: String
         let userId: String
@@ -68,6 +71,32 @@ final class GuestExecSessionManager: @unchecked Sendable {
         let auditContext: VMGuestExecutionAuditContext?
         let createdAt: Date
         let expiresAt: Date
+        /// Whether the coordination store holds this session too. It is then
+        /// the arbiter of who attaches: see `claimPendingSession`.
+        var isShared = false
+
+        init(
+            sessionId: String, resourceKind: GuestResourceKind, resourceId: String, agentKey: String, userId: String,
+            command: [String], env: [String: String]?, workingDir: String?, tty: Bool, rows: Int?, cols: Int?,
+            outputMode: GuestExecOutputMode, auditContext: VMGuestExecutionAuditContext?, createdAt: Date,
+            expiresAt: Date
+        ) {
+            self.sessionId = sessionId
+            self.resourceKindValue = resourceKind.rawValue
+            self.resourceId = resourceId
+            self.agentKey = agentKey
+            self.userId = userId
+            self.command = command
+            self.env = env
+            self.workingDir = workingDir
+            self.tty = tty
+            self.rows = rows
+            self.cols = cols
+            self.outputMode = outputMode
+            self.auditContext = auditContext
+            self.createdAt = createdAt
+            self.expiresAt = expiresAt
+        }
     }
 
     struct AttachedExecSession: Sendable {
@@ -151,16 +180,83 @@ final class GuestExecSessionManager: @unchecked Sendable {
         }
     }
 
-    /// Validate ownership before durable admission without consuming the
-    /// process-local session. attachSession repeats this check after the await.
-    func validatePendingSandboxSession(sessionId: String, resourceId: UUID, userId: String, now: Date = Date()) throws {
-        try lock.withLock {
-            guard let pending = pendingSessions[sessionId], pending.expiresAt > now,
-                pending.resourceKind == .sandbox,
-                UUID(uuidString: pending.resourceId) == resourceId,
-                UUID(uuidString: pending.userId) == UUID(uuidString: userId)
-            else { throw GuestExecSessionError.sessionMismatch(sessionId) }
+    /// Make a minted session attachable on every replica. Without the
+    /// coordination store it stays attachable on this one.
+    func sharePendingSession(_ session: PendingExecSession) async {
+        var shared = session
+        shared.isShared = true
+        guard let data = try? JSONEncoder().encode(shared) else { return }
+        let stored = await app.coordination.sharePendingSession(
+            session.sessionId, value: String(decoding: data, as: UTF8.self),
+            ttlSeconds: Int(Self.pendingSessionTTL))
+        guard stored else { return }
+        lock.withLock { pendingSessions[session.sessionId]?.isShared = true }
+    }
+
+    /// Learn about a session that another replica minted.
+    func adoptPendingSession(sessionId: String) async {
+        let known = lock.withLock { pendingSessions[sessionId] != nil || sessions[sessionId] != nil }
+        guard !known, let stored = try? await app.coordination.pendingSession(sessionId),
+            let session = try? JSONDecoder().decode(PendingExecSession.self, from: Data(stored.utf8)),
+            session.sessionId == sessionId
+        else { return }
+        lock.withLock {
+            guard sessions[sessionId] == nil else { return }
+            pendingSessions[sessionId] = session
         }
+    }
+
+    /// Win the single attach of a shared session, against every other replica.
+    ///
+    /// A store that can't answer doesn't refuse: this replica knows the session,
+    /// and the sandbox and VM leases in PostgreSQL still allow one attach.
+    func claimPendingSession(sessionId: String) async throws {
+        guard lock.withLock({ pendingSessions[sessionId]?.isShared == true }) else { return }
+        do {
+            guard try await app.coordination.takePendingSession(sessionId) == nil else { return }
+        } catch {
+            return
+        }
+        lock.withLock { _ = pendingSessions.removeValue(forKey: sessionId) }
+        throw GuestExecSessionError.sessionNotFound(sessionId)
+    }
+
+    /// Check that a session can be attached, without consuming it.
+    /// `attachSession` repeats this after the caller's own admission steps.
+    func validatePendingSession(
+        sessionId: String, resourceKind: GuestResourceKind, resourceId: String, userId: String, now: Date = Date()
+    ) throws {
+        _ = try lock.withLock {
+            try attachablePendingLocked(
+                sessionId: sessionId, resourceKind: resourceKind, resourceId: resourceId, userId: userId, now: now)
+        }
+    }
+
+    /// Must be called while holding `lock`.
+    private func attachablePendingLocked(
+        sessionId: String, resourceKind: GuestResourceKind, resourceId: String, userId: String, now: Date
+    ) throws -> PendingExecSession {
+        if sessions[sessionId] != nil {
+            throw GuestExecSessionError.alreadyAttached(sessionId)
+        }
+        guard let pending = pendingSessions[sessionId] else {
+            sweepExpiredPendingLocked(now: now)
+            throw GuestExecSessionError.sessionNotFound(sessionId)
+        }
+        guard pending.expiresAt > now else {
+            pendingSessions.removeValue(forKey: sessionId)
+            throw GuestExecSessionError.sessionExpired(sessionId)
+        }
+        // Compare as UUIDs so casing differences cannot cause a false
+        // mismatch between the minted id and the path parameter.
+        let resourceMatches =
+            pending.resourceKind == resourceKind
+            && UUID(uuidString: pending.resourceId) == UUID(uuidString: resourceId)
+        let userMatches = UUID(uuidString: pending.userId) == UUID(uuidString: userId)
+        guard resourceMatches, userMatches else {
+            throw GuestExecSessionError.sessionMismatch(sessionId)
+        }
+        return pending
     }
 
     // MARK: - Attach
@@ -244,27 +340,8 @@ final class GuestExecSessionManager: @unchecked Sendable {
         now: Date
     ) throws -> PendingExecSession {
         try lock.withLock { () -> PendingExecSession in
-            if sessions[sessionId] != nil {
-                throw GuestExecSessionError.alreadyAttached(sessionId)
-            }
-            guard let pending = pendingSessions[sessionId] else {
-                sweepExpiredPendingLocked(now: now)
-                throw GuestExecSessionError.sessionNotFound(sessionId)
-            }
-            guard pending.expiresAt > now else {
-                pendingSessions.removeValue(forKey: sessionId)
-                throw GuestExecSessionError.sessionExpired(sessionId)
-            }
-            // Compare as UUIDs so casing differences cannot cause a false
-            // mismatch between the minted id and the path parameter.
-            let resourceMatches =
-                pending.resourceKind == resourceKind
-                && UUID(uuidString: pending.resourceId) == UUID(uuidString: resourceId)
-            let userMatches = UUID(uuidString: pending.userId) == UUID(uuidString: userId)
-            guard resourceMatches, userMatches else {
-                throw GuestExecSessionError.sessionMismatch(sessionId)
-            }
-
+            let pending = try attachablePendingLocked(
+                sessionId: sessionId, resourceKind: resourceKind, resourceId: resourceId, userId: userId, now: now)
             pendingSessions.removeValue(forKey: sessionId)
             sessions[sessionId] = AttachedExecSession(
                 sessionId: sessionId,
@@ -366,6 +443,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
     /// Every replica maintains its own sockets; PostgreSQL carries requests
     /// from any API replica to the socket owner without a Valkey dependency.
     func maintainSessions(now: Date = Date()) async {
+        await app.agentSessionRelay.maintain()
         let attached = lock.withLock {
             sweepExpiredPendingLocked(now: now)
             return sessions.values.filter { terminationReasons[$0.sessionId] == nil }
@@ -413,13 +491,19 @@ final class GuestExecSessionManager: @unchecked Sendable {
     /// browser gets a terminal error frame and a close — instead of a
     /// silently frozen terminal — and pending sessions that could never
     /// start are dropped.
+    ///
+    /// Sessions relayed to another replica stay by default: that replica holds
+    /// a socket of its own for this agent, and says so when it loses it. An
+    /// agent that moved there may still be closing its old socket here.
     func closeAllSessions(
         forAgent agentKey: String,
         reason: String,
+        includingRelayed: Bool = false,
         timestamp: Date? = nil
     ) async {
+        let relay = app.agentSessionRelay
         let (closed, pendingVMIds): ([RemovedExecSession], [UUID]) = lock.withLock {
-            let pending = pendingSessions.values.filter { $0.agentKey == agentKey }
+            let pending = pendingSessions.values.filter { $0.agentKey == agentKey && !$0.isShared }
             let pendingSessionIds = pending.map(\.sessionId)
             let pendingVMIds = pending.filter { $0.resourceKind == .virtualMachine }
                 .compactMap { UUID(uuidString: $0.sessionId) }
@@ -430,6 +514,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
             let attachedSessionIds = sessions.values
                 .filter { $0.agentKey == agentKey }
                 .map(\.sessionId)
+                .filter { includingRelayed || !relay.isRemote($0) }
             for sessionId in attachedSessionIds {
                 if let removed = removeSessionLocked(
                     sessionId: sessionId, timestamp: timestamp)
@@ -440,6 +525,19 @@ final class GuestExecSessionManager: @unchecked Sendable {
             return (closed, pendingVMIds)
         }
 
+        await closeDisconnected(closed, reason: reason)
+        // Pending tokens never reached the lifecycle audit path, but their
+        // admission leases must be released on an explicit disconnect too.
+        for id in pendingVMIds {
+            do { try await VMExecSessionLimits.remove(id: id, on: app.db) } catch {
+                app.logger.warning("Could not remove pending VM exec presence: \(error)")
+            }
+        }
+    }
+
+    /// Tell browsers that their agent is gone, then record it. This is not
+    /// evidence that a guest process ended, so no sandbox activity is released.
+    private func closeDisconnected(_ closed: [RemovedExecSession], reason: String) async {
         // User-facing teardown is independent of audit availability. Close every
         // browser first, then enqueue the append-only facts after the lock and
         // session side effects are complete.
@@ -449,7 +547,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
                 metadata: [
                     "strato.session.kind": .string("guest_exec"),
                     "strato.session.id": .string(removed.session.sessionId),
-                    "strato.agent.identity": .string(agentKey),
+                    "strato.agent.identity": .string(removed.session.agentKey),
                 ])
             guard let websocket = removed.websocket else { continue }
             Self.sendControlFrameAndClose(
@@ -457,13 +555,6 @@ final class GuestExecSessionManager: @unchecked Sendable {
         }
         for removed in closed {
             await recordEnded(removed, outcome: .disconnected, reason: reason)
-        }
-        // Pending tokens never reached the lifecycle audit path, but their
-        // admission leases must be released on an explicit disconnect too.
-        for id in pendingVMIds {
-            do { try await VMExecSessionLimits.remove(id: id, on: app.db) } catch {
-                app.logger.warning("Could not remove pending VM exec presence: \(error)")
-            }
         }
     }
 
@@ -483,7 +574,11 @@ final class GuestExecSessionManager: @unchecked Sendable {
             rows: session.rows,
             cols: session.cols
         )
-        try await sendMessageToAgent(message, agentKey: session.agentKey)
+        try await app.agentSessionRelay.open(
+            sessionID: session.sessionId, kind: .guestExec, agentKey: session.agentKey,
+            first: MessageEnvelope(message: message),
+            abandon: MessageEnvelope(
+                message: GuestExecCloseMessage(sessionId: session.sessionId, reason: "client connection lost")))
     }
 
     /// Relay browser stdin bytes (and/or EOF) to the agent.
@@ -497,7 +592,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
         } else {
             message = GuestExecInputMessage(sessionId: sessionId, eof: eof)
         }
-        try await sendMessageToAgent(message, agentKey: session.agentKey)
+        try await sendMessageToAgent(message, session: session)
     }
 
     /// Relay a browser resize request to the agent.
@@ -506,7 +601,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
             throw GuestExecSessionError.sessionNotFound(sessionId)
         }
         let message = GuestExecResizeMessage(sessionId: sessionId, rows: rows, cols: cols)
-        try await sendMessageToAgent(message, agentKey: session.agentKey)
+        try await sendMessageToAgent(message, session: session)
     }
 
     /// Tell the agent to tear down the exec session (browser disconnected).
@@ -514,10 +609,99 @@ final class GuestExecSessionManager: @unchecked Sendable {
     func sendExecClose(sessionId: String, reason: String? = nil) async throws {
         guard let session = getSession(sessionId: sessionId) else { return }
         let message = GuestExecCloseMessage(sessionId: sessionId, reason: reason)
-        try await sendMessageToAgent(message, agentKey: session.agentKey)
+        if app.agentSessionRelay.isRemote(sessionId) {
+            try await app.agentSessionRelay.end(sessionID: sessionId, MessageEnvelope(message: message))
+        } else {
+            try await sendMessageToAgent(message, session: session)
+        }
     }
 
     // MARK: - Agent → browser
+
+    /// Handle one `guest_exec_*` message from an agent whose socket is here.
+    ///
+    /// What the message proves about the guest is stored first, by the replica
+    /// that heard it. Then the replica with the browser gets the message, which
+    /// is this one unless `AgentSessionRelay` holds the session for another.
+    func handleAgentMessage(_ envelope: MessageEnvelope, fromAgentKey agentKey: String) async throws {
+        let relay = app.agentSessionRelay
+        switch envelope.type {
+        case .guestExecStarted:
+            let message = try envelope.decode(as: GuestExecStartedMessage.self)
+            await noteSandboxStarted(sessionId: message.sessionID, agentKey: agentKey)
+            if !relay.forward(sessionID: message.sessionID, agentKey: agentKey, envelope) {
+                await deliverStarted(sessionId: message.sessionID, fromAgentKey: agentKey)
+            }
+        case .guestExecOutput:
+            let message = try envelope.decode(as: GuestExecOutputMessage.self)
+            guard message.hasData else { return }
+            if !relay.forward(
+                sessionID: message.sessionID, agentKey: agentKey, envelope, outputBytes: message.data.count)
+            {
+                handleOutput(
+                    sessionId: message.sessionID, fromAgentKey: agentKey, stream: message.stream, data: message.data)
+            }
+        case .guestExecExit:
+            let message = try envelope.decode(as: GuestExecExitMessage.self)
+            await releaseSandboxActivity(sessionId: message.sessionID, agentKey: agentKey)
+            if !relay.forward(sessionID: message.sessionID, agentKey: agentKey, envelope, isLast: true) {
+                await deliverExit(
+                    sessionId: message.sessionID, fromAgentKey: agentKey, exitCode: Int(message.exitCode))
+            }
+        case .guestExecClosed:
+            let message = try envelope.decode(as: GuestExecClosedMessage.self)
+            await releaseSandboxActivity(sessionId: message.sessionID, agentKey: agentKey)
+            if !relay.forward(sessionID: message.sessionID, agentKey: agentKey, envelope, isLast: true) {
+                await deliverClosed(
+                    sessionId: message.sessionID, fromAgentKey: agentKey, reason: message.optionalReason)
+            }
+        default:
+            break
+        }
+    }
+
+    /// Take messages for sessions this replica opened through another one.
+    func receiveRelayedSessions() {
+        app.agentSessionRelay.setReceiver(.guestExec) { [weak self] sessionId, agentKey, event in
+            guard let self else { return false }
+            return await self.handleRelayed(event, sessionId: sessionId, agentKey: agentKey)
+        }
+    }
+
+    /// Returns false when the session is gone, which stops it on the agent.
+    private func handleRelayed(_ event: AgentSessionEvent, sessionId: String, agentKey: String) async -> Bool {
+        guard getSession(sessionId: sessionId) != nil else { return false }
+        switch event {
+        case .lost(let reason):
+            if case .removed(let removed) = removeSession(sessionId: sessionId, ownedBy: agentKey, timestamp: nil) {
+                await closeDisconnected([removed], reason: reason)
+            }
+        case .envelope(let envelope):
+            switch envelope.type {
+            case .guestExecStarted:
+                await deliverStarted(sessionId: sessionId, fromAgentKey: agentKey)
+            case .guestExecOutput:
+                guard let message = try? envelope.decode(as: GuestExecOutputMessage.self) else { return false }
+                handleOutput(sessionId: sessionId, fromAgentKey: agentKey, stream: message.stream, data: message.data)
+            case .guestExecExit:
+                guard let message = try? envelope.decode(as: GuestExecExitMessage.self) else { return false }
+                await deliverExit(sessionId: sessionId, fromAgentKey: agentKey, exitCode: Int(message.exitCode))
+            case .guestExecClosed:
+                guard let message = try? envelope.decode(as: GuestExecClosedMessage.self) else { return false }
+                await deliverClosed(sessionId: sessionId, fromAgentKey: agentKey, reason: message.optionalReason)
+            default:
+                break
+            }
+        }
+        return true
+    }
+
+    private func noteSandboxStarted(sessionId: String, agentKey: String) async {
+        guard let id = UUID(uuidString: sessionId) else { return }
+        do {
+            try await SandboxActivityService.startedFromAgent(sessionID: id, agentKey: agentKey, on: app.db)
+        } catch { app.logger.warning("Could not persist sandbox exec start evidence: \(error)") }
+    }
 
     /// The exec process spawned: tell the browser it may start sending input.
     func handleStarted(
@@ -525,11 +709,15 @@ final class GuestExecSessionManager: @unchecked Sendable {
         fromAgentKey agentKey: String,
         timestamp: Date? = nil
     ) async {
-        if let id = UUID(uuidString: sessionId) {
-            do {
-                try await SandboxActivityService.startedFromAgent(sessionID: id, agentKey: agentKey, on: app.db)
-            } catch { app.logger.warning("Could not persist sandbox exec start evidence: \(error)") }
-        }
+        await noteSandboxStarted(sessionId: sessionId, agentKey: agentKey)
+        await deliverStarted(sessionId: sessionId, fromAgentKey: agentKey, timestamp: timestamp)
+    }
+
+    private func deliverStarted(
+        sessionId: String,
+        fromAgentKey agentKey: String,
+        timestamp: Date? = nil
+    ) async {
         let transition = claimAgentConfirmedStart(
             sessionId: sessionId, fromAgentKey: agentKey, timestamp: timestamp)
         switch transition {
@@ -625,6 +813,16 @@ final class GuestExecSessionManager: @unchecked Sendable {
         timestamp: Date? = nil
     ) async {
         await releaseSandboxActivity(sessionId: sessionId, agentKey: agentKey)
+        await deliverExit(
+            sessionId: sessionId, fromAgentKey: agentKey, exitCode: exitCode, timestamp: timestamp)
+    }
+
+    private func deliverExit(
+        sessionId: String,
+        fromAgentKey agentKey: String,
+        exitCode: Int,
+        timestamp: Date? = nil
+    ) async {
         switch removeSession(
             sessionId: sessionId, ownedBy: agentKey, timestamp: timestamp)
         {
@@ -660,6 +858,15 @@ final class GuestExecSessionManager: @unchecked Sendable {
         timestamp: Date? = nil
     ) async {
         await releaseSandboxActivity(sessionId: sessionId, agentKey: agentKey)
+        await deliverClosed(sessionId: sessionId, fromAgentKey: agentKey, reason: reason, timestamp: timestamp)
+    }
+
+    private func deliverClosed(
+        sessionId: String,
+        fromAgentKey agentKey: String,
+        reason: String?,
+        timestamp: Date? = nil
+    ) async {
         switch removeSession(
             sessionId: sessionId, ownedBy: agentKey, timestamp: timestamp)
         {
@@ -782,6 +989,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
         }
         let websocket = frontendConnections.removeValue(forKey: sessionId)
         outputs.removeValue(forKey: sessionId)?.close()
+        app.agentSessionRelay.finish(sessionID: sessionId)
         leases.removeValue(forKey: sessionId)?.release()
         app.logger.info(
             "Guest exec session removed",
@@ -942,19 +1150,19 @@ final class GuestExecSessionManager: @unchecked Sendable {
         }
     }
 
-    /// Console parity: agent messages go out over this replica's socket only.
-    /// The exec endpoint already refused the request when the agent's socket
-    /// lives on another replica.
-    private func sendMessageToAgent<T: WebSocketMessage>(_ message: T, agentKey: String) async throws {
-        guard let websocket = app.websocketManager.getConnection(agentKey: agentKey) else {
+    private func sendMessageToAgent<T: WebSocketMessage>(_ message: T, session: AttachedExecSession) async throws {
+        if app.agentSessionRelay.isRemote(session.sessionId) {
+            try await app.agentSessionRelay.send(
+                sessionID: session.sessionId, MessageEnvelope(message: message))
+            return
+        }
+        guard let websocket = app.websocketManager.getConnection(agentKey: session.agentKey) else {
             app.logger.error(
                 "Agent WebSocket not found for guest exec message",
-                metadata: ["strato.agent.identity": .string(agentKey)])
-            throw GuestExecSessionError.agentNotConnected(agentKey)
+                metadata: ["strato.agent.identity": .string(session.agentKey)])
+            throw GuestExecSessionError.agentNotConnected(session.agentKey)
         }
-
-        let data = try WireProtocol.encodeEnvelope(message)
-        websocket.send(data)
+        websocket.send(try WireProtocol.encodeEnvelope(message))
     }
 }
 

@@ -159,10 +159,11 @@ struct GuestExecWebSocketController: RouteCollection {
             var activatedAdmission: UUID?
             var reservedLease: InteractiveSessionLease?
             do {
-                if resource.kind == .sandbox {
-                    try manager.validatePendingSandboxSession(
-                        sessionId: sessionId, resourceId: resourceId, userId: userId)
-                }
+                // Another replica may have minted the session.
+                await manager.adoptPendingSession(sessionId: sessionId)
+                try manager.validatePendingSession(
+                    sessionId: sessionId, resourceKind: resource.kind, resourceId: resourceId.uuidString,
+                    userId: userId)
                 // Reserve the replica slot before consuming the sandbox's
                 // one-shot activity lease, so a capacity refusal leaves both
                 // the pending session and the lease for a retry (STR-330).
@@ -176,6 +177,7 @@ struct GuestExecWebSocketController: RouteCollection {
                     try await SandboxActivityService.activate(id: resourceId, sessionID: leaseID, on: req.db)
                     activatedAdmission = leaseID
                 }
+                try await manager.claimPendingSession(sessionId: sessionId)
                 session = try manager.attachSession(
                     sessionId: sessionId,
                     resourceKind: resource.kind,
@@ -287,6 +289,9 @@ struct GuestExecWebSocketController: RouteCollection {
                             try await manager.routeInput(sessionId: sessionId, data: data)
                         } catch {
                             req.logger.error("Failed to route exec input to agent: \(error)")
+                            // Later input would arrive with a hole before it.
+                            manager.requestTermination(
+                                sessionId: sessionId, reason: "The connection to the agent was lost")
                         }
                     case .resize(let rows, let cols):
                         do {
@@ -299,6 +304,8 @@ struct GuestExecWebSocketController: RouteCollection {
                             try await manager.routeInput(sessionId: sessionId, data: nil, eof: true)
                         } catch {
                             req.logger.error("Failed to route exec stdin EOF to agent: \(error)")
+                            manager.requestTermination(
+                                sessionId: sessionId, reason: "The connection to the agent was lost")
                         }
                     case .terminate(let reason):
                         if started {

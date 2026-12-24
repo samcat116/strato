@@ -1498,15 +1498,11 @@ struct VMController: RouteCollection {
             )
         }
 
-        // Exec frames flow over the agent's WebSocket, which only this
-        // process can write to. If another replica holds the socket the
-        // client must retry against that replica (console parity).
-        guard req.application.websocketManager.getConnection(agentKey: agent.identity.key) != nil else {
+        // Any replica can serve this: `AgentSessionRelay` reaches the agent
+        // through whichever one holds its socket.
+        guard await req.application.agentSessionRelay.canReach(agentKey: agent.identity.key) else {
             throw Abort(
-                .serviceUnavailable,
-                reason:
-                    "Agent '\(agent.name)' is not connected to this control-plane replica; exec requires the replica holding the agent socket"
-            )
+                .serviceUnavailable, reason: "Agent '\(agent.name)' is not connected to the control plane")
         }
 
         let sessionUUID = UUID()
@@ -1535,6 +1531,7 @@ struct VMController: RouteCollection {
             outputMode: execRequest.outputMode ?? .raw,
             auditContext: auditContext
         )
+        await req.guestExecSessionManager.sharePendingSession(session)
         let requestedAuditRecord = VMGuestExecutionAudit.makeExecRequestedRecord(auditContext)
         await req.audit.recordFailOpen(requestedAuditRecord)
 

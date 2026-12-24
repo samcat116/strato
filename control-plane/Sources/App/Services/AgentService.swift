@@ -82,6 +82,8 @@ actor AgentService {
         guard !isShutDown, !app.didShutdown else { return }
         await maintenance.start()
         startupTask = Task {
+            self.app.guestExecSessionManager.receiveRelayedSessions()
+            await self.app.agentSessionRelay.start()
             await self.app.replicaBridge.start(delegate: self)
         }
     }

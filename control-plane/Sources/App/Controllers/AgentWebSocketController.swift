@@ -452,24 +452,8 @@ struct AgentWebSocketController: RouteCollection {
                     sessionId: message.sessionID, fromAgentKey: agentKey,
                     reason: message.optionalReason)
 
-            case .guestExecStarted:
-                let message = try envelope.decode(as: GuestExecStartedMessage.self)
-                await req.guestExecSessionManager.handleStarted(
-                    sessionId: message.sessionID, fromAgentKey: agentKey)
-
-            case .guestExecOutput:
-                let message = try envelope.decode(as: GuestExecOutputMessage.self)
-                if message.hasData {
-                    req.guestExecSessionManager.handleOutput(
-                        sessionId: message.sessionID, fromAgentKey: agentKey,
-                        stream: message.stream, data: message.data)
-                }
-
-            case .guestExecExit:
-                let message = try envelope.decode(as: GuestExecExitMessage.self)
-                await req.guestExecSessionManager.handleExit(
-                    sessionId: message.sessionID, fromAgentKey: agentKey,
-                    exitCode: Int(message.exitCode))
+            case .guestExecStarted, .guestExecOutput, .guestExecExit:
+                try await req.guestExecSessionManager.handleAgentMessage(envelope, fromAgentKey: agentKey)
 
             case .guestExecClosed:
                 let message = try envelope.decode(as: GuestExecClosedMessage.self)
@@ -477,9 +461,7 @@ struct AgentWebSocketController: RouteCollection {
                     sessionId: message.sessionID, fromAgentKey: agentKey,
                     reason: message.optionalReason))
                 {
-                    await req.guestExecSessionManager.handleClosed(
-                        sessionId: message.sessionID, fromAgentKey: agentKey,
-                        reason: message.optionalReason)
+                    try await req.guestExecSessionManager.handleAgentMessage(envelope, fromAgentKey: agentKey)
                 }
 
             case .guestExecRecordedState:
@@ -718,6 +700,8 @@ struct AgentWebSocketController: RouteCollection {
 
                     req.application.consoleSessionManager.closeAllSessions(
                         forAgent: agentKey, reason: "agent disconnected")
+                    req.application.agentSessionRelay.agentLost(
+                        agentKey: agentKey, reason: "agent disconnected")
                     await req.application.guestExecSessionManager.closeAllSessions(
                         forAgent: agentKey, reason: "agent disconnected")
                     await req.agentService.removeAgent(agentKey)
@@ -744,6 +728,8 @@ struct AgentWebSocketController: RouteCollection {
                     else { return }
                     req.application.consoleSessionManager.closeAllSessions(
                         forAgent: agentKey, reason: "agent reconnected")
+                    req.application.agentSessionRelay.agentLost(
+                        agentKey: agentKey, reason: "agent reconnected")
                     await req.application.guestExecSessionManager.closeAllSessions(
                         forAgent: agentKey, reason: "agent reconnected")
                     self.activateMessageRouting(
