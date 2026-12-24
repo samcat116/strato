@@ -72,11 +72,6 @@ extension AgentConfig {
         ["ovn_uplink", "physnet"],
         ["ovn_uplink", "external_cidr6"],
         ["ovn_uplink", "gateway6"],
-        ["ovn_dynamic_routing", "enabled"],
-        ["ovn_dynamic_routing", "redistribute"],
-        ["ovn_dynamic_routing", "vrf_name"],
-        ["ovn_dynamic_routing", "maintain_vrf"],
-        ["ovn_dynamic_routing", "routing_protocols"],
         ["resolver", "enabled"],
         ["resolver", "coredns_binary_path"],
         ["resolver", "config_dir"],
@@ -103,7 +98,6 @@ extension AgentConfig {
         ["host_uplink"],
         ["frr"],
         ["ovn_uplink"],
-        ["ovn_dynamic_routing"],
         ["resolver"],
         ["simulation"],
     ]
@@ -135,6 +129,12 @@ extension AgentConfig {
 
     static func load(from reader: ConfigReader, logger: Logger?) async throws -> AgentConfig {
         let values = AgentConfigReader(reader)
+        // The file is checked in `validateKnownSettings`. This finds the same
+        // settings in the environment.
+        for key in removedDynamicRoutingKeys
+        where try await values.scoped(to: removedDynamicRoutingSection).string(key) != nil {
+            throw removedDynamicRouting
+        }
         guard let controlPlaneURL = try await values.string("control_plane_url") else {
             throw AgentConfigError.missingRequiredField("control_plane_url")
         }
@@ -430,46 +430,6 @@ extension AgentConfig {
 
         let manageFRR = try await values.scoped(to: "frr").bool("manage")
 
-        // Parse OVN native dynamic routing from its scoped values (issue #344).
-        let routingValues = values.scoped(to: "ovn_dynamic_routing")
-        let routingEnabled = try await routingValues.bool("enabled")
-        let redistribute = try await routingValues.stringArray("redistribute")
-        let vrfName = try await routingValues.string("vrf_name")
-        let maintainVRF = try await routingValues.bool("maintain_vrf")
-        let routingProtocols = try await routingValues.stringArray("routing_protocols")
-        let hasRoutingConfig =
-            routingEnabled != nil || redistribute != nil || vrfName != nil
-            || maintainVRF != nil || routingProtocols != nil
-        let ovnDynamicRouting: OVNDynamicRoutingConfig?
-        if hasRoutingConfig {
-            let config = OVNDynamicRoutingConfig(
-                enabled: routingEnabled ?? false,
-                redistribute: redistribute ?? OVNDynamicRoutingConfig.defaultRedistribute,
-                vrfName: vrfName,
-                maintainVRF: maintainVRF ?? true,
-                routingProtocols: routingProtocols ?? OVNDynamicRoutingConfig.defaultRoutingProtocols
-            )
-            let invalid = config.invalidValues
-            guard invalid.isEmpty else {
-                throw AgentConfigError.invalidConfiguration(
-                    "[ovn_dynamic_routing] has unsupported value(s): \(invalid.joined(separator: ", ")). "
-                        + "redistribute allows \(OVNDynamicRoutingConfig.allowedRedistributeValues.sorted().joined(separator: "/")); "
-                        + "routing_protocols allows \(OVNDynamicRoutingConfig.allowedRoutingProtocols.sorted().joined(separator: "/"))"
-                )
-            }
-            ovnDynamicRouting = config
-            if config.enabled {
-                logger?.info(
-                    "OVN dynamic routing enabled (requires OVN >= 25.03 and host FRR)",
-                    metadata: [
-                        "redistribute": .string(config.redistribute.joined(separator: ",")),
-                        "routingProtocols": .string(config.routingProtocols.joined(separator: ",")),
-                    ])
-            }
-        } else {
-            ovnDynamicRouting = nil
-        }
-
         // Parse the per-network resolver from its scoped values (STR-40).
         let resolverValues = values.scoped(to: "resolver")
         let resolverEnabled = try await resolverValues.bool("enabled")
@@ -578,7 +538,6 @@ extension AgentConfig {
             hostUplink: hostUplink,
             manageFRR: manageFRR,
             ovnUplink: ovnUplink,
-            ovnDynamicRouting: ovnDynamicRouting,
             resolver: resolver,
             simulation: simulationConfig,
             reconcileTeardownMinimum: reconcileTeardownMinimum,
@@ -715,9 +674,23 @@ extension AgentConfig {
             physnet: physnet ?? ovnUplink?.physnet ?? OVNUplinkConfig.defaultPhysnet, path: parsedPath)
     }
 
+    /// Settings that STR-443 removed. They get an error that says what replaced
+    /// them, because somebody may rely on what they did.
+    private static let removedDynamicRoutingSection = "ovn_dynamic_routing"
+    private static let removedDynamicRoutingKeys = [
+        "enabled", "redistribute", "vrf_name", "maintain_vrf", "routing_protocols",
+    ]
+    private static let removedDynamicRouting = AgentConfigError.invalidConfiguration(
+        "[ovn_dynamic_routing] was removed. Delete the section, and any OVN_DYNAMIC_ROUTING_ environment "
+            + "variables. At a site of type BGP, every host announces its own addresses without it")
+
     /// Reject settings the agent does not consume. This makes removed options
     /// and ordinary typos fail at startup instead of silently doing nothing.
     private static func validateKnownSettings(_ toml: Toml) throws {
+        guard !toml.tableNames.contains(where: { $0.components == [removedDynamicRoutingSection] }),
+            !toml.keyNames.contains(where: { $0.components.first == removedDynamicRoutingSection })
+        else { throw removedDynamicRouting }
+
         if let unknownKey = toml.keyNames
             .map(\.components)
             .filter({ !knownSettingPaths.contains($0) })

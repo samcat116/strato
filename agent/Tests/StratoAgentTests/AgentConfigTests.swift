@@ -671,76 +671,35 @@ struct AgentConfigTests {
         }
     }
 
-    @Test("Load [ovn_dynamic_routing] settings")
-    func loadOVNDynamicRouting() async throws {
+    @Test(
+        "The removed [ovn_dynamic_routing] section says what replaced it",
+        arguments: [
+            "[ovn_dynamic_routing]", "[ovn_dynamic_routing]\nenabled = false", "ovn_dynamic_routing.enabled = true",
+        ])
+    func removedDynamicRoutingRejected(section: String) async throws {
         try await withTempDirectory { tempDirectory in
-            let tomlContent = """
-                control_plane_url = "ws://localhost:8080/agent/ws"
-                network_mode = "ovn"
-
-                [ovn_dynamic_routing]
-                enabled = true
-                redistribute = ["nat"]
-                vrf_name = "ovnvrf"
-                maintain_vrf = false
-                routing_protocols = ["BGP", "BFD"]
-                """
             let configPath = tempDirectory.appendingPathComponent("config.toml").path
-            try tomlContent.write(toFile: configPath, atomically: true, encoding: .utf8)
-
-            let config = try await loadConfig(from: configPath)
-            let routing = try #require(config.ovnDynamicRouting)
-            #expect(routing.enabled)
-            #expect(routing.redistribute == ["nat"])
-            #expect(routing.vrfName == "ovnvrf")
-            #expect(!routing.maintainVRF)
-            #expect(routing.routingProtocols == ["BGP", "BFD"])
+            try "control_plane_url = \"ws://localhost:8080/agent/ws\"\n\(section)\n".write(
+                toFile: configPath, atomically: true, encoding: .utf8)
+            await #expect {
+                try await loadConfig(from: configPath)
+            } throws: { error in
+                error.localizedDescription.contains("[ovn_dynamic_routing] was removed")
+            }
         }
     }
 
-    @Test("[ovn_dynamic_routing] defaults: absent section is nil; enabled-only uses field defaults")
-    func ovnDynamicRoutingDefaults() async throws {
+    @Test("The removed dynamic routing settings are also refused in the environment")
+    func removedDynamicRoutingRejectedInEnvironment() async throws {
         try await withTempDirectory { tempDirectory in
-            let absentPath = tempDirectory.appendingPathComponent("absent.toml").path
+            let configPath = tempDirectory.appendingPathComponent("config.toml").path
             try "control_plane_url = \"ws://localhost:8080/agent/ws\"".write(
-                toFile: absentPath, atomically: true, encoding: .utf8)
-            #expect(try await loadConfig(from: absentPath).ovnDynamicRouting == nil)
-
-            let barePath = tempDirectory.appendingPathComponent("bare.toml").path
-            try """
-            control_plane_url = "ws://localhost:8080/agent/ws"
-
-            [ovn_dynamic_routing]
-            enabled = true
-            """.write(toFile: barePath, atomically: true, encoding: .utf8)
-            let routing = try #require(try await loadConfig(from: barePath).ovnDynamicRouting)
-            #expect(routing.enabled)
-            #expect(routing.redistribute == OVNDynamicRoutingConfig.defaultRedistribute)
-            #expect(routing.routingProtocols == OVNDynamicRoutingConfig.defaultRoutingProtocols)
-            #expect(routing.maintainVRF)
-            #expect(routing.vrfName == nil)
-        }
-    }
-
-    @Test("An unsupported redistribute or protocol value is rejected, never silently dropped")
-    func ovnDynamicRoutingRejectsInvalidValues() async throws {
-        try await withTempDirectory { tempDirectory in
-            for badLine in [
-                "redistribute = [\"connected\", \"nats\"]",
-                "routing_protocols = [\"OSPF\"]",
-            ] {
-                let tomlContent = """
-                    control_plane_url = "ws://localhost:8080/agent/ws"
-
-                    [ovn_dynamic_routing]
-                    enabled = true
-                    \(badLine)
-                    """
-                let configPath = tempDirectory.appendingPathComponent("config.toml").path
-                try tomlContent.write(toFile: configPath, atomically: true, encoding: .utf8)
-                await #expect(throws: AgentConfigError.self) {
-                    _ = try await loadConfig(from: configPath)
-                }
+                toFile: configPath, atomically: true, encoding: .utf8)
+            await #expect {
+                try await AgentConfig.load(
+                    from: configPath, environmentVariables: ["OVN_DYNAMIC_ROUTING_REDISTRIBUTE": "nat"])
+            } throws: { error in
+                error.localizedDescription.contains("[ovn_dynamic_routing] was removed")
             }
         }
     }
@@ -1085,10 +1044,8 @@ struct AgentConfigTests {
             enabled = false
             trust_domain = "toml.example"
 
-            [ovn_dynamic_routing]
-            enabled = false
-            redistribute = ["connected"]
-            routing_protocols = ["BGP"]
+            [host_uplink]
+            links = ["eth0"]
             """.write(toFile: configPath, atomically: true, encoding: .utf8)
 
             let config = try await AgentConfig.load(
@@ -1101,9 +1058,7 @@ struct AgentConfigTests {
                     "QEMU_MEMORY_OVERHEAD_MB": "768",
                     "SPIFFE_ENABLED": "true",
                     "SPIFFE_TRUST_DOMAIN": "environment.example",
-                    "OVN_DYNAMIC_ROUTING_ENABLED": "true",
-                    "OVN_DYNAMIC_ROUTING_REDISTRIBUTE": "nat, static",
-                    "OVN_DYNAMIC_ROUTING_ROUTING_PROTOCOLS": "BGP, BFD",
+                    "HOST_UPLINK_LINKS": "eth1, eth2=192.0.2.1",
                 ])
 
             #expect(config.controlPlaneURL == "ws://environment:8080/agent/ws")
@@ -1114,9 +1069,7 @@ struct AgentConfigTests {
             #expect(config.vmStoragePath == "/toml/vms")
             #expect(config.spiffe?.enabled == true)
             #expect(config.spiffe?.trustDomain == "environment.example")
-            #expect(config.ovnDynamicRouting?.enabled == true)
-            #expect(config.ovnDynamicRouting?.redistribute == ["nat", "static"])
-            #expect(config.ovnDynamicRouting?.routingProtocols == ["BGP", "BFD"])
+            #expect(config.hostUplink?.links.map(\.interface) == ["eth1", "eth2"])
         }
     }
 

@@ -24,7 +24,10 @@ extension NetworkServiceLinux: NetworkActuator {
         // `strato-managed` external-id it stamps on everything it creates — never
         // a name prefix, so an operator's or another feature's `lr-*`/`ls-ext-*`
         // objects are never mistaken for Strato's and torn down.
-        let managedRouters = routers.filter { Self.isManaged($0.external_ids) }
+        // Advertiser routers have a reconciler of their own.
+        let managedRouters = routers.filter {
+            Self.isManaged($0.external_ids) && !Self.isAdvertiser($0.external_ids)
+        }
         let natByUUID = Dictionary(uniqueKeysWithValues: nats.compactMap { nat in nat.uuid.map { ($0, nat) } })
         var snatRules = Set<SNATRuleKey>()
         var dnatRules = Set<DNATRuleKey>()
@@ -43,9 +46,13 @@ extension NetworkServiceLinux: NetworkActuator {
 
         return ObservedNetworkTopology(
             routerNames: Set(managedRouters.map(\.name)),
-            routerPortNames: Set(routerPorts.filter { Self.isManaged($0.external_ids) }.map(\.name)),
+            routerPortNames: Set(
+                routerPorts.filter { Self.isManaged($0.external_ids) && !Self.isAdvertiser($0.external_ids) }
+                    .map(\.name)),
             switchRouterPortNames: Set(
-                switchPorts.filter { $0.portType == "router" && Self.isManaged($0.external_ids) }.map(\.name)),
+                switchPorts.filter {
+                    $0.portType == "router" && Self.isManaged($0.external_ids) && !Self.isAdvertiser($0.external_ids)
+                }.map(\.name)),
             externalSwitchNames: Set(externalSwitches.map(\.name)),
             snatRules: snatRules,
             dnatRules: dnatRules,
@@ -559,75 +566,6 @@ extension NetworkServiceLinux: NetworkActuator {
         for rule in try await snatRules(onRouter: routerName)
         where rule.natType == "dnat_and_snat" && rule.external_ip == externalIP {
             if let uuid = rule.uuid { try await ovnManager.deleteNATRule(uuid: uuid) }
-        }
-        #endif
-    }
-
-    func ensureDynamicRouting(for router: DesiredRouter, uplinkReady: Bool) async throws {
-        #if os(Linux)
-        guard let ovnManager else {
-            throw NetworkError.notConnected("OVN manager not connected")
-        }
-        guard let lr = try await ovnManager.getLogicalRouter(named: router.name), let lrUUID = lr.uuid
-        else { return }
-
-        // Enabling needs a realized uplink (the gateway port is what faces
-        // the fabric); everything else — disabled, absent, or an uplink that
-        // went away — converges to stripped options.
-        if let config = dynamicRoutingConfig, config.enabled, uplinkReady {
-            // Router: enable + what to redistribute. `withoutDynamicRouting()`
-            // first, so an option removed from the config (e.g. vrf_name) is
-            // dropped rather than lingering.
-            let redistribute = Set(
-                config.redistribute.compactMap { OVNDynamicRoutingRedistribute(rawValue: $0) })
-            let desired = lr.withoutDynamicRouting().withDynamicRouting(
-                enabled: true, redistribute: redistribute, vrfName: config.vrfName)
-            if (lr.options ?? [:]) != (desired.options ?? [:]) {
-                try await ovnManager.updateLogicalRouter(uuid: lrUUID, desired)
-                logger.info(
-                    "Enabled OVN dynamic routing on router",
-                    metadata: [
-                        "router": .string(router.name),
-                        "redistribute": .string(config.redistribute.joined(separator: ",")),
-                    ])
-            }
-            // Gateway port: VRF maintenance + which protocol traffic to punt
-            // to the local FRR. Only meaningful on the uplink port — it is the
-            // port facing the fabric.
-            if let port = try await ovnManager.getLogicalRouterPort(named: router.externalRouterPortName),
-                let portUUID = port.uuid
-            {
-                let protocols = Set(config.routingProtocols.compactMap { OVNRoutingProtocol(rawValue: $0) })
-                let desiredPort = port.withoutDynamicRoutingOverrides().withDynamicRouting(
-                    maintainVRF: config.maintainVRF, routingProtocols: protocols)
-                if (port.options ?? [:]) != (desiredPort.options ?? [:]) {
-                    try await ovnManager.updateLogicalRouterPort(uuid: portUUID, desiredPort)
-                }
-            }
-        } else {
-            // Converge off: strip any dynamic-routing options this agent set
-            // earlier. The row encoder omits nil maps (which would leave the
-            // stale options in place), so an empty result is written as an
-            // explicit `[:]` via a minimal model.
-            let strippedOptions = lr.withoutDynamicRouting().options
-            if (lr.options ?? [:]) != (strippedOptions ?? [:]) {
-                try await ovnManager.updateLogicalRouter(
-                    uuid: lrUUID, OVNLogicalRouter(name: lr.name, options: strippedOptions ?? [:]))
-                logger.info(
-                    "Disabled OVN dynamic routing on router", metadata: ["router": .string(router.name)])
-            }
-            if let port = try await ovnManager.getLogicalRouterPort(named: router.externalRouterPortName),
-                let portUUID = port.uuid
-            {
-                let strippedPortOptions = port.withoutDynamicRoutingOverrides().options
-                if (port.options ?? [:]) != (strippedPortOptions ?? [:]) {
-                    try await ovnManager.updateLogicalRouterPort(
-                        uuid: portUUID,
-                        OVNLogicalRouterPort(
-                            name: port.name, mac: port.mac, networks: port.networks,
-                            options: strippedPortOptions ?? [:]))
-                }
-            }
         }
         #endif
     }

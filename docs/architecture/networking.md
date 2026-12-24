@@ -37,8 +37,8 @@ Most of the layered model below is implemented. What exists today:
   (`deploy/ovn-central/`) with a CP-designated network-controller agent as
   the single topology writer; one logical network spans a site's nodes over
   geneve (§Phase 2).
-- **Floating IPs**, realized as distributed `dnat_and_snat`, with opt-in BGP
-  advertisement via OVN dynamic routing + FRR (§Phase 3).
+- **Floating IPs**, realized as distributed `dnat_and_snat`, and announced over
+  BGP at a BGP site (§OVN dynamic routing).
 - **Security groups** as OVN ACLs on port groups, with a site-wide
   default-drop group (§Security groups).
 - **Network ACLs** as optional, ordered stateless ACLs on tenant logical
@@ -1127,19 +1127,48 @@ OVN gained native dynamic routing in **25.03** (experimental; latest docs
   hypervisors is assumed to already exist (that is Layer 0).
 - **What it replaces:** the separate `ovn-bgp-agent`. North-south advertisement
   becomes OVN NB configuration + FRR, instead of a bespoke agent.
-- **Version floor:** agents need OVN ≥ 25.03 (newer than the current agent
-  image pin), and it is still marked experimental. Native BGP-**EVPN** was
-  still unsettled as of OVSCon 2025 — treat plain BGP redistribution as real,
-  EVPN as emerging.
+- **Version floor:** Strato needs OVN 26.03, the first with
+  `dynamic-routing-vrf-id`, and it is still marked experimental. Native
+  BGP-**EVPN** was still unsettled as of OVSCon 2025 — treat plain BGP
+  redistribution as real, EVPN as emerging.
 
 Implication: floating-IP advertisement is OVN config (router/router-port
 options) + shipping FRR on egress hosts, not a custom agent.
 
-[ADR 0017](../adr/0017-routed-site-uplinks.md) replaces the per-project setup
-described under Phase 3 with one uplink layout per site. Every host gets the
-uplink and announces its own addresses, and gateways fail over between hosts. It
-is accepted and partly built: the uplink on every host, the shared uplink switch,
-and what routed sites need on a host.
+### What each host of a routed site announces
+
+At a routed site ([ADR 0017](../adr/0017-routed-site-uplinks.md)) each host
+announces exactly the addresses that live on it (STR-443): the floating IPs of the
+VMs that run there, and the uplink addresses of the projects whose gateway is
+active there. When a VM or a gateway moves, its address goes with it.
+
+- **Advertiser routers.** The site's network controller gives every host one OVN
+  router, `adv-<chassis>`, tied to that host (`options:chassis`) and connected to
+  the uplink switch. It has no address and carries no traffic. With
+  `dynamic-routing-redistribute=nat` and `-local-only=true`, OVN on that host
+  writes the host's own addresses to kernel table 4200 as blackhole routes. They
+  are there to be announced. Traffic never uses that table.
+- **FRR** announces table 4200 and filters it. The table is the only thing the two
+  sides share, so something else can fill it later. ADR 0017 expects that for very
+  large sites, because OVN stores a row for every address on every host.
+- **Joining and leaving.** The control plane sends the OVN name of each host of the
+  site. A host that is only down stays in the list and keeps its router. A site
+  that becomes a LAN, or has no project with external access, has no advertisers.
+- **Stopping `ovn-controller`.** A normal stop takes the host out of OVN and clears
+  table 4200, so its addresses are withdrawn until it starts again. With
+  `ovn-appctl exit --restart` the routes stay, and so do they after a crash.
+- **OVN version.** The site's `ovn-northd` must be 26.03 or later. With an older one
+  the networks with external access report an error, and nothing is announced.
+
+`ovn-northd` 26.03.0 has a bug that the agent works around. It looks up a floating
+IP's port only when it computes the announced routes, and creating the port later
+doesn't make it compute them again. Such a floating IP counts as on no particular
+host, so all hosts announce it. This happens whenever a VM with a floating IP
+starts and gets a new port. The host that creates a port therefore updates
+`strato-announced-ports` on the first advertiser router, which makes `ovn-northd`
+start over. The network controller checks the same value on every pass. While a
+floating IP's VM has no port at all, all hosts announce the address, and packets to
+it are dropped.
 
 ### FRR's config at a BGP site
 
@@ -1670,8 +1699,7 @@ verification on real multi-node hardware (recipe in
 - Control plane: external/floating **IP pool** in IPAM, `FloatingIP` model +
   association to a VM NIC, push `dnat_and_snat` into the site NB.
 - Reachability: static routes first; then **OVN native dynamic routing + FRR**
-  (needs OVN ≥ 25.03 on agents; SwiftOVN needs the `dynamic-routing*` fields on
-  its router/router-port models).
+  (as built: STR-443, which needs OVN 26.03).
 - **Result:** customer-provided public IPs at a site, with BGP failover/ECMP.
 
 **As built (issue #344):**
@@ -1705,24 +1733,17 @@ verification on real multi-node hardware (recipe in
   **distributed**: the VM's own chassis handles the floating IP and answers
   external ARP, no gateway-chassis hairpin. The gateway port and its
   hosts matter only for subnet SNAT.
-- **Dynamic routing (reachability tier 2):** opt-in `[ovn_dynamic_routing]`
-  agent config (`enabled`, `redistribute` — default `connected,nat`, `nat` is
-  what advertises floating IPs — `vrf_name`, `maintain_vrf`,
-  `routing_protocols`). The topology-authority agent applies
-  `dynamic-routing*` options to every uplinked router and its gateway port
-  via SwiftOVN's helpers, level-triggered, and strips them when disabled.
-  FRR does the actual BGP: the agent image ships the `frr` package (inert
-  until configured); `deploy/frr/` has the operator recipe + example
-  `frr.conf`. Reachability tier 1 (static routes to the uplink IP) needs no
-  BGP and works on any OVN.
+- **Reachability:** static routes to the uplink address need no BGP and work on
+  any OVN. At a BGP site every host announces its own addresses, see
+  [above](#what-each-host-of-a-routed-site-announces). The first version put
+  OVN's dynamic routing on each project's router (`[ovn_dynamic_routing]`). It
+  announced everything from the gateway's host, needed a VRF, and never got a BGP
+  session (STR-383). STR-443 removed it.
 - **Version floor:** the agent image and `deploy/ovn-central` moved from
-  Ubuntu noble (OVN 24.03) to 26.04 LTS (OVN 26.03), clearing the ≥ 25.03
-  floor for dynamic routing.
+  Ubuntu noble (OVN 24.03) to 26.04 LTS (OVN 26.03).
 - Remaining in this phase: floating IPs are IPv4-only (like IPAM generally);
-  no floating-IP quota; UI; and the last step of the Advertised_Route → FRR
-  path. OVN installs the floating /32s in the VRF and FRR reads them, but the
-  BGP session does not come up because nothing redirects BGP traffic to FRR
-  (STR-383). Static routes (tier 1) were verified on one host on 2026-12-22.
+  no floating-IP quota; UI. Static routes were verified on one host on
+  2026-12-22.
 
 ### Phase 4 — CP-hosted ingress ("public IP as a service" / CDN)
 
@@ -1752,9 +1773,8 @@ verification on real multi-node hardware (recipe in
 - **Agent image** ships the chassis side only (`ovn-host` + OVS, plus an
   unconfigured `frr` for BGP advertisement); the NB/SB/northd central is the
   separate per-site `deploy/ovn-central/` unit.
-- **OVN version floor** for dynamic routing (≥ 25.03, experimental) — met
-  since the images moved to Ubuntu 26.04 (OVN 26.03), but still experimental
-  upstream.
+- **OVN version floor** for dynamic routing (26.03) — met since the images moved to
+  Ubuntu 26.04, but still experimental upstream.
 - **Dual-stack IPAM** — networks default to a generated ULA /64 alongside their
   IPv4 subnet, and each NIC carries one address row per family. IPv6 is
   allocated, delivered (RA + DHCPv6), and realized; what remains open is

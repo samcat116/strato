@@ -37,10 +37,6 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     var uplinkPortNames: [UUID: String] = [:]
     /// Keeps VMs away from this host's own services at a routed site (STR-444).
     let uplinkFirewall: UplinkFirewall
-    /// OVN native dynamic routing (issue #344): BGP advertisement of floating
-    /// IPs / tenant routes via FRR. Nil or disabled strips any previously
-    /// applied `dynamic-routing*` options during reconcile.
-    let dynamicRoutingConfig: OVNDynamicRoutingConfig?
     /// Absolute paths to iproute2's `ip` and `tc`, plus procps's `sysctl`,
     /// resolved once at agent start. The sandbox netns path invokes them directly
     /// rather than through `/usr/bin/env` like the host-namespace path does: a
@@ -112,7 +108,6 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
         chassisConfig: OVNChassisConfig = OVNChassisConfig(),
         uplink: OVNUplinkConfig? = nil,
         hostUplink: HostUplinkConfig? = nil,
-        dynamicRouting: OVNDynamicRoutingConfig? = nil,
         ipBinaryPath: String? = nil,
         tcBinaryPath: String? = nil,
         sysctlBinaryPath: String? = nil,
@@ -126,7 +121,6 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
         self.chassisConfig = chassisConfig
         self.uplinkConfig = uplink
         self.hostUplink = hostUplink
-        self.dynamicRoutingConfig = dynamicRouting
         self.ipBinaryPath = ipBinaryPath
         self.tcBinaryPath = tcBinaryPath
         self.sysctlBinaryPath = sysctlBinaryPath

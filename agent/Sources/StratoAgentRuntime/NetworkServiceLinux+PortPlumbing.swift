@@ -241,7 +241,9 @@ extension NetworkServiceLinux {
                 "description": description,
             ]
         )
-        return try await ovnManager?.createLogicalSwitchPort(logicalPort, onSwitch: switchName)
+        let uuid = try await ovnManager?.createLogicalSwitchPort(logicalPort, onSwitch: switchName)
+        await refreshAnnouncedPorts(afterCreating: portName)
+        return uuid
     }
 
     /// Adds a freshly created/reused LSP to its security groups' port groups

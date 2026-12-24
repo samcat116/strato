@@ -1082,13 +1082,6 @@ public protocol NetworkActuator: Sendable {
     /// moved to another VM.
     func ensureDNAT(router routerName: String, rule: DesiredDNATRule) async throws
     func removeDNAT(router routerName: String, externalIP: String) async throws
-    /// Converge OVN native dynamic routing (issue #344): apply the operator's
-    /// `[ovn_dynamic_routing]` options to the router and its gateway port when
-    /// enabled *and* the uplink is realized, and strip them otherwise —
-    /// including `uplinkReady == false`, so a withdrawn/broken uplink still
-    /// clears previously applied options (there is no gateway to advertise
-    /// through anymore). No-op on platforms/configs without the feature.
-    func ensureDynamicRouting(for router: DesiredRouter, uplinkReady: Bool) async throws
     func removeSwitchRouterPort(name: String) async throws
     func removeRouterPort(name: String) async throws
     func removeExternalSwitch(name: String) async throws
@@ -1203,18 +1196,7 @@ extension NetworkReconciler {
                 }
             }
 
-            guard router.needsUplink else {
-                if let failure = await observeAttempt(
-                    logger, "ensure dynamic routing on \(router.name)",
-                    affectedNetworkIds: affectedRouterIDs,
-                    {
-                        try await actuator.ensureDynamicRouting(for: router, uplinkReady: false)
-                    })
-                {
-                    failures.append(failure)
-                }
-                continue
-            }
+            guard router.needsUplink else { continue }
             var uplink = UplinkState.unavailable
             if let failure = await observeAttempt(
                 logger, "ensure uplink for \(router.name)",
@@ -1252,15 +1234,6 @@ extension NetworkReconciler {
                         message: "No detectable host uplink for \(router.name); SNAT is not realized",
                         classification: .blocked,
                         affectedNetworkIds: affectedUplinkIDs))
-                if let failure = await observeAttempt(
-                    logger, "ensure dynamic routing on \(router.name)",
-                    affectedNetworkIds: affectedUplinkIDs,
-                    {
-                        try await actuator.ensureDynamicRouting(for: router, uplinkReady: false)
-                    })
-                {
-                    failures.append(failure)
-                }
                 continue
             }
             for subnet in router.snatSubnets {
@@ -1284,15 +1257,6 @@ extension NetworkReconciler {
                 {
                     failures.append(failure)
                 }
-            }
-            if let failure = await observeAttempt(
-                logger, "ensure dynamic routing on \(router.name)",
-                affectedNetworkIds: affectedUplinkIDs,
-                {
-                    try await actuator.ensureDynamicRouting(for: router, uplinkReady: true)
-                })
-            {
-                failures.append(failure)
             }
         }
 

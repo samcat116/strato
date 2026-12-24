@@ -272,7 +272,6 @@ private func launchAgent(options: AgentOptions) async throws {
         ovnChassisConfig: config.ovnChassisConfig,
         hostUplink: config.hostUplink,
         ovnUplink: config.ovnUplink,
-        ovnDynamicRouting: config.ovnDynamicRouting,
         resolverConfig: config.resolver,
         ovnNorthbound: config.ovnNorthbound,
         ovnNorthboundTLS: config.ovnNorthboundTLS,

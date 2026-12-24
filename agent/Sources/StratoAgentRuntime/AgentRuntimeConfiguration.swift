@@ -12,9 +12,6 @@ struct AgentRuntimeConfiguration: Sendable {
     let ovnChassisConfig: OVNChassisConfig
     let hostUplink: HostUplinkConfig?
     let ovnUplink: OVNUplinkConfig?
-    // OVN native dynamic routing (issue #344): BGP advertisement of floating
-    // IPs / connected routes via FRR on the egress host.
-    let ovnDynamicRouting: OVNDynamicRoutingConfig?
     // Per-network DNS resolver settings (STR-40). Nil means the defaults, which
     // is deliberately "on": the feature is an opt-out on the *network*, so a
     // host whose config says nothing about it is one that should run it.

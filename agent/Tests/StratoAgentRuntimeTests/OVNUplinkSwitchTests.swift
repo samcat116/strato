@@ -63,9 +63,6 @@ final class OVNUplinkSwitchTests {
         func removeDNAT(router routerName: String, externalIP: String) async throws {
             try await agent.removeDNAT(router: routerName, externalIP: externalIP)
         }
-        func ensureDynamicRouting(for router: DesiredRouter, uplinkReady: Bool) async throws {
-            try await agent.ensureDynamicRouting(for: router, uplinkReady: uplinkReady)
-        }
         func removeSwitchRouterPort(name: String) async throws { try await agent.removeSwitchRouterPort(name: name) }
         func removeRouterPort(name: String) async throws { try await agent.removeRouterPort(name: name) }
         func removeExternalSwitch(name: String) async throws { try await agent.removeExternalSwitch(name: name) }

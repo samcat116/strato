@@ -111,11 +111,6 @@ public struct AgentConfig {
     /// Site uplink for OVN SNAT egress (issue #342). When nil, routers +
     /// east-west are realized but no SNAT/uplink.
     public let ovnUplink: OVNUplinkConfig?
-    /// OVN native dynamic routing for north-south advertisement of floating
-    /// IPs and tenant routes over BGP/FRR (issue #344). Requires OVN ≥ 25.03
-    /// and an operator-configured FRR on the egress host; nil or disabled
-    /// strips any previously applied `dynamic-routing*` options.
-    public let ovnDynamicRouting: OVNDynamicRoutingConfig?
     /// Per-network DNS resolver settings (STR-40). Nil means the built-in
     /// defaults: enabled, CoreDNS discovered on `PATH`-adjacent locations,
     /// config under `/var/lib/strato/resolver`, and AWS's 1024 pps ceiling.
@@ -236,7 +231,6 @@ public struct AgentConfig {
         hostUplink: HostUplinkConfig? = nil,
         manageFRR: Bool? = nil,
         ovnUplink: OVNUplinkConfig? = nil,
-        ovnDynamicRouting: OVNDynamicRoutingConfig? = nil,
         resolver: NetworkResolverConfig? = nil,
         simulation: SimulationConfig? = nil,
         reconcileTeardownMinimum: Int? = nil,
@@ -291,7 +285,6 @@ public struct AgentConfig {
         self.hostUplink = hostUplink
         self.manageFRR = manageFRR
         self.ovnUplink = ovnUplink
-        self.ovnDynamicRouting = ovnDynamicRouting
         self.resolver = resolver
         self.simulation = simulation
         self.reconcileTeardownMinimum = reconcileTeardownMinimum

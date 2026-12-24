@@ -12,7 +12,6 @@ func runtimeTestConfiguration(
         ovnChassisConfig: OVNChassisConfig(),
         hostUplink: nil,
         ovnUplink: nil,
-        ovnDynamicRouting: nil,
         resolverConfig: nil,
         ovnNorthbound: nil,
         ovnNorthboundTLS: nil,

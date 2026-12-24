@@ -639,7 +639,7 @@ variables, then the TOML file. Environment names use the uppercased key path
 joined with underscores: `control_plane_url` becomes `CONTROL_PLANE_URL`, and
 `trust_domain` under `[spiffe]` becomes `SPIFFE_TRUST_DOMAIN`. Set array values
 as comma-separated strings, such as
-`OVN_DYNAMIC_ROUTING_ROUTING_PROTOCOLS=BGP,BFD`. Invalid known environment
+`HOST_UPLINK_LINKS=enp1s0f0,enp1s0f1`. Invalid known environment
 values stop startup instead of falling back to TOML. Environment variables are
 read from the process at startup; the agent does not load `.env` files or
 reload configuration while running.

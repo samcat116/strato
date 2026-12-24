@@ -273,7 +273,6 @@ private struct TeardownThroughRuntime: NetworkActuator {
     func removeDNAT(router routerName: String, externalIP: String) async throws {
         try await service.removeDNAT(router: routerName, externalIP: externalIP)
     }
-    func ensureDynamicRouting(for router: DesiredRouter, uplinkReady: Bool) async throws {}
     func removeSwitchRouterPort(name: String) async throws { try await service.removeSwitchRouterPort(name: name) }
     func removeRouterPort(name: String) async throws { try await service.removeRouterPort(name: name) }
     func removeExternalSwitch(name: String) async throws { try await service.removeExternalSwitch(name: name) }
