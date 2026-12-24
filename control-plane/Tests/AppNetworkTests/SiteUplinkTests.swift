@@ -21,8 +21,14 @@ struct SiteUplinkTests {
         func send<Body: Content>(
             _ method: HTTPMethod, _ path: String, token: String? = nil, body: Body?
         ) async throws -> TestingHTTPResponse {
+            try await request(method, "/api/sites/\(try site.requireID())/\(path)", token: token, body: body)
+        }
+
+        func request<Body: Content>(
+            _ method: HTTPMethod, _ path: String, token: String? = nil, body: Body?
+        ) async throws -> TestingHTTPResponse {
             var response: TestingHTTPResponse?
-            try await app.test(method, "/api/sites/\(try site.requireID())/\(path)") { req in
+            try await app.test(method, path) { req in
                 req.headers.bearerAuthorization = BearerAuthorization(token: token ?? self.token)
                 if let body { try req.content.encode(body) }
             } afterResponse: {
@@ -53,7 +59,8 @@ struct SiteUplinkTests {
 
         /// Returns the agent's ID.
         func addAgent(
-            _ name: String, capabilities: [String] = [AgentProtocolCompatibility.siteUplink]
+            _ name: String,
+            capabilities: [String] = [AgentProtocolCompatibility.siteUplink, AgentProtocolCompatibility.peeredSite]
         ) async throws -> String {
             _ = try await builder.registerAgent(
                 on: app, named: name, protocolCapabilities: capabilities, siteID: site.requireID())
@@ -463,6 +470,85 @@ struct SiteUplinkTests {
             // A heartbeat without addresses comes from an agent that just started.
             try await fixture.beat(a)
             #expect(try await fixture.desired(a)?.hosts.values.first?.optionalAddress == "192.168.50.11")
+        }
+    }
+
+    @Test("No range for VMs may take in a peered site's shared address later either")
+    func rangesAvoidTheSharedAddress() async throws {
+        try await withFixture { fixture in
+            try await fixture.beat(try await fixture.addAgent("a"), addresses: ["192.168.50.11/24"])
+            let set = try await fixture.set("203.0.113.1/24", type: .peered, shared: "192.168.50.100")
+            #expect(set.status == .ok)
+
+            func reason(_ response: TestingHTTPResponse) throws -> String {
+                #expect(response.status == .conflict)
+                return try response.content.decode(ErrorBody.self).reason
+            }
+            #expect(try reason(await fixture.setRange("192.168.50.96/28")).contains("inside 192.168.50.96/28"))
+
+            let organizationID = try #require(fixture.site.$organization.id)
+            func create(_ cidr: String) async throws -> TestingHTTPResponse {
+                try await fixture.request(
+                    .POST, "/api/floating-ip-pools",
+                    body: CreateFloatingIPPoolRequest(
+                        name: cidr, cidr: cidr, gateway: nil, siteId: fixture.site.requireID(),
+                        organizationId: organizationID, organizationalUnitId: nil))
+            }
+            #expect(try reason(await create("192.168.50.0/24")).contains("inside 192.168.50.0/24"))
+            #expect(try await create("198.51.100.0/24").status == .ok)
+
+            let elsewhere = try await fixture.builder.createSite(
+                name: "Elsewhere", organizationScope: .organization(organizationID))
+            let pool = try await fixture.addPool("192.168.50.0/24", at: elsewhere)
+            let move = try await fixture.request(
+                .PUT, "/api/floating-ip-pools/\(try pool.requireID())",
+                body: UpdateFloatingIPPoolRequest(gateway: nil, siteId: fixture.site.requireID()))
+            #expect(try reason(move).contains("inside 192.168.50.0/24"))
+        }
+    }
+
+    @Test("A host whose agent can't exchange routes keeps a site from being peered, and can't join one or be a gateway")
+    func peeredSiteNeedsTheCapability() async throws {
+        try await withFixture { fixture in
+            let old = [AgentProtocolCompatibility.siteUplink]
+            try await fixture.beat(try await fixture.addAgent("a"), addresses: ["192.168.50.11/24"])
+            func set() async throws -> TestingHTTPResponse {
+                try await fixture.set("203.0.113.1/24", type: .peered, shared: "192.168.50.100")
+            }
+            let outdated = try await fixture.addAgent("b", capabilities: old)
+            let refused = try await set()
+            #expect(refused.status == .conflict)
+            #expect(try refused.content.decode(ErrorBody.self).reason.contains("too old for a peered site"))
+            // At a LAN site it is as good as any other.
+            #expect(try await fixture.set("203.0.113.1/24").status == .ok)
+            try await fixture.beat(outdated, chassisName: "ovn-b", uplinkReady: true)
+            #expect(try await fixture.gatewayHosts() == ["b"])
+
+            try await Agent.query(on: fixture.app.db).filter(\.$name == "b").delete()
+            #expect(try await set().status == .ok)
+
+            // One that enrolls into the site is a member, with a warning.
+            let enrolled = try await fixture.addAgent("c", capabilities: old)
+            try await fixture.beat(enrolled, chassisName: "ovn-c", uplinkReady: true)
+            #expect(try await fixture.gatewayHosts() == [])
+            #expect(try await fixture.current().warnings.contains { $0.contains("too old for a peered site") })
+
+            let elsewhere = try await fixture.builder.createSite(
+                name: "Elsewhere", organizationScope: try #require(fixture.site.organizationScope))
+            for (name, capabilities, status) in [
+                ("d", old, HTTPStatus.conflict),
+                ("e", old + [AgentProtocolCompatibility.peeredSite], .ok),
+            ] {
+                _ = try await fixture.builder.registerAgent(
+                    on: fixture.app, named: name, protocolCapabilities: capabilities, siteID: elsewhere.requireID())
+                let agent = try #require(
+                    try await Agent.query(on: fixture.app.db).filter(\.$name == name).first())
+                try await Site.query(on: fixture.app.db).filter(\.$id == elsewhere.requireID())
+                    .set(\.$networkControllerAgent.$id, to: nil).update()
+                let join = try await fixture.send(
+                    .POST, "agents/\(try agent.requireID())", body: String?.none)
+                #expect(join.status == status, "\(join.body.string)")
+            }
         }
     }
 

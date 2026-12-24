@@ -152,6 +152,20 @@ struct SharedUplinkAddressTests {
         #expect(!steps.contains { "\($0)".contains("strato-vip6") })
     }
 
+    @Test("A card without an address near the shared IPv6 address takes part with IPv4 only")
+    func otherCardForIPv6() throws {
+        // eth1 has the IPv6 network, and the hosts share both addresses on eth0.
+        let eth1 = """
+            ,{"ifname":"eth1","flags":["UP"],"address":"52:54:00:00:00:03",
+              "addr_info":[{"local":"2001:db8:60::11","prefixlen":64,"scope":"global"}]}
+            """
+        let plan = plan(try target(shared6: "2001:db8:60::10"), routing: try routing(eth1 + Self.macvlan6))
+        #expect(plan.problem?.contains("The network card eth0 has no address in the subnet") == true)
+        #expect(sharedSteps(plan.before) == [.ip(["link", "del", "dev", "strato-vip6"])])
+        #expect(sharedSteps(plan.after).contains(.ip(["link", "set", "dev", "strato-vip4", "up"])))
+        #expect(!sharedSteps(plan.after).contains { "\($0)".contains("strato-vip6") })
+    }
+
     @Test("A host in another subnet says so")
     func otherSubnet() throws {
         let plan = plan(try target(shared: "192.168.60.10", shared6: nil), routing: try routing())

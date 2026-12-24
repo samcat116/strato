@@ -17,7 +17,7 @@ enum SiteUplinkService {
         guard let site = try await Site.find(siteID, on: db), let kind = site.uplinkType,
             let gateway = site.uplinkGateway
         else { return nil }
-        let hosts = try await hosts(of: siteID, on: db)
+        let hosts = try await hosts(of: siteID, type: kind, on: db)
         let shared = site.uplinkSharedAddress.flatMap(IPv4Address.init)
         // The oldest hosts, so that a new one changes no session between the
         // others.
@@ -73,15 +73,24 @@ enum SiteUplinkService {
         /// Whether the host can be a gateway now. An agent that is only
         /// disconnected doesn't count against it: OVN runs without the agent, and
         /// notices by itself when the host is gone.
-        var canCarryTraffic: Bool { !administrativelyOffline && uplinkReady == true && chassisName != nil }
+        var canCarryTraffic: Bool {
+            !administrativelyOffline && uplinkReady == true && chassisName != nil && supported != false
+        }
     }
 
-    private static func hosts(of siteID: UUID, on db: any Database) async throws -> [Host] {
+    /// The capability that an agent needs to use a site's settings.
+    private static func capability(for type: SiteUplinkKind?) -> String {
+        type == .peered ? AgentProtocolCompatibility.peeredSite : AgentProtocolCompatibility.siteUplink
+    }
+
+    private static func hosts(
+        of siteID: UUID, type: SiteUplinkKind?, on db: any Database
+    ) async throws -> [Host] {
         guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
         return try await sql.raw(
             """
             SELECT id, name, protocol_capabilities::jsonb
-                @> to_jsonb(\(bind: AgentProtocolCompatibility.siteUplink)::text) AS supported,
+                @> to_jsonb(\(bind: capability(for: type))::text) AS supported,
                 ovn_chassis_name AS "chassisName", uplink_ready AS "uplinkReady",
                 administratively_offline AS "administrativelyOffline",
                 host_addresses AS "hostAddresses", COALESCE(created_at, 'epoch') AS "createdAt"
@@ -133,6 +142,23 @@ enum SiteUplinkService {
         return result
     }
 
+    private static func tooOldForPeering(_ names: [String]) -> String {
+        "These hosts run an agent that is too old for a peered site, so the other hosts can't reach their floating "
+            + "IPs: \(names.joined(separator: ", ")). Update those agents."
+    }
+
+    /// Refuses a host whose agent can't exchange routes with the others.
+    static func assertCanJoin(_ site: Site, agentID: UUID, on db: any Database) async throws {
+        guard site.uplinkType == .peered, let sql = db as? any SQLDatabase else { return }
+        let outdated = try await sql.raw(
+            """
+            SELECT name FROM agents WHERE id = \(bind: agentID) AND NOT protocol_capabilities::jsonb
+                @> to_jsonb(\(bind: capability(for: .peered))::text)
+            """
+        ).first(decodingColumn: "name", as: String.self)
+        if let outdated { throw Abort(.conflict, reason: tooOldForPeering([outdated])) }
+    }
+
     private static func sharedAddresses(_ request: UpdateSiteUplinkRequest) throws -> (String?, String?) {
         guard request.type == .peered else {
             guard request.sharedAddress == nil, request.sharedAddress6 == nil else {
@@ -168,7 +194,7 @@ enum SiteUplinkService {
         guard let site = try await Site.find(siteID, on: db) else {
             throw Abort(.notFound, reason: "Site no longer exists")
         }
-        let hosts = try await hosts(of: siteID, on: db)
+        let hosts = try await hosts(of: siteID, type: request.type, on: db)
         if let hostIDs = request.gatewayHostIds {
             let members = Set(hosts.map(\.id))
             if let stranger = hostIDs.first(where: { !members.contains($0) }) {
@@ -187,8 +213,14 @@ enum SiteUplinkService {
             site.uplinkPeerSecret = try secrets.encrypt(SecureToken.generate())
         }
         try assertRangeFits(site)
-        try SiteUplinkPeering.assertFits(
-            site, hosts: hosts.map(\.peer), pools: try await addressPools(of: site, on: db))
+        try SiteUplinkPeering.assertOutside(try await addressPools(of: site, on: db), site: site)
+        if request.type == .peered {
+            let outdated = hosts.filter { $0.supported == false }.map(\.name)
+            guard outdated.isEmpty else {
+                throw Abort(.conflict, reason: tooOldForPeering(outdated))
+            }
+        }
+        try SiteUplinkPeering.assertFits(site, hosts: hosts.map(\.peer))
         if let gateway = site.gatewayAddress?.description {
             let taken = try await FloatingIP.query(on: db).filter(\.$address == gateway)
                 .join(FloatingIPPool.self, on: \FloatingIP.$pool.$id == \FloatingIPPool.$id)
@@ -232,14 +264,16 @@ enum SiteUplinkService {
 
     static func response(for siteID: UUID, on db: any Database) async throws -> SiteUplinkResponse {
         guard let site = try await Site.find(siteID, on: db) else { throw Abort(.notFound) }
-        let hosts = try await hosts(of: siteID, on: db)
+        let hosts = try await hosts(of: siteID, type: site.uplinkType, on: db)
         var warnings: [String] = []
         if site.uplinkType != nil {
             let outdated = hosts.filter { $0.supported == false }.map(\.name)
             if !outdated.isEmpty {
                 warnings.append(
-                    "These hosts run an agent that is too old for the site's uplink settings and keep using their own: "
-                        + "\(outdated.joined(separator: ", ")). Update those agents.")
+                    site.uplinkType == .peered
+                        ? tooOldForPeering(outdated)
+                        : "These hosts run an agent that is too old for the site's uplink settings and keep using "
+                            + "their own: \(outdated.joined(separator: ", ")). Update those agents.")
             }
             if !hosts.isEmpty, !hosts.contains(where: { isGatewayHost($0.id, at: site) }) {
                 warnings.append(

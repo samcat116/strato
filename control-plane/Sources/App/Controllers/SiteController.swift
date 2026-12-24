@@ -455,6 +455,7 @@ struct SiteController: RouteCollection {
                             "Agent hosts \(hostedSandboxes) sandbox(es); delete them before changing its site")
                 }
                 try await VMMigration.requireNoneActive(on: agent, before: "changing its site", db: db)
+                try await SiteUplinkService.assertCanJoin(site, agentID: agentId, on: db)
             }
 
             agent.$site.id = targetSiteId

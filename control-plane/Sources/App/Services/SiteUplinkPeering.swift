@@ -53,8 +53,10 @@ enum SiteUplinkPeering {
         }
     }
 
-    /// Refuses settings that can't work with the site's current hosts and ranges.
-    static func assertFits(_ site: Site, hosts: [Host], pools: [String]) throws {
+    /// Refuses address ranges for VMs that the shared address is in, together with
+    /// those that the site already has. For every change of a range or of the
+    /// settings.
+    static func assertOutside(_ pools: [String], site: Site) throws {
         guard site.uplinkType == .peered, let shared = site.uplinkSharedAddress.flatMap(IPv4Address.init) else {
             return
         }
@@ -72,6 +74,14 @@ enum SiteUplinkPeering {
                         + "belongs to the site's VMs")
             }
         }
+    }
+
+    /// Refuses settings that can't work with the site's current hosts.
+    static func assertFits(_ site: Site, hosts: [Host]) throws {
+        guard site.uplinkType == .peered, let shared = site.uplinkSharedAddress.flatMap(IPv4Address.init) else {
+            return
+        }
+        let shared6 = site.uplinkSharedAddress6.flatMap(IPv6Address.init)
         // First, because such a host looks like one without an address of its own.
         for host in hosts {
             let own = (host.addresses ?? []).compactMap { $0.split(separator: "/").first }

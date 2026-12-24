@@ -66,7 +66,10 @@ reports the shared address as such instead of the assigned one.
 the move when all its agents have it.
 `network/site-uplink-v1` (STR-433) says the agent takes its uplink from
 `site_uplink`. The control plane sends that field to every agent, and lists the
-hosts whose agent would ignore it. UUID strings are validated and
+hosts whose agent would ignore it.
+`network/peered-site-v1` (STR-447) says the agent exchanges routes with the other
+hosts of a peered site. A host whose agent lacks it can't join such a site through
+the API, and is never a gateway host there. UUID strings are validated and
 canonicalized throughout nested messages at binary encode/decode boundaries,
 preserving the case-insensitive identity semantics of the former UUID models
 without dropping unknown Protobuf fields. Stored-manifest quarantine and salvage

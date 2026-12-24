@@ -1248,7 +1248,11 @@ passes each packet on to the host that it is for.
   between two hosts couldn't know which of them has a floating IP. Agents report their
   hosts' addresses in each heartbeat. The control plane refuses the settings with the
   names of the hosts that don't fit, and warns about one that joins or moves later.
-  That host takes no part.
+  That host takes no part. With IPv6, both addresses have to be on the same network
+  card of each host. A host where they aren't says so and takes part with IPv4 only.
+- **Agent version.** The control plane refuses the type while a host's agent lacks
+  `network/peered-site-v1`, and doesn't let such a host join through the API. One that
+  enrolls into the site is named in a warning and is never a gateway host.
 - **Routes between hosts.** The hosts have BGP sessions with each other over IPv4, for
   both address families, in AS 64512, which never leaves the site. The two hosts that
   joined first are route reflectors. Up to 8 hosts, every pair has a session as well,

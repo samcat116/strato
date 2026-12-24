@@ -395,7 +395,12 @@ public struct HostUplinkPlan: Sendable, Equatable {
     /// has it on another card.
     private mutating func planSharedAddress(state: HostUplinkState, read: (String) -> String?) {
         let card = routed?.sharedCard(on: state.routing)
-        let kept = card == nil ? [] : routed?.shared?.wanted.map(\.device) ?? []
+        var kept: [String] = []
+        if let card, let shared = routed?.shared {
+            kept = shared.wanted.map(\.device).filter {
+                $0 != SharedUplinkAddress.device6 || shared.hasIPv6(card, on: state.routing)
+            }
+        }
         for device in SharedUplinkAddress.devices where state.routing.links[device] != nil && !kept.contains(device) {
             before.append(.ip(["link", "del", "dev", device]))
         }
@@ -541,6 +546,12 @@ public struct HostUplinkPlan: Sendable, Equatable {
             problem = "This host has no default route. Name its upstream links in [host_uplink] links."
         } else if routed.gateway6 != nil, !HostNetworkStep.hasIPv6(read) {
             problem = "The site has an IPv6 gateway, and this host's kernel runs without IPv6. Only IPv4 works here."
+        } else if let shared = routed.shared, let address6 = shared.address6, let sharedCard,
+            !shared.hasIPv6(sharedCard, on: state.routing)
+        {
+            problem =
+                "The network card \(sharedCard) has no address in the subnet of the site's shared address \(address6). "
+                + "A host needs both shared addresses' networks on the same card. Only IPv4 works here."
         }
     }
 

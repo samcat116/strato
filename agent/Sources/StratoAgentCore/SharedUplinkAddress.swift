@@ -35,6 +35,13 @@ public struct SharedUplinkAddress: Sendable, Equatable {
         return last == 0 ? 255 : last
     }
 
+    /// Whether `card` is on the network of the shared IPv6 address too. The hosts
+    /// share both addresses on one card, and IPv6 can be on another one.
+    func hasIPv6(_ card: String, on host: HostRouting) -> Bool {
+        guard let address6 else { return true }
+        return host.addresses.contains { $0.device == card && IPv6CIDR($0.cidr)?.contains(address6) == true }
+    }
+
     /// The devices with the MAC addresses that VRRP prescribes, by which FRR
     /// finds them.
     var wanted: [(device: String, mac: String, cidr: String)] {
@@ -65,7 +72,8 @@ extension HostNetworkStep {
             if read(key) != value { steps.append(.set(key, value)) }
         }
         for (key, value) in sharedCardSettings { ensure(key(card), value) }
-        for (device, mac, cidr) in shared.wanted where device != SharedUplinkAddress.device6 || hasIPv6(read) {
+        let takesIPv6 = hasIPv6(read) && shared.hasIPv6(card, on: host)
+        for (device, mac, cidr) in shared.wanted where device != SharedUplinkAddress.device6 || takesIPv6 {
             let current = host.links[device]
             let isUsable = current?.mac == mac && current?.parent == card
             if current != nil, !isUsable { steps.append(.ip(["link", "del", "dev", device])) }
