@@ -107,6 +107,7 @@ struct CephRBDClusterTests {
         try await agent.deleteVolume(volumeId: base)
         #expect(try lab.images() == ["strato-volume-\(copy.lowercased())"])
         #expect(try lab.export(copy) == lab.image)
+        try await agent.deleteVolume(volumeId: copy)
     }
 }
 
