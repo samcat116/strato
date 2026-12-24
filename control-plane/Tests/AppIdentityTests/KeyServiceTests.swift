@@ -158,7 +158,9 @@ struct KeyServiceTests {
         }
     }
 
-    @Test("A key service that refuses or is down is not asked to create a signer", arguments: [400, 403, 429, 502, 503, 504])
+    @Test(
+        "A key service that refuses or is down is not asked to create a signer",
+        arguments: [400, 403, 429, 502, 503, 504])
     func outageCreatesNothing(status: Int) async throws {
         var environment = Environment.testing
         environment.arguments = ["vapor"]
