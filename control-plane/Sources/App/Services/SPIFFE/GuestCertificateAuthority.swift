@@ -57,6 +57,8 @@ enum GuestCertificateAuthorityError: Error, Equatable {
     case noSigner
     /// The order names a trust domain that isn't the organization's.
     case trustDomainMismatch
+    /// This installation has no key service.
+    case notConfigured
 }
 
 /// What came of asking a signer, as a metric label. Together with the
@@ -77,7 +79,7 @@ enum GuestSignerResult: String, Sendable, CaseIterable {
     init(_ error: any Error) {
         self =
             switch error {
-            case GuestCertificateAuthorityError.noSigner: .noSigner
+            case GuestCertificateAuthorityError.noSigner, GuestCertificateAuthorityError.notConfigured: .noSigner
             case GuestCertificateAuthorityError.trustDomainMismatch: .trustDomainMismatch
             case KeyServiceClient.Failure.status(let code, _): code < 500 ? .refused : .failed
             case KeyServiceClient.Failure.unreadableAnswer: .failed
@@ -181,14 +183,11 @@ struct KeyServiceCertificateAuthority: GuestCertificateAuthority {
 /// What an installation without a key service has.
 struct UnconfiguredCertificateAuthority: GuestCertificateAuthority {
     func prepare(organizationID: UUID, on db: any Database) async throws -> GuestSigner {
-        throw Abort(
-            .serviceUnavailable,
-            reason: "This installation has no key service, which certificates need. "
-                + "Set KEY_SERVICE_ADDRESS and KEY_SERVICE_SECRET")
+        throw GuestCertificateAuthorityError.notConfigured
     }
 
     func issue(_ order: GuestCertificateOrder, on db: any Database) async throws -> IssuedGuestCertificate {
-        throw GuestCertificateAuthorityError.noSigner
+        throw GuestCertificateAuthorityError.notConfigured
     }
 }
 

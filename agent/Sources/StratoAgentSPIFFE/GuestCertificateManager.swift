@@ -69,6 +69,13 @@ public actor GuestCertificateManager: GuestCredentialSource {
         public init(_ description: String) { self.description = description }
     }
 
+    /// The control plane sent something that isn't a certificate response.
+    public struct Unreadable: Error, CustomStringConvertible {
+        public let description: String
+
+        public init(_ description: String) { self.description = description }
+    }
+
     public typealias Issuer =
         @Sendable (GuestWorkload, GuestCertificateRequest) async throws -> GuestCertificateResponse
 
@@ -388,6 +395,7 @@ public actor GuestCertificateManager: GuestCredentialSource {
         } catch {
             if error is Withdrawn { outcome = .refused }
             if error is Unavailable { outcome = .unavailable }
+            if error is Unreadable { outcome = .rejected }
             throw error
         }
         outcome = .rejected

@@ -12,6 +12,7 @@ actor AgentMaintenanceLoop {
     var isShutDown = false
     var idleSuspensionCursor: UUID?
     private var autoUpdateTargetOverride: String?
+    private var organizationsWithTrustBundles: Set<UUID> = []
 
     /// An agent that hasn't been heard for longer than this is offline.
     static let staleHeartbeatSeconds = 60
@@ -106,6 +107,8 @@ actor AgentMaintenanceLoop {
         await checkStaleAgents(at: instant)
         await app.agentService.forgetQuietGuestIdentityReports()
         try checkTickPreconditions()
+        await recordGuestTrustBundles()
+        try checkTickPreconditions()
         await app.replicaBridge.verifySubscriptions()
         try checkTickPreconditions()
         await sweepStuckConvergence(at: instant)
@@ -152,6 +155,25 @@ actor AgentMaintenanceLoop {
         try checkTickPreconditions()
         do { try await VMExecSessionLimits.prune(on: app.db) } catch {
             app.logger.warning("Could not prune expired VM exec presence: \(error)")
+        }
+    }
+
+    /// Every replica reads these from the database, so that all export the same
+    /// and none keeps an organization that another one deleted.
+    func recordGuestTrustBundles(factory: (any MetricsFactory)? = nil) async {
+        do {
+            let domains = try await OrgTrustDomain.query(on: app.db).filter(\.$phase == .active).all()
+            for domain in domains {
+                Telemetry.recordGuestTrustBundle(
+                    organizationID: domain.organizationID, sequence: domain.bundleSequence, factory: factory)
+            }
+            let current = Set(domains.map(\.organizationID))
+            for gone in organizationsWithTrustBundles.subtracting(current) {
+                Telemetry.removeGuestTrustBundle(organizationID: gone, factory: factory)
+            }
+            organizationsWithTrustBundles = current
+        } catch {
+            app.logger.warning("Could not read the organizations' trust bundles for metrics: \(error)")
         }
     }
 

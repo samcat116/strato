@@ -400,7 +400,6 @@ struct OrganizationController: RouteCollection {
             await GuestIdentityAudit.signerChanged(
                 .retired, organizationID: organizationID, trustDomain: retiredSigner.trustDomain,
                 bundleSequence: retiredSigner.bundleSequence, req: req)
-            Telemetry.removeGuestTrustBundle(organizationID: organizationID)
         }
         if removed > 0 {
             await req.application.announcePolicySetChange()

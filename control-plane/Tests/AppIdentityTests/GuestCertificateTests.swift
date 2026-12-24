@@ -340,6 +340,24 @@ struct GuestCertificateTests {
         }
     }
 
+    @Test("An event that the full audit queue dropped is written with the next renewal")
+    func droppedEventIsRepeated() async throws {
+        try await withFixture { app, port, fixture in
+            try await turnOn(fixture, on: app)
+            let vm = "vms/\(try fixture.vm.requireID())"
+            let working = app.audit
+            var config = AuditConfig.fromConfiguration(app.controlPlaneConfiguration)
+            config.synchronousWrites = false
+            config.maxQueueBytes = 1
+            app.audit = AuditService(app: app, config: config)
+            #expect(try await ask(app, port, vm).status == .ok)
+            app.audit = working
+            #expect(try await events(app, .guestIdentityMinted).isEmpty)
+            for _ in 0..<2 { #expect(try await ask(app, port, vm).status == .ok) }
+            #expect(try await events(app, .guestIdentityMinted).count == 1)
+        }
+    }
+
     @Test("A signer outage is not audited, and neither is the renewal after it")
     func outageIsNotAudited() async throws {
         try await withFixture { app, port, fixture in
@@ -514,6 +532,12 @@ struct GuestCertificateTests {
                 let answer = try await toggle(app, "vms/\(try fixture.vm.requireID())", true, token: fixture.token)
                 #expect(answer.status == .serviceUnavailable)
             }
+            // An installation without one says which settings are missing.
+            let refusal = await #expect(throws: Abort.self) {
+                try await GuestCertificatePolicy.signer(
+                    forProject: fixture.vm.$project.id, authority: UnconfiguredCertificateAuthority(), on: app.db)
+            }
+            #expect(refusal?.reason.contains("KEY_SERVICE_ADDRESS") == true)
             #expect(
                 try await WorkloadRegistration.query(on: app.db)
                     .filter(\.$certificateIssuanceEnabled == true).count() == 0)

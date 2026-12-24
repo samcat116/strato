@@ -152,6 +152,7 @@ struct KeyServiceTests {
     @Test("The metric tells a signer's failure from the key service's")
     func classifiesFailures() async throws {
         #expect(GuestSignerResult(GuestCertificateAuthorityError.noSigner) == .noSigner)
+        #expect(GuestSignerResult(GuestCertificateAuthorityError.notConfigured) == .noSigner)
         #expect(GuestSignerResult(KeyServiceClient.Failure.status(400, [])) == .refused)
         #expect(GuestSignerResult(KeyServiceClient.Failure.status(503, ["sealed"])) == .failed)
         #expect(GuestSignerResult(CancellationError()) == .internalError)

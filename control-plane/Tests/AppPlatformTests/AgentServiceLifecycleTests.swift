@@ -127,6 +127,27 @@ final class AgentServiceLifecycleTests {
         }
     }
 
+    @Test("every replica exports the trust bundles in the database, and drops a deleted organization's")
+    func guestTrustBundleMetrics() async throws {
+        try await withTestApp { app in
+            let domain = OrgTrustDomain()
+            domain.organizationID = UUID()
+            domain.trustDomain = "org-1.strato.local"
+            domain.phase = .active
+            domain.bundleSequence = 4
+            try await domain.save(on: app.db)
+            let organization = [("organization_id", domain.organizationID.uuidString.lowercased())]
+            let loop = AgentMaintenanceLoop(app: app, interval: .seconds(3600))
+            let metrics = TestMetrics()
+            await loop.recordGuestTrustBundles(factory: metrics)
+            #expect(try metrics.expectGauge("strato_guest_trust_bundle_sequence", organization).lastValue == 4)
+            // As another replica would.
+            try await OrgTrustDomain.retire(organizationID: domain.organizationID, on: app.db)
+            await loop.recordGuestTrustBundles(factory: metrics)
+            #expect(metrics.recorders.isEmpty)
+        }
+    }
+
     @Test("app shutdown cancels the agent maintenance heartbeat loop")
     func shutdownCancelsHeartbeat() async throws {
         let app = try await Application.makeForTesting()

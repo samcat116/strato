@@ -144,7 +144,6 @@ struct AgentGuestCertificateController: RouteCollection {
                 on: req.db)
             Telemetry.recordGuestSignerRequest(
                 .sign, organizationID: organizationID, result: .ok, elapsed: .now - started)
-            Telemetry.recordGuestTrustBundle(organizationID: organizationID, sequence: issued.bundleSequence)
             return (body, identity, issued)
         } catch {
             Telemetry.recordGuestSignerRequest(
@@ -221,6 +220,17 @@ struct AgentGuestCertificateController: RouteCollection {
             Telemetry.recordGuestCertificate(
                 kind: kind.rawValue, outcome: refusal?.rawValue ?? "issued", elapsed: .now - started)
         }
+
+        /// Not the text that the agent sent, which could be anything.
+        var guestKey: String {
+            "\(kind.rawValue):\(UUID(uuidString: guestID)?.uuidString.lowercased() ?? "invalid")"
+        }
+
+        /// What makes one answer different from another.
+        func outcome(_ refusal: GuestIdentityRefusal?) -> String {
+            [refusal?.rawValue ?? "issued", placementGeneration.map(String.init) ?? "", spiffeID ?? ""]
+                .joined(separator: "|")
+        }
     }
 
     /// Every answer is counted and logged. The audit trail gets the ones that
@@ -241,10 +251,22 @@ struct AgentGuestCertificateController: RouteCollection {
             metadata: metadata.mapValues { .string($0) }
                 .merging(["strato.\(attempt.kind.rawValue).id": .string(attempt.guestID)]) { $1 })
 
-        guard await isWorthAuditing(attempt, refusal: refusal, req: req) else { return }
+        // A signer that can't be used and an agent that asks too often say nothing
+        // about the guest, and would come once for every guest there is. They
+        // don't count as an answer here either, so a guest that goes on as before
+        // when they are over isn't news.
+        guard refusal != .signerUnavailable, refusal != .rateLimited else { return }
+        // A renewal repeats the last answer: same outcome, placement and name.
+        let coordination = req.application.coordination
+        let guest = attempt.guestKey, outcome = attempt.outcome(refusal)
+        guard
+            await coordination.isNewGuestCertificateOutcome(
+                agentKey: attempt.caller, guest: guest, outcome: outcome)
+        else { return }
+
         metadata["outcome"] = refusal == nil ? "issued" : "refused"
         metadata["correlationID"] = GuestIdentityAudit.correlationID(of: req)
-        await req.audit.record(
+        let isRecorded = await req.audit.record(
             AuditRecord(
                 eventType: (refusal == nil ? AuditEventType.guestIdentityMinted : .guestIdentityRefused).rawValue,
                 username: attempt.caller,
@@ -257,24 +279,9 @@ struct AgentGuestCertificateController: RouteCollection {
                 action: "mint_x509_svid",
                 sourceIP: req.auditClientIP,
                 metadata: metadata))
-    }
-
-    /// A renewal repeats the last answer: same outcome, placement and name.
-    ///
-    /// A signer that can't be used and an agent that asks too often say nothing
-    /// about the guest, and would come once for every guest there is. Metrics
-    /// and the log have them, and they don't count as an answer here, so a guest
-    /// that goes on as before when they are over isn't news either.
-    private func isWorthAuditing(
-        _ attempt: Attempt, refusal: GuestIdentityRefusal?, req: Request
-    ) async -> Bool {
-        if refusal == .signerUnavailable || refusal == .rateLimited { return false }
-        // Not the text that the agent sent, which could be anything.
-        let guest = UUID(uuidString: attempt.guestID)?.uuidString.lowercased() ?? "invalid"
-        let outcome = [
-            refusal?.rawValue ?? "issued", attempt.placementGeneration.map(String.init) ?? "", attempt.spiffeID ?? "",
-        ].joined(separator: "|")
-        return await req.application.coordination.isNewGuestCertificateOutcome(
-            agentKey: attempt.caller, guest: "\(attempt.kind.rawValue):\(guest)", outcome: outcome)
+        if !isRecorded {
+            await coordination.forgetGuestCertificateOutcome(
+                agentKey: attempt.caller, guest: guest, outcome: outcome)
+        }
     }
 }

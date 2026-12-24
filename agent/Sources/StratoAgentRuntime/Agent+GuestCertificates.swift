@@ -19,6 +19,8 @@ extension Agent {
             } catch let refusal as MTLSArtifactDownloader.GuestCertificateRefusal {
                 throw GuestCertificateManager.Withdrawn(status: refusal.status)
                     ?? GuestCertificateManager.Unavailable(refusal.description)
+            } catch let answer as MTLSArtifactDownloader.UnreadableGuestCertificate {
+                throw GuestCertificateManager.Unreadable(answer.description)
             }
         }
     }

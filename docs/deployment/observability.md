@@ -337,7 +337,7 @@ The control plane's own view, summed across replicas (the bundle sequence with
 | `strato_guest_certificate_duration_seconds` | timer | `guest`, `outcome` | How long the answer took, with the key service's part |
 | `strato_guest_signer_requests_total` | counter | `organization_id`, `operation` = `prepare` \| `sign`, `result` = `ok` \| `no_signer` \| `trust_domain_mismatch` \| `key_service_refused` \| `key_service_error` \| `key_service_unreachable` \| `internal_error` | An organization's signer was used, or prepared because someone turned certificates on |
 | `strato_guest_signer_request_duration_seconds` | timer | `operation`, `result` | The same, without the organization |
-| `strato_guest_trust_bundle_sequence` | gauge | `organization_id` | The revision of the organization's roots when a certificate was last signed. It rises if the key service had to make a new signer |
+| `strato_guest_trust_bundle_sequence` | gauge | `organization_id` | The revision of the organization's roots. It rises if the key service had to make a new signer |
 | `strato_guest_identity_mints_total` | counter | `outcome` | A guest JWT-SVID was minted or refused |
 
 What each host reports in its heartbeat. Agents have no metrics endpoint, so the

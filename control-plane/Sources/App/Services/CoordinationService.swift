@@ -868,7 +868,7 @@ actor CoordinationService {
     /// Keyed by the agent too: a host that asks for a guest it doesn't have
     /// must not make the answers to the right host look new.
     func isNewGuestCertificateOutcome(agentKey: String, guest: String, outcome: String) async -> Bool {
-        let key = "guestcert:agent:\(agentKey):\(guest)"
+        let key = Self.guestCertificateOutcomeKey(agentKey: agentKey, guest: guest)
         do {
             return try await storeCall {
                 try await self.store.swapValue(
@@ -880,6 +880,25 @@ actor CoordinationService {
                 metadata: ["strato.agent.identity": .string(agentKey), "error": .string("\(error)")])
             return true
         }
+    }
+
+    /// Take back that an outcome was seen, because its audit event was dropped.
+    /// The next answer like it is then new again.
+    func forgetGuestCertificateOutcome(agentKey: String, guest: String, outcome: String) async {
+        do {
+            try await storeCall {
+                try await self.store.deleteValue(
+                    Self.guestCertificateOutcomeKey(agentKey: agentKey, guest: guest), ifEquals: outcome)
+            }
+        } catch {
+            logger.warning(
+                "Could not forget a guest certificate outcome whose audit event was dropped",
+                metadata: ["strato.agent.identity": .string(agentKey), "error": .string("\(error)")])
+        }
+    }
+
+    private static func guestCertificateOutcomeKey(agentKey: String, guest: String) -> String {
+        "guestcert:agent:\(agentKey):\(guest)"
     }
 
     // MARK: Singleton sweeps

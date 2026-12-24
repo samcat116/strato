@@ -736,16 +736,20 @@ final class AuditService: Sendable {
 
     /// Record an event. Returns as soon as the event is buffered unless
     /// `AUDIT_SYNCHRONOUS` is set, in which case every backend is awaited.
-    func record(_ record: AuditRecord) async {
-        guard isEnabled else { return }
+    ///
+    /// False if the event was dropped because the queue is full, for a producer
+    /// that would otherwise not record the same fact again.
+    @discardableResult
+    func record(_ record: AuditRecord) async -> Bool {
+        guard isEnabled else { return true }
         guard !config.synchronousWrites else {
             // This explicit compatibility/testing mode remains one inline
             // attempt: opting into synchronous delivery must not add an
             // eleven-second retry budget to an API request.
             await deliverSynchronously([record])
-            return
+            return true
         }
-        await enqueue(record)
+        return await enqueue(record)
     }
 
     /// Record a fact whose producer must never wait on audit availability.
@@ -760,7 +764,8 @@ final class AuditService: Sendable {
         await enqueue(record)
     }
 
-    private func enqueue(_ record: AuditRecord) async {
+    @discardableResult
+    private func enqueue(_ record: AuditRecord) async -> Bool {
         switch await queue.enqueue(record) {
         case .shed(let total, let reason):
             let cause: Telemetry.SecurityRecordLossCause =
@@ -787,6 +792,7 @@ final class AuditService: Sendable {
                         "max_batch_bytes": .stringConvertible(config.maxBatchBytes),
                     ])
             }
+            return false
         case .enqueued(let startDrain):
             // Tracked by the background-task registry so shutdown drains the
             // buffer before Fluent tears its pools down. The drain runs with no
@@ -799,6 +805,7 @@ final class AuditService: Sendable {
                     await ServiceContext.$current.withValue(nil) { await drainQueue() }
                 }
             }
+            return true
         }
     }
 

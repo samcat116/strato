@@ -186,9 +186,8 @@ extension GuestCertificatePolicy {
             let signer = try await authority.prepare(organizationID: organizationID, on: db)
             Telemetry.recordGuestSignerRequest(
                 .prepare, organizationID: organizationID, result: .ok, elapsed: .now - started)
-            Telemetry.recordGuestTrustBundle(organizationID: organizationID, sequence: signer.bundleSequence)
             return (organizationID, signer)
-        } catch let error where !(error is any AbortError) {
+        } catch {
             Telemetry.recordGuestSignerRequest(
                 .prepare, organizationID: organizationID, result: GuestSignerResult(error), elapsed: .now - started)
             db.logger.error(
@@ -196,6 +195,12 @@ extension GuestCertificatePolicy {
                 metadata: [
                     "organizationId": .string(organizationID.uuidString), "error": .string(String(reflecting: error)),
                 ])
+            guard error as? GuestCertificateAuthorityError != .notConfigured else {
+                throw Abort(
+                    .serviceUnavailable,
+                    reason: "This installation has no key service, which certificates need. "
+                        + "Set KEY_SERVICE_ADDRESS and KEY_SERVICE_SECRET")
+            }
             throw Abort(.serviceUnavailable, reason: "The key service could not be used. Try again later")
         }
     }
