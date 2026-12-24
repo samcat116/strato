@@ -1415,19 +1415,6 @@ public actor FirecrackerClient {
         #endif
     }
 
-    private static func processStillMatches(_ snapshot: VMProcessSnapshot) throws -> Bool {
-        try processStillMatches(pid: snapshot.info.pid, startTime: snapshot.startTime)
-    }
-
-    private static func processStillMatches(pid: Int32, startTime expectedStartTime: UInt64) throws -> Bool {
-        guard let stat = try readProcFile("/proc/\(pid)/stat") else { return false }
-        guard let observedStartTime = parseProcStartTime(String(decoding: stat, as: UTF8.self)) else {
-            throw FirecrackerError.processInspectionFailed(
-                "could not revalidate start time for pid \(pid)")
-        }
-        return observedStartTime == expectedStartTime
-    }
-
     static func parseCommandLine(_ data: Data) -> [String] {
         data.split(separator: 0).map { String(decoding: $0, as: UTF8.self) }
     }
@@ -1541,13 +1528,6 @@ public actor FirecrackerClient {
             return true
         }
         return args.contains("--id=\(vmId)")
-    }
-
-    /// Sends SIGTERM to a re-adopted Firecracker process.
-    static func terminate(pid: Int32) {
-        #if os(Linux) || canImport(Darwin)
-        _ = kill(pid, SIGTERM)
-        #endif
     }
 
     /// Sends SIGKILL to a Firecracker process that ignored SIGTERM.

@@ -101,7 +101,10 @@ final class HierarchyIntegrationTests {
             #expect(apiProject.$organizationalUnit.id == backend.id)
 
             // Test hierarchy navigation
-            let engineeringProjects = try await engineering.getAllProjects(on: app.db)
+            let folderIDs = [engineering.id!] + (try await engineering.descendants(on: app.db).compactMap(\.id))
+            let engineeringProjects = try await Project.query(on: app.db)
+                .filter(\.$organizationalUnit.$id ~~ folderIDs)
+                .all()
             #expect(engineeringProjects.count == 2)
             #expect(engineeringProjects.contains { $0.name == "API Service" })
             #expect(engineeringProjects.contains { $0.name == "Web App" })
@@ -210,11 +213,12 @@ final class HierarchyIntegrationTests {
             }
 
             // Test bulk retrieval
-            let allProjects = try await testOrganization.getAllProjects(on: app.db)
+            let allProjects = try await Project.all(
+                inOrganization: testOrganization.requireID(), folders: ous.map { try $0.requireID() }, on: app.db)
             #expect(allProjects.count >= 5)
 
             // Test filtering by OU
-            let firstOUProjects = try await ous[0].getAllProjects(on: app.db)
+            let firstOUProjects = try await ous[0].$projects.query(on: app.db).all()
             #expect(firstOUProjects.count >= 1)
             #expect(firstOUProjects.first?.name.contains("Department 1") == true)
         }

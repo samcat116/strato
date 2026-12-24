@@ -21,7 +21,7 @@ struct TapInterfaceNameTests {
             String(repeating: "a", count: 256),  // pathologically long
         ]
         for vmId in vmIds {
-            let name = tapInterfaceName(for: vmId)
+            let name = tapInterfaceName(for: vmId, nicIndex: 0)
             #expect(name.count <= 15, "'\(name)' exceeds IFNAMSIZ for vmId '\(vmId)'")
             #expect(name.hasPrefix("tap"))
         }
@@ -30,7 +30,9 @@ struct TapInterfaceNameTests {
     @Test("NIC 0 keeps the historical vmId-only name; higher indices differ but stay within limits")
     func perNICNames() {
         let vmId = "550e8400-e29b-41d4-a716-446655440000"
-        #expect(tapInterfaceName(for: vmId, nicIndex: 0) == tapInterfaceName(for: vmId))
+        // A fixed expectation guards against an accidental change to the digest,
+        // which would strand devices created by an earlier agent build.
+        #expect(tapInterfaceName(for: vmId, nicIndex: 0) == "tap0000e83a5048")
 
         var seen: Set<String> = []
         for index in 0..<8 {
@@ -44,18 +46,16 @@ struct TapInterfaceNameTests {
 
     @Test("TAP name is stable for the same vmId (survives process restarts)")
     func tapNameIsStable() {
-        // A fixed expectation guards against an accidental change to the digest,
-        // which would strand devices created by an earlier agent build.
         let vmId = "550e8400-e29b-41d4-a716-446655440000"
-        let first = tapInterfaceName(for: vmId)
-        let second = tapInterfaceName(for: vmId)
+        let first = tapInterfaceName(for: vmId, nicIndex: 0)
+        let second = tapInterfaceName(for: vmId, nicIndex: 0)
         #expect(first == second)
     }
 
     @Test("Distinct vmIds produce distinct TAP names")
     func tapNamesAreDistinct() {
         let vmIds = (0..<1000).map { "vm-\($0)" }
-        let names = Set(vmIds.map { tapInterfaceName(for: $0) })
+        let names = Set(vmIds.map { tapInterfaceName(for: $0, nicIndex: 0) })
         #expect(names.count == vmIds.count)
     }
 
@@ -127,7 +127,7 @@ struct TapInterfaceNameTests {
             return  // requires root / CAP_NET_ADMIN
         }
 
-        let name = tapInterfaceName(for: "integration-\(UUID().uuidString)")
+        let name = tapInterfaceName(for: "integration-\(UUID().uuidString)", nicIndex: 0)
 
         // Create, verify present.
         #expect(runIP(["tuntap", "add", "dev", name, "mode", "tap"]) == 0)

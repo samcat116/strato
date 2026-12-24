@@ -256,25 +256,4 @@ struct MockStorageBackendTests {
             attachment: .file(path: attachment.filePath, format: DiskFormat(volumePath: attachment.filePath)))
         #expect(info.virtualSize == 1024)
     }
-
-    @Test("materializeDisk reports the requested path and format without writing it")
-    func materialize() async throws {
-        let sut = backend(root: "/tmp/x")
-        let path = "/var/lib/strato/vms/vm-1/rootfs.raw"
-        let attachment = try await sut.materializeDisk(
-            at: path, from: imageInfo(kind: .rootfs), format: .raw, artifactKind: .rootfs)
-        #expect(attachment.filePath == path)
-        #expect(attachment.fileFormat == .raw)
-        #expect(!FileManager.default.fileExists(atPath: path))
-    }
-
-    @Test("materializeDisk rejects a missing requested artifact")
-    func missingMaterializationArtifact() async throws {
-        let sut = backend(root: "/tmp/x")
-        await #expect(throws: StorageBackendError.self) {
-            try await sut.materializeDisk(
-                at: "/var/lib/strato/vms/vm-1/rootfs.raw",
-                from: imageInfo(), format: .raw, artifactKind: .rootfs)
-        }
-    }
 }

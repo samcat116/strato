@@ -30,14 +30,6 @@ private actor FailingVolumeInfoBackend: StorageBackend {
             artifactKind: artifactKind)
     }
 
-    func materializeDisk(
-        at path: String, from imageInfo: ImageInfo, format: DiskFormat,
-        artifactKind: ArtifactKind
-    ) async throws -> DiskAttachment {
-        try await backend.materializeDisk(
-            at: path, from: imageInfo, format: format, artifactKind: artifactKind)
-    }
-
     func deleteVolume(volumeId: String) async throws {
         try await backend.deleteVolume(volumeId: volumeId)
     }

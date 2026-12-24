@@ -213,15 +213,6 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         return finalAttachment
     }
 
-    public func materializeDisk(
-        at path: String, from imageInfo: ImageInfo, format: DiskFormat, artifactKind: ArtifactKind
-    ) async throws -> DiskAttachment {
-        try beginOperation()
-        defer { endOperation() }
-        throw StorageBackendError.createFailed(
-            "Ceph RBD materialization requires a managed volume id, not path '\(path)'")
-    }
-
     public func deleteVolume(volumeId: String) async throws {
         try beginOperation()
         defer { endOperation() }

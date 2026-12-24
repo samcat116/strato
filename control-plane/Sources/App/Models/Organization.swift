@@ -145,34 +145,6 @@ struct OrganizationMemberResponse: Content {
 
 // MARK: - Helper Methods
 
-extension Organization {
-    /// Get all projects in this organization (including those in OUs).
-    ///
-    /// Two flat queries, not a tree walk: a project hangs off exactly one of an
-    /// organization or a folder (`Project.validate`), and every folder
-    /// denormalizes the organization it belongs to (issue #692).
-    func getAllProjects(on db: Database) async throws -> [Project] {
-        guard let organizationID = id else { return [] }
-        let folderIDs = try await OrganizationalUnit.query(on: db)
-            .filter(\.$organization.$id == organizationID)
-            .all(\.$id)
-            .compactMap { $0 }
-        return try await Project.all(inOrganization: organizationID, folders: folderIDs, on: db)
-    }
-
-}
-
-extension OrganizationalUnit {
-    /// Get all projects in this OU and its descendants
-    func getAllProjects(on db: Database) async throws -> [Project] {
-        let folderIDs = try await selfAndDescendantIDs(on: db)
-        guard !folderIDs.isEmpty else { return [] }
-        return try await Project.query(on: db)
-            .filter(\.$organizationalUnit.$id ~~ folderIDs)
-            .all()
-    }
-}
-
 extension Project {
     /// Every project of an organization, given the ids of its folders: those
     /// hanging directly off the organization plus those inside any folder.
