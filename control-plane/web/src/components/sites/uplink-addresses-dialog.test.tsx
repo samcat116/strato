@@ -67,10 +67,10 @@ describe("UplinkAddressesDialog", () => {
     await screen.findByText("Moved back: no answer from 192.0.2.40");
     expect(screen.getAllByText("On its own switch")).toHaveLength(1);
 
-    fireEvent.click(screen.getByRole("button", { name: "Move to shared switch" }));
+    fireEvent.click(screen.getByRole("button", { name: "Move to Shared Switch" }));
     await screen.findByText("Moving to the shared switch…");
     expect(move).toHaveBeenCalledWith("s1");
-    expect(screen.queryByRole("button", { name: "Move to shared switch" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Move to Shared Switch" })).toBeNull();
   });
 
   it("removes a range by emptying it, and shows the server's warning", async () => {

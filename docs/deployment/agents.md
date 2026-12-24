@@ -576,7 +576,7 @@ between gateway hosts and routed uplinks need the shared one.
    menu, **Uplink Addresses**. This changes the address of project routers and drops
    their open connections, so do it before the move and update static routes that
    point at the old address.
-3. In the same dialog, choose **Move to shared switch**, or call
+3. In the same dialog, choose **Move to Shared Switch**, or call
    `POST /api/sites/{id}/uplink-addresses/move`.
 
 The site's network controller moves one project at a time. Uplink addresses and
@@ -586,8 +586,8 @@ an open TCP connection survived. Traffic inside a project isn't affected.
 
 Each project is checked after its move. If one of its addresses stops answering, the
 project goes back to its own switch after 5 to 10 seconds, the dialog shows the
-reason, and the remaining projects wait. Fix the cause and choose **Move to shared
-switch** again. An agent that restarts, or a new network controller, finishes or
+reason, and the remaining projects wait. Fix the cause and choose **Move to Shared
+Switch** again. An agent that restarts, or a new network controller, finishes or
 takes back a move that was under way.
 
 A project isn't moved when its uplink address doesn't answer beforehand, or when

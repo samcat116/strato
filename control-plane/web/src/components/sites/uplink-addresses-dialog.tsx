@@ -143,7 +143,7 @@ export function UplinkAddressesDialog({
             disabled={move.isPending || isChanged}
             onClick={() => move.mutate()}
           >
-            Move to shared switch
+            Move to Shared Switch
           </Button>
         </div>
       )}
