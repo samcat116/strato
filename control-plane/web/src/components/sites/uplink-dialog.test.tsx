@@ -14,16 +14,23 @@ const host = (agentId: string, isGatewayHost = true) => ({
   canCarryTraffic: agentId !== "down",
 });
 
-function open(current: SiteUplink) {
+function open(current: SiteUplink, onClose = () => {}) {
   vi.spyOn(sitesApi, "getUplink").mockResolvedValue(current);
   const update = vi.spyOn(sitesApi, "updateUplink").mockResolvedValue(current);
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <UplinkDialog site={{ id: "s1", name: "Lab" } as Site} onClose={() => {}} />
+      <UplinkDialog site={{ id: "s1", name: "Lab" } as Site} onClose={onClose} />
     </QueryClientProvider>
   );
   return update;
 }
+const site = (current: Partial<SiteUplink>): SiteUplink => ({
+  staticRoutes: [],
+  hosts: [host("a")],
+  projectGateways: [],
+  warnings: [],
+  ...current,
+});
 const field = (label: string) => screen.getByLabelText<HTMLInputElement>(label);
 const save = () => screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
 
@@ -34,7 +41,7 @@ afterEach(() => {
 
 describe("UplinkDialog", () => {
   it("sets a gateway and lets every host carry traffic by default", async () => {
-    const update = open({ hosts: [host("a"), host("b")], projectGateways: [], warnings: [] });
+    const update = open(site({ hosts: [host("a"), host("b")] }));
     await waitFor(() => expect(field("IPv4 gateway").disabled).toBe(false));
     expect(save().disabled).toBe(true);
     fireEvent.change(field("IPv4 gateway"), { target: { value: " 192.0.2.1/24 " } });
@@ -46,6 +53,7 @@ describe("UplinkDialog", () => {
 
   it("limits the gateway hosts, and needs at least one", async () => {
     const update = open({
+      staticRoutes: [],
       type: "lan",
       gateway: "192.0.2.1/24",
       gateway6: "2001:db8::1/64",
@@ -72,6 +80,7 @@ describe("UplinkDialog", () => {
 
   it("shows each project's gateway and the hosts that can't be one now", async () => {
     open({
+      staticRoutes: [],
       type: "lan",
       gateway: "192.0.2.1/24",
       gatewayHostIds: ["a", "down"],
@@ -91,10 +100,58 @@ describe("UplinkDialog", () => {
   });
 
   it("removes the settings when the gateways are emptied", async () => {
-    const update = open({ type: "lan", gateway: "192.0.2.1/24", hosts: [host("a")], projectGateways: [], warnings: [] });
+    const update = open(site({ type: "lan", gateway: "192.0.2.1/24" }));
     await waitFor(() => expect(field("IPv4 gateway").value).toBe("192.0.2.1/24"));
     fireEvent.change(field("IPv4 gateway"), { target: { value: "" } });
     fireEvent.click(save());
     await waitFor(() => expect(update).toHaveBeenCalledWith("s1", {}));
+  });
+
+  it("sets up peered hosts and stays open to show the new static routes", async () => {
+    const onClose = vi.fn();
+    const update = open(site({ type: "lan", gateway: "192.0.2.1/24" }), onClose);
+    await waitFor(() => expect(field("Type").disabled).toBe(false));
+    expect(screen.queryByLabelText("Shared IPv4 address")).toBeNull();
+    fireEvent.change(field("Type"), { target: { value: "peered" } });
+    fireEvent.change(field("IPv4 gateway"), { target: { value: "203.0.113.1/24" } });
+    fireEvent.change(field("IPv6 gateway (optional)"), { target: { value: "2001:db8:1::1/64" } });
+    fireEvent.change(field("Shared IPv4 address"), { target: { value: "192.168.50.10 " } });
+    // IPv6 needs its own shared address.
+    expect(save().disabled).toBe(true);
+    fireEvent.change(field("Shared IPv6 address"), { target: { value: "2001:db8:50::10" } });
+
+    const saved = site({
+      type: "peered",
+      gateway: "203.0.113.1/24",
+      gateway6: "2001:db8:1::1/64",
+      sharedAddress: "192.168.50.10",
+      sharedAddress6: "2001:db8:50::10",
+      staticRoutes: [
+        { destination: "203.0.113.0/24", nextHop: "192.168.50.10" },
+        { destination: "2001:db8:1::/64", nextHop: "2001:db8:50::10" },
+      ],
+    });
+    update.mockResolvedValue(saved);
+    vi.mocked(sitesApi.getUplink).mockResolvedValue(saved);
+    fireEvent.click(save());
+    const routes = await screen.findByText(/^203\.0\.113\.0\/24 via/);
+    expect(routes.textContent).toBe(
+      "203.0.113.0/24 via 192.168.50.10\n2001:db8:1::/64 via 2001:db8:50::10"
+    );
+    expect(update).toHaveBeenCalledWith("s1", {
+      type: "peered",
+      gateway: "203.0.113.1/24",
+      gateway6: "2001:db8:1::1/64",
+      sharedAddress: "192.168.50.10",
+      sharedAddress6: "2001:db8:50::10",
+    });
+    await waitFor(() => expect(field("Type").disabled).toBe(false));
+    expect(save().disabled).toBe(true);
+    expect(onClose).not.toHaveBeenCalled();
+
+    // The routes didn't change, so there is nothing more to show.
+    fireEvent.click(screen.getByLabelText("Allow every host"));
+    fireEvent.click(save());
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 });

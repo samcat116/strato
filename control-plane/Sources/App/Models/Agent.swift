@@ -157,6 +157,11 @@ final class Agent: Model, Content, @unchecked Sendable {
     @OptionalField(key: "uplink_ready")
     var uplinkReady: Bool?
 
+    /// The addresses of the host's network devices with their prefixes. Nil until
+    /// the agent has reported them.
+    @OptionalField(key: "host_addresses")
+    var hostAddresses: [String]?
+
     /// Latest pressure/reclaim/swap snapshot reported by the agent. Every
     /// signal embeds availability, so nil is reserved for "no v59 sample has
     /// arrived yet" rather than overloading zero.

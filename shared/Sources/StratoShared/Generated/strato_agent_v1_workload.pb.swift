@@ -3484,11 +3484,38 @@ public nonisolated struct Strato_Agent_V1_AgentHeartbeatMessage: @unchecked Send
   /// Clears the value of `uplinkReady`. Subsequent reads from it will return its default value.
   public mutating func clearUplinkReady() {_uniqueStorage()._uplinkReady = nil}
 
+  /// The addresses of the host's own network devices with their prefixes, such
+  /// as `192.168.50.11/24`, without loopback, link-local and virtual ones.
+  /// Absent until the agent has read them, which leaves the last known ones in
+  /// place.
+  /// Optional:
+  public var hostAddresses: Strato_Agent_V1_AgentHeartbeatMessageHostAddressesSection {
+    get {_storage._hostAddresses ?? Strato_Agent_V1_AgentHeartbeatMessageHostAddressesSection()}
+    set {_uniqueStorage()._hostAddresses = newValue}
+  }
+  /// Returns true if `hostAddresses` has been explicitly set.
+  public var hasHostAddresses: Bool {_storage._hostAddresses != nil}
+  /// Clears the value of `hostAddresses`. Subsequent reads from it will return its default value.
+  public mutating func clearHostAddresses() {_uniqueStorage()._hostAddresses = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _storage = _StorageClass.defaultInstance
+}
+
+public nonisolated struct Strato_Agent_V1_AgentHeartbeatMessageHostAddressesSection: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Collection contents; the enclosing field carries presence.
+  public var values: [String] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
 }
 
 public nonisolated struct Strato_Agent_V1_AgentRegisterMessage: @unchecked Sendable {
@@ -6982,6 +7009,43 @@ public nonisolated struct Strato_Agent_V1_DesiredSiteUplink: Sendable {
   /// Clears the value of `hosts`. Subsequent reads from it will return its default value.
   public mutating func clearHosts() {self._hosts = nil}
 
+  /// The address that the hosts of a peered site share, without a prefix. One
+  /// host at a time answers for it, and the site's router sends everything for
+  /// the address pools to it. Present on peered sites.
+  /// Optional:
+  public var sharedAddress: String {
+    get {_sharedAddress ?? String()}
+    set {_sharedAddress = newValue}
+  }
+  /// Returns true if `sharedAddress` has been explicitly set.
+  public var hasSharedAddress: Bool {self._sharedAddress != nil}
+  /// Clears the value of `sharedAddress`. Subsequent reads from it will return its default value.
+  public mutating func clearSharedAddress() {self._sharedAddress = nil}
+
+  /// The IPv6 counterpart. Present on peered sites with `gateway_cidr6`.
+  /// Optional:
+  public var sharedAddress6: String {
+    get {_sharedAddress6 ?? String()}
+    set {_sharedAddress6 = newValue}
+  }
+  /// Returns true if `sharedAddress6` has been explicitly set.
+  public var hasSharedAddress6: Bool {self._sharedAddress6 != nil}
+  /// Clears the value of `sharedAddress6`. Subsequent reads from it will return its default value.
+  public mutating func clearSharedAddress6() {self._sharedAddress6 = nil}
+
+  /// The password for BGP sessions between the hosts of a peered site. Absent
+  /// when the control plane can't decrypt it: the hosts then keep the sessions
+  /// that they have.
+  /// Optional:
+  public var peerSecret: String {
+    get {_peerSecret ?? String()}
+    set {_peerSecret = newValue}
+  }
+  /// Returns true if `peerSecret` has been explicitly set.
+  public var hasPeerSecret: Bool {self._peerSecret != nil}
+  /// Clears the value of `peerSecret`. Subsequent reads from it will return its default value.
+  public mutating func clearPeerSecret() {self._peerSecret = nil}
+
   /// The project networks whose private subnets the site announces upstream
   /// (STR-448). Only a BGP site has any. Every host gets all of them, because any
   /// gateway host can become the one that announces a network. Absent from a
@@ -7007,6 +7071,9 @@ public nonisolated struct Strato_Agent_V1_DesiredSiteUplink: Sendable {
   fileprivate var _addressPools: Strato_Agent_V1_DesiredSiteUplinkAddressPoolsSection? = nil
   fileprivate var _gatewayHosts: Strato_Agent_V1_DesiredSiteUplinkGatewayHostsSection? = nil
   fileprivate var _hosts: Strato_Agent_V1_DesiredSiteUplinkHostsSection? = nil
+  fileprivate var _sharedAddress: String? = nil
+  fileprivate var _sharedAddress6: String? = nil
+  fileprivate var _peerSecret: String? = nil
   fileprivate var _announcedNetworks: Strato_Agent_V1_DesiredSiteUplinkAnnouncedNetworksSection? = nil
 }
 
@@ -7062,6 +7129,31 @@ public nonisolated struct Strato_Agent_V1_SiteUplinkHost: Sendable {
   /// Clears the value of `chassisName`. Subsequent reads from it will return its default value.
   public mutating func clearChassisName() {self._chassisName = nil}
 
+  /// At a peered site, the host's own address on the network that the site's
+  /// hosts share. Absent when the host has none there, and then the other hosts
+  /// don't peer with it.
+  /// Optional:
+  public var address: String {
+    get {_address ?? String()}
+    set {_address = newValue}
+  }
+  /// Returns true if `address` has been explicitly set.
+  public var hasAddress: Bool {self._address != nil}
+  /// Clears the value of `address`. Subsequent reads from it will return its default value.
+  public mutating func clearAddress() {self._address = nil}
+
+  /// Whether the host passes on routes between the others at a peered site, so
+  /// that not every pair of hosts needs a session. Absent means no.
+  /// Optional:
+  public var isRouteReflector: Bool {
+    get {_isRouteReflector ?? false}
+    set {_isRouteReflector = newValue}
+  }
+  /// Returns true if `isRouteReflector` has been explicitly set.
+  public var hasIsRouteReflector: Bool {self._isRouteReflector != nil}
+  /// Clears the value of `isRouteReflector`. Subsequent reads from it will return its default value.
+  public mutating func clearIsRouteReflector() {self._isRouteReflector = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -7069,6 +7161,8 @@ public nonisolated struct Strato_Agent_V1_SiteUplinkHost: Sendable {
   fileprivate var _agentID: String? = nil
   fileprivate var _name: String? = nil
   fileprivate var _chassisName: String? = nil
+  fileprivate var _address: String? = nil
+  fileprivate var _isRouteReflector: Bool? = nil
 }
 
 public nonisolated struct Strato_Agent_V1_DesiredSiteUplinkAnnouncedNetworksSection: Sendable {
@@ -18668,7 +18762,7 @@ nonisolated extension Strato_Agent_V1_AgentEnvelope: SwiftProtobuf.Message, Swif
 
 nonisolated extension Strato_Agent_V1_AgentHeartbeatMessage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".AgentHeartbeatMessage"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}timestamp\0\u{3}agent_id\0\u{1}resources\0\u{3}dependency_observations\0\u{3}host_resource_telemetry\0\u{3}chassis_name\0\u{3}uplink_ready\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}timestamp\0\u{3}agent_id\0\u{1}resources\0\u{3}dependency_observations\0\u{3}host_resource_telemetry\0\u{3}chassis_name\0\u{3}uplink_ready\0\u{3}host_addresses\0")
 
   fileprivate class _StorageClass {
     var _requestID: String? = nil
@@ -18679,6 +18773,7 @@ nonisolated extension Strato_Agent_V1_AgentHeartbeatMessage: SwiftProtobuf.Messa
     var _hostResourceTelemetry: Strato_Agent_V1_HostResourceTelemetry? = nil
     var _chassisName: String? = nil
     var _uplinkReady: Bool? = nil
+    var _hostAddresses: Strato_Agent_V1_AgentHeartbeatMessageHostAddressesSection? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -18697,6 +18792,7 @@ nonisolated extension Strato_Agent_V1_AgentHeartbeatMessage: SwiftProtobuf.Messa
       _hostResourceTelemetry = source._hostResourceTelemetry
       _chassisName = source._chassisName
       _uplinkReady = source._uplinkReady
+      _hostAddresses = source._hostAddresses
     }
   }
 
@@ -18723,6 +18819,7 @@ nonisolated extension Strato_Agent_V1_AgentHeartbeatMessage: SwiftProtobuf.Messa
         case 6: try { try decoder.decodeSingularMessageField(value: &_storage._hostResourceTelemetry) }()
         case 7: try { try decoder.decodeSingularStringField(value: &_storage._chassisName) }()
         case 8: try { try decoder.decodeSingularBoolField(value: &_storage._uplinkReady) }()
+        case 9: try { try decoder.decodeSingularMessageField(value: &_storage._hostAddresses) }()
         default: break
         }
       }
@@ -18759,6 +18856,9 @@ nonisolated extension Strato_Agent_V1_AgentHeartbeatMessage: SwiftProtobuf.Messa
       try { if let v = _storage._uplinkReady {
         try visitor.visitSingularBoolField(value: v, fieldNumber: 8)
       } }()
+      try { if let v = _storage._hostAddresses {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 9)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -18776,10 +18876,41 @@ nonisolated extension Strato_Agent_V1_AgentHeartbeatMessage: SwiftProtobuf.Messa
         if _storage._hostResourceTelemetry != rhs_storage._hostResourceTelemetry {return false}
         if _storage._chassisName != rhs_storage._chassisName {return false}
         if _storage._uplinkReady != rhs_storage._uplinkReady {return false}
+        if _storage._hostAddresses != rhs_storage._hostAddresses {return false}
         return true
       }
       if !storagesAreEqual {return false}
     }
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_AgentHeartbeatMessageHostAddressesSection: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".AgentHeartbeatMessageHostAddressesSection"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}values\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedStringField(value: &self.values) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.values.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.values, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_AgentHeartbeatMessageHostAddressesSection, rhs: Strato_Agent_V1_AgentHeartbeatMessageHostAddressesSection) -> Bool {
+    if lhs.values != rhs.values {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -21280,7 +21411,7 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
 
 nonisolated extension Strato_Agent_V1_DesiredSiteUplink: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DesiredSiteUplink"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}uplink_type\0\u{3}gateway_cidr\0\u{3}gateway_cidr6\0\u{3}as_number\0\u{3}address_pools\0\u{3}gateway_hosts\0\u{1}hosts\0\u{4}\u{4}announced_networks\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}uplink_type\0\u{3}gateway_cidr\0\u{3}gateway_cidr6\0\u{3}as_number\0\u{3}address_pools\0\u{3}gateway_hosts\0\u{1}hosts\0\u{3}shared_address\0\u{3}shared_address6\0\u{3}peer_secret\0\u{3}announced_networks\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -21295,6 +21426,9 @@ nonisolated extension Strato_Agent_V1_DesiredSiteUplink: SwiftProtobuf.Message, 
       case 5: try { try decoder.decodeSingularMessageField(value: &self._addressPools) }()
       case 6: try { try decoder.decodeSingularMessageField(value: &self._gatewayHosts) }()
       case 7: try { try decoder.decodeSingularMessageField(value: &self._hosts) }()
+      case 8: try { try decoder.decodeSingularStringField(value: &self._sharedAddress) }()
+      case 9: try { try decoder.decodeSingularStringField(value: &self._sharedAddress6) }()
+      case 10: try { try decoder.decodeSingularStringField(value: &self._peerSecret) }()
       case 11: try { try decoder.decodeSingularMessageField(value: &self._announcedNetworks) }()
       default: break
       }
@@ -21327,6 +21461,15 @@ nonisolated extension Strato_Agent_V1_DesiredSiteUplink: SwiftProtobuf.Message, 
     try { if let v = self._hosts {
       try visitor.visitSingularMessageField(value: v, fieldNumber: 7)
     } }()
+    try { if let v = self._sharedAddress {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 8)
+    } }()
+    try { if let v = self._sharedAddress6 {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 9)
+    } }()
+    try { if let v = self._peerSecret {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 10)
+    } }()
     try { if let v = self._announcedNetworks {
       try visitor.visitSingularMessageField(value: v, fieldNumber: 11)
     } }()
@@ -21341,6 +21484,9 @@ nonisolated extension Strato_Agent_V1_DesiredSiteUplink: SwiftProtobuf.Message, 
     if lhs._addressPools != rhs._addressPools {return false}
     if lhs._gatewayHosts != rhs._gatewayHosts {return false}
     if lhs._hosts != rhs._hosts {return false}
+    if lhs._sharedAddress != rhs._sharedAddress {return false}
+    if lhs._sharedAddress6 != rhs._sharedAddress6 {return false}
+    if lhs._peerSecret != rhs._peerSecret {return false}
     if lhs._announcedNetworks != rhs._announcedNetworks {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
@@ -21379,7 +21525,7 @@ nonisolated extension Strato_Agent_V1_DesiredSiteUplinkHostsSection: SwiftProtob
 
 nonisolated extension Strato_Agent_V1_SiteUplinkHost: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SiteUplinkHost"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}agent_id\0\u{1}name\0\u{3}chassis_name\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}agent_id\0\u{1}name\0\u{3}chassis_name\0\u{1}address\0\u{3}is_route_reflector\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -21390,6 +21536,8 @@ nonisolated extension Strato_Agent_V1_SiteUplinkHost: SwiftProtobuf.Message, Swi
       case 1: try { try decoder.decodeSingularStringField(value: &self._agentID) }()
       case 2: try { try decoder.decodeSingularStringField(value: &self._name) }()
       case 3: try { try decoder.decodeSingularStringField(value: &self._chassisName) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self._address) }()
+      case 5: try { try decoder.decodeSingularBoolField(value: &self._isRouteReflector) }()
       default: break
       }
     }
@@ -21409,6 +21557,12 @@ nonisolated extension Strato_Agent_V1_SiteUplinkHost: SwiftProtobuf.Message, Swi
     try { if let v = self._chassisName {
       try visitor.visitSingularStringField(value: v, fieldNumber: 3)
     } }()
+    try { if let v = self._address {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 4)
+    } }()
+    try { if let v = self._isRouteReflector {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 5)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -21416,6 +21570,8 @@ nonisolated extension Strato_Agent_V1_SiteUplinkHost: SwiftProtobuf.Message, Swi
     if lhs._agentID != rhs._agentID {return false}
     if lhs._name != rhs._name {return false}
     if lhs._chassisName != rhs._chassisName {return false}
+    if lhs._address != rhs._address {return false}
+    if lhs._isRouteReflector != rhs._isRouteReflector {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

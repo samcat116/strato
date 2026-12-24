@@ -133,7 +133,7 @@ extension DesiredStateAssembler {
             return (
                 networks,
                 Dictionary(uniqueKeysWithValues: assigned.map { ([$0.$site.id, $0.$project.id], $0) }),
-                try await SiteUplinkService.desired(siteID: siteID, on: db)
+                try await SiteUplinkService.desired(siteID: siteID, secrets: app.secretsEncryption, on: db)
             )
         }
     }

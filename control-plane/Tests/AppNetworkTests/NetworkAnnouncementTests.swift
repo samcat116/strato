@@ -69,11 +69,14 @@ struct NetworkAnnouncementTests {
             let site = try #require(try await Site.find(site.requireID(), on: app.db))
             site.uplinkType = kind
             site.uplinkGateway = "203.0.113.1/24"
+            site.uplinkSharedAddress = kind == .peered ? "192.168.50.100" : nil
+            site.uplinkPeerSecret = kind == .peered ? "unused" : nil
             try await site.save(on: app.db)
         }
 
         func desired() async throws -> [SiteUplinkAnnouncedNetwork] {
-            let site = try await SiteUplinkService.desired(siteID: site.requireID(), on: app.db)
+            let site = try await SiteUplinkService.desired(
+                siteID: site.requireID(), secrets: app.secretsEncryption, on: app.db)
             try site?.validateProtocol()
             return try #require(site).announcedNetworks.values
         }
@@ -131,13 +134,13 @@ struct NetworkAnnouncementTests {
             #expect(try await fixture.generation(network) == generation + 1)
             let address = try await fixture.address(of: fixture.project)
             let expected = SiteUplinkAnnouncedNetwork(
-                networkId: network, type: .routes, routeTable: 42001, subnet: "10.20.0.0/24",
+                networkId: network, type: .routes, routeTable: 10001, subnet: "10.20.0.0/24",
                 nextHop: address.address, subnet6: "fd20::/64", nextHop6: address.address6)
             #expect(try await fixture.desired() == [expected])
 
             // Another project gets a table of its own.
             #expect(try await fixture.announce(other).status == .ok)
-            #expect(Set(try await fixture.desired().map(\.routeTable)) == [42001, 42002])
+            #expect(Set(try await fixture.desired().map(\.routeTable)) == [10001, 10002])
 
             // The same again changes nothing.
             #expect(try await fixture.announce(network).status == .ok)
@@ -156,6 +159,34 @@ struct NetworkAnnouncementTests {
             #expect(try await fixture.announce(network).status == .ok)
             #expect(try await fixture.desired().contains(expected))
         }
+    }
+
+    @Test("A host with an agent that is too old keeps the site from announcing a network")
+    func refusesOldAgents() async throws {
+        try await withFixture { fixture in
+            let network = try await fixture.network("web", "10.20.0.0/24")
+            let capabilities = [AgentProtocolCompatibility.siteUplink, AgentProtocolCompatibility.peeredSite]
+            _ = try await fixture.builder.registerAgent(
+                on: fixture.app, named: "old-host", protocolCapabilities: capabilities,
+                siteID: fixture.site.requireID())
+            let response = try await fixture.announce(network, token: fixture.adminToken)
+            try expectRefusal(response, "too old to announce networks")
+            #expect(!response.body.string.contains("old-host"))
+            #expect(try await fixture.desired().isEmpty)
+            let site = try await SiteUplinkService.response(for: fixture.site.requireID(), on: fixture.app.db)
+            #expect(site.warnings.contains { $0.contains("too old for a BGP site") && $0.contains("old-host") })
+
+            _ = try await fixture.builder.registerAgent(
+                on: fixture.app, named: "old-host",
+                protocolCapabilities: capabilities + [AgentProtocolCompatibility.bgpSite],
+                siteID: fixture.site.requireID())
+            #expect(try await fixture.announce(network).status == .ok)
+        }
+    }
+
+    @Test("Route tables stay clear of those of the DNS resolvers")
+    func routeTables() {
+        #expect(NetworkAnnouncementService.routeTables.upperBound < NetworkResolverEndpoint.routingTable(forIndex: 0))
     }
 
     @Test("A range that another project announces is refused, without saying whose it is")
@@ -271,7 +302,7 @@ struct NetworkAnnouncementTests {
             #expect(try await fixture.announce(network).status == .ok)
             #expect(try await fixture.setRange("203.0.113.32/28").status == .ok)
             let moved = try #require(try await fixture.desired().first)
-            #expect(moved.routeTable == 42001 && moved.nextHop.hasPrefix("203.0.113.3"))
+            #expect(moved.routeTable == 10001 && moved.nextHop.hasPrefix("203.0.113.3"))
             #expect(moved.optionalSubnet6 == nil && moved.optionalNextHop6 == nil)
 
             #expect(try await fixture.send(.DELETE, "networks/\(network)", body: [String: String]()).status.code < 300)

@@ -178,6 +178,10 @@ struct FloatingIPController: RouteCollection {
             try await req.db.transaction { db in
                 try await AdvisoryLock.acquireTransactionLock(.object(.floatingIPSiteAdmission, id: siteId), on: db)
                 try await Self.assertNoPoolOverlap(cidr: cidr, siteId: siteId, excluding: nil, on: db)
+                // Read again, because the lock covers the site's settings.
+                if let site = try await Site.find(siteId, on: db) {
+                    try SiteUplinkPeering.assertOutside([cidr], site: site)
+                }
                 try await SiteUplinkAddressService.assertNotAssigned(
                     [gateway].compactMap { $0 }, siteID: siteId, on: db)
                 try await pool.save(on: db)
@@ -275,7 +279,9 @@ struct FloatingIPController: RouteCollection {
                             "Pool has \(attached) attached floating IP(s); detach them before changing the pool's site")
                 }
                 try await Self.assertNoPoolOverlap(cidr: current.cidr, siteId: siteId, excluding: poolID, on: db)
-                if let gateway = try await Site.find(siteId, on: db)?.gatewayAddress,
+                let site = try await Site.find(siteId, on: db)
+                if let site { try SiteUplinkPeering.assertOutside([current.cidr], site: site) }
+                if let gateway = site?.gatewayAddress,
                     floatingIPs.contains(where: { IPv4Address($0.address) == gateway })
                 {
                     throw Abort(

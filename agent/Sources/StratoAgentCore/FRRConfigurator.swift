@@ -29,8 +29,8 @@ public enum FRRError: Error, Equatable, CustomStringConvertible, LocalizedError 
         switch self {
         case .unavailable(let reason): reason
         case .daemonsNotRunning(let names):
-            "FRR isn't running \(names.joined(separator: ", ")). Turn on bgpd and bfdd in /etc/frr/daemons and "
-                + "start FRR"
+            "FRR isn't running \(names.joined(separator: ", ")). Turn on bgpd, bfdd and, at a peered site, "
+                + "vrrpd in /etc/frr/daemons and start FRR"
         case .unsupportedVersion(let version):
             "This host has FRR \(version), and Strato needs \(FRRVersion.minimum) or later"
         case .operatorConfig:
@@ -82,7 +82,7 @@ public actor FRRConfigurator {
 
     /// Called on every sync. Without a config FRR keeps what it has: this host
     /// may reach the control plane only through it, and a site that is no longer
-    /// a BGP site stops filling the table FRR announces.
+    /// a routed site stops filling the table FRR announces.
     public func reconcile(_ config: FRRConfig?) async {
         guard let config else { return }
         pending = config
@@ -118,7 +118,8 @@ public actor FRRConfigurator {
             throw FRRError.operatorConfig
         }
         if let reason = await host.missingTool() { throw FRRError.unavailable(reason) }
-        let missing = Self.requiredDaemons.subtracting(try await host.runningDaemons())
+        let required = Self.requiredDaemons.union(config.peering == nil ? [] : ["vrrpd"])
+        let missing = required.subtracting(try await host.runningDaemons())
         guard missing.isEmpty else { throw FRRError.daemonsNotRunning(missing.sorted()) }
 
         let running = try await host.runningConfig()
@@ -147,6 +148,7 @@ public actor FRRConfigurator {
             "Loaded FRR's config",
             metadata: [
                 "links": .string(config.links.map(\.interface).joined(separator: ",")),
+                "peers": .string(config.peering?.neighbors.map(\.address.description).joined(separator: ",") ?? ""),
                 "asNumber": .stringConvertible(config.asNumber),
             ])
         if config.hasUnannouncedIPv6 {
@@ -317,6 +319,9 @@ public struct FRRHost: FRRInstallation {
     }
 
     /// The lines that say what went wrong, without the daemons' progress.
+    ///
+    /// They can quote the config, so a password in it is left out: the reason
+    /// goes to logs and to the control plane.
     static func summary(_ result: ProcessResult) -> String {
         var seen: Set<Substring> = []
         let lines = result.combinedOutput.split(whereSeparator: \.isNewline).filter { line in
@@ -324,6 +329,7 @@ public struct FRRHost: FRRInstallation {
                 && seen.insert(line).inserted
         }
         let text = lines.prefix(10).joined(separator: "; ")
+            .replacing(/password \S+/, with: "password ***")
         return text.isEmpty ? "exit status \(result.terminationStatus)" : String(text.prefix(1000))
     }
 }

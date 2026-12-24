@@ -33,14 +33,21 @@ extension Agent {
         }
     }
 
-    /// Brings FRR in line with this sync's site settings (STR-435).
+    /// Brings FRR in line with this sync's site settings (STR-435, STR-447).
     func configureFRR(for site: DesiredSiteUplink?) async {
         isAtBGPSite = site?.uplinkType == .bgp
+        peeredHosts = site?.uplinkType == .peered ? peeredHosts ?? [] : nil
         guard let frrConfigurator else { return }
         do {
             let refused = await networkService?.refusedAnnouncements(at: site) ?? []
-            await frrConfigurator.reconcile(
-                try FRRConfig(site: site, host: configuration.hostUplink, refused: refused))
+            var config = try FRRConfig(site: site, host: configuration.hostUplink, refused: refused)
+            if site?.uplinkType == .peered, let assignedAgentID {
+                // Without the addresses, FRR keeps what it has until the next sync.
+                guard let addresses = await networkService?.hostAddresses() else { return }
+                config = try FRRConfig(site: site, agentID: assignedAgentID, addresses: addresses)
+                peeredHosts = config?.peering?.neighbors.map(\.address.description) ?? []
+            }
+            await frrConfigurator.reconcile(config)
         } catch {
             await frrConfigurator.reject(error)
         }

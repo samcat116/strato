@@ -10,7 +10,7 @@ struct AnnouncedNetworkTests {
     private static let id = UUID()
 
     private static func network(
-        _ id: UUID = id, type: NetworkAnnouncementType = .routes, table: UInt32 = 42001,
+        _ id: UUID = id, type: NetworkAnnouncementType = .routes, table: UInt32 = 10001,
         subnet: String = "10.20.0.0/24", nextHop: String = "203.0.113.20", subnet6: String? = "fd20::/64",
         nextHop6: String? = "2001:db8:1::20"
     ) -> SiteUplinkAnnouncedNetwork {
@@ -42,6 +42,22 @@ struct AnnouncedNetworkTests {
         }
     }
 
+    @Test("A network with a newer state than a late sync keeps its announcement, or stays without one")
+    func lateSync() throws {
+        let (kept, current, new) = (UUID(), UUID(), UUID())
+        let previous = Self.site(.bgp, [Self.network(kept, table: 10002), Self.network(current)])
+        func announced(_ late: [UUID], keeping networks: Set<UUID>) -> [UUID: Int] {
+            let site = AnnouncedNetwork.keeping(
+                networks, from: previous, in: Self.site(.bgp, late.map { Self.network($0) }))
+            return Dictionary(
+                AnnouncedNetwork.list(from: site).map { ($0.networkID, $0.routeTable) }, uniquingKeysWith: { $1 })
+        }
+        #expect(announced([], keeping: [kept]) == [kept: 10002])
+        #expect(announced([kept, new], keeping: [kept, new]) == [kept: 10002])
+        #expect(announced([new], keeping: []) == [new: 10001])
+        #expect(AnnouncedNetwork.keeping([kept], from: previous, in: nil) == nil)
+    }
+
     @Test("A subnet is written like the kernel and FRR print it")
     func canonicalForm() throws {
         let network = try #require(
@@ -69,7 +85,7 @@ struct AnnouncedNetworkTests {
         #expect(plan.options(forPort: "lrp-other").isEmpty)
         #expect(
             plan.options(forRouterWith: ["lrp-other", port]) == [
-                "dynamic-routing": "true", "dynamic-routing-no-learning": "true", "dynamic-routing-vrf-id": "42001",
+                "dynamic-routing": "true", "dynamic-routing-no-learning": "true", "dynamic-routing-vrf-id": "10001",
             ])
         #expect(plan.options(forRouterWith: ["lrp-other"]).isEmpty)
         #expect(!plan.isEmpty && AnnouncedNetwork.RouterPlan([]).isEmpty)
@@ -233,19 +249,19 @@ struct AnnouncedNetworkTests {
     func frrConfig() throws {
         let before = try frr([])
         let second = Self.network(
-            UUID(), table: 42000, subnet: "10.30.0.0/24", subnet6: nil, nextHop6: nil)
+            UUID(), table: 10000, subnet: "10.30.0.0/24", subnet6: nil, nextHop6: nil)
         let after = try frr([Self.network(), second])
         #expect(before.allSatisfy(after.contains))
         let added = after.filter { !before.contains($0) }
         #expect(
             Set(added.map { $0.components(separatedBy: " permit ").last ?? $0 }) == [
-                "10.20.0.0/24", "10.30.0.0/24", "fd20::/64", "  redistribute table-direct 42000",
-                "  redistribute table-direct 42001",
+                "10.20.0.0/24", "10.30.0.0/24", "fd20::/64", "  redistribute table-direct 10000",
+                "  redistribute table-direct 10001",
             ])
         // For each address family, in FRR's own order.
         #expect(
             after.filter { $0.contains("table-direct") }.map { $0.suffix(5) } == [
-                " 4200", "42000", "42001", " 4200", "42000", "42001",
+                " 4200", "10000", "10001", " 4200", "10000", "10001",
             ])
         #expect(
             try frr([Self.network(), second], refused: [Self.id, #require(UUID(uuidString: second.networkID))])

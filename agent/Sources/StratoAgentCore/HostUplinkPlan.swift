@@ -171,6 +171,10 @@ public struct HostUplinkPlan: Sendable, Equatable {
     /// the one before it, as `new/old`.
     public static let tunnelKey = "strato-uplink-tunnel"
 
+    /// On the `Open_vSwitch` record: the card that carries the shared address of a
+    /// peered site, whose settings the agent changed.
+    public static let sharedCardKey = "strato-uplink-shared-card"
+
     /// Changes to the host that come before the transaction. They undo a routed
     /// uplink, because a card must not join a bridge that still has the gateway's
     /// address.
@@ -192,6 +196,9 @@ public struct HostUplinkPlan: Sendable, Equatable {
     public private(set) var routed: RoutedHostUplink?
     /// The announced networks that this host doesn't route, with the reasons.
     public private(set) var refused: [UUID: String] = [:]
+    /// Whether the plan is to change nothing, because the target can't be set up.
+    /// Then `routed` doesn't tell whether VM traffic is still routed here.
+    public private(set) var leavesHostAlone = false
     /// The devices that the kernel routes its traffic to and from.
     public private(set) var uplinkDevices: [String] = []
 
@@ -221,6 +228,7 @@ public struct HostUplinkPlan: Sendable, Equatable {
                     "\(current.physnet) is already mapped to the bridge \(current.bridge), and the agent's "
                     + "configuration names \(name). Set bridge = \"\(current.bridge)\" in [host_uplink], or remove "
                     + "the mapping from ovn-bridge-mappings."
+                leavesHostAlone = true
                 return
             }
             wanted = .init(physnet: target.physnet, bridge: name)
@@ -256,6 +264,7 @@ public struct HostUplinkPlan: Sendable, Equatable {
         if let routed { uplinkDevices = Self.uplinkDevices(of: routed, bridge: bridge, state: state) }
         for bridge in kept where bridge.name != self.bridge || routed == nil { undoRouted(bridge, state: state) }
         planForwarding(state: state, read: read)
+        planSharedAddress(state: state, read: read)
         planTunnels(target?.routed, state: state)
         for bridge in kept where bridge.externalIDs[Self.bridgeKey] != nil && bridge.name != self.bridge {
             let isMapped = mappings.contains { $0.bridge == bridge.name && $0 != ours }
@@ -384,8 +393,39 @@ public struct HostUplinkPlan: Sendable, Equatable {
     private static func uplinkDevices(
         of routed: RoutedHostUplink, bridge: String?, state: HostUplinkState
     ) -> [String] {
-        guard routed.links.isEmpty else { return routed.links.filter(state.routing.devices.contains) }
-        return Set(state.routing.defaultRoutes.compactMap(\.device)).subtracting([bridge].compactMap { $0 }).sorted()
+        let shared = routed.sharedCard(on: state.routing)
+        guard routed.links.isEmpty else {
+            let links = routed.links.filter(state.routing.devices.contains)
+            return links + [shared].compactMap { $0 }.filter { !links.contains($0) }
+        }
+        return Set(state.routing.defaultRoutes.compactMap(\.device) + [shared].compactMap { $0 })
+            .subtracting([bridge].compactMap { $0 }).sorted()
+    }
+
+    /// Take the shared address of a peered site off the host once it has none, or
+    /// has it on another card.
+    private mutating func planSharedAddress(state: HostUplinkState, read: (String) -> String?) {
+        let card = routed?.sharedCard(on: state.routing)
+        var kept: [String] = []
+        if let card, let shared = routed?.shared {
+            kept = shared.wanted.map(\.device).filter {
+                $0 != SharedUplinkAddress.device6 || shared.hasIPv6(card, on: state.routing)
+            }
+        }
+        for device in SharedUplinkAddress.devices where state.routing.links[device] != nil && !kept.contains(device) {
+            before.append(.ip(["link", "del", "dev", device]))
+        }
+        let marked = state.externalIDs[Self.sharedCardKey]
+        guard marked != card else { return }
+        if let marked {
+            for (key, _) in HostNetworkStep.sharedCardSettings {
+                guard let current = read(key(marked)), let value = read(key("default")), value != current else {
+                    continue
+                }
+                before.append(.set(key(marked), value))
+            }
+        }
+        set(Self.sharedCardKey, to: card)
     }
 
     /// Whether the host itself depends on a bridge, apart from what the agent
@@ -501,6 +541,10 @@ public struct HostUplinkPlan: Sendable, Equatable {
         after = HostNetworkStep.kernelPath(
             routed, bridge: name, links: uplinkDevices, isUp: state.devices[name]?.isUp ?? false, host: state.routing,
             read: read)
+        let sharedCard = routed.sharedCard(on: state.routing)
+        if let shared = routed.shared, let sharedCard {
+            after += HostNetworkStep.sharedAddress(shared, on: sharedCard, host: state.routing, read: read)
+        }
 
         let missing = routed.links.filter { !state.routing.devices.contains($0) }
         if let address = routed.tunnelAddress, !state.routing.addresses.contains(where: { $0.ip == address }) {
@@ -508,10 +552,20 @@ public struct HostUplinkPlan: Sendable, Equatable {
         } else if !missing.isEmpty {
             problem =
                 "This host has no network device \(missing.joined(separator: ", ")), which [host_uplink] links names."
+        } else if let shared = routed.shared, sharedCard == nil {
+            problem =
+                "This host has no address in the subnet of the site's shared address \(shared.address), so it can't "
+                + "take part in the peered site."
         } else if uplinkDevices.isEmpty {
             problem = "This host has no default route. Name its upstream links in [host_uplink] links."
         } else if routed.gateway6 != nil, !HostNetworkStep.hasIPv6(read) {
             problem = "The site has an IPv6 gateway, and this host's kernel runs without IPv6. Only IPv4 works here."
+        } else if let shared = routed.shared, let address6 = shared.address6, let sharedCard,
+            !shared.hasIPv6(sharedCard, on: state.routing)
+        {
+            problem =
+                "The network card \(sharedCard) has no address in the subnet of the site's shared address \(address6). "
+                + "A host needs both shared addresses' networks on the same card. Only IPv4 works here."
         }
     }
 

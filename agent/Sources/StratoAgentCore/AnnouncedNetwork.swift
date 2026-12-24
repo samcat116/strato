@@ -47,6 +47,20 @@ public struct AnnouncedNetwork: Equatable, Sendable {
             .sorted { $0.networkID.uuidString < $1.networkID.uuidString }
     }
 
+    /// `site` with the announcements of `networks` as `previous` had them. For
+    /// networks whose state in a sync is older than the one already applied.
+    public static func keeping(
+        _ networks: Set<UUID>, from previous: DesiredSiteUplink?, in site: DesiredSiteUplink?
+    ) -> DesiredSiteUplink? {
+        guard !networks.isEmpty, var site, let previous else { return site }
+        func isKept(_ network: SiteUplinkAnnouncedNetwork) -> Bool {
+            UUID(uuidString: network.networkID).map(networks.contains) ?? false
+        }
+        site.announcedNetworks.values =
+            site.announcedNetworks.values.filter { !isKept($0) } + previous.announcedNetworks.values.filter(isKept)
+        return site
+    }
+
     /// FRR takes numbers up to 65535, and 253 to 255 are the kernel's.
     private static func isUsable(table: Int) -> Bool {
         (1...65535).contains(table) && !(253...255).contains(table) && table != AdvertiserRouter.routeTable

@@ -1,12 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { CheckboxField } from "@/components/ui/checkbox-field";
+import { CopyableCode } from "@/components/ui/copyable-code";
 import { Field } from "@/components/ui/field";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
 import { sitesApi } from "@/lib/api/sites";
 import { errorMessage } from "@/lib/errors";
 import type { Site } from "@/types/api";
@@ -19,12 +21,20 @@ export function UplinkDialog({ site, onClose }: { site: Site; onClose: () => voi
     queryKey,
     queryFn: ({ signal }) => sitesApi.getUplink(site.id, signal),
   });
+  // Set by a save that leaves the operator something to do in this dialog.
+  const staysOpen = useRef(false);
   // Undefined until edited, so the fields show what the site has.
+  const [editedType, setType] = useState<"lan" | "peered">();
   const [editedGateway, setGateway] = useState<string>();
   const [editedGateway6, setGateway6] = useState<string>();
+  const [editedShared, setShared] = useState<string>();
+  const [editedShared6, setShared6] = useState<string>();
   const [editedAllowAll, setAllowAll] = useState<boolean>();
   const [editedHostIds, setHostIds] = useState<string[]>();
 
+  const isPeered = (editedType ?? data?.type) === "peered";
+  const shared = editedShared ?? data?.sharedAddress ?? "";
+  const shared6 = editedShared6 ?? data?.sharedAddress6 ?? "";
   const gateway = editedGateway ?? data?.gateway ?? "";
   const gateway6 = editedGateway6 ?? data?.gateway6 ?? "";
   const allowAll = editedAllowAll ?? !data?.gatewayHostIds;
@@ -34,32 +44,59 @@ export function UplinkDialog({ site, onClose }: { site: Site; onClose: () => voi
     data?.hosts.filter((host) => host.isGatewayHost).map((host) => host.agentId) ??
     [];
   const isRemoving = !gateway.trim();
-  const isEdited = [editedGateway, editedGateway6, editedAllowAll, editedHostIds].some(
-    (value) => value !== undefined
-  );
+  const isEdited = [
+    editedType,
+    editedGateway,
+    editedGateway6,
+    editedShared,
+    editedShared6,
+    editedAllowAll,
+    editedHostIds,
+  ].some((value) => value !== undefined);
+  const isComplete =
+    (allowAll || !!hostIds.length) &&
+    (!isPeered || (!!shared.trim() && !gateway6.trim() === !shared6.trim()));
+  const discardEdits = () => {
+    setType(undefined);
+    setGateway(undefined);
+    setGateway6(undefined);
+    setShared(undefined);
+    setShared6(undefined);
+    setAllowAll(undefined);
+    setHostIds(undefined);
+  };
 
   return (
     <FormDialog
       open
-      onOpenChange={(open) => !open && onClose()}
+      onOpenChange={(open) => {
+        if (open) return;
+        if (!staysOpen.current) return onClose();
+        staysOpen.current = false;
+        discardEdits();
+      }}
       title="Uplink"
       description={`How the hosts at ${site.name} reach the outside network. Every host gets these settings, and they replace the subnet and gateway in each agent's own configuration.`}
       submitLabel="Save"
-      disabled={
-        !data || !isEdited || (isRemoving ? !!gateway6.trim() : !allowAll && !hostIds.length)
-      }
+      disabled={!data || !isEdited || (isRemoving ? !!gateway6.trim() : !isComplete)}
       onSubmit={async () => {
-        await sitesApi.updateUplink(
+        const saved = await sitesApi.updateUplink(
           site.id,
           isRemoving
             ? {}
             : {
-                type: "lan",
+                type: isPeered ? "peered" : "lan",
                 gateway: gateway.trim(),
                 gateway6: gateway6.trim() || undefined,
+                sharedAddress: isPeered ? shared.trim() : undefined,
+                sharedAddress6: (isPeered && shared6.trim()) || undefined,
                 gatewayHostIds: allowAll ? undefined : hostIds,
               }
         );
+        staysOpen.current =
+          !!saved.staticRoutes.length &&
+          JSON.stringify(saved.staticRoutes) !== JSON.stringify(data?.staticRoutes);
+        queryClient.setQueryData(queryKey, saved);
         await Promise.all([
           queryClient.invalidateQueries({ queryKey }),
           // A new gateway can move a project off the address it had.
@@ -80,10 +117,45 @@ export function UplinkDialog({ site, onClose }: { site: Site; onClose: () => voi
           {warning}
         </p>
       ))}
+      {!!data?.staticRoutes.length && (
+        <CopyableCode
+          label="Static routes"
+          value={data.staticRoutes
+            .map((route) => `${route.destination} via ${route.nextHop}`)
+            .join("\n")}
+          copyLabel="Copy static routes"
+          toastMessage="Static routes copied"
+          hint="Add them to the router that your hosts use. Floating IPs can't be reached from outside until you do."
+        />
+      )}
+      <Field
+        id="uplink-type"
+        label="Type"
+        hint={
+          isPeered
+            ? "Hosts tell each other where each floating IP is. Your router only needs static routes to an address that the hosts share. All hosts must be in one subnet."
+            : "Floating IPs come from the network that the hosts and your router are on."
+        }
+      >
+        <NativeSelect
+          id="uplink-type"
+          disabled={!data}
+          value={isPeered ? "peered" : "lan"}
+          onChange={(event) => setType(event.target.value === "peered" ? "peered" : "lan")}
+        >
+          <option value="lan">Shared network</option>
+          <option value="peered">Routed between hosts</option>
+        </NativeSelect>
+      </Field>
       <Field
         id="uplink-gateway"
         label="IPv4 gateway"
-        hint="The router on the outside network, with the network's prefix. Empty leaves the uplink to each agent's own configuration."
+        hint={
+          (isPeered
+            ? "An address in the site's floating IP range, with the range's prefix. Every host answers for it."
+            : "The router on the outside network, with the network's prefix.") +
+          " Empty leaves the uplink to each agent's own configuration."
+        }
       >
         <Input
           id="uplink-gateway"
@@ -108,6 +180,38 @@ export function UplinkDialog({ site, onClose }: { site: Site; onClose: () => voi
           onChange={(event) => setGateway6(event.target.value)}
         />
       </Field>
+      {isPeered && (
+        <>
+          <Field
+            id="uplink-shared"
+            label="Shared IPv4 address"
+            hint="A free address on the hosts' own network. One host has it at a time, and another takes over if that host fails."
+          >
+            <Input
+              id="uplink-shared"
+              className="font-mono"
+              placeholder="192.168.50.10"
+              value={shared}
+              onChange={(event) => setShared(event.target.value)}
+            />
+          </Field>
+          {(!!gateway6.trim() || !!shared6.trim()) && (
+            <Field
+              id="uplink-shared6"
+              label="Shared IPv6 address"
+              hint="Needed along with an IPv6 gateway."
+            >
+              <Input
+                id="uplink-shared6"
+                className="font-mono"
+                placeholder="2001:db8:50::10"
+                value={shared6}
+                onChange={(event) => setShared6(event.target.value)}
+              />
+            </Field>
+          )}
+        </>
+      )}
       {!!data && !isRemoving && (
         <fieldset className="space-y-3">
           <legend className="mb-2 text-sm font-medium">Gateway hosts</legend>

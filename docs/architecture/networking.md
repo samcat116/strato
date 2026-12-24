@@ -1198,12 +1198,13 @@ can be announced (RFC 1918, 100.64.0.0/10 and `fc00::/7`). The subnet may not
 overlap another announced network at the site, or the site's floating IP pools,
 uplink ranges and gateway subnets. While a network is announced, its subnets and
 external access can't change, and neither can the site in a way that breaks these
-rules.
+rules. The agents of all the site's hosts have to be new enough
+(`network/bgp-site-v1`).
 
 **How it works.**
 
 - **A table per project.** The project's router in OVN gets
-  `dynamic-routing-vrf-id` with a number from 42001 to 46000 that no other project
+  `dynamic-routing-vrf-id` with a number from 10001 to 14000 that no other project
   at the site has. Only the ports of its announced networks get
   `dynamic-routing-redistribute=connected`. OVN then writes exactly those subnets to
   that kernel table, on the project's active gateway host and nowhere else. When the
@@ -1289,6 +1290,56 @@ and `bfdd` turned on in `/etc/frr/daemons`. The installer does that. `frr-reload
 the config file doesn't have, including the ones FRR adds by itself. A change to
 the generated config should therefore be compared with `show running-config` on a
 real FRR.
+
+### Peered sites
+
+At a peered site (STR-447, [ADR 0017](../adr/0017-routed-site-uplinks.md)) the
+router in front of the hosts knows nothing about BGP. It has one static route per
+address pool, to an address that the hosts share. The host that holds the address
+passes each packet on to the host that it is for.
+
+- **Setting it up.** In the site's Uplink dialog, choose "Routed between hosts".
+  The IPv4 gateway is an address in the floating IP range, which every host answers
+  for. The shared address is a free one on the hosts' own network. After saving, the
+  dialog shows the exact static routes for the router, and the API returns them as
+  `staticRoutes`. With IPv6, there is a second gateway and a second shared address.
+- **One subnet.** All hosts need an address in the shared address's subnet. A router
+  between two hosts couldn't know which of them has a floating IP. Agents report their
+  hosts' addresses in each heartbeat. The control plane refuses the settings with the
+  names of the hosts that don't fit, and warns about one that joins or moves later.
+  That host takes no part. With IPv6, both addresses have to be on the same network
+  card of each host. A host where they aren't says so and takes part with IPv4 only.
+- **Agent version.** The control plane refuses the type while a host's agent lacks
+  `network/peered-site-v1`, and doesn't let such a host join through the API. One that
+  enrolls into the site is named in a warning and is never a gateway host.
+- **Routes between hosts.** The hosts have BGP sessions with each other over IPv4, for
+  both address families, in AS 64512, which never leaves the site. The two hosts that
+  joined first are route reflectors. Up to 8 hosts, every pair has a session as well,
+  so routes don't depend on the reflectors. FRR announces what it does at a BGP site:
+  single addresses from the pools that live on this host, out of kernel table 4200.
+- **Password.** The control plane makes one per site, stores it encrypted and sends it
+  to the site's agents. BGP uses it to sign each packet (TCP MD5). It changes when a
+  site stops being peered and becomes it again. It is in `/etc/frr/frr.conf`, which
+  only root and the `frr` user can read.
+- **The shared address.** FRR's `vrrpd` decides who holds it. The VRRP group is the
+  last part of the IPv4 address, so another VRRP user on that network must not have the
+  same group. Each host has the address on devices of its own, `strato-vip4` and
+  `strato-vip6`, with the MAC address that VRRP prescribes. FRR turns them on only on
+  the holder. The agent also stops the network card from answering ARP requests for
+  addresses that aren't on it. The holders for IPv4 and IPv6 can be different hosts.
+- **VRRP priorities.** Every host has its own, by the order of their addresses. With
+  equal ones, all hosts would keep the IPv6 address after an outage, because FRR sends
+  IPv6 advertisements from the same source address on every host.
+- **When a host fails.** Another one takes the shared address after 1.5 to 2 seconds.
+  A host that restarts leaves it there. One that only lost its network may take it
+  back, which costs about 2 seconds more, until it has learned the routes again.
+- **Limit.** All traffic from outside goes through the holder's network card. Traffic
+  to the outside leaves from each host directly.
+
+`show vrrp` and `show bgp summary` in `vtysh` tell which host holds the address and
+whether the sessions are up. `vrrpd` has to be on in `/etc/frr/daemons`, which the
+installer does. VRRP has no password, so anyone on the hosts' network can take the
+shared address, as they can with any address there.
 
 ## Phased roadmap
 
@@ -1425,10 +1476,8 @@ single network within a site** (Phase 2).
     under "Gateway hosts" below.
   - An agent that is too old keeps its own configuration, and the site's settings
     name it in a warning.
-  - A site without settings behaves as before. The API refuses the types `bgp` and
-    `peered` of ADR 0017 (`docs/adr/0017-routed-site-uplinks.md`). Agents can set
-    up the host's part (STR-441, STR-444), but nothing announces the hosts'
-    addresses yet (STR-443, STR-447).
+  - A site without settings behaves as before. The API refuses the type `bgp` of
+    ADR 0017 (`docs/adr/0017-routed-site-uplinks.md`) so far.
 - **Routed sites (STR-441).** At a `bgp` or `peered` site the provider bridge has no
   network card. The kernel of each host routes between the bridge and the host's
   upstream links, so `HostUplinkPlan` sets up more than at a LAN site:

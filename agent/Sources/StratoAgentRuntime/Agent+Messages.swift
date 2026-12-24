@@ -130,7 +130,10 @@ extension Agent {
                         sandboxId: desired.sandboxID, generation: desired.generation,
                         desiredRunning: desired.desiredStatus == .running)
                 }
-                await configureFRR(for: message.optionalSiteUplink)
+                await configureFRR(
+                    for: await networkService?.acceptedUplink(
+                        message.optionalSiteUplink, networks: message.networks.values,
+                        authoritative: message.networksAuthoritative) ?? message.optionalSiteUplink)
                 do {
                     // DNS zones (STR-39): nil means this agent is not the
                     // topology authority — leave every managed `DNS` row

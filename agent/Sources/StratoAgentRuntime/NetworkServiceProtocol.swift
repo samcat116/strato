@@ -18,9 +18,18 @@ protocol NetworkServiceProtocol: Sendable {
     /// Whether this host can carry the traffic of a project router to the outside.
     /// Nil until the first sync since the agent started has checked it.
     func uplinkReady() async -> Bool?
+
+    /// The addresses of the host's own network devices. Nil when they can't be
+    /// read, or without OVN networking.
+    func hostAddresses() async -> [HostRouting.Address]?
     /// The chassis that is the gateway of each network with external access, by
     /// network id. Empty unless this agent is the site's network controller.
     func currentGateways() async -> [UUID: String]
+    /// `site` as this host should apply it: without what is older than the state
+    /// it already has for `networks` (STR-448).
+    func acceptedUplink(
+        _ site: DesiredSiteUplink?, networks: [DesiredNetworkState], authoritative: Bool
+    ) async -> DesiredSiteUplink?
     /// The networks that `site` announces and this host must not, because it
     /// uses their addresses itself (STR-448).
     func refusedAnnouncements(at site: DesiredSiteUplink?) async -> Set<UUID>
@@ -130,7 +139,12 @@ extension NetworkServiceProtocol {
     func inspectDependencyHealth() async -> NetworkDependencyHealth { .healthy }
     func hostUplinkHealth() async -> HostUplinkStatus { .notNeeded }
     func uplinkReady() async -> Bool? { nil }
+
+    func hostAddresses() async -> [HostRouting.Address]? { nil }
     func currentGateways() async -> [UUID: String] { [:] }
+    func acceptedUplink(
+        _ site: DesiredSiteUplink?, networks: [DesiredNetworkState], authoritative: Bool
+    ) async -> DesiredSiteUplink? { site }
     func refusedAnnouncements(at site: DesiredSiteUplink?) async -> Set<UUID> { [] }
 
     func observedLoadBalancers() async -> [ObservedLoadBalancerState]? { nil }

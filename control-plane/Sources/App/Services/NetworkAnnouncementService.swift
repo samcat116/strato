@@ -9,9 +9,10 @@ import Vapor
 /// to one of them only. `conflict` holds that rule. Everything that can break it
 /// checks it under the site's `floatingIPSiteAdmission` lock.
 enum NetworkAnnouncementService {
-    /// The kernel tables on a site's hosts that projects' routes go to. FRR takes
-    /// numbers up to 65535, and the site's own addresses are in table 4200.
-    static let routeTables = 42001...46000
+    /// The kernel tables on a site's hosts that projects' routes go to. The site's
+    /// own addresses are in table 4200, and `NetworkResolverEndpoint` has the ones
+    /// from 20000 up.
+    static let routeTables = 10001...14000
 
     /// Announcing any other range could take traffic away from its real owner.
     private static let privateRanges = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"]
@@ -63,6 +64,13 @@ enum NetworkAnnouncementService {
         case .site(let subnet, let range):
             throw Abort(
                 .conflict, reason: "\(subnet.range) overlaps \(range), which the site uses for its outside addresses")
+        }
+        if let site = try await Site.find(siteID, on: db), try await SiteUplinkService.hasOutdatedHosts(site, on: db) {
+            // Their names are for those who manage the site. They see them there.
+            throw Abort(
+                .conflict,
+                reason: "Some of the site's hosts run an agent that is too old to announce networks. A site "
+                    + "administrator has to update them first")
         }
         try await assignRouteTable(projectID: network.$project.id, siteID: siteID, on: db)
         return (network, true)

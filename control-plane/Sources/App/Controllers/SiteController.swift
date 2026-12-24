@@ -349,7 +349,8 @@ struct SiteController: RouteCollection {
         let siteID = try site.requireID()
         let request = try req.content.decodeValidated(UpdateSiteUplinkRequest.self)
         try await DatabaseTransactionRetry.run(on: req.db) { db in
-            try await SiteUplinkService.update(request, siteID: siteID, on: db)
+            try await SiteUplinkService.update(
+                request, siteID: siteID, secrets: req.secretsEncryption, on: db)
         }
         await req.application.agentService.syncDesiredStateToFleet()
         return try await SiteUplinkService.response(for: siteID, on: req.db)
@@ -454,6 +455,7 @@ struct SiteController: RouteCollection {
                             "Agent hosts \(hostedSandboxes) sandbox(es); delete them before changing its site")
                 }
                 try await VMMigration.requireNoneActive(on: agent, before: "changing its site", db: db)
+                try await SiteUplinkService.assertCanJoin(site, agentID: agentId, on: db)
             }
 
             agent.$site.id = targetSiteId

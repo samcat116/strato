@@ -178,7 +178,7 @@ struct ReconciliationProtocolTests {
         var announcing = settings
         announcing.announcedNetworks.values = [
             SiteUplinkAnnouncedNetwork(
-                networkId: UUID(), type: .routes, routeTable: 42001, subnet: "10.20.0.0/24", nextHop: "203.0.113.20",
+                networkId: UUID(), type: .routes, routeTable: 10001, subnet: "10.20.0.0/24", nextHop: "203.0.113.20",
                 subnet6: "fd20::/64", nextHop6: "2001:db8:1::20")
         ]
         #expect(

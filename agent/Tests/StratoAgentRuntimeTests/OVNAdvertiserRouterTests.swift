@@ -216,7 +216,7 @@ final class OVNAdvertiserRouterTests {
                     gatewayHosts: [],
                     announcedNetworks: announced.map {
                         SiteUplinkAnnouncedNetwork(
-                            networkId: $0, type: .routes, routeTable: 42001, subnet: "10.0.0.0/24",
+                            networkId: $0, type: .routes, routeTable: 10001, subnet: "10.0.0.0/24",
                             nextHop: "203.0.113.20")
                     })
             }
@@ -232,7 +232,7 @@ final class OVNAdvertiserRouterTests {
                 on == [
                     [
                         "dynamic_neigh_routers": "true", "dynamic-routing": "true",
-                        "dynamic-routing-no-learning": "true", "dynamic-routing-vrf-id": "42001",
+                        "dynamic-routing-no-learning": "true", "dynamic-routing-vrf-id": "10001",
                     ],
                     ["dynamic-routing-redistribute": "connected"], [:],
                 ])
@@ -249,6 +249,31 @@ final class OVNAdvertiserRouterTests {
             try await agent.reconcileAdvertiserRouters(site: site(ids, type: .lan), chassis: ["h1"])
             #expect(try await options() == off)
         }
+    }
+
+    @Test("A sync that is older than the network's state doesn't change what is announced")
+    func ignoresLateAnnouncements() async throws {
+        let agent = NetworkServiceLinux(logger: .init(label: "test"))
+        let id = UUID()
+        func sync(generation: Int64, announced: Bool) async -> [String] {
+            var site = Self.site(.bgp)
+            site.announcedNetworks.values = [
+                SiteUplinkAnnouncedNetwork(
+                    networkId: id, type: .routes, routeTable: 10001, subnet: "10.0.0.0/24", nextHop: "203.0.113.20")
+            ].filter { _ in announced }
+            let network = DesiredNetworkState(
+                networkId: id, name: "web", subnet: "10.0.0.0/24", gateway: "10.0.0.1", routerKey: "web",
+                externalAccess: true, dhcpEnabled: true, generation: generation)
+            _ = await agent.reconcileNetworks(
+                [network], authoritative: true, networkControllerEpoch: 1, securityGroups: nil, portMemberships: [],
+                metadataNetworks: nil, resolverNetworks: nil, dnsZones: nil, siteUplink: site)
+            return await agent.siteUplink?.announcedNetworks.values.map(\.networkID) ?? []
+        }
+        #expect(await sync(generation: 2, announced: true) == [id.uuidString])
+        #expect(await sync(generation: 1, announced: false) == [id.uuidString])
+        #expect(await sync(generation: 3, announced: false) == [])
+        #expect(await sync(generation: 2, announced: true) == [])
+        #expect(await sync(generation: 4, announced: true) == [id.uuidString])
     }
 
     @Test("Dynamic routing that an older agent set on a project's router is taken off")

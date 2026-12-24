@@ -717,12 +717,22 @@ extension Strato_Agent_V1_AgentHeartbeatMessage {
         try requireProtocolField(hasDependencyObservations)
         try dependencyObservations.validateProtocol()
         if hasHostResourceTelemetry { try hostResourceTelemetry.validateProtocol() }
+        if hasHostAddresses { try hostAddresses.validateProtocol() }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
         if hasResources { try resources.normalizeProtocolValues() }
         if hasDependencyObservations { try dependencyObservations.normalizeProtocolValues() }
         if hasHostResourceTelemetry { try hostResourceTelemetry.normalizeProtocolValues() }
+        if hasHostAddresses { try hostAddresses.normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_AgentHeartbeatMessageHostAddressesSection {
+    public func validateProtocol() throws {
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
     }
 }
 

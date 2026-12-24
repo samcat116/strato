@@ -4504,7 +4504,7 @@ export interface paths {
         get: operations["getSiteUplink"];
         /**
          * Set a site's uplink settings
-         * @description Full-replace semantics: without a `type` the settings are removed, and each agent goes back to its own `[ovn_uplink]` configuration. While they are set, they replace the subnet and gateway in that section on every host, for IPv4 and IPv6. Agents apply a change without a restart. Refused with `409` when the site's range of uplink addresses is outside the gateway's subnet, or when the gateway's address is a floating IP. Requires `manage` on the site.
+         * @description Full-replace semantics: without a `type` the settings are removed, and each agent goes back to its own `[ovn_uplink]` configuration. While they are set, they replace the subnet and gateway in that section on every host, for IPv4 and IPv6. Agents apply a change without a restart. Refused with `409` when the site's range of uplink addresses is outside the gateway's subnet, or when the gateway's address is a floating IP. A `peered` site is also refused with `409` while a host has no address in the shared address's subnet, or when that address is taken or belongs to the site's VMs. Requires `manage` on the site.
          */
         put: operations["updateSiteUplink"];
         post?: never;
@@ -9978,14 +9978,14 @@ export interface components {
             } | null;
         };
         /**
-         * @description `lan`: the hosts share a network with the gateway. `bgp`: each host announces its addresses to an upstream BGP router. `peered`: the hosts exchange routes with each other, behind a router with static routes. Only `lan` is available so far; the others are refused.
+         * @description `lan`: the hosts share a network with the gateway. `bgp`: each host announces its addresses to an upstream BGP router. `peered`: the hosts exchange routes with each other, behind a router with static routes to an address that they share. `bgp` is not available so far and is refused.
          * @enum {string}
          */
         SiteUplinkType: "lan" | "bgp" | "peered";
         UpdateSiteUplinkRequest: {
             type?: components["schemas"]["SiteUplinkType"];
             /**
-             * @description The outside network's gateway with its prefix, from /8 to /30. Required with `type`.
+             * @description The outside network's gateway with its prefix, from /8 to /30. Required with `type`. At a `peered` site, an address of the address pool, which every host answers for.
              * @example 192.168.1.1/24
              */
             gateway?: string;
@@ -9994,6 +9994,18 @@ export interface components {
              * @example 2001:db8::1/64
              */
             gateway6?: string;
+            /**
+             * Format: ipv4
+             * @description An unused address on the hosts' own network. One host has it at a time, and another takes over when that host fails. Required for a `peered` site and refused for others.
+             * @example 192.168.50.10
+             */
+            sharedAddress?: string;
+            /**
+             * Format: ipv6
+             * @description The same for IPv6. Required for a `peered` site with `gateway6`.
+             * @example 2001:db8:50::10
+             */
+            sharedAddress6?: string;
             /** @description Agents that may carry a project's outbound traffic. Omit it to allow every host, including ones that join later. */
             gatewayHostIds?: string[];
         };
@@ -10001,6 +10013,17 @@ export interface components {
             type?: components["schemas"]["SiteUplinkType"];
             gateway?: string;
             gateway6?: string;
+            /** Format: ipv4 */
+            sharedAddress?: string;
+            /** Format: ipv6 */
+            sharedAddress6?: string;
+            /** @description The routes to add to the router in front of a `peered` site, one for each address pool. Empty for other types. */
+            staticRoutes: {
+                /** @example 203.0.113.0/24 */
+                destination: string;
+                /** @example 192.168.50.10 */
+                nextHop: string;
+            }[];
             /** @description Absent when every host may carry outbound traffic. */
             gatewayHostIds?: string[];
             /** @description The site's hosts, ordered by name. */
@@ -10014,6 +10037,11 @@ export interface components {
                 isSupported: boolean;
                 /** @description Whether the host can be a gateway now. False until its agent has reported a working uplink, and while an operator has forced the agent offline. */
                 canCarryTraffic: boolean;
+                /**
+                 * Format: ipv4
+                 * @description The host's own address on the shared address's network. Absent at sites that are not `peered`, and for a host that can't take part.
+                 */
+                address?: string;
             }[];
             /** @description The projects with outbound traffic at this site and the host that carries it now, ordered by project name. */
             projectGateways: {

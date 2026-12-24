@@ -11,22 +11,42 @@ enum SiteUplinkService {
     // MARK: - Desired state
 
     /// Nil when nobody has set a type for the site.
-    static func desired(siteID: UUID, on db: any Database) async throws -> DesiredSiteUplink? {
+    static func desired(
+        siteID: UUID, secrets: SecretsEncryptionService, on db: any Database
+    ) async throws -> DesiredSiteUplink? {
         guard let site = try await Site.find(siteID, on: db), let kind = site.uplinkType,
             let gateway = site.uplinkGateway
         else { return nil }
-        let pools = try await FloatingIPPool.query(on: db).filter(\.$site.$id == siteID).all().map(\.cidr)
-        let ranges = [site.uplinkCIDR, site.uplinkCIDR6].compactMap { $0 }
-        let hosts = try await hosts(of: siteID, on: db)
+        let hosts = try await hosts(of: siteID, type: kind, on: db)
+        let shared = site.uplinkSharedAddress.flatMap(IPv4Address.init)
+        // The oldest hosts, so that a new one changes no session between the
+        // others.
+        let reflectors = hosts.filter { !$0.administrativelyOffline && $0.address(near: shared) != nil }
+            .sorted { $0.createdAt < $1.createdAt }.prefix(SiteUplinkPeering.maxRouteReflectors).map(\.id)
         return DesiredSiteUplink(
             type: kind.wireType, gatewayCIDR: gateway, gatewayCIDR6: site.uplinkGateway6,
-            asNumber: site.uplinkASNumber.flatMap(UInt32.init(exactly:)),
-            // Sorted, or an unchanged site would look changed to its agents.
-            addressPools: Set(pools + ranges).sorted(),
+            asNumber: kind == .peered
+                ? SiteUplinkPeering.asNumber : site.uplinkASNumber.flatMap(UInt32.init(exactly:)),
+            addressPools: try await addressPools(of: site, on: db),
             gatewayHosts: hosts.filter { isGatewayHost($0.id, at: site) && $0.canCarryTraffic }
                 .map { SiteUplinkGatewayHost(agentId: $0.id, name: $0.name) },
-            hosts: hosts.map { SiteUplinkHost(agentId: $0.id, name: $0.name, chassisName: $0.chassisName) },
+            hosts: hosts.map {
+                SiteUplinkHost(
+                    agentId: $0.id, name: $0.name, chassisName: $0.chassisName, address: $0.address(near: shared),
+                    isRouteReflector: reflectors.contains($0.id) ? true : nil)
+            },
+            sharedAddress: site.uplinkSharedAddress, sharedAddress6: site.uplinkSharedAddress6,
+            // Without it the hosts keep their sessions. Failing here would keep
+            // everything else from them too.
+            peerSecret: site.uplinkPeerSecret.flatMap { try? secrets.decrypt($0) },
             announcedNetworks: try await NetworkAnnouncementService.desired(at: site, on: db))
+    }
+
+    /// The ranges that the site's floating IPs and project routers have addresses
+    /// from. Sorted, or an unchanged site would look changed to its agents.
+    private static func addressPools(of site: Site, on db: any Database) async throws -> [String] {
+        let pools = try await FloatingIPPool.query(on: db).filter(\.$site.$id == site.requireID()).all().map(\.cidr)
+        return Set(pools + [site.uplinkCIDR, site.uplinkCIDR6].compactMap { $0 }).sorted()
     }
 
     private static func isGatewayHost(_ id: UUID, at site: Site) -> Bool {
@@ -42,21 +62,43 @@ enum SiteUplinkService {
         let chassisName: String?
         let uplinkReady: Bool?
         let administrativelyOffline: Bool
+        let hostAddresses: [String]?
+        let createdAt: Date
+
+        var peer: SiteUplinkPeering.Host { .init(name: name, addresses: hostAddresses) }
+
+        func address(near shared: IPv4Address?) -> String? {
+            shared.flatMap { SiteUplinkPeering.address(of: peer, near: $0) }?.base.description
+        }
 
         /// Whether the host can be a gateway now. An agent that is only
         /// disconnected doesn't count against it: OVN runs without the agent, and
         /// notices by itself when the host is gone.
-        var canCarryTraffic: Bool { !administrativelyOffline && uplinkReady == true && chassisName != nil }
+        var canCarryTraffic: Bool {
+            !administrativelyOffline && uplinkReady == true && chassisName != nil && supported != false
+        }
     }
 
-    private static func hosts(of siteID: UUID, on db: any Database) async throws -> [Host] {
+    /// The capability that an agent needs to use a site's settings.
+    private static func capability(for type: SiteUplinkKind?) -> String {
+        switch type {
+        case .peered: AgentProtocolCompatibility.peeredSite
+        case .bgp: AgentProtocolCompatibility.bgpSite
+        case .lan, nil: AgentProtocolCompatibility.siteUplink
+        }
+    }
+
+    private static func hosts(
+        of siteID: UUID, type: SiteUplinkKind?, on db: any Database
+    ) async throws -> [Host] {
         guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
         return try await sql.raw(
             """
             SELECT id, name, protocol_capabilities::jsonb
-                @> to_jsonb(\(bind: AgentProtocolCompatibility.siteUplink)::text) AS supported,
+                @> to_jsonb(\(bind: capability(for: type))::text) AS supported,
                 ovn_chassis_name AS "chassisName", uplink_ready AS "uplinkReady",
-                administratively_offline AS "administrativelyOffline"
+                administratively_offline AS "administrativelyOffline",
+                host_addresses AS "hostAddresses", COALESCE(created_at, 'epoch') AS "createdAt"
             FROM agents WHERE site_id = \(bind: siteID) ORDER BY name, id
             """
         ).all(decoding: Host.self)
@@ -67,7 +109,9 @@ enum SiteUplinkService {
     /// The request with its addresses in canonical form.
     static func validated(_ request: UpdateSiteUplinkRequest) throws -> UpdateSiteUplinkRequest {
         guard let type = request.type else {
-            guard request.gateway == nil, request.gateway6 == nil, request.gatewayHostIds == nil else {
+            guard request.gateway == nil, request.gateway6 == nil, request.gatewayHostIds == nil,
+                request.sharedAddress == nil, request.sharedAddress6 == nil
+            else {
                 throw Abort(.badRequest, reason: "type is required. Leave out every field to remove the settings")
             }
             return request
@@ -93,6 +137,7 @@ enum SiteUplinkService {
             }
             result.gateway6 = "\(gateway6.base)/\(gateway6.prefix)"
         }
+        (result.sharedAddress, result.sharedAddress6) = try sharedAddresses(request)
         if let hostIDs = request.gatewayHostIds {
             guard !hostIDs.isEmpty else {
                 throw Abort(.badRequest, reason: "gatewayHostIds must name a host. Leave it out to allow every host")
@@ -102,8 +147,67 @@ enum SiteUplinkService {
         return result
     }
 
+    private static func tooOld(_ names: [String], for type: SiteUplinkKind) -> String {
+        let hosts = names.joined(separator: ", ")
+        return switch type {
+        case .lan:
+            "These hosts run an agent that is too old for the site's uplink settings and keep using their own: "
+                + "\(hosts). Update those agents."
+        case .bgp:
+            "These hosts run an agent that is too old for a BGP site, so their floating IPs and the site's private "
+                + "networks may not be announced: \(hosts). Update those agents."
+        case .peered:
+            "These hosts run an agent that is too old for a peered site, so the other hosts can't reach their "
+                + "floating IPs: \(hosts). Update those agents."
+        }
+    }
+
+    /// Whether the agents of all hosts can do what a site of its type needs. One
+    /// that has not registered yet counts as able.
+    static func hasOutdatedHosts(_ site: Site, on db: any Database) async throws -> Bool {
+        try await hosts(of: site.requireID(), type: site.uplinkType, on: db).contains { $0.supported == false }
+    }
+
+    /// Refuses a host whose agent can't exchange routes at a routed site.
+    static func assertCanJoin(_ site: Site, agentID: UUID, on db: any Database) async throws {
+        guard let type = site.uplinkType, type != .lan, let sql = db as? any SQLDatabase else { return }
+        let outdated = try await sql.raw(
+            """
+            SELECT name FROM agents WHERE id = \(bind: agentID) AND NOT protocol_capabilities::jsonb
+                @> to_jsonb(\(bind: capability(for: type))::text)
+            """
+        ).first(decodingColumn: "name", as: String.self)
+        if let outdated { throw Abort(.conflict, reason: tooOld([outdated], for: type)) }
+    }
+
+    private static func sharedAddresses(_ request: UpdateSiteUplinkRequest) throws -> (String?, String?) {
+        guard request.type == .peered else {
+            guard request.sharedAddress == nil, request.sharedAddress6 == nil else {
+                throw Abort(.badRequest, reason: "Only a site of type 'peered' has a shared address")
+            }
+            return (nil, nil)
+        }
+        guard let shared = request.sharedAddress.flatMap(IPv4Address.init) else {
+            throw Abort(
+                .badRequest,
+                reason: "sharedAddress must be a free IPv4 address on the hosts' own network, like 192.168.1.10")
+        }
+        guard (request.gateway6 == nil) == (request.sharedAddress6 == nil) else {
+            throw Abort(.badRequest, reason: "gateway6 and sharedAddress6 must be set together")
+        }
+        guard let text = request.sharedAddress6 else { return (shared.description, nil) }
+        guard let shared6 = IPv6Address(text), !shared6.isLinkLocal, !shared6.isMulticast else {
+            throw Abort(
+                .badRequest,
+                reason: "sharedAddress6 must be a free IPv6 address on the hosts' own network, like 2001:db8::10")
+        }
+        return (shared.description, shared6.description)
+    }
+
     /// Set or remove the site's settings, from a validated request.
-    static func update(_ request: UpdateSiteUplinkRequest, siteID: UUID, on db: any Database) async throws {
+    static func update(
+        _ request: UpdateSiteUplinkRequest, siteID: UUID, secrets: SecretsEncryptionService, on db: any Database
+    ) async throws {
         // Same order of locks as a change of the address range.
         let advanced = try await SiteUplinkAddressService.advanceExternalNetworks(
             siteID: siteID, except: [], on: db)
@@ -111,8 +215,9 @@ enum SiteUplinkService {
         guard let site = try await Site.find(siteID, on: db) else {
             throw Abort(.notFound, reason: "Site no longer exists")
         }
+        let hosts = try await hosts(of: siteID, type: request.type, on: db)
         if let hostIDs = request.gatewayHostIds {
-            let members = Set(try await hosts(of: siteID, on: db).map(\.id))
+            let members = Set(hosts.map(\.id))
             if let stranger = hostIDs.first(where: { !members.contains($0) }) {
                 throw Abort(.badRequest, reason: "Agent \(stranger) is not a member of this site")
             }
@@ -121,7 +226,22 @@ enum SiteUplinkService {
         site.uplinkGateway = request.gateway
         site.uplinkGateway6 = request.gateway6
         site.uplinkGatewayHostIDs = request.gatewayHostIds
+        site.uplinkSharedAddress = request.sharedAddress
+        site.uplinkSharedAddress6 = request.sharedAddress6
+        if request.type != .peered {
+            site.uplinkPeerSecret = nil
+        } else if site.uplinkPeerSecret == nil {
+            site.uplinkPeerSecret = try secrets.encrypt(SecureToken.generate())
+        }
         try assertRangeFits(site)
+        try SiteUplinkPeering.assertOutside(try await addressPools(of: site, on: db), site: site)
+        if let type = request.type, type != .lan {
+            let outdated = hosts.filter { $0.supported == false }.map(\.name)
+            guard outdated.isEmpty else {
+                throw Abort(.conflict, reason: tooOld(outdated, for: type))
+            }
+        }
+        try SiteUplinkPeering.assertFits(site, hosts: hosts.map(\.peer))
         if let gateway = site.gatewayAddress?.description {
             let taken = try await FloatingIP.query(on: db).filter(\.$address == gateway)
                 .join(FloatingIPPool.self, on: \FloatingIP.$pool.$id == \FloatingIPPool.$id)
@@ -166,20 +286,27 @@ enum SiteUplinkService {
 
     static func response(for siteID: UUID, on db: any Database) async throws -> SiteUplinkResponse {
         guard let site = try await Site.find(siteID, on: db) else { throw Abort(.notFound) }
-        let hosts = try await hosts(of: siteID, on: db)
+        let hosts = try await hosts(of: siteID, type: site.uplinkType, on: db)
         var warnings: [String] = []
-        if site.uplinkType != nil {
+        if let type = site.uplinkType {
             let outdated = hosts.filter { $0.supported == false }.map(\.name)
             if !outdated.isEmpty {
-                warnings.append(
-                    "These hosts run an agent that is too old for the site's uplink settings and keep using their own: "
-                        + "\(outdated.joined(separator: ", ")). Update those agents.")
+                warnings.append(tooOld(outdated, for: type))
             }
             if !hosts.isEmpty, !hosts.contains(where: { isGatewayHost($0.id, at: site) }) {
                 warnings.append(
                     "None of the chosen gateway hosts is still a member of this site. Choose others, or allow every host."
                 )
             }
+        }
+        let shared = site.uplinkSharedAddress.flatMap(IPv4Address.init)
+        let shared6 = site.uplinkSharedAddress6.flatMap(IPv6Address.init)
+        var staticRoutes: [SiteUplinkResponse.StaticRoute] = []
+        if let shared {
+            // A host can join, or change its address, after the settings were made.
+            warnings += SiteUplinkPeering.problems(hosts: hosts.map(\.peer), shared: shared, shared6: shared6)
+            staticRoutes = SiteUplinkPeering.staticRoutes(
+                to: try await addressPools(of: site, on: db), shared: shared, shared6: shared6)
         }
         let gateways = try await projectGateways(at: siteID, on: db)
         let agents = try await Agent.query(on: db).filter(\.$site.$id == siteID).sort(\.$name).all()
@@ -196,11 +323,13 @@ enum SiteUplinkService {
         }
         return SiteUplinkResponse(
             type: site.uplinkType, gateway: site.uplinkGateway, gateway6: site.uplinkGateway6,
-            gatewayHostIds: site.uplinkGatewayHostIDs,
+            gatewayHostIds: site.uplinkGatewayHostIDs, sharedAddress: site.uplinkSharedAddress,
+            sharedAddress6: site.uplinkSharedAddress6, staticRoutes: staticRoutes,
             hosts: hosts.map {
                 .init(
                     agentId: $0.id, name: $0.name, isGatewayHost: isGatewayHost($0.id, at: site),
-                    isSupported: $0.supported != false, canCarryTraffic: $0.canCarryTraffic)
+                    isSupported: $0.supported != false, canCarryTraffic: $0.canCarryTraffic,
+                    address: $0.address(near: shared))
             },
             projectGateways: gateways, warnings: warnings)
     }
