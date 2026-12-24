@@ -77,13 +77,14 @@ struct DNSZoneExporter: Service {
 
     /// One request, and the file changes it calls for.
     ///
-    /// A zone whose serial is below the one in its file means the control plane's
-    /// database was restored from a backup. DNS servers ignore a lower serial, so
-    /// the zones are requested again with higher ones. Whatever the second answer
+    /// A zone whose serial is below the one in its file, or the same with other
+    /// contents, means the control plane's database was restored from a backup.
+    /// DNS servers ignore a serial that did not rise, so the zones are requested
+    /// again with higher ones. Whatever the second answer
     /// holds is written: restored zones matter more than the notice of them.
     func export(ifChangedFrom etag: String?) async throws -> String {
         var answer = try await fetch(ifChangedFrom: etag)
-        if let served = directory.highestSerialAhead(of: answer.zones ?? []) {
+        if let served = directory.highestSerialNotSurpassed(by: answer.zones ?? []) {
             logger.notice(
                 "The control plane's DNS serials went back; requesting higher ones",
                 metadata: ["servedSerial": .stringConvertible(served)])
@@ -158,7 +159,13 @@ struct DNSZoneFileDirectory: Sendable {
         }
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
 
+        // Removals first: a full disk must not keep a zone published that was
+        // turned off.
         var changed: [String] = []
+        for name in try fileNames().subtracting(zones.map { $0.name + Self.suffix }).sorted() {
+            try FileManager.default.removeItem(at: url.appending(path: name))
+            changed.append(name)
+        }
         for zone in zones {
             let name = zone.name + Self.suffix
             let contents = Data(zone.contents.utf8)
@@ -166,26 +173,26 @@ struct DNSZoneFileDirectory: Sendable {
             try write(contents, to: zone.name)
             changed.append(name)
         }
-        for name in try fileNames().subtracting(zones.map { $0.name + Self.suffix }).sorted() {
-            try FileManager.default.removeItem(at: url.appending(path: name))
-            changed.append(name)
-        }
         return changed
     }
 
-    /// The highest serial among the files that are ahead of their zone in
-    /// `zones`. Nil when none is.
-    func highestSerialAhead(of zones: [DNSZoneExport.Zone]) -> UInt32? {
+    /// The highest serial among the files that DNS servers would keep over their
+    /// zone in `zones`: the file's serial is higher, or the same for other
+    /// contents. Nil when there is none.
+    func highestSerialNotSurpassed(by zones: [DNSZoneExport.Zone]) -> UInt32? {
         zones.compactMap { zone in
-            serial(inFileOf: zone.name).flatMap { $0 > zone.serial ? $0 : nil }
+            guard DNSNameSyntax.isValidDomainName(zone.name),
+                let contents = try? String(
+                    contentsOf: url.appending(path: zone.name + Self.suffix), encoding: .utf8),
+                let served = Self.serial(in: contents)
+            else { return nil }
+            return served > zone.serial || (served == zone.serial && contents != zone.contents) ? served : nil
         }.max()
     }
 
     /// Reads what `DNSZoneFileRenderer` writes: `SOA <mname> <rname> (<serial> `.
-    private func serial(inFileOf zone: String) -> UInt32? {
-        guard DNSNameSyntax.isValidDomainName(zone),
-            let contents = try? String(contentsOf: url.appending(path: zone + Self.suffix), encoding: .utf8),
-            let start = contents.firstRange(of: "\tSOA\t")?.upperBound,
+    private static func serial(in contents: String) -> UInt32? {
+        guard let start = contents.firstRange(of: "\tSOA\t")?.upperBound,
             let parenthesis = contents[start...].firstIndex(of: "(")
         else { return nil }
         return UInt32(contents[contents.index(after: parenthesis)...].prefix(while: \.isNumber))

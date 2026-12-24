@@ -147,24 +147,6 @@ public actor MockStorageBackend: StorageBackend {
         return .file(path: path, format: format)
     }
 
-    /// Reports the disk as materialized at `path` without writing it. Idempotent,
-    /// like the real backend.
-    public func materializeDisk(
-        at path: String, from imageInfo: ImageInfo, format: DiskFormat, artifactKind: ArtifactKind
-    ) async throws -> DiskAttachment {
-        guard imageInfo.artifact(ofKind: artifactKind) != nil else {
-            throw StorageBackendError.imageSourceUnavailable
-        }
-        logger.info(
-            "Materializing mock disk (mock mode; image not downloaded)",
-            metadata: [
-                "path": .string(path),
-                "imageId": .string(imageInfo.imageID),
-                "artifactKind": .string(artifactKind.protocolValue),
-            ])
-        return .file(path: path, format: format)
-    }
-
     public func adoptVolume(
         volumeId: String, existingPath: String, format: DiskFormat
     ) async throws -> DiskAttachment {

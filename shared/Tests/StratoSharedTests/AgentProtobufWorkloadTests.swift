@@ -50,7 +50,7 @@ struct AgentProtobufWorkloadTests {
         #expect(throws: AgentProtocolDecodeError.self) { try WireProtocol.encodeEnvelope(missing) }
     }
 
-    @Test("optional absence and present empty collections survive binary and legacy JSON distinctly")
+    @Test("optional absence and present empty collections survive the envelope distinctly")
     func optionalListPresence() throws {
         let omitted = DesiredStateMessage(requestId: "request", timestamp: Fixtures.timestamp, syncId: "sync", vms: [])
         var empty = omitted
@@ -58,13 +58,7 @@ struct AgentProtobufWorkloadTests {
         for value in [omitted, empty] {
             let binary = try WireProtocol.decodeEnvelope(WireProtocol.encodeEnvelope(value))
                 .decode(as: DesiredStateMessage.self)
-            let json = try WireProtocol.makeEncoder().encode(value)
-            let dictionary = try #require(JSONSerialization.jsonObject(with: json) as? [String: Any])
-            let restored = try WireProtocol.makeDecoder().decode(DesiredStateMessage.self, from: json)
             #expect(binary.hasSecurityGroups == value.hasSecurityGroups)
-            #expect(restored.hasSecurityGroups == value.hasSecurityGroups)
-            #expect((dictionary["securityGroups"] != nil) == value.hasSecurityGroups)
-            #expect(dictionary["vms"] as? [String] == [])
         }
     }
 
@@ -84,7 +78,7 @@ struct AgentProtobufWorkloadTests {
             let message = DesiredStateMessage(vms: [vm])
             let bytes = try MessageEnvelope(message: message).serializedData()
             #expect(throws: AgentProtocolDecodeError.self) { try WireProtocol.decodeEnvelope(bytes) }
-            #expect(throws: AgentProtocolDecodeError.self) { try WireProtocol.makeEncoder().encode(vm) }
+            #expect(throws: AgentProtocolDecodeError.self) { try vm.validateProtocol() }
         }
         var timestamp = DesiredStateMessage(vms: [])
         timestamp.timestamp.nanos = -1
@@ -188,7 +182,7 @@ struct AgentProtobufWorkloadTests {
         #expect(configJSON == ["packages": [], "files": [], "services": [], "sysctls": []] as NSDictionary)
     }
 
-    @Test("binary stream payloads carry raw bytes while legacy JSON remains base64")
+    @Test("binary stream payloads carry raw bytes")
     func streamBytes() throws {
         let bytes = Data([0, 1, 127, 128, 255])
         let message = ConsoleDataMessage(
@@ -197,8 +191,5 @@ struct AgentProtobufWorkloadTests {
         let decoded = try WireProtocol.decodeEnvelope(WireProtocol.encodeEnvelope(message))
             .decode(as: ConsoleDataMessage.self)
         #expect(decoded.data == bytes && decoded.rawData == bytes)
-        let dictionary = try #require(
-            JSONSerialization.jsonObject(with: WireProtocol.makeEncoder().encode(message)) as? [String: Any])
-        #expect(dictionary["data"] as? String == bytes.base64EncodedString())
     }
 }

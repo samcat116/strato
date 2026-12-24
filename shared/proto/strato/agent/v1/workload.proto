@@ -866,8 +866,7 @@ message DesiredNetworkState {
   // Required:
   optional string router_key = 7;
   // Whether the agent should program outbound SNAT to the site uplink for
-  // this network. The uplink IP is auto-detected on the agent. IPv4-only:
-  // IPv6 stays internal (no NAT66, no default route) in this phase.
+  // this network.
   // Required:
   optional bool external_access = 8;
   // Whether the network's guests are addressed by OVN's DHCP responder.
@@ -969,6 +968,18 @@ message DesiredNetworkState {
   // absence (`[]`), which tells the agent to remove managed switch ACLs.
   // Optional:
   DesiredNetworkStateNetworkAcLsSection network_ac_ls = 19;
+  // The address this network's router uses on the uplink, without a prefix:
+  // the gateway port's own address and the SNAT `external_ip` (STR-425). Every
+  // network with the same `router_key` carries the same one. It replaces only
+  // the address of the agent's `[ovn_uplink] external_cidr`, which still
+  // supplies the prefix and next hop. Absent when the site has no range of
+  // uplink addresses, and the configured address is used.
+  // Optional:
+  optional string uplink_address = 20;
+  // The IPv6 counterpart, replacing the address of `external_cidr6`. An agent
+  // without `external_cidr6` has no IPv6 uplink and ignores it.
+  // Optional:
+  optional string uplink_address6 = 21;
 }
 
 // The restore the control plane wants a workload to have performed, carried on

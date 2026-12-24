@@ -136,8 +136,10 @@ the control plane, which is the same trust level a direct database write
 already needed.
 
 This recovery path is currently documented for Docker Compose only; on
-Kubernetes, run the same subcommand in a control-plane pod
-(`kubectl exec deploy/strato-control-plane -- ./App grant-platform-admin …`).
+Kubernetes, find a control-plane pod with
+`kubectl get pods -l app.kubernetes.io/component=control-plane` and run the same
+subcommand in it
+(`kubectl exec <pod> -c strato-control-plane -- ./App grant-platform-admin …`).
 
 ### With a real hostname
 
@@ -347,8 +349,7 @@ everyone out, at no extra infrastructure. A second instance buys full isolation.
 
 Clients on your own network can resolve the names in a Strato DNS zone, such as
 `web.acme.internal`, through a CoreDNS that runs beside the control plane. They
-are given the VMs' private addresses, so they also need a route to those subnets;
-see [Networking](/architecture/networking).
+are given the VMs' private addresses, so they also need a route to those subnets.
 
 This is off by default. To turn it on, add these to `.env` and run
 `docker compose up -d`:
@@ -381,7 +382,8 @@ plane is down, CoreDNS keeps answering from the last zone files.
   and `docker compose logs dns` names the missing setting.
 - To keep a copy of the zones on another DNS server, list its IP addresses in
   `DNS_TRANSFER_TO`. It may then copy whole zones and is told of changes.
-- Clients normally keep their own DNS server, which forwards these zones here.
+- Clients normally keep their own DNS server, which forwards these zones here. See
+  [Resolving names from outside](/deployment/outside-dns) for how to set that up.
 
 ## Version pinning
 
@@ -460,7 +462,7 @@ so services wait for what they need. The control plane, for example, waits up to
   and reaches the control plane. The web UI can work while this one fails.
 - `proxy` is healthy when a browser could reach the control plane.
 
-If one is unhealthy, `docker inspect --format '{{json .State.Health.Log}}'` on
+If one is unhealthy, <code v-pre>docker inspect --format '{{json .State.Health.Log}}'</code> on
 its container shows the reason.
 
 On `down` and on `up -d` upgrades the control plane drains in-flight requests

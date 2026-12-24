@@ -1,6 +1,6 @@
 import Foundation
 
-/// Deterministic, collision-resistant TAP interface name for a VM.
+/// Deterministic, collision-resistant TAP interface name for one NIC of a VM.
 ///
 /// Linux caps network interface names at 15 characters (`IFNAMSIZ`), but a VM id
 /// is a 36-character UUID, so the naïve `tap-<vmId>` (40 chars) is rejected by
@@ -12,15 +12,12 @@ import Foundation
 /// process) so the same vmId always maps to the same interface name across agent
 /// restarts. This is what lets create and teardown agree on the device name.
 ///
+/// NIC 0 keeps the historical vmId-only digest so devices created by older agents
+/// are still found and torn down; additional NICs mix the index into the digest
+/// input.
+///
 /// This lives in `StratoAgentCore` (rather than the platform-gated
 /// `NetworkServiceLinux`) so it is pure, portable, and unit-testable.
-public func tapInterfaceName(for vmId: String) -> String {
-    tapInterfaceName(for: vmId, nicIndex: 0)
-}
-
-/// Per-NIC variant of `tapInterfaceName(for:)`. NIC 0 keeps the historical
-/// vmId-only digest so devices created by older agents are still found and torn
-/// down; additional NICs mix the index into the digest input.
 public func tapInterfaceName(for vmId: String, nicIndex: Int) -> String {
     interfaceName(prefix: "tap", workloadId: vmId, nicIndex: nicIndex)
 }

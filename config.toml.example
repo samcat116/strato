@@ -372,6 +372,8 @@ log_level = "info"
 #
 # [ovn_uplink]
 # external_cidr = "203.0.113.2/24"   # dedicated router IP on the provider net
+#                                    # (one project; for more, give the site a
+#                                    # range: see docs/architecture/networking.md)
 # gateway = "203.0.113.1"            # next hop for the router's default route
 # bridge = "br-ex"                   # OVS provider bridge (default br-ex)
 # physnet = "physnet-strato"         # OVN physnet mapped to the bridge

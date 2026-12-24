@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Pencil, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
+import { Badge } from "@/components/ui/badge";
 import { ResourceTable } from "@/components/ui/resource-table";
 import { RowAction } from "@/components/ui/row-action";
 import { TableCell, TableRow } from "@/components/ui/table";
@@ -72,6 +73,11 @@ export function DNSZoneTable({
             >
               {zone.name}
             </Link>
+            {zone.inboundEnabled && (
+              <Badge variant="outline" className="ml-2">
+                Outside
+              </Badge>
+            )}
             {zone.description && (
               <p className="text-xs text-muted-foreground">
                 {zone.description}

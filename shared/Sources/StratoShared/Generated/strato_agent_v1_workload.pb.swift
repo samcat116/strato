@@ -5614,8 +5614,7 @@ public nonisolated struct Strato_Agent_V1_DesiredNetworkState: @unchecked Sendab
   public mutating func clearRouterKey() {_uniqueStorage()._routerKey = nil}
 
   /// Whether the agent should program outbound SNAT to the site uplink for
-  /// this network. The uplink IP is auto-detected on the agent. IPv4-only:
-  /// IPv6 stays internal (no NAT66, no default route) in this phase.
+  /// this network.
   /// Required:
   public var externalAccess: Bool {
     get {_storage._externalAccess ?? false}
@@ -5812,6 +5811,34 @@ public nonisolated struct Strato_Agent_V1_DesiredNetworkState: @unchecked Sendab
   public var hasNetworkAcLs: Bool {_storage._networkAcLs != nil}
   /// Clears the value of `networkAcLs`. Subsequent reads from it will return its default value.
   public mutating func clearNetworkAcLs() {_uniqueStorage()._networkAcLs = nil}
+
+  /// The address this network's router uses on the uplink, without a prefix:
+  /// the gateway port's own address and the SNAT `external_ip` (STR-425). Every
+  /// network with the same `router_key` carries the same one. It replaces only
+  /// the address of the agent's `[ovn_uplink] external_cidr`, which still
+  /// supplies the prefix and next hop. Absent when the site has no range of
+  /// uplink addresses, and the configured address is used.
+  /// Optional:
+  public var uplinkAddress: String {
+    get {_storage._uplinkAddress ?? String()}
+    set {_uniqueStorage()._uplinkAddress = newValue}
+  }
+  /// Returns true if `uplinkAddress` has been explicitly set.
+  public var hasUplinkAddress: Bool {_storage._uplinkAddress != nil}
+  /// Clears the value of `uplinkAddress`. Subsequent reads from it will return its default value.
+  public mutating func clearUplinkAddress() {_uniqueStorage()._uplinkAddress = nil}
+
+  /// The IPv6 counterpart, replacing the address of `external_cidr6`. An agent
+  /// without `external_cidr6` has no IPv6 uplink and ignores it.
+  /// Optional:
+  public var uplinkAddress6: String {
+    get {_storage._uplinkAddress6 ?? String()}
+    set {_uniqueStorage()._uplinkAddress6 = newValue}
+  }
+  /// Returns true if `uplinkAddress6` has been explicitly set.
+  public var hasUplinkAddress6: Bool {_storage._uplinkAddress6 != nil}
+  /// Clears the value of `uplinkAddress6`. Subsequent reads from it will return its default value.
+  public mutating func clearUplinkAddress6() {_uniqueStorage()._uplinkAddress6 = nil}
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -19756,7 +19783,7 @@ nonisolated extension Strato_Agent_V1_DesiredNetworkACLRule: SwiftProtobuf.Messa
 
 nonisolated extension Strato_Agent_V1_DesiredNetworkState: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DesiredNetworkState"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}network_id\0\u{1}name\0\u{1}subnet\0\u{1}gateway\0\u{1}subnet6\0\u{1}gateway6\0\u{3}router_key\0\u{3}external_access\0\u{3}dhcp_enabled\0\u{3}dns_servers\0\u{3}domain_name\0\u{3}lease_time\0\u{3}metadata_enabled\0\u{3}resolver_enabled\0\u{3}resolver_addresses\0\u{1}generation\0\u{3}floating_i_ps\0\u{3}load_balancers\0\u{3}network_ac_ls\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}network_id\0\u{1}name\0\u{1}subnet\0\u{1}gateway\0\u{1}subnet6\0\u{1}gateway6\0\u{3}router_key\0\u{3}external_access\0\u{3}dhcp_enabled\0\u{3}dns_servers\0\u{3}domain_name\0\u{3}lease_time\0\u{3}metadata_enabled\0\u{3}resolver_enabled\0\u{3}resolver_addresses\0\u{1}generation\0\u{3}floating_i_ps\0\u{3}load_balancers\0\u{3}network_ac_ls\0\u{3}uplink_address\0\u{3}uplink_address6\0")
 
   fileprivate class _StorageClass {
     var _networkID: String? = nil
@@ -19778,6 +19805,8 @@ nonisolated extension Strato_Agent_V1_DesiredNetworkState: SwiftProtobuf.Message
     var _floatingIPs: Strato_Agent_V1_DesiredNetworkStateFloatingIPsSection? = nil
     var _loadBalancers: Strato_Agent_V1_DesiredNetworkStateLoadBalancersSection? = nil
     var _networkAcLs: Strato_Agent_V1_DesiredNetworkStateNetworkAcLsSection? = nil
+    var _uplinkAddress: String? = nil
+    var _uplinkAddress6: String? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -19807,6 +19836,8 @@ nonisolated extension Strato_Agent_V1_DesiredNetworkState: SwiftProtobuf.Message
       _floatingIPs = source._floatingIPs
       _loadBalancers = source._loadBalancers
       _networkAcLs = source._networkAcLs
+      _uplinkAddress = source._uplinkAddress
+      _uplinkAddress6 = source._uplinkAddress6
     }
   }
 
@@ -19844,6 +19875,8 @@ nonisolated extension Strato_Agent_V1_DesiredNetworkState: SwiftProtobuf.Message
         case 17: try { try decoder.decodeSingularMessageField(value: &_storage._floatingIPs) }()
         case 18: try { try decoder.decodeSingularMessageField(value: &_storage._loadBalancers) }()
         case 19: try { try decoder.decodeSingularMessageField(value: &_storage._networkAcLs) }()
+        case 20: try { try decoder.decodeSingularStringField(value: &_storage._uplinkAddress) }()
+        case 21: try { try decoder.decodeSingularStringField(value: &_storage._uplinkAddress6) }()
         default: break
         }
       }
@@ -19913,6 +19946,12 @@ nonisolated extension Strato_Agent_V1_DesiredNetworkState: SwiftProtobuf.Message
       try { if let v = _storage._networkAcLs {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 19)
       } }()
+      try { if let v = _storage._uplinkAddress {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 20)
+      } }()
+      try { if let v = _storage._uplinkAddress6 {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 21)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -19941,6 +19980,8 @@ nonisolated extension Strato_Agent_V1_DesiredNetworkState: SwiftProtobuf.Message
         if _storage._floatingIPs != rhs_storage._floatingIPs {return false}
         if _storage._loadBalancers != rhs_storage._loadBalancers {return false}
         if _storage._networkAcLs != rhs_storage._networkAcLs {return false}
+        if _storage._uplinkAddress != rhs_storage._uplinkAddress {return false}
+        if _storage._uplinkAddress6 != rhs_storage._uplinkAddress6 {return false}
         return true
       }
       if !storagesAreEqual {return false}

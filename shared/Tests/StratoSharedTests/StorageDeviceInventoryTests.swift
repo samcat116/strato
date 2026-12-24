@@ -67,12 +67,6 @@ struct StorageDeviceInventoryTests {
             resources: Fixtures.resources
         )
 
-        let encoded = try WireProtocol.makeEncoder().encode(report)
-        let object = try #require(
-            JSONSerialization.jsonObject(with: encoded) as? [String: Any])
-        #expect(object["storageDevices"] == nil)
-        #expect(
-            try WireProtocol.makeDecoder().decode(ObservedStateReport.self, from: encoded)
-                .hasStorageDevices == false)
+        #expect(try throughEnvelope(report).hasStorageDevices == false)
     }
 }

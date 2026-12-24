@@ -158,28 +158,12 @@ extension Strato_Agent_V1_SandboxSnapshotArtifactDescriptor: Codable {
 /// An mTLS upload slot for one snapshot artifact. The control plane hashes and
 /// sizes the stream as it lands in object storage.
 public typealias SandboxSnapshotArtifactUploadTarget = Strato_Agent_V1_SandboxSnapshotArtifactUploadTarget
-extension Strato_Agent_V1_SandboxSnapshotArtifactUploadTarget: Codable {
+extension Strato_Agent_V1_SandboxSnapshotArtifactUploadTarget {
 
     public init(kind: SandboxSnapshotArtifactKind, uploadURL: String) {
         self.init()
         self._jsonKind = kind
         self._jsonUploadURL = uploadURL
-    }
-
-    private enum CodingKeys: String, CodingKey { case kind; case uploadURL }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonKind = try container.decode(SandboxSnapshotArtifactKind.self, forKey: .kind)
-        self._jsonUploadURL = try container.decode(String.self, forKey: .uploadURL)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonKind, forKey: .kind)
-        try container.encode(_jsonUploadURL, forKey: .uploadURL)
     }
 
 }

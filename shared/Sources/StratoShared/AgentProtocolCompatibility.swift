@@ -10,7 +10,7 @@ public enum AgentProtocolCompatibility {
     public static var localOffer: Strato_Agent_V1_ProtocolOffer {
         var offer = Strato_Agent_V1_ProtocolOffer()
         offer.major = major
-        offer.capabilities = [hostRuntimeDependencies]
+        offer.capabilities = [hostRuntimeDependencies, uplinkAddresses]
         return offer
     }
 
@@ -20,6 +20,12 @@ public enum AgentProtocolCompatibility {
     /// heartbeats (STR-343). Both enums are closed, so a peer without this
     /// capability would reject a report carrying them.
     public static let hostRuntimeDependencies = "node-dependency/host-runtime-v1"
+
+    /// The agent puts a network's `uplink_address` and `uplink_address6` on its
+    /// project router (STR-425). An agent without this capability ignores both
+    /// fields and keeps the address in its own configuration, so the control
+    /// plane must not report the assigned one as the router's.
+    public static let uplinkAddresses = "network/uplink-addresses-v1"
 
     /// Errors intentionally contain no remote values: callers can log them
     /// without leaking arbitrary peer-controlled contents.

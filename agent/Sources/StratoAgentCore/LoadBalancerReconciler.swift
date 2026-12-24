@@ -159,21 +159,6 @@ public enum LoadBalancerReconciler {
         let switchNames: Set<String>
     }
 
-    /// Reconcile every LB carried by an authoritative network list.
-    public static func reconcile(
-        networks: [DesiredNetworkState],
-        actuator: any LoadBalancerActuator,
-        logger: Logger,
-        protectedNetworkIDs: Set<UUID> = []
-    ) async -> [ObservedLoadBalancerState]? {
-        await reconcileWithOutcome(
-            networks: networks,
-            actuator: actuator,
-            logger: logger,
-            protectedNetworkIDs: protectedNetworkIDs
-        ).observations
-    }
-
     /// Reconcile load balancers and retain failures that also block an owning
     /// network generation. The observations remain separate because active
     /// load balancers have their own control-plane rows; stale deleted rows do not.

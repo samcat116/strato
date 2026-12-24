@@ -10,7 +10,6 @@ import AppTestSupport
 @Suite("Captured VM command execution", .serialized, .postgresFixture)
 struct VMCommandExecutionTests {
     private struct TransientFailure: Error {}
-    private struct EOFDeliveryFailure: Error {}
     private struct ClassificationUnavailable: Error {}
 
     private actor FailFirstAttempt {
@@ -52,8 +51,17 @@ struct VMCommandExecutionTests {
             vmID: UUID(), actorID: UUID(), agentKey: agentKey, deadline: deadline)
     }
 
-    @Test("stdout and stderr are capped together and persisted off the operation row")
-    func capturesBoundedOutputInSideTable() async throws {
+    private func snapshot(
+        _ id: UUID, revision: Int64, status: GuestExecRecordedStatus,
+        stdout: Data = Data(), stderr: Data = Data(), exitCode: Int? = nil, truncated: Bool = false
+    ) -> GuestExecRecordedStateMessage {
+        GuestExecRecordedStateMessage(
+            sessionId: id.uuidString, revision: revision, status: status,
+            rawStdout: stdout, rawStderr: stderr, exitCode: exitCode, truncated: truncated)
+    }
+
+    @Test("a completed command's output is persisted off the operation row")
+    func persistsOutputInSideTable() async throws {
         try await withTestApp { app in
             let service = VMCommandExecutionService(app: app, sendEnvelope: { _, _ in })
             app.vmCommandExecutionService = service
@@ -63,26 +71,21 @@ struct VMCommandExecutionTests {
             let id = try execution.requireID()
 
             #expect(
-                await service.handleStarted(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey))
-            let stdout = Data(repeating: 65, count: VMCommandExecutionService.outputLimitBytes - 3)
+                await service.handleRecordedState(
+                    snapshot(id, revision: 1, status: .running, stdout: Data("te".utf8)),
+                    fromAgentKey: execution.agentKey))
             #expect(
-                await service.handleOutput(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey,
-                    stream: "stdout", data: stdout))
-            #expect(
-                await service.handleOutput(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey,
-                    stream: "stderr", data: Data("abcdef".utf8)))
-            #expect(
-                await service.handleExit(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey, exitCode: 7))
+                await service.handleRecordedState(
+                    snapshot(
+                        id, revision: 2, status: .exited, stdout: Data("test".utf8),
+                        stderr: Data("abc".utf8), exitCode: 7, truncated: true),
+                    fromAgentKey: execution.agentKey))
 
             let stored = try #require(try await VMCommandExecution.find(id, on: app.db))
             let payload = try #require(try await VMCommandPayload.find(id, on: app.db))
             #expect(stored.status == .succeeded)
             #expect(payload.command == command)
-            #expect(payload.stdout?.count == VMCommandExecutionService.outputLimitBytes - 3)
+            #expect(String(decoding: payload.stdout ?? Data(), as: UTF8.self) == "test")
             #expect(String(decoding: payload.stderr ?? Data(), as: UTF8.self) == "abc")
             #expect(payload.exitCode == 7)
             #expect(payload.truncated == true)
@@ -99,39 +102,14 @@ struct VMCommandExecutionTests {
         }
     }
 
-    @Test("a started command stays pending when stdin EOF delivery fails")
-    func eofDeliveryFailureDoesNotFailStartedCommand() async throws {
-        try await withTestApp { app in
-            let service = VMCommandExecutionService(
-                app: app,
-                sendEnvelope: { _, _ in throw EOFDeliveryFailure() })
-            app.vmCommandExecutionService = service
-            let execution = execution()
-            try await execution.create(command: ["/usr/bin/true"], on: app.db)
-            let id = try execution.requireID()
-
-            #expect(
-                await service.handleStarted(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey))
-            let started = try #require(try await VMCommandExecution.find(id, on: app.db))
-            #expect(started.status == .pending)
-            #expect(
-                await service.handleExit(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey, exitCode: 0))
-
-            let completed = try #require(try await VMCommandExecution.find(id, on: app.db))
-            #expect(completed.status == .succeeded)
-        }
-    }
-
-    @Test("a transient start-classification failure retains frames and retries")
-    func retriesStartedCommandClassification() async throws {
+    @Test("a transient classification failure retains a running snapshot and retries")
+    func retriesRunningSnapshotClassification() async throws {
         try await withTestApp { app in
             let attempts = FailFirstAttempt()
             let service = VMCommandExecutionService(
                 app: app,
                 sendEnvelope: { _, _ in },
-                beforeClassifyStart: { try await attempts.run() },
+                beforeClassifySnapshot: { try await attempts.run() },
                 retryDelay: .milliseconds(10))
             app.vmCommandExecutionService = service
             let execution = execution()
@@ -139,37 +117,29 @@ struct VMCommandExecutionTests {
             let id = try execution.requireID()
 
             #expect(
-                await service.handleStarted(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey))
-            #expect(
-                await service.handleOutput(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey,
-                    stream: "stdout", data: Data("retained".utf8)))
+                await service.handleRecordedState(
+                    snapshot(id, revision: 1, status: .running, stdout: Data("retained".utf8)),
+                    fromAgentKey: execution.agentKey))
 
             for _ in 0..<100 {
-                if await attempts.count() >= 2 { break }
+                if try await VMCommandPayload.find(id, on: app.db)?.stdout != nil { break }
                 try await Task.sleep(for: .milliseconds(10))
             }
             #expect(await attempts.count() >= 2)
-            #expect(
-                await service.handleExit(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey, exitCode: 0))
-
             let stored = try #require(try await VMCommandExecution.find(id, on: app.db))
             let payload = try #require(try await VMCommandPayload.find(id, on: app.db))
-            #expect(stored.status == .succeeded)
+            #expect(stored.status == .pending)
             #expect(String(decoding: payload.stdout ?? Data(), as: UTF8.self) == "retained")
-            #expect(payload.exitCode == 0)
         }
     }
 
-    @Test("a skewed sweep preserves provisional output until the durable deadline")
+    @Test("a skewed sweep leaves a provisional capture pending until the durable deadline")
     func skewedSweepPreservesProvisionalCapture() async throws {
         try await withTestApp { app in
             let service = VMCommandExecutionService(
                 app: app,
                 sendEnvelope: { _, _ in },
-                beforeClassifyStart: { throw ClassificationUnavailable() },
+                beforeClassifySnapshot: { throw ClassificationUnavailable() },
                 retryDelay: .seconds(30))
             app.vmCommandExecutionService = service
             let databaseNow = Date()
@@ -178,12 +148,9 @@ struct VMCommandExecutionTests {
             let id = try execution.requireID()
 
             #expect(
-                await service.handleStarted(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey))
-            #expect(
-                await service.handleOutput(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey,
-                    stream: "stdout", data: Data("before ".utf8)))
+                await service.handleRecordedState(
+                    snapshot(id, revision: 1, status: .running, stdout: Data("before".utf8)),
+                    fromAgentKey: execution.agentKey))
 
             // Simulate a database clock beyond the replica-stamped provisional
             // deadline but still before the durable command deadline.
@@ -192,132 +159,7 @@ struct VMCommandExecutionTests {
 
             let pending = try #require(try await VMCommandExecution.find(id, on: app.db))
             #expect(pending.status == .pending)
-            #expect(
-                await service.handleOutput(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey,
-                    stream: "stdout", data: Data("after".utf8)))
-            #expect(
-                await service.handleExit(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey, exitCode: 0))
-
-            let payload = try #require(try await VMCommandPayload.find(id, on: app.db))
-            #expect(String(decoding: payload.stdout ?? Data(), as: UTF8.self) == "before after")
-        }
-    }
-
-    @Test("a completed command survives a transient persistence failure and timeout sweep")
-    func retriesCompletedResultPersistence() async throws {
-        try await withTestApp { app in
-            let attempts = FailFirstAttempt()
-            let service = VMCommandExecutionService(
-                app: app,
-                sendEnvelope: { _, _ in },
-                beforePersistResult: { try await attempts.run() },
-                retryDelay: .milliseconds(10))
-            app.vmCommandExecutionService = service
-            let execution = execution(deadline: Date().addingTimeInterval(-1))
-            try await execution.create(command: ["/usr/bin/printf", "done"], on: app.db)
-            let id = try execution.requireID()
-
-            #expect(
-                await service.handleStarted(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey))
-            #expect(
-                await service.handleOutput(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey,
-                    stream: "stdout", data: Data("done".utf8)))
-            #expect(
-                await service.handleExit(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey, exitCode: 0))
-            await service.sweepStuck()
-
-            for _ in 0..<100 {
-                if try await VMCommandExecution.find(id, on: app.db)?.status == .succeeded {
-                    break
-                }
-                try await Task.sleep(for: .milliseconds(10))
-            }
-
-            let stored = try #require(try await VMCommandExecution.find(id, on: app.db))
-            let payload = try #require(try await VMCommandPayload.find(id, on: app.db))
-            #expect(stored.status == .succeeded)
-            #expect(String(decoding: payload.stdout ?? Data(), as: UTF8.self) == "done")
-            #expect(payload.exitCode == 0)
-            #expect(await attempts.count() >= 2)
-        }
-    }
-
-    @Test("an exit for a recorded command without a live capture completes it")
-    func exitWithoutLiveCaptureCompletesRecordedCommand() async throws {
-        try await withTestApp { app in
-            let service = VMCommandExecutionService(app: app, sendEnvelope: { _, _ in })
-            app.vmCommandExecutionService = service
-            let execution = execution()
-            try await execution.create(command: ["/usr/bin/true"], on: app.db)
-            let id = try execution.requireID()
-
-            #expect(
-                await service.handleExit(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey, exitCode: 23))
-
-            let stored = try #require(try await VMCommandExecution.find(id, on: app.db))
-            let payload = try #require(try await VMCommandPayload.find(id, on: app.db))
-            #expect(stored.status == .succeeded)
-            #expect(stored.error == nil)
-            #expect(payload.exitCode == 23)
-        }
-    }
-
-    @Test("output for a recorded command without a live capture is retained")
-    func outputWithoutLiveCaptureIsRetained() async throws {
-        try await withTestApp { app in
-            let service = VMCommandExecutionService(app: app, sendEnvelope: { _, _ in })
-            app.vmCommandExecutionService = service
-            let execution = execution()
-            try await execution.create(command: ["/usr/bin/printf", "late"], on: app.db)
-            let id = try execution.requireID()
-
-            #expect(
-                await service.handleOutput(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey,
-                    stream: "stdout", data: Data("late".utf8)))
-            #expect(
-                await service.handleExit(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey, exitCode: 0))
-
-            let payload = try #require(try await VMCommandPayload.find(id, on: app.db))
-            #expect(String(decoding: payload.stdout ?? Data(), as: UTF8.self) == "late")
-            #expect(payload.exitCode == 0)
-        }
-    }
-
-    @Test("provisional classification cannot complete another agent's command")
-    func provisionalCaptureDoesNotCrossAgentOwnership() async throws {
-        try await withTestApp { app in
-            let attempts = FailFirstAttempt()
-            let service = VMCommandExecutionService(
-                app: app,
-                sendEnvelope: { _, _ in },
-                beforeClassifyStart: { try await attempts.run() })
-            app.vmCommandExecutionService = service
-            let execution = execution()
-            try await execution.create(command: ["/usr/bin/true"], on: app.db)
-            let id = try execution.requireID()
-            let wrongAgent = "spiffe://example.test/agent/node-2"
-
-            #expect(
-                await service.handleOutput(
-                    sessionId: id.uuidString, fromAgentKey: wrongAgent,
-                    stream: "stdout", data: Data("forged".utf8)))
-            #expect(
-                await service.handleExit(
-                    sessionId: id.uuidString, fromAgentKey: wrongAgent, exitCode: 0))
-
-            let stored = try #require(try await VMCommandExecution.find(id, on: app.db))
-            let payload = try #require(try await VMCommandPayload.find(id, on: app.db))
-            #expect(stored.status == .pending)
-            #expect(payload.stdout == nil)
-            #expect(payload.exitCode == nil)
+            #expect(await service.bufferStats().states == 1)
         }
     }
 
@@ -331,65 +173,30 @@ struct VMCommandExecutionTests {
             let id = try execution.requireID()
 
             #expect(
-                await service.handleStarted(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey))
-            #expect(
-                await service.handleOutput(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey,
-                    stream: "stdout", data: Data("before sweep".utf8)))
+                await service.handleRecordedState(
+                    snapshot(id, revision: 1, status: .running, stdout: Data("before ".utf8)),
+                    fromAgentKey: execution.agentKey))
             await service.sweepStuck()
 
             let swept = try #require(try await VMCommandExecution.find(id, on: app.db))
             let sweptPayload = try #require(try await VMCommandPayload.find(id, on: app.db))
             #expect(swept.status == .failed)
             #expect(swept.error == "Command execution timed out")
-            #expect(String(decoding: sweptPayload.stdout ?? Data(), as: UTF8.self) == "before sweep")
+            #expect(String(decoding: sweptPayload.stdout ?? Data(), as: UTF8.self) == "before ")
             #expect(
-                await service.handleExit(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey, exitCode: 0))
+                await service.handleRecordedState(
+                    snapshot(
+                        id, revision: 2, status: .exited, stdout: Data("before after".utf8),
+                        exitCode: 0),
+                    fromAgentKey: execution.agentKey))
 
             let stored = try #require(try await VMCommandExecution.find(id, on: app.db))
             #expect(stored.status == .succeeded)
             #expect(stored.error == nil)
             let payload = try #require(try await VMCommandPayload.find(id, on: app.db))
             #expect(payload.command == ["/usr/bin/sleep", "600"])
-            #expect(String(decoding: payload.stdout ?? Data(), as: UTF8.self) == "before sweep")
-            #expect(payload.exitCode == 0)
-        }
-    }
-
-    @Test("late output appends to partial bytes persisted by the stuck sweep")
-    func lateOutputPreservesSweptPartialCapture() async throws {
-        try await withTestApp { app in
-            let service = VMCommandExecutionService(app: app, sendEnvelope: { _, _ in })
-            app.vmCommandExecutionService = service
-            let execution = execution(deadline: Date().addingTimeInterval(-1))
-            try await execution.create(command: ["/usr/bin/sleep", "600"], on: app.db)
-            let id = try execution.requireID()
-
-            #expect(
-                await service.handleStarted(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey))
-            #expect(
-                await service.handleOutput(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey,
-                    stream: "stdout", data: Data("before ".utf8)))
-            await service.sweepStuck()
-
-            #expect(
-                await service.handleOutput(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey,
-                    stream: "stdout", data: Data("after".utf8)))
-            #expect(
-                await service.handleExit(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey, exitCode: 0))
-
-            let stored = try #require(try await VMCommandExecution.find(id, on: app.db))
-            let payload = try #require(try await VMCommandPayload.find(id, on: app.db))
-            #expect(stored.status == .succeeded)
             #expect(String(decoding: payload.stdout ?? Data(), as: UTF8.self) == "before after")
             #expect(payload.exitCode == 0)
-            #expect(payload.truncated == true)
         }
     }
 
@@ -465,8 +272,8 @@ struct VMCommandExecutionTests {
         }
     }
 
-    @Test("a running recorded snapshot replaces the replica-local capture")
-    func runningRecordedStateReplacesCapture() async throws {
+    @Test("a close without a snapshot keeps the newest running snapshot's output")
+    func closeKeepsNewestRunningSnapshot() async throws {
         try await withTestApp { app in
             let service = VMCommandExecutionService(app: app, sendEnvelope: { _, _ in })
             app.vmCommandExecutionService = service
@@ -474,32 +281,23 @@ struct VMCommandExecutionTests {
             try await execution.create(command: ["/usr/bin/printf", "snapshot"], on: app.db)
             let id = try execution.requireID()
 
+            for (revision, output) in [(Int64(1), "first"), (3, "newest"), (2, "delayed")] {
+                #expect(
+                    await service.handleRecordedState(
+                        snapshot(id, revision: revision, status: .running, stdout: Data(output.utf8)),
+                        fromAgentKey: execution.agentKey))
+            }
             #expect(
-                await service.handleStarted(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey))
-            #expect(
-                await service.handleOutput(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey,
-                    stream: "stdout", data: Data("stale-local".utf8)))
+                await service.handleClosed(
+                    sessionId: id.uuidString, fromAgentKey: execution.agentKey, reason: "session lost"))
 
-            let running = GuestExecRecordedStateMessage(
-                sessionId: id.uuidString,
-                revision: 1,
-                status: .running,
-                rawStdout: Data("authoritative".utf8),
-                rawStderr: Data(),
-                truncated: false)
-            #expect(await service.handleRecordedState(running, fromAgentKey: execution.agentKey))
-            #expect(
-                await service.handleOutput(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey,
-                    stream: "stdout", data: Data("-tail".utf8)))
-            #expect(
-                await service.handleExit(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey, exitCode: 0))
-
+            let stored = try #require(try await VMCommandExecution.find(id, on: app.db))
             let payload = try #require(try await VMCommandPayload.find(id, on: app.db))
-            #expect(String(decoding: payload.stdout ?? Data(), as: UTF8.self) == "authoritative-tail")
+            #expect(stored.status == .failed)
+            #expect(stored.error == "session lost")
+            #expect(String(decoding: payload.stdout ?? Data(), as: UTF8.self) == "newest")
+            #expect(payload.exitCode == nil)
+            #expect(payload.truncated == true)
         }
     }
 
@@ -548,20 +346,24 @@ struct VMCommandExecutionTests {
     @Test("the deadline sweep persists local partial output before eviction")
     func deadlineSweepPersistsPartialCapture() async throws {
         try await withTestApp { app in
-            let service = VMCommandExecutionService(app: app, sendEnvelope: { _, _ in })
+            // Classification never succeeds, so only this replica holds the bytes.
+            let service = VMCommandExecutionService(
+                app: app,
+                sendEnvelope: { _, _ in },
+                beforeClassifySnapshot: { throw ClassificationUnavailable() },
+                retryDelay: .seconds(30))
             app.vmCommandExecutionService = service
             let execution = execution(deadline: Date().addingTimeInterval(-1))
             try await execution.create(command: ["/usr/bin/sleep", "600"], on: app.db)
             let id = try execution.requireID()
 
             #expect(
-                await service.handleStarted(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey))
-            #expect(
-                await service.handleOutput(
-                    sessionId: id.uuidString, fromAgentKey: execution.agentKey,
-                    stream: "stdout", data: Data("partly done".utf8)))
-            await service.sweepStuck()
+                await service.handleRecordedState(
+                    snapshot(id, revision: 1, status: .running, stdout: Data("partly done".utf8)),
+                    fromAgentKey: execution.agentKey))
+            #expect(try await VMCommandPayload.find(id, on: app.db)?.stdout == nil)
+            await service.sweepStuck(
+                at: .testing(Date().addingTimeInterval(VMCommandExecutionService.completionBudget + 1)))
 
             let stored = try #require(try await VMCommandExecution.find(id, on: app.db))
             let response = try await stored.operationResponse(on: app.db)
@@ -569,6 +371,7 @@ struct VMCommandExecutionTests {
             #expect(response.result?.stdout == "partly done")
             #expect(response.result?.exitCode == nil)
             #expect(response.result?.truncated == true)
+            #expect(await service.bufferStats().states == 0)
         }
     }
 
@@ -764,17 +567,14 @@ struct VMCommandExecutionTests {
             let id = try execution.requireID()
 
             #expect(
-                await service.handleOutput(
-                    sessionId: id.uuidString,
-                    fromAgentKey: execution.agentKey,
-                    stream: "stdout",
-                    data: Data("partial".utf8)))
+                await service.handleRecordedState(
+                    snapshot(id, revision: 1, status: .running, stdout: Data("partial".utf8)),
+                    fromAgentKey: execution.agentKey))
             await service.sweepStuck()
             #expect(
-                await service.handleExit(
-                    sessionId: id.uuidString,
-                    fromAgentKey: execution.agentKey,
-                    exitCode: 0))
+                await service.handleRecordedState(
+                    snapshot(id, revision: 2, status: .exited, stdout: Data("partial".utf8), exitCode: 0),
+                    fromAgentKey: execution.agentKey))
 
             let events = try await auditEvents(ofType: "vm.command.completed", on: app)
             #expect(events.count == 2)
@@ -803,10 +603,10 @@ struct VMCommandExecutionTests {
             let failed = try #require(try await VMCommandExecution.find(id, on: app.db))
             #expect(!failed.timedOutBySweeper)
             #expect(
-                !(await service.handleExit(
-                    sessionId: id.uuidString,
-                    fromAgentKey: execution.agentKey,
-                    exitCode: 0)))
+                await service.handleRecordedState(
+                    snapshot(id, revision: 1, status: .exited, exitCode: 0),
+                    fromAgentKey: execution.agentKey))
+            #expect(try await VMCommandExecution.find(id, on: app.db)?.status == .failed)
 
             let events = try await auditEvents(ofType: "vm.command.completed", on: app)
             #expect(events.count == 1)
@@ -820,8 +620,7 @@ struct VMCommandExecutionTests {
             let service = VMCommandExecutionService(
                 app: app,
                 sendEnvelope: { _, _ in },
-                beforeClassifyStart: { throw ClassificationUnavailable() },
-                beforePersistResult: { throw ClassificationUnavailable() },
+                beforeClassifySnapshot: { throw ClassificationUnavailable() },
                 retryDelay: .seconds(30))
             let agent = "spiffe://example.test/agent/forged-source"
             let overflow = 20
@@ -831,38 +630,28 @@ struct VMCommandExecutionTests {
 
             for id in ids {
                 #expect(
-                    await service.handleStarted(
-                        sessionId: id.uuidString, fromAgentKey: agent))
+                    await service.handleRecordedState(
+                        snapshot(id, revision: 1, status: .running), fromAgentKey: agent))
             }
             var stats = await service.bufferStats()
             #expect(stats.states == VMCommandExecutionService.maxBufferedExecutions)
-            #expect(stats.discardedStates == overflow)
+            #expect(stats.stateShedTotal == overflow)
 
-            let fullChunk = Data(
+            let fullOutput = Data(
                 repeating: 65, count: VMCommandExecutionService.outputLimitBytes)
             let attempts =
                 VMCommandExecutionService.aggregateOutputLimitBytes
                 / VMCommandExecutionService.outputLimitBytes + 1
             for id in ids.prefix(attempts) {
                 #expect(
-                    await service.handleOutput(
-                        sessionId: id.uuidString,
-                        fromAgentKey: agent,
-                        stream: "stdout",
-                        data: fullChunk))
+                    await service.handleRecordedState(
+                        snapshot(id, revision: 2, status: .running, stdout: fullOutput),
+                        fromAgentKey: agent))
             }
             stats = await service.bufferStats()
             #expect(stats.capturedBytes == VMCommandExecutionService.aggregateOutputLimitBytes)
             #expect(stats.outputShedTotal == 1)
-
-            for id in ids.suffix(overflow) {
-                #expect(
-                    await service.handleExit(
-                        sessionId: id.uuidString, fromAgentKey: agent, exitCode: 0))
-            }
-            stats = await service.bufferStats()
-            #expect(stats.states == VMCommandExecutionService.maxBufferedExecutions)
-            #expect(stats.discardedStates == 0)
+            #expect(stats.states == VMCommandExecutionService.maxBufferedExecutions - 1)
         }
     }
 
@@ -876,15 +665,13 @@ struct VMCommandExecutionTests {
             let id = try execution.requireID()
 
             #expect(
-                await service.handleExit(
-                    sessionId: id.uuidString,
-                    fromAgentKey: execution.agentKey,
-                    exitCode: 0))
+                await service.handleRecordedState(
+                    snapshot(id, revision: 1, status: .exited, exitCode: 0),
+                    fromAgentKey: execution.agentKey))
             #expect(
-                !(await service.handleExit(
-                    sessionId: id.uuidString,
-                    fromAgentKey: execution.agentKey,
-                    exitCode: 0)))
+                await service.handleRecordedState(
+                    snapshot(id, revision: 1, status: .exited, exitCode: 0),
+                    fromAgentKey: execution.agentKey))
 
             let events = try await auditEvents(ofType: "vm.command.completed", on: app)
             #expect(events.count == 1)
@@ -903,10 +690,9 @@ struct VMCommandExecutionTests {
 
             try await app.db.schema(AuditEvent.schema).delete()
             #expect(
-                await service.handleExit(
-                    sessionId: id.uuidString,
-                    fromAgentKey: execution.agentKey,
-                    exitCode: 0))
+                await service.handleRecordedState(
+                    snapshot(id, revision: 1, status: .exited, exitCode: 0),
+                    fromAgentKey: execution.agentKey))
             await app.audit.flush()
 
             let stored = try #require(try await VMCommandExecution.find(id, on: app.db))

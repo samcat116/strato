@@ -174,14 +174,6 @@ extension OrganizationalUnit {
             .all()
     }
 
-    /// This folder's id plus every descendant's — the folder ids a
-    /// folder-scoped quota or listing spans.
-    func selfAndDescendantIDs(on db: Database) async throws -> [UUID] {
-        guard let selfId = self.id else { return [] }
-        let descendantIDs = try await descendants(on: db).compactMap { $0.id }
-        return [selfId] + descendantIDs
-    }
-
     /// The IDs of this OU and every ancestor OU up to (but excluding) the root
     /// organization, derived from the materialized `path`. The `path` is
     /// `/orgId/ouId/…/selfId`, so its first component is the organization and

@@ -12,7 +12,9 @@ import type {
   RegisterCephClusterRequest,
   StoragePool,
   UpdateCephClusterRequest,
+  SiteUplinkAddresses,
   UpdateSiteRequest,
+  UpdateSiteUplinkAddressesRequest,
 } from "@/types/api";
 
 export const sitesApi = {
@@ -40,6 +42,18 @@ export const sitesApi = {
 
   assignAgent(id: string, agentId: string): Promise<Agent> {
     return api.post<Agent>(`/api/sites/${id}/agents/${agentId}`);
+  },
+
+  getUplinkAddresses(id: string, signal?: AbortSignal): Promise<SiteUplinkAddresses> {
+    return api.get<SiteUplinkAddresses>(`/api/sites/${id}/uplink-addresses`, undefined, signal);
+  },
+
+  // PUT is full-replace: an omitted range is removed.
+  updateUplinkAddresses(
+    id: string,
+    data: UpdateSiteUplinkAddressesRequest
+  ): Promise<SiteUplinkAddresses> {
+    return api.put<SiteUplinkAddresses>(`/api/sites/${id}/uplink-addresses`, data);
   },
 
   getCephCluster(id: string, signal?: AbortSignal): Promise<CephCluster> {

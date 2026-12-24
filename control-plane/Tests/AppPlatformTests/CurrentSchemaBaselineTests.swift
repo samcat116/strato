@@ -82,7 +82,10 @@ struct CurrentSchemaBaselineTests {
             // metadata, image storage durability, the STR-378 controller epoch,
             // STR-166 sandbox registrations, the STR-382 credential expiry, the
             // STR-13 live migrations, the STR-424 renewal scope, the STR-426
-            // inbound DNS setting and the STR-427 zone serials.
+            // inbound DNS setting, the STR-427 zone serials and the STR-425 uplink
+            // addresses.
+            let uplinkAddresses = CreateSiteUplinkAddresses()
+            try await uplinkAddresses.revert(on: app.db)
             let zoneSerials = CreateDNSZoneSerials()
             try await zoneSerials.revert(on: app.db)
             let inboundDNS = AddInboundToDNSZone()
@@ -114,6 +117,7 @@ struct CurrentSchemaBaselineTests {
             try await renewalScope.prepare(on: app.db)
             try await inboundDNS.prepare(on: app.db)
             try await zoneSerials.prepare(on: app.db)
+            try await uplinkAddresses.prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
             // due index) and three image_artifacts columns with a partial index.
@@ -126,10 +130,12 @@ struct CurrentSchemaBaselineTests {
             // STR-424 adds one nullable agent_enrollments column.
             // STR-426 adds one dns_zones column with a partial unique index.
             // STR-427 adds one table (three columns, primary key, serial check).
-            #expect(upgradedCounts.tables == 88)
-            #expect(upgradedCounts.columns == 1139)
-            #expect(upgradedCounts.constraints == 403)
-            #expect(upgradedCounts.indexes == 267)
+            // STR-425 adds two sites columns and one table (five columns, primary
+            // key, two foreign keys, three unique constraints).
+            #expect(upgradedCounts.tables == 89)
+            #expect(upgradedCounts.columns == 1146)
+            #expect(upgradedCounts.constraints == 409)
+            #expect(upgradedCounts.indexes == 271)
             #expect(upgradedCounts.enums == baselineCounts.enums)
             #expect(upgradedCounts.triggers == baselineCounts.triggers + 4)
             #expect(upgradedCounts.functions == baselineCounts.functions + 3)
@@ -147,6 +153,7 @@ struct CurrentSchemaBaselineTests {
     @Test("The Apple backend constraint is the only change from the reviewed pre-Apple catalog")
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
+            try await CreateSiteUplinkAddresses().revert(on: app.db)
             try await CreateDNSZoneSerials().revert(on: app.db)
             try await AddInboundToDNSZone().revert(on: app.db)
             try await AddAgentEnrollmentRenewalScope().revert(on: app.db)
@@ -190,8 +197,10 @@ struct CurrentSchemaBaselineTests {
                 organizationScope: .organization(try org.requireID()))
             agent.assignUpdate(version: "next-version", source: .manual, at: .testing(Date()))
             try await agent.save(on: app.db)
-            // It also predates the STR-378 controller epoch, reverted only once
-            // the fixture rows exist: the Site model reads that column.
+            // It also predates the STR-378 controller epoch and the STR-425 uplink
+            // range, reverted only once the fixture rows exist: the Site model
+            // reads those columns.
+            try await CreateSiteUplinkAddresses().revert(on: app.db)
             try await AddSiteNetworkControllerEpoch().revert(on: app.db)
             let full = try await self.catalogMD5(on: app.db)
             try await migration.revert(on: app.db)

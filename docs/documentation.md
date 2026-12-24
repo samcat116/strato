@@ -30,15 +30,7 @@ and observability. Additional procedures:
 | Procedure | Scope |
 | --- | --- |
 | [Host memory profile](./deployment/host-memory-profile.md) | Explicit opt-in host policy and prerequisite validation |
-| [Membership role cutover](./deployment/membership-role-cutover.md) | Version-specific membership migration |
-| [Credential restriction cutover](./runbooks/credential-restriction-cutover.md) | Inventory before the credential-model migration |
-| [VM boot-volume cutover](./operations/vm-boot-volume-cutover.md) | Inventory before the managed boot-disk migration |
-| [Volume replica cutover](./operations/volume-replica-cutover.md) | Inventory before the volume-placement migration |
 | [QEMU block policy benchmark](./operations/qemu-block-policy-benchmark.md) | Acceptance matrix; does not claim measured benchmark results |
-
-Cutover documents are version-specific procedures, not steps for every fresh
-installation. Confirm the deployed version and preflight conditions before
-using them. Their commands have effects beyond reading documentation.
 
 ## Developer references
 

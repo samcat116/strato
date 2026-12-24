@@ -11,7 +11,9 @@ import StratoShared
 public struct OVNUplinkConfig: Sendable, Equatable, Codable {
     /// The router gateway port's address on the provider network, `ip/prefix`
     /// (e.g. `203.0.113.2/24`). Must be an address the host does NOT own — it is
-    /// also used as the SNAT `external_ip`.
+    /// also used as the SNAT `external_ip`. Only one router can hold it, so a
+    /// site with several projects gives each router an address of its own and
+    /// uses only the prefix from here (`addressed(for:)`).
     public let externalCIDR: String
     /// Next hop on the provider network for the router's default route. Without
     /// it the router has only its connected routes, so off-subnet egress fails.
@@ -59,6 +61,44 @@ public struct OVNUplinkConfig: Sendable, Equatable, Codable {
         self.gateway6 = gateway6
     }
 
+    /// The uplink as `router` should use it: with the router's own addresses in
+    /// place of the configured ones when the control plane assigned any.
+    ///
+    /// Throws when an assigned IPv4 address cannot work on this uplink. Falling
+    /// back to the configured address would give two routers the same one.
+    ///
+    /// IPv6 is optional, so a problem there must not take the IPv4 uplink with
+    /// it. An assigned address that cannot work comes back as `unusableIPv6`, on
+    /// an uplink without IPv6. An `externalCIDR6` that isn't valid is kept as it
+    /// is, for `ensureUplink` to report and leave out.
+    public func addressed(
+        for router: DesiredRouter
+    ) throws -> (uplink: OVNUplinkConfig, unusableIPv6: OVNUplinkAddressError?) {
+        var externalCIDR = externalCIDR
+        if let address = router.uplinkAddress {
+            guard let subnet = IPv4CIDR(externalCIDR), let assigned = IPv4Address(address),
+                subnet.contains(assigned), assigned.description != gateway
+            else { throw OVNUplinkAddressError(address: address, subnet: externalCIDR, gateway: gateway) }
+            externalCIDR = "\(assigned)/\(subnet.prefix)"
+        }
+        var externalCIDR6 = externalCIDR6
+        var unusableIPv6: OVNUplinkAddressError?
+        if let configured = externalCIDR6, let subnet = IPv6CIDR(configured), let address = router.uplinkAddress6 {
+            if let assigned = IPv6Address(address), subnet.contains(assigned),
+                assigned != gateway6.flatMap(IPv6Address.init)
+            {
+                externalCIDR6 = "\(assigned)/\(subnet.prefix)"
+            } else {
+                externalCIDR6 = nil
+                unusableIPv6 = OVNUplinkAddressError(address: address, subnet: configured, gateway: gateway6)
+            }
+        }
+        let uplink = OVNUplinkConfig(
+            externalCIDR: externalCIDR, gateway: gateway, bridge: bridge, physnet: physnet,
+            externalCIDR6: externalCIDR6, gateway6: gateway6)
+        return (uplink, unusableIPv6)
+    }
+
     /// The dedicated external IP (host portion of `externalCIDR`), used as the
     /// SNAT `external_ip` and to derive the gateway router port's MAC. Nil when
     /// `externalCIDR` isn't a valid `ip/prefix`.
@@ -81,4 +121,18 @@ public struct OVNUplinkConfig: Sendable, Equatable, Codable {
         guard let externalCIDR6, let cidr6 = IPv6CIDR(externalCIDR6) else { return nil }
         return cidr6.base.description
     }
+}
+
+/// An address from the site's uplink range that this host's uplink cannot use.
+public struct OVNUplinkAddressError: Error, Equatable, CustomStringConvertible, LocalizedError {
+    public let address: String
+    public let subnet: String
+    public let gateway: String?
+
+    public var description: String {
+        address == gateway
+            ? "The site's uplink range includes \(address), which is this host's uplink gateway"
+            : "The site's uplink address \(address) is outside this host's uplink subnet \(subnet)"
+    }
+    public var errorDescription: String? { description }
 }

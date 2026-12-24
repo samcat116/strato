@@ -49,29 +49,6 @@ struct ImageValidationService {
         }
     }
 
-    /// Detects the format of an image file by checking magic bytes
-    static func detectFormat(filePath: String) throws -> ImageFormat {
-        guard FileManager.default.fileExists(atPath: filePath) else {
-            throw ImageError.invalidFormat("File does not exist")
-        }
-
-        guard let fileHandle = FileHandle(forReadingAtPath: filePath) else {
-            throw ImageError.invalidFormat("Cannot open file for reading")
-        }
-        defer { try? fileHandle.close() }
-
-        let headerData = fileHandle.readData(ofLength: headerProbeLength)
-        return detectFormat(fromHeader: [UInt8](headerData))
-    }
-
-    /// Detects format from a ByteBuffer (for in-memory data)
-    static func detectFormat(from buffer: ByteBuffer) -> ImageFormat {
-        var tempBuffer = buffer
-        let available = min(tempBuffer.readableBytes, headerProbeLength)
-        let bytes = tempBuffer.readBytes(length: available) ?? []
-        return detectFormat(fromHeader: bytes)
-    }
-
     /// Matches a file header against the known signatures.
     ///
     /// Anything unrecognised is reported as `.raw`: raw images have no magic to

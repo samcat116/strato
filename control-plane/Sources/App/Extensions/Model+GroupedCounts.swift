@@ -33,16 +33,6 @@ extension Model {
         try await groupedCounts(column: try column(for: parent.appending(path: \.$id)), in: ids, on: db)
     }
 
-    /// Counts rows per value of a plain `@Field` — for the references that are
-    /// a stored value rather than a relation.
-    static func counts<Value: Codable & Hashable & Sendable>(
-        groupedBy field: KeyPath<Self, FieldProperty<Self, Value>>,
-        in values: [Value],
-        on db: any Database
-    ) async throws -> [Value: Int] {
-        try await groupedCounts(column: try column(for: field), in: values, on: db)
-    }
-
     private static func groupedCounts<Key: Codable & Hashable & Sendable>(
         column: String,
         in keys: [Key],

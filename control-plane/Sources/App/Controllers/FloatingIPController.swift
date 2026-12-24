@@ -178,6 +178,8 @@ struct FloatingIPController: RouteCollection {
             try await req.db.transaction { db in
                 try await AdvisoryLock.acquireTransactionLock(.object(.floatingIPSiteAdmission, id: siteId), on: db)
                 try await Self.assertNoPoolOverlap(cidr: cidr, siteId: siteId, excluding: nil, on: db)
+                try await SiteUplinkAddressService.assertNotAssigned(
+                    [gateway].compactMap { $0 }, siteID: siteId, on: db)
                 try await pool.save(on: db)
             }
         } catch let error as any DatabaseError where error.isConstraintFailure {
@@ -238,6 +240,9 @@ struct FloatingIPController: RouteCollection {
         let poolID = try pool.requireID()
         let preparedGateway = canonicalGateway
         let committed = try await req.db.transaction { db -> FloatingIPPool in
+            // No address may be allocated while the pool changes, because the
+            // site decides which ones are free.
+            try await IPAMService.lockFloatingIPPoolAllocation(poolID, on: db)
             // Lock the destination admission scope before the row: requests
             // entering that site must see each other's committed CIDRs.
             try await AdvisoryLock.acquireTransactionLock(.object(.floatingIPSiteAdmission, id: siteId), on: db)
@@ -249,12 +254,15 @@ struct FloatingIPController: RouteCollection {
             guard let current = try await FloatingIPPool.find(poolID, on: db) else {
                 throw Abort(.notFound, reason: "Floating IP pool no longer exists")
             }
+            var newAddresses = [preparedGateway].compactMap { $0 }
             if siteId != current.$site.id {
                 // A load balancer pins its address to its network's site just
                 // as a VM interface does, so either attachment blocks the move.
-                let attached = try await FloatingIP.query(on: db)
+                let floatingIPs = try await FloatingIP.query(on: db)
                     .filter(\.$pool.$id == poolID)
                     .all()
+                let attached =
+                    floatingIPs
                     .filter { $0.$interface.id != nil || $0.$loadBalancer.id != nil }
                     .count
                 guard attached == 0 else {
@@ -264,7 +272,9 @@ struct FloatingIPController: RouteCollection {
                             "Pool has \(attached) attached floating IP(s); detach them before changing the pool's site")
                 }
                 try await Self.assertNoPoolOverlap(cidr: current.cidr, siteId: siteId, excluding: poolID, on: db)
+                newAddresses += floatingIPs.map(\.address)
             }
+            try await SiteUplinkAddressService.assertNotAssigned(newAddresses, siteID: siteId, on: db)
             current.gateway = preparedGateway
             current.$site.id = siteId
             try await current.save(on: db)

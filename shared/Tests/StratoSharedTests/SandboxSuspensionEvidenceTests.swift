@@ -39,9 +39,7 @@ struct SandboxSuspensionEvidenceTests {
         let report = ObservedSandboxState(
             sandboxId: UUID(), status: .suspended, observedGeneration: 8,
             suspension: evidence, suspensionStorageEstimateBytes: 120)
-        let decoded = try WireProtocol.makeDecoder().decode(
-            ObservedSandboxState.self,
-            from: WireProtocol.makeEncoder().encode(report))
+        let decoded = try throughProtobuf(report)
         #expect(decoded._jsonSuspension == evidence)
         #expect(decoded._jsonSuspensionStorageEstimateBytes == 120)
     }

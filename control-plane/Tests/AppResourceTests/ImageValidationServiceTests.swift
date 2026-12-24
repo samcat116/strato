@@ -45,34 +45,6 @@ final class ImageValidationServiceTests {
         return buffer
     }
 
-    /// Creates a temporary file with given content and returns path
-    static func createTempFile(content: Data) throws -> String {
-        let tempDir = FileManager.default.temporaryDirectory
-        let filename = "test-\(UUID().uuidString).bin"
-        let filePath = tempDir.appendingPathComponent(filename).path
-        try content.write(to: URL(fileURLWithPath: filePath))
-        return filePath
-    }
-
-    /// Creates a temporary QCOW2 file and returns path
-    static func createTempQCOW2File(virtualSize: Int64 = 10 * 1024 * 1024 * 1024) throws -> String {
-        var buffer = createQCOW2Buffer(virtualSize: virtualSize)
-        let bytes = buffer.readBytes(length: buffer.readableBytes)!
-        return try createTempFile(content: Data(bytes))
-    }
-
-    /// Creates a temporary raw file and returns path
-    static func createTempRawFile(size: Int = 1024) throws -> String {
-        var buffer = createRawBuffer(size: size)
-        let bytes = buffer.readBytes(length: buffer.readableBytes)!
-        return try createTempFile(content: Data(bytes))
-    }
-
-    /// Removes a temporary file
-    static func removeTempFile(_ path: String) {
-        try? FileManager.default.removeItem(atPath: path)
-    }
-
     @Test func structuralImportGatePreservesRawAndRejectsQcowReferences() throws {
         try ImageValidationService.validateImport(headerBytes: [1, 2, 3, 4])
         var bytes = [UInt8](repeating: 0, count: 512)
@@ -85,34 +57,34 @@ final class ImageValidationServiceTests {
         }
     }
 
-    // MARK: - Format Detection (ByteBuffer) Tests
+    // MARK: - Format Detection (Header) Tests
 
-    @Test("Detect QCOW2 format from ByteBuffer")
+    @Test("Detect QCOW2 format from a header")
     func testDetectFormatQCOW2FromBuffer() {
         let buffer = Self.createQCOW2Buffer()
-        let format = ImageValidationService.detectFormat(from: buffer)
+        let format = ImageValidationService.detectFormat(fromHeader: Array(buffer.readableBytesView))
         #expect(format == .qcow2)
     }
 
-    @Test("Detect raw format from ByteBuffer")
+    @Test("Detect raw format from a header")
     func testDetectFormatRawFromBuffer() {
         let buffer = Self.createRawBuffer()
-        let format = ImageValidationService.detectFormat(from: buffer)
+        let format = ImageValidationService.detectFormat(fromHeader: Array(buffer.readableBytesView))
         #expect(format == .raw)
     }
 
-    @Test("Detect raw format from empty ByteBuffer")
+    @Test("Detect raw format from an empty header")
     func testDetectFormatEmptyBuffer() {
         let buffer = ByteBufferAllocator().buffer(capacity: 0)
-        let format = ImageValidationService.detectFormat(from: buffer)
+        let format = ImageValidationService.detectFormat(fromHeader: Array(buffer.readableBytesView))
         #expect(format == .raw)
     }
 
-    @Test("Detect raw format from small ByteBuffer")
+    @Test("Detect raw format from a small header")
     func testDetectFormatSmallBuffer() {
         var buffer = ByteBufferAllocator().buffer(capacity: 2)
         buffer.writeBytes([0x51, 0x46])  // Only first 2 bytes of magic
-        let format = ImageValidationService.detectFormat(from: buffer)
+        let format = ImageValidationService.detectFormat(fromHeader: Array(buffer.readableBytesView))
         #expect(format == .raw)
     }
 
@@ -151,23 +123,24 @@ final class ImageValidationServiceTests {
         return buffer
     }
 
-    @Test("Detect VMDK format from ByteBuffer")
+    @Test("Detect VMDK format from a header")
     func testDetectFormatVMDKFromBuffer() {
-        let format = ImageValidationService.detectFormat(from: Self.createBuffer(signature: "KDMV"))
+        let format = ImageValidationService.detectFormat(
+            fromHeader: Array(Self.createBuffer(signature: "KDMV").readableBytesView))
         #expect(format == .vmdk)
     }
 
-    @Test("Detect VHDX format from ByteBuffer")
+    @Test("Detect VHDX format from a header")
     func testDetectFormatVHDXFromBuffer() {
         let format = ImageValidationService.detectFormat(
-            from: Self.createBuffer(signature: "vhdxfile"))
+            fromHeader: Array(Self.createBuffer(signature: "vhdxfile").readableBytesView))
         #expect(format == .vhdx)
     }
 
     @Test("Detect VHD format from a header-copy footer signature")
     func testDetectFormatVHDFromBuffer() {
         let format = ImageValidationService.detectFormat(
-            from: Self.createBuffer(signature: "conectix"))
+            fromHeader: Array(Self.createBuffer(signature: "conectix").readableBytesView))
         #expect(format == .vhd)
     }
 
@@ -185,34 +158,6 @@ final class ImageValidationServiceTests {
         ])
     func testMustHaveHeaderSignature(format: ImageFormat, expected: Bool) {
         #expect(ImageValidationService.mustHaveHeaderSignature(format) == expected)
-    }
-
-    // MARK: - Format Detection (File Path) Tests
-
-    @Test("Detect QCOW2 format from file")
-    func testDetectFormatQCOW2FromFile() throws {
-        let filePath = try Self.createTempQCOW2File()
-        defer { Self.removeTempFile(filePath) }
-
-        let format = try ImageValidationService.detectFormat(filePath: filePath)
-        #expect(format == .qcow2)
-    }
-
-    @Test("Detect raw format from file")
-    func testDetectFormatRawFromFile() throws {
-        let filePath = try Self.createTempRawFile()
-        defer { Self.removeTempFile(filePath) }
-
-        let format = try ImageValidationService.detectFormat(filePath: filePath)
-        #expect(format == .raw)
-    }
-
-    @Test("Format detection throws for non-existent file")
-    func testDetectFormatFileNotFound() {
-        let nonExistentPath = "/tmp/non-existent-\(UUID().uuidString).qcow2"
-        #expect(throws: ImageError.self) {
-            _ = try ImageValidationService.detectFormat(filePath: nonExistentPath)
-        }
     }
 
     // MARK: - Checksum Computation (ByteBuffer) Tests

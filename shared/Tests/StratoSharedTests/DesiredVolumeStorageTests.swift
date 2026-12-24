@@ -74,23 +74,7 @@ struct DesiredVolumeStorageTests {
             format: "raw",
             storage: .ceph(cephConfiguration))
 
-        #expect(try encodedKeys(desired).contains("storage"))
-        #expect(try roundTrip(desired)._jsonStorage == .ceph(cephConfiguration))
-    }
-
-    @Test("A persisted pre-v53 desired volume defaults to local storage")
-    func missingStorageDefaultsToLocal() throws {
-        let json = """
-            {
-              "volumeId": "\(UUID().uuidString)",
-              "desiredStatus": "Present",
-              "generation": 3,
-              "sizeBytes": 10737418240,
-              "format": "qcow2"
-            }
-            """
-
-        #expect(try decodeJSON(DesiredVolumeState.self, from: json)._jsonStorage == .local)
+        #expect(try throughProtobuf(desired)._jsonStorage == .ceph(cephConfiguration))
     }
 
     @Test("The contract has no plaintext Ceph messenger mode")

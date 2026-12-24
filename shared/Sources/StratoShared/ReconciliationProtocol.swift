@@ -88,7 +88,7 @@ extension Strato_Agent_V1_DesiredVMStatus: Codable {
 ///
 /// Absent means "no restore has ever been asked for", never "undo one".
 public typealias DesiredRestore = Strato_Agent_V1_DesiredRestore
-extension Strato_Agent_V1_DesiredRestore: Codable {
+extension Strato_Agent_V1_DesiredRestore {
 
     public init(
         generation: Int64,
@@ -101,30 +101,11 @@ extension Strato_Agent_V1_DesiredRestore: Codable {
         self._jsonArtifacts = artifacts
     }
 
-    private enum CodingKeys: String, CodingKey { case generation; case snapshotId; case artifacts }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonGeneration = try container.decode(Int64.self, forKey: .generation)
-        self._jsonSnapshotId = try container.decode(UUID.self, forKey: .snapshotId)
-        self._jsonArtifacts = try container.decodeIfPresent(
-            [SandboxSnapshotArtifactDescriptor].self, forKey: .artifacts)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonGeneration, forKey: .generation)
-        try container.encode(_jsonSnapshotId, forKey: .snapshotId)
-        try container.encodeIfPresent(_jsonArtifacts, forKey: .artifacts)
-    }
-
 }
 
 /// One VM's authoritative desired state, as assembled by the control plane.
 public typealias DesiredVMState = Strato_Agent_V1_DesiredVMState
-extension Strato_Agent_V1_DesiredVMState: Codable {
+extension Strato_Agent_V1_DesiredVMState {
 
     public init(
         vmId: UUID,
@@ -153,44 +134,6 @@ extension Strato_Agent_V1_DesiredVMState: Codable {
         self._jsonGuestConfigFailedGeneration = guestConfigFailedGeneration
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case vmId; case hypervisorType; case spec; case desiredStatus; case generation; case imageInfo; case metadata;
-        case rebootGeneration; case restore; case guestConfig; case guestConfigFailedGeneration
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonVmId = try container.decode(UUID.self, forKey: .vmId)
-        self._jsonHypervisorType = try container.decode(HypervisorType.self, forKey: .hypervisorType)
-        self._jsonSpec = try container.decode(VMSpec.self, forKey: .spec)
-        self._jsonDesiredStatus = try container.decode(DesiredVMStatus.self, forKey: .desiredStatus)
-        self._jsonGeneration = try container.decode(Int64.self, forKey: .generation)
-        self._jsonImageInfo = try container.decodeIfPresent(ImageInfo.self, forKey: .imageInfo)
-        self._jsonMetadata = try container.decodeIfPresent(InstanceMetadata.self, forKey: .metadata)
-        self._jsonRebootGeneration = try container.decodeIfPresent(Int64.self, forKey: .rebootGeneration)
-        self._jsonRestore = try container.decodeIfPresent(DesiredRestore.self, forKey: .restore)
-        self._jsonGuestConfig = try container.decodeIfPresent(GuestConfig.self, forKey: .guestConfig)
-        self._jsonGuestConfigFailedGeneration = try container.decodeIfPresent(
-            Int64.self, forKey: .guestConfigFailedGeneration)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonVmId, forKey: .vmId)
-        try container.encode(_jsonHypervisorType, forKey: .hypervisorType)
-        try container.encode(_jsonSpec, forKey: .spec)
-        try container.encode(_jsonDesiredStatus, forKey: .desiredStatus)
-        try container.encode(_jsonGeneration, forKey: .generation)
-        try container.encodeIfPresent(_jsonImageInfo, forKey: .imageInfo)
-        try container.encodeIfPresent(_jsonMetadata, forKey: .metadata)
-        try container.encodeIfPresent(_jsonRebootGeneration, forKey: .rebootGeneration)
-        try container.encodeIfPresent(_jsonRestore, forKey: .restore)
-        try container.encodeIfPresent(_jsonGuestConfig, forKey: .guestConfig)
-        try container.encodeIfPresent(_jsonGuestConfigFailedGeneration, forKey: .guestConfigFailedGeneration)
-    }
-
 }
 
 // MARK: - Desired Sandbox State
@@ -199,7 +142,7 @@ extension Strato_Agent_V1_DesiredVMState: Codable {
 /// plane. Mirrors `DesiredVMState` semantics exactly: level-triggered,
 /// generation-guarded, safe to drop or replay.
 public typealias DesiredSandboxState = Strato_Agent_V1_DesiredSandboxState
-extension Strato_Agent_V1_DesiredSandboxState: Codable {
+extension Strato_Agent_V1_DesiredSandboxState {
 
     public init(
         sandboxId: UUID,
@@ -228,51 +171,6 @@ extension Strato_Agent_V1_DesiredSandboxState: Codable {
         self._jsonAutomaticSuspensionFence = automaticSuspensionFence
         self._jsonIdleControlPlaneRevision = idleControlPlaneRevision
         self._jsonIdlePendingCommandCount = idlePendingCommandCount
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case sandboxId; case spec; case desiredStatus; case generation; case registryCredential; case restore;
-        case suspensionStorageBudgetBytes; case suspensionAfterSnapshotId; case suspensionCheckpointId;
-        case automaticSuspensionFence; case idleControlPlaneRevision; case idlePendingCommandCount
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonSandboxId = try container.decode(UUID.self, forKey: .sandboxId)
-        self._jsonSpec = try container.decode(SandboxSpec.self, forKey: .spec)
-        self._jsonDesiredStatus = try container.decode(DesiredSandboxStatus.self, forKey: .desiredStatus)
-        self._jsonGeneration = try container.decode(Int64.self, forKey: .generation)
-        self._jsonRegistryCredential = try container.decodeIfPresent(
-            RegistryCredential.self, forKey: .registryCredential)
-        self._jsonRestore = try container.decodeIfPresent(DesiredRestore.self, forKey: .restore)
-        self._jsonSuspensionStorageBudgetBytes = try container.decodeIfPresent(
-            Int64.self, forKey: .suspensionStorageBudgetBytes)
-        self._jsonSuspensionAfterSnapshotId = try container.decodeIfPresent(
-            UUID.self, forKey: .suspensionAfterSnapshotId)
-        self._jsonSuspensionCheckpointId = try container.decodeIfPresent(UUID.self, forKey: .suspensionCheckpointId)
-        self._jsonAutomaticSuspensionFence = try container.decodeIfPresent(
-            SandboxAutomaticSuspensionFence.self, forKey: .automaticSuspensionFence)
-        self._jsonIdleControlPlaneRevision = try container.decodeIfPresent(
-            Int64.self, forKey: .idleControlPlaneRevision)
-        self._jsonIdlePendingCommandCount = try container.decodeIfPresent(Int.self, forKey: .idlePendingCommandCount)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonSandboxId, forKey: .sandboxId)
-        try container.encode(_jsonSpec, forKey: .spec)
-        try container.encode(_jsonDesiredStatus, forKey: .desiredStatus)
-        try container.encode(_jsonGeneration, forKey: .generation)
-        try container.encodeIfPresent(_jsonRegistryCredential, forKey: .registryCredential)
-        try container.encodeIfPresent(_jsonRestore, forKey: .restore)
-        try container.encodeIfPresent(_jsonSuspensionStorageBudgetBytes, forKey: .suspensionStorageBudgetBytes)
-        try container.encodeIfPresent(_jsonSuspensionAfterSnapshotId, forKey: .suspensionAfterSnapshotId)
-        try container.encodeIfPresent(_jsonSuspensionCheckpointId, forKey: .suspensionCheckpointId)
-        try container.encodeIfPresent(_jsonAutomaticSuspensionFence, forKey: .automaticSuspensionFence)
-        try container.encodeIfPresent(_jsonIdleControlPlaneRevision, forKey: .idleControlPlaneRevision)
-        try container.encodeIfPresent(_jsonIdlePendingCommandCount, forKey: .idlePendingCommandCount)
     }
 
 }
@@ -342,7 +240,7 @@ extension Strato_Agent_V1_DesiredVolumeStatus: Codable {
 /// an unrecognized `kind` must fail *this volume* — surfacing as its
 /// `lastError` — never the whole `DesiredStateMessage`.
 public typealias DesiredVolumeSource = Strato_Agent_V1_DesiredVolumeSource
-extension Strato_Agent_V1_DesiredVolumeSource: Codable {
+extension Strato_Agent_V1_DesiredVolumeSource {
     /// Allocate an empty disk of `DesiredVolumeState.sizeBytes`.
     public static let blank = "blank"
     /// Materialize from an image artifact; `imageInfo` carries the locator.
@@ -377,32 +275,6 @@ extension Strato_Agent_V1_DesiredVolumeSource: Codable {
         DesiredVolumeSource(
             kind: Self.clone, sourceVolumeId: volumeId, sourceVMId: sourceVMId,
             sourceFormat: format)
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case kind; case imageInfo; case artifactKind; case sourceVolumeId; case sourceVMId; case sourceFormat
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonKind = try container.decode(String.self, forKey: .kind)
-        self._jsonImageInfo = try container.decodeIfPresent(ImageInfo.self, forKey: .imageInfo)
-        self._jsonArtifactKind = try container.decodeIfPresent(ArtifactKind.self, forKey: .artifactKind)
-        self._jsonSourceVolumeId = try container.decodeIfPresent(UUID.self, forKey: .sourceVolumeId)
-        self._jsonSourceVMId = try container.decodeIfPresent(UUID.self, forKey: .sourceVMId)
-        self._jsonSourceFormat = try container.decodeIfPresent(String.self, forKey: .sourceFormat)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonKind, forKey: .kind)
-        try container.encodeIfPresent(_jsonImageInfo, forKey: .imageInfo)
-        try container.encodeIfPresent(_jsonArtifactKind, forKey: .artifactKind)
-        try container.encodeIfPresent(_jsonSourceVolumeId, forKey: .sourceVolumeId)
-        try container.encodeIfPresent(_jsonSourceVMId, forKey: .sourceVMId)
-        try container.encodeIfPresent(_jsonSourceFormat, forKey: .sourceFormat)
     }
 
 }
@@ -475,28 +347,12 @@ extension Strato_Agent_V1_VolumeIOLimits: Codable {
 /// Nil on `ObservedVolumeState` means no two live samples were available yet
 /// (including a stopped or newly adopted domain), never zero activity.
 public typealias VolumeIOObservedRate = Strato_Agent_V1_VolumeIOObservedRate
-extension Strato_Agent_V1_VolumeIOObservedRate: Codable {
+extension Strato_Agent_V1_VolumeIOObservedRate {
 
     public init(iops: Double, bytesPerSecond: Double) {
         self.init()
         self._jsonIops = iops
         self._jsonBytesPerSecond = bytesPerSecond
-    }
-
-    private enum CodingKeys: String, CodingKey { case iops; case bytesPerSecond }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonIops = try container.decode(Double.self, forKey: .iops)
-        self._jsonBytesPerSecond = try container.decode(Double.self, forKey: .bytesPerSecond)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonIops, forKey: .iops)
-        try container.encode(_jsonBytesPerSecond, forKey: .bytesPerSecond)
     }
 
 }
@@ -505,7 +361,7 @@ extension Strato_Agent_V1_VolumeIOObservedRate: Codable {
 /// "detached"; a value means the agent should have this volume presented to
 /// `vmId` as `deviceName`.
 public typealias DesiredVolumeAttachment = Strato_Agent_V1_DesiredVolumeAttachment
-extension Strato_Agent_V1_DesiredVolumeAttachment: Codable {
+extension Strato_Agent_V1_DesiredVolumeAttachment {
 
     public init(vmId: UUID, deviceName: VolumeDeviceName, readonly: Bool = false, bootOrder: Int? = nil) {
         self.init()
@@ -513,26 +369,6 @@ extension Strato_Agent_V1_DesiredVolumeAttachment: Codable {
         self._jsonDeviceName = deviceName
         self._jsonReadonly = readonly
         self._jsonBootOrder = bootOrder
-    }
-
-    private enum CodingKeys: String, CodingKey { case vmId; case deviceName; case readonly; case bootOrder }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonVmId = try container.decode(UUID.self, forKey: .vmId)
-        self._jsonDeviceName = try container.decode(VolumeDeviceName.self, forKey: .deviceName)
-        self._jsonReadonly = try container.decode(Bool.self, forKey: .readonly)
-        self._jsonBootOrder = try container.decodeIfPresent(Int.self, forKey: .bootOrder)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonVmId, forKey: .vmId)
-        try container.encode(_jsonDeviceName, forKey: .deviceName)
-        try container.encode(_jsonReadonly, forKey: .readonly)
-        try container.encodeIfPresent(_jsonBootOrder, forKey: .bootOrder)
     }
 
 }
@@ -546,7 +382,7 @@ extension Strato_Agent_V1_DesiredVolumeAttachment: Codable {
 /// because the selected backend owns realization; its attachment travels the
 /// other way on the observed report.
 public typealias DesiredVolumeState = Strato_Agent_V1_DesiredVolumeState
-extension Strato_Agent_V1_DesiredVolumeState: Codable {
+extension Strato_Agent_V1_DesiredVolumeState {
 
     public init(
         volumeId: UUID,
@@ -573,47 +409,6 @@ extension Strato_Agent_V1_DesiredVolumeState: Codable {
         self._jsonBlockMode = blockMode
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case volumeId, desiredStatus, generation, sizeBytes, format, storage
-        case source, attachment, ioLimits, blockMode
-    }
-
-    /// Agent manifests written before wire v53 contain no storage field. They
-    /// can only describe filesystem-backed volumes, so the one safe meaning is
-    /// `.local`; every new wire producer emits the field explicitly.
-    public init(from decoder: any Swift.Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(
-            volumeId: try container.decode(UUID.self, forKey: .volumeId),
-            desiredStatus: try container.decode(DesiredVolumeStatus.self, forKey: .desiredStatus),
-            generation: try container.decode(Int64.self, forKey: .generation),
-            sizeBytes: try container.decode(Int64.self, forKey: .sizeBytes),
-            format: try container.decode(String.self, forKey: .format),
-            storage: try container.decodeIfPresent(DesiredVolumeStorage.self, forKey: .storage)
-                ?? .local,
-            source: try container.decodeIfPresent(DesiredVolumeSource.self, forKey: .source),
-            attachment: try container.decodeIfPresent(
-                DesiredVolumeAttachment.self, forKey: .attachment),
-            ioLimits: try container.decodeIfPresent(VolumeIOLimits.self, forKey: .ioLimits),
-            blockMode: try container.decodeIfPresent(VolumeBlockMode.self, forKey: .blockMode)
-                ?? .conservative)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonVolumeId, forKey: .volumeId)
-        try container.encode(_jsonDesiredStatus, forKey: .desiredStatus)
-        try container.encode(_jsonGeneration, forKey: .generation)
-        try container.encode(_jsonSizeBytes, forKey: .sizeBytes)
-        try container.encode(_jsonFormat, forKey: .format)
-        try container.encode(_jsonStorage, forKey: .storage)
-        try container.encodeIfPresent(_jsonSource, forKey: .source)
-        try container.encodeIfPresent(_jsonAttachment, forKey: .attachment)
-        try container.encodeIfPresent(_jsonIoLimits, forKey: .ioLimits)
-        try container.encode(_jsonBlockMode, forKey: .blockMode)
-    }
-
 }
 
 // MARK: - Workload tombstones
@@ -632,31 +427,13 @@ extension Strato_Agent_V1_DesiredVolumeState: Codable {
 /// the reconciler's staleness guard admits it exactly like any other desired
 /// entry.
 public typealias DesiredWorkloadTombstone = Strato_Agent_V1_DesiredWorkloadTombstone
-extension Strato_Agent_V1_DesiredWorkloadTombstone: Codable {
+extension Strato_Agent_V1_DesiredWorkloadTombstone {
 
     public init(kind: WorkloadKind, workloadId: UUID, generation: Int64) {
         self.init()
         self._jsonKind = kind
         self._jsonWorkloadId = workloadId
         self._jsonGeneration = generation
-    }
-
-    private enum CodingKeys: String, CodingKey { case kind; case workloadId; case generation }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonKind = try container.decode(WorkloadKind.self, forKey: .kind)
-        self._jsonWorkloadId = try container.decode(UUID.self, forKey: .workloadId)
-        self._jsonGeneration = try container.decode(Int64.self, forKey: .generation)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonKind, forKey: .kind)
-        try container.encode(_jsonWorkloadId, forKey: .workloadId)
-        try container.encode(_jsonGeneration, forKey: .generation)
     }
 
 }
@@ -677,7 +454,7 @@ extension Strato_Agent_V1_DesiredWorkloadTombstone: Codable {
 /// reconcile work); otherwise it reports why via
 /// `ObservedStateReport.agentUpdateStatus` and retries on later syncs.
 public typealias DesiredAgentUpdate = Strato_Agent_V1_DesiredAgentUpdate
-extension Strato_Agent_V1_DesiredAgentUpdate: Codable {
+extension Strato_Agent_V1_DesiredAgentUpdate {
 
     public init(
         targetVersion: String,
@@ -714,30 +491,6 @@ extension Strato_Agent_V1_DesiredAgentUpdate: Codable {
         return hadQuery ? base + "?[redacted]" : base
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case targetVersion; case artifactURL; case sha256; case artifactKind; case tarballMember
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonTargetVersion = try container.decode(String.self, forKey: .targetVersion)
-        self._jsonArtifactURL = try container.decode(String.self, forKey: .artifactURL)
-        self._jsonSha256 = try container.decode(String.self, forKey: .sha256)
-        self._jsonArtifactKind = try container.decode(AgentUpdateArtifactKind.self, forKey: .artifactKind)
-        self._jsonTarballMember = try container.decodeIfPresent(String.self, forKey: .tarballMember)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonTargetVersion, forKey: .targetVersion)
-        try container.encode(_jsonArtifactURL, forKey: .artifactURL)
-        try container.encode(_jsonSha256, forKey: .sha256)
-        try container.encode(_jsonArtifactKind, forKey: .artifactKind)
-        try container.encodeIfPresent(_jsonTarballMember, forKey: .tarballMember)
-    }
-
 }
 
 /// A permanent instruction to remove one retired Ceph runtime credential from
@@ -745,28 +498,12 @@ extension Strato_Agent_V1_DesiredAgentUpdate: Codable {
 /// current, re-enrolled, and future clients in the cluster's site all receive
 /// the same tombstone, making cleanup idempotent across outages and reinstalls.
 public typealias DesiredCephCredentialRevocation = Strato_Agent_V1_DesiredCephCredentialRevocation
-extension Strato_Agent_V1_DesiredCephCredentialRevocation: Codable {
+extension Strato_Agent_V1_DesiredCephCredentialRevocation {
 
     public init(clusterId: UUID, credentialId: UUID) {
         self.init()
         self._jsonClusterId = clusterId
         self._jsonCredentialId = credentialId
-    }
-
-    private enum CodingKeys: String, CodingKey { case clusterId; case credentialId }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonClusterId = try container.decode(UUID.self, forKey: .clusterId)
-        self._jsonCredentialId = try container.decode(UUID.self, forKey: .credentialId)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonClusterId, forKey: .clusterId)
-        try container.encode(_jsonCredentialId, forKey: .credentialId)
     }
 
 }
@@ -825,55 +562,6 @@ extension Strato_Agent_V1_DesiredStateMessage: WebSocketMessage {
         self._jsonDnsZones = dnsZones
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case requestId; case timestamp; case syncId; case vms; case sandboxes; case networks;
-        case networksAuthoritative; case desiredAgentUpdate; case securityGroups; case tombstones; case volumes;
-        case snapshots; case cephCredentialRevocations; case dnsZones; case networkControllerEpoch
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonRequestId = try container.decode(String.self, forKey: .requestId)
-        self._jsonTimestamp = try container.decode(Date.self, forKey: .timestamp)
-        self._jsonSyncId = try container.decode(String.self, forKey: .syncId)
-        self._jsonVms = try container.decode([DesiredVMState].self, forKey: .vms)
-        self._jsonSandboxes = try container.decode([DesiredSandboxState].self, forKey: .sandboxes)
-        self._jsonNetworks = try container.decode([DesiredNetworkState].self, forKey: .networks)
-        self._jsonNetworksAuthoritative = try container.decode(Bool.self, forKey: .networksAuthoritative)
-        self._jsonDesiredAgentUpdate = try container.decodeIfPresent(
-            DesiredAgentUpdate.self, forKey: .desiredAgentUpdate)
-        self._jsonSecurityGroups = try container.decodeIfPresent([DesiredSecurityGroup].self, forKey: .securityGroups)
-        self._jsonTombstones = try container.decode([DesiredWorkloadTombstone].self, forKey: .tombstones)
-        self._jsonVolumes = try container.decode([DesiredVolumeState].self, forKey: .volumes)
-        self._jsonSnapshots = try container.decode([DesiredSnapshotState].self, forKey: .snapshots)
-        self._jsonCephCredentialRevocations = try container.decode(
-            [DesiredCephCredentialRevocation].self, forKey: .cephCredentialRevocations)
-        self._jsonDnsZones = try container.decodeIfPresent([DesiredDNSZone].self, forKey: .dnsZones)
-        self._jsonNetworkControllerEpoch = try container.decodeIfPresent(
-            UInt64.self, forKey: .networkControllerEpoch)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonRequestId, forKey: .requestId)
-        try container.encode(_jsonTimestamp, forKey: .timestamp)
-        try container.encode(_jsonSyncId, forKey: .syncId)
-        try container.encode(_jsonVms, forKey: .vms)
-        try container.encode(_jsonSandboxes, forKey: .sandboxes)
-        try container.encode(_jsonNetworks, forKey: .networks)
-        try container.encode(_jsonNetworksAuthoritative, forKey: .networksAuthoritative)
-        try container.encodeIfPresent(_jsonDesiredAgentUpdate, forKey: .desiredAgentUpdate)
-        try container.encodeIfPresent(_jsonSecurityGroups, forKey: .securityGroups)
-        try container.encode(_jsonTombstones, forKey: .tombstones)
-        try container.encode(_jsonVolumes, forKey: .volumes)
-        try container.encode(_jsonSnapshots, forKey: .snapshots)
-        try container.encode(_jsonCephCredentialRevocations, forKey: .cephCredentialRevocations)
-        try container.encodeIfPresent(_jsonDnsZones, forKey: .dnsZones)
-        try container.encodeIfPresent(_jsonNetworkControllerEpoch, forKey: .networkControllerEpoch)
-    }
-
 }
 
 // MARK: - Desired Security Groups
@@ -887,7 +575,7 @@ extension Strato_Agent_V1_DesiredStateMessage: WebSocketMessage {
 /// reference) itself via `OVNNaming`, so naming stays a single-owner concern
 /// exactly like floating-IP port names.
 public typealias DesiredSecurityGroupRule = Strato_Agent_V1_DesiredSecurityGroupRule
-extension Strato_Agent_V1_DesiredSecurityGroupRule: Codable {
+extension Strato_Agent_V1_DesiredSecurityGroupRule {
 
     public init(
         id: UUID,
@@ -912,39 +600,6 @@ extension Strato_Agent_V1_DesiredSecurityGroupRule: Codable {
         self._jsonLog = log
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case id; case direction; case ethertype; case protocolName; case portRangeMin; case portRangeMax;
-        case remoteCIDR; case remoteGroupId; case log
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonId = try container.decode(UUID.self, forKey: .id)
-        self._jsonDirection = try container.decode(String.self, forKey: .direction)
-        self._jsonEthertype = try container.decode(String.self, forKey: .ethertype)
-        self._jsonProtocolName = try container.decodeIfPresent(String.self, forKey: .protocolName)
-        self._jsonPortRangeMin = try container.decodeIfPresent(Int.self, forKey: .portRangeMin)
-        self._jsonPortRangeMax = try container.decodeIfPresent(Int.self, forKey: .portRangeMax)
-        self._jsonRemoteCIDR = try container.decodeIfPresent(String.self, forKey: .remoteCIDR)
-        self._jsonRemoteGroupId = try container.decodeIfPresent(UUID.self, forKey: .remoteGroupId)
-        self._jsonLog = try container.decode(Bool.self, forKey: .log)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonId, forKey: .id)
-        try container.encode(_jsonDirection, forKey: .direction)
-        try container.encode(_jsonEthertype, forKey: .ethertype)
-        try container.encodeIfPresent(_jsonProtocolName, forKey: .protocolName)
-        try container.encodeIfPresent(_jsonPortRangeMin, forKey: .portRangeMin)
-        try container.encodeIfPresent(_jsonPortRangeMax, forKey: .portRangeMax)
-        try container.encodeIfPresent(_jsonRemoteCIDR, forKey: .remoteCIDR)
-        try container.encodeIfPresent(_jsonRemoteGroupId, forKey: .remoteGroupId)
-        try container.encode(_jsonLog, forKey: .log)
-    }
-
 }
 
 /// The state the control plane wants one security group to be in: an OVN port
@@ -953,31 +608,13 @@ extension Strato_Agent_V1_DesiredSecurityGroupRule: Codable {
 /// generation differs, so replayed or reordered syncs can never resurrect old
 /// rules (the `LogicalNetwork.generation` pattern).
 public typealias DesiredSecurityGroup = Strato_Agent_V1_DesiredSecurityGroup
-extension Strato_Agent_V1_DesiredSecurityGroup: Codable {
+extension Strato_Agent_V1_DesiredSecurityGroup {
 
     public init(id: UUID, generation: Int64, rules: [DesiredSecurityGroupRule]) {
         self.init()
         self._jsonId = id
         self._jsonGeneration = generation
         self._jsonRules = rules
-    }
-
-    private enum CodingKeys: String, CodingKey { case id; case generation; case rules }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonId = try container.decode(UUID.self, forKey: .id)
-        self._jsonGeneration = try container.decode(Int64.self, forKey: .generation)
-        self._jsonRules = try container.decode([DesiredSecurityGroupRule].self, forKey: .rules)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonId, forKey: .id)
-        try container.encode(_jsonGeneration, forKey: .generation)
-        try container.encode(_jsonRules, forKey: .rules)
     }
 
 }
@@ -991,7 +628,7 @@ extension Strato_Agent_V1_DesiredSecurityGroup: Codable {
 /// stable API ordering to OVN tiers and priorities; the wire deliberately does
 /// not expose backend-specific priority values.
 public typealias DesiredNetworkACLRule = Strato_Agent_V1_DesiredNetworkACLRule
-extension Strato_Agent_V1_DesiredNetworkACLRule: Codable {
+extension Strato_Agent_V1_DesiredNetworkACLRule {
 
     public init(
         id: UUID,
@@ -1016,39 +653,6 @@ extension Strato_Agent_V1_DesiredNetworkACLRule: Codable {
         self._jsonRemoteCIDR = remoteCIDR
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case id; case ruleNumber; case direction; case ethertype; case action; case protocolName; case portRangeMin;
-        case portRangeMax; case remoteCIDR
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonId = try container.decode(UUID.self, forKey: .id)
-        self._jsonRuleNumber = try container.decode(Int.self, forKey: .ruleNumber)
-        self._jsonDirection = try container.decode(String.self, forKey: .direction)
-        self._jsonEthertype = try container.decode(String.self, forKey: .ethertype)
-        self._jsonAction = try container.decode(String.self, forKey: .action)
-        self._jsonProtocolName = try container.decodeIfPresent(String.self, forKey: .protocolName)
-        self._jsonPortRangeMin = try container.decodeIfPresent(Int.self, forKey: .portRangeMin)
-        self._jsonPortRangeMax = try container.decodeIfPresent(Int.self, forKey: .portRangeMax)
-        self._jsonRemoteCIDR = try container.decode(String.self, forKey: .remoteCIDR)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonId, forKey: .id)
-        try container.encode(_jsonRuleNumber, forKey: .ruleNumber)
-        try container.encode(_jsonDirection, forKey: .direction)
-        try container.encode(_jsonEthertype, forKey: .ethertype)
-        try container.encode(_jsonAction, forKey: .action)
-        try container.encodeIfPresent(_jsonProtocolName, forKey: .protocolName)
-        try container.encodeIfPresent(_jsonPortRangeMin, forKey: .portRangeMin)
-        try container.encodeIfPresent(_jsonPortRangeMax, forKey: .portRangeMax)
-        try container.encode(_jsonRemoteCIDR, forKey: .remoteCIDR)
-    }
-
 }
 
 /// The one network ACL attached to a logical network.
@@ -1057,31 +661,13 @@ extension Strato_Agent_V1_DesiredNetworkACLRule: Codable {
 /// realizes the whole ordered rule set as one fail-closed replacement, never as
 /// an imperative per-rule edit.
 public typealias DesiredNetworkACL = Strato_Agent_V1_DesiredNetworkACL
-extension Strato_Agent_V1_DesiredNetworkACL: Codable {
+extension Strato_Agent_V1_DesiredNetworkACL {
 
     public init(id: UUID, generation: Int64, rules: [DesiredNetworkACLRule]) {
         self.init()
         self._jsonId = id
         self._jsonGeneration = generation
         self._jsonRules = rules
-    }
-
-    private enum CodingKeys: String, CodingKey { case id; case generation; case rules }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonId = try container.decode(UUID.self, forKey: .id)
-        self._jsonGeneration = try container.decode(Int64.self, forKey: .generation)
-        self._jsonRules = try container.decode([DesiredNetworkACLRule].self, forKey: .rules)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonId, forKey: .id)
-        try container.encode(_jsonGeneration, forKey: .generation)
-        try container.encode(_jsonRules, forKey: .rules)
     }
 
 }
@@ -1099,7 +685,7 @@ extension Strato_Agent_V1_DesiredNetworkACL: Codable {
 /// the gateway chassis. The port name is derived agent-side (`OVNNaming`), not
 /// carried on the wire, so naming stays a single-owner concern.
 public typealias DesiredFloatingIP = Strato_Agent_V1_DesiredFloatingIP
-extension Strato_Agent_V1_DesiredFloatingIP: Codable {
+extension Strato_Agent_V1_DesiredFloatingIP {
 
     public init(
         externalIP: String, logicalIP: String, vmId: UUID? = nil, nicIndex: Int? = nil
@@ -1111,57 +697,19 @@ extension Strato_Agent_V1_DesiredFloatingIP: Codable {
         self._jsonNicIndex = nicIndex
     }
 
-    private enum CodingKeys: String, CodingKey { case externalIP; case logicalIP; case vmId; case nicIndex }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonExternalIP = try container.decode(String.self, forKey: .externalIP)
-        self._jsonLogicalIP = try container.decode(String.self, forKey: .logicalIP)
-        self._jsonVmId = try container.decodeIfPresent(UUID.self, forKey: .vmId)
-        self._jsonNicIndex = try container.decodeIfPresent(Int.self, forKey: .nicIndex)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonExternalIP, forKey: .externalIP)
-        try container.encode(_jsonLogicalIP, forKey: .logicalIP)
-        try container.encodeIfPresent(_jsonVmId, forKey: .vmId)
-        try container.encodeIfPresent(_jsonNicIndex, forKey: .nicIndex)
-    }
-
 }
 
 /// One listener on an OVN-native L4 load balancer (STR-28). The control plane
 /// keeps listeners separate so high-churn backend membership never requires a
 /// read-modify-write of this stable port mapping.
 public typealias DesiredLoadBalancerListener = Strato_Agent_V1_DesiredLoadBalancerListener
-extension Strato_Agent_V1_DesiredLoadBalancerListener: Codable {
+extension Strato_Agent_V1_DesiredLoadBalancerListener {
 
     public init(id: UUID, port: Int, backendPort: Int) {
         self.init()
         self._jsonId = id
         self._jsonPort = port
         self._jsonBackendPort = backendPort
-    }
-
-    private enum CodingKeys: String, CodingKey { case id; case port; case backendPort }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonId = try container.decode(UUID.self, forKey: .id)
-        self._jsonPort = try container.decode(Int.self, forKey: .port)
-        self._jsonBackendPort = try container.decode(Int.self, forKey: .backendPort)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonId, forKey: .id)
-        try container.encode(_jsonPort, forKey: .port)
-        try container.encode(_jsonBackendPort, forKey: .backendPort)
     }
 
 }
@@ -1171,7 +719,7 @@ extension Strato_Agent_V1_DesiredLoadBalancerListener: Codable {
 /// name used by health-check `ip_port_mappings`. Off-platform targets have an
 /// address but no VM, NIC, or member switch.
 public typealias DesiredLoadBalancerBackend = Strato_Agent_V1_DesiredLoadBalancerBackend
-extension Strato_Agent_V1_DesiredLoadBalancerBackend: Codable {
+extension Strato_Agent_V1_DesiredLoadBalancerBackend {
 
     public init(
         id: UUID,
@@ -1190,36 +738,10 @@ extension Strato_Agent_V1_DesiredLoadBalancerBackend: Codable {
         self._jsonHealthCheckSourceIP = healthCheckSourceIP
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case id; case ipAddress; case vmId; case nicIndex; case networkId; case healthCheckSourceIP
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonId = try container.decode(UUID.self, forKey: .id)
-        self._jsonIpAddress = try container.decode(String.self, forKey: .ipAddress)
-        self._jsonVmId = try container.decodeIfPresent(UUID.self, forKey: .vmId)
-        self._jsonNicIndex = try container.decodeIfPresent(Int.self, forKey: .nicIndex)
-        self._jsonNetworkId = try container.decodeIfPresent(UUID.self, forKey: .networkId)
-        self._jsonHealthCheckSourceIP = try container.decodeIfPresent(String.self, forKey: .healthCheckSourceIP)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonId, forKey: .id)
-        try container.encode(_jsonIpAddress, forKey: .ipAddress)
-        try container.encodeIfPresent(_jsonVmId, forKey: .vmId)
-        try container.encodeIfPresent(_jsonNicIndex, forKey: .nicIndex)
-        try container.encodeIfPresent(_jsonNetworkId, forKey: .networkId)
-        try container.encodeIfPresent(_jsonHealthCheckSourceIP, forKey: .healthCheckSourceIP)
-    }
-
 }
 
 public typealias DesiredLoadBalancerHealthCheck = Strato_Agent_V1_DesiredLoadBalancerHealthCheck
-extension Strato_Agent_V1_DesiredLoadBalancerHealthCheck: Codable {
+extension Strato_Agent_V1_DesiredLoadBalancerHealthCheck {
 
     public init(
         enabled: Bool,
@@ -1236,37 +758,13 @@ extension Strato_Agent_V1_DesiredLoadBalancerHealthCheck: Codable {
         self._jsonFailureThreshold = failureThreshold
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case enabled; case intervalSeconds; case timeoutSeconds; case successThreshold; case failureThreshold
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonEnabled = try container.decode(Bool.self, forKey: .enabled)
-        self._jsonIntervalSeconds = try container.decode(Int.self, forKey: .intervalSeconds)
-        self._jsonTimeoutSeconds = try container.decode(Int.self, forKey: .timeoutSeconds)
-        self._jsonSuccessThreshold = try container.decode(Int.self, forKey: .successThreshold)
-        self._jsonFailureThreshold = try container.decode(Int.self, forKey: .failureThreshold)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonEnabled, forKey: .enabled)
-        try container.encode(_jsonIntervalSeconds, forKey: .intervalSeconds)
-        try container.encode(_jsonTimeoutSeconds, forKey: .timeoutSeconds)
-        try container.encode(_jsonSuccessThreshold, forKey: .successThreshold)
-        try container.encode(_jsonFailureThreshold, forKey: .failureThreshold)
-    }
-
 }
 
 /// A first-class Strato L4 load balancer, keyed by its resource UUID rather
 /// than its mutable display name. Omission from an authoritative network sync
 /// means the owner-tagged OVN row must be removed.
 public typealias DesiredLoadBalancer = Strato_Agent_V1_DesiredLoadBalancer
-extension Strato_Agent_V1_DesiredLoadBalancer: Codable {
+extension Strato_Agent_V1_DesiredLoadBalancer {
 
     public init(
         id: UUID,
@@ -1289,37 +787,6 @@ extension Strato_Agent_V1_DesiredLoadBalancer: Codable {
         self._jsonBackends = backends
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case id; case name; case vip; case protocolName; case generation; case healthCheck; case listeners;
-        case backends
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonId = try container.decode(UUID.self, forKey: .id)
-        self._jsonName = try container.decode(String.self, forKey: .name)
-        self._jsonVip = try container.decode(String.self, forKey: .vip)
-        self._jsonProtocolName = try container.decode(String.self, forKey: .protocolName)
-        self._jsonGeneration = try container.decode(Int64.self, forKey: .generation)
-        self._jsonHealthCheck = try container.decode(DesiredLoadBalancerHealthCheck.self, forKey: .healthCheck)
-        self._jsonListeners = try container.decode([DesiredLoadBalancerListener].self, forKey: .listeners)
-        self._jsonBackends = try container.decode([DesiredLoadBalancerBackend].self, forKey: .backends)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonId, forKey: .id)
-        try container.encode(_jsonName, forKey: .name)
-        try container.encode(_jsonVip, forKey: .vip)
-        try container.encode(_jsonProtocolName, forKey: .protocolName)
-        try container.encode(_jsonGeneration, forKey: .generation)
-        try container.encode(_jsonHealthCheck, forKey: .healthCheck)
-        try container.encode(_jsonListeners, forKey: .listeners)
-        try container.encode(_jsonBackends, forKey: .backends)
-    }
-
 }
 
 /// The state the control plane wants a logical network to be in on an agent.
@@ -1335,7 +802,7 @@ extension Strato_Agent_V1_DesiredLoadBalancer: Codable {
 /// projects never share a router, which is what makes it safe for them to use
 /// the same subnet (issue #765).
 public typealias DesiredNetworkState = Strato_Agent_V1_DesiredNetworkState
-extension Strato_Agent_V1_DesiredNetworkState: Codable {
+extension Strato_Agent_V1_DesiredNetworkState {
 
     public init(
         networkId: UUID,
@@ -1356,7 +823,9 @@ extension Strato_Agent_V1_DesiredNetworkState: Codable {
         generation: Int64,
         floatingIPs: [DesiredFloatingIP] = [],
         loadBalancers: [DesiredLoadBalancer] = [],
-        networkACLs: [DesiredNetworkACL]? = nil
+        networkACLs: [DesiredNetworkACL]? = nil,
+        uplinkAddress: String? = nil,
+        uplinkAddress6: String? = nil
     ) {
         self.init()
         self._jsonNetworkId = networkId
@@ -1378,63 +847,9 @@ extension Strato_Agent_V1_DesiredNetworkState: Codable {
         self._jsonFloatingIPs = floatingIPs
         self._jsonLoadBalancers = loadBalancers
         self._jsonNetworkACLs = networkACLs
+        self._jsonUplinkAddress = uplinkAddress
+        self._jsonUplinkAddress6 = uplinkAddress6
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case networkId; case name; case subnet; case gateway; case subnet6; case gateway6; case routerKey;
-        case externalAccess; case dhcpEnabled; case dnsServers; case domainName; case leaseTime; case metadataEnabled;
-        case resolverEnabled; case resolverAddresses; case generation; case floatingIPs; case loadBalancers;
-        case networkACLs
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonNetworkId = try container.decode(UUID.self, forKey: .networkId)
-        self._jsonName = try container.decode(String.self, forKey: .name)
-        self._jsonSubnet = try container.decode(String.self, forKey: .subnet)
-        self._jsonGateway = try container.decodeIfPresent(String.self, forKey: .gateway)
-        self._jsonSubnet6 = try container.decodeIfPresent(String.self, forKey: .subnet6)
-        self._jsonGateway6 = try container.decodeIfPresent(String.self, forKey: .gateway6)
-        self._jsonRouterKey = try container.decode(String.self, forKey: .routerKey)
-        self._jsonExternalAccess = try container.decode(Bool.self, forKey: .externalAccess)
-        self._jsonDhcpEnabled = try container.decode(Bool.self, forKey: .dhcpEnabled)
-        self._jsonDnsServers = try container.decode([String].self, forKey: .dnsServers)
-        self._jsonDomainName = try container.decodeIfPresent(String.self, forKey: .domainName)
-        self._jsonLeaseTime = try container.decodeIfPresent(Int.self, forKey: .leaseTime)
-        self._jsonMetadataEnabled = try container.decode(Bool.self, forKey: .metadataEnabled)
-        self._jsonResolverEnabled = try container.decodeIfPresent(Bool.self, forKey: .resolverEnabled)
-        self._jsonResolverAddresses = try container.decodeIfPresent([String].self, forKey: .resolverAddresses)
-        self._jsonGeneration = try container.decode(Int64.self, forKey: .generation)
-        self._jsonFloatingIPs = try container.decode([DesiredFloatingIP].self, forKey: .floatingIPs)
-        self._jsonLoadBalancers = try container.decode([DesiredLoadBalancer].self, forKey: .loadBalancers)
-        self._jsonNetworkACLs = try container.decodeIfPresent([DesiredNetworkACL].self, forKey: .networkACLs)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonNetworkId, forKey: .networkId)
-        try container.encode(_jsonName, forKey: .name)
-        try container.encode(_jsonSubnet, forKey: .subnet)
-        try container.encodeIfPresent(_jsonGateway, forKey: .gateway)
-        try container.encodeIfPresent(_jsonSubnet6, forKey: .subnet6)
-        try container.encodeIfPresent(_jsonGateway6, forKey: .gateway6)
-        try container.encode(_jsonRouterKey, forKey: .routerKey)
-        try container.encode(_jsonExternalAccess, forKey: .externalAccess)
-        try container.encode(_jsonDhcpEnabled, forKey: .dhcpEnabled)
-        try container.encode(_jsonDnsServers, forKey: .dnsServers)
-        try container.encodeIfPresent(_jsonDomainName, forKey: .domainName)
-        try container.encodeIfPresent(_jsonLeaseTime, forKey: .leaseTime)
-        try container.encode(_jsonMetadataEnabled, forKey: .metadataEnabled)
-        try container.encodeIfPresent(_jsonResolverEnabled, forKey: .resolverEnabled)
-        try container.encodeIfPresent(_jsonResolverAddresses, forKey: .resolverAddresses)
-        try container.encode(_jsonGeneration, forKey: .generation)
-        try container.encode(_jsonFloatingIPs, forKey: .floatingIPs)
-        try container.encode(_jsonLoadBalancers, forKey: .loadBalancers)
-        try container.encodeIfPresent(_jsonNetworkACLs, forKey: .networkACLs)
-    }
-
 }
 
 // MARK: - Desired DNS zones
@@ -1453,7 +868,7 @@ extension Strato_Agent_V1_DesiredNetworkState: Codable {
 /// precedent: a record type from a newer control plane must decode into an
 /// entry this agent ignores, never fail the whole sync.
 public typealias DesiredDNSRecord = Strato_Agent_V1_DesiredDNSRecord
-extension Strato_Agent_V1_DesiredDNSRecord: Codable {
+extension Strato_Agent_V1_DesiredDNSRecord {
 
     public init(name: String, type: String, values: [String], ttl: Int = 300) {
         self.init()
@@ -1461,26 +876,6 @@ extension Strato_Agent_V1_DesiredDNSRecord: Codable {
         self._jsonType = type
         self._jsonValues = values
         self._jsonTtl = ttl
-    }
-
-    private enum CodingKeys: String, CodingKey { case name; case type; case values; case ttl }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonName = try container.decode(String.self, forKey: .name)
-        self._jsonType = try container.decode(String.self, forKey: .type)
-        self._jsonValues = try container.decode([String].self, forKey: .values)
-        self._jsonTtl = try container.decode(Int.self, forKey: .ttl)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonName, forKey: .name)
-        try container.encode(_jsonType, forKey: .type)
-        try container.encode(_jsonValues, forKey: .values)
-        try container.encode(_jsonTtl, forKey: .ttl)
     }
 
 }
@@ -1514,7 +909,7 @@ extension Strato_Agent_V1_DesiredDNSRecord: Codable {
 /// half only for the networks it actually authors, which it already knows from
 /// `DesiredStateMessage.networksAuthoritative`.
 public typealias DesiredDNSZone = Strato_Agent_V1_DesiredDNSZone
-extension Strato_Agent_V1_DesiredDNSZone: Codable {
+extension Strato_Agent_V1_DesiredDNSZone {
 
     public init(
         zoneId: UUID, zoneName: String, networkIds: [UUID], records: [DesiredDNSRecord],
@@ -1526,30 +921,6 @@ extension Strato_Agent_V1_DesiredDNSZone: Codable {
         self._jsonNetworkIds = networkIds
         self._jsonRecords = records
         self._jsonRecordsHash = recordsHash
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case zoneId; case zoneName; case networkIds; case records; case recordsHash
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonZoneId = try container.decode(UUID.self, forKey: .zoneId)
-        self._jsonZoneName = try container.decode(String.self, forKey: .zoneName)
-        self._jsonNetworkIds = try container.decode([UUID].self, forKey: .networkIds)
-        self._jsonRecords = try container.decode([DesiredDNSRecord].self, forKey: .records)
-        self._jsonRecordsHash = try container.decode(String.self, forKey: .recordsHash)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonZoneId, forKey: .zoneId)
-        try container.encode(_jsonZoneName, forKey: .zoneName)
-        try container.encode(_jsonNetworkIds, forKey: .networkIds)
-        try container.encode(_jsonRecords, forKey: .records)
-        try container.encode(_jsonRecordsHash, forKey: .recordsHash)
     }
 
 }
@@ -1603,7 +974,7 @@ extension Strato_Agent_V1_ObservedFailureClassification: Codable {
 
 /// One VM's state as actually observed on an agent.
 public typealias ObservedVMState = Strato_Agent_V1_ObservedVMState
-extension Strato_Agent_V1_ObservedVMState: Codable {
+extension Strato_Agent_V1_ObservedVMState {
 
     public init(
         vmId: UUID,
@@ -1638,56 +1009,6 @@ extension Strato_Agent_V1_ObservedVMState: Codable {
         self._jsonAppliedNetworkInterfaceIds = appliedNetworkInterfaceIds
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case vmId; case status; case observedGeneration; case convergencePhase; case lastError; case failedGeneration;
-        case failureClassification; case guestInfo; case guestAgentObservation; case guestConfigObservation;
-        case guestConfigFailedGeneration; case memoryStats; case resourceTelemetry; case appliedNetworkInterfaceIds
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonVmId = try container.decode(UUID.self, forKey: .vmId)
-        self._jsonStatus = try container.decode(VMStatus.self, forKey: .status)
-        self._jsonObservedGeneration = try container.decode(Int64.self, forKey: .observedGeneration)
-        self._jsonConvergencePhase = try container.decodeIfPresent(String.self, forKey: .convergencePhase)
-        self._jsonLastError = try container.decodeIfPresent(String.self, forKey: .lastError)
-        self._jsonFailedGeneration = try container.decodeIfPresent(Int64.self, forKey: .failedGeneration)
-        self._jsonFailureClassification = try container.decodeIfPresent(
-            ObservedFailureClassification.self, forKey: .failureClassification)
-        self._jsonGuestInfo = try container.decodeIfPresent(GuestInfo.self, forKey: .guestInfo)
-        self._jsonGuestAgentObservation = try container.decodeIfPresent(
-            GuestAgentObservation.self, forKey: .guestAgentObservation)
-        self._jsonGuestConfigObservation = try container.decodeIfPresent(
-            GuestConfigObservation.self, forKey: .guestConfigObservation)
-        self._jsonGuestConfigFailedGeneration = try container.decodeIfPresent(
-            Int64.self, forKey: .guestConfigFailedGeneration)
-        self._jsonMemoryStats = try container.decodeIfPresent(VMMemoryStats.self, forKey: .memoryStats)
-        self._jsonResourceTelemetry = try container.decodeIfPresent(
-            WorkloadResourceTelemetry.self, forKey: .resourceTelemetry)
-        self._jsonAppliedNetworkInterfaceIds = try container.decodeIfPresent(
-            [UUID].self, forKey: .appliedNetworkInterfaceIds)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonVmId, forKey: .vmId)
-        try container.encode(_jsonStatus, forKey: .status)
-        try container.encode(_jsonObservedGeneration, forKey: .observedGeneration)
-        try container.encodeIfPresent(_jsonConvergencePhase, forKey: .convergencePhase)
-        try container.encodeIfPresent(_jsonLastError, forKey: .lastError)
-        try container.encodeIfPresent(_jsonFailedGeneration, forKey: .failedGeneration)
-        try container.encodeIfPresent(_jsonFailureClassification, forKey: .failureClassification)
-        try container.encodeIfPresent(_jsonGuestInfo, forKey: .guestInfo)
-        try container.encodeIfPresent(_jsonGuestAgentObservation, forKey: .guestAgentObservation)
-        try container.encodeIfPresent(_jsonGuestConfigObservation, forKey: .guestConfigObservation)
-        try container.encodeIfPresent(_jsonGuestConfigFailedGeneration, forKey: .guestConfigFailedGeneration)
-        try container.encodeIfPresent(_jsonMemoryStats, forKey: .memoryStats)
-        try container.encodeIfPresent(_jsonResourceTelemetry, forKey: .resourceTelemetry)
-        try container.encodeIfPresent(_jsonAppliedNetworkInterfaceIds, forKey: .appliedNetworkInterfaceIds)
-    }
-
 }
 
 // MARK: - Observed Sandbox State
@@ -1696,7 +1017,7 @@ extension Strato_Agent_V1_ObservedVMState: Codable {
 /// `ObservedVMState` (see the doc comments there for the generation/error
 /// contract); `exitCode` is the sandbox-specific addition.
 public typealias ObservedSandboxState = Strato_Agent_V1_ObservedSandboxState
-extension Strato_Agent_V1_ObservedSandboxState: Codable {
+extension Strato_Agent_V1_ObservedSandboxState {
 
     public init(
         sandboxId: UUID,
@@ -1729,52 +1050,6 @@ extension Strato_Agent_V1_ObservedSandboxState: Codable {
         self._jsonSuspensionStorageEstimateBytes = suspensionStorageEstimateBytes
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case sandboxId; case status; case observedGeneration; case convergencePhase; case lastError;
-        case failedGeneration; case failureClassification; case exitCode; case resourceTelemetry; case idleActivity;
-        case suspension; case suspensionStorageReservedBytes; case suspensionStorageEstimateBytes
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonSandboxId = try container.decode(UUID.self, forKey: .sandboxId)
-        self._jsonStatus = try container.decode(SandboxStatus.self, forKey: .status)
-        self._jsonObservedGeneration = try container.decode(Int64.self, forKey: .observedGeneration)
-        self._jsonConvergencePhase = try container.decodeIfPresent(String.self, forKey: .convergencePhase)
-        self._jsonLastError = try container.decodeIfPresent(String.self, forKey: .lastError)
-        self._jsonFailedGeneration = try container.decodeIfPresent(Int64.self, forKey: .failedGeneration)
-        self._jsonFailureClassification = try container.decodeIfPresent(
-            ObservedFailureClassification.self, forKey: .failureClassification)
-        self._jsonExitCode = try container.decodeIfPresent(Int.self, forKey: .exitCode)
-        self._jsonResourceTelemetry = try container.decodeIfPresent(
-            WorkloadResourceTelemetry.self, forKey: .resourceTelemetry)
-        self._jsonIdleActivity = try container.decodeIfPresent(SandboxIdleActivityReport.self, forKey: .idleActivity)
-        self._jsonSuspension = try container.decodeIfPresent(SandboxSuspensionEvidence.self, forKey: .suspension)
-        self._jsonSuspensionStorageReservedBytes = try container.decodeIfPresent(
-            Int64.self, forKey: .suspensionStorageReservedBytes)
-        self._jsonSuspensionStorageEstimateBytes = try container.decodeIfPresent(
-            Int64.self, forKey: .suspensionStorageEstimateBytes)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonSandboxId, forKey: .sandboxId)
-        try container.encode(_jsonStatus, forKey: .status)
-        try container.encode(_jsonObservedGeneration, forKey: .observedGeneration)
-        try container.encodeIfPresent(_jsonConvergencePhase, forKey: .convergencePhase)
-        try container.encodeIfPresent(_jsonLastError, forKey: .lastError)
-        try container.encodeIfPresent(_jsonFailedGeneration, forKey: .failedGeneration)
-        try container.encodeIfPresent(_jsonFailureClassification, forKey: .failureClassification)
-        try container.encodeIfPresent(_jsonExitCode, forKey: .exitCode)
-        try container.encodeIfPresent(_jsonResourceTelemetry, forKey: .resourceTelemetry)
-        try container.encodeIfPresent(_jsonIdleActivity, forKey: .idleActivity)
-        try container.encodeIfPresent(_jsonSuspension, forKey: .suspension)
-        try container.encodeIfPresent(_jsonSuspensionStorageReservedBytes, forKey: .suspensionStorageReservedBytes)
-        try container.encodeIfPresent(_jsonSuspensionStorageEstimateBytes, forKey: .suspensionStorageEstimateBytes)
-    }
-
 }
 
 // MARK: - Observed Volume State
@@ -1800,7 +1075,7 @@ extension Strato_Agent_V1_ObservedSandboxState: Codable {
 /// per-volume usage surface — sampled on its own cadence, off the convergence
 /// path — is the right home for those if a reader ever appears.
 public typealias ObservedVolumeState = Strato_Agent_V1_ObservedVolumeState
-extension Strato_Agent_V1_ObservedVolumeState: Codable {
+extension Strato_Agent_V1_ObservedVolumeState {
 
     public init(
         volumeId: UUID,
@@ -1833,49 +1108,6 @@ extension Strato_Agent_V1_ObservedVolumeState: Codable {
         self._jsonIoObservedRate = ioObservedRate
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case volumeId; case present; case attachment; case sizeBytes; case attachedVMId; case observedGeneration;
-        case convergencePhase; case lastError; case failedGeneration; case failureClassification; case ioLimits;
-        case blockPolicy; case ioObservedRate
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonVolumeId = try container.decode(UUID.self, forKey: .volumeId)
-        self._jsonPresent = try container.decode(Bool.self, forKey: .present)
-        self._jsonAttachment = try container.decodeIfPresent(DiskAttachment.self, forKey: .attachment)
-        self._jsonSizeBytes = try container.decodeIfPresent(Int64.self, forKey: .sizeBytes)
-        self._jsonAttachedVMId = try container.decodeIfPresent(UUID.self, forKey: .attachedVMId)
-        self._jsonObservedGeneration = try container.decode(Int64.self, forKey: .observedGeneration)
-        self._jsonConvergencePhase = try container.decodeIfPresent(String.self, forKey: .convergencePhase)
-        self._jsonLastError = try container.decodeIfPresent(String.self, forKey: .lastError)
-        self._jsonFailedGeneration = try container.decodeIfPresent(Int64.self, forKey: .failedGeneration)
-        self._jsonFailureClassification = try container.decodeIfPresent(
-            ObservedFailureClassification.self, forKey: .failureClassification)
-        self._jsonIoLimits = try container.decodeIfPresent(VolumeIOLimits.self, forKey: .ioLimits)
-        self._jsonBlockPolicy = try container.decodeIfPresent(AppliedBlockDevicePolicy.self, forKey: .blockPolicy)
-        self._jsonIoObservedRate = try container.decodeIfPresent(VolumeIOObservedRate.self, forKey: .ioObservedRate)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonVolumeId, forKey: .volumeId)
-        try container.encode(_jsonPresent, forKey: .present)
-        try container.encodeIfPresent(_jsonAttachment, forKey: .attachment)
-        try container.encodeIfPresent(_jsonSizeBytes, forKey: .sizeBytes)
-        try container.encodeIfPresent(_jsonAttachedVMId, forKey: .attachedVMId)
-        try container.encode(_jsonObservedGeneration, forKey: .observedGeneration)
-        try container.encodeIfPresent(_jsonConvergencePhase, forKey: .convergencePhase)
-        try container.encodeIfPresent(_jsonLastError, forKey: .lastError)
-        try container.encodeIfPresent(_jsonFailedGeneration, forKey: .failedGeneration)
-        try container.encodeIfPresent(_jsonFailureClassification, forKey: .failureClassification)
-        try container.encodeIfPresent(_jsonIoLimits, forKey: .ioLimits)
-        try container.encodeIfPresent(_jsonBlockPolicy, forKey: .blockPolicy)
-        try container.encodeIfPresent(_jsonIoObservedRate, forKey: .ioObservedRate)
-    }
-
 }
 
 // MARK: - Observed Agent Update Status
@@ -1885,7 +1117,7 @@ extension Strato_Agent_V1_ObservedVolumeState: Codable {
 /// plane's rollout can distinguish "waiting on a precondition" from "the
 /// update itself failed" instead of timing both out identically.
 public typealias ObservedAgentUpdateStatus = Strato_Agent_V1_ObservedAgentUpdateStatus
-extension Strato_Agent_V1_ObservedAgentUpdateStatus: Codable {
+extension Strato_Agent_V1_ObservedAgentUpdateStatus {
     /// A precondition currently prevents the attempt (containerized install,
     /// in-flight reconcile work). Transient from the rollout's perspective:
     /// the agent re-evaluates on every sync.
@@ -1903,24 +1135,6 @@ extension Strato_Agent_V1_ObservedAgentUpdateStatus: Codable {
         self._jsonReason = reason
     }
 
-    private enum CodingKeys: String, CodingKey { case targetVersion; case disposition; case reason }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonTargetVersion = try container.decode(String.self, forKey: .targetVersion)
-        self._jsonDisposition = try container.decode(String.self, forKey: .disposition)
-        self._jsonReason = try container.decode(String.self, forKey: .reason)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonTargetVersion, forKey: .targetVersion)
-        try container.encode(_jsonDisposition, forKey: .disposition)
-        try container.encode(_jsonReason, forKey: .reason)
-    }
-
 }
 
 // MARK: - Unrecognized workloads
@@ -1934,7 +1148,7 @@ extension Strato_Agent_V1_ObservedAgentUpdateStatus: Codable {
 /// authorize teardown; no row at all earns a `DesiredWorkloadTombstone` on a
 /// later sync.
 public typealias UnrecognizedWorkload = Strato_Agent_V1_UnrecognizedWorkload
-extension Strato_Agent_V1_UnrecognizedWorkload: Codable {
+extension Strato_Agent_V1_UnrecognizedWorkload {
 
     public init(kind: WorkloadKind, workloadId: UUID, observedGeneration: Int64, status: String? = nil) {
         self.init()
@@ -1942,26 +1156,6 @@ extension Strato_Agent_V1_UnrecognizedWorkload: Codable {
         self._jsonWorkloadId = workloadId
         self._jsonObservedGeneration = observedGeneration
         self._jsonStatus = status
-    }
-
-    private enum CodingKeys: String, CodingKey { case kind; case workloadId; case observedGeneration; case status }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonKind = try container.decode(WorkloadKind.self, forKey: .kind)
-        self._jsonWorkloadId = try container.decode(UUID.self, forKey: .workloadId)
-        self._jsonObservedGeneration = try container.decode(Int64.self, forKey: .observedGeneration)
-        self._jsonStatus = try container.decodeIfPresent(String.self, forKey: .status)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonKind, forKey: .kind)
-        try container.encode(_jsonWorkloadId, forKey: .workloadId)
-        try container.encode(_jsonObservedGeneration, forKey: .observedGeneration)
-        try container.encodeIfPresent(_jsonStatus, forKey: .status)
     }
 
 }
@@ -1974,31 +1168,13 @@ extension Strato_Agent_V1_UnrecognizedWorkload: Codable {
 /// is what lets the control plane's inventory guard accept a finished deletion
 /// from an agent that restarted before reporting it.
 public typealias ConfirmedWorkloadAbsence = Strato_Agent_V1_ConfirmedWorkloadAbsence
-extension Strato_Agent_V1_ConfirmedWorkloadAbsence: Codable {
+extension Strato_Agent_V1_ConfirmedWorkloadAbsence {
 
     public init(kind: WorkloadKind, workloadId: UUID, generation: Int64) {
         self.init()
         self._jsonKind = kind
         self._jsonWorkloadId = workloadId
         self._jsonGeneration = generation
-    }
-
-    private enum CodingKeys: String, CodingKey { case kind; case workloadId; case generation }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonKind = try container.decode(WorkloadKind.self, forKey: .kind)
-        self._jsonWorkloadId = try container.decode(UUID.self, forKey: .workloadId)
-        self._jsonGeneration = try container.decode(Int64.self, forKey: .generation)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonKind, forKey: .kind)
-        try container.encode(_jsonWorkloadId, forKey: .workloadId)
-        try container.encode(_jsonGeneration, forKey: .generation)
     }
 
 }
@@ -2010,7 +1186,7 @@ extension Strato_Agent_V1_ConfirmedWorkloadAbsence: Codable {
 /// exists, rather than living only in an agent log nobody is watching. The
 /// agent keeps converging everything else in the sync.
 public typealias ObservedTeardownRefusal = Strato_Agent_V1_ObservedTeardownRefusal
-extension Strato_Agent_V1_ObservedTeardownRefusal: Codable {
+extension Strato_Agent_V1_ObservedTeardownRefusal {
 
     public init(syncId: String, requestedTeardowns: Int, presentWorkloads: Int, reason: String) {
         self.init()
@@ -2018,28 +1194,6 @@ extension Strato_Agent_V1_ObservedTeardownRefusal: Codable {
         self._jsonRequestedTeardowns = requestedTeardowns
         self._jsonPresentWorkloads = presentWorkloads
         self._jsonReason = reason
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case syncId; case requestedTeardowns; case presentWorkloads; case reason
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonSyncId = try container.decode(String.self, forKey: .syncId)
-        self._jsonRequestedTeardowns = try container.decode(Int.self, forKey: .requestedTeardowns)
-        self._jsonPresentWorkloads = try container.decode(Int.self, forKey: .presentWorkloads)
-        self._jsonReason = try container.decode(String.self, forKey: .reason)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonSyncId, forKey: .syncId)
-        try container.encode(_jsonRequestedTeardowns, forKey: .requestedTeardowns)
-        try container.encode(_jsonPresentWorkloads, forKey: .presentWorkloads)
-        try container.encode(_jsonReason, forKey: .reason)
     }
 
 }
@@ -2050,7 +1204,7 @@ extension Strato_Agent_V1_ObservedTeardownRefusal: Codable {
 ///
 /// Sent only when there is something wrong to say; nil is the steady state.
 public typealias ObservedManifestStatus = Strato_Agent_V1_ObservedManifestStatus
-extension Strato_Agent_V1_ObservedManifestStatus: Codable {
+extension Strato_Agent_V1_ObservedManifestStatus {
 
     public init(
         inventoryComplete: Bool,
@@ -2061,24 +1215,6 @@ extension Strato_Agent_V1_ObservedManifestStatus: Codable {
         self._jsonInventoryComplete = inventoryComplete
         self._jsonQuarantinedEntries = quarantinedEntries
         self._jsonReason = reason
-    }
-
-    private enum CodingKeys: String, CodingKey { case inventoryComplete; case quarantinedEntries; case reason }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonInventoryComplete = try container.decode(Bool.self, forKey: .inventoryComplete)
-        self._jsonQuarantinedEntries = try container.decode(Int.self, forKey: .quarantinedEntries)
-        self._jsonReason = try container.decode(String.self, forKey: .reason)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonInventoryComplete, forKey: .inventoryComplete)
-        try container.encode(_jsonQuarantinedEntries, forKey: .quarantinedEntries)
-        try container.encode(_jsonReason, forKey: .reason)
     }
 
 }
@@ -2131,7 +1267,7 @@ extension Strato_Agent_V1_ObservedNetworkFabricStatus: Codable {
 /// opinion about shared topology; an empty list is an authoritative opinion
 /// about an empty desired set.
 public typealias ObservedNetworkState = Strato_Agent_V1_ObservedNetworkState
-extension Strato_Agent_V1_ObservedNetworkState: Codable {
+extension Strato_Agent_V1_ObservedNetworkState {
 
     public init(
         id: UUID,
@@ -2148,33 +1284,6 @@ extension Strato_Agent_V1_ObservedNetworkState: Codable {
         self._jsonLastError = lastError
         self._jsonFailedGeneration = failedGeneration
         self._jsonFailureClassification = failureClassification
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case id; case observedGeneration; case status; case lastError; case failedGeneration; case failureClassification
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonId = try container.decode(UUID.self, forKey: .id)
-        self._jsonObservedGeneration = try container.decode(Int64.self, forKey: .observedGeneration)
-        self._jsonStatus = try container.decode(ObservedNetworkFabricStatus.self, forKey: .status)
-        self._jsonLastError = try container.decodeIfPresent(String.self, forKey: .lastError)
-        self._jsonFailedGeneration = try container.decodeIfPresent(Int64.self, forKey: .failedGeneration)
-        self._jsonFailureClassification = try container.decodeIfPresent(
-            ObservedFailureClassification.self, forKey: .failureClassification)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonId, forKey: .id)
-        try container.encode(_jsonObservedGeneration, forKey: .observedGeneration)
-        try container.encode(_jsonStatus, forKey: .status)
-        try container.encodeIfPresent(_jsonLastError, forKey: .lastError)
-        try container.encodeIfPresent(_jsonFailedGeneration, forKey: .failedGeneration)
-        try container.encodeIfPresent(_jsonFailureClassification, forKey: .failureClassification)
     }
 
 }
@@ -2184,7 +1293,7 @@ extension Strato_Agent_V1_ObservedNetworkState: Codable {
 /// one site; each report remains scoped to its reporting authority and the
 /// control plane is responsible for combining those opinions.
 public typealias ObservedSecurityGroupState = Strato_Agent_V1_ObservedSecurityGroupState
-extension Strato_Agent_V1_ObservedSecurityGroupState: Codable {
+extension Strato_Agent_V1_ObservedSecurityGroupState {
 
     public init(
         id: UUID,
@@ -2203,33 +1312,6 @@ extension Strato_Agent_V1_ObservedSecurityGroupState: Codable {
         self._jsonFailureClassification = failureClassification
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case id; case observedGeneration; case status; case lastError; case failedGeneration; case failureClassification
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonId = try container.decode(UUID.self, forKey: .id)
-        self._jsonObservedGeneration = try container.decode(Int64.self, forKey: .observedGeneration)
-        self._jsonStatus = try container.decode(ObservedNetworkFabricStatus.self, forKey: .status)
-        self._jsonLastError = try container.decodeIfPresent(String.self, forKey: .lastError)
-        self._jsonFailedGeneration = try container.decodeIfPresent(Int64.self, forKey: .failedGeneration)
-        self._jsonFailureClassification = try container.decodeIfPresent(
-            ObservedFailureClassification.self, forKey: .failureClassification)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonId, forKey: .id)
-        try container.encode(_jsonObservedGeneration, forKey: .observedGeneration)
-        try container.encode(_jsonStatus, forKey: .status)
-        try container.encodeIfPresent(_jsonLastError, forKey: .lastError)
-        try container.encodeIfPresent(_jsonFailedGeneration, forKey: .failedGeneration)
-        try container.encodeIfPresent(_jsonFailureClassification, forKey: .failureClassification)
-    }
-
 }
 
 /// The result of converging one VM or sandbox port's security-group
@@ -2237,7 +1319,7 @@ extension Strato_Agent_V1_ObservedSecurityGroupState: Codable {
 /// the control plane compares it with the current attachment rows before
 /// applying the result so a delayed report cannot bless a newer membership.
 public typealias ObservedPortMembershipState = Strato_Agent_V1_ObservedPortMembershipState
-extension Strato_Agent_V1_ObservedPortMembershipState: Codable {
+extension Strato_Agent_V1_ObservedPortMembershipState {
 
     public init(
         interfaceId: UUID,
@@ -2256,39 +1338,12 @@ extension Strato_Agent_V1_ObservedPortMembershipState: Codable {
         self._jsonFailureClassification = failureClassification
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case interfaceId; case portName; case securityGroupIds; case status; case lastError; case failureClassification
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonInterfaceId = try container.decode(UUID.self, forKey: .interfaceId)
-        self._jsonPortName = try container.decode(String.self, forKey: .portName)
-        self._jsonSecurityGroupIds = try container.decode([UUID].self, forKey: .securityGroupIds)
-        self._jsonStatus = try container.decode(ObservedNetworkFabricStatus.self, forKey: .status)
-        self._jsonLastError = try container.decodeIfPresent(String.self, forKey: .lastError)
-        self._jsonFailureClassification = try container.decodeIfPresent(
-            ObservedFailureClassification.self, forKey: .failureClassification)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonInterfaceId, forKey: .interfaceId)
-        try container.encode(_jsonPortName, forKey: .portName)
-        try container.encode(_jsonSecurityGroupIds, forKey: .securityGroupIds)
-        try container.encode(_jsonStatus, forKey: .status)
-        try container.encodeIfPresent(_jsonLastError, forKey: .lastError)
-        try container.encodeIfPresent(_jsonFailureClassification, forKey: .failureClassification)
-    }
-
 }
 
 // MARK: - Observed Load Balancer State
 
 public typealias ObservedLoadBalancerStatus = Strato_Agent_V1_ObservedLoadBalancerStatus
-extension Strato_Agent_V1_ObservedLoadBalancerStatus: Codable {
+extension Strato_Agent_V1_ObservedLoadBalancerStatus {
 
     public var protocolValue: String {
         switch self {
@@ -2308,26 +1363,10 @@ extension Strato_Agent_V1_ObservedLoadBalancerStatus: Codable {
         }
     }
 
-    public init(from decoder: any Swift.Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        guard let value = Self(rawValue: try container.decode(String.self)) else {
-            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown enum value")
-        }
-        self = value
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        guard !protocolValue.isEmpty else {
-            throw EncodingError.invalidValue(
-                self, .init(codingPath: encoder.codingPath, debugDescription: "Unknown enum value"))
-        }
-        var container = encoder.singleValueContainer()
-        try container.encode(protocolValue)
-    }
 }
 
 public typealias ObservedLoadBalancerBackendHealth = Strato_Agent_V1_ObservedLoadBalancerBackendHealth
-extension Strato_Agent_V1_ObservedLoadBalancerBackendHealth: Codable {
+extension Strato_Agent_V1_ObservedLoadBalancerBackendHealth {
 
     public var protocolValue: String {
         switch self {
@@ -2349,26 +1388,10 @@ extension Strato_Agent_V1_ObservedLoadBalancerBackendHealth: Codable {
         }
     }
 
-    public init(from decoder: any Swift.Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        guard let value = Self(rawValue: try container.decode(String.self)) else {
-            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown enum value")
-        }
-        self = value
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        guard !protocolValue.isEmpty else {
-            throw EncodingError.invalidValue(
-                self, .init(codingPath: encoder.codingPath, debugDescription: "Unknown enum value"))
-        }
-        var container = encoder.singleValueContainer()
-        try container.encode(protocolValue)
-    }
 }
 
 public typealias ObservedLoadBalancerBackend = Strato_Agent_V1_ObservedLoadBalancerBackend
-extension Strato_Agent_V1_ObservedLoadBalancerBackend: Codable {
+extension Strato_Agent_V1_ObservedLoadBalancerBackend {
 
     public init(
         id: UUID,
@@ -2381,31 +1404,13 @@ extension Strato_Agent_V1_ObservedLoadBalancerBackend: Codable {
         self._jsonLastCheckedAt = lastCheckedAt
     }
 
-    private enum CodingKeys: String, CodingKey { case id; case healthStatus; case lastCheckedAt }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonId = try container.decode(UUID.self, forKey: .id)
-        self._jsonHealthStatus = try container.decode(ObservedLoadBalancerBackendHealth.self, forKey: .healthStatus)
-        self._jsonLastCheckedAt = try container.decodeIfPresent(Date.self, forKey: .lastCheckedAt)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonId, forKey: .id)
-        try container.encode(_jsonHealthStatus, forKey: .healthStatus)
-        try container.encodeIfPresent(_jsonLastCheckedAt, forKey: .lastCheckedAt)
-    }
-
 }
 
 /// What the site's single OVN author observed after reconciling one native
 /// load balancer. Optional at the report level because non-authoritative and
 /// pre-v43 agents have no opinion about these project-scoped rows.
 public typealias ObservedLoadBalancerState = Strato_Agent_V1_ObservedLoadBalancerState
-extension Strato_Agent_V1_ObservedLoadBalancerState: Codable {
+extension Strato_Agent_V1_ObservedLoadBalancerState {
 
     public init(
         id: UUID,
@@ -2420,30 +1425,6 @@ extension Strato_Agent_V1_ObservedLoadBalancerState: Codable {
         self._jsonStatus = status
         self._jsonLastError = lastError
         self._jsonBackends = backends
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case id; case observedGeneration; case status; case lastError; case backends
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonId = try container.decode(UUID.self, forKey: .id)
-        self._jsonObservedGeneration = try container.decode(Int64.self, forKey: .observedGeneration)
-        self._jsonStatus = try container.decode(ObservedLoadBalancerStatus.self, forKey: .status)
-        self._jsonLastError = try container.decodeIfPresent(String.self, forKey: .lastError)
-        self._jsonBackends = try container.decode([ObservedLoadBalancerBackend].self, forKey: .backends)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonId, forKey: .id)
-        try container.encode(_jsonObservedGeneration, forKey: .observedGeneration)
-        try container.encode(_jsonStatus, forKey: .status)
-        try container.encodeIfPresent(_jsonLastError, forKey: .lastError)
-        try container.encode(_jsonBackends, forKey: .backends)
     }
 
 }
@@ -2506,71 +1487,6 @@ extension Strato_Agent_V1_ObservedStateReport: WebSocketMessage {
         self._jsonPortMemberships = portMemberships
         self._jsonStorageDevices = storageDevices
         self._jsonConfirmedAbsences = confirmedAbsences
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case requestId; case timestamp; case agentId; case vms; case sandboxes; case resources;
-        case resourceEnforcement; case hostResourceTelemetry; case agentUpdateStatus; case unrecognized;
-        case teardownRefusal; case manifestStatus; case volumes; case snapshots; case loadBalancers; case networks;
-        case securityGroups; case portMemberships; case storageDevices; case confirmedAbsences
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonRequestId = try container.decode(String.self, forKey: .requestId)
-        self._jsonTimestamp = try container.decode(Date.self, forKey: .timestamp)
-        self._jsonAgentId = try container.decode(String.self, forKey: .agentId)
-        self._jsonVms = try container.decode([ObservedVMState].self, forKey: .vms)
-        self._jsonSandboxes = try container.decode([ObservedSandboxState].self, forKey: .sandboxes)
-        self._jsonResources = try container.decode(AgentResources.self, forKey: .resources)
-        self._jsonResourceEnforcement = try container.decodeIfPresent(
-            ResourceEnforcementSnapshot.self, forKey: .resourceEnforcement)
-        self._jsonHostResourceTelemetry = try container.decodeIfPresent(
-            HostResourceTelemetry.self, forKey: .hostResourceTelemetry)
-        self._jsonAgentUpdateStatus = try container.decodeIfPresent(
-            ObservedAgentUpdateStatus.self, forKey: .agentUpdateStatus)
-        self._jsonUnrecognized = try container.decode([UnrecognizedWorkload].self, forKey: .unrecognized)
-        self._jsonTeardownRefusal = try container.decodeIfPresent(
-            ObservedTeardownRefusal.self, forKey: .teardownRefusal)
-        self._jsonManifestStatus = try container.decodeIfPresent(ObservedManifestStatus.self, forKey: .manifestStatus)
-        self._jsonVolumes = try container.decodeIfPresent([ObservedVolumeState].self, forKey: .volumes)
-        self._jsonSnapshots = try container.decodeIfPresent([ObservedSnapshotState].self, forKey: .snapshots)
-        self._jsonLoadBalancers = try container.decodeIfPresent(
-            [ObservedLoadBalancerState].self, forKey: .loadBalancers)
-        self._jsonNetworks = try container.decodeIfPresent([ObservedNetworkState].self, forKey: .networks)
-        self._jsonSecurityGroups = try container.decodeIfPresent(
-            [ObservedSecurityGroupState].self, forKey: .securityGroups)
-        self._jsonPortMemberships = try container.decodeIfPresent(
-            [ObservedPortMembershipState].self, forKey: .portMemberships)
-        self._jsonStorageDevices = try container.decodeIfPresent([ObservedStorageDevice].self, forKey: .storageDevices)
-        self._jsonConfirmedAbsences = try container.decodeIfPresent(
-            [ConfirmedWorkloadAbsence].self, forKey: .confirmedAbsences)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonRequestId, forKey: .requestId)
-        try container.encode(_jsonTimestamp, forKey: .timestamp)
-        try container.encode(_jsonAgentId, forKey: .agentId)
-        try container.encode(_jsonVms, forKey: .vms)
-        try container.encode(_jsonSandboxes, forKey: .sandboxes)
-        try container.encode(_jsonResources, forKey: .resources)
-        try container.encodeIfPresent(_jsonResourceEnforcement, forKey: .resourceEnforcement)
-        try container.encodeIfPresent(_jsonHostResourceTelemetry, forKey: .hostResourceTelemetry)
-        try container.encodeIfPresent(_jsonAgentUpdateStatus, forKey: .agentUpdateStatus)
-        try container.encode(_jsonUnrecognized, forKey: .unrecognized)
-        try container.encodeIfPresent(_jsonTeardownRefusal, forKey: .teardownRefusal)
-        try container.encodeIfPresent(_jsonManifestStatus, forKey: .manifestStatus)
-        try container.encodeIfPresent(_jsonVolumes, forKey: .volumes)
-        try container.encodeIfPresent(_jsonSnapshots, forKey: .snapshots)
-        try container.encodeIfPresent(_jsonLoadBalancers, forKey: .loadBalancers)
-        try container.encodeIfPresent(_jsonNetworks, forKey: .networks)
-        try container.encodeIfPresent(_jsonSecurityGroups, forKey: .securityGroups)
-        try container.encodeIfPresent(_jsonPortMemberships, forKey: .portMemberships)
-        try container.encodeIfPresent(_jsonStorageDevices, forKey: .storageDevices)
-        try container.encodeIfPresent(_jsonConfirmedAbsences, forKey: .confirmedAbsences)
     }
 
 }

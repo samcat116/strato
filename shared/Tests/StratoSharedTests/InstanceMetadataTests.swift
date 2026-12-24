@@ -90,38 +90,12 @@ struct InstanceMetadataTests {
                 == "debian-12.qcow2")
     }
 
-    @Test("A payload with no metadata key — what a pre-v26 control plane sends — decodes to nil")
-    func desiredVMStateMetadataBackwardCompatible() throws {
-        // A pre-v26 control plane's desired entry differs from this build's
-        // only by the absent key, so the encoding of a metadata-less VM *is*
-        // the legacy payload. Assert the absence first, or the decode below
-        // would pass just as happily against an explicit null.
-        let withoutMetadata = desiredState(metadata: nil)
-        let keys = try encodedKeys(withoutMetadata)
-        #expect(!keys.contains("metadata"))
-
-        let decoded = try decodeJSON(DesiredVMState.self, from: encodeJSON(withoutMetadata))
-        #expect(decoded._jsonMetadata == nil)
+    @Test("A desired VM without metadata stays without it")
+    func desiredVMStateWithoutMetadata() throws {
+        let decoded = try throughProtobuf(desiredState(metadata: nil))
+        #expect(!decoded.hasMetadata)
         #expect(decoded._jsonGeneration == 9)
         #expect(decoded._jsonDesiredStatus == .running)
-
-        // And the key is there — not silently dropped — when there is metadata.
-        #expect(try encodedKeys(desiredState(metadata: Self.metadata)).contains("metadata"))
-    }
-
-    @Test("An explicit null metadata decodes to nil, like an absent key")
-    func desiredVMStateExplicitNullMetadata() throws {
-        // The mirror image of the case above: a producer that writes the key
-        // with a null must not fail the decode and take the whole sync — and
-        // with it every VM on the receiving agent — down with it.
-        let object = try JSONSerialization.jsonObject(with: encodeJSON(desiredState(metadata: nil)))
-        var fields = try #require(object as? [String: Any])
-        fields["metadata"] = NSNull()
-        let withNull = try JSONSerialization.data(withJSONObject: fields)
-
-        let reparsed = try #require(JSONSerialization.jsonObject(with: withNull) as? [String: Any])
-        #expect(reparsed["metadata"] is NSNull)
-        #expect(try decodeJSON(DesiredVMState.self, from: withNull)._jsonMetadata == nil)
     }
 
     @Test("Metadata carrying its required keys decodes optional collections as empty")

@@ -75,7 +75,8 @@ only one of them can be reached. That is a routing defect of its own, STR-425.
 - Operators have to point their own resolvers at Strato for these names.
   Resolvers that validate DNSSEC need an exemption for private names such as
   `.internal`, and some drop private addresses from answers unless told
-  otherwise. STR-429 documents both.
+  otherwise. [Resolving names from outside](../deployment/outside-dns.md) covers
+  both.
 - Strato's private addressing becomes visible to the clients that are allowed
   to ask.
 

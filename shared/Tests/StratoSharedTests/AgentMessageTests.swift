@@ -333,13 +333,14 @@ struct AgentMessageTests {
         #expect(decoded.agreement.major == AgentProtocolCompatibility.major)
     }
 
-    @Test func agentRegisterResponseRequiresProtocolVersion() throws {
-        let json = """
-            {"type":"agent_register_response","requestId":"r","timestamp":0,
-             "agentId":"a","name":"n"}
-            """
-        #expect(throws: DecodingError.self) {
-            try decodeJSON(AgentRegisterResponseMessage.self, from: json)
-        }
+    @Test func agentRegisterResponseRequiresAgreement() throws {
+        var message = AgentRegisterResponseMessage(
+            requestId: Fixtures.requestId, timestamp: Fixtures.timestamp,
+            agentId: Fixtures.uuidA.uuidString, name: "hv-01",
+            agreement: try AgentProtocolCompatibility.negotiate(
+                local: AgentProtocolCompatibility.localOffer, remote: AgentProtocolCompatibility.localOffer,
+                inventorySessionID: Fixtures.uuidA))
+        message.clearAgreement()
+        #expect(throws: AgentProtocolDecodeError.self) { try throughEnvelope(message) }
     }
 }

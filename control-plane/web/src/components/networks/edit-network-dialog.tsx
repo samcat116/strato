@@ -186,6 +186,9 @@ function EditNetworkForm({
             checked={externalAccess}
             onCheckedChange={setExternalAccess}
           />
+          {externalAccess && network.uplinkWarning && (
+            <p className="text-xs text-warning text-pretty">{network.uplinkWarning}</p>
+          )}
         </div>
         <NetworkServicesFields
           dhcp={dhcp}

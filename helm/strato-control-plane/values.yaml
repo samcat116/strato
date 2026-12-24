@@ -108,9 +108,9 @@ service:
 #   spire.<host>   -> TLSRoute passthrough -> SPIRE server node API (:8081);
 #                     SPIRE does its own TLS
 #
-# TLSRoute is still an experimental Gateway API channel: the chart pins
-# gateway.networking.k8s.io/v1alpha2 for it (shipped by Envoy Gateway's
-# experimental install). Gateway/GatewayClass/HTTPRoute use the stable v1.
+# TLSRoute uses gateway.networking.k8s.io/v1 when the cluster serves it and
+# falls back to v1alpha2 (the experimental channel of older Gateway API
+# releases). Gateway/GatewayClass/HTTPRoute use the stable v1.
 gateway:
   enabled: false
 
@@ -422,9 +422,22 @@ strato:
   # by an external gateway or LoadBalancer not managed by this chart.
   httpTlsEnabled: null
 
-# PostgreSQL configuration
+# Bundled PostgreSQL configuration
 postgresql:
   enabled: true
+  # The official Docker image. The tag moves with PostgreSQL 17 minor releases,
+  # but a node keeps the copy it already has; pin a tag such as 17.12-bookworm to
+  # choose when to update.
+  # Stay on this major version and Debian release for a database that already
+  # exists: another major version cannot read its files, and another Debian
+  # release or Alpine sorts text differently, which corrupts text indexes
+  # unless you rebuild them.
+  image:
+    repository: docker.io/library/postgres
+    tag: 17-bookworm
+    pullPolicy: IfNotPresent
+  # Used once, when PostgreSQL initializes an empty volume. Keep the database
+  # and username equal to strato.database.name and strato.database.username.
   auth:
     database: vapor_database
     username: vapor_username
@@ -434,30 +447,23 @@ postgresql:
     #   kubectl get secret <release>-strato-credentials -o jsonpath='{.data.db-password}' | base64 -d
     password: ""
     postgresPassword: ""
-    # The bitnami subchart reads all passwords from the release credentials
-    # secret owned by this chart (see templates/credentials-secret.yaml), so
-    # the database and DATABASE_PASSWORD always stay in sync. Do not change
-    # these unless you manage the secret yourself.
-    existingSecret: '{{ printf "%s-strato-credentials" .Release.Name }}'
-    secretKeys:
-      adminPasswordKey: postgres-admin-password
-      userPasswordKey: db-password
   primary:
+    maxConnections: 100
     persistence:
       enabled: true
       size: 20Gi
-      
-  metrics:
-    enabled: false
-    
-  resources:
-    limits:
-      cpu: 1000m
-      memory: 2Gi
-    requests:
-      cpu: 500m
-      memory: 1Gi
-    
+      storageClass: ""  # cluster default when empty
+    resources:
+      limits:
+        cpu: 1000m
+        memory: 2Gi
+      requests:
+        cpu: 500m
+        memory: 1Gi
+    nodeSelector: {}
+    affinity: {}
+    tolerations: []
+
 # External PostgreSQL configuration (if postgresql.enabled is false)
 externalDatabase:
   host: ""
@@ -809,15 +815,15 @@ spire:
 
   # Database configuration (uses the same PostgreSQL as control plane).
   # With the bundled Postgres the chart provisions the `spire` database and
-  # role automatically (spire-db-init-job.yaml); with an external database
-  # create them yourself, using either the password from the <fullname>-spire
-  # secret or — when the external role's password is imposed on you —
-  # existingSecret below.
+  # role automatically (an init container on the SPIRE server pod); with an
+  # external database create them yourself, using either the password from the
+  # <fullname>-spire secret or — when the external role's password is imposed
+  # on you — existingSecret below.
   database:
     username: spire
-    # Image for the provisioning job (needs psql; only used when
-    # postgresql.enabled).
-    initImage: postgres:17-alpine
+    # Image for that init container (needs psql and pg_isready; only used when
+    # postgresql.enabled). Defaults to postgresql.image when empty.
+    initImage: ""
     # Leave empty to auto-generate a strong password on first install; it is
     # stored in the <release>-spire secret and reused across upgrades. When you
     # provision the `spire` PostgreSQL role, set its password to this value.

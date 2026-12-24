@@ -19,9 +19,10 @@ struct DNSZoneExport: Content, Equatable {
     /// Ordered by name.
     let zones: [Zone]
 
-    /// Changes exactly when a zone comes, goes, or gets a new serial.
+    /// Covers the contents and not only the serials: after a database restore,
+    /// a different change can arrive at a serial that was already served.
     var etag: String {
-        let digest = SHA256.hash(data: Data(zones.map { "\($0.name) \($0.serial)" }.joined(separator: "\n").utf8))
+        let digest = SHA256.hash(data: Data(zones.map { "\($0.name)\n\($0.contents)" }.joined(separator: "\n").utf8))
         return "\"\(digest.map { String(format: "%02x", $0) }.joined())\""
     }
 
@@ -51,6 +52,15 @@ struct DNSZoneExport: Content, Equatable {
             try await AdvisoryLock.acquireTransactionLock(.singleton(.dnsExport), on: tx)
 
             let (zones, groupingDiagnostics) = DNSZoneFileRenderer.zones(from: try await desiredZones(on: tx))
+            // Forget the contents of zones that are not served now. One that comes
+            // back unchanged then gets a new serial too, because the stored one
+            // can predate a restore and be below what a secondary still holds.
+            try await sql.raw(
+                """
+                UPDATE dns_zone_serials SET content_hash = ''
+                WHERE content_hash <> '' AND name <> ALL(\(bind: zones.map(\.origin)))
+                """
+            ).run()
             guard !zones.isEmpty else { return Self(zones: []) }
             let stored = try await sql.select().columns("name", "serial", "content_hash").from("dns_zone_serials")
                 .where("name", .in, zones.map(\.origin))

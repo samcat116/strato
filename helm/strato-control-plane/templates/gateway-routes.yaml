@@ -73,7 +73,7 @@ spec:
 ---
 # Agent mTLS (WebSocket + telemetry ingest) — SNI passthrough to the Envoy
 # sidecar, which terminates mTLS and verifies the agent SVID client cert.
-apiVersion: gateway.networking.k8s.io/v1alpha2
+apiVersion: {{ include "strato-control-plane.gateway.tlsRouteAPIVersion" . }}
 kind: TLSRoute
 metadata:
   name: {{ $fullName }}-agents
@@ -99,7 +99,7 @@ spec:
 {{- if .Values.spire.enabled }}
 ---
 # SPIRE server node-attestation API — SNI passthrough; SPIRE does its own TLS.
-apiVersion: gateway.networking.k8s.io/v1alpha2
+apiVersion: {{ include "strato-control-plane.gateway.tlsRouteAPIVersion" . }}
 kind: TLSRoute
 metadata:
   name: {{ $fullName }}-spire

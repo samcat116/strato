@@ -325,7 +325,6 @@ struct VMManifestStoreTests {
         #expect(loaded.kind == .sandbox)
         #expect(loaded.jailUID == nil)
         #expect(loaded.jailerUsed == false)
-        #expect(!loaded.needsLegacyJailUIDAdoption)
     }
 
     @Test("A sandbox entry written before STR-290 decodes without a jail uid")
@@ -347,59 +346,6 @@ struct VMManifestStoreTests {
         #expect(decoded.kind == .sandbox)
         #expect(decoded.jailUID == nil)
         #expect(decoded.jailerUsed == nil)
-        #expect(decoded.needsLegacyJailUIDAdoption)
-    }
-
-    @Test("Recording a jail uid preserves the sandbox's durable history")
-    func recordingSandboxJailUIDCopiesTheEntry() {
-        let entry = VMManifestEntry(
-            sandboxSpec: SandboxSpec(image: "alpine:3", cpus: 2, memoryBytes: 2048),
-            appliedEdges: AppliedEdgeNonces(reboot: 3, restore: 1))
-
-        let recorded = entry.recordingJailUID(250_123)
-
-        #expect(recorded.kind == .sandbox)
-        #expect(recorded.sandboxSpec?.image == entry.sandboxSpec?.image)
-        #expect(recorded.sandboxSpec?.cpus == entry.sandboxSpec?.cpus)
-        #expect(recorded.appliedEdges == entry.appliedEdges)
-        #expect(recorded.jailUID == 250_123)
-        #expect(recorded.jailerUsed == true)
-    }
-
-    @Test("A legacy sandbox uid adoption is durable across the next manifest load")
-    func legacySandboxJailUIDAdoptionPersists() throws {
-        let dir = try makeTempDir()
-        defer { try? FileManager.default.removeItem(atPath: dir) }
-        let store = makeStore(dir: dir)
-        let sandboxId = "sandbox-written-before-str-290"
-        let spec = SandboxSpec(image: "alpine:3", cpus: 2, memoryBytes: 2048)
-
-        // Write a real manifest, then remove only the field an older agent did
-        // not know about. This exercises the store shape rather than decoding
-        // an isolated entry that is never written back.
-        store.save([sandboxId: VMManifestEntry(sandboxSpec: spec, jailUID: 250_123)])
-        var manifest = try #require(
-            JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: store.path)))
-                as? [String: Any])
-        var legacyEntry = try #require(manifest[sandboxId] as? [String: Any])
-        legacyEntry.removeValue(forKey: "jailUID")
-        manifest[sandboxId] = legacyEntry
-        try JSONSerialization.data(withJSONObject: manifest).write(
-            to: URL(fileURLWithPath: store.path))
-
-        var entries = store.load().loadedEntries
-        let loadedLegacy = try #require(entries[sandboxId])
-        #expect(loadedLegacy.jailUID == nil)
-
-        let adopted = try SandboxJailPlan.legacyUID(sandboxId: sandboxId, uidBase: 100_000)
-        entries[sandboxId] = loadedLegacy.recordingJailUID(adopted)
-        #expect(store.save(entries))
-
-        let restarted = try #require(store.load().loadedEntries[sandboxId])
-        #expect(restarted.jailUID == adopted)
-        #expect(restarted.sandboxSpec?.image == spec.image)
-        #expect(restarted.sandboxSpec?.cpus == spec.cpus)
-        #expect(restarted.sandboxSpec?.memoryBytes == spec.memoryBytes)
     }
 
     @Test("Boot reservation records growth without crediting a mixed shrink")
@@ -516,7 +462,6 @@ struct VMManifestStoreTests {
         #expect(quarantined.jailUID == nil)
         #expect(quarantined.jailerUsed == false)
         #expect(quarantined.kind == .sandbox)
-        #expect(!quarantined.needsLegacyJailUIDAdoption)
     }
 
     @Test("A path-only manifest disk recovers only from a managed desired identity")

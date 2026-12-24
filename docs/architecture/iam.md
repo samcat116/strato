@@ -316,9 +316,7 @@ see "Conditions are not implemented yet" below.
 - **`role_bindings` is the sole grant store.** Project user grants and group
   grants have no relational mirror tables. `user_organizations` remains
   because bare organization membership is an identity fact; its nullable
-  `role_id` is display metadata and never an authorization input. See the
-  [membership role cutover runbook](/deployment/membership-role-cutover) for
-  the preflight inventory and post-migration checks.
+  `role_id` is display metadata and never an authorization input.
 - **Which nodes have a write surface.** Org grants go through the org members
   API, project grants through the project members/groups APIs, and folder
   grants through `/api/organizations/{orgID}/ous/{ouID}/members` and
@@ -960,13 +958,8 @@ decision. Requires `SPIRE_ENABLED` and `SPIRE_SERVER_API_ADDRESS`. Only
 identities in the configured trust domain are accepted, because the control
 plane holds only that domain's JWT authorities.
 
-On the agent side, `WorkloadAPISPIFFEClient` implements the full JWT-SVID
-profile (`FetchJWTSVID` / `FetchJWTBundles` / `ValidateJWTSVID`); the
-file-based SVID source refuses all three rather than pretending an empty
-answer is a valid one.
-
-Still future: the impersonation flow (minting short-lived credentials as a service account), which brings an
-action of its own when it ships.
+Still future: the impersonation flow (minting short-lived credentials as a
+service account), which brings an action of its own when it ships.
 
 ### Guest identities (issue #496)
 

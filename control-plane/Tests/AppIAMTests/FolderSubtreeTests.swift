@@ -45,14 +45,9 @@ struct FolderSubtreeTests {
             #expect(!descendantIDs.contains(engineering.id!))
             #expect(!descendantIDs.contains(marketing.id!))
 
-            let subtree = Set(try await engineering.selfAndDescendantIDs(on: app.db))
-            #expect(subtree == Set([engineering.id!, teamA.id!, squad.id!]))
-
-            // A leaf has no descendants but is still its own subtree.
+            // A leaf has no descendants.
             let leafDescendants = try await squad.descendants(on: app.db)
-            let leafSubtree = try await squad.selfAndDescendantIDs(on: app.db)
             #expect(leafDescendants.isEmpty)
-            #expect(leafSubtree == [squad.id!])
         }
     }
 
