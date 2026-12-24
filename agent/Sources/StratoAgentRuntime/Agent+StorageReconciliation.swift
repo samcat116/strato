@@ -89,7 +89,8 @@ extension Agent {
             // The control plane refuses this at admission; the agent refuses it
             // again because a level-triggered entry outlives the request that
             // made it, and the volume may have been attached since.
-            if desired.hasCapture, desired.capture.hasAttachedVmID {
+            // An RBD snapshot freezes one moment under a writing guest.
+            if desired.optionalVolumeStorage ?? .local == .local, desired.hasCapture, desired.capture.hasAttachedVmID {
                 let holderID = desired.capture.attachedVmID
                 guard let service = getHypervisorServiceForVM(vmId: holderID),
                     let status = try? await service.getVMStatus(vmId: holderID),
@@ -457,7 +458,9 @@ extension Agent {
                 throw ConvergenceError.sourceNotReady(
                     "source volume \(sourceId) is not present on this agent yet")
             }
-            if let holder = recordedVolumeAttachments()[sourceId] {
+            // Copying a file needs its writer stopped. A Ceph clone starts from
+            // an RBD snapshot, which doesn't.
+            if desired.storage == .local, let holder = recordedVolumeAttachments()[sourceId] {
                 guard desired.source.hasSourceVmID && desired.source.sourceVmID == holder.vmId else {
                     throw ConvergenceError.sourceNotReady(
                         "source volume \(sourceId) is attached to VM \(holder.vmId), but its declared source VM lane has not converged"

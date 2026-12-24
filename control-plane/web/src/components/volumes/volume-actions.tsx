@@ -31,7 +31,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { volumesApi } from "@/lib/api/volumes";
 import { useAcceptedMutation } from "@/lib/hooks/use-accepted-mutation";
-import { volumeBytesAtRest } from "@/lib/volume-guards";
+import { volumeCanBeCopied } from "@/lib/volume-guards";
 import { usePendingMutation } from "@/lib/stores/mutations-store";
 import { usePermissions } from "@/lib/hooks/use-permissions";
 import type { Volume } from "@/types/api";
@@ -119,12 +119,8 @@ export function VolumeActions({ volume, onActionComplete, allowedActions }: Volu
   const canDetach = attached;
   const canResize = !attached;
   // Snapshot and clone both read the volume's bytes, so they additionally need
-  // it settled: copying a volume mid-create yields a torn image. `bytesAtRest`
-  // rather than `conditions.converged` — see the helper for why the two parted
-  // company (backend STR-191).
-  const atRest = volumeBytesAtRest(volume);
-  const canSnapshot = !attached && atRest;
-  const canClone = !attached && atRest;
+  // it settled: copying a volume mid-create yields a torn image.
+  const canCopy = volumeCanBeCopied(volume);
   const canDelete = !attached;
 
   const closeDialog = () => setOpenDialog(null);
@@ -194,7 +190,7 @@ export function VolumeActions({ volume, onActionComplete, allowedActions }: Volu
           <DropdownMenuItem
             onClick={() => setOpenDialog("snapshot")}
             className="text-foreground hover:bg-accent cursor-pointer"
-            disabled={!canSnapshot || !permissions.snapshot}
+            disabled={!canCopy || !permissions.snapshot}
           >
             <Camera className="h-4 w-4 text-highlight" />
             Snapshot
@@ -202,7 +198,7 @@ export function VolumeActions({ volume, onActionComplete, allowedActions }: Volu
           <DropdownMenuItem
             onClick={() => setOpenDialog("clone")}
             className="text-foreground hover:bg-accent cursor-pointer"
-            disabled={!canClone || !permissions.clone}
+            disabled={!canCopy || !permissions.clone}
           >
             <Copy className="h-4 w-4 text-highlight" />
             Clone

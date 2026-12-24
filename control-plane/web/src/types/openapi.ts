@@ -1534,7 +1534,7 @@ export interface paths {
         put?: never;
         /**
          * Snapshot a volume
-         * @description Captures a point-in-time copy of the volume's data as a qcow2 overlay. The volume must be detached — a snapshot of a volume a guest is writing would not be point-in-time. Asynchronous — refetch the snapshot until its `conditions` converge.
+         * @description Captures the volume's data at one moment. In a Ceph pool the volume can be attached to a running VM. The snapshot then holds what a disk would after a power loss: writes the guest had not flushed yet are missing. In a local pool the volume must be detached. Asynchronous — refetch the snapshot until its `conditions` converge.
          */
         post: operations["createVolumeSnapshot"];
         delete?: never;
@@ -1555,7 +1555,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Clone a volume */
+        /**
+         * Clone a volume
+         * @description Creates a volume with the same data. In a Ceph pool the clone is available at once whatever the size, and the source can be attached to a running VM; the clone then holds what a disk would after a power loss. In a local pool the data is copied, and a VM that uses the source must be shut down. Asynchronous — refetch the new volume until its `conditions` converge.
+         */
         post: operations["cloneVolume"];
         delete?: never;
         options?: never;
@@ -7359,6 +7362,8 @@ export interface components {
             errorMessage?: string;
             /** Format: uuid */
             poolId?: string;
+            /** @description The mode of the volume's pool. A volume in a `ceph` pool can be snapshotted and cloned while it is attached to a running VM. */
+            poolMode?: components["schemas"]["StoragePoolMode"];
             attachedAgentId?: string;
             /** @description Every physical copy of the volume. Healthy and provisioning copies authoritatively define placement and agent-owned disk attachments; other states remain visible for repair and observability. */
             replicas: components["schemas"]["VolumeReplica"][];

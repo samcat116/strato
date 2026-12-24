@@ -83,7 +83,7 @@ private actor CephCommandRecorder {
     var createFailureEcho: String?
     var failNextSnapshotCreateAfterMutation = false
     var failNextImportAfterMutation = false
-    var failNextFlatten = false
+    var failNextMove = false
     var failNextSecretUndefine = false
     var failNextSecretSet = false
 
@@ -208,11 +208,14 @@ private actor CephCommandRecorder {
         }
         if arguments.contains("info"), let coordinate = arguments.last {
             if allImagesExist || images.contains(coordinate) {
-                let payload: [String: Any] = [
+                var payload: [String: Any] = [
                     "size": 2_097_152,
                     "format": 2,
                     "features": features,
                 ]
+                if let parent = parents[coordinate]?.split(separator: "/").last?.split(separator: "@") {
+                    payload["parent"] = ["image": String(parent[0]), "snapshot": String(parent[1])]
+                }
                 let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data()
                 return ProcessResult(
                     terminationStatus: 0, standardOutput: data, standardError: Data())
@@ -244,6 +247,10 @@ private actor CephCommandRecorder {
         if let moveIndex = arguments.firstIndex(of: "mv"),
             moveIndex.advanced(by: 2) < arguments.endIndex
         {
+            if failNextMove {
+                failNextMove = false
+                return failure("move interrupted")
+            }
             let source = arguments[arguments.index(after: moveIndex)]
             let target = arguments[moveIndex.advanced(by: 2)]
             guard images.remove(source) != nil else { return failure("source does not exist") }
@@ -258,10 +265,6 @@ private actor CephCommandRecorder {
             return success()
         }
         if arguments.contains("flatten") {
-            if failNextFlatten {
-                failNextFlatten = false
-                return failure("flatten interrupted")
-            }
             if let image = value(after: "flatten", in: arguments) { parents[image] = nil }
             return success()
         }
@@ -288,7 +291,7 @@ private actor CephCommandRecorder {
     func failCreate(echoing value: String) { createFailureEcho = value }
     func failSnapshotCreateAfterMutation() { failNextSnapshotCreateAfterMutation = true }
     func failImportAfterMutation() { failNextImportAfterMutation = true }
-    func failFlattenOnce() { failNextFlatten = true }
+    func failMoveOnce() { failNextMove = true }
     func failSecretSetOnce() { failNextSecretSet = true }
     func failSecretUndefineOnce() { failNextSecretUndefine = true }
 
@@ -867,7 +870,7 @@ struct CephRBDStorageBackendTests {
     }
 
     @Test("Clone replay resumes deterministic staging before publishing the target")
-    func cloneReplayFlattensAndCleansUp() async throws {
+    func cloneReplayPublishesStaging() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("ceph-clone-replay-\(UUID().uuidString)").path
         defer { try? FileManager.default.removeItem(atPath: root) }
@@ -876,13 +879,13 @@ struct CephRBDStorageBackendTests {
         let targetId = "77777777-6666-4555-8444-333333333333"
         let source = try await backend.createVolume(
             volumeId: Self.volumeId, sizeBytes: 2 * 1024 * 1024, format: .raw)
-        await recorder.failFlattenOnce()
+        await recorder.failMoveOnce()
 
         do {
             _ = try await backend.cloneVolume(
                 sourceVolumeId: Self.volumeId, sourceAttachment: source,
                 targetVolumeId: targetId)
-            Issue.record("expected interrupted flatten")
+            Issue.record("expected an interrupted clone")
         } catch is StorageBackendError {}
 
         #expect(try await backend.inspectVolume(volumeId: targetId) == nil)
@@ -891,31 +894,58 @@ struct CephRBDStorageBackendTests {
             targetVolumeId: targetId)
         #expect(try await backend.volumeInfo(attachment: replayed).virtualSize == 2 * 1024 * 1024)
 
-        // Model a caller replay after the final name became visible but before
-        // it learned that flatten/cleanup completed. The backend re-drives
-        // those idempotent operations without issuing a second clone.
+        // Model a caller replay after the final name became visible.
         _ = try await backend.cloneVolume(
             sourceVolumeId: Self.volumeId, sourceAttachment: source,
             targetVolumeId: targetId)
 
         let calls = await recorder.invocations
         #expect(calls.filter { $0.arguments.contains("clone") }.count == 1)
-        #expect(calls.filter { $0.arguments.contains("flatten") }.count == 3)
+        #expect(!calls.contains { $0.arguments.contains("flatten") })
         let staging = "volumes/project-a/strato-clone-\(targetId)"
         let target = "volumes/project-a/strato-volume-\(targetId)"
         #expect(calls.contains { $0.arguments.suffix(3) == ["mv", staging, target] })
-        #expect(calls.contains { $0.arguments.suffix(2) == ["flatten", target] })
         let transientSnapshot = "strato-clone-\(targetId)"
         #expect(
             calls.filter {
                 $0.arguments.contains("create")
                     && $0.arguments.contains(where: { $0.hasSuffix("@\(transientSnapshot)") })
             }.count == 1)
+        // The clone reads through this snapshot for as long as it exists.
+        try await backend.deleteVolume(volumeId: targetId)
         #expect(
-            calls.contains {
+            await recorder.invocations.contains {
                 $0.arguments.contains("rm")
                     && $0.arguments.contains(where: { $0.hasSuffix("@\(transientSnapshot)") })
             })
+        #expect(await recorder.imageNames() == ["strato-volume-\(Self.volumeId)"])
+    }
+
+    @Test("A volume cloned from a clone keeps working when both are deleted, and frees them last")
+    func chainedClonesOutliveTheirSources() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ceph-clone-chain-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let recorder = CephCommandRecorder()
+        let backend = makeBackend(root: root, recorder: recorder)
+        let volumes = (0...CephRBDStorageBackend.maximumAncestors + 1).map { _ in UUID().uuidString }
+        var attachment = try await backend.createVolume(volumeId: volumes[0], sizeBytes: 1024, format: .raw)
+        for (source, target) in zip(volumes, volumes.dropFirst()) {
+            attachment = try await backend.cloneVolume(
+                sourceVolumeId: source, sourceAttachment: attachment, targetVolumeId: target)
+        }
+        // Only the last one would have had too many ancestors.
+        let flattened = await recorder.invocations.map(\.arguments).filter { $0.contains("flatten") }
+        #expect(flattened.map(\.last) == ["volumes/project-a/strato-clone-\(volumes.last!.lowercased())"])
+
+        for volume in volumes.dropLast(2) { try await backend.deleteVolume(volumeId: volume) }
+        #expect(
+            await recorder.imageNames().count { $0.hasPrefix("strato-retired-") }
+                == CephRBDStorageBackend.maximumAncestors)
+        try await backend.deleteVolume(volumeId: volumes[volumes.count - 2])
+        #expect(await !recorder.imageNames().contains { $0.hasPrefix("strato-retired-") })
+        try await backend.deleteVolume(volumeId: volumes.last!)
+        #expect(await recorder.imageNames().isEmpty)
     }
 
     @Test("Volumes are cloned from an image base, which goes with its last clone")
@@ -961,13 +991,13 @@ struct CephRBDStorageBackendTests {
         let targetId = "77777777-6666-4555-8444-333333333333"
         let source = try await backend.createVolume(
             volumeId: Self.volumeId, sizeBytes: 2 * 1024 * 1024, format: .raw)
-        await recorder.failFlattenOnce()
+        await recorder.failMoveOnce()
 
         do {
             _ = try await backend.cloneVolume(
                 sourceVolumeId: Self.volumeId, sourceAttachment: source,
                 targetVolumeId: targetId)
-            Issue.record("expected interrupted flatten")
+            Issue.record("expected an interrupted clone")
         } catch is StorageBackendError {}
 
         try await backend.deleteVolume(volumeId: targetId)
