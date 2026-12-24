@@ -365,6 +365,10 @@ public struct HostUplinkPlan: Sendable, Equatable {
             // may be connected to a network.
             let card = current.ports.filter { !$0.comes(with: current.name) }.flatMap(\.interfaces)
                 .first { $0.type != "internal" }
+            if card != nil, current.externalIDs[HostUplinkMovePlan.moveKey] != nil {
+                return "This host's network card was moved to the bridge \(current.name). A routed site needs the "
+                    + "bridge for itself, so run strato-agent host-uplink undo on the host."
+            }
             if let card {
                 return "The bridge \(current.name) has the network card \(card.name). At a routed site the host's "
                     + "kernel connects the bridge to the outside, so take the card off the bridge."
@@ -584,7 +588,8 @@ public struct HostUplinkPlan: Sendable, Equatable {
         let advice = "Use another card, or a VLAN interface on this one that the host doesn't use itself."
         if !device.addresses.isEmpty {
             return "The network card \(card) carries this host's address \(device.addresses.joined(separator: ", ")). "
-                + "The host would lose it if the card moved to the bridge. \(advice)"
+                + "The host would lose it if the card moved to the bridge. \(advice) If this is the host's only card, "
+                + "run strato-agent host-uplink move on the host, which moves the address too."
         }
         if !device.users.isEmpty {
             return "The network card \(card) is in use by \(device.users.joined(separator: ", ")). \(advice)"

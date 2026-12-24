@@ -149,6 +149,7 @@ export default defineConfig({
           { text: 'Docker Compose', link: '/deployment/docker-compose' },
           { text: 'Kubernetes (Helm)', link: '/deployment/kubernetes' },
           { text: 'Agents', link: '/deployment/agents' },
+          { text: 'Hosts With One Network Card', link: '/deployment/single-nic-ovn' },
           { text: 'Resolving Names from Outside', link: '/deployment/outside-dns' },
           { text: 'Host Memory Profile (Opt-in)', link: '/deployment/host-memory-profile' },
           { text: 'IAM & Permissions', link: '/deployment/iam' },

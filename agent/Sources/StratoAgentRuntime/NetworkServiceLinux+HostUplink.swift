@@ -48,6 +48,14 @@ extension NetworkServiceLinux {
     func reconcileHostUplink() async {
         let status: HostUplinkStatus
         do {
+            // While an operator moves the host's card, the bridge is not ours.
+            guard let lock = try hostUplinkMoves.lock() else { return }
+            defer { withExtendedLifetime(lock) {} }
+            if let move = try hostUplinkMoves.load(), move.isUnresolved {
+                guard move.phase == .undoFailed else { return }
+                throw NetworkError.invalidConfiguration(
+                    "moving \(move.card) to \(move.bridge) ended halfway. \(move.problem ?? "")")
+            }
             status = try await convergeHostUplink()
         } catch {
             status = .failed("Could not set up this host's uplink: \(error.localizedDescription)")

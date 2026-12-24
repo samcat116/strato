@@ -20,7 +20,6 @@ def load(name):
 
 
 release = load("package-release")
-discovery = load("single-nic-discover")
 
 
 class DistributionTests(unittest.TestCase):
@@ -140,35 +139,6 @@ class DistributionTests(unittest.TestCase):
         archive.write_bytes(b"truncated")
         with self.assertRaises(ValueError):
             release.manifest(self.root, "samcat116/strato")
-
-    def test_discovery_reports_failures_and_never_permits_migration(self):
-        calls = []
-
-        def run(argv):
-            calls.append(argv)
-            return {"exitCode": None, "error": "unavailable"}
-
-        report = discovery.collect("ens18", run=run, config_root=self.root)
-        self.assertFalse(report["migrationSupported"])
-        self.assertIn("incomplete discovery: link", report["blockers"])
-        self.assertIn("no readable persistent Netplan configuration", report["blockers"])
-        self.assertTrue(all("apply" not in argv and "add-port" not in argv for argv in calls))
-        self.assertIn(["ip", "-j", "-6", "route", "show", "table", "all"], calls)
-
-    def test_discovery_refuses_names_before_running_commands(self):
-        for interface in ("../ens18", "ens18;reboot", "-x", "a" * 16):
-            with self.assertRaises(ValueError):
-                discovery.collect(interface, run=lambda _: self.fail("ran a command"))
-
-    def test_discovery_exposes_competing_managers_and_foreign_config(self):
-        (self.root / "foreign.yaml").symlink_to(self.binary)
-        (self.root / "host.yaml").write_text("network: {version: 2}\n")
-        report = discovery.collect("ens18", run=lambda _: {"exitCode": 0, "stdout": "active\n"},
-                                   config_root=self.root)
-        self.assertFalse(report["migrationSupported"])
-        self.assertIn("competing network manager: networkManager", report["blockers"])
-        self.assertIn("unsupported Netplan entry: foreign.yaml", report["blockers"])
-        self.assertEqual(len(report["netplanFiles"]), 1)
 
 
 if __name__ == "__main__":

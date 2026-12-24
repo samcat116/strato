@@ -4,10 +4,9 @@ set -euo pipefail
 : "${GITHUB_SHA:?}" "${GITHUB_REPOSITORY:?}"
 [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
 tag="main-${GITHUB_SHA:0:12}"
-cp deploy/agent/install.sh deploy/agent/single-nic-discover.py agent-downloads/
+cp deploy/agent/install.sh agent-downloads/
 files=(agent-downloads/*.tar.gz agent-downloads/*.sha256
-       agent-downloads/agent-manifest.json agent-downloads/install.sh
-       agent-downloads/single-nic-discover.py)
+       agent-downloads/agent-manifest.json agent-downloads/install.sh)
 if ! state=$(gh release view "$tag" --json isDraft --jq .isDraft); then
   cat > agent-downloads/notes.md <<EOF
 Bare-host Linux agent for commit $GITHUB_SHA. See agent-manifest.json for
@@ -17,9 +16,6 @@ agent-only archives use the existing updater; they need no Swift toolchain.
 Use install.sh --version $tag with your reviewed enrollment command. This
 prerelease does not replace the stable latest release. Review wire compatibility
 and the update bridge before assigning it to an enrolled agent.
-
-single-nic-discover.py collects read-only evidence only. Management-NIC
-migration is not implemented; do not attach a live management NIC to OVS.
 EOF
   gh release create "$tag" --target "$GITHUB_SHA" --title "Agent $tag" \
     --draft --prerelease --latest=false --notes-file agent-downloads/notes.md
