@@ -73,19 +73,21 @@ struct KeyServiceTests {
     func realPrepareIsIdempotent() async throws {
         try await withTestApp { app in
             try await withOpenBao { address in
-                let organizationID = try await organization(on: app)
-                try await withThrowingTaskGroup(of: String.self) { group in
-                    // Separate clients, as separate replicas would be.
-                    for _ in 0..<6 {
-                        let authority = authority(at: address, on: app)
-                        group.addTask { try await authority.prepare(organizationID: organizationID, on: app.db) }
+                // Several organizations, because what goes wrong here is a race.
+                for _ in 0..<8 {
+                    let organizationID = try await organization(on: app)
+                    let domains = try await withThrowingTaskGroup(of: String.self) { group in
+                        // Separate clients, as separate replicas would be.
+                        for _ in 0..<6 {
+                            let authority = authority(at: address, on: app)
+                            group.addTask { try await authority.prepare(organizationID: organizationID, on: app.db) }
+                        }
+                        return try await group.reduce(into: Set<String>()) { $0.insert($1) }
                     }
-                    var domains: Set<String> = []
-                    for try await domain in group { domains.insert(domain) }
                     #expect(domains.count == 1)
                 }
-                let domain = try #require(try await OrgTrustDomain.query(on: app.db).first())
-                #expect(domain.bundleSequence == 1)
+                let sequences = try await OrgTrustDomain.query(on: app.db).all().map(\.bundleSequence)
+                #expect(sequences == Array(repeating: 1, count: 8))
             }
         }
     }

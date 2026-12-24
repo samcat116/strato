@@ -2907,6 +2907,7 @@ extension Strato_Agent_V1_SandboxSpec {
         try env.validateProtocol()
         if hasNetwork { try network.validateProtocol() }
         if hasRestoreFrom { try restoreFrom.validateProtocol() }
+        if hasMemorySharingScope { try requireProtocolField(UUID(uuidString: memorySharingScope) != nil) }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
@@ -2917,6 +2918,7 @@ extension Strato_Agent_V1_SandboxSpec {
         if hasEnv { try env.normalizeProtocolValues() }
         if hasNetwork { try network.normalizeProtocolValues() }
         if hasRestoreFrom { try restoreFrom.normalizeProtocolValues() }
+        if hasMemorySharingScope { memorySharingScope = try UUID(protocolString: memorySharingScope).uuidString }
     }
 }
 

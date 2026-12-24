@@ -475,6 +475,14 @@ every guest query. `HostPreflight` reports that as an advisory check —
 [ADR 0008](../adr/0008-resolver-in-host-namespace.md) explains why the agent
 does not simply lower it.
 
+**Each sync checks the interface itself**, not only that Open vSwitch lists it.
+The Open vSwitch database is on disk, so after a host restart the port comes back
+with its marks, but its interface is new: down, with no addresses, routes or
+rules. CoreDNS then can't bind, for any network on the host. So the agent
+compares the host's addresses, rules and default routes with what the port was
+built for (`ResolverHostNetwork`), and runs the whole setup again if anything is
+missing. That also repairs rules that another program removed.
+
 ### What the agent renders
 
 `CoreDNSZoneRenderer` is pure, golden-file tested, and produces **one host-wide

@@ -311,8 +311,6 @@ spec:
     ecdhCurves: [X25519MLKEM768, X25519, P-256]
 ```
 
-SPIRE's own port is still classical: SPIRE 1.9.6 does not support the group.
-
 For an external Postgres, and for a command that checks any endpoint, see
 [Docker Compose](/deployment/docker-compose#post-quantum-key-exchange-on-the-other-connections).
 The Postgres advice is the same on Kubernetes.
@@ -412,6 +410,83 @@ Only these `postgresql` values still apply; remove any others:
 
 An override that points `postgresql.image` at a Bitnami image must go too. The
 chart refuses it, because that image cannot run in the new pod.
+
+### Upgrading SPIRE
+
+The chart pins the SPIRE version in `spire.image.tag`, for the server and for the
+agent on each Kubernetes node. SPIRE supports upgrading its server one minor
+version at a time. Hypervisor nodes stay enrolled and keep running their VMs.
+
+1. Back up SPIRE's database. An older SPIRE refuses a database that a newer one
+   has opened, so this is the only way back. With an external Postgres, dump the
+   `spire` database there instead.
+
+   ```bash
+   (
+     set -euo pipefail
+     PGPASSWORD=$(kubectl get secret strato-strato-credentials \
+       -o jsonpath='{.data.postgres-admin-password}' | base64 -d)
+     in_postgres() {
+       kubectl exec -i strato-postgresql-0 -c postgresql -- \
+         env PGPASSWORD="$PGPASSWORD" "$@"
+     }
+
+     in_postgres pg_dump -Fc -U postgres spire > spire-before-upgrade.dump
+     in_postgres pg_restore --file=/dev/null < spire-before-upgrade.dump
+     echo "Backup is complete"
+   )
+   ```
+
+2. Step through the versions after the one you run, with the **new** chart. From
+   1.9.6 this takes about three minutes:
+
+   ```bash
+   for version in 1.10.4 1.11.3 1.12.6 1.13.6 1.14.9 1.15.5; do
+     helm upgrade strato . -f my-values.yaml \
+       --set-string spire.image.tag=$version --wait || break
+   done
+   helm upgrade strato . -f my-values.yaml --wait
+   ```
+
+   Use the new chart for every step. SPIRE runs as UID 1000 from 1.10 on, and
+   can't read the keys that 1.9.6 wrote as root until this chart's init container
+   has changed their owner.
+
+3. [Upgrade `spire-agent` on each hypervisor node](/deployment/agents#upgrading-spire-agent).
+
+A single `helm upgrade` to the new chart jumps straight to the pinned version.
+SPIRE does not support that, but going from 1.9.6 to 1.16.1 this way worked when
+we tested it.
+
+To go back, restore the database and roll back to the revision that you ran
+before. The signing keys stay on the server's volume:
+
+```bash
+(
+  set -euo pipefail
+  PGPASSWORD=$(kubectl get secret strato-strato-credentials \
+    -o jsonpath='{.data.postgres-admin-password}' | base64 -d)
+  in_postgres() {
+    kubectl exec -i strato-postgresql-0 -c postgresql -- \
+      env PGPASSWORD="$PGPASSWORD" "$@"
+  }
+
+  kubectl scale statefulset/strato-strato-control-plane-spire-server --replicas=0
+  kubectl wait --for=delete --timeout=60s \
+    pod/strato-strato-control-plane-spire-server-0
+
+  in_postgres psql -v ON_ERROR_STOP=1 -U postgres \
+    -c 'DROP DATABASE spire' -c 'CREATE DATABASE spire OWNER spire'
+  in_postgres pg_restore --exit-on-error --no-owner --role=spire \
+    -U postgres -d spire < spire-before-upgrade.dump
+
+  helm rollback strato <previous-revision> --wait
+)
+```
+
+If that also crosses a control-plane migration, restore Strato's database first,
+as described below. A hypervisor node whose certificate was renewed after the
+backup may need [new credentials](/deployment/agents#a-node-that-was-offline-too-long).
 
 ### Rolling back after migrations
 

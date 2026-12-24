@@ -73,3 +73,32 @@ if [[ "$unchecked" != "control-plane-netns" ]]; then
 fi
 
 echo 'docker-compose.yml: every other long-running service has a health check'
+
+# SPIRE supports agents that are no newer than their server, and the installer and
+# the chart follow this deployment's version.
+spire_pins() {
+  case "$1" in
+    compose)
+      jq -r '.services[] | select(.build.args.SPIRE_VERSION) | .build.args.SPIRE_VERSION, (.image | sub(".*:"; ""))' \
+        <<<"$config"
+      ;;
+    installer) sed -n 's/^SPIRE_VERSION="\(.*\)"/\1/p' "$repo_root/deploy/agent/install.sh" ;;
+    chart)
+      grep -A1 'repository: ghcr.io/spiffe/spire-server' "$repo_root/helm/strato-control-plane/values.yaml" \
+        | sed -n 's/.*tag: "\(.*\)"/\1/p'
+      ;;
+    tests) grep -rhoE 'SPIRE_VERSION:-[0-9.]+' "$repo_root/deploy/compose" | sed 's/.*:-//' ;;
+  esac
+}
+spire_version=
+for source in compose installer chart tests; do
+  # A source without a version means that this check no longer finds the pin.
+  pins="$(spire_pins "$source" | sort -u)"
+  spire_version="${spire_version:-$pins}"
+  if [[ -z "$pins" || "$pins" != "$spire_version" || "$pins" == *$'\n'* ]]; then
+    printf 'not ok: SPIRE pin in %s: "%s", expected "%s"\n' "$source" "$pins" "$spire_version" >&2
+    exit 1
+  fi
+done
+
+echo 'docker-compose.yml: the server, the installer and the chart pin the same SPIRE version'

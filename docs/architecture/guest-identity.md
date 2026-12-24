@@ -566,7 +566,7 @@ Clients show an observation older than 90 seconds, or none, as Unknown.
 State this without softening, because it is the real cost of the design:
 
 > A SPIRE delegate is **unconstrained**. It may subscribe with any selectors and
-> receives any SVID in that node's cache. SPIRE 1.9.6 has no per-delegate
+> receives any SVID in that node's cache. SPIRE 1.16.1 has no per-delegate
 > selector scoping — `pkg/agent/api/delegatedidentity/v1/service.go` checks only
 > that the caller's SPIFFE ID appears in `authorized_delegates`.
 
@@ -722,7 +722,8 @@ answer from this API, and reporting it as OK would make the whole exercise
 meaningless.
 
 The runs below are against a real SPIRE 1.9.6 server and agent, join-token
-attested, with a synthetic `strato:` selector type — not a fake.
+attested, with a synthetic `strato:` selector type — not a fake. The same checks
+pass on 1.16.1, where a revocation reached the agent within ten seconds.
 
 **1. The mechanism works.** An entry parented to this node, with selectors no
 attestor plugin produces, yields a guest SVID to the delegate:
@@ -793,7 +794,7 @@ outlived.
 ### One thing the spike corrected
 
 `delegatedidentity.proto` documents `ca_certificates` as "a map keyed by trust
-domain name". SPIRE 1.9.6 actually writes `caCerts[td.IDString()]` — the trust
+domain name". SPIRE (seen on 1.9.6 and 1.16.1) actually writes `caCerts[td.IDString()]` — the trust
 domain's SPIFFE ID, `spiffe://strato.local`. Written to the comment, the
 conversion produced a bundle map whose keys nothing could look up; the real
 agent is what surfaced it. `DelegatedIdentityConversion.makeTrustBundles` now

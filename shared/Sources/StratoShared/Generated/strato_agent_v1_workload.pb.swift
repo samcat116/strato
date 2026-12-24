@@ -15324,6 +15324,22 @@ public nonisolated struct Strato_Agent_V1_SandboxSpec: @unchecked Sendable {
   /// Clears the value of `cpuTemplate`. Subsequent reads from it will return its default value.
   public mutating func clearCpuTemplate() {_uniqueStorage()._cpuTemplate = nil}
 
+  /// Which sandboxes this one may share unmodified snapshot memory with
+  /// (STR-273): the UUID of its project. An agent may back sandboxes restored
+  /// from the same snapshot by the same read-only host pages only when their
+  /// scopes are equal, because physically shared pages are a timing side channel.
+  /// Absence means share with nobody.
+  /// Optional:
+  /// Format: uuid.
+  public var memorySharingScope: String {
+    get {_storage._memorySharingScope ?? String()}
+    set {_uniqueStorage()._memorySharingScope = newValue}
+  }
+  /// Returns true if `memorySharingScope` has been explicitly set.
+  public var hasMemorySharingScope: Bool {_storage._memorySharingScope != nil}
+  /// Clears the value of `memorySharingScope`. Subsequent reads from it will return its default value.
+  public mutating func clearMemorySharingScope() {_uniqueStorage()._memorySharingScope = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -28069,7 +28085,7 @@ nonisolated extension Strato_Agent_V1_SandboxSnapshotRef: SwiftProtobuf.Message,
 
 nonisolated extension Strato_Agent_V1_SandboxSpec: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SandboxSpec"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}admitted_reservation\0\u{3}resource_class\0\u{1}image\0\u{3}image_digest\0\u{1}cpus\0\u{3}memory_bytes\0\u{1}entrypoint\0\u{1}cmd\0\u{1}env\0\u{3}working_dir\0\u{1}network\0\u{3}restore_from\0\u{3}cpu_template\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}admitted_reservation\0\u{3}resource_class\0\u{1}image\0\u{3}image_digest\0\u{1}cpus\0\u{3}memory_bytes\0\u{1}entrypoint\0\u{1}cmd\0\u{1}env\0\u{3}working_dir\0\u{1}network\0\u{3}restore_from\0\u{3}cpu_template\0\u{3}memory_sharing_scope\0")
 
   fileprivate class _StorageClass {
     var _admittedReservation: Strato_Agent_V1_WorkloadAdmittedReservation? = nil
@@ -28085,6 +28101,7 @@ nonisolated extension Strato_Agent_V1_SandboxSpec: SwiftProtobuf.Message, SwiftP
     var _network: Strato_Agent_V1_NetworkSpec? = nil
     var _restoreFrom: Strato_Agent_V1_SandboxSnapshotRef? = nil
     var _cpuTemplate: String? = nil
+    var _memorySharingScope: String? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -28108,6 +28125,7 @@ nonisolated extension Strato_Agent_V1_SandboxSpec: SwiftProtobuf.Message, SwiftP
       _network = source._network
       _restoreFrom = source._restoreFrom
       _cpuTemplate = source._cpuTemplate
+      _memorySharingScope = source._memorySharingScope
     }
   }
 
@@ -28139,6 +28157,7 @@ nonisolated extension Strato_Agent_V1_SandboxSpec: SwiftProtobuf.Message, SwiftP
         case 11: try { try decoder.decodeSingularMessageField(value: &_storage._network) }()
         case 12: try { try decoder.decodeSingularMessageField(value: &_storage._restoreFrom) }()
         case 13: try { try decoder.decodeSingularStringField(value: &_storage._cpuTemplate) }()
+        case 14: try { try decoder.decodeSingularStringField(value: &_storage._memorySharingScope) }()
         default: break
         }
       }
@@ -28190,6 +28209,9 @@ nonisolated extension Strato_Agent_V1_SandboxSpec: SwiftProtobuf.Message, SwiftP
       try { if let v = _storage._cpuTemplate {
         try visitor.visitSingularStringField(value: v, fieldNumber: 13)
       } }()
+      try { if let v = _storage._memorySharingScope {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 14)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -28212,6 +28234,7 @@ nonisolated extension Strato_Agent_V1_SandboxSpec: SwiftProtobuf.Message, SwiftP
         if _storage._network != rhs_storage._network {return false}
         if _storage._restoreFrom != rhs_storage._restoreFrom {return false}
         if _storage._cpuTemplate != rhs_storage._cpuTemplate {return false}
+        if _storage._memorySharingScope != rhs_storage._memorySharingScope {return false}
         return true
       }
       if !storagesAreEqual {return false}

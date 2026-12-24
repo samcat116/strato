@@ -21,6 +21,18 @@
 # services in an untracked docker-compose.override.yml — never edit this file.
 # See docs/development/local-development.md.
 
+# The SPIRE services share this image. The tag carries the version, so a new
+# version here is built on the next `docker compose up -d`, without --build.
+# Keep it equal to SPIRE_VERSION in deploy/agent/install.sh and spire.image.tag in
+# the Helm chart. An existing deployment upgrades with the steps in
+# docs/deployment/docker-compose.md, "Upgrading SPIRE", which set SPIRE_VERSION.
+x-spire-helper: &spire-helper
+  build:
+    context: ./spiffe
+    args:
+      SPIRE_VERSION: ${SPIRE_VERSION:-1.16.1}
+  image: strato-spire-helper:${SPIRE_VERSION:-1.16.1}
+
 services:
   db:
     image: postgres:16-alpine
@@ -112,9 +124,7 @@ services:
   # locally from ./spiffe/Dockerfile on first `up`.
   # ---------------------------------------------------------------------------
   spire-server:
-    build:
-      context: ./spiffe
-    image: strato-spire-helper:local
+    <<: *spire-helper
     command: ["spire-server", "run", "-config", "/spiffe/spire-server.conf"]
     volumes:
       - ./spiffe:/spiffe:ro
@@ -133,9 +143,7 @@ services:
   # One-shot: create the control-plane (Envoy) workload entry and export the
   # trust bundle. Exits 0.
   spire-bootstrap:
-    build:
-      context: ./spiffe
-    image: strato-spire-helper:local
+    <<: *spire-helper
     command: ["bash", "/spiffe/bootstrap.sh"]
     environment:
       # DNS SAN for Envoy's server SVID. Go TLS clients (Alloy on the nodes)
@@ -205,9 +213,7 @@ services:
   # rotation. Re-exports on an interval (atomic rename); the control plane
   # reloads it via SPIRE_BUNDLE_REFRESH_INTERVAL.
   spire-bundle-refresher:
-    build:
-      context: ./spiffe
-    image: strato-spire-helper:local
+    <<: *spire-helper
     command:
       - bash
       - -c
@@ -246,9 +252,7 @@ services:
   # that was down for longer than its certificate lasts must attest again, and a
   # join token works once.
   spire-agent-cp:
-    build:
-      context: ./spiffe
-    image: strato-spire-helper:local
+    <<: *spire-helper
     command: ["bash", "/spiffe/agent-cp-entrypoint.sh"]
     pid: host
     volumes:

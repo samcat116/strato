@@ -6,8 +6,11 @@
 # config-generating entrypoint. This image layers both static binaries onto a
 # slim Debian base with bash + curl so one image serves the server, the
 # one-shot bootstrap, and the control-plane-side agent.
-FROM ghcr.io/spiffe/spire-server:1.9.6 AS server
-FROM ghcr.io/spiffe/spire-agent:1.9.6 AS agent
+#
+# docker-compose.yml sets the version.
+ARG SPIRE_VERSION
+FROM ghcr.io/spiffe/spire-server:${SPIRE_VERSION} AS server
+FROM ghcr.io/spiffe/spire-agent:${SPIRE_VERSION} AS agent
 
 FROM debian:bookworm-slim
 RUN apt-get update \
