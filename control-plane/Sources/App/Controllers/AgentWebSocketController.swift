@@ -457,37 +457,22 @@ struct AgentWebSocketController: RouteCollection {
 
             case .guestExecStarted:
                 let message = try envelope.decode(as: GuestExecStartedMessage.self)
-                if !(await req.vmCommandExecutionService.handleStarted(
-                    sessionId: message.sessionID, fromAgentKey: agentKey))
-                {
-                    await req.guestExecSessionManager.handleStarted(
-                        sessionId: message.sessionID, fromAgentKey: agentKey)
-                }
+                await req.guestExecSessionManager.handleStarted(
+                    sessionId: message.sessionID, fromAgentKey: agentKey)
 
             case .guestExecOutput:
                 let message = try envelope.decode(as: GuestExecOutputMessage.self)
                 if message.hasData {
-                    let data = message.data
-                    if !(await req.vmCommandExecutionService.handleOutput(
+                    req.guestExecSessionManager.handleOutput(
                         sessionId: message.sessionID, fromAgentKey: agentKey,
-                        stream: message.stream, data: data))
-                    {
-                        req.guestExecSessionManager.handleOutput(
-                            sessionId: message.sessionID, fromAgentKey: agentKey,
-                            stream: message.stream, data: data)
-                    }
+                        stream: message.stream, data: message.data)
                 }
 
             case .guestExecExit:
                 let message = try envelope.decode(as: GuestExecExitMessage.self)
-                if !(await req.vmCommandExecutionService.handleExit(
+                await req.guestExecSessionManager.handleExit(
                     sessionId: message.sessionID, fromAgentKey: agentKey,
-                    exitCode: Int(message.exitCode)))
-                {
-                    await req.guestExecSessionManager.handleExit(
-                        sessionId: message.sessionID, fromAgentKey: agentKey,
-                        exitCode: Int(message.exitCode))
-                }
+                    exitCode: Int(message.exitCode))
 
             case .guestExecClosed:
                 let message = try envelope.decode(as: GuestExecClosedMessage.self)
