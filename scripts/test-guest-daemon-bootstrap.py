@@ -1,4 +1,6 @@
-"""Execute the generated installer with disposable files and fake HTTPS/systemd.
+"""Execute a generated VM daemon installer with disposable files and fake HTTPS/systemd.
+
+Usage: test-guest-daemon-bootstrap.py SCRIPT strato-guest-agent|strato-guest-identity
 
 No production paths, network, credentials, or services are touched.
 """
@@ -13,30 +15,53 @@ import tarfile
 import tempfile
 from unittest.mock import patch
 
+DAEMONS = {
+    'strato-guest-agent': {
+        'manifest': 'guest-agent-manifest.json',
+        'units': ['strato-guest-agent.service'],
+        'layout': {'guestAgentBinaryPath': 'strato-guest-agent', 'systemdUnitPath': 'strato-guest-agent.service'},
+        'capability': 'guest_config_convergence',
+    },
+    'strato-guest-identity': {
+        'manifest': 'guest-identity-manifest.json',
+        'units': ['strato-guest-identity.socket', 'strato-guest-identity.service'],
+        'layout': {'binaryPath': 'strato-guest-identity',
+                   'systemdUnitPaths': ['strato-guest-identity.socket', 'strato-guest-identity.service']},
+        'capability': None,
+    },
+}
+daemon = sys.argv[2]
+spec = DAEMONS[daemon]
 script = pathlib.Path(sys.argv[1]).read_text()
-python_code = script.split("<<'STRATO_GUEST_AGENT_PY'\n", 1)[1].split("\nSTRATO_GUEST_AGENT_PY", 1)[0]
+python_code = script.split("<<'STRATO_GUEST_DAEMON_PY'\n", 1)[1].split("\nSTRATO_GUEST_DAEMON_PY", 1)[0]
 base = 'https://github.com/samcat116/strato/releases/'
-for mode in ['x86_64', 'aarch64', 'latest', 'checksum', 'unsupported', 'download', 'version', 'layout', 'capability', 'legacy-capability', 'malformed-capability', 'interrupt', 'service']:
+modes = ['x86_64', 'aarch64', 'latest', 'checksum', 'unsupported', 'download', 'version', 'layout', 'missing-member', 'interrupt', 'service']
+if spec['capability']:
+    modes += ['capability', 'legacy-capability', 'malformed-capability']
+for mode in modes:
     with tempfile.TemporaryDirectory() as directory:
         arch = 'aarch64' if mode == 'aarch64' else 'x86_64'
         buffer = io.BytesIO()
         with tarfile.open(fileobj=buffer, mode='w:gz') as archive:
-            for name, payload in [('strato-guest-agent', b'fixture binary'), ('strato-guest-agent.service', b'fixture unit')]:
+            members = [(daemon, b'fixture binary')] + [(unit, b'fixture ' + unit.encode()) for unit in spec['units']]
+            for name, payload in members[:-1] if mode == 'missing-member' else members:
                 member = tarfile.TarInfo(name)
                 member.size = len(payload)
                 archive.addfile(member, io.BytesIO(payload))
         artifact = buffer.getvalue()
-        name = 'strato-guest-agent-' + arch + '.tar.gz'
-        manifest = {'schemaVersion': 1, 'version': 'v0.1.3',
-                    'capabilities': [] if mode == 'capability' else ['guest_config_convergence'], 'assets': [{
+        name = daemon + '-' + arch + '.tar.gz'
+        layout = dict(spec['layout'])
+        if mode == 'layout':
+            layout[sorted(layout)[-1]] = 'wrong.service'
+        manifest = {'schemaVersion': 1, 'version': 'v0.1.3', 'assets': [{
             'arch': arch, 'asset': name, 'url': base + 'download/v0.1.3/' + name,
-            'sha256': '0' * 64 if mode == 'checksum' else hashlib.sha256(artifact).hexdigest(),
-            'guestAgentBinaryPath': 'strato-guest-agent',
-            'systemdUnitPath': 'wrong.service' if mode == 'layout' else 'strato-guest-agent.service'}]}
+            'sha256': '0' * 64 if mode == 'checksum' else hashlib.sha256(artifact).hexdigest(), **layout}]}
+        if spec['capability']:
+            manifest['capabilities'] = [] if mode == 'capability' else [spec['capability']]
         if mode == 'legacy-capability':
             del manifest['capabilities']
         elif mode == 'malformed-capability':
-            manifest['capabilities'] = 'guest_config_convergence'
+            manifest['capabilities'] = spec['capability']
         if mode == 'version':
             manifest['version'] = 'v0.1.1'
         calls, urls = [], []
@@ -54,8 +79,8 @@ for mode in ['x86_64', 'aarch64', 'latest', 'checksum', 'unsupported', 'download
             if mode == 'interrupt':
                 raise KeyboardInterrupt('fixture interrupted before publish')
             original_fsync(fd)
-        code = python_code.replace("'/usr/local/bin/strato-guest-agent'", repr(directory + '/bin/strato-guest-agent')).replace(
-            "'/etc/systemd/system/strato-guest-agent.service'", repr(directory + '/units/strato-guest-agent.service'))
+        code = python_code.replace("'/usr/local/bin/'", repr(directory + '/bin/')).replace(
+            "'/etc/systemd/system/'", repr(directory + '/units/'))
         failed = False
         with patch('platform.system', return_value='Linux'), patch('platform.machine', return_value='riscv64' if mode == 'unsupported' else arch), \
              patch('urllib.request.urlopen', side_effect=fetch), patch('subprocess.run', side_effect=service), \
@@ -69,9 +94,10 @@ for mode in ['x86_64', 'aarch64', 'latest', 'checksum', 'unsupported', 'download
         files = [p for p in pathlib.Path(directory).rglob('*') if p.is_file()]
         assert not any(p.name.startswith('.strato') for p in files), (mode, files)
         if expected_success:
-            assert pathlib.Path(directory + '/bin/strato-guest-agent').read_bytes() == b'fixture binary'
-            assert calls[-1] == ['systemctl', 'enable', '--now', 'strato-guest-agent.service']
-            assert urls[0] == base + ('latest/download/' if mode == 'latest' else 'download/v0.1.3/') + 'guest-agent-manifest.json'
+            assert pathlib.Path(directory, 'bin', daemon).read_bytes() == b'fixture binary'
+            assert sorted(p.name for p in pathlib.Path(directory, 'units').iterdir()) == sorted(spec['units'])
+            assert calls[-1] == ['systemctl', 'enable', '--now'] + spec['units']
+            assert urls[0] == base + ('latest/download/' if mode == 'latest' else 'download/v0.1.3/') + spec['manifest']
         elif mode != 'service':
             assert files == [], (mode, files)
             assert calls == [], mode
