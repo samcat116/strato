@@ -315,17 +315,109 @@ public struct ObservedResolverHostPort: Equatable, Sendable {
     public let interfaceName: String
     /// The addresses the interface was built for, from its stamp.
     public let addresses: [String]
+    /// Whether the host still has everything that was built for them.
+    ///
+    /// The stamp can't tell. Open vSwitch's database is on disk, so after a host
+    /// restart the port and its stamp are back, but the device is new: down, and
+    /// without its addresses, routes and rules (STR-452). CoreDNS then can't
+    /// start, for any network on the host.
+    public let isIntact: Bool
 
-    public init(networkId: UUID, interfaceName: String, addresses: [String]) {
+    public init(networkId: UUID, interfaceName: String, addresses: [String], isIntact: Bool) {
         self.networkId = networkId
         self.interfaceName = interfaceName
         self.addresses = addresses
+        self.isIntact = isIntact
+    }
+}
+
+/// The host's own network state, as far as the resolver's feet depend on it.
+public struct ResolverHostNetwork: Sendable, Equatable {
+    /// The addresses of each device that is up.
+    private var addresses: [String: Set<String>] = [:]
+    /// The routing tables that a rule selects by source address.
+    private var tables: [String: Set<String>] = [:]
+    /// The devices that each routing table has a default route to.
+    private var defaultRoutes: [Route: Set<String>] = [:]
+
+    private struct Route: Hashable {
+        let isIPv6: Bool
+        let table: String
+    }
+
+    private struct LinkJSON: Decodable {
+        struct Address: Decodable {
+            let local: String?
+        }
+        let ifname: String?
+        let flags: [String]?
+        let addr_info: [Address]?
+    }
+
+    private struct RuleJSON: Decodable {
+        let src: String?
+        /// Only there when the rule matches a range.
+        let srclen: Int?
+        let table: String?
+    }
+
+    private struct RouteJSON: Decodable {
+        let dst: String?
+        let dev: String?
+        let table: String?
+    }
+
+    /// From the output of `Self.addressQuery`, `ruleQuery` and `routeQuery`. The
+    /// IPv6 ones are nil on a host without IPv6.
+    public init(
+        addressJSON: String, ruleJSON: String, ruleJSON6: String?, routeJSON: String, routeJSON6: String?
+    ) throws {
+        // Some versions of iproute2 print nothing at all for an empty list.
+        func decode<Row: Decodable>(_ type: Row.Type, _ json: String?) throws -> [Row] {
+            guard let json, !json.allSatisfy(\.isWhitespace) else { return [] }
+            return try JSONDecoder().decode([Row].self, from: Data(json.utf8))
+        }
+        for link in try decode(LinkJSON.self, addressJSON) {
+            guard let name = link.ifname, link.flags?.contains("UP") == true else { continue }
+            addresses[name] = Set((link.addr_info ?? []).compactMap(\.local))
+        }
+        for rule in try decode(RuleJSON.self, ruleJSON) + decode(RuleJSON.self, ruleJSON6) {
+            guard let source = rule.src, rule.srclen == nil, let table = rule.table else { continue }
+            tables[source, default: []].insert(table)
+        }
+        for (isIPv6, json) in [(false, routeJSON), (true, routeJSON6)] {
+            for route in try decode(RouteJSON.self, json) where route.dst == "default" {
+                guard let device = route.dev, let table = route.table else { continue }
+                defaultRoutes[Route(isIPv6: isIPv6, table: table), default: []].insert(device)
+            }
+        }
+    }
+
+    public static let addressQuery = ["-j", "addr", "show"]
+    public static func ruleQuery(ipv6: Bool) -> [String] { [ipv6 ? "-6" : "-4", "-j", "rule", "show"] }
+    /// Default routes only: a BGP host can have very many others.
+    public static func routeQuery(ipv6: Bool) -> [String] {
+        [ipv6 ? "-6" : "-4", "-j", "route", "show", "table", "all", "default"]
+    }
+
+    /// Whether `device` is up with these addresses, and replies from each of
+    /// them still leave through it.
+    public func isIntact(_ device: String, networkId: UUID, addresses expected: [String]) -> Bool {
+        guard let actual = addresses[device], actual.isSuperset(of: expected) else { return false }
+        guard let v4 = expected.first(where: IPFamily.ipv4.matches),
+            let table = ResolverHostPortPlan.routingTable(networkId: networkId, address: v4).map(String.init)
+        else { return true }
+        return expected.allSatisfy { address in
+            tables[address]?.contains(table) == true
+                && defaultRoutes[Route(isIPv6: IPFamily.ipv6.matches(address), table: table)]?.contains(device) == true
+        }
     }
 }
 
 public enum ResolverHostPortAction: Equatable, Sendable {
-    /// Run the (idempotent) setup plan: no interface yet, or one built for a
-    /// different address pair than the network now has.
+    /// Run the (idempotent) setup plan: no interface yet, one built for a
+    /// different address pair than the network now has, or one that lost its
+    /// addresses or routing.
     case realize(networkId: UUID, addresses: [String])
     /// Remove the interface and the routing that named its addresses. Carries
     /// the *observed* pair, so teardown deletes the rules that actually exist
@@ -355,7 +447,8 @@ public enum ResolverHostPortReconciler {
             // the setup is idempotent, and the alternative is a partial update
             // that leaves the old address bound while CoreDNS is told the new
             // one.
-            if byNetwork[networkId]?.addresses != addresses {
+            let port = byNetwork[networkId]
+            if port?.addresses != addresses || port?.isIntact != true {
                 actions.append(.realize(networkId: networkId, addresses: addresses))
             }
         }
