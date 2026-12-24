@@ -74,8 +74,9 @@ public actor FRRConfigurator {
     private var refused: (config: FRRConfig, at: ContinuousClock.Instant)?
     private var pending: FRRConfig?
     private var isApplying = false
-    /// VRRP may have failed to start before `allowVRRP`.
-    private var needsVRRPStart = false
+    /// VRRP may have failed to start before `allowVRRP`, also under the agent's
+    /// last run. `startVRRP` leaves a group alone that runs.
+    private var needsVRRPStart = true
     /// Why the last `allowVRRP` failed.
     private var vrrpFailure: String?
     public private(set) var status: Status = .idle

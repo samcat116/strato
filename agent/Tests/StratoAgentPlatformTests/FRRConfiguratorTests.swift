@@ -167,6 +167,19 @@ struct FRRConfiguratorTests {
         #expect(await configurator.status == .configured)
     }
 
+    @Test("A restarted agent starts VRRP where its last run allowed it but didn't get to start it")
+    func startsVRRPAfterRestart() async throws {
+        let host = FakeFRR(saved: nil, daemons: ["zebra", "bgpd", "bfdd", "vrrpd"])
+        await host.failLoads(containing: "vrrp 10", with: .loadFailed("no"))
+        await configurator(host).reconcile(try peered())
+        #expect(await host.vrrpIsAllowed)
+
+        await host.failLoads(containing: nil, with: .loadFailed("no"))
+        let restarted = configurator(host)
+        for _ in 0..<2 { await restarted.reconcile(try peered()) }
+        #expect(await host.events.filter { $0 == .startVRRP(10, "eth0") }.count == 1)
+    }
+
     @Test(
         "An AppArmor profile that couldn't be changed is tried again while the config stays the same",
         arguments: [false, true])

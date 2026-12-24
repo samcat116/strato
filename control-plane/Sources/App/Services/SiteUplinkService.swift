@@ -333,8 +333,8 @@ enum SiteUplinkService {
         }
         if site.uplinkType?.isRouted == true {
             warnings += agents.compactMap { agent in
-                // A healthy one can have a reason too, such as FRR stopped where
-                // nothing needs it.
+                // Healthy ones are left out, because they can have a reason too,
+                // such as FRR stopped where nothing needs it.
                 let frr = agent.dependencyObservations.first { $0.id == .frr && $0.functionalState != .healthy }
                 return frr?.optionalReason.map { "Routing on \(agent.name) needs attention: \($0.message)" }
             }
