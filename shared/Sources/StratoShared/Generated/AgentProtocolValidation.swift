@@ -757,6 +757,7 @@ extension Strato_Agent_V1_AgentHeartbeatMessage {
         try dependencyObservations.validateProtocol()
         if hasHostResourceTelemetry { try hostResourceTelemetry.validateProtocol() }
         if hasHostAddresses { try hostAddresses.validateProtocol() }
+        if hasGuestIdentityHealth { try guestIdentityHealth.validateProtocol() }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
@@ -764,6 +765,60 @@ extension Strato_Agent_V1_AgentHeartbeatMessage {
         if hasDependencyObservations { try dependencyObservations.normalizeProtocolValues() }
         if hasHostResourceTelemetry { try hostResourceTelemetry.normalizeProtocolValues() }
         if hasHostAddresses { try hostAddresses.normalizeProtocolValues() }
+        if hasGuestIdentityHealth { try guestIdentityHealth.normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_GuestIdentityHealth {
+    public func validateProtocol() throws {
+        if hasVms { try vms.validateProtocol() }
+        if hasSandboxes { try sandboxes.validateProtocol() }
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+        if hasVms { try vms.normalizeProtocolValues() }
+        if hasSandboxes { try sandboxes.normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_GuestIdentityKindHealth {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasReady)
+        try requireProtocolField(hasExpiring)
+        try requireProtocolField(hasIssuing)
+        try requireProtocolField(hasRefused)
+        try requireProtocolField(hasFailing)
+        try requireProtocolField(hasLongestFailureSeconds)
+        try requireProtocolField(hasOldestBundleAgeSeconds)
+        try requireProtocolField(hasOutdatedBundles)
+        try requireProtocolField(hasChannelsConnected)
+        try requireProtocolField(hasChannelsIncompatible)
+        try requireProtocolField(hasChannelsMissing)
+        try requireProtocolField(hasOpenStreams)
+        try requireProtocolField(hasUndelivered)
+        try requireProtocolField(hasIssues)
+        try issues.validateProtocol()
+        try requireProtocolField(hasRenewals)
+        try renewals.validateProtocol()
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+        if hasIssues { try issues.normalizeProtocolValues() }
+        if hasRenewals { try renewals.normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_GuestCertificateRequestCounts {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasIssued)
+        try requireProtocolField(hasRefused)
+        try requireProtocolField(hasUnavailable)
+        try requireProtocolField(hasUnreachable)
+        try requireProtocolField(hasRejected)
+        try requireProtocolField(hasSeconds)
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
     }
 }
 

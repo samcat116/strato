@@ -198,8 +198,13 @@ keep the certificates they have until those expire, by default at least 24 more
 minutes for a VM and 6 for a sandbox. Don't restart `strato-agent` meanwhile: it
 holds them only in memory. Nothing else in Strato is affected.
 
-`strato_guest_certificates_total{outcome="signer_unavailable"}` counts the
-requests that failed this way. The server writes every request to its log, with
+`strato_guest_signer_requests_total` counts the requests to it by organization and
+result, which tells a key service that is down from one organization whose signer is
+broken: see
+[Guest certificates are failing](/deployment/observability#guest-certificates-are-failing).
+If it comes back without its data, the next time someone turns certificates on for an
+organization it gets a new signer, and the audit trail an
+`identity.guest_signer_replaced` event. The server writes every request to its log, with
 secrets hashed.
 
 | Symptom | Likely cause |

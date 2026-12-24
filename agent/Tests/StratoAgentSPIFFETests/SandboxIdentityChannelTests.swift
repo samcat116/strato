@@ -1,6 +1,7 @@
 import Foundation
 import Logging
 import NIOConcurrencyHelpers
+import StratoShared
 import Testing
 
 @testable import StratoAgentSPIFFE
@@ -44,16 +45,23 @@ struct SandboxIdentityChannelTests {
     }
 
     private func makeChannel(
-        for guest: GuestWorkload? = nil, retryInterval: Duration = .milliseconds(20)
+        for guest: GuestWorkload? = nil, meter: GuestIdentityMeter = GuestIdentityMeter(),
+        retryInterval: Duration = .milliseconds(20)
     ) -> SandboxIdentityChannel {
         SandboxIdentityChannel(
-            guest: guest ?? self.guest, source: source, socketPath: path, owner: nil, logger: Logger(label: "test"),
-            retryInterval: retryInterval, recordDelivery: { _ in },
+            guest: guest ?? self.guest, source: source, socketPath: path, owner: nil, meter: meter,
+            logger: Logger(label: "test"), retryInterval: retryInterval, recordDelivery: { _ in },
             setGuestSocket: { [control] in try control.set($0) })
     }
 
     private func eventually(_ condition: () async throws -> Bool) async throws {
         while try await !condition() { try await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    private func health(_ meter: GuestIdentityMeter) -> GuestIdentityKindHealth? {
+        meter.health(
+            of: [.init(workload: guest, credential: nil, isRefused: false, failingSince: nil)], at: Date()
+        )?.sandboxes
     }
 
     private func isListening() async -> Bool {
@@ -71,6 +79,26 @@ struct SandboxIdentityChannelTests {
         #expect(await !isListening())
         await channel.close(guestIsLive: true)
         #expect(control.requests == [false])
+    }
+
+    @Test("The meter knows whether the guest can be reached, and that an old one can't")
+    func reportsChannel() async throws {
+        let meter = GuestIdentityMeter()
+        let channel = makeChannel(meter: meter)
+        source.publish(.issuing, for: guest)
+        await channel.open()
+        try await eventually { health(meter)?.channelsConnected == 1 }
+        source.publish(.withheld(.disabled), for: guest)
+        try await eventually { health(meter)?.channelsMissing == 1 }
+        await channel.close(guestIsLive: true)
+
+        control.beTooOld()
+        let old = makeChannel(meter: meter)
+        source.publish(.issuing, for: guest)
+        await old.open()
+        try await eventually { health(meter)?.channelsIncompatible == 1 }
+        await old.close(guestIsLive: false)
+        #expect(health(meter)?.channelsMissing == 1)
     }
 
     @Test("The guest's socket follows identity being switched on and off")
@@ -133,9 +161,10 @@ struct SandboxIdentityChannelTests {
     func skipsOldGuest() async throws {
         control.beTooOld()
         source.publish(.issuing, for: guest)
-        let channel = makeChannel()
+        let meter = GuestIdentityMeter()
+        let channel = makeChannel(meter: meter)
         await channel.open()
-        try await Task.sleep(for: .milliseconds(200))
+        try await eventually { health(meter)?.channelsIncompatible == 1 }
         #expect(await !isListening())
         await channel.close(guestIsLive: true)
         #expect(control.requests.isEmpty)

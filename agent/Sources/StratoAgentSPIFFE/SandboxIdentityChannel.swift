@@ -21,6 +21,8 @@ public actor SandboxIdentityChannel {
     }
 
     private let api: GuestWorkloadAPI
+    private let meter: GuestIdentityMeter
+    private let meterID = UUID()
     private let socketPath: String
     private let owner: GuestIdentityListener.Owner?
     private let logger: Logger
@@ -39,11 +41,14 @@ public actor SandboxIdentityChannel {
     ///   ``GuestIdentityChannelProtocol/port``.
     public init(
         guest: GuestWorkload, source: any GuestCredentialSource, socketPath: String,
-        owner: GuestIdentityListener.Owner?, logger: Logger, retryInterval: Duration = .seconds(5),
+        owner: GuestIdentityListener.Owner?, meter: GuestIdentityMeter, logger: Logger,
+        retryInterval: Duration = .seconds(5),
         recordDelivery: @escaping @Sendable (GuestCredential) throws -> Void,
         setGuestSocket: @escaping @Sendable (_ open: Bool) async throws -> Void
     ) {
-        self.api = GuestWorkloadAPI(guest: guest, source: source, logger: logger, beforeDelivery: recordDelivery)
+        self.api = GuestWorkloadAPI(
+            guest: guest, source: source, meter: meter, logger: logger, beforeDelivery: recordDelivery)
+        self.meter = meter
         self.socketPath = socketPath
         self.owner = owner
         self.retryInterval = retryInterval
@@ -67,6 +72,7 @@ public actor SandboxIdentityChannel {
         following?.cancel()
         // Also waits out a request to the guest, which is itself a connection.
         await following?.value
+        report(nil)
         if guestIsLive, following != nil, guestSocketIsOpen != false {
             do {
                 try await setGuestSocket(false)
@@ -89,6 +95,7 @@ public actor SandboxIdentityChannel {
         for await state in states {
             let isOn = if case .withheld = state { false } else { true }
             guard isOn != applied else { continue }
+            report(nil)
             // The state that interrupts an attempt can itself be replaced before
             // it is read here, so an attempt that was cut short counts for nothing.
             applied = await apply(isOn, unless: { await self.api.isOffering != isOn }) ? isOn : nil
@@ -119,6 +126,7 @@ public actor SandboxIdentityChannel {
                     if isChange { logger.info("Sandbox identity channel is \(isOn ? "open" : "off")") }
                 }
                 if !isOn { await closeListener() }
+                report(isOn ? .connected : nil)
                 return true
             } catch let error as UnsupportedGuest {
                 if isOn {
@@ -130,6 +138,7 @@ public actor SandboxIdentityChannel {
                         ])
                 }
                 await closeListener()
+                report(isOn ? .incompatible : nil)
                 return true
             } catch {
                 if !hasWarned, !Task.isCancelled {
@@ -142,6 +151,10 @@ public actor SandboxIdentityChannel {
             }
         }
         return false
+    }
+
+    private func report(_ state: GuestIdentityMeter.ChannelState?) {
+        meter.channel(meterID, of: api.guest, is: state)
     }
 
     private func closeListener() async {

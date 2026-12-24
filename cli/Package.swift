@@ -60,11 +60,13 @@ let package = Package(
             dependencies: [
                 "StratoCLICore",
                 .product(name: "StratoAPIClient", package: "strato-api-client"),
+                .product(name: "StratoShared", package: "StratoShared"),
                 .product(name: "OpenAPIRuntime", package: "swift-openapi-runtime"),
                 .product(name: "HTTPTypes", package: "swift-http-types"),
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOHTTP1", package: "swift-nio"),
                 .product(name: "NIOPosix", package: "swift-nio"),
+                .product(name: "NIOWebSocket", package: "swift-nio"),
                 .product(name: "WebSocketKit", package: "websocket-kit"),
             ],
             swiftSettings: swiftSettings

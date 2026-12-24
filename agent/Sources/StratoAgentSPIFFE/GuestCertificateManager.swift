@@ -62,6 +62,20 @@ public actor GuestCertificateManager: GuestCredentialSource {
         }
     }
 
+    /// The control plane answered that it can't issue one now.
+    public struct Unavailable: Error, CustomStringConvertible {
+        public let description: String
+
+        public init(_ description: String) { self.description = description }
+    }
+
+    /// The control plane sent something that isn't a certificate response.
+    public struct Unreadable: Error, CustomStringConvertible {
+        public let description: String
+
+        public init(_ description: String) { self.description = description }
+    }
+
     public typealias Issuer =
         @Sendable (GuestWorkload, GuestCertificateRequest) async throws -> GuestCertificateResponse
 
@@ -81,6 +95,11 @@ public actor GuestCertificateManager: GuestCredentialSource {
         var token: UInt64 = 0
         var task: Task<Void, Never>?
         var credential: GuestCredential?
+        var obtainedAt = Date.distantPast
+        /// Whether the control plane's last word was no.
+        var isRefused = false
+        /// The first failure since the last certificate.
+        var failingSince: Date?
         /// Whether the last sync named the guest.
         var isListed = true
     }
@@ -104,6 +123,7 @@ public actor GuestCertificateManager: GuestCredentialSource {
     private nonisolated let board = NIOLockedValueBox(Board())
     private let issuer: Issuer
     private let timing: Timing
+    private let meter: GuestIdentityMeter
     private let logger: Logger
     private var records: [GuestWorkload: Record] = [:]
     private var seen: [GuestWorkload: Seen] = [:]
@@ -115,10 +135,12 @@ public actor GuestCertificateManager: GuestCredentialSource {
     /// - Parameter concurrentRequests: How many guests may be asking at the same
     ///   time, for a restart on a host with hundreds of them.
     public init(
-        concurrentRequests: Int = 8, timing: Timing = Timing(), logger: Logger, issuer: @escaping Issuer
+        concurrentRequests: Int = 8, timing: Timing = Timing(), meter: GuestIdentityMeter,
+        logger: Logger, issuer: @escaping Issuer
     ) {
         self.freeRequests = concurrentRequests
         self.timing = timing
+        self.meter = meter
         self.logger = logger
         self.issuer = issuer
     }
@@ -234,12 +256,39 @@ public actor GuestCertificateManager: GuestCredentialSource {
     /// `show`, unless the guest's record has been replaced since.
     private func publish(_ state: GuestCredentialState, for guest: GuestWorkload, token: UInt64) {
         guard records[guest]?.token == token else { return }
-        if case .issued(let credential) = state {
+        switch state {
+        case .issued(let credential):
             records[guest]?.credential = credential
-        } else {
+            records[guest]?.obtainedAt = Date()
+            records[guest]?.isRefused = false
+            records[guest]?.failingSince = nil
+        case .issuing:
             records[guest]?.credential = nil
+            records[guest]?.isRefused = false
+        case .withheld:
+            records[guest]?.credential = nil
+            records[guest]?.isRefused = true
         }
         show(state, for: guest)
+    }
+
+    private func noteFailure(of guest: GuestWorkload, token: UInt64) {
+        guard let record = records[guest], record.token == token, record.failingSince == nil else { return }
+        records[guest]?.failingSince = Date()
+    }
+
+    /// How the guests that should have certificates are doing. Answers from
+    /// memory, since the heartbeat waits for it.
+    public func health(at now: Date = Date()) -> GuestIdentityHealth? {
+        meter.health(
+            of: records.map { guest, record in
+                .init(
+                    workload: guest,
+                    credential: record.credential.map {
+                        ($0.notAfter, record.obtainedAt, $0.identity.trustDomain, $0.bundleSequence)
+                    },
+                    isRefused: record.isRefused, failingSince: record.failingSince)
+            }, at: now)
     }
 
     // MARK: - One guest
@@ -257,7 +306,7 @@ public actor GuestCertificateManager: GuestCredentialSource {
         while !Task.isCancelled {
             var pause: Duration
             do {
-                let credential = try await obtain(guest, assignment)
+                let credential = try await obtain(guest, assignment, current == nil ? .issue : .renew)
                 guard !Task.isCancelled else { return }
                 publish(.issued(credential), for: guest, token: token)
                 logger.info(
@@ -285,6 +334,7 @@ public actor GuestCertificateManager: GuestCredentialSource {
                     current = nil
                     publish(.withheld(withdrawn.reason), for: guest, token: token)
                 }
+                noteFailure(of: guest, token: token)
                 let failure = String(describing: error)
                 logger.log(
                     level: failure == lastFailure ? .debug : .warning, "Could not obtain a guest certificate",
@@ -316,7 +366,9 @@ public actor GuestCertificateManager: GuestCredentialSource {
 
     /// Ask with a new key, and take the answer only if it is a certificate for
     /// that key, under the name and placement that the control plane assigned.
-    private func obtain(_ guest: GuestWorkload, _ assignment: Assignment) async throws -> GuestCredential {
+    private func obtain(
+        _ guest: GuestWorkload, _ assignment: Assignment, _ operation: GuestIdentityMeter.Operation
+    ) async throws -> GuestCredential {
         await waitForRequest()
         defer { endRequest() }
         try Task.checkCancellation()
@@ -325,12 +377,37 @@ public actor GuestCertificateManager: GuestCredentialSource {
         let request = try CertificateSigningRequest(
             version: .v1, subject: DistinguishedName(), privateKey: Certificate.PrivateKey(key),
             attributes: .init())
-        let answer = try await issuer(
-            guest,
-            GuestCertificateRequest(
-                placementGeneration: assignment.placementGeneration,
-                certificateSigningRequest: Data(try request.serializeAsPEM().derBytes)))
+        let body = GuestCertificateRequest(
+            placementGeneration: assignment.placementGeneration,
+            certificateSigningRequest: Data(try request.serializeAsPEM().derBytes))
 
+        let started = ContinuousClock.now
+        var outcome = GuestIdentityMeter.RequestOutcome.unreachable
+        // A request that was cut short says nothing about the control plane.
+        defer {
+            if !Task.isCancelled {
+                meter.request(operation, for: guest, ended: outcome, after: .now - started)
+            }
+        }
+        let answer: GuestCertificateResponse
+        do {
+            answer = try await issuer(guest, body)
+        } catch {
+            if error is Withdrawn { outcome = .refused }
+            if error is Unavailable { outcome = .unavailable }
+            if error is Unreadable { outcome = .rejected }
+            throw error
+        }
+        outcome = .rejected
+        let credential = try accept(answer, key: key, for: guest, assignment)
+        outcome = .issued
+        return credential
+    }
+
+    private func accept(
+        _ answer: GuestCertificateResponse, key: P256.Signing.PrivateKey, for guest: GuestWorkload,
+        _ assignment: Assignment
+    ) throws -> GuestCredential {
         guard answer.placementGeneration == assignment.placementGeneration else {
             throw GuestCertificateRejected.otherPlacement(answer.placementGeneration)
         }

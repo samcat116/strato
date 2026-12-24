@@ -41,16 +41,14 @@ struct AgentGuestCertificateController: RouteCollection {
         var attempt = Attempt(kind: kind, guestID: guestID)
 
         guard AgentMTLSAuthenticator.hasClientCertificate(req) else {
-            Telemetry.recordGuestCertificate(
-                kind: kind.rawValue, outcome: GuestIdentityRefusal.noClientCertificate.rawValue)
+            attempt.count(.noClientCertificate)
             throw Abort(.unauthorized, reason: "Guest certificates require an agent client certificate")
         }
         let caller: AuthenticatedAgent
         do {
             caller = try await AgentMTLSAuthenticator.authenticateAgent(req: req)
         } catch {
-            Telemetry.recordGuestCertificate(
-                kind: kind.rawValue, outcome: GuestIdentityRefusal.unauthenticated.rawValue)
+            attempt.count(.unauthenticated)
             throw error
         }
         attempt.caller = caller.identity.key
@@ -110,6 +108,7 @@ struct AgentGuestCertificateController: RouteCollection {
                 GuestCertificateRequest.self, from: Data(bytes.readableBytesView)),
             let signingRequest = Self.provenRequest(in: body.certificateSigningRequest)
         else { throw GuestIdentityRefusal.invalidRequest }
+        attempt.placementGeneration = body.placementGeneration
 
         guard let guest = try await Self.guest(attempt.kind, id: guestID, on: req.db) else {
             throw GuestIdentityRefusal.guestNotFound
@@ -136,14 +135,19 @@ struct AgentGuestCertificateController: RouteCollection {
         }
 
         let lifetime: ControlPlaneIntKey = attempt.kind == .vm ? .guestCertificateTTL : .guestSandboxCertificateTTL
+        let started = ContinuousClock.now
         do {
             let issued = try await req.application.guestCertificateAuthority.issue(
                 GuestCertificateOrder(
                     organizationID: organizationID, identity: identity, signingRequest: signingRequest,
                     lifetime: TimeInterval(req.controlPlaneConfiguration.int(lifetime))),
                 on: req.db)
+            Telemetry.recordGuestSignerRequest(
+                .sign, organizationID: organizationID, result: .ok, elapsed: .now - started)
             return (body, identity, issued)
         } catch {
+            Telemetry.recordGuestSignerRequest(
+                .sign, organizationID: organizationID, result: GuestSignerResult(error), elapsed: .now - started)
             req.logger.error(
                 "Could not sign a guest certificate",
                 metadata: ["spiffeId": .string(identity.uri), "error": .string(String(reflecting: error))])
@@ -198,26 +202,47 @@ struct AgentGuestCertificateController: RouteCollection {
         }
     }
 
-    // MARK: - Audit
+    // MARK: - Recording
 
-    /// What is known about a request so far, for the audit event it ends in.
+    /// What is known about a request so far, for the record it ends in.
     private struct Attempt {
         let kind: GuestCertificatePolicy.GuestKind
         let guestID: String
+        let started = ContinuousClock.now
         var caller = ""
         var agentID: UUID?
         var organizationID: UUID?
+        var placementGeneration: Int64?
         var spiffeID: String?
         var expiresAt: Date?
+
+        func count(_ refusal: GuestIdentityRefusal?) {
+            Telemetry.recordGuestCertificate(
+                kind: kind.rawValue, outcome: refusal?.rawValue ?? "issued", elapsed: .now - started)
+        }
+
+        /// Not the text that the agent sent, which could be anything.
+        var guestKey: String {
+            "\(kind.rawValue):\(UUID(uuidString: guestID)?.uuidString.lowercased() ?? "invalid")"
+        }
+
+        /// What makes one answer different from another.
+        func outcome(_ refusal: GuestIdentityRefusal?) -> String {
+            [refusal?.rawValue ?? "issued", placementGeneration.map(String.init) ?? "", spiffeID ?? ""]
+                .joined(separator: "|")
+        }
     }
 
+    /// Every answer is counted and logged. The audit trail gets the ones that
+    /// say something new about a guest.
     private func record(
         _ attempt: Attempt, refusal: GuestIdentityRefusal?, status: HTTPResponseStatus, req: Request
     ) async {
-        let outcome = refusal?.rawValue ?? "issued"
-        Telemetry.recordGuestCertificate(kind: attempt.kind.rawValue, outcome: outcome)
+        attempt.count(refusal)
 
-        var metadata = ["agentId": attempt.agentID?.uuidString ?? attempt.caller, "reason": outcome]
+        let reason = refusal?.rawValue ?? "issued"
+        var metadata = ["agentId": attempt.agentID?.uuidString ?? attempt.caller, "reason": reason]
+        metadata["placementGeneration"] = attempt.placementGeneration.map(String.init)
         metadata["spiffeId"] = attempt.spiffeID
         metadata["expiresAt"] = attempt.expiresAt?.ISO8601Format()
         req.logger.log(
@@ -226,7 +251,22 @@ struct AgentGuestCertificateController: RouteCollection {
             metadata: metadata.mapValues { .string($0) }
                 .merging(["strato.\(attempt.kind.rawValue).id": .string(attempt.guestID)]) { $1 })
 
-        await req.audit.record(
+        // A signer that can't be used and an agent that asks too often say nothing
+        // about the guest, and would come once for every guest there is. They
+        // don't count as an answer here either, so a guest that goes on as before
+        // when they are over isn't news.
+        guard refusal != .signerUnavailable, refusal != .rateLimited else { return }
+        // A renewal repeats the last answer: same outcome, placement and name.
+        let coordination = req.application.coordination
+        let guest = attempt.guestKey, outcome = attempt.outcome(refusal)
+        guard
+            await coordination.isNewGuestCertificateOutcome(
+                agentKey: attempt.caller, guest: guest, outcome: outcome)
+        else { return }
+
+        metadata["outcome"] = refusal == nil ? "issued" : "refused"
+        metadata["correlationID"] = GuestIdentityAudit.correlationID(of: req)
+        let isRecorded = await req.audit.record(
             AuditRecord(
                 eventType: (refusal == nil ? AuditEventType.guestIdentityMinted : .guestIdentityRefused).rawValue,
                 username: attempt.caller,
@@ -234,10 +274,14 @@ struct AgentGuestCertificateController: RouteCollection {
                 method: req.method.rawValue,
                 path: req.url.path,
                 status: Int(status.code),
-                resourceType: attempt.kind == .vm ? "virtual_machine" : "sandbox",
+                resourceType: GuestIdentityAudit.resourceType(of: attempt.kind),
                 resourceID: attempt.guestID,
                 action: "mint_x509_svid",
                 sourceIP: req.auditClientIP,
                 metadata: metadata))
+        if !isRecorded {
+            await coordination.forgetGuestCertificateOutcome(
+                agentKey: attempt.caller, guest: guest, outcome: outcome)
+        }
     }
 }
