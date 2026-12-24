@@ -43,6 +43,7 @@ itself.
 | A copy per sandbox (before) | 10 | 24.5 | 24.5 | 274 |
 | Page server | 10 | 19.1 | 19.1 | 114 |
 | One shared file | 10 | 3.7 | 7.3 | 13 |
+| A copy per sandbox (before) | 100 | 24.6 | 24.7 | 3,879 |
 | One shared file | 100 | 1.2 | 5.2 | 653 |
 
 The last column leaves out page cache, which the host can reclaim. With the
