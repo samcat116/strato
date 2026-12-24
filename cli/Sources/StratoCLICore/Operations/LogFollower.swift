@@ -1,0 +1,75 @@
+import Foundation
+import StratoAPIClient
+
+public typealias LogEntry = Components.Schemas.LogEntry
+
+/// Turns repeated log queries into a stream without gaps or repeats.
+///
+/// The API reports and accepts times in whole seconds, so a query can only
+/// resume from the start of a second it has already read part of. Lines also
+/// become visible slightly out of order. Every query therefore reaches back a
+/// little, and this remembers what it already returned from that stretch.
+/// Lines are counted rather than collected in a set, because a program may
+/// well print the same one twice in a second.
+public struct LogFollower: Sendable {
+    /// The API's largest page.
+    public static let pageLimit = 1000
+    /// How far behind the newest line a query starts.
+    static let overlap: TimeInterval = 5
+
+    private struct Line: Hashable {
+        let timestamp: Date
+        let message: String
+        let labels: [String: String]
+    }
+
+    private var returned: [Line: Int] = [:]
+
+    /// Where the next query starts, as the API's `start`.
+    public private(set) var start: TimeInterval
+    /// The last page was full, so more lines are already waiting.
+    public private(set) var hasMore = false
+
+    /// - Parameter start: where to begin while there are no lines at all.
+    public init(start: Date) {
+        self.start = start.timeIntervalSince1970.rounded(.down)
+    }
+
+    /// Takes the page queried from `start`, oldest line first, and returns the
+    /// lines that no earlier page had.
+    public mutating func take(_ page: [LogEntry]) -> [LogEntry] {
+        var seen: [Line: Int] = [:]
+        var new: [LogEntry] = []
+        for entry in page {
+            let line = Line(
+                timestamp: entry.timestamp, message: entry.message, labels: entry.labels.additionalProperties)
+            seen[line, default: 0] += 1
+            if seen[line, default: 0] > returned[line, default: 0] {
+                returned[line, default: 0] += 1
+                new.append(entry)
+            }
+        }
+        hasMore = page.count >= Self.pageLimit
+        guard let newest = page.map(\.timestamp.timeIntervalSince1970).max()?.rounded(.down) else { return new }
+        if !hasMore {
+            start = max(start, newest - Self.overlap)
+        } else if newest > start {
+            start = newest
+        } else {
+            // A whole page within one second. The rest of that second can't be
+            // addressed, and asking again would return the same page forever.
+            start += 1
+        }
+        returned = returned.filter { $0.key.timestamp.timeIntervalSince1970 >= start }
+        return new
+    }
+}
+
+/// Reads a duration such as `90s`, `15m`, `2h` or `1d`.
+public func parseDuration(_ text: String) throws -> TimeInterval {
+    let units: [Character: Double] = ["s": 1, "m": 60, "h": 3600, "d": 86400]
+    guard let unit = text.last.flatMap({ units[$0] }), let count = UInt32(text.dropLast()), count > 0 else {
+        throw CLIError.config("'\(text)' is not a duration. Use a number and a unit, such as 90s, 15m, 2h or 1d.")
+    }
+    return Double(count) * unit
+}
