@@ -174,6 +174,13 @@ with the command's status. `attach` requires a local terminal and starts a new
 PTY shell; it does not reconnect to the sandbox's main process or an earlier
 session.
 
+`fork` starts new sandboxes from a snapshot, for example one per attempt at a
+task. Variables given with `--env` reach the commands run in the forks:
+
+```bash
+strato sandbox fork --count 4 --name attempt --env TASK=fix-login -o json <sandbox-id> <snapshot-id>
+```
+
 ## Add a hypervisor
 
 VMs run on agents — Linux hosts with KVM.
