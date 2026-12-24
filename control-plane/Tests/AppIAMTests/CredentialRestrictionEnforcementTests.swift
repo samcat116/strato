@@ -353,12 +353,8 @@ final class CredentialRestrictionEnforcementTests {
         }
     }
 
-    // MARK: - The handler helpers that skip the evaluator
+    // MARK: - The platform node
 
-    /// `requireSystemAdmin`, `allowsScopelessPlatformRow` and
-    /// `markRowScopedAuthorization` satisfy the default-deny assertion without
-    /// making a Cedar decision, so a restriction has nothing to intersect with
-    /// there and each has to say so itself.
     /// A request carrying a restricted API key, built through the real
     /// plumbing: the authenticators set `request.apiKey`, and `iamAuthState`
     /// derives the restriction from it on first use.
@@ -375,64 +371,52 @@ final class CredentialRestrictionEnforcementTests {
         return request
     }
 
-    @Test("requireSystemAdmin keeps reads for an action-limited credential and refuses its mutations")
-    func requireSystemAdminUnderRestriction() async throws {
+    @Test("A restriction intersects with a platform action like with any other")
+    func platformActionUnderRestriction() async throws {
         try await withApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let admin = try await builder.createUser(
+            let admin = try await TestDataBuilder(db: app.db).createUser(
                 username: "helper-admin", email: "helper-admin@example.com", isSystemAdmin: true)
-            let readOnly = CredentialRestriction.readOnly
 
-            // A read-only key held by an admin can still use admin GET surfaces.
-            _ = try await request(app, method: .GET, user: admin, restriction: readOnly)
-                .requireSystemAdmin()
-
-            var thrown: (any Error)?
-            do {
-                _ = try await request(app, method: .POST, user: admin, restriction: readOnly)
-                    .requireSystemAdmin()
-            } catch {
-                thrown = error
+            /// The refusal's status and reason, or nil when the gate let it through.
+            func refusal(_ action: String, _ restriction: CredentialRestriction) async throws -> Abort? {
+                do {
+                    try await request(app, method: .GET, user: admin, restriction: restriction)
+                        .requirePlatformAction(action)
+                    return nil
+                } catch let error as Abort {
+                    return error
+                }
             }
-            #expect((thrown as? any AbortError)?.status == .forbidden)
 
-            // A node-scoped credential is refused on any method: a token issued
-            // for one project has no business on a global platform surface.
+            // A read-only credential reads the platform and changes nothing.
+            #expect(try await refusal("platform:readAuditEvents", .readOnly) == nil)
+            let mutation = try #require(try await refusal("platform:repairHierarchy", .readOnly))
+            #expect(mutation.status == .forbidden)
+            #expect(mutation.reason.contains("restricted"))
+
+            // One action is one action, on reads too: before STR-410 a
+            // `vm:read` key reached every admin read.
+            #expect(try await refusal("platform:readAuditEvents", restriction(["vm:read"]))?.status == .forbidden)
+            #expect(try await refusal("platform:readAuditEvents", restriction(["platform:readAuditEvents"])) == nil)
+            #expect(
+                try await refusal("platform:readDecisions", restriction(["platform:readAuditEvents"]))?.status
+                    == .forbidden)
+
+            // The platform is in no subtree, so a node-scoped credential never
+            // reaches it.
             let scoped = try restriction(["*"], node: IAMNode(type: .project, id: UUID()))
-            var scopedThrown: (any Error)?
-            do {
-                _ = try await request(app, method: .GET, user: admin, restriction: scoped)
-                    .requireSystemAdmin()
-            } catch {
-                scopedThrown = error
-            }
-            #expect((scopedThrown as? any AbortError)?.status == .forbidden)
-        }
-    }
+            #expect(try await refusal("platform:readAuditEvents", scoped)?.status == .forbidden)
 
-    @Test("allowsScopelessPlatformRow honours the action half and refuses node-scoped credentials")
-    func scopelessPlatformRowUnderRestriction() async throws {
-        try await withApp { app in
-            let builder = TestDataBuilder(db: app.db)
-            let admin = try await builder.createUser(
-                username: "row-admin", email: "row-admin@example.com", isSystemAdmin: true)
-
-            // A read-only credential can see a scopeless row when its action
-            // restriction covers the row's read action.
+            // The same holds for the row of a resource with no organization.
             #expect(
-                request(app, method: .GET, user: admin, restriction: .readOnly)
-                    .allowsScopelessPlatformRow(action: "agent:read"))
-
+                try await request(app, method: .GET, user: admin, restriction: .readOnly)
+                    .can("agent:read", on: .platform))
             #expect(
-                !request(app, method: .GET, user: admin, restriction: try restriction(["vm:read"]))
-                    .allowsScopelessPlatformRow(action: "agent:read"))
-
-            // A scopeless row is outside every subtree by definition.
+                try await !request(app, method: .GET, user: admin, restriction: restriction(["vm:read"]))
+                    .can("agent:read", on: .platform))
             #expect(
-                !request(
-                    app, method: .GET, user: admin,
-                    restriction: try restriction(["*"], node: IAMNode(type: .project, id: UUID()))
-                ).allowsScopelessPlatformRow(action: "agent:read"))
+                try await !request(app, method: .GET, user: admin, restriction: scoped)
+                    .can("agent:read", on: .platform))
         }
     }
 

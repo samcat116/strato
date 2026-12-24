@@ -32,7 +32,7 @@ const statusConfig = {
   },
   expired: {
     label: "Expired",
-    className: "bg-gray-500/20 text-muted-foreground border-gray-500/30",
+    className: "bg-neutral/20 text-neutral border-neutral/30",
   },
 };
 

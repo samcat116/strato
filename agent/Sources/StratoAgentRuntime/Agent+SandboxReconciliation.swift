@@ -537,7 +537,9 @@ extension Agent {
             return
         }
         let jailUID = entry.jailUID
-        if runtime.requiresJailUID, entry.jailerUsed != false, jailUID == nil {
+        // Checked whatever the current jailer mode: only an entry recorded as
+        // unjailed has no jail to clean up.
+        if entry.jailerUsed != false, jailUID == nil {
             throw SandboxRuntimeError.jailIdentityUnavailable(
                 "sandbox \(item.id) has no persisted jail uid/gid")
         }
@@ -604,7 +606,9 @@ extension Agent {
         var observed: [ObservedVMState] = []
         var reported = Set<String>()
 
-        for (vmId, entry) in managedVMs {
+        // A guest on its way here is still the other host's to report (STR-13).
+        let unarrived = await liveMigrations?.unarrivedVMs ?? []
+        for (vmId, entry) in managedVMs where !unarrived.contains(vmId) {
             guard let uuid = UUID(uuidString: vmId) else { continue }
             let status: VMStatus
             if let service = hypervisorServices[entry.hypervisorType] {
@@ -645,7 +649,7 @@ extension Agent {
         // queued) would fail pending operations on the control plane seconds
         // before the registration sync's adopt converges them. Real adoption
         // failures surface through the reconciler's failure tracking.
-        for (vmId, entry) in orphanedVMs where !reported.contains(vmId) {
+        for (vmId, entry) in orphanedVMs where !reported.contains(vmId) && !unarrived.contains(vmId) {
             guard let uuid = UUID(uuidString: vmId) else { continue }
             let facts = await reconciler.facts(for: vmId)
             observed.append(
@@ -735,7 +739,7 @@ extension Agent {
         let teardownRefusal = await reconciler.lastTeardownRefusal()
         let volumes = await observedVolumeStates(reconciler: reconciler)
         let snapshots = await observedSnapshotStates(reconciler: reconciler)
-        let manifestStatus = self.manifestStatus()
+        let manifestStatus = await self.manifestStatus()
         // Read after the lists above, then stripped of anything they contain.
         let confirmedAbsences =
             manifestStatus?.inventoryComplete == false
@@ -745,7 +749,7 @@ extension Agent {
         let loadBalancers = await networkService?.observedLoadBalancers()
         let storageDevices = await storageDeviceInventory.snapshot()
         let resourceCapture = await captureResourceEnforcement(observedVMs: observed, observedSandboxes: sandboxes)
-        let report = ObservedStateReport(
+        var report = ObservedStateReport(
             agentId: effectiveAgentID,
             vms: observed,
             sandboxes: sandboxes,
@@ -784,6 +788,9 @@ extension Agent {
             // nothing left to delete would otherwise never report anything new.
             confirmedAbsences: confirmedAbsences.isEmpty ? nil : confirmedAbsences
         )
+        // Read last: a phase that settled while the lists above were being read
+        // is then reported no earlier than what it says about them.
+        report.migrations.values = await liveMigrations?.observed ?? []
         // A newer report started while this one was assembling — which is
         // exactly what happens when this one overran its budget and was
         // abandoned. Sending now would apply stale observations on top of
@@ -819,7 +826,7 @@ extension Agent {
     /// This is the operator's signal. The failure it describes used to be one
     /// `logger.error` line on a node that had already started accepting new
     /// placements; on the row it becomes something the agents UI shows.
-    func manifestStatus() -> ObservedManifestStatus? {
+    func manifestStatus() async -> ObservedManifestStatus? {
         if let failure = manifestReadFailure {
             var reason = "Workload manifest at \(failure.path) \(failure.reason)."
             reason +=
@@ -832,6 +839,17 @@ extension Agent {
                 inventoryComplete: false,
                 quarantinedEntries: quarantinedWorkloads.count,
                 reason: reason
+            )
+        }
+
+        if let failure = await liveMigrations?.journalFailure {
+            return ObservedManifestStatus(
+                inventoryComplete: false,
+                quarantinedEntries: quarantinedWorkloads.count,
+                reason:
+                    "The live-migration journal \(LiveMigrationJournal.fileName) cannot be read: \(failure). A VM on "
+                    + "this host may have moved to another one, so it is advertising no capacity and converging "
+                    + "nothing until the file is restored."
             )
         }
 

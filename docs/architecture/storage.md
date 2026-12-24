@@ -558,14 +558,6 @@ allocated data at capture, refused up front when that footprint does not fit
 on the filesystem, the same trade a clone makes. Reflink copies on XFS or
 btrfs would make that near-free and remain future work.
 
-Hosts upgraded from an overlay-writing build flatten their old overlays the
-first time the agent inventories the store, which happens before the
-reconciler can boot anything that writes the volume. Detection reads the
-qcow2 header's backing-file offset, so a host with no legacy overlays spends
-no subprocess on it. A flatten that fails (typically because a running guest
-holds the volume's write lock) is logged and retried at most every ten
-minutes; it never fails inventory.
-
 They are **desired artifacts** since ADR 0001 stage 8 (wire v33): a snapshot is
 its own converging, finalizable resource with a generation, an agent, and a
 finalizer that keeps its row alive until that agent's report omits it. See

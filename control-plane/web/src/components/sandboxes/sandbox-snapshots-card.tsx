@@ -1,5 +1,8 @@
 "use client";
 
+import { CheckboxField } from "@/components/ui/checkbox-field";
+import { Field } from "@/components/ui/field";
+import { FormDialogFrame } from "@/components/ui/form-dialog";
 import { formatDateTime } from "@/lib/format-time";
 
 import { useState } from "react";
@@ -15,16 +18,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { sandboxesApi } from "@/lib/api/sandboxes";
 import { useSandboxSnapshots } from "@/lib/hooks";
 import { useAcceptedMutation } from "@/lib/hooks/use-accepted-mutation";
@@ -76,8 +70,15 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
   ]);
   const canSnapshot = sandboxCanBeSnapshotted(sandbox);
 
-  const submitCreate = async (event: React.FormEvent) => {
-    event.preventDefault();
+  const setCreateOpen = (open: boolean) => {
+    setShowCreate(open);
+    if (!open) {
+      setSnapshotName("");
+      setStopAfterSnapshot(false);
+    }
+  };
+
+  const submitCreate = async () => {
     const trimmedName = snapshotName.trim();
     const payload = {
       name: trimmedName || undefined,
@@ -98,11 +99,7 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
       successMessage: stopAfterSnapshot
         ? `Snapshotting and stopping “${sandbox.name}”`
         : `Snapshotting “${sandbox.name}”`,
-      onSuccess: () => {
-        setShowCreate(false);
-        setSnapshotName("");
-        setStopAfterSnapshot(false);
-      },
+      onSuccess: () => setCreateOpen(false),
     });
   };
 
@@ -177,8 +174,7 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
     });
   };
 
-  const submitFork = async (event: React.FormEvent) => {
-    event.preventDefault();
+  const submitFork = async () => {
     if (!selected || !name.trim()) return;
 
     // A fork stays with its source sandbox by default. In particular, a
@@ -230,7 +226,7 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
             <Button
               size="sm"
               disabled={!canSnapshot}
-              onClick={() => setShowCreate(true)}
+              onClick={() => setCreateOpen(true)}
               title={
                 canSnapshot
                   ? "Capture the sandbox's current state"
@@ -351,118 +347,67 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
         </CardContent>
       </Card>
 
-      <Dialog open={showCreate} onOpenChange={setShowCreate}>
-        <DialogContent className="bg-card border-border text-foreground">
-          <DialogHeader>
-            <DialogTitle>Take a snapshot</DialogTitle>
-            <DialogDescription>
-              Capture “{sandbox.name}” as it is now, including its memory,
-              device state, and root filesystem.
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={submitCreate}>
-            <div className="space-y-4 py-4">
-              <div className="space-y-2">
-                <Label htmlFor="sandbox-snapshot-name">Name (optional)</Label>
-                <Input
-                  id="sandbox-snapshot-name"
-                  value={snapshotName}
-                  onChange={(event) => setSnapshotName(event.target.value)}
-                  placeholder="before-upgrade"
-                  disabled={isCreating}
-                  autoFocus
-                />
-              </div>
-              <label className="flex items-start gap-3 text-sm text-foreground">
-                <input
-                  type="checkbox"
-                  checked={stopAfterSnapshot}
-                  onChange={(event) =>
-                    setStopAfterSnapshot(event.target.checked)
-                  }
-                  disabled={isCreating}
-                  className="mt-0.5 h-4 w-4 rounded border-input bg-background accent-blue-600"
-                />
-                <span>
-                  <span className="font-medium">Stop after snapshot</span>
-                  <span className="mt-1 block text-xs text-muted-foreground">
-                    Leave the sandbox stopped after its state is captured.
-                    Otherwise it resumes automatically.
-                  </span>
-                </span>
-              </label>
-              <p className="text-xs text-muted-foreground">
-                The snapshot starts on this sandbox&apos;s agent. Export it
-                afterward to keep a copy in object storage and use it on other
-                compatible agents.
-              </p>
-            </div>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setShowCreate(false)}
-                disabled={isCreating}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" disabled={isCreating}>
-                {isCreating && (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                )}
-                {stopAfterSnapshot ? "Snapshot and stop" : "Take Snapshot"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <FormDialogFrame
+        open={showCreate}
+        onOpenChange={setCreateOpen}
+        title="Take a snapshot"
+        description={`Capture “${sandbox.name}” as it is now, including its memory, device state, and root filesystem.`}
+        submitLabel={stopAfterSnapshot ? "Snapshot and Stop" : "Take Snapshot"}
+        pendingLabel="Starting…"
+        isPending={isCreating}
+        onSubmit={() => void submitCreate()}
+      >
+        <Field id="sandbox-snapshot-name" label="Name (optional)">
+          <Input
+            id="sandbox-snapshot-name"
+            value={snapshotName}
+            onChange={(event) => setSnapshotName(event.target.value)}
+            placeholder="before-upgrade"
+            autoFocus
+          />
+        </Field>
+        <CheckboxField
+          id="sandbox-snapshot-stop"
+          label="Stop after snapshot"
+          hint="Leave the sandbox stopped after its state is captured. Otherwise it resumes automatically."
+          checked={stopAfterSnapshot}
+          onCheckedChange={setStopAfterSnapshot}
+        />
+        <p className="text-xs text-muted-foreground">
+          The snapshot starts on this sandbox&apos;s agent. Export it afterward
+          to keep a copy in object storage and use it on other compatible
+          agents.
+        </p>
+      </FormDialogFrame>
 
-      <Dialog
+      <FormDialogFrame
         open={selected != null}
         onOpenChange={(open) => !open && setSelected(null)}
+        title="Fork from snapshot"
+        description={`Create a running sandbox from “${selected?.name}” with a new identity in the source sandbox's project.`}
+        submitLabel="Fork Sandbox"
+        pendingLabel="Forking…"
+        isPending={isForking}
+        disabled={!name.trim()}
+        onSubmit={() => void submitFork()}
       >
-        <DialogContent className="bg-card border-border text-foreground">
-          <DialogHeader>
-            <DialogTitle>Fork from snapshot</DialogTitle>
-            <DialogDescription>
-              Create a running sandbox from “{selected?.name}” with a new
-              identity in the source sandbox&apos;s project.
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={submitFork}>
-            <div className="space-y-2 py-4">
-              <Label htmlFor="fork-sandbox-name">Sandbox name</Label>
-              <Input
-                id="fork-sandbox-name"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                disabled={isForking}
-                autoFocus
-              />
-              <p className="text-xs text-muted-foreground">
-                {selected?.exportedAt
-                  ? "The fork can restore on any compatible agent (the snapshot is exported)."
-                  : "The fork is restored on the agent that stores this snapshot; export the snapshot to fan out across agents."}{" "}
-                Open TCP connections from the source are not portable.
-              </p>
-            </div>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setSelected(null)}
-                disabled={isForking}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" disabled={isForking || !name.trim()}>
-                {isForking && <Loader2 className="h-4 w-4 animate-spin" />}
-                Fork sandbox
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+        <Field
+          id="fork-sandbox-name"
+          label="Sandbox name"
+          hint={`${
+            selected?.exportedAt
+              ? "The fork can restore on any compatible agent (the snapshot is exported)."
+              : "The fork is restored on the agent that stores this snapshot; export the snapshot to fan out across agents."
+          } Open TCP connections from the source are not portable.`}
+        >
+          <Input
+            id="fork-sandbox-name"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            autoFocus
+          />
+        </Field>
+      </FormDialogFrame>
     </>
   );
 }

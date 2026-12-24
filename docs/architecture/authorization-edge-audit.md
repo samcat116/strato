@@ -1,8 +1,8 @@
 # Authorization Edge Audit (July 2026)
 
 > **Status**: point-in-time record of the STR-116 enforcement-edge pass; its
-> fixes landed in July 2026. The "Open findings" table reflects that date and
-> is not maintained — current invariants live in [iam](./iam.md).
+> fixes landed in July 2026. "Open findings" records what has been fixed since and
+> is not otherwise maintained — current invariants live in [iam](./iam.md).
 
 The Cedar evaluator answers correctly. Every authorization defect found during
 IAM E2E testing lived in the layer *around* it — the HTTP boundary asking the
@@ -42,7 +42,7 @@ must name to pass the gate.
 | -- | -- | -- | -- | -- |
 | `view_organization` / `view_project` / `view_ou` / `view` / `read` | `<svc>:read` | viewer+ | read | OK |
 | `download` | `image:download` | viewer+ | read | OK |
-| `list` | `<svc>:list` | viewer+ | read | OK (no call site) |
+| `list` | `<svc>:list` | viewer+ | read | retired where no call site asked it (STR-410); `floatingip:list` and `serviceaccount:list` remain |
 | `start` `stop` `restart` `pause` `resume` | `<svc>:<verb>` | operator+ | lifecycle | OK |
 | `exec` (sandbox) | `sandbox:exec` | operator+ | lifecycle | OK |
 | `create` `update` `delete` (resources) | `<svc>:<verb>` | editor+ | mutation | OK |
@@ -195,11 +195,30 @@ never joined. Nothing covered the route.
 
 ### Open findings (documented, not fixed)
 
-| Endpoint | Leaks | Notes |
-| -- | -- | -- |
-| `GET /api/organizations/:id/groups` | every group in the org, and `getMembers` discloses emails | `group:read` exists, so this is fixable the same way; identity-plane inventory rather than the project one |
-| `GET /api/organizations/:id/webhooks` | every subscription in the org, **including delivery URLs** | no `webhook:*` actions in the registry, so there is nothing to decide on yet — registering them comes first |
-| `GET /api/projects` candidate set | nothing — an under-grant | bounded by membership rows, so a binding reaching a project in an org the caller holds no membership row in is hidden from the list while the item route allows it. A bound must come from grants, not membership, or it decides silently |
+None left. The leaks once listed here are described below as fixed, and the
+weaker container gates at the end of this section are still worth revisiting.
+
+Fixed since: `GET /api/projects` took its candidates from membership rows, so a
+binding reaching a project in an organization the caller is not a member of was
+hidden from the list while the item route allowed it. The candidates now come
+from the caller's grants (`ProjectVisibility`), and a system admin's list covers
+every project, as their other lists already did (STR-410). `GET /api/organizations`
+still takes its candidates from membership but now decides `org:read` on each
+row, so a guardrail or a restricted credential narrows it like the item route.
+
+Also fixed: `GET /api/organizations/:id/groups` and the group item and member
+routes listed every group, with member emails, to any organization member. The
+group routes now decide `group:read` for reads and `group:manage` for
+mutations, on the organization (groups are not IAM nodes). Bare membership
+carries neither, so a member needs at least `viewer` to see groups. The two
+project create routes moved the same way, from `org:read` to `project:create`
+on the organization or folder the project goes in.
+
+`GET /api/organizations/:id/webhooks` returned every subscription, including
+delivery URLs, to any organization member. Webhooks, SSF streams, SCIM tokens,
+and registry pull secrets borrowed `org:read`, `org:update`, or
+`iam:setPolicy`; each now decides a `read` and a `manage` action of its own
+(STR-410).
 
 Weaker container gates worth revisiting (SUSPECT, not confirmed leaks):
 `GET /api/projects/:id/images` (`view_project` where `image` is its own node
@@ -238,8 +257,7 @@ filter, which can only ever subtract rows a per-row check has already decided.
 
 The `scope_denied` row this audit added became `credential_restricted`, and now
 covers only the surfaces that authorize by row scoping rather than by deciding
-(the identity plane, and the three handler helpers that satisfy the
-default-deny assertion without a Cedar decision) — the one credential-denial
+(the identity plane, and handlers that declare row scoping) — the one credential-denial
 class still outside the evaluator, and deliberately so, since those routes name
 no action to intersect against.
 
@@ -248,17 +266,15 @@ no action to intersect against.
 ## What still isn't structurally prevented
 
 `AuthorizationMiddleware` already fails boot on an unclassified route and fails
-the test suite on a *mutating* handler that served without evaluating any
-decision. It does **not** catch a handler that evaluates the *wrong* action, nor
-a *list* (GET) handler that filters on membership instead of the evaluator —
-`assertHandlerEvaluated` deliberately skips reads. The two guards this audit adds
-(privilege-tier table; credential-denial attribution) close the first-point and
-third-point acceptance items; a fully structural list-coverage guard — asserting
-every collection GET routes through `ProjectVisibility`/`canFilter` — remains the
-strongest available follow-up and is noted here so it is not forgotten.
+the test suite on a handler, reading or mutating, that served without evaluating
+any decision (reads since STR-410). It does **not** catch a handler that
+evaluates the *wrong* action, nor a list that decides its container and then
+returns the rows inside it without deciding each one. The two guards this audit
+adds (privilege-tier table; credential-denial attribution) close the first-point
+and third-point acceptance items.
 
-STR-115 leaves one residual of its own: an action-list restriction with no node
-scope can still reach admin *reads* through `requireSystemAdmin`, because those
-node-less platform surfaces have no action to check a restriction against. The
-honest fix is registering `platform:*` actions for them, which belongs with the
-`require*`-helper audit rather than with the credential model.
+STR-115 left one residual, closed by STR-410: an action-list restriction with no
+node scope could still reach admin *reads*, because those surfaces had no action
+to check it against. They ask `platform:*` actions on the platform node now, and
+write a decision row like everything else. See
+[`iam.md`](./iam.md#the-deployment-is-a-resource-type).

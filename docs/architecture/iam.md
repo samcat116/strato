@@ -316,9 +316,7 @@ see "Conditions are not implemented yet" below.
 - **`role_bindings` is the sole grant store.** Project user grants and group
   grants have no relational mirror tables. `user_organizations` remains
   because bare organization membership is an identity fact; its nullable
-  `role_id` is display metadata and never an authorization input. See the
-  [membership role cutover runbook](/deployment/membership-role-cutover) for
-  the preflight inventory and post-migration checks.
+  `role_id` is display metadata and never an authorization input.
 - **Which nodes have a write surface.** Org grants go through the org members
   API, project grants through the project members/groups APIs, and folder
   grants through `/api/organizations/{orgID}/ous/{ouID}/members` and
@@ -388,14 +386,44 @@ viewer   ⊂  operator  ⊂  editor  ⊂  admin
 
 | Role | Contains (illustrative) |
 |---|---|
-| `viewer` | all `*:read`, `*:list`, `image:download` |
-| `operator` | viewer + `vm:start/stop/restart/pause/resume`, `sandbox:exec` |
+| `viewer` | `*:read` except the integration reads below, `floatingip:list`, `serviceaccount:list`, `image:download` |
+| `operator` | viewer + `vm:start/stop/restart/pause/resume/migrate`, `sandbox:exec` |
 | `editor` | operator + `*:create/update/delete`, `volume:attach/snapshot/…`, `vm:viewConsole` |
-| `admin` | editor + `iam:setPolicy`, `project:transfer`, `quota:manage`, `group:manage`, `folder:create`, `agent:manage` |
+| `admin` | editor + `iam:setPolicy`, `project:transfer`, `quota:manage`, `group:manage`, `folder:create`, `agent:manage`, `webhook:*`, `ssf:*`, `scim:*`, `registrycredential:manage` |
+
+**An organization's integrations have actions of their own (STR-410).**
+Webhooks, SSF streams, and SCIM tokens are not IAM nodes, so each decides
+`<service>:read` or `<service>:manage` on the organization. Their reads are in
+`admin`, not `viewer`: a webhook URL often embeds the receiver's token,
+delivery history carries payloads from every project, and the other two
+describe how accounts are provisioned and revoked. Registry pull secrets decide
+`registrycredential:read` (`viewer`, since only the host and username come
+back) and `registrycredential:manage` (`admin`) on the project. None of these
+is implied by `org:read`, `org:update`, or `iam:setPolicy`, so a custom role or
+restricted credential that relied on those needs the new action added.
+
+**Every action in the vocabulary is one something checks (STR-410).** Ten that
+nothing asked are **retired**: `vm:list`, `sandbox:list`, `volume:list`,
+`image:list`, `network:list`, `loadbalancer:list`, `securitygroup:list`,
+`dns:list`, `volume:restore`, and `serviceaccount:impersonate`. A guardrail on
+one looked like protection and did nothing. The lists were retired rather than
+enforced because each already decides `:read` on every row; also asking `:list`
+would refuse the list to a credential that may read everything on it (STR-203).
+
+Retired actions are gone from the seeded roles, the catalog, and `can-i`. A new
+guardrail that names one is refused with the reason. A role or credential
+written with one alongside live actions sheds it, so existing automation and
+edits of older roles keep working; hand-written role text may keep the name, which
+grants nothing and is left out of the role's action list. They stay declared in the Cedar schema, in
+`IAMRoleRegistry.retiredActions`, and **must not be deleted from it**: a stored
+row that names an undeclared action fails validation, and the policy-set cache
+drops the whole row, which for a guardrail means every ceiling in it.
 
 A few actions are deliberately in **no** seeded role: `project:create` (bare
-org membership grants it), the identity-plane `user:*` set and
-`agent:updateArtifact` (reached through the tier-1 policies), and in-guest
+org membership grants it), the identity-plane `user:*` set,
+`agent:updateArtifact` and `agent:renewCredentials` (reached through the tier-1
+policies), the deployment's
+own `platform:*` set (see "The deployment is a resource type"), and in-guest
 execution — see below.
 
 Roles are **global** (one set across all resource types), not per-service;
@@ -459,8 +487,7 @@ list is consulted for GET as well as POST, and an `/actions/<verb>` subpath is
 read one segment deeper. Without the first, an exec WebSocket would be gated on
 `vm:read` — a *viewer* permission; without the second, on `vm:update`. Neither
 backstop would have complained: the verb list never fired on a GET, and the
-`assertHandlerEvaluated` check returns early for GET and for
-`.switchingProtocols`. A GET whose subpath is not a registered verb (`/status`,
+`assertHandlerEvaluated` check returns early for `.switchingProtocols`. A GET whose subpath is not a registered verb (`/status`,
 `/operations`, `/console`, snapshot listing) still reads.
 
 ### Roles are rows, defaults included (shipped with #604/#605)
@@ -583,7 +610,10 @@ the Cedar a ceiling compiles to.
 - **Bare org membership grants `org:read` and `project:create` — nothing
   else.** Org members do not implicitly see any project; all project access is
   via explicit bindings. (This deliberately reverses the pre-Cedar
-  behavior.)
+  behavior.) The create routes decide `project:create` itself, on the
+  organization or the folder the project goes in, so a guardrail forbidding
+  it or a credential without it stops a member. Membership does not carry
+  `group:read`: listing groups and their members needs `viewer` or above.
 - **Creating a resource writes an ordinary binding for the creator** in the
   same transaction — visible, listable, revocable. There is no implicit,
   un-revocable `owner` relation living on the resource. This also fixes
@@ -743,10 +773,9 @@ with the credential model.
 so they name no action for a restriction to intersect with;
 `CredentialRestrictionMiddleware` refuses a *restricted* credential any
 **mutation** there, which is what stops a `vm:read` key from minting an
-unrestricted successor at `POST /api/api-keys`. The same rule covers the three
-handler-side helpers that satisfy the default-deny assertion without a Cedar
-decision (`requireSystemAdmin`, `allowsScopelessPlatformRow`,
-`markRowScopedAuthorization`). Those refusals write a `credential_restricted`
+unrestricted successor at `POST /api/api-keys`. The same rule covers
+`markRowScopedAuthorization`, the handler-side helper that satisfies the
+default-deny assertion without a Cedar decision. Those refusals write a `credential_restricted`
 decision row naming the route and the credential, so they remain attributable
 (STR-116); they are the only credential denials without a Cedar verdict behind
 them.
@@ -793,10 +822,12 @@ A restriction belongs to the credential, not the principal, so it survives an
 impersonation: a user acting as a service account through a restricted key
 stays restricted.
 
-Still not structurally prevented: an action-list restriction with no node scope
-can still reach admin *reads* through `requireSystemAdmin`, because those
-surfaces have no action to check against. The honest fix is registering
-`platform:*` actions for them — STR-116's audit, not this issue.
+Admin surfaces are covered too (STR-410). They ask `platform:*` actions, so an
+administrator's `vm:read` key no longer reaches the audit log. A key that should
+read it names `platform:readAuditEvents`, or uses `read`. **This is a
+tightening**: a key with an action list and no node scope used to reach every
+admin read. A node-scoped key never reaches one, since the platform is in no
+subtree.
 
 ### The workload registry (issue #491)
 
@@ -810,8 +841,7 @@ never parsed for claims — to what it names:
   trust-domain/path rules and then registered; a URI registered to a
   different principal is rejected even with a valid agent path.
 - **`service_account`** — a workload authenticating as a `ServiceAccount`, a
-  project-scoped resource (`serviceaccount:*` actions, including
-  `serviceaccount:impersonate` in the admin role) that is also a Cedar
+  project-scoped resource (`serviceaccount:*` actions) that is also a Cedar
   principal. Its project role is an ordinary guardrail-checked binding
   (`PUT /api/service-accounts/{id}/project-role`).
 - **`workload`** — a directly registered customer workload; the registration
@@ -888,11 +918,18 @@ and `req.can` / `req.authorize` / `req.canFilter` and the default-deny
 middleware all ask for it rather than for a `User`. The evaluator itself
 needed no change — it has taken a typed `IAMPrincipal` since #491.
 
-Two surfaces stay user-only, and say so with a 403 rather than a confusing
-401: the **self-scoped identity plane** (`/api/api-keys`, `/api/users/me`,
-`/api/oauth` — "my keys" has no referent for a service account) and
-**`requireSystemAdmin()`**, since system administrator is a property of a user
-record. A machine principal's organization scope, for the collection-level
+A handler that needs a user record refuses a workload credential with a 403
+that names the reason, never a 401: the credential was accepted, and a client
+that answers 401 by minting a fresh token would retry forever.
+`AuthorizationMiddleware` enforces this for every route it classifies, by
+translating a handler's 401 for a request that carries a verified JWT-SVID
+(STR-410).
+
+Two surfaces stay user-only by design: the **self-scoped identity plane**
+(`/api/api-keys`, `/api/users/me`, `/api/oauth` — "my keys" has no referent for
+a service account) and
+**the platform's own surfaces** (`requirePlatformAction`), since system
+administrator is a property of a user record. A machine principal's organization scope, for the collection-level
 "are you anyone in this org" checks, comes from where it was registered — a
 service account's project's organization, or a workload registration's
 organization — never from membership, which machine principals do not have.
@@ -917,19 +954,12 @@ change to the façade's initiator fallback.
 
 Off by default (`SPIFFE_JWT_SVID_AUTH_ENABLED`): it widens the credential
 surface from mTLS-only to bearer tokens accepted, which is an operator's
-decision. Requires `SPIRE_ENABLED` and `SPIRE_SERVER_API_ADDRESS`. Identities
-in **per-org trust domains** are not accepted yet — the control plane only
-holds the platform domain's JWT authorities — so those workloads continue on
-X.509 mTLS.
+decision. Requires `SPIRE_ENABLED` and `SPIRE_SERVER_API_ADDRESS`. Only
+identities in the configured trust domain are accepted, because the control
+plane holds only that domain's JWT authorities.
 
-On the agent side, `WorkloadAPISPIFFEClient` implements the full JWT-SVID
-profile (`FetchJWTSVID` / `FetchJWTBundles` / `ValidateJWTSVID`); the
-file-based SVID source refuses all three rather than pretending an empty
-answer is a valid one.
-
-Still future: per-org trust domains for JWT-SVID auth, and the impersonation
-*flow* (minting short-lived credentials) behind the already-modeled
-`serviceaccount:impersonate` permission.
+Still future: the impersonation flow (minting short-lived credentials as a
+service account), which brings an action of its own when it ships.
 
 ### Guest identities (issue #496)
 
@@ -943,12 +973,8 @@ bindings as any other machine principal.
 
 **A VM is that principal today (STR-55).** Every VM is registered under
 `spiffe://<trust-domain>/vm/<vm-id>` (the id lowercased) in its create
-transaction, and the row is cascade-deleted with the VM. The trust domain is the
-organization's own when per-org trust domains are enabled and that domain is one
-the control plane would accept identities from, else the platform domain — a
-**degraded** fallback, not an equivalent one. The choice is made once and the URI
-never moves, so turning `SPIRE_ORG_TRUST_DOMAINS_ENABLED` on later leaves
-existing VMs on the platform domain until a migration re-issues them. The VM's
+transaction, and the row is cascade-deleted with the VM. The trust domain is
+the platform's, for every organization, and the URI never moves. The VM's
 SPIFFE ID is published to the guest through the instance metadata service:
 publishable precisely because it is a *name*. STR-57 now lets the hosting agent
 obtain a short-lived bearer credential naming that same principal through a
@@ -1181,7 +1207,7 @@ pieces that matter:
   bindings the slice deliberately skipped. Cedar-side failures are verdicts of
   their own (`skipped`, `error`) — a replica that never compiled its set shows
   up as a wall of `skipped` rows, not silence.
-- **`GET /api/iam/decision-logs`** (system-admin only) and `/summary`, which
+- **`GET /api/iam/decision-logs`** (`platform:readDecisions`) and `/summary`, which
   buckets decisions by canonical action, verdict, and tier over a bounded
   window (`?sinceHours`, default 24 — the log takes a row per check, so an
   unbounded `GROUP BY` would scan the whole retention window), are how the
@@ -1258,18 +1284,9 @@ caller rows they hold a real grant on. So a bound has to come from the
 caller's grants (`ProjectVisibility`) wherever the gate can see further than
 membership does.
 
-What legitimately remains admin-conditional in controllers, in exactly two
+What legitimately remains outside the evaluator in controllers, in exactly two
 shapes:
 
-- **Admin-only platform surfaces** (hierarchy validate/repair, audit events,
-  decision logs, workload identity, the policy-set version, org listing, user
-  invites, scopeless quota/pool/enrollment/agent rows): these have no node in
-  the IAM tree to attach a policy to. They gate through
-  `req.requireSystemAdmin()`, which can only deny, never widen, and which
-  marks the decision so the admin audit trail and the default-deny handler
-  assertion both see it. Its list-side companion,
-  `req.allowsScopelessPlatformRow()`, returns the same verdict as a Bool for
-  the one-row-at-a-time case.
 - **Rows scoped to their initiator**: `GET /api/operations/:id` after the
   underlying resource is deleted, and `/api/api-keys`. Row scoping, declared
   with `req.markRowScopedAuthorization()`.
@@ -1288,7 +1305,7 @@ shapes:
   forbidding `project:read` narrows an admin's list exactly as it does anyone
   else's.
 
-Nothing else reads `User.isSystemAdmin`. The two business-rule exemptions that
+Nothing else decides access from `User.isSystemAdmin`. The two business-rule exemptions that
 used to — an agent hosting another tenant's workloads, and explicit
 agent-artifact overrides — are policy now (see below), and the identity plane
 is an ordinary resource type.
@@ -1321,13 +1338,51 @@ Consequences worth knowing:
   resource side is a type rather than a container.
 - `GET /api/users` filters per row on `user:read` like every other list
   endpoint, so a non-admin gets a 200 listing themselves rather than a 403.
-- `POST /api/users` (invite) stays on `requireSystemAdmin()`: the record does
-  not exist yet and a user has no container to check instead.
+- `POST /api/users` (invite) is `platform:inviteUser` on the platform node: the
+  record does not exist yet and a user has no container to check instead.
 - In the entity slice a self-check merges principal and resource into one
   entity. Two entries under one UID would shadow `systemAdmin` and
   `memberOfOrgs` and silently break both tier-1 policies. Conversely, a user
   standing as the resource must carry those required attributes too, or the
   whole entity store fails schema validation and the check fails closed.
+
+### The deployment is a resource type
+
+Some surfaces belong to the installation and to no organization. They used to
+read `isSystemAdmin` in the controller, which wrote no decision row and gave a
+credential restriction nothing to intersect with. They are ordinary decisions
+now (STR-410), on `IAMNode.platform`: a parentless singleton (`Platform` in
+Cedar) with no table behind it.
+
+| Action | Surface |
+| -- | -- |
+| `platform:readAuditEvents` | `GET /api/audit-events` |
+| `platform:readDecisions` | `GET /api/iam/decision-logs`, its `/summary`, and `GET /api/iam/policy-set/version` |
+| `platform:readHierarchy`, `platform:repairHierarchy` | `/api/hierarchy/validate`, `/api/hierarchy/repair` |
+| `platform:readOrganizations` | `GET /api/organizations/all` |
+| `platform:inviteUser` | `POST /api/users` |
+| `platform:readWorkloadIdentities`, `platform:manageWorkloadIdentities` | `/api/workload-registrations`, `GET /api/workload-identity` |
+| `platform:manageFloatingIPPools` | changing a floating IP pool that has no organization |
+| `platform:manageInboundDNS` | `PUT /api/dns-zones/{id}/inbound` |
+
+Handlers ask through `req.requirePlatformAction(_:)`.
+
+**A row with no organization is decided here too, on its own action**:
+`agent:*` for an agent or enrollment from before scoping, `quota:read` and
+`quota:manage` for a quota with no scope, `floatingip:read` and
+`floatingip:list` for a pool, and `operation:read` for an operation whose
+resource is gone. The list and the item route therefore give one answer.
+
+Only the tier-1 `platform-system-admin` policy permits anything on this node,
+and that is structural:
+
+- Nothing can be bound, attached, or scoped to it. A request that names
+  `platform` as a node type is refused, and an authored policy that pins it is
+  outside every owner's subtree.
+- A role, guardrail or authored policy that lists a `platform:*` action is
+  refused, and the action catalog leaves them out. A role grants on its node and beneath, and a
+  guardrail forbids there; the platform is beneath nothing. As with `user:*`,
+  **guardrails cannot ceiling these**. A credential restriction can.
 
 ### Agent restrictions as policy
 
@@ -1342,7 +1397,8 @@ guardrail can move them:
   hierarchy overhaul), a delegated org admin must not force-offline,
   deregister, or restart an agent carrying another tenant's workloads. Being a
   `forbid`, it beats every `permit` — `platform-system-admin` included, which
-  is why it names `!principal.systemAdmin` explicitly.
+  is why it exempts system admins explicitly. Service accounts and workloads are
+  never exempt.
 
   `Agent.hostsForeignWorkloads` costs a workload inventory, so the entity-slice
   loader fills the attribute in only for the actions
@@ -1363,6 +1419,12 @@ guardrail can move them:
   gets its own name rather than riding along inside it. No seeded role carries
   it (`IAMRoleRegistry.systemAdminOnlyActions`), leaving `platform-system-admin`
   as the only thing that grants it today.
+- **`agent:renewCredentials`** — a distinct action for giving a registered node
+  a new SPIRE identity (STR-424), for the same reason. Whoever redeems the
+  result can act as the node and read the configuration of every workload placed
+  on it. Placement ignores folders, so those workloads can belong to projects
+  that a folder admin with `agent:manage` has no access to. The
+  foreign-workloads forbid covers it too.
 
 ### Enforcement path (shipped with #482)
 
@@ -1379,20 +1441,19 @@ a route is registered without one, in every environment — adding an endpoint
 forces a classification decision, and the whole test suite enforces it.
 
 For handler-checked routes the middleware also asserts, after the handler
-runs, that a successful **mutating** request actually evaluated a decision
-(`req.can`, the evaluator, or an explicit `req.requireSystemAdmin()` /
-`req.markRowScopedAuthorization()` declaration) — a hard 500 under
-`.testing`, an error log in production. Reads are not asserted: list
-endpoints legitimately evaluate nothing when their row scoping matches no
-rows.
+runs, that a successful request actually evaluated a decision (`req.can`, the
+evaluator, or an explicit `req.markRowScopedAuthorization()` /
+`req.markUndecidedRead()` declaration) — a hard 500 under `.testing`, an error
+log in production. Reads are asserted like
+mutations (STR-410). An empty `canFilter` batch counts as decided, so a list
+that matched no rows is not mistaken for a forgotten check;
+`markUndecidedRead()` is only for reference data that describes the software.
 
 The system-admin bypass is re-expressed as the `platform-system-admin` tier-1
 policy, so it flows through the evaluator and appears in decision logs
 instead of skipping authorization entirely — which also means guardrail
-forbids bind system admins. (Decision-log coverage of admin activity is near
-but not total: the deliberately admin-only surfaces gate via
-`req.requireSystemAdmin()`, which flags the audit trail but writes no
-decision row.)
+forbids bind system admins. The deployment's own surfaces are decided the same
+way, on the platform node, so every admin allow leaves a decision row.
 
 Two enforcement details worth naming:
 
@@ -1402,21 +1463,22 @@ Two enforcement details worth naming:
   guardrails: a `forbid (… resource in Organization::"X")` silently stops
   matching below the break while an in-chain binding still permits. The
   evaluator denies such checks outright, loudly, before evaluation — system
-  admins included; repair goes through the admin-only hierarchy
-  validate/repair surface. The two rootless-by-design shapes — the
-  organization itself and a global network (no project, no site) — evaluate
-  normally.
+  admins included; repair goes through the hierarchy validate/repair surface,
+  which is decided on the platform node. The three rootless-by-design shapes
+  (an organization, a user record, and the platform) evaluate normally.
 - **Unmatched paths return 403, not 404**: a request outside every route
   class is denied by the middleware before Vapor's router can 404 it. A
   deliberate default-deny consequence (and mild enumeration hardening).
-- **A VM named in a request *body* answers 404 for both "absent" and
-  "forbidden"** (issue #881). The subject of a route (`/api/vms/{id}`) keeps
+- **A VM or sandbox named in a request *body* answers 404 for both "absent"
+  and "forbidden"** (issue #881, STR-410). The subject of a route (`/api/vms/{id}`) keeps
   the ordinary split — the caller was handed that id, and a `403` there tells
   them nothing the route did not. But an id a caller may put in *any* body —
   volume attach, security-group attach *and detach*, and floating-IP attach
   all take a `vmId` — is sweepable, and the lookup necessarily precedes the
   check, so `404` vs `403` would be an existence oracle over another project's
-  VMs. Those four sites go through `Request.reachableVM(_:action:)`; the
+  VMs. Those four sites go through `Request.reachableVM(_:action:)`, and the
+  `sandboxId` that security-group attach and detach also accept goes through
+  its twin, `Request.reachableSandbox(_:action:)`; the
   same reasoning already governs `LogicalNetworkService.resolveForWorkloadCreate`
   and VM create's `securityGroupIds`, which scope the lookup to the caller's
   project and report plain not-found. The cost is that a caller who can *see*
@@ -1425,13 +1487,6 @@ Two enforcement details worth naming:
   distinction for operators. Refusals *behind* the check may still be specific
   — see the ordering rule in `ProjectContainment`. Pinned by
   `VMAttachTargetDisclosureTests`.
-  - **The rule is not yet general.** Security-group attach/detach also accepts
-    a `sandboxId`, and that branch still resolves through
-    `Request.authorizedSandbox` — `404` absent, `403` forbidden, the same
-    oracle one body field over. The threat model does not differ; only the
-    scope of #881 did, which was written against VMs. A reader applying the
-    bullet above to `attachSecurityGroup` should expect the VM half only until
-    sandbox parity lands.
 - **A project named in a create body is checked for existence *after* the
   permission check** (issue #1049). All seven project-scoped creates — VM,
   sandbox, volume, network, security group, floating IP, DNS zone — resolve

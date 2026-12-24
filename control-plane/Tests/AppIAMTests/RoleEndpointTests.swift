@@ -58,7 +58,7 @@ final class RoleEndpointTests {
     private func createBody(
         name: String,
         org: Organization,
-        actions: [String]? = ["vm:read", "vm:list"],
+        actions: [String]? = ["vm:read", "vm:stop"],
         cedarText: String? = nil,
         id: UUID? = nil
     ) -> RoleController.CreateRoleRequest {
@@ -108,7 +108,7 @@ final class RoleEndpointTests {
             let role = try await createRole(
                 createBody(name: "vm-reader", org: fixture.org), token: fixture.token, on: app)
 
-            #expect(role.actions == ["vm:list", "vm:read"])
+            #expect(role.actions == ["vm:read", "vm:stop"])
             #expect(role.managed == false)
             #expect(role.ownerType == .organization)
             #expect(role.cedarText == RoleDescriptor.canonicalPermitText(id: role.id, actions: role.actions))
@@ -613,7 +613,7 @@ final class RoleEndpointTests {
                     // gated on read of the node, and `cedarText` can describe
                     // the org's security posture.
                     let listedOrgRole = listed.roles.first { $0.id == orgRole.id }
-                    #expect(listedOrgRole?.actions == ["vm:list", "vm:read"])
+                    #expect(listedOrgRole?.actions == ["vm:read", "vm:stop"])
                     let raw = res.body.string
                     #expect(!raw.contains("cedarText"))
                     #expect(!raw.contains("context.grants"))
@@ -718,7 +718,11 @@ final class RoleEndpointTests {
                     #expect(res.status == .ok)
                     let catalog = try res.content.decode(RoleController.ActionCatalogResponse.self)
                     let all = catalog.services.flatMap(\.actions)
-                    #expect(Set(all.map(\.action)) == IAMRoleRegistry.allActions)
+                    // A role cannot carry a platform action, so the catalog that
+                    // role editors pick from leaves them out.
+                    #expect(
+                        Set(all.map(\.action))
+                            == IAMRoleRegistry.allActions.subtracting(IAMRoleRegistry.platformActions))
                     #expect(catalog.services.map(\.service) == catalog.services.map(\.service).sorted())
 
                     let vmRead = all.first { $0.action == "vm:read" }

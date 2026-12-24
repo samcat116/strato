@@ -1,0 +1,86 @@
+name: Swift Build Cache
+
+# Publishes debug `--build-tests` folders for the agent and control plane from
+# main, so a Claude cloud session can start from them instead of compiling every
+# dependency (see docs/agents/cloud-sessions.md).
+#
+# This is not a check: nothing gates on it, and a stale or missing cache only
+# means a slower first build. scripts/swift-build-cache.sh explains why the
+# checkout path, Swift location and packages below must match a cloud session's.
+on:
+  schedule:
+    - cron: "23 8 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: swift-build-cache
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build and Publish
+    if: github.repository == 'samcat116/strato' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CHECKOUT: /home/user/strato
+      TAG: swift-build-cache
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Clone at the path cloud sessions use
+        run: |
+          sudo mkdir -p "$CHECKOUT"
+          sudo chown -R "$USER" /home/user
+          git clone --depth 1 "https://github.com/$GITHUB_REPOSITORY" "$CHECKOUT"
+
+      # The hosted image carries SDKs this job never uses, and the two builds
+      # plus their archives need about 25 GB.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          df -h /
+
+      # Remote setup installs the same Swift release to the same place. The
+      # hosted image ships a newer Swift, which startup.sh would accept and every
+      # cloud session's `restore` would then refuse, so it goes first.
+      - name: Install Swift and build dependencies
+        run: |
+          sudo rm -rf /usr/share/swift /usr/local/bin/swift /usr/local/bin/swiftc \
+            /usr/local/lib/libsourcekitdInProc.so
+          sudo CLAUDE_CODE_REMOTE=true "$CHECKOUT/.claude/hooks/startup.sh"
+          sudo apt-get install -y libjemalloc-dev libxml2-dev liblzma-dev zlib1g-dev pkg-config zstd
+          version="$(sed -n 's/^SWIFT_VERSION="\(.*\)"$/\1/p' "$CHECKOUT/.claude/hooks/startup.sh")"
+          expected="/opt/swift-$version-RELEASE-ubuntu24.04/usr/bin/swift-driver"
+          actual="$(readlink -f "$(command -v swift)")"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::swift is $actual; cloud sessions use $expected"
+            exit 1
+          fi
+
+      - name: Build agent
+        working-directory: /home/user/strato/agent
+        run: swift build --build-tests -j 4 --force-resolved-versions
+
+      - name: Build control plane
+        working-directory: /home/user/strato/control-plane
+        run: swift build --build-tests -j 4 --force-resolved-versions
+
+      - name: Pack
+        run: |
+          "$CHECKOUT/scripts/swift-build-cache.sh" pack "$RUNNER_TEMP/cache"
+
+      # SHA256SUMS goes last: a restore that races this step fails its checksum
+      # and falls back to a normal build.
+      - name: Publish
+        run: |
+          cd "$RUNNER_TEMP/cache"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease \
+              --title "Swift build cache" \
+              --notes "Prebuilt debug build folders for cloud development sessions. Not a Strato release."
+          find . -type f ! -name SHA256SUMS -print0 |
+            xargs -0 gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber SHA256SUMS

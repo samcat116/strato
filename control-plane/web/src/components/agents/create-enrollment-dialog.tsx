@@ -1,5 +1,6 @@
 "use client";
 
+import { CopyableCode } from "@/components/ui/copyable-code";
 import {
   DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
 
@@ -9,7 +10,6 @@ import { errorMessage } from "@/lib/errors";
 
 import { useEffect,
   useState } from "react";
-import { Copy, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -55,7 +55,6 @@ export function CreateEnrollmentDialog({
   const [siteId, setSiteId] = useState("");
   const [expirationHours, setExpirationHours] = useState("24");
   const [enrollment, setEnrollment] = useState<AgentEnrollment | null>(null);
-  const [copied, setCopied] = useState(false);
 
   // Every org has at least a default site, so the common case is a single
   // option — preselect it so the operator only has to name the agent. With
@@ -103,14 +102,6 @@ export function CreateEnrollmentDialog({
     }
   };
 
-  const handleCopy = async () => {
-    if (!enrollment?.bootstrapCommand) return;
-    await navigator.clipboard.writeText(enrollment.bootstrapCommand);
-    setCopied(true);
-    toast.success("Bootstrap command copied to clipboard");
-    setTimeout(() => setCopied(false), 2000);
-  };
-
   const handleClose = () => {
     onOpenChange(false);
     // Reset state after close animation
@@ -119,7 +110,6 @@ export function CreateEnrollmentDialog({
       setSiteId("");
       setExpirationHours("24");
       setEnrollment(null);
-      setCopied(false);
     }, 200);
   };
 
@@ -141,33 +131,14 @@ export function CreateEnrollmentDialog({
 
         {enrollment ? (
           <div className="space-y-4 py-4 min-w-0">
-            <div className="p-4 bg-background rounded-lg border border-border">
-              <Label className="text-muted-foreground text-sm">
-                Bootstrap the node (install, SPIRE attestation, agent join, host
-                telemetry) with one command:
-              </Label>
-              <div className="flex items-start gap-2 mt-2">
-                <code className="flex-1 min-w-0 p-2 bg-gray-950 rounded text-sm text-green-400 font-mono whitespace-pre-wrap break-all">
-                  {enrollment.bootstrapCommand}
-                </code>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="border-input shrink-0"
-                  onClick={handleCopy}
-                >
-                  {copied ? (
-                    <Check className="h-4 w-4 text-success" />
-                  ) : (
-                    <Copy className="h-4 w-4" />
-                  )}
-                </Button>
-              </div>
-              <p className="text-sm text-muted-foreground mt-2">
-                Starts spire-agent with the one-time join token, waits for the
-                node&apos;s SVID, then joins the control plane over mTLS.
-              </p>
-            </div>
+            <CopyableCode
+              label="Bootstrap the node (install, SPIRE attestation, agent join, host telemetry) with one command:"
+              value={enrollment.bootstrapCommand}
+              copyLabel="Copy bootstrap command"
+              toastMessage="Bootstrap command copied to clipboard"
+              wrap
+              hint="Starts spire-agent with the one-time join token, waits for the node's SVID, then joins the control plane over mTLS."
+            />
 
             <div className="p-4 bg-background rounded-lg border border-border space-y-3">
               <div className="flex flex-col gap-1 min-w-0">

@@ -21,9 +21,9 @@ import Vapor
 //    canonical action and IAM node derived from the route metadata (VMs and sandboxes —
 //    handlers keep their finer checks as defense in depth).
 //  - **handlerChecked**: authenticated here, authorized in the handler
-//    through the evaluator. The middleware asserts after the fact that a
-//    mutating handler actually evaluated a decision, so a forgotten check
-//    fails the test suite instead of silently serving.
+//    through the evaluator. The middleware asserts after the fact that the
+//    handler actually evaluated a decision, so a forgotten check fails the
+//    test suite instead of silently serving.
 //
 // A route that matches no class is denied outright, and `assertAllRoutesClassified`
 // fails boot if a route is registered without one — adding an endpoint forces
@@ -77,6 +77,7 @@ struct AuthorizationMiddleware: AsyncMiddleware {
                 "retry-placement": "vm:start",
                 "pause": "vm:pause", "resume": "vm:resume", "exec": "vm:exec",
                 "run": "vm:runCommand",
+                "migrate": "vm:migrate",
             ]
         ),
         GuardedResource(
@@ -111,13 +112,13 @@ struct AuthorizationMiddleware: AsyncMiddleware {
 
     /// Route prefixes whose handlers authorize through the evaluator
     /// (`req.can` / `req.authorize` with a canonical action and IAM node, or
-    /// `req.requireSystemAdmin()` for the deliberately admin-only surfaces).
+    /// `req.requirePlatformAction()` for the deployment's own surfaces).
     private static let handlerCheckedPrefixes = [
         // Identity plane. A user record is a Cedar resource (`IAMNodeType.user`),
         // so reading, updating and deleting one is an ordinary evaluator check:
         // `platform-user-self` for your own record, `platform-system-admin` for
-        // anyone else's. Only `POST /api/users` (invite) stays on the admin gate,
-        // having no record yet to name. `/api/users/register` is public and is
+        // anyone else's. `POST /api/users` (invite) has no record yet to name, so
+        // it is decided on the platform node. `/api/users/register` is public and is
         // matched earlier.
         "/api/users",
         "/api/organizations",
@@ -164,6 +165,8 @@ struct AuthorizationMiddleware: AsyncMiddleware {
         // `/agent/desired-state-history` public too.
         let exactPublic: Set<String> = [
             "/api/docs", "/api/openapi.yaml", "/agent/desired-state", "/agent/update/v1",
+            // Authenticates its own deployment token in the handler.
+            DNSZoneExportController.path,
             // The wrapper has no secret; the bootstrap exchange authenticates
             // its own short-lived `enroll_v1_` bearer in the handler.
             "/api/agent-enrollments/install", "/api/agent-enrollments/bootstrap",
@@ -288,45 +291,65 @@ struct AuthorizationMiddleware: AsyncMiddleware {
             // principal has none of — so there is nothing here to scope to, and
             // letting one through would fall into handlers that assume a user.
             if request.auth.get(User.self) == nil {
-                throw Abort(
-                    .forbidden,
-                    reason: "This endpoint is only available to user principals, not workload credentials")
+                throw Abort(.forbidden, reason: Self.userPrincipalRequiredReason)
             }
             return try await next.respond(to: request)
         case .resource(let resource):
             try await checkResourcePermissions(
                 request: request, principal: principal, resource: resource)
-            return try await next.respond(to: request)
+            return try await Self.respondToPrincipal(request, chainingTo: next)
         case .handlerChecked:
-            let response = try await next.respond(to: request)
+            let response = try await Self.respondToPrincipal(request, chainingTo: next)
             try Self.assertHandlerEvaluated(request: request, response: response)
             return response
         }
     }
 
-    /// The structural backstop for handler-checked routes: a *mutating*
-    /// request that succeeded without any evaluator decision is a handler that
-    /// forgot its authorization check. Under `.testing` that is a hard 500 so
+    /// Runs the handler, answering `403` where it answers `401` to a workload
+    /// credential (STR-410).
+    ///
+    /// Many handlers open with `req.auth.require(User.self)`, or reach a helper
+    /// that does, and a missing user there is a `401`. For a request that
+    /// presented a verified JWT-SVID that is the wrong answer: the credential
+    /// was accepted, so a client that reacts to `401` by fetching a fresh token
+    /// retries forever. What is true is that the endpoint needs a user, which
+    /// is a `403`, the same answer the `.loginOnly` class gives.
+    ///
+    /// Decided here rather than at each handler so that a new handler cannot
+    /// bring the `401` back.
+    private static func respondToPrincipal(
+        _ request: Request, chainingTo next: AsyncResponder
+    ) async throws -> Response {
+        do {
+            return try await next.respond(to: request)
+        } catch let error as any AbortError where error.status == .unauthorized && request.isWorkloadAuthenticated {
+            throw Abort(.forbidden, reason: userPrincipalRequiredReason)
+        }
+    }
+
+    private static let userPrincipalRequiredReason =
+        "This endpoint is only available to user principals, not workload credentials"
+
+    /// The structural backstop for handler-checked routes: a request that
+    /// succeeded without any evaluator decision is a handler that forgot its
+    /// authorization check. Under `.testing` that is a hard 500 so
     /// the test suite catches it on the spot; in production it serves (the
     /// handler already ran — denying now would not undo it) but logs at error
     /// level so it cannot pass unnoticed.
     ///
-    /// Reads are not asserted: list endpoints legitimately evaluate nothing
-    /// when their per-row scoping matches no rows, and object reads on the
-    /// mapped resources are covered by the middleware itself.
+    /// Reads are asserted too (STR-410): a list that filters on membership, or
+    /// a read that returns a row nobody decided, is the defect #870 and STR-113
+    /// kept finding by hand. A list scoped through `canFilter` or
+    /// `ProjectVisibility` counts as decided when it matches no rows; a read
+    /// that needs no decision says so with `markUndecidedRead()`.
     private static func assertHandlerEvaluated(request: Request, response: Response) throws {
-        switch request.method {
-        case .GET, .HEAD, .OPTIONS:
-            return
-        default:
-            break
-        }
+        guard request.method != .OPTIONS else { return }
         guard response.status.code < 400, response.status != .switchingProtocols else { return }
         guard !request.iamAuthState.decisionEvaluated.withLockedValue({ $0 }) else { return }
 
         let route = request.secretSafeLogPath
         request.logger.error(
-            "Mutating handler served without an authorization decision",
+            "Handler served without an authorization decision",
             metadata: [
                 "http.route": .string(route),
                 "path": .string(route),
@@ -368,6 +391,10 @@ struct AuthorizationMiddleware: AsyncMiddleware {
         if resource.nodeType == .virtualMachine, pathComponents.count >= 4, pathComponents[3] == "exec-sessions" {
             return method == .GET ? "vm:read" : (method == .POST ? "vm:exec" : nil)
         }
+        // Cancelling a live migration takes what starting one takes (STR-13).
+        if resource.nodeType == .virtualMachine, pathComponents.count >= 4, pathComponents[3] == "migrations" {
+            return method == .GET ? "vm:read" : (method == .POST ? "vm:migrate" : nil)
+        }
 
         // The verb this path names, if any — read once and consulted by both
         // GET and POST (issue #804).
@@ -397,8 +424,8 @@ struct AuthorizationMiddleware: AsyncMiddleware {
             // branch already had to guard against. Both of this middleware's
             // backstops are blind to that shape: the verb list below never
             // fires on a GET, and `assertHandlerEvaluated` returns early for
-            // GET and for `.switchingProtocols`, so a WebSocket handler that
-            // forgot its own check would not fail the suite either. Nothing
+            // `.switchingProtocols`, so a WebSocket handler that forgot its own
+            // check would not fail the suite either. Nothing
             // else changes — a GET whose subpath is not a registered verb
             // (`/status`, `/operations`, `/console`, snapshot listing) still
             // reads.

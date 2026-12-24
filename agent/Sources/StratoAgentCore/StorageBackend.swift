@@ -88,14 +88,6 @@ public protocol StorageBackend: Actor {
     ) async throws
         -> DiskAttachment
 
-    /// Materializes an image artifact at an explicit backend-owned path.
-    /// `artifactKind` selects the typed source (`.diskImage` for QEMU or
-    /// `.rootfs` for Firecracker). Hypervisor drivers never call this directly;
-    /// managed-volume creation is the single image-to-disk path.
-    func materializeDisk(
-        at path: String, from imageInfo: ImageInfo, format: DiskFormat, artifactKind: ArtifactKind
-    ) async throws -> DiskAttachment
-
     /// Adopts bytes that predate managed-volume host layout. The supplied path
     /// is accepted only together with a control-plane-issued volume identity;
     /// implementations must preserve the existing bytes and make that identity

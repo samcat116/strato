@@ -1,25 +1,23 @@
 "use client";
 
-import { useState, useRef } from "react";
-import {
-  ArrowDownToLine,
-  Info,
-  Link as LinkIcon,
-  Star,
-  Upload,
-  X,
-} from "lucide-react";
+import { useRef, useState, type FormEvent } from "react";
+import { FileUp, HardDrive, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
-  DialogClose,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { DialogForm } from "@/components/ui/dialog-form";
+import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
+import { Field } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { UploadProgress } from "@/components/images/upload-progress";
 import { useCreateImageFromURL, useUploadImage } from "@/lib/hooks/use-images";
 import {
   CLOUD_IMAGE_DISTROS,
@@ -27,19 +25,20 @@ import {
   type CloudImageDistro,
   type CloudImageVersion,
 } from "@/lib/cloud-images";
+import { errorMessage } from "@/lib/errors";
 import { formatMemory } from "@/lib/format-bytes";
 import { cn } from "@/lib/utils";
 import type { CPUArchitecture } from "@/types/api";
 import {
   IMAGE_ARCHITECTURES as ARCHITECTURES,
   IMAGE_DISK_FORMATS as DISK_FORMATS,
-  IMAGE_UPLOAD_ACCENT as ACCENT,
-  IMAGE_UPLOAD_FIELD_CLASS as FIELD_CLASS,
-  IMAGE_UPLOAD_LABEL_CLASS as LABEL_CLASS,
   imageFormatFromURL as guessFormatFromURL,
   isValidImageChecksum as isValidChecksum,
   type ImageFormatChoice as FormatChoice,
 } from "@/lib/image-upload-model";
+
+/** A shared minimum height keeps the dialog still between tabs. */
+const TAB_PANEL = "space-y-4 sm:min-h-72";
 
 interface UploadImageDialogProps {
   projectId: string;
@@ -137,7 +136,7 @@ export function UploadImageDialog({
   let hint: string;
   if (tab === "upload") {
     disabled = !selectedFile;
-    submitLabel = "Upload image";
+    submitLabel = "Upload Image";
     hint = !selectedFile
       ? "Select a disk image to continue"
       : format === "auto"
@@ -145,7 +144,7 @@ export function UploadImageDialog({
         : `${format} · ${architecture}`;
   } else if (tab === "url") {
     disabled = !urlValid || !name || !checksumValid;
-    submitLabel = "Import from URL";
+    submitLabel = "Import Image";
     hint = !urlValid
       ? "Enter a valid image URL"
       : !checksumValid
@@ -155,7 +154,7 @@ export function UploadImageDialog({
           : `Detected ${guessedFormat} · ${architecture}`;
   } else {
     disabled = !selectedDistro || !selectedCatalogURL;
-    submitLabel = "Download image";
+    submitLabel = "Download Image";
     hint =
       selectedDistro && selectedVersion
         ? selectedCatalogURL
@@ -175,13 +174,14 @@ export function UploadImageDialog({
       setOpen(false);
       onSuccess?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Something went wrong");
+      setError(errorMessage(err, "Failed to add image"));
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault();
     if (disabled || isSubmitting) return;
 
     if (tab === "upload" && selectedFile) {
@@ -226,128 +226,81 @@ export function UploadImageDialog({
     }
   };
 
-  // --- Shared pieces ---------------------------------------------------------
-
-  const archToggle = (
-    <div className="flex gap-2">
-      {ARCHITECTURES.map((arch) => {
-        const on = architecture === arch;
-        return (
-          <button
-            key={arch}
-            type="button"
-            onClick={() => setArchitecture(arch)}
-            style={on ? { borderColor: ACCENT } : undefined}
-            className={cn(
-              "flex h-[38px] flex-1 items-center justify-center gap-2 rounded-[9px] border font-mono text-[12.5px] font-semibold transition",
-              on
-                ? "bg-[#eef4fd] text-[#1f5aa8] dark:bg-[#3c87dd]/15 dark:text-[#8ab7ec]"
-                : "border-input bg-card text-muted-foreground hover:border-ring",
-            )}
-          >
-            <span
-              className="h-[7px] w-[7px] rounded-full"
-              style={{ background: on ? ACCENT : "var(--input)" }}
-            />
+  const architectureField = (id: string) => (
+    <Field id={id} label="Architecture">
+      <NativeSelect
+        id={id}
+        value={architecture}
+        onChange={(e) => setArchitecture(e.target.value as CPUArchitecture)}
+      >
+        {ARCHITECTURES.map((arch) => (
+          <option key={arch} value={arch}>
             {arch}
-          </button>
-        );
-      })}
-    </div>
+          </option>
+        ))}
+      </NativeSelect>
+    </Field>
   );
-
-  const tabDefs = [
-    { key: "upload", label: "Upload disk", icon: Upload },
-    { key: "url", label: "From URL", icon: LinkIcon },
-    { key: "popular", label: "Popular images", icon: Star },
-  ];
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
-        <Button className="bg-primary hover:bg-primary/90">
+        <Button>
           <Upload className="h-4 w-4" />
           Add Image
         </Button>
       </DialogTrigger>
 
-      <DialogContent
-        size="xl"
-        showCloseButton={false}
-        className="flex max-h-[calc(100vh-64px)] flex-col gap-0 overflow-hidden rounded-2xl border-border bg-card p-0 text-foreground"
-      >
-        {/* header */}
-        <DialogHeader className="flex-row items-start gap-3.5 space-y-0 px-[22px] pt-5 text-left">
-          <div className="flex h-[38px] w-[38px] flex-none items-center justify-center rounded-[10px] border border-border bg-muted text-foreground">
-            <svg
-              width="19"
-              height="19"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.7"
-              aria-hidden="true"
-            >
-              <rect x="3" y="4" width="18" height="12" rx="2.2" />
-              <circle cx="8" cy="9" r="1.6" />
-              <path d="M3 14l4.5-4 3 2.6L15 8l6 5.5" />
-              <path d="M12 19v2M8 21h8" />
-            </svg>
-          </div>
-          <div className="min-w-0 flex-1 pt-px">
-            <DialogTitle className="text-[17px] font-bold tracking-[-0.3px]">
-              Add Image
-            </DialogTitle>
-            <DialogDescription className="mt-[3px] text-[12.5px] leading-[1.4] text-muted-foreground">
-              Bring a disk image into your organization&apos;s image library.
-            </DialogDescription>
-          </div>
-          <DialogClose asChild>
-            <button
-              type="button"
-              className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-lg border border-border bg-card text-muted-foreground transition hover:bg-muted hover:text-foreground"
-            >
-              <X className="h-[15px] w-[15px]" />
-              <span className="sr-only">Close</span>
-            </button>
-          </DialogClose>
+      <DialogContent size="xl">
+        <DialogHeader>
+          <DialogTitle>Add Image</DialogTitle>
+          <DialogDescription>
+            Bring a disk image into your organization&apos;s image library.
+          </DialogDescription>
         </DialogHeader>
 
-        <Tabs
-          value={tab}
-          onValueChange={setTab}
-          className="min-h-0 flex-1 gap-0"
+        <DialogForm
+          onSubmit={handleSubmit}
+          disabled={isSubmitting}
+          footer={
+            <DialogSubmitFooter
+              submitLabel={submitLabel}
+              pendingLabel={tab === "upload" ? "Uploading…" : "Starting…"}
+              isPending={isSubmitting}
+              disabled={disabled}
+              onCancel={() => handleOpenChange(false)}
+              leading={
+                <p className="self-center text-xs text-muted-foreground">
+                  {hint}
+                </p>
+              }
+            />
+          }
         >
-          {/* tabs */}
-          <TabsList className="h-auto w-full justify-start gap-0.5 rounded-none border-b border-border bg-transparent p-0 px-2.5 pt-4 sm:px-[22px]">
-            {tabDefs.map(({ key, label, icon: Icon }) => (
-              <TabsTrigger
-                key={key}
-                value={key}
-                className="relative h-auto flex-none gap-2 rounded-none border-0 bg-transparent px-2 pb-[13px] pt-2 text-[13px] font-semibold text-muted-foreground shadow-none transition data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none dark:data-[state=active]:bg-transparent dark:data-[state=active]:border-0 sm:px-3"
-              >
-                <Icon className="hidden h-4 w-4 sm:block" />
-                {label}
-                {tab === key && (
-                  <span className="absolute inset-x-1.5 -bottom-px h-0.5 rounded-sm bg-foreground" />
-                )}
-              </TabsTrigger>
-            ))}
-          </TabsList>
+          <Tabs value={tab} onValueChange={setTab} className="gap-4">
+            <TabsList>
+              <TabsTrigger value="upload">Upload Disk</TabsTrigger>
+              <TabsTrigger value="url">From URL</TabsTrigger>
+              <TabsTrigger value="popular">Popular Images</TabsTrigger>
+            </TabsList>
 
-          <div className="min-h-0 flex-1 overflow-y-auto p-[22px]">
-            {/* ---- Upload disk ---- */}
-            <TabsContent value="upload" className="mt-0">
+            <TabsContent value="upload" className={TAB_PANEL}>
               <input
                 ref={fileInputRef}
                 type="file"
+                aria-label="Disk image file"
                 accept=".qcow2,.img,.raw,.iso,.vmdk,.vhd,.vhdx"
-                onChange={(e) => acceptFile(e.target.files?.[0])}
+                onChange={(e) => {
+                  acceptFile(e.target.files?.[0]);
+                  // So that choosing the same file after removing it still counts.
+                  e.target.value = "";
+                }}
                 className="hidden"
               />
 
               {!selectedFile ? (
-                <div
+                <button
+                  type="button"
                   onClick={() => fileInputRef.current?.click()}
                   onDragOver={(e) => {
                     e.preventDefault();
@@ -362,229 +315,141 @@ export function UploadImageDialog({
                     setDragging(false);
                     acceptFile(e.dataTransfer.files?.[0]);
                   }}
-                  style={dragging ? { borderColor: ACCENT } : undefined}
                   className={cn(
-                    "flex cursor-pointer flex-col items-center gap-2.5 rounded-xl border-[1.5px] border-dashed px-5 py-[34px] text-center transition",
+                    "flex w-full flex-col items-center gap-2 rounded-md border border-dashed px-5 py-8 text-center text-sm transition-colors outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50",
                     dragging
-                      ? "bg-[#f0f6ff] dark:bg-[#3c87dd]/10"
-                      : "border-input bg-muted/40",
+                      ? "border-info bg-info/10"
+                      : "border-input bg-muted/40 hover:border-ring"
                   )}
                 >
-                  <div className="flex h-[46px] w-[46px] items-center justify-center rounded-xl border border-border bg-card text-muted-foreground shadow-sm">
-                    <Upload className="h-[22px] w-[22px]" strokeWidth={1.7} />
-                  </div>
-                  <div>
-                    <div className="text-[13.5px] font-semibold text-foreground">
-                      Drop a disk image here, or{" "}
-                      <span style={{ color: ACCENT }}>browse</span>
-                    </div>
-                    <div className="mt-1 text-xs text-muted-foreground">
-                      qcow2 · raw · vmdk · vhd · vhdx
-                    </div>
-                  </div>
-                </div>
+                  <FileUp
+                    className="size-6 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                  <span className="font-medium text-foreground">
+                    Drop a disk image here, or{" "}
+                    <span className="text-info">browse</span>
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    qcow2 · raw · vmdk · vhd · vhdx
+                  </span>
+                </button>
               ) : (
-                <div className="flex items-center gap-3 rounded-xl border border-border bg-muted/40 px-4 py-[15px]">
-                  <div
-                    className="flex h-10 w-10 flex-none items-center justify-center rounded-[9px] border bg-[#eef4fd] dark:bg-[#3c87dd]/15"
-                    style={{ borderColor: "rgba(60,135,221,0.25)", color: ACCENT }}
-                  >
-                    <svg
-                      width="20"
-                      height="20"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.6"
-                      aria-hidden="true"
-                    >
-                      <rect x="4" y="7" width="16" height="10" rx="2" />
-                      <path d="M4 12h16" />
-                      <circle cx="7.5" cy="14.5" r="1" fill="currentColor" stroke="none" />
-                    </svg>
-                  </div>
+                <div className="flex items-center gap-3 rounded-md border border-border bg-muted/40 px-4 py-3">
+                  <HardDrive
+                    className="size-5 shrink-0 text-muted-foreground"
+                    aria-hidden="true"
+                  />
                   <div className="min-w-0 flex-1">
-                    <div className="truncate font-mono text-[13px] font-semibold">
+                    <div className="truncate font-mono text-sm font-medium">
                       {selectedFile.name}
                     </div>
-                    <div className="mt-0.5 font-mono text-[11.5px] text-muted-foreground">
+                    <div className="text-xs text-muted-foreground">
                       {formatMemory(selectedFile.size)} · ready to upload
                     </div>
                   </div>
-                  <button
+                  <Button
                     type="button"
+                    variant="ghost"
+                    size="sm"
+                    aria-label="Remove file"
+                    title="Remove file"
                     onClick={() => setSelectedFile(null)}
-                    className="flex h-7 w-7 flex-none items-center justify-center rounded-[7px] border border-border bg-card text-muted-foreground transition hover:bg-muted hover:text-destructive"
                   >
-                    <X className="h-3.5 w-3.5" />
-                    <span className="sr-only">Remove file</span>
-                  </button>
+                    <X />
+                  </Button>
                 </div>
               )}
 
-              <div className="mt-[18px] grid grid-cols-2 gap-3.5">
-                <div>
-                  <label htmlFor="upload-name" className={LABEL_CLASS}>
-                    Image name
-                  </label>
-                  <input
+              <div className="grid gap-4 sm:grid-cols-3">
+                <Field id="upload-name" label="Image Name">
+                  <Input
                     id="upload-name"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="my-custom-image"
-                    className={FIELD_CLASS}
                   />
-                </div>
-                <div>
-                  <label htmlFor="upload-format" className={LABEL_CLASS}>
-                    Disk format
-                  </label>
-                  <select
+                </Field>
+                <Field id="upload-format" label="Disk Format">
+                  <NativeSelect
                     id="upload-format"
                     value={format}
                     onChange={(e) => setFormat(e.target.value as FormatChoice)}
-                    className={cn(FIELD_CLASS, "cursor-pointer")}
                   >
-                    <option value="auto">auto (detect)</option>
+                    <option value="auto">Detect automatically</option>
                     {DISK_FORMATS.map((f) => (
                       <option key={f} value={f}>
                         {f}
                       </option>
                     ))}
-                  </select>
-                </div>
+                  </NativeSelect>
+                </Field>
+                {architectureField("upload-arch")}
               </div>
 
-              <div className="mt-4">
-                <span className={LABEL_CLASS}>Architecture</span>
-                {archToggle}
-              </div>
-
-              {isSubmitting && uploadProgress > 0 && uploadProgress < 100 && (
-                <div className="mt-4 space-y-1">
-                  <div className="flex justify-between text-xs text-muted-foreground">
-                    <span>Uploading…</span>
-                    <span>{uploadProgress}%</span>
-                  </div>
-                  <div className="h-2 overflow-hidden rounded-full bg-muted">
-                    <div
-                      className="h-full transition-all duration-300"
-                      style={{ width: `${uploadProgress}%`, background: ACCENT }}
-                    />
-                  </div>
-                </div>
-              )}
+              {isSubmitting && <UploadProgress percent={uploadProgress} />}
             </TabsContent>
 
-            {/* ---- From URL ---- */}
-            <TabsContent value="url" className="mt-0">
-              <label htmlFor="source-url" className={LABEL_CLASS}>
-                Image URL
-              </label>
-              <div
-                className={cn(
-                  "flex h-10 items-center gap-2 rounded-[9px] border bg-card px-3 transition focus-within:border-[#3c87dd] focus-within:shadow-[0_0_0_3px_rgba(60,135,221,0.14)]",
-                  trimmedURL && !urlValid ? "border-destructive/50" : "border-input",
-                )}
+            <TabsContent value="url" className={TAB_PANEL}>
+              <Field
+                id="source-url"
+                label="Image URL"
+                hint="Strato streams the image directly from the source. HTTP(S) endpoints are supported."
               >
-                <LinkIcon className="h-[15px] w-[15px] flex-none text-muted-foreground" />
-                <input
+                <Input
                   id="source-url"
                   type="url"
                   value={sourceURL}
                   onChange={(e) => setSourceURL(e.target.value)}
                   placeholder="https://cloud-images.example.com/disk.qcow2"
-                  className="min-w-0 flex-1 border-none bg-transparent font-mono text-[13px] font-medium text-foreground outline-none"
+                  aria-invalid={trimmedURL !== "" && !urlValid}
+                  className="font-mono"
                 />
-                {urlValid && (
-                  <span
-                    title={
-                      guessedFormat === "auto"
-                        ? "Format will be detected from the file itself"
-                        : `Format inferred from the file extension`
-                    }
-                    className="flex flex-none items-center rounded-full bg-success/10 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-success"
-                  >
-                    {guessedFormat}
-                  </span>
-                )}
-              </div>
-              <p className="mt-2 text-xs leading-[1.5] text-muted-foreground">
-                Strato streams the image directly from the source. HTTP(S)
-                endpoints are supported.
-              </p>
-
-              <div className="mt-[18px] grid grid-cols-2 gap-3.5">
-                <div>
-                  <label htmlFor="url-name" className={LABEL_CLASS}>
-                    Image name
-                  </label>
-                  <input
+              </Field>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field id="url-name" label="Image Name">
+                  <Input
                     id="url-name"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="ubuntu-24-04-base"
-                    className={FIELD_CLASS}
                   />
-                </div>
-                <div>
-                  <label htmlFor="url-arch" className={LABEL_CLASS}>
-                    Architecture
-                  </label>
-                  <select
-                    id="url-arch"
-                    value={architecture}
-                    onChange={(e) =>
-                      setArchitecture(e.target.value as CPUArchitecture)
-                    }
-                    className={cn(FIELD_CLASS, "cursor-pointer")}
-                  >
-                    {ARCHITECTURES.map((arch) => (
-                      <option key={arch} value={arch}>
-                        {arch}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                </Field>
+                {architectureField("url-arch")}
               </div>
-
-              <div className="mt-4">
-                <label htmlFor="url-checksum" className={LABEL_CLASS}>
-                  SHA-256 checksum{" "}
-                  <span className="font-medium text-muted-foreground/70">
-                    · optional
-                  </span>
-                </label>
-                <input
+              <Field
+                id="url-checksum"
+                label="SHA-256 Checksum (optional)"
+                hint={
+                  checksumValid ? (
+                    "Checked after the download."
+                  ) : (
+                    <span className="text-destructive">
+                      Must be 64 hexadecimal characters.
+                    </span>
+                  )
+                }
+              >
+                <Input
                   id="url-checksum"
                   value={checksum}
                   onChange={(e) => setChecksum(e.target.value)}
-                  placeholder="verify integrity after download"
                   spellCheck={false}
-                  className={cn(
-                    FIELD_CLASS,
-                    "text-[12.5px]",
-                    !checksumValid && "border-destructive/50",
-                  )}
+                  aria-invalid={!checksumValid}
+                  className="font-mono"
                 />
-                {!checksumValid && (
-                  <p className="mt-1.5 text-xs text-destructive">
-                    Must be 64 hexadecimal characters.
-                  </p>
-                )}
-              </div>
+              </Field>
             </TabsContent>
 
-            {/* ---- Popular images ---- */}
-            <TabsContent value="popular" className="mt-0">
-              {/* The mock has no architecture control here, which would silently
-                  pin the catalog to x86_64 — reuse the upload tab's toggle. */}
-              <div className="mb-4">
-                <span className={LABEL_CLASS}>Architecture</span>
-                {archToggle}
+            <TabsContent value="popular" className={TAB_PANEL}>
+              <div className="grid gap-4 sm:grid-cols-2">
+                {architectureField("popular-arch")}
               </div>
-
-              <div className="grid grid-cols-1 gap-[9px] sm:grid-cols-2">
+              <div
+                role="radiogroup"
+                aria-label="Image"
+                className="grid gap-2 sm:grid-cols-2"
+              >
                 {CLOUD_IMAGE_DISTROS.map((distro) => {
                   const version = versionFor(distro);
                   const on = selectedDistroId === distro.id;
@@ -592,116 +457,70 @@ export function UploadImageDialog({
                   return (
                     <div
                       key={distro.id}
-                      role="radio"
-                      aria-checked={on}
-                      tabIndex={0}
-                      onClick={() => setSelectedDistroId(distro.id)}
-                      onKeyDown={(e) => {
-                        if (e.key === " " || e.key === "Enter") {
-                          e.preventDefault();
-                          setSelectedDistroId(distro.id);
-                        }
-                      }}
-                      style={on ? { borderColor: ACCENT } : undefined}
                       className={cn(
-                        "flex cursor-pointer items-center gap-3.5 rounded-xl border px-3.5 py-[13px] transition",
+                        "flex items-center gap-3 rounded-md border px-3 py-2.5 transition-colors",
                         on
-                          ? "bg-[#f6faff] dark:bg-[#3c87dd]/10"
-                          : "border-border bg-card hover:border-ring",
-                        !available && "opacity-55",
+                          ? "border-primary bg-accent"
+                          : "border-border hover:border-ring",
+                        !available && "opacity-55"
                       )}
                     >
-                      <div
-                        className="flex h-10 w-10 flex-none items-center justify-center rounded-[10px] font-mono text-lg font-extrabold text-white"
-                        style={{ background: distro.color }}
-                        aria-hidden="true"
-                      >
-                        {distro.logo}
-                      </div>
-
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                          <span className="text-[13.5px] font-bold">
-                            {distro.name}
-                          </span>
-                          <span className="flex-none rounded-[5px] bg-muted px-1.5 py-px font-mono text-[10.5px] font-semibold text-muted-foreground">
+                      <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
+                        <input
+                          type="radio"
+                          name="popular-image"
+                          value={distro.id}
+                          checked={on}
+                          onChange={() => setSelectedDistroId(distro.id)}
+                          className="size-4 shrink-0 accent-primary"
+                        />
+                        <span
+                          className="flex size-9 shrink-0 items-center justify-center rounded-md font-mono text-base font-bold text-white"
+                          style={{ background: distro.color }}
+                          aria-hidden="true"
+                        >
+                          {distro.logo}
+                        </span>
+                        <span className="min-w-0 flex-1 text-sm">
+                          <span className="font-medium">{distro.name}</span>{" "}
+                          <span className="text-xs text-muted-foreground">
                             {available ? version.size : `no ${architecture}`}
                           </span>
-                        </div>
-                        <div className="mt-0.5 text-xs text-muted-foreground">
-                          {distro.description}
-                        </div>
-                      </div>
-
-                      <select
+                          <span className="block text-xs text-muted-foreground">
+                            {distro.description}
+                          </span>
+                        </span>
+                      </label>
+                      <NativeSelect
                         aria-label={`${distro.name} version`}
                         value={version.label}
-                        onClick={(e) => e.stopPropagation()}
                         onChange={(e) =>
                           setVersionByDistro((prev) => ({
                             ...prev,
                             [distro.id]: e.target.value,
                           }))
                         }
-                        className="h-[34px] flex-none cursor-pointer rounded-lg border border-input bg-card px-2.5 font-mono text-xs font-semibold text-foreground outline-none focus:border-[#3c87dd]"
+                        className="w-28 shrink-0"
                       >
                         {distro.versions.map((v) => (
                           <option key={v.label} value={v.label}>
                             {v.label}
                           </option>
                         ))}
-                      </select>
-
-                      <span
-                        className="flex h-5 w-5 flex-none items-center justify-center rounded-full border-2"
-                        style={{
-                          borderColor: on ? ACCENT : "var(--input)",
-                          background: on ? ACCENT : "transparent",
-                        }}
-                      >
-                        <span
-                          className="h-2 w-2 rounded-full"
-                          style={{ background: on ? "#fff" : "transparent" }}
-                        />
-                      </span>
+                      </NativeSelect>
                     </div>
                   );
                 })}
               </div>
             </TabsContent>
+          </Tabs>
 
-            {error && <p className="mt-4 text-sm text-destructive">{error}</p>}
-          </div>
-        </Tabs>
-
-        {/* footer */}
-        <div className="flex items-center gap-3 border-t border-border bg-muted/30 px-[22px] py-[15px]">
-          <div className="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted-foreground">
-            <Info className="h-3.5 w-3.5 flex-none" />
-            <span className="truncate">{hint}</span>
-          </div>
-          <DialogClose asChild>
-            <Button
-              variant="outline"
-              disabled={isSubmitting}
-              className="h-9 rounded-[9px] border-border px-[15px] text-[12.5px] font-semibold"
-            >
-              Cancel
-            </Button>
-          </DialogClose>
-          <Button
-            onClick={handleSubmit}
-            disabled={disabled || isSubmitting}
-            className="h-9 gap-2 rounded-[9px] bg-primary px-[17px] text-[12.5px] font-semibold hover:bg-primary/90"
-          >
-            {tab === "upload" ? (
-              <Upload className="h-[15px] w-[15px]" />
-            ) : (
-              <ArrowDownToLine className="h-[15px] w-[15px]" />
-            )}
-            {isSubmitting ? "Working…" : submitLabel}
-          </Button>
-        </div>
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
+        </DialogForm>
       </DialogContent>
     </Dialog>
   );

@@ -42,6 +42,26 @@ public enum SPIFFEPeerVerifier {
         logger: Logger,
         promise: EventLoopPromise<NIOSSLVerificationResultWithMetadata>
     ) {
+        verifyPeerChain(
+            presented, rootsByExpectedSPIFFEID: [expectedSPIFFEID: roots], peerDescription: peerDescription,
+            logger: logger, promise: promise)
+    }
+
+    /// The same verification for a listener that may be dialed by one of
+    /// several workloads: the leaf must carry one of the expected SPIFFE IDs,
+    /// and the chain is checked against the roots of *that* identity's trust
+    /// domain. An empty dictionary accepts nobody.
+    ///
+    /// Passing it says only that the peer is one of the expected workloads. The
+    /// caller still has to read which one from the connection before acting on
+    /// anything that belongs to a single peer (`spiffeID(of:)`).
+    public static func verifyPeerChain(
+        _ presented: [NIOSSLCertificate],
+        rootsByExpectedSPIFFEID: [String: [Certificate]],
+        peerDescription: String,
+        logger: Logger,
+        promise: EventLoopPromise<NIOSSLVerificationResultWithMetadata>
+    ) {
         let fail: (String) -> Void = { reason in
             logger.warning(
                 "Rejected \(peerDescription) certificate",
@@ -66,16 +86,10 @@ public enum SPIFFEPeerVerifier {
 
         // The identity check is what stops any other bundle-signed workload
         // from impersonating the peer.
-        let uriSANs =
-            (try? leaf.extensions.subjectAlternativeNames)?
-            .flatMap { names in
-                names.compactMap { name -> String? in
-                    if case .uniformResourceIdentifier(let uri) = name { return uri }
-                    return nil
-                }
-            } ?? []
-        guard uriSANs.contains(expectedSPIFFEID) else {
-            fail("leaf SPIFFE ID \(uriSANs) does not match pinned \(expectedSPIFFEID)")
+        let presentedIDs = uriSANs(of: leaf)
+        guard let roots = presentedIDs.lazy.compactMap({ rootsByExpectedSPIFFEID[$0] }).first else {
+            let expected = rootsByExpectedSPIFFEID.keys.sorted().joined(separator: ", ")
+            fail("leaf SPIFFE ID \(presentedIDs) does not match pinned \(expected)")
             return
         }
 
@@ -94,5 +108,25 @@ public enum SPIFFEPeerVerifier {
                 fail("certificate does not chain to the trust bundle: \(failures)")
             }
         }
+    }
+
+    /// The SPIFFE ID a verified peer's leaf certificate carries. Only
+    /// meaningful for a connection whose handshake one of the callbacks above
+    /// has already accepted. Nil unless the leaf has exactly one URI SAN, which
+    /// is what the X.509-SVID specification requires.
+    public static func spiffeID(of leaf: NIOSSLCertificate) -> String? {
+        guard let bytes = try? leaf.toDERBytes(), let certificate = try? Certificate(derEncoded: bytes) else {
+            return nil
+        }
+        let identities = uriSANs(of: certificate)
+        return identities.count == 1 ? identities[0] : nil
+    }
+
+    private static func uriSANs(of leaf: Certificate) -> [String] {
+        (try? leaf.extensions.subjectAlternativeNames)?
+            .compactMap { name in
+                if case .uniformResourceIdentifier(let uri) = name { return uri }
+                return nil
+            } ?? []
     }
 }

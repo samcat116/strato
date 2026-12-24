@@ -17,6 +17,8 @@ import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { NoOrganizationSelected, PageLoading } from "@/components/ui/page-states";
 import { organizationsApi } from "@/lib/api/organizations";
 import { usePermissions } from "@/lib/hooks";
+import { OrgIntegrationAccess } from "@/components/layout/org-integration-access";
+import { DeleteOrganizationCard } from "@/components/organizations/delete-organization-card";
 import { SCIMTokensSection } from "@/components/scim-tokens";
 import { OIDCProvidersSection } from "@/components/oidc-providers";
 import { SSFStreamsSection } from "@/components/ssf-streams";
@@ -62,6 +64,11 @@ function OrganizationSettingsContent() {
           {
             key: "update_org",
             action: "org:update",
+            node: { type: "organization", id },
+          },
+          {
+            key: "delete_org",
+            action: "org:delete",
             node: { type: "organization", id },
           },
         ]
@@ -132,7 +139,7 @@ function OrganizationSettingsContent() {
         </TabsList>
 
         {/* General Tab */}
-        <TabsContent value="general">
+        <TabsContent value="general" className="space-y-6">
           <Card className="bg-card border-border">
             <CardHeader>
               <CardTitle className="text-lg font-semibold text-foreground">
@@ -206,6 +213,9 @@ function OrganizationSettingsContent() {
               </form>
             </CardContent>
           </Card>
+          {org && permissions.delete_org && (
+            <DeleteOrganizationCard organization={org} />
+          )}
         </TabsContent>
 
         {/* OIDC Tab */}
@@ -215,12 +225,24 @@ function OrganizationSettingsContent() {
 
         {/* SCIM Tab */}
         <TabsContent value="scim">
-          <SCIMTokensSection orgId={id} canManage={canManageMembers} />
+          <OrgIntegrationAccess orgId={id} service="scim" resource="SCIM tokens">
+            {({ canManage }) => (
+              <SCIMTokensSection orgId={id} canManage={canManage} />
+            )}
+          </OrgIntegrationAccess>
         </TabsContent>
 
         {/* SSF Tab */}
         <TabsContent value="ssf">
-          <SSFStreamsSection orgId={id} canManage={canManageMembers} />
+          <OrgIntegrationAccess
+            orgId={id}
+            service="ssf"
+            resource="Shared Signals streams"
+          >
+            {({ canManage }) => (
+              <SSFStreamsSection orgId={id} canManage={canManage} />
+            )}
+          </OrgIntegrationAccess>
         </TabsContent>
       </Tabs>
     </PageShell>

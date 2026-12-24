@@ -2,6 +2,9 @@
 
 import { useState } from "react";
 import { ChevronDown, ChevronRight, Loader2, RotateCw, Send } from "lucide-react";
+import { RowAction } from "@/components/ui/row-action";
+import { ResourceTable } from "@/components/ui/resource-table";
+import { CodeBlock } from "@/components/ui/copyable-code";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -10,16 +13,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { TableCell, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { Skeleton } from "@/components/ui/skeleton";
 import { formatDetailedDateTime } from "@/lib/format-time";
 import {
   useRedeliverWebhookDelivery,
@@ -141,75 +136,50 @@ export function WebhookDeliveriesDialog({
               ) : (
                 <Send className="h-4 w-4" />
               )}
-              Send test event
+              Send Test Event
             </Button>
           </div>
         )}
 
-        {isLoading ? (
-          <div className="space-y-2">
-            {[...Array(3)].map((_, i) => (
-              <Skeleton key={i} className="h-10 w-full bg-muted" />
-            ))}
-          </div>
-        ) : deliveries.length === 0 ? (
-          <div className="text-center py-8 text-muted-foreground">
-            No deliveries yet.
-            {canManage && webhook?.isActive && " Send a test event to try it."}
-          </div>
-        ) : (
-          <Table>
-            <TableHeader className="bg-background">
-              <TableRow className="border-border hover:bg-transparent">
-                <TableHead className="w-8" />
-                <TableHead className="text-muted-foreground font-medium">
-                  Enqueued
-                </TableHead>
-                <TableHead className="text-muted-foreground font-medium">
-                  Event
-                </TableHead>
-                <TableHead className="text-muted-foreground font-medium">
-                  Status
-                </TableHead>
-                <TableHead className="text-muted-foreground font-medium">
-                  Attempts
-                </TableHead>
-                <TableHead className="text-muted-foreground font-medium">
-                  HTTP
-                </TableHead>
-                <TableHead className="text-muted-foreground font-medium">
-                  Error
-                </TableHead>
-                {canManage && (
-                  <TableHead className="text-muted-foreground font-medium text-right">
-                    Actions
-                  </TableHead>
-                )}
-              </TableRow>
-            </TableHeader>
-            <TableBody className="divide-y divide-border">
-              {deliveries.map((delivery) => {
-                const expanded = expandedId === delivery.id;
-                const columns = canManage ? 8 : 7;
-                return (
-                  <DeliveryRows
-                    key={delivery.id}
-                    delivery={delivery}
-                    expanded={expanded}
-                    columns={columns}
-                    canManage={canManage}
-                    webhookActive={!!webhook?.isActive}
-                    redelivering={redeliveringId === delivery.id}
-                    onToggle={() =>
-                      setExpandedId(expanded ? null : delivery.id)
-                    }
-                    onRedeliver={() => handleRedeliver(delivery)}
-                  />
-                );
-              })}
-            </TableBody>
-          </Table>
-        )}
+        <ResourceTable
+          columns={[
+            { label: "Payload", hidden: true },
+            "Enqueued",
+            "Event",
+            "Status",
+            "Attempts",
+            "HTTP",
+            "Error",
+          ]}
+          isLoading={isLoading}
+          isEmpty={deliveries.length === 0}
+          emptyMessage={
+            canManage && webhook?.isActive
+              ? "No deliveries yet. Send a test event to try it."
+              : "No deliveries yet."
+          }
+          hasActions={canManage}
+        >
+          {deliveries.map((delivery) => {
+            const expanded = expandedId === delivery.id;
+            const columns = canManage ? 8 : 7;
+            return (
+              <DeliveryRows
+                key={delivery.id}
+                delivery={delivery}
+                expanded={expanded}
+                columns={columns}
+                canManage={canManage}
+                webhookActive={!!webhook?.isActive}
+                redelivering={redeliveringId === delivery.id}
+                onToggle={() =>
+                  setExpandedId(expanded ? null : delivery.id)
+                }
+                onRedeliver={() => handleRedeliver(delivery)}
+              />
+            );
+          })}
+        </ResourceTable>
       </DialogContent>
     </Dialog>
   );
@@ -238,22 +208,14 @@ function DeliveryRows({
     canManage && webhookActive && delivery.status !== "pending";
   return (
     <>
-      <TableRow className="border-border hover:bg-accent/60">
+      <TableRow>
         <TableCell className="pr-0">
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            className="text-muted-foreground hover:text-foreground"
-            onClick={onToggle}
-            aria-label={expanded ? "Hide payload" : "Show payload"}
+          <RowAction
+            icon={expanded ? ChevronDown : ChevronRight}
+            label={expanded ? "Hide payload" : "Show payload"}
             title={expanded ? "Hide payload" : "Show payload"}
-          >
-            {expanded ? (
-              <ChevronDown className="h-4 w-4" />
-            ) : (
-              <ChevronRight className="h-4 w-4" />
-            )}
-          </Button>
+            onClick={onToggle}
+          />
         </TableCell>
         <TableCell className="text-muted-foreground text-sm whitespace-nowrap">
           {formatDetailedDateTime(delivery.createdAt)}
@@ -292,13 +254,9 @@ function DeliveryRows({
         </TableCell>
         {canManage && (
           <TableCell className="text-right">
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              className="text-muted-foreground hover:text-foreground"
-              onClick={onRedeliver}
-              disabled={!canRedeliver || redelivering}
-              aria-label="Redeliver this event"
+            <RowAction
+              icon={RotateCw}
+              label="Redeliver this event"
               title={
                 delivery.status === "pending"
                   ? "Still pending — retries happen automatically"
@@ -308,26 +266,23 @@ function DeliveryRows({
                       ? "Re-enqueue this dropped event"
                     : "Redeliver"
               }
-            >
-              {redelivering ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <RotateCw className="h-4 w-4" />
-              )}
-            </Button>
+              onClick={onRedeliver}
+              disabled={!canRedeliver}
+              busy={redelivering}
+            />
           </TableCell>
         )}
       </TableRow>
       {expanded && (
-        <TableRow className="border-border hover:bg-transparent">
+        <TableRow className="hover:bg-transparent">
           <TableCell colSpan={columns} className="bg-background">
             <div className="space-y-1 py-1">
               <p className="text-xs text-muted-foreground">
                 Payload (event <span className="font-mono">{delivery.eventId}</span>)
               </p>
-              <pre className="max-h-64 overflow-auto rounded-md border border-border bg-gray-950 p-3 text-xs font-mono text-green-400 whitespace-pre">
+              <CodeBlock className="max-h-64 overflow-auto p-3 text-xs">
                 {prettyPayload(delivery.payload)}
-              </pre>
+              </CodeBlock>
             </div>
           </TableCell>
         </TableRow>

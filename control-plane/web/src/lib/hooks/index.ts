@@ -2,6 +2,10 @@ export {
   useVMs,
   useVM,
   useVMSnapshots,
+  useVMMigrations,
+  useMigrateVM,
+  useCancelVMMigration,
+  isMoveActive,
   useInvalidateVMs,
 } from "./use-vms";
 export { useSites, useVisibleSites } from "./use-sites";
@@ -43,6 +47,7 @@ export {
   isAgentsForbidden,
   useAgentEnrollments,
   useRemoveAgent,
+  useRenewAgentCredentials,
   useResumeAgent,
 } from "./use-agents";
 export {
@@ -66,7 +71,7 @@ export { useConsole } from "./use-console";
 export { useVNC } from "./use-vnc";
 export { useVMLogs } from "./use-vm-logs";
 export { useSandboxLogs } from "./use-sandbox-logs";
-export { useAPIKeys, useCreateAPIKey, useRevokeAPIKey } from "./use-api-keys";
+export { useAPIKeys, useCreateAPIKey, useRevokeAPIKey, useUpdateAPIKey } from "./use-api-keys";
 export {
   useCLISessions,
   useRevokeCLISession,

@@ -104,7 +104,10 @@ struct ObservedInventoryGuard {
         var normalized = report
         try normalized.normalizeProtocolValues()
         let report = normalized
+        // A VM between two hosts may be on either, whatever its row says.
+        let migrating = try await VMMigrationFreeze.forAgent(report.agentID, on: db)
         let vms = try await VM.query(on: db).filter(\.$hypervisorId == report.agentID).all()
+            .filter { !migrating.covers($0) }
         let sandboxes = try await Sandbox.query(on: db).filter(\.$hypervisorId == report.agentID).all()
         let establishedVMs = vms.filter { $0.isTerminating || $0.status.assertsAgentPresence }
         let establishedSandboxes = sandboxes.filter {
@@ -121,6 +124,7 @@ struct ObservedInventoryGuard {
             let observations = report.volumes.values
             let ids = Set(try observations.map { try UUID(protocolString: $0.volumeID) })
             let volumes = try await VolumeService.volumes(onAgent: report.agentID, on: db)
+                .filter { !migrating.covers($0) }
             let established = volumes.filter { $0.isTerminating || ($0.observedGeneration > 0 && $0.status != .error) }
             var section = Counts()
             section.add(established, kind: .volume, reported: ids, confirmed: confirmed)

@@ -46,11 +46,11 @@ const LOG_LEVEL_CONFIG: Record<
 };
 
 const EVENT_TYPE_CONFIG: Record<VMEventType, string> = {
-  status_change: "bg-purple-500/20 text-purple-600 dark:text-purple-400 border-purple-500/30",
+  status_change: "bg-highlight/20 text-highlight border-highlight/30",
   operation: "bg-info/20 text-info border-info/30",
   error: "bg-destructive/20 text-destructive border-destructive/30",
   info: "bg-success/20 text-success border-success/30",
-  unknown: "bg-gray-500/20 text-muted-foreground border-gray-500/30",
+  unknown: "bg-neutral/20 text-neutral border-neutral/30",
 };
 
 function getLogLevel(entry: VMLogEntry): VMLogLevel {

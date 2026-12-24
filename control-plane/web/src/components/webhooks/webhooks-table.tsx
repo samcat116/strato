@@ -1,18 +1,18 @@
 "use client";
 
-import { AlertTriangle, History, KeyRound, Loader2, Pencil, Send, Trash2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+  AlertTriangle,
+  History,
+  KeyRound,
+  Pencil,
+  Send,
+  Trash2,
+} from "lucide-react";
+import { RowAction } from "@/components/ui/row-action";
+import { ResourceTable } from "@/components/ui/resource-table";
+import { TableCell, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { formatDateTime } from "@/lib/format-time";
-import { Skeleton } from "@/components/ui/skeleton";
 import { webhookEventLabel } from "./event-catalog";
 import type { Project } from "@/lib/api/projects";
 import type { WebhookSubscription } from "@/types/api";
@@ -56,222 +56,162 @@ export function WebhooksTable({
   onRotateSecret,
   onDelete,
 }: WebhooksTableProps) {
-  if (isLoading) {
-    return (
-      <div className="space-y-2">
-        {[...Array(2)].map((_, i) => (
-          <Skeleton key={i} className="h-12 w-full bg-muted" />
-        ))}
-      </div>
-    );
-  }
-
-  if (webhooks.length === 0) {
-    return (
-      <div className="text-center py-8 text-muted-foreground">
-        No webhooks configured.
-        {canManage && " Create one to receive event notifications over HTTP."}
-      </div>
-    );
-  }
-
   return (
-    <Table>
-      <TableHeader className="bg-background">
-        <TableRow className="border-border hover:bg-transparent">
-          <TableHead className="text-muted-foreground font-medium">
-            Name
-          </TableHead>
-          <TableHead className="text-muted-foreground font-medium">
-            URL
-          </TableHead>
-          <TableHead className="text-muted-foreground font-medium">
-            Events
-          </TableHead>
-          <TableHead className="text-muted-foreground font-medium">
-            Scope
-          </TableHead>
-          <TableHead className="text-muted-foreground font-medium">
-            Status
-          </TableHead>
-          <TableHead className="text-muted-foreground font-medium text-right">
-            Actions
-          </TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody className="divide-y divide-border">
-        {webhooks.map((webhook) => {
-          const scope = scopeLabel(webhook, projects);
-          const shownEvents = webhook.eventTypes.slice(0, MAX_EVENT_BADGES);
-          const extraEvents = webhook.eventTypes.length - shownEvents.length;
-          return (
-            <TableRow
-              key={webhook.id}
-              className="border-border hover:bg-accent/60"
+    <ResourceTable
+      columns={["Name", "URL", "Events", "Scope", "Status"]}
+      isLoading={isLoading}
+      isEmpty={webhooks.length === 0}
+      emptyMessage={
+        canManage
+          ? "No webhooks configured. Create one to receive event notifications over HTTP."
+          : "No webhooks configured."
+      }
+      hasActions
+    >
+      {webhooks.map((webhook) => {
+        const scope = scopeLabel(webhook, projects);
+        const shownEvents = webhook.eventTypes.slice(0, MAX_EVENT_BADGES);
+        const extraEvents = webhook.eventTypes.length - shownEvents.length;
+        return (
+          <TableRow key={webhook.id}>
+            <TableCell>
+              <span className="font-medium text-foreground">
+                {webhook.name}
+              </span>
+            </TableCell>
+            <TableCell
+              className="text-foreground/80 font-mono text-sm max-w-48 truncate"
+              title={webhook.url}
             >
-              <TableCell>
-                <span className="font-medium text-foreground">
-                  {webhook.name}
-                </span>
-              </TableCell>
-              <TableCell
-                className="text-foreground/80 font-mono text-sm max-w-48 truncate"
-                title={webhook.url}
-              >
-                {webhook.url}
-              </TableCell>
-              <TableCell>
+              {webhook.url}
+            </TableCell>
+            <TableCell>
+              <div className="flex flex-wrap items-center gap-1">
+                {webhook.eventTypes.length === 0 ? (
+                  <Badge className="bg-muted text-foreground/80 border-transparent">
+                    All events
+                  </Badge>
+                ) : (
+                  <>
+                    {shownEvents.map((type) => (
+                      <Badge
+                        key={type}
+                        className="bg-muted text-foreground/80 border-transparent"
+                        title={type}
+                      >
+                        {webhookEventLabel(type)}
+                      </Badge>
+                    ))}
+                    {extraEvents > 0 && (
+                      <Badge
+                        className="bg-muted text-foreground/80 border-transparent"
+                        title={webhook.eventTypes
+                          .slice(MAX_EVENT_BADGES)
+                          .map(webhookEventLabel)
+                          .join(", ")}
+                      >
+                        +{extraEvents} more
+                      </Badge>
+                    )}
+                  </>
+                )}
+              </div>
+            </TableCell>
+            <TableCell
+              className="text-foreground/80 text-sm max-w-32 truncate"
+              title={scope.title}
+            >
+              {scope.text}
+            </TableCell>
+            <TableCell>
+              <div className="flex flex-col gap-1">
                 <div className="flex flex-wrap items-center gap-1">
-                  {webhook.eventTypes.length === 0 ? (
-                    <Badge className="bg-muted text-foreground/80 border-transparent">
-                      All events
+                  {webhook.isActive ? (
+                    <Badge className="bg-success/10 text-success border-transparent">
+                      Active
                     </Badge>
                   ) : (
-                    <>
-                      {shownEvents.map((type) => (
-                        <Badge
-                          key={type}
-                          className="bg-muted text-foreground/80 border-transparent"
-                          title={type}
-                        >
-                          {webhookEventLabel(type)}
-                        </Badge>
-                      ))}
-                      {extraEvents > 0 && (
-                        <Badge
-                          className="bg-muted text-foreground/80 border-transparent"
-                          title={webhook.eventTypes
-                            .slice(MAX_EVENT_BADGES)
-                            .map(webhookEventLabel)
-                            .join(", ")}
-                        >
-                          +{extraEvents} more
-                        </Badge>
-                      )}
-                    </>
+                    <Badge className="bg-muted text-foreground/80 border-transparent">
+                      Disabled
+                    </Badge>
+                  )}
+                  {webhook.isActive && webhook.failingSince && (
+                    <Badge
+                      className="bg-warning/15 text-warning border-transparent gap-1"
+                      title={`Deliveries have been failing since ${formatDateTime(
+                        webhook.failingSince
+                      )}`}
+                    >
+                      <AlertTriangle className="h-3 w-3" />
+                      Failing
+                    </Badge>
                   )}
                 </div>
-              </TableCell>
-              <TableCell
-                className="text-foreground/80 text-sm max-w-32 truncate"
-                title={scope.title}
-              >
-                {scope.text}
-              </TableCell>
-              <TableCell>
-                <div className="flex flex-col gap-1">
-                  <div className="flex flex-wrap items-center gap-1">
-                    {webhook.isActive ? (
-                      <Badge className="bg-success/10 text-success border-transparent">
-                        Active
-                      </Badge>
-                    ) : (
-                      <Badge className="bg-muted text-foreground/80 border-transparent">
-                        Disabled
-                      </Badge>
-                    )}
-                    {webhook.isActive && webhook.failingSince && (
-                      <Badge
-                        className="bg-warning/15 text-warning border-transparent gap-1"
-                        title={`Deliveries have been failing since ${formatDateTime(
-                          webhook.failingSince
-                        )}`}
-                      >
-                        <AlertTriangle className="h-3 w-3" />
-                        Failing
-                      </Badge>
-                    )}
-                  </div>
-                  {webhook.disabledReason && (
-                    <span
-                      className="flex items-start gap-1 text-xs text-warning max-w-56"
-                      title={webhook.disabledReason}
-                    >
-                      <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
-                      <span className="line-clamp-2">
-                        {webhook.disabledReason}
-                      </span>
+                {webhook.disabledReason && (
+                  <span
+                    className="flex items-start gap-1 text-xs text-warning max-w-56"
+                    title={webhook.disabledReason}
+                  >
+                    <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                    <span className="line-clamp-2">
+                      {webhook.disabledReason}
                     </span>
-                  )}
-                </div>
-              </TableCell>
-              <TableCell className="text-right">
-                <div className="flex items-center justify-end gap-1">
-                  {canManage && (
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      className="text-muted-foreground hover:text-foreground"
-                      onClick={() => onSendTest(webhook)}
-                      disabled={!webhook.isActive || testingId === webhook.id}
-                      aria-label={`Send a test event to ${webhook.name}`}
-                      title={
-                        webhook.isActive
-                          ? "Send test event"
-                          : "Enable the webhook to send a test event"
-                      }
-                    >
-                      {testingId === webhook.id ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <Send className="h-4 w-4" />
-                      )}
-                    </Button>
-                  )}
-                  {/* Delivery history is admin-only server-side: payloads
-                      carry operational detail from any project in the org. */}
-                  {canManage && (
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      className="text-muted-foreground hover:text-foreground"
-                      onClick={() => onViewDeliveries(webhook)}
-                      aria-label={`View deliveries for ${webhook.name}`}
-                      title="View deliveries"
-                    >
-                      <History className="h-4 w-4" />
-                    </Button>
-                  )}
-                  {canManage && (
-                    <>
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        className="text-muted-foreground hover:text-foreground"
-                        onClick={() => onEdit(webhook)}
-                        aria-label={`Edit ${webhook.name}`}
-                        title="Edit"
-                      >
-                        <Pencil className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        className="text-muted-foreground hover:text-foreground"
-                        onClick={() => onRotateSecret(webhook)}
-                        aria-label={`Rotate signing secret for ${webhook.name}`}
-                        title="Rotate signing secret"
-                      >
-                        <KeyRound className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-                        onClick={() => onDelete(webhook)}
-                        aria-label={`Delete ${webhook.name}`}
-                        title="Delete"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    </>
-                  )}
-                </div>
-              </TableCell>
-            </TableRow>
-          );
-        })}
-      </TableBody>
-    </Table>
+                  </span>
+                )}
+              </div>
+            </TableCell>
+            <TableCell className="text-right">
+              <div className="flex items-center justify-end gap-1">
+                {canManage && (
+                  <RowAction
+                    icon={Send}
+                    label={`Send a test event to ${webhook.name}`}
+                    title={
+                      webhook.isActive
+                        ? "Send test event"
+                        : "Enable the webhook to send a test event"
+                    }
+                    onClick={() => onSendTest(webhook)}
+                    disabled={!webhook.isActive}
+                    busy={testingId === webhook.id}
+                  />
+                )}
+                {/* Reading the history needs only `webhook:read`, which
+                    showing this table already required. */}
+                <RowAction
+                  icon={History}
+                  label={`View deliveries for ${webhook.name}`}
+                  title="View deliveries"
+                  onClick={() => onViewDeliveries(webhook)}
+                />
+                {canManage && (
+                  <>
+                    <RowAction
+                      icon={Pencil}
+                      label={`Edit ${webhook.name}`}
+                      title="Edit"
+                      onClick={() => onEdit(webhook)}
+                    />
+                    <RowAction
+                      icon={KeyRound}
+                      label={`Rotate signing secret for ${webhook.name}`}
+                      title="Rotate signing secret"
+                      onClick={() => onRotateSecret(webhook)}
+                    />
+                    <RowAction
+                      icon={Trash2}
+                      label={`Delete ${webhook.name}`}
+                      title="Delete"
+                      onClick={() => onDelete(webhook)}
+                      destructive
+                    />
+                  </>
+                )}
+              </div>
+            </TableCell>
+          </TableRow>
+        );
+      })}
+    </ResourceTable>
   );
 }

@@ -558,6 +558,110 @@ actor LibvirtService: HypervisorService {
         return true
     }
 
+    // MARK: - Live migration (STR-13)
+
+    /// Begins sending a VM away. The caller owns the returned session and the
+    /// connection inside it.
+    func beginOutgoingMigration(
+        vmId: String,
+        makeOffer: (_ domainXML: String, _ persistentXML: String, _ cookie: Data) throws -> LiveMigrationOffer
+    ) async throws -> LibvirtOutgoingMigration {
+        do {
+            return try await LibvirtOutgoingMigration.begin(
+                uri: uri, vmId: vmId,
+                vmDirectory: VMDirectoryLayout.directory(vmStoragePath: vmStoragePath, vmId: vmId), logger: logger,
+                makeOffer: makeOffer)
+        } catch {
+            throw LibvirtFailure.hypervisorError(error, vmId: vmId, operation: "migrate")
+        }
+    }
+
+    /// Creates the files a VM needs before its memory arrives, and has libvirt
+    /// start a QEMU that waits for it. `deleteVM` undoes all of it.
+    func prepareIncomingMigration(
+        vmId: String, spec: VMSpec, offer: LiveMigrationOffer, vsockCID: UInt32?,
+        attachments: [String: DiskAttachment], tapInterfaces: Set<String>
+    ) async throws -> LibvirtIncomingMigration {
+        let machine = spec.effectiveMachine
+        // swtpm keeps its state outside the VM's directory. libvirt can carry
+        // it across, but that path is unproven here.
+        guard !machine.tpm else {
+            throw LiveMigrationError.notEligible("a VM with a TPM cannot be live-migrated yet")
+        }
+        guard case .disk = spec.boot.value else {
+            throw LiveMigrationError.notEligible("a VM that boots a kernel from its host cannot be live-migrated")
+        }
+        try requireBurstableSupport(vmId: vmId, resourceClass: spec.optionalResourceClass)
+
+        let vmDirectory = VMDirectoryLayout.directory(vmStoragePath: vmStoragePath, vmId: vmId)
+        try makeVMDirectory(vmDirectory, vmId: vmId)
+        let firmwareSet = resolveFirmware(spec: spec, machine: machine)
+        // Its contents arrive with the guest's memory; what has to match is the
+        // size, and that the file is there.
+        try await materializeVarstore(firmwareSet, vmId: vmId, vmDirectory: vmDirectory)
+        if let seed = offer.seedISO {
+            try seed.write(
+                to: URL(fileURLWithPath: VMDirectoryLayout.cloudInitISO(vmDirectory: vmDirectory)), options: .atomic)
+        }
+
+        let firmwareCodePath: String?
+        switch firmwareSet {
+        case .pflash(let code, _): firmwareCodePath = code
+        case .monolithic(let path): firmwareCodePath = path
+        case .none: firmwareCodePath = nil
+        }
+        let destination = DomainMigrationXML.Destination(
+            vmId: vmId, sourceVMDirectory: offer.vmDirectory, vmDirectory: vmDirectory,
+            firmwareCodePath: firmwareCodePath, vsockCID: vsockCID, attachments: attachments,
+            tapInterfaces: tapInterfaces)
+        let domainXML = try DomainMigrationXML.retargeting(offer.domainXML, to: destination)
+        let persistentXML = try DomainMigrationXML.retargeting(offer.persistentXML, to: destination)
+        do {
+            return try await LibvirtIncomingMigration.prepare(
+                uri: uri, vmId: vmId, vmDirectory: vmDirectory, domainXML: domainXML, persistentXML: persistentXML,
+                cookie: offer.cookie, logger: logger)
+        } catch {
+            throw LibvirtFailure.hypervisorError(error, vmId: vmId, operation: "receive")
+        }
+    }
+
+    /// Where the guest is, as the daemon sees it. Throws when the daemon cannot
+    /// say.
+    func migrationPresence(vmId: String) async throws -> MigratingGuestPresence {
+        let dom: Domain
+        let raw: Int32
+        do {
+            dom = try await domain(vmId)
+            raw = try await state(of: dom, vmId: vmId)
+        } catch let error where LibvirtFailure.isDomainMissing(error) {
+            return .absent
+        }
+        guard LibvirtDomain.holdsResources(rawState: raw) else { return .stopped }
+        guard LibvirtDomain.vmStatus(forRawState: raw) == .running else { return .suspended }
+        let job = try await call("libvirt-job", vmId: vmId, seconds: StageBudget.statusQuerySeconds) {
+            client, deadline in
+            try await client.domainGetJobStats(dom: dom, flags: 0, deadline: deadline).type
+        }
+        return job == 0 ? .running : .sending
+    }
+
+    /// Asks the daemon to stop sending. The guest keeps running here if it had
+    /// not left yet; the presence afterwards says which.
+    func abortMigration(vmId: String) async {
+        do {
+            let dom = try await domain(vmId)
+            try await call("libvirt-abort-job", vmId: vmId) { client, deadline in
+                try await client.domainAbortJob(dom: dom, deadline: deadline)
+            }
+        } catch let error where LibvirtFailure.isOperationInvalid(error) || LibvirtFailure.isDomainMissing(error) {
+            // Nothing was being sent any more.
+        } catch {
+            logger.warning(
+                "Could not abort a live migration",
+                metadata: ["strato.vm.id": .string(vmId), "error": .string(error.localizedDescription)])
+        }
+    }
+
     // MARK: - Domain lookup
 
     /// The domain for `vmId`. `DomainXMLBuilder` writes the VM id into

@@ -30,15 +30,7 @@ and observability. Additional procedures:
 | Procedure | Scope |
 | --- | --- |
 | [Host memory profile](./deployment/host-memory-profile.md) | Explicit opt-in host policy and prerequisite validation |
-| [Membership role cutover](./deployment/membership-role-cutover.md) | Version-specific membership migration |
-| [Credential restriction cutover](./runbooks/credential-restriction-cutover.md) | Inventory before the credential-model migration |
-| [VM boot-volume cutover](./operations/vm-boot-volume-cutover.md) | Inventory before the managed boot-disk migration |
-| [Volume replica cutover](./operations/volume-replica-cutover.md) | Inventory before the volume-placement migration |
 | [QEMU block policy benchmark](./operations/qemu-block-policy-benchmark.md) | Acceptance matrix; does not claim measured benchmark results |
-
-Cutover documents are version-specific procedures, not steps for every fresh
-installation. Confirm the deployed version and preflight conditions before
-using them. Their commands have effects beyond reading documentation.
 
 ## Developer references
 
@@ -85,6 +77,10 @@ and prerequisite notes before treating it as enabled behavior. Code present in
 | [0009](./adr/0009-current-schema-baseline.md) | Current schema baseline |
 | [0010](./adr/0010-layer-network-acls-with-ovn-tiers.md) | Layer network ACLs with OVN tiers |
 | [0011](./adr/0011-keep-swift-tests-manual-in-pr-ci.md) | Keep Swift test runs manual in PR CI |
+| [0012](./adr/0012-refuse-checkpoints-on-non-qcow2-disks.md) | Refuse checkpoints on non-qcow2 disks |
+| [0013](./adr/0013-spiffe-for-the-valkey-hop.md) | SPIFFE for the control plane to Valkey (proposed) |
+| [0014](./adr/0014-ceph-rgw-for-object-storage.md) | Ceph RGW for object storage |
+| [0016](./adr/0016-outside-dns-served-from-exported-zones.md) | Outside DNS served from exported zones |
 
 Repository automation instructions under `docs/agents/` are intentionally
 excluded from the published site. Contributors should read the root `AGENTS.md`

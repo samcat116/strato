@@ -136,8 +136,10 @@ the control plane, which is the same trust level a direct database write
 already needed.
 
 This recovery path is currently documented for Docker Compose only; on
-Kubernetes, run the same subcommand in a control-plane pod
-(`kubectl exec deploy/strato-control-plane -- ./App grant-platform-admin …`).
+Kubernetes, find a control-plane pod with
+`kubectl get pods -l app.kubernetes.io/component=control-plane` and run the same
+subcommand in it
+(`kubectl exec <pod> -c strato-control-plane -- ./App grant-platform-admin …`).
 
 ### With a real hostname
 
@@ -159,9 +161,7 @@ in front. The generated `.env` sets
 
 `setup.sh` is idempotent — it never overwrites an existing `.env`. To change
 non-secret settings later (hostname, version pin, log level), edit `.env`
-directly and run `./redeploy.sh` — a bare `docker compose up -d` recreates
-the control plane on a config change without recreating the containers that
-share its network namespace (see [Operations](#operations)).
+directly and run `docker compose up -d`.
 
 ## What runs
 
@@ -172,10 +172,12 @@ share its network namespace (see [Operations](#operations)).
 | `control-plane` | API + core | Runs DB migrations automatically at startup |
 | `frontend` | Web UI | Next.js |
 | `proxy` | nginx | Browser-facing entry point |
-| `envoy` | Agent mTLS front | Terminates agent mTLS on `:8443`; shares the control-plane container's network namespace |
-| `spire-server`, `spire-bootstrap`, `spire-agent-cp`, `spire-api-bridge`, `spire-bundle-refresher` | SPIRE stack | Issues the X.509 SVIDs agents authenticate with; `spire-bootstrap` is one-shot, `spire-api-bridge` shares the control-plane namespace |
+| `envoy` | Agent mTLS front | Terminates agent mTLS on `:8443`; reaches the control plane over loopback |
+| `control-plane-netns` | Shared network namespace | Runs nothing but `sleep`; `control-plane`, `envoy` and `spire-api-bridge` live in its network namespace (see [Restarts and health](#restarts-and-health)) |
+| `spire-server`, `spire-bootstrap`, `spire-agent-cp`, `spire-api-bridge`, `spire-bundle-refresher` | SPIRE stack | Issues the X.509 SVIDs agents authenticate with; `spire-bootstrap` is one-shot, `spire-agent-cp` attests again on every start, `spire-api-bridge` shares the control plane's network namespace |
 | `prometheus`, `loki` | Host telemetry + VM logs | Reached only through Envoy's `/ingest/*` routes (and, for Loki, the control plane); no published ports |
 | `image-storage-init` | One-shot volume chown | Makes the image volume writable by the control plane's non-root user; runs on every `up` |
+| `dns`, `dns-exporter`, `dns-zones-init` | DNS for outside clients | Off unless the `dns` profile is on — see [Resolving names from outside](#resolving-names-from-outside) |
 | `bootstrap` | First-administrator seeding | Profile-gated; never started by `docker compose up` — see [above](#seeding-the-first-administrator-from-the-command-line) |
 
 The one-shot services showing `Exited (0)` in `docker compose ps` is
@@ -183,7 +185,7 @@ expected.
 
 Three host ports are published: the proxy on `${HTTP_PORT:-80}`, the Envoy
 agent-mTLS listener on `${AGENT_MTLS_PORT:-8443}` (published on the
-`control-plane` service, whose network namespace Envoy shares), and the
+`control-plane-netns` service, whose network namespace Envoy shares), and the
 SPIRE node API on `${SPIRE_NODE_PORT:-8085}`. `setup.sh` also writes the matching
 `SPIRE_SERVER_PUBLIC_ADDRESS`; if you edit one later, update both. `:8443` and `:8085` must be
 reachable from your hypervisor nodes, and TLS must **not** be terminated in
@@ -206,6 +208,8 @@ internal network.
   automatically at the next startup.
 - `STRATO_SECRET_ENCRYPTION_KEYS_PREVIOUS` — comma-separated decrypt-only keys
   used temporarily while rotating the primary. It is empty normally.
+- `DNS_EXPORT_TOKEN` — lets the outside DNS exporter read the zones it serves.
+  Only used with the `dns` profile.
 
 ### Rotating the stored-secret encryption key
 
@@ -341,6 +345,46 @@ The cheapest useful split is one server, two keyspaces — point
 `SESSION_VALKEY_DATABASE=1`. A coordination `FLUSHDB` then no longer logs
 everyone out, at no extra infrastructure. A second instance buys full isolation.
 
+## Resolving names from outside
+
+Clients on your own network can resolve the names in a Strato DNS zone, such as
+`web.acme.internal`, through a CoreDNS that runs beside the control plane. They
+are given the VMs' private addresses, so they also need a route to those subnets.
+
+This is off by default. To turn it on, add these to `.env` and run
+`docker compose up -d`:
+
+```bash
+COMPOSE_PROFILES=dns
+# This host's own addresses to answer on, with spaces between them.
+DNS_LISTEN_ADDRESSES=192.0.2.10
+# The networks that may ask. Everyone else is refused.
+DNS_ALLOWED_CLIENTS=192.0.2.0/24 2001:db8:14::/64
+# Only if .env was written before this setting existed: openssl rand -hex 32
+DNS_EXPORT_TOKEN=...
+```
+
+Then a system administrator turns on each zone that outside clients may resolve:
+
+```bash
+strato dns zone inbound enable <zone-id>
+dig @192.0.2.10 web.acme.internal
+```
+
+A change to a record or a VM is answered within a few seconds. If the control
+plane is down, CoreDNS keeps answering from the last zone files.
+
+- `dns` uses the host's network, so it sees each client's own address. Nothing
+  else on the host may hold port 53 on the addresses you list. Do not list
+  `0.0.0.0`: on a host that is also a hypervisor, Strato's guest DNS server
+  already holds port 53 on other addresses.
+- Without `DNS_LISTEN_ADDRESSES` or `DNS_ALLOWED_CLIENTS`, `dns` does not start,
+  and `docker compose logs dns` names the missing setting.
+- To keep a copy of the zones on another DNS server, list its IP addresses in
+  `DNS_TRANSFER_TO`. It may then copy whole zones and is told of changes.
+- Clients normally keep their own DNS server, which forwards these zones here. See
+  [Resolving names from outside](/deployment/outside-dns) for how to set that up.
+
 ## Version pinning
 
 The compose file uses the published images
@@ -364,24 +408,15 @@ published-image defaults in the tracked Compose file unchanged.
 ```bash
 docker compose ps                  # status
 docker compose logs -f control-plane
-./redeploy.sh                      # pull + redeploy control-plane (+ sidecars)
+./redeploy.sh                      # pull + redeploy control-plane
 ./redeploy.sh frontend             # just the frontend; `all` for both
 ./smoke-test.sh --api-key sk_...   # verify the assembled stack via the proxy
 docker compose down                # stop (data persists)
 docker compose down -v             # stop and WIPE all data
 ```
 
-To pick up a new image, use `redeploy.sh` rather than
-`docker compose up -d --no-deps control-plane`: `envoy` and
-`spire-api-bridge` run inside the control-plane container's network
-namespace, so recreating the control plane alone orphans them into the old
-container's dead namespace. The symptom is misleading — agent enrollment
-fails with "SPIRE server unreachable: 127.0.0.1:8081", which reads like a
-SPIRE problem rather than a container-lifecycle one. The helper always
-recreates the namespace owner and its tenants together.
-
-The same stop-then-recreate behavior is a correctness requirement when crossing
-STR-275. Old one-argument and current two-argument advisory locks occupy
+`redeploy.sh` stops the old control plane before it starts the new one. That
+order is a correctness requirement when crossing STR-275. Old one-argument and current two-argument advisory locks occupy
 disjoint PostgreSQL keyspaces, so never run a second blue/green Compose project
 against the same database during that upgrade. `redeploy.sh` stops the old
 control-plane process and closes its database sessions before starting the new
@@ -393,7 +428,7 @@ Envoy mTLS listener). It needs a write-scoped API key, and is worth running
 after every deploy: some bugs only manifest between the control plane and a
 strict proxy, invisible to unit tests and direct-to-container curl.
 
-::: tip Upgrading past Envoy v1.39.0
+::: tip Envoy v1.39.0 or newer
 The agent mTLS listener prefers `X25519MLKEM768`, a hybrid post-quantum key
 exchange that keeps recorded handshakes confidential against a future
 quantum attacker. It requires **Envoy v1.39.0 or newer**, which
@@ -405,14 +440,79 @@ override or remove `X25519MLKEM768` from `ecdh_curves` in
 `spiffe/envoy.yaml`. Agents need no change: swift-nio-ssl offers the group
 by default from 2.37.1 and older agents fall back to X25519, so the control
 plane and agents can be upgraded in either order.
+
+[Observability](/deployment/observability#envoy-and-post-quantum-key-exchange)
+shows how to see which connections use it, and
+[Post-quantum key exchange on the other connections](#post-quantum-key-exchange-on-the-other-connections)
+covers the parts of a deployment you run yourself.
 :::
 
-`docker compose ps` reports the control plane healthy only once
-`/health/ready` passes — that is, once Postgres and migrations are both
-good, not merely once the process started. On `down` and on `up -d` upgrades the
-control plane drains in-flight requests and agent WebSockets within
-`stop_grace_period` (60s). See
+### Restarts and health
+
+The stack recovers by itself from a crash of any one service and from a host
+reboot. Docker ignores `depends_on` in both cases and starts everything at once,
+so services wait for what they need. The control plane, for example, waits up to
+30 seconds for Postgres (`STRATO_DATABASE_STARTUP_TIMEOUT_SECONDS`).
+
+`docker compose ps` shows the health of each path separately:
+
+- `control-plane` is healthy once `/health/ready` passes, which needs Postgres
+  and finished migrations.
+- `envoy` is healthy when an agent could connect: it holds its SPIRE certificate
+  and reaches the control plane. The web UI can work while this one fails.
+- `proxy` is healthy when a browser could reach the control plane.
+
+If one is unhealthy, <code v-pre>docker inspect --format '{{json .State.Health.Log}}'</code> on
+its container shows the reason.
+
+On `down` and on `up -d` upgrades the control plane drains in-flight requests
+and agent WebSockets within `stop_grace_period` (60s). See
 [Health checks & controlled deploys](/deployment/health-checks).
+
+::: warning Upgrading a stack without `control-plane-netns`
+The agent port moved from `control-plane` to `control-plane-netns`. If your
+`docker-compose.override.yml` sets `ports:` or `networks:` on `control-plane`,
+move them to `control-plane-netns`, or Compose refuses to start. Then run
+`docker compose up -d` or `./redeploy.sh`; agents reconnect on their own.
+
+To go back to an older compose file, add `--remove-orphans` to
+`docker compose up -d`. Otherwise `control-plane-netns` keeps the agent port.
+:::
+
+## Post-quantum key exchange on the other connections
+
+Traffic recorded today can be decrypted later if its key exchange is classical.
+Agent connections are covered by the Envoy listener above. Two connections
+depend on software you choose:
+
+- **Browsers and the CLI to your HTTPS proxy.** The proxy in front of nginx
+  terminates TLS, so its key exchange is what counts. Caddy 2.10 and newer, and
+  nginx built with OpenSSL 3.5 or newer, use `X25519MLKEM768` by default. If you
+  set the groups yourself (`curves` in Caddy, `ssl_ecdh_curve` in nginx),
+  include it first. On Kubernetes see
+  [the Gateway section](/deployment/kubernetes#post-quantum-key-exchange-at-the-gateway).
+- **The control plane to an external Postgres.** The control plane offers the
+  hybrid group, but Postgres does not accept it by default. It needs
+  PostgreSQL 18 or newer built with OpenSSL 3.5 or newer, and this in
+  `postgresql.conf`:
+
+  ```ini
+  ssl_groups = 'X25519MLKEM768:X25519:prime256v1'
+  ```
+
+  Older versions have only `ssl_ecdh_curve`, which cannot name a hybrid group.
+  The bundled Postgres uses no TLS and stays on the Compose network.
+
+To check an HTTPS endpoint, use OpenSSL 3.5 or newer and offer only the hybrid
+group. A server without it fails the handshake:
+
+```bash
+openssl s_client -connect strato.example.com:443 -servername strato.example.com \
+  -groups X25519MLKEM768 </dev/null 2>&1 | grep 'Negotiated TLS1.3 group'
+```
+
+Postgres starts TLS after its own greeting, so add `-starttls postgres` and use
+its port.
 
 ## Adding hypervisors
 

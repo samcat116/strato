@@ -130,15 +130,24 @@ Conventions that keep pages looking like one application:
   `DetailPageHeader`. Loading, no-organization, and administrator-only states
   come from `components/ui/page-states.tsx`; pages about the current
   organization use `components/layout/org-access-page.tsx`.
-- **Status colors.** Use `text-success`, `text-warning`, `text-info`, and
-  `text-destructive` (and the matching `bg-*/20` and `border-*/30`) instead of
-  palette classes such as `text-red-600`. `globals.css` defines each for both
-  themes, so no `dark:` pair is needed.
+- **Colors.** Use `text-success`, `text-warning`, `text-info`, and
+  `text-destructive` (and the matching `bg-*/20` and `border-*/30`) for status,
+  `neutral` for a status with nothing to report, and `highlight` for a category
+  such as an administrator, instead of palette classes such as `text-red-600`.
+  `globals.css` defines each for both themes, so no `dark:` pair is needed.
+  Consoles and code keep a dark background in both themes: give the element
+  `dark bg-terminal`, and the text on it takes the dark theme's colors.
+- **Secrets and code.** Show a one-time secret, command, or address with
+  `CopyableCode`, and other code with `CodeBlock`
+  (`components/ui/copyable-code.tsx`).
 - **Lists and forms.** A resource list is a `ResourceTable` with `RowAction`
-  icon buttons. Creating and editing happen in a `FormDialog`, which stays open
-  with the entered values when the request fails. An edit sends only what the
-  user changed (`changedFields` in `lib/changed-fields.ts`), so it can't undo
-  someone else's change to another field. Hide actions the user lacks
+  icon buttons. It draws the loading and empty states, so pass `isLoading` and
+  `isEmpty` instead of returning early. Creating and editing happen in a
+  `FormDialog`, which stays open with the entered values when the request
+  fails. For a request that `useAcceptedMutation` tracks, use
+  `FormDialogFrame`, the same dialog with the pending state passed in. An edit
+  sends only what the user changed (`changedFields` in `lib/changed-fields.ts`),
+  so it can't undo someone else's change to another field. Hide actions the user lacks
   permission for; disable an action the resource's state rules out, and let its
   `title` say what to do first.
 - **Dialog layout.** A dialog should fit a 1280×720 window without scrolling.
@@ -185,7 +194,11 @@ The most involved pieces:
   health charts — there is deliberately no chart library dependency.
 - **Workload identity** (`components/workload-identity/`): the SPIFFE/SPIRE
   view, built as a presentational component over data from
-  `lib/api/workload-identity.ts`.
+  `lib/api/workload-identity.ts`, with the workload registry below it.
+- **Project integrations and governance** (`components/project-integrations/`,
+  `components/governance/`): one component per section, over the query hooks in
+  `use-project-integrations.ts` and `use-governance.ts`. "Who can?" gets its
+  resource names from the lists the viewer can read and falls back to IDs.
 
 ## Authentication flow
 

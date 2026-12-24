@@ -80,7 +80,20 @@ struct CurrentSchemaBaselineTests {
             #expect(baselineMD5 == Self.expectedCatalogMD5)
             // Keep reviewed historical catalogs independent of later protocol
             // metadata, image storage durability, the STR-378 controller epoch,
-            // STR-166 sandbox registrations and the STR-382 credential expiry.
+            // STR-166 sandbox registrations, the STR-382 credential expiry, the
+            // STR-13 live migrations, the STR-424 renewal scope, the STR-426
+            // inbound DNS setting, the STR-427 zone serials and the STR-425 uplink
+            // addresses.
+            let uplinkAddresses = CreateSiteUplinkAddresses()
+            try await uplinkAddresses.revert(on: app.db)
+            let zoneSerials = CreateDNSZoneSerials()
+            try await zoneSerials.revert(on: app.db)
+            let inboundDNS = AddInboundToDNSZone()
+            try await inboundDNS.revert(on: app.db)
+            let renewalScope = AddAgentEnrollmentRenewalScope()
+            try await renewalScope.revert(on: app.db)
+            let vmMigrations = CreateVMMigrations()
+            try await vmMigrations.revert(on: app.db)
             let credentialExpiry = AddSandboxSnapshotGuestCredentialExpiry()
             try await credentialExpiry.revert(on: app.db)
             let sandboxRegistrations = AddSandboxWorkloadRegistrations()
@@ -100,6 +113,11 @@ struct CurrentSchemaBaselineTests {
             try await controllerEpoch.prepare(on: app.db)
             try await sandboxRegistrations.prepare(on: app.db)
             try await credentialExpiry.prepare(on: app.db)
+            try await vmMigrations.prepare(on: app.db)
+            try await renewalScope.prepare(on: app.db)
+            try await inboundDNS.prepare(on: app.db)
+            try await zoneSerials.prepare(on: app.db)
+            try await uplinkAddresses.prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
             // due index) and three image_artifacts columns with a partial index.
@@ -107,10 +125,17 @@ struct CurrentSchemaBaselineTests {
             // STR-166 adds workload_registrations.sandbox_id with its foreign
             // key, a single-guest check and a partial unique index.
             // STR-382 adds one nullable sandbox_snapshots column.
-            #expect(upgradedCounts.tables == 86)
-            #expect(upgradedCounts.columns == 1116)
-            #expect(upgradedCounts.constraints == 396)
-            #expect(upgradedCounts.indexes == 260)
+            // STR-13 adds the vm_migrations table with its primary key, two
+            // foreign keys, two checks and four further indexes.
+            // STR-424 adds one nullable agent_enrollments column.
+            // STR-426 adds one dns_zones column with a partial unique index.
+            // STR-427 adds one table (three columns, primary key, serial check).
+            // STR-425 adds two sites columns and one table (five columns, primary
+            // key, two foreign keys, three unique constraints).
+            #expect(upgradedCounts.tables == 89)
+            #expect(upgradedCounts.columns == 1146)
+            #expect(upgradedCounts.constraints == 409)
+            #expect(upgradedCounts.indexes == 271)
             #expect(upgradedCounts.enums == baselineCounts.enums)
             #expect(upgradedCounts.triggers == baselineCounts.triggers + 4)
             #expect(upgradedCounts.functions == baselineCounts.functions + 3)
@@ -128,6 +153,11 @@ struct CurrentSchemaBaselineTests {
     @Test("The Apple backend constraint is the only change from the reviewed pre-Apple catalog")
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
+            try await CreateSiteUplinkAddresses().revert(on: app.db)
+            try await CreateDNSZoneSerials().revert(on: app.db)
+            try await AddInboundToDNSZone().revert(on: app.db)
+            try await AddAgentEnrollmentRenewalScope().revert(on: app.db)
+            try await CreateVMMigrations().revert(on: app.db)
             try await AddSandboxSnapshotGuestCredentialExpiry().revert(on: app.db)
             try await AddSandboxWorkloadRegistrations().revert(on: app.db)
             try await AddSiteNetworkControllerEpoch().revert(on: app.db)
@@ -149,6 +179,10 @@ struct CurrentSchemaBaselineTests {
             // This historical fixture predates image storage durability, protocol
             // metadata, pool cleanup, and the Apple backend constraint; and the
             // STR-166 sandbox registration column, which it never reads.
+            try await CreateDNSZoneSerials().revert(on: app.db)
+            try await AddInboundToDNSZone().revert(on: app.db)
+            try await AddAgentEnrollmentRenewalScope().revert(on: app.db)
+            try await CreateVMMigrations().revert(on: app.db)
             try await AddSandboxSnapshotGuestCredentialExpiry().revert(on: app.db)
             try await AddSandboxWorkloadRegistrations().revert(on: app.db)
             try await AddImageImportLeasesAndObjectDeletions().revert(on: app.db)
@@ -163,8 +197,10 @@ struct CurrentSchemaBaselineTests {
                 organizationScope: .organization(try org.requireID()))
             agent.assignUpdate(version: "next-version", source: .manual, at: .testing(Date()))
             try await agent.save(on: app.db)
-            // It also predates the STR-378 controller epoch, reverted only once
-            // the fixture rows exist: the Site model reads that column.
+            // It also predates the STR-378 controller epoch and the STR-425 uplink
+            // range, reverted only once the fixture rows exist: the Site model
+            // reads those columns.
+            try await CreateSiteUplinkAddresses().revert(on: app.db)
             try await AddSiteNetworkControllerEpoch().revert(on: app.db)
             let full = try await self.catalogMD5(on: app.db)
             try await migration.revert(on: app.db)

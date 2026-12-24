@@ -75,10 +75,11 @@ struct SandboxProtocolTests {
 
     @Test("RegistryCredential requires its authentication mode")
     func registryCredentialRequiresBearer() throws {
-        let legacy = #"{"registry":"ghcr.io","username":"pull-bot","password":"pw"}"#
-        #expect(throws: DecodingError.self) {
-            try JSONDecoder().decode(RegistryCredential.self, from: Data(legacy.utf8))
-        }
+        var credential = RegistryCredential(
+            registry: "ghcr.io", username: "pull-bot", password: "pw", expiresAt: nil, bearer: false)
+        try credential.validateProtocol()
+        credential.clearBearer()
+        #expect(throws: AgentProtocolDecodeError.self) { try credential.validateProtocol() }
     }
 
     @Test("Minimal SandboxSpec round-trips: overrides nil, no network, no credential")
@@ -89,7 +90,7 @@ struct SandboxProtocolTests {
             desiredStatus: .stopped,
             generation: 1
         )
-        let decoded = try roundTrip(state)
+        let decoded = try throughProtobuf(state)
 
         #expect(decoded._jsonSpec._jsonImage == "docker.io/library/alpine:3.20")
         #expect(decoded._jsonSpec._jsonImageDigest == nil)
@@ -117,7 +118,7 @@ struct SandboxProtocolTests {
             desiredStatus: .running,
             generation: 1)
 
-        let decoded = try roundTrip(state)
+        let decoded = try throughProtobuf(state)
         #expect(decoded._jsonSpec._jsonRestoreFrom == restore)
     }
 
@@ -171,27 +172,11 @@ struct SandboxProtocolTests {
         #expect(SandboxGuestControlProtocol.canHoldIdentityCredential(0))
     }
 
-    @Test("Sandbox fields actually reach the wire")
-    func sandboxKeysEncoded() throws {
-        let message = DesiredStateMessage(syncId: "s", vms: [])
-        let keys = try encodedKeys(message)
-        #expect(keys.contains("sandboxes"))
-
-        let report = ObservedStateReport(agentId: "a", vms: [], resources: Fixtures.resources)
-        let reportKeys = try encodedKeys(report)
-        #expect(reportKeys.contains("sandboxes"))
-    }
-
     @Test("The current desired schema rejects a missing sandbox inventory")
     func desiredSandboxesAreRequired() {
-        let malformed = """
-            {"requestId":"r","timestamp":0,"syncId":"s","vms":[],"networks":[],
-             "networksAuthoritative":true,"tombstones":[],"volumes":[],"snapshots":[],
-             "cephCredentialRevocations":[]}
-            """
-        #expect(throws: DecodingError.self) {
-            try decodeJSON(DesiredStateMessage.self, from: malformed)
-        }
+        var missing = DesiredStateMessage(syncId: "s", vms: [])
+        missing.clearSandboxes()
+        #expect(throws: AgentProtocolDecodeError.self) { try throughEnvelope(missing) }
     }
 
     @Test("ObservedStateReport carries sandbox observations through the envelope")
@@ -235,14 +220,9 @@ struct SandboxProtocolTests {
 
     @Test("The current observed schema rejects a missing sandbox inventory")
     func observedSandboxesAreRequired() {
-        let malformed = """
-            {"requestId":"r","timestamp":0,"agentId":"agent-1","vms":[],
-             "resources":{"totalCPU":8,"availableCPU":4,"totalMemory":16,"availableMemory":8,
-                          "totalDisk":100,"availableDisk":50},"unrecognized":[]}
-            """
-        #expect(throws: DecodingError.self) {
-            try decodeJSON(ObservedStateReport.self, from: malformed)
-        }
+        var missing = ObservedStateReport(agentId: "agent-1", vms: [], resources: Fixtures.resources)
+        missing.clearSandboxes()
+        #expect(throws: AgentProtocolDecodeError.self) { try throughEnvelope(missing) }
     }
 
     @Test("DesiredSandboxStatus decoding is strict: unknown values fail the sync")

@@ -7,6 +7,7 @@ import ArgumentParser
 import Foundation
 import Logging
 import StratoAgentCore
+import StratoAgentSPIFFE
 import StratoShared
 
 public struct StratoAgent: AsyncParsableCommand {
@@ -177,9 +178,7 @@ private func launchAgent(options: AgentOptions) async throws {
         config.sandboxJailerChrootDir
         ?? AgentConfig.defaultSandboxJailerChrootDir(vmStoragePath: finalVMStoragePath)
     let finalSandboxJailerUidBase = config.sandboxJailerUidBase ?? AgentConfig.defaultSandboxJailerUidBase
-    // Manifests written before STR-290 do not carry their assignment. Preserve
-    // the old default solely for that one-time adoption; an explicit operator
-    // base remains its own legacy base.
+    // Used only to clean up a leaked warm template whose uid was not recorded.
     let legacySandboxJailerUidBase =
         config.sandboxJailerUidBase ?? AgentConfig.legacySandboxJailerUidBase
 
@@ -305,7 +304,9 @@ private func launchAgent(options: AgentOptions) async throws {
         teardownGuard: config.teardownGuard,
         desiredStateFullRefetchInterval: config.desiredStateFullRefetchInterval,
         metadataServiceEnabled: config.servesInstanceMetadata,
-        metadataHopLimit: config.metadataHopLimit
+        metadataHopLimit: config.metadataHopLimit,
+        liveMigrationEnabled: config.liveMigration ?? true,
+        liveMigrationEndpoint: try config.liveMigrationEndpoint.map { try PeerEndpoint(parsing: $0) }
     )
 
     let agent = Agent(

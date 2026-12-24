@@ -130,8 +130,8 @@ services:
       retries: 10
     restart: unless-stopped
 
-  # One-shot: create the control-plane (Envoy) workload entry, mint the CP-side
-  # agent join token, export the trust bundle. Exits 0.
+  # One-shot: create the control-plane (Envoy) workload entry and export the
+  # trust bundle. Exits 0.
   spire-bootstrap:
     build:
       context: ./spiffe
@@ -151,21 +151,52 @@ services:
         condition: service_healthy
     restart: "no"
 
+  # Owns the network namespace that control-plane, envoy and spire-api-bridge
+  # share, and does nothing else (the role of a Kubernetes pause container).
+  # Docker gives a container a new namespace each time it starts, and containers
+  # that joined the old one stay behind in it. While control-plane owned the
+  # namespace, one crash of it cut every agent off until someone restarted envoy
+  # by hand, with the web UI still working. Nothing in here can crash, so the
+  # three can restart in any order. It answers to the name `control-plane` on the
+  # compose network, and it publishes the ports of everything inside.
+  control-plane-netns:
+    image: alpine
+    command: ["sleep", "infinity"]
+    # Forwards SIGTERM, which `sleep` ignores as PID 1.
+    init: true
+    networks:
+      default:
+        aliases:
+          - control-plane
+    ports:
+      # Envoy: agents dial wss://<host>:<AGENT_MTLS_PORT>/agent/ws. The control
+      # plane's own :8080 is not published: it stays on the internal network
+      # behind the proxy. Nor is Envoy's admin, which binds loopback in here
+      # (docker compose exec envoy to reach it).
+      - "${AGENT_MTLS_PORT:-8443}:8443"
+    restart: unless-stopped
+
   # Bridges the SPIRE server admin socket to TCP so the control plane (a
   # different container, non-root uid) can reach the registration API without
   # Unix-socket permission juggling. The registration API is unauthenticated, so
-  # this runs in the control-plane's network namespace and binds loopback only —
+  # this runs in the control plane's network namespace and binds loopback only —
   # reachable by the control plane (and its Envoy sidecar), never by other
   # containers on the compose network.
   spire-api-bridge:
     image: alpine/socat
     command: ["TCP-LISTEN:8081,fork,reuseaddr,bind=127.0.0.1", "UNIX-CONNECT:/tmp/spire-server/private/api.sock"]
-    network_mode: "service:control-plane"
+    network_mode: "service:control-plane-netns"
     volumes:
       - spire_server_api:/tmp/spire-server/private
     depends_on:
       spire-server:
         condition: service_healthy
+    healthcheck:
+      # Opens the listener and, through it, the SPIRE server's admin socket.
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8081 && socat -u OPEN:/dev/null UNIX-CONNECT:/tmp/spire-server/private/api.sock"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
     restart: unless-stopped
 
   # Keeps the exported trust bundle fresh. SPIRE rotates its CA within ca_ttl,
@@ -182,14 +213,25 @@ services:
       - -c
       - |
         while true; do
-          spire-server bundle show -socketPath /tmp/spire-server/private/api.sock -format pem \
-            > /handoff/bundle.pem.tmp 2>/dev/null \
-            && mv /handoff/bundle.pem.tmp /handoff/bundle.pem
-          sleep 3600
+          if spire-server bundle show -socketPath /tmp/spire-server/private/api.sock -format pem \
+              > /handoff/bundle.pem.tmp 2>/dev/null \
+              && mv /handoff/bundle.pem.tmp /handoff/bundle.pem; then
+            sleep 3600
+          else
+            # The server is not up yet, which is normal just after a reboot.
+            sleep 5
+          fi
         done
     volumes:
       - spire_server_api:/tmp/spire-server/private
       - spire_handoff:/handoff
+    healthcheck:
+      # The exported bundle is no more than one missed refresh old.
+      test: ["CMD-SHELL", "find /handoff/bundle.pem -mmin -130 | grep -q ."]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     depends_on:
       spire-bootstrap:
         condition: service_completed_successfully
@@ -200,6 +242,9 @@ services:
   # pid: host so the unix attestor can resolve the caller's /proc (Envoy runs
   # in its own PID namespace); without it attestation fails with "could not
   # resolve caller information".
+  # The admin socket lets it mint its own join token on every start: an agent
+  # that was down for longer than its certificate lasts must attest again, and a
+  # join token works once.
   spire-agent-cp:
     build:
       context: ./spiffe
@@ -208,9 +253,16 @@ services:
     pid: host
     volumes:
       - ./spiffe:/spiffe:ro
+      - spire_server_api:/tmp/spire-server/private:ro
       - spire_handoff:/handoff:ro
       - spire_agent_cp_data:/var/lib/spire/agent
       - spire_cp_sockets:/run/spire/agent/sockets
+    healthcheck:
+      test: ["CMD", "spire-agent", "healthcheck", "-socketPath", "/run/spire/agent/sockets/workload.sock"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     depends_on:
       spire-bootstrap:
         condition: service_completed_successfully
@@ -219,24 +271,32 @@ services:
   # mTLS front for agent connections. Terminates agent mTLS on :8443, validates
   # client SVIDs against the SPIRE trust bundle, and forwards the client cert
   # (XFCC) so the control plane re-verifies the SPIFFE identity.
-  # Envoy runs as a sidecar in the control-plane container's network namespace
-  # so it reaches the control plane over loopback — the control plane only
-  # trusts the forwarded client-cert (XFCC) header from a loopback peer. Because
-  # it shares that namespace, its listener ports (8443 mTLS, 9901 admin) are
-  # published on the control-plane service, not here.
+  # Envoy runs as a sidecar in the control plane's network namespace so it
+  # reaches the control plane over loopback — the control plane only trusts the
+  # forwarded client-cert (XFCC) header from a loopback peer. The namespace
+  # belongs to control-plane-netns, so the agent port (8443) is published there.
+  # Prometheus reads Envoy's metrics from control-plane:9902; the admin
+  # interface (9901) stays on loopback.
   envoy:
     # v1.39.0+ required: earlier releases vendor a BoringSSL without the
     # X25519MLKEM768 group used for hybrid post-quantum key exchange in
-    # spiffe/envoy.yaml.
-    image: envoyproxy/envoy:v1.39.0
+    # spiffe/envoy.yaml. tests/envoy-key-exchange-test.sh checks the handshake.
+    image: envoyproxy/envoy:v1.40.2
     command: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "info"]
-    network_mode: "service:control-plane"
+    network_mode: "service:control-plane-netns"
     volumes:
       - ./spiffe/envoy.yaml:/etc/envoy/envoy.yaml:ro
+      - ./spiffe/envoy-healthcheck.sh:/envoy-healthcheck.sh:ro
       - spire_cp_sockets:/run/spire/agent/sockets
-    # No healthcheck: the distroless Envoy image ships no HTTP client to probe
-    # its own /ready listener, and nothing gates on its health. Readiness is
-    # observable via the admin interface on 127.0.0.1:9901.
+    healthcheck:
+      # Whether an agent could connect: Envoy is up, holds its certificate, and
+      # reaches the control plane.
+      test: ["CMD", "bash", "/envoy-healthcheck.sh"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      # The control plane can spend this long on migrations.
+      start_period: 300s
     depends_on:
       - spire-agent-cp
       - control-plane
@@ -250,6 +310,7 @@ services:
     # `main` is the moving tag CI publishes on every main-branch build; no
     # `latest` tag exists on GHCR until a versioned release is published.
     image: ghcr.io/samcat116/strato-control-plane:${STRATO_VERSION:-main}
+    network_mode: "service:control-plane-netns"
     # Match the non-root UID/GID baked into the control-plane image.
     user: "999:999"
     environment: &control-plane-env
@@ -301,6 +362,9 @@ services:
       STRATO_SECRET_ENCRYPTION_KEY: ${STRATO_SECRET_ENCRYPTION_KEY:-}
       # Comma-separated decrypt-only keys used while rotating the primary.
       STRATO_SECRET_ENCRYPTION_KEYS_PREVIOUS: ${STRATO_SECRET_ENCRYPTION_KEYS_PREVIOUS:-}
+      # Lets the dns-exporter below read the zones that are on for outside
+      # clients. The endpoint does not exist while this is empty.
+      DNS_EXPORT_TOKEN: ${DNS_EXPORT_TOKEN:-}
       WEBAUTHN_RELYING_PARTY_ID: ${WEBAUTHN_RELYING_PARTY_ID}
       WEBAUTHN_RELYING_PARTY_NAME: ${WEBAUTHN_RELYING_PARTY_NAME:-Strato}
       WEBAUTHN_RELYING_PARTY_ORIGIN: ${WEBAUTHN_RELYING_PARTY_ORIGIN}
@@ -406,13 +470,6 @@ services:
       # counters and can be overridden with SPIRE_METRICS_X509_SVID_METRIC /
       # SPIRE_METRICS_JWT_SVID_METRIC if a SPIRE version renames them.
       SPIRE_METRICS_PROMETHEUS_URL: http://prometheus:9090
-    ports:
-      # Published on behalf of the Envoy sidecar (network_mode: service:
-      # control-plane): agents dial wss://<host>:<AGENT_MTLS_PORT>/agent/ws. The
-      # control plane's own :8080 is not published — it stays on the internal
-      # network behind the proxy. Envoy's admin is not published either; it binds
-      # loopback inside this namespace (docker exec to reach it).
-      - "${AGENT_MTLS_PORT:-8443}:8443"
     volumes:
       - image_storage:/app/images
       - spire_handoff:/handoff:ro
@@ -439,6 +496,82 @@ services:
     # itself unready on SIGTERM and finishes in-flight requests and agent
     # WebSockets. Docker's 10s default would SIGKILL through that.
     stop_grace_period: 60s
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Outside DNS (off by default): answers clients on your own network for the
+  # DNS zones a system administrator has turned on for them. Set these in .env:
+  #
+  #   COMPOSE_PROFILES=dns
+  #   DNS_LISTEN_ADDRESSES=192.0.2.10          # this host's addresses, spaces between
+  #   DNS_ALLOWED_CLIENTS=192.0.2.0/24         # who may ask, spaces between
+  #   DNS_TRANSFER_TO=192.0.2.53               # optional: secondary DNS servers
+  #
+  # See docs/deployment/docker-compose.md.
+  # ---------------------------------------------------------------------------
+  # One-shot: a fresh named volume belongs to root, and the exporter runs as the
+  # control-plane image's user.
+  dns-zones-init:
+    image: alpine
+    profiles: ["dns"]
+    command: ["chown", "999:999", "/zones"]
+    volumes:
+      - dns_zones:/zones
+    restart: "no"
+
+  # Keeps the zone files current. Has no database access: it holds a request
+  # open against the control plane, which answers when a zone changes.
+  dns-exporter:
+    image: ghcr.io/samcat116/strato-control-plane:${STRATO_VERSION:-main}
+    profiles: ["dns"]
+    user: "999:999"
+    command:
+      - dns-export
+      - --env
+      - production
+      - --control-plane-url
+      - http://control-plane:8080
+      - --directory
+      - /zones
+    environment:
+      DNS_EXPORT_TOKEN: ${DNS_EXPORT_TOKEN:-}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      OTEL_SERVICE_NAME: strato-dns-exporter
+      OTEL_METRICS_ENABLED: ${OTEL_METRICS_ENABLED:-false}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-localhost:4317}
+      OTEL_LOGS_ENABLED: "false"
+      OTEL_TRACES_ENABLED: "false"
+    volumes:
+      - dns_zones:/zones
+    depends_on:
+      dns-zones-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # Uses the host's network so that it sees each client's own address, which the
+  # allowlist decides on, and so that it can listen on chosen addresses only. A
+  # hypervisor on this host already has a DNS server on its link-local ones.
+  dns:
+    image: coredns/coredns:1.15.0
+    profiles: ["dns"]
+    network_mode: host
+    command: ["-conf", "/Corefile"]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    # CoreDNS does not read these. Compose recreates a container when its
+    # environment changes, but not when only the text of a config does.
+    environment:
+      DNS_LISTEN_ADDRESSES: ${DNS_LISTEN_ADDRESSES:-}
+      DNS_ALLOWED_CLIENTS: ${DNS_ALLOWED_CLIENTS:-}
+      DNS_TRANSFER_TO: ${DNS_TRANSFER_TO:-}
+    configs:
+      - source: dns_corefile
+        target: /Corefile
+    volumes:
+      - dns_zones:/zones:ro
+    depends_on:
+      dns-zones-init:
+        condition: service_completed_successfully
     restart: unless-stopped
 
   # One-shot, manual: seed a first admin user + organization + project and
@@ -493,6 +626,14 @@ services:
       # to gravatar.com; set STRATO_GRAVATAR_ENABLED=false in .env to keep the UI
       # free of third-party requests and show initials instead.
       STRATO_GRAVATAR_ENABLED: ${STRATO_GRAVATAR_ENABLED:-true}
+    healthcheck:
+      # A static file: pages also need the control plane, which has its own check.
+      # Next.js listens on the container's hostname, not on loopback.
+      test: ["CMD-SHELL", "wget -q --spider http://$$HOSTNAME:3000/favicon.ico"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     depends_on:
       - control-plane
     restart: unless-stopped
@@ -506,6 +647,14 @@ services:
       - "${HTTP_PORT:-80}:80"
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    healthcheck:
+      # Whether a browser could reach the control plane.
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      # The control plane can spend this long on migrations.
+      start_period: 300s
     depends_on:
       - control-plane
       - frontend
@@ -522,3 +671,28 @@ volumes:
   spire_handoff:
   spire_agent_cp_data:
   spire_cp_sockets:
+  dns_zones:
+
+configs:
+  # The unset fallbacks are not addresses, so CoreDNS refuses to start and names
+  # the missing setting. An empty allowlist would otherwise answer everyone.
+  dns_corefile:
+    content: |
+      (transfer) {
+          transfer {
+              to ${DNS_TRANSFER_TO:-127.0.0.1}
+          }
+      }
+      . {
+          bind ${DNS_LISTEN_ADDRESSES:-DNS_LISTEN_ADDRESSES-is-not-set}
+          acl {
+              allow net ${DNS_ALLOWED_CLIENTS:-DNS_ALLOWED_CLIENTS-is-not-set} ${DNS_TRANSFER_TO:-}
+              block
+          }
+          auto {
+              directory /zones ^(.*)\.zone$$ {1}
+              reload 1s
+          }
+          ${DNS_TRANSFER_TO:+import transfer}
+          errors
+      }

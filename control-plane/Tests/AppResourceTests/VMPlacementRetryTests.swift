@@ -329,7 +329,9 @@ struct VMPlacementRetryTests {
             #expect(renewed.generation == stale.generation + 1)
             #expect(renewed.failedGeneration != renewed.generation)
             #expect(renewed.convergenceDeadline.map { $0 >= instant.date.addingTimeInterval(budget) } == true)
-            let desired = try await app.desiredStateAssembler.desiredVolumes(agentId: host, on: app.db)
+            var imageGrants: Set<UUID> = []
+            let desired = try await app.desiredStateAssembler.desiredVolumes(
+                agentId: host, on: app.db, imageGrants: &imageGrants)
             let entry = try #require(desired.first { $0.volumeID == boot.id?.uuidString })
             #expect(entry.generation == renewed.generation)
             #expect(entry.desiredStatus == .present)

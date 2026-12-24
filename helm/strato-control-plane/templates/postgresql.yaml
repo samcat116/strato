@@ -1,0 +1,238 @@
+{{- /*
+Bundled PostgreSQL on the official Docker image.
+
+Names, selector labels, UID, volume claim and data path match the Bitnami
+subchart that this replaced, so `helm upgrade` adopts an existing release's
+StatefulSet and volume in place. Most of these are immutable on a StatefulSet:
+changing them breaks upgrades.
+*/}}
+{{- if .Values.postgresql.enabled }}
+{{- $pg := .Values.postgresql }}
+{{- if contains "bitnami" $pg.image.repository }}
+{{- fail (printf "postgresql.image.repository is %q, but the bundled PostgreSQL no longer runs Bitnami images. Remove that override. If you did not set it, `helm upgrade --reuse-values` kept the old chart's defaults: use --reset-then-reuse-values, or pass your values file with -f." $pg.image.repository) }}
+{{- end }}
+{{- $name := include "strato-control-plane.databaseHost" . }}
+{{- $securityContext := include "strato-control-plane.postgresql.securityContext" . }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-hl
+  labels:
+    {{- include "strato-control-plane.postgresql.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+    - name: tcp-postgresql
+      port: 5432
+      targetPort: tcp-postgresql
+  selector:
+    {{- include "strato-control-plane.postgresql.selectorLabels" . | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "strato-control-plane.postgresql.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: tcp-postgresql
+      port: 5432
+      targetPort: tcp-postgresql
+  selector:
+    {{- include "strato-control-plane.postgresql.selectorLabels" . | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "strato-control-plane.postgresql.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  serviceName: {{ $name }}-hl
+  selector:
+    matchLabels:
+      {{- include "strato-control-plane.postgresql.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/postgresql-configmap.yaml") . | sha256sum }}
+      labels:
+        {{- include "strato-control-plane.postgresql.selectorLabels" . | nindent 8 }}
+    spec:
+      # Pinned to the default: the Bitnami subchart named its own service
+      # account here, and an omitted field would keep that deleted name.
+      serviceAccountName: default
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        fsGroup: 1001
+      initContainers:
+        # Initializes an empty volume, and does nothing on one that holds a
+        # database. The work happens in a scratch directory that is renamed only
+        # when complete: the image treats any initialized directory as finished,
+        # so an interrupted first start would otherwise leave the application
+        # role or database missing for good.
+        - name: initialize
+          image: "{{ $pg.image.repository }}:{{ $pg.image.tag }}"
+          imagePullPolicy: {{ $pg.image.pullPolicy }}
+          command:
+            - bash
+            - -c
+            - |
+              set -euo pipefail
+              volume=/var/lib/postgresql/data
+              if [ -s "$volume/data/PG_VERSION" ]; then
+                echo "database already initialized"
+                exit 0
+              fi
+              rm -rf "$PGDATA"
+              docker-ensure-initdb.sh postgres \
+                -c config_file=/etc/strato-postgresql/postgresql.conf \
+                -c hba_file=/etc/strato-postgresql/pg_hba.conf
+              sync
+              mv -T "$PGDATA" "$volume/data"
+              sync
+          securityContext:
+            {{- $securityContext | nindent 12 }}
+          env:
+            - name: PGDATA
+              value: /var/lib/postgresql/data/initializing
+            - name: POSTGRES_USER
+              value: postgres
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "strato-control-plane.databaseSecretName" . }}
+                  key: postgres-admin-password
+            - name: APP_DB_NAME
+              value: {{ $pg.auth.database | quote }}
+            - name: APP_DB_USER
+              value: {{ $pg.auth.username | quote }}
+            - name: APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "strato-control-plane.databaseSecretName" . }}
+                  key: {{ include "strato-control-plane.databaseSecretKey" . }}
+          resources:
+            {{- toYaml $pg.primary.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: config
+              mountPath: /etc/strato-postgresql
+              readOnly: true
+            - name: config
+              mountPath: /docker-entrypoint-initdb.d/create-application-database.sh
+              subPath: create-application-database.sh
+              readOnly: true
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+            - name: dshm
+              mountPath: /dev/shm
+      containers:
+        - name: postgresql
+          image: "{{ $pg.image.repository }}:{{ $pg.image.tag }}"
+          imagePullPolicy: {{ $pg.image.pullPolicy }}
+          args:
+            - postgres
+            - -c
+            - config_file=/etc/strato-postgresql/postgresql.conf
+            - -c
+            - hba_file=/etc/strato-postgresql/pg_hba.conf
+          securityContext:
+            {{- $securityContext | nindent 12 }}
+          env:
+            - name: PGDATA
+              value: /var/lib/postgresql/data/data
+          ports:
+            - name: tcp-postgresql
+              containerPort: 5432
+          startupProbe:
+            exec:
+              command: ["pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres"]
+            periodSeconds: 5
+            timeoutSeconds: 5
+            # Up to 10 minutes for crash recovery.
+            failureThreshold: 120
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres"]
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres"]
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            {{- toYaml $pg.primary.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: config
+              mountPath: /etc/strato-postgresql
+              readOnly: true
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+            - name: dshm
+              mountPath: /dev/shm
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $name }}
+            defaultMode: 0555
+        - name: run
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: dshm
+          emptyDir:
+            medium: Memory
+        {{- if not $pg.primary.persistence.enabled }}
+        - name: data
+          emptyDir: {}
+        {{- end }}
+      {{- with $pg.primary.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $pg.primary.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $pg.primary.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  {{- if $pg.primary.persistence.enabled }}
+  volumeClaimTemplates:
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        {{- with $pg.primary.persistence.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $pg.primary.persistence.size | quote }}
+  {{- end }}
+{{- end }}

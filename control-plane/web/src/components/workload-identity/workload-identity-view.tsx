@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { AlertTriangle, Fingerprint } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { PageHeader, PageShell } from "@/components/ui/page-header";
 import type { WorkloadIdentityOverview, WorkloadRegistrationEntry } from "@/types/api";
 import { EntriesTable } from "./entries-table";
 import {
@@ -36,6 +37,8 @@ interface WorkloadIdentityViewProps {
   isLoading?: boolean;
   /** Rendered message when the request failed outright. */
   errorMessage?: string;
+  /** Sections below the overview, shown whether or not SPIRE is configured. */
+  children?: ReactNode;
 }
 
 /**
@@ -47,6 +50,7 @@ export function WorkloadIdentityView({
   data,
   isLoading,
   errorMessage,
+  children,
 }: WorkloadIdentityViewProps) {
   const [filter, setFilter] = useState<Filter>("all");
 
@@ -68,38 +72,28 @@ export function WorkloadIdentityView({
   const nodesAttested = data?.nodeAttestation.reduce((sum, g) => sum + g.count, 0) ?? 0;
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h2 className="text-2xl font-semibold text-foreground">Workload Identity</h2>
+    <PageShell>
+      <PageHeader
+        title="Workload Identity"
+        description={
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <Badge
               variant="outline"
-              className="font-mono text-[10px] tracking-wide border-primary/30 text-primary bg-primary/5"
+              className="border-primary/30 bg-primary/5 font-mono text-[10px] tracking-wide text-primary"
             >
               SPIFFE / SPIRE
             </Badge>
-          </div>
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-muted-foreground">
             {data?.trustDomain && (
-              <>
-                <span>
-                  spiffe://<span className="text-foreground/80">{data.trustDomain}</span>
-                </span>
-                <span className="text-border">·</span>
-              </>
+              <span className="font-mono text-xs">
+                spiffe://{data.trustDomain}
+              </span>
             )}
-            <span>
-              <span className="text-foreground/80">{counts.all}</span> entries
+            <span className="text-sm">
+              {counts.all} entries, {nodesAttested} nodes attested
             </span>
-            <span className="text-border">·</span>
-            <span>
-              <span className="text-foreground/80">{nodesAttested}</span> nodes attested
-            </span>
-          </div>
-        </div>
-      </div>
+          </span>
+        }
+      />
 
       {errorMessage ? (
         <Card className="bg-card border-border">
@@ -153,7 +147,8 @@ export function WorkloadIdentityView({
           </div>
         </>
       )}
-    </div>
+      {children}
+    </PageShell>
   );
 }
 

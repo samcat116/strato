@@ -1,0 +1,107 @@
+# The outbound half of the control plane's Envoy sidecar, on its own.
+node:
+  id: valkey-spiffe-lab
+  cluster: valkey-spiffe-lab
+
+static_resources:
+  listeners:
+    - name: valkey_outbound
+      address:
+        socket_address: { address: 127.0.0.1, port_value: 6380 }
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.tcp_proxy
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+                stat_prefix: valkey_outbound
+                cluster: valkey
+                # Subscriptions can be silent for longer than the 1h default.
+                idle_timeout: 0s
+
+    - name: impostor_outbound
+      address:
+        socket_address: { address: 127.0.0.1, port_value: 6381 }
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.tcp_proxy
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+                stat_prefix: impostor_outbound
+                cluster: impostor
+
+  clusters:
+    - name: valkey
+      connect_timeout: 5s
+      type: STRICT_DNS
+      load_assignment:
+        cluster_name: valkey
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: valkey, port_value: 6390 }
+      transport_socket: &valkey_tls
+        name: envoy.transport_sockets.tls
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+          # As on the server: every connection verifies both certificates.
+          max_session_keys: 0
+          common_tls_context:
+            tls_params:
+              tls_minimum_protocol_version: TLSv1_3
+              # Set both: Envoy's client side stops at TLS 1.2 by default.
+              tls_maximum_protocol_version: TLSv1_3
+              # Hybrid post-quantum first, as on the agent listener.
+              ecdh_curves: [X25519MLKEM768, X25519, P-256]
+            tls_certificate_sds_secret_configs:
+              - name: "spiffe://strato.local/control-plane"
+                sds_config: &sds
+                  resource_api_version: V3
+                  api_config_source:
+                    api_type: GRPC
+                    transport_api_version: V3
+                    grpc_services:
+                      - envoy_grpc: { cluster_name: spire_agent }
+            combined_validation_context:
+              # Chaining to the platform CA is not enough: any platform
+              # workload could then pose as Valkey. Pin its exact SPIFFE ID.
+              default_validation_context:
+                match_typed_subject_alt_names:
+                  - san_type: URI
+                    matcher: { exact: "spiffe://strato.local/valkey" }
+              validation_context_sds_secret_config:
+                name: "spiffe://strato.local"
+                sds_config: *sds
+
+    # The same TLS settings pointed at a server with the wrong identity.
+    - name: impostor
+      connect_timeout: 5s
+      type: STRICT_DNS
+      load_assignment:
+        cluster_name: impostor
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: impostor, port_value: 6390 }
+      transport_socket: *valkey_tls
+
+    - name: spire_agent
+      connect_timeout: 5s
+      type: STATIC
+      typed_extension_protocol_options:
+        envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+          "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+          explicit_http_config:
+            http2_protocol_options: {}
+      load_assignment:
+        cluster_name: spire_agent
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    pipe: { path: /run/spire/agent/sockets/workload.sock }
+
+admin:
+  address:
+    socket_address: { address: 127.0.0.1, port_value: 9901 }

@@ -283,6 +283,22 @@ log_level = "info"
 # Optional - defaults to 1
 # metadata_response_hop_limit = 1
 
+# Live migration (Linux QEMU hosts)
+#
+# Whether running VMs may move to and from this host. The host still has to
+# qualify: VMs on Ceph volumes and OVN networking only.
+# Optional - defaults to true
+# live_migration = true
+
+# Where the other agents of the site reach this one to send it a VM, as
+# host:port, with an IPv6 address in brackets.
+#
+# The port is only open while a VM is expected, and only accepts the one agent
+# the control plane named, over mutual TLS. It carries guest memory, so use an
+# address on the fast network between hypervisors, and allow the port there.
+# Optional - defaults to the OVN encap IP and port 16510
+# live_migration_endpoint = "10.0.0.11:16510"
+
 # OVN chassis bootstrap (Linux, network_mode = "ovn" only)
 #
 # ovn-controller only works once the local Open vSwitch carries the chassis
@@ -356,6 +372,8 @@ log_level = "info"
 #
 # [ovn_uplink]
 # external_cidr = "203.0.113.2/24"   # dedicated router IP on the provider net
+#                                    # (one project; for more, give the site a
+#                                    # range: see docs/architecture/networking.md)
 # gateway = "203.0.113.1"            # next hop for the router's default route
 # bridge = "br-ex"                   # OVS provider bridge (default br-ex)
 # physnet = "physnet-strato"         # OVN physnet mapped to the bridge

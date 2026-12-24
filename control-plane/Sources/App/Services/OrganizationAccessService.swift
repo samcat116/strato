@@ -56,10 +56,12 @@ struct OrganizationAccessService {
     /// `requireAdmin` is `org:update`, which is not a stand-in for every
     /// administrative act on an organization: a credential restricted to
     /// `org:update`, or a guardrail forbidding `org:delete`, has to be asked
-    /// about the act it actually restricts (STR-370).
+    /// about the act it actually restricts (STR-370). The refusal names the
+    /// action for the same reason: "admin access required" sends a caller whose
+    /// role or credential lacks one action looking for the wrong grant.
     static func requireOrganizationAction(_ action: String, organizationID: UUID, on req: Request) async throws {
         guard try await req.can(action, on: IAMNode(type: .organization, id: organizationID)) else {
-            throw Abort(.forbidden, reason: "Admin access required")
+            throw Abort(.forbidden, reason: "Requires '\(action)' on this organization")
         }
     }
 
@@ -79,17 +81,14 @@ struct OrganizationAccessService {
         try await requireOrganizationAction(action, organizationID: organizationID, on: req)
         guard target != IAMNode(type: .organization, id: organizationID) else { return }
         guard try await req.can(action, on: target) else {
-            throw Abort(.forbidden, reason: "Admin access required")
+            throw Abort(.forbidden, reason: "Requires '\(action)' on this folder")
         }
     }
 
     /// Throws `.forbidden` unless the current user can view the project (via a direct
     /// project role, a group grant, or inherited org/OU membership).
     static func requireProjectMember(project: Project, on req: Request) async throws {
-        let projectID = try project.requireID()
-        guard try await req.can("project:read", on: IAMNode(type: .project, id: projectID)) else {
-            throw Abort(.forbidden, reason: "Not a member of this organization")
-        }
+        try await requireProjectAction("project:read", project: project, on: req)
     }
 
     /// Throws `.forbidden` unless the current user can change project IAM policy (via a
@@ -110,7 +109,7 @@ struct OrganizationAccessService {
     static func requireProjectAction(_ action: String, project: Project, on req: Request) async throws {
         let projectID = try project.requireID()
         guard try await req.can(action, on: IAMNode(type: .project, id: projectID)) else {
-            throw Abort(.forbidden, reason: "Admin access required")
+            throw Abort(.forbidden, reason: "Requires '\(action)' on this project")
         }
     }
 
@@ -154,21 +153,6 @@ struct OrganizationAccessService {
 struct OrganizationListFilter: Sendable {
     let organizationID: UUID
     let organizationalUnitIDs: [UUID]
-
-    /// Whether a resource with this scope belongs to the filtered organization.
-    ///
-    /// A nil scope is a row the org backfill never reached, not a shared resource, so
-    /// it belongs to no organization and matches nothing.
-    func contains(_ scope: OrganizationScope?) -> Bool {
-        switch scope {
-        case .organization(let id):
-            return id == organizationID
-        case .organizationalUnit(let id):
-            return organizationalUnitIDs.contains(id)
-        case nil:
-            return false
-        }
-    }
 
     /// The projects in this organization's hierarchy — the bridge for resources that
     /// reach their org through a project (VMs, sandboxes) rather than owning a scope.

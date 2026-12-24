@@ -69,11 +69,12 @@ struct FloatingIPController: RouteCollection {
     /// evaluator.
     private func requirePoolPermission(_ req: Request, pool: FloatingIPPool, manage: Bool) async throws {
         guard let scope = pool.organizationScope else {
-            // Rows predating scoping belong to no organization: nothing to
-            // evaluate against, so only system admins may touch them
-            // (defensive deny, mirroring scopeless quotas; the gate marks
-            // the decision for the middleware's handler assertion).
-            _ = try await req.requireSystemAdmin("This floating IP pool has no owning organization")
+            // Rows predating scoping belong to no organization, so they are
+            // decided on the platform node, which only system admins reach
+            // (mirroring scopeless quotas).
+            try await req.requirePlatformAction(
+                manage ? "platform:manageFloatingIPPools" : "floatingip:read",
+                "This floating IP pool has no owning organization")
             return
         }
         let check = Self.poolScopeCheck(scope, manage: manage)
@@ -105,12 +106,17 @@ struct FloatingIPController: RouteCollection {
     func visiblePools(req: Request) async throws -> [FloatingIPPoolResponse] {
         _ = try req.auth.require(User.self)
         let pools = try await FloatingIPPool.query(on: req.db).sort(\.$name).sort(\.$id).all()
+        guard !pools.isEmpty else {
+            // Nothing to decide, which the evaluator's batch path records.
+            _ = try await req.canFilter("floatingip:list", on: [])
+            return []
+        }
 
         // One filter for everyone: a scoped pool is an evaluator check on its
         // org/OU, which the tier-1 `platform-system-admin` policy answers for
         // admins — so an admin's full view is a logged, guardrail-bound
-        // decision rather than a skipped check. A scopeless pool has no node
-        // and stays system-admin only, as in `requirePoolPermission`.
+        // decision rather than a skipped check. A scopeless pool is decided on
+        // the platform node, as in `requirePoolPermission`.
         //
         // Which read action a pool stands for depends on the kind of scope
         // owning it (`org:read` vs `folder:read`), so the page costs one
@@ -129,10 +135,10 @@ struct FloatingIPController: RouteCollection {
         for (action, nodes) in nodesByAction.sorted(by: { $0.key < $1.key }) {
             readable.formUnion(try await req.canFilter(action, on: nodes))
         }
+        let hasScopeless = pools.contains { $0.organizationScope == nil }
+        let listsScopeless = hasScopeless ? try await req.can("floatingip:list", on: .platform) : false
         let visible = pools.filter { pool in
-            guard let scope = pool.organizationScope else {
-                return req.allowsScopelessPlatformRow(action: "floatingip:list")
-            }
+            guard let scope = pool.organizationScope else { return listsScopeless }
             return readable.contains(Self.poolScopeCheck(scope, manage: false).node)
         }
 
@@ -172,6 +178,8 @@ struct FloatingIPController: RouteCollection {
             try await req.db.transaction { db in
                 try await AdvisoryLock.acquireTransactionLock(.object(.floatingIPSiteAdmission, id: siteId), on: db)
                 try await Self.assertNoPoolOverlap(cidr: cidr, siteId: siteId, excluding: nil, on: db)
+                try await SiteUplinkAddressService.assertNotAssigned(
+                    [gateway].compactMap { $0 }, siteID: siteId, on: db)
                 try await pool.save(on: db)
             }
         } catch let error as any DatabaseError where error.isConstraintFailure {
@@ -232,6 +240,9 @@ struct FloatingIPController: RouteCollection {
         let poolID = try pool.requireID()
         let preparedGateway = canonicalGateway
         let committed = try await req.db.transaction { db -> FloatingIPPool in
+            // No address may be allocated while the pool changes, because the
+            // site decides which ones are free.
+            try await IPAMService.lockFloatingIPPoolAllocation(poolID, on: db)
             // Lock the destination admission scope before the row: requests
             // entering that site must see each other's committed CIDRs.
             try await AdvisoryLock.acquireTransactionLock(.object(.floatingIPSiteAdmission, id: siteId), on: db)
@@ -243,12 +254,15 @@ struct FloatingIPController: RouteCollection {
             guard let current = try await FloatingIPPool.find(poolID, on: db) else {
                 throw Abort(.notFound, reason: "Floating IP pool no longer exists")
             }
+            var newAddresses = [preparedGateway].compactMap { $0 }
             if siteId != current.$site.id {
                 // A load balancer pins its address to its network's site just
                 // as a VM interface does, so either attachment blocks the move.
-                let attached = try await FloatingIP.query(on: db)
+                let floatingIPs = try await FloatingIP.query(on: db)
                     .filter(\.$pool.$id == poolID)
                     .all()
+                let attached =
+                    floatingIPs
                     .filter { $0.$interface.id != nil || $0.$loadBalancer.id != nil }
                     .count
                 guard attached == 0 else {
@@ -258,7 +272,9 @@ struct FloatingIPController: RouteCollection {
                             "Pool has \(attached) attached floating IP(s); detach them before changing the pool's site")
                 }
                 try await Self.assertNoPoolOverlap(cidr: current.cidr, siteId: siteId, excluding: poolID, on: db)
+                newAddresses += floatingIPs.map(\.address)
             }
+            try await SiteUplinkAddressService.assertNotAssigned(newAddresses, siteID: siteId, on: db)
             current.gateway = preparedGateway
             current.$site.id = siteId
             try await current.save(on: db)
@@ -330,7 +346,7 @@ struct FloatingIPController: RouteCollection {
             // Narrow to the projects the caller could reach, then let the
             // evaluator decide the ones that carry rows (`ProjectVisibility`).
             let resolved = try await ProjectVisibility.resolve(on: req)
-            guard !resolved.reachesNoProject else { return [] }
+            guard try await !resolved.listsNoRows(on: req) else { return [] }
             if let candidates = resolved.candidateProjectIDs {
                 query = query.filter(\.$project.$id ~~ candidates)
             }

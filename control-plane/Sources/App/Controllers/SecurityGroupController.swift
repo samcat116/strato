@@ -65,7 +65,7 @@ struct SecurityGroupController: RouteCollection {
             // Narrow to the projects the caller could reach, then let the
             // evaluator decide the ones that carry rows (`ProjectVisibility`).
             let resolved = try await ProjectVisibility.resolve(on: req)
-            guard !resolved.reachesNoProject else { return [] }
+            guard try await !resolved.listsNoRows(on: req) else { return [] }
             if let candidates = resolved.candidateProjectIDs {
                 query = query.filter(\.$project.$id ~~ candidates)
             }
@@ -597,7 +597,7 @@ struct SecurityGroupController: RouteCollection {
     private func resolveSandboxNIC(
         req: Request, sandboxId: UUID, request: AttachSecurityGroupRequest, group: SecurityGroup
     ) async throws -> NICTarget {
-        let sandbox = try await req.authorizedSandbox(sandboxId, action: "sandbox:update")
+        let sandbox = try await req.reachableSandbox(sandboxId, action: "sandbox:update")
         try ProjectContainment.require(
             "Sandbox", in: sandbox.$project.id,
             sameProjectAs: "the security group", in: group.$project.id)

@@ -17,9 +17,22 @@ struct ProjectVisibility: Sendable {
     /// admin's list the same way it narrows anyone's.
     let candidateProjectIDs: [UUID]?
 
-    /// True when narrowing found nothing: no project is reachable, so a
-    /// project-scoped list has no rows to return and need not query at all.
+    /// True when narrowing found nothing: no project is reachable.
     var reachesNoProject: Bool { candidateProjectIDs?.isEmpty ?? false }
+
+    /// Whether a list made up only of project-scoped rows can answer "none"
+    /// without querying. When it can, the empty scope goes through the
+    /// evaluator's batch path, so the default-deny middleware's handler
+    /// assertion sees the list as scoped.
+    ///
+    /// This is the caller's statement, not `resolve`'s: a list that also holds
+    /// rows this scope says nothing about (organization and folder quotas)
+    /// still owes a decision on those, and reads `reachesNoProject` instead.
+    func listsNoRows(on req: Request) async throws -> Bool {
+        guard reachesNoProject else { return false }
+        _ = try await req.canFilter("project:read", on: [])
+        return true
+    }
 
     // MARK: - Narrowing
 

@@ -32,6 +32,22 @@ spec:
           port: {{ .Values.spire.envoy.agentPort }}
         - protocol: TCP
           port: {{ .Values.spire.envoy.healthPort }}
+        {{- if include "strato-control-plane.metricsExposed" . }}
+        # Read-only metrics for Prometheus.
+        - protocol: TCP
+          port: {{ .Values.spire.envoy.statsPort }}
+        {{- end }}
+    {{- end }}
+    {{- if .Values.outsideDNS.enabled }}
+    # The outside DNS exporter reads zones from the API port.
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "strato-control-plane.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: outside-dns
+      ports:
+        - protocol: TCP
+          port: {{ .Values.service.port }}
     {{- end }}
   egress:
     {{- with .Values.networkPolicy.egress }}

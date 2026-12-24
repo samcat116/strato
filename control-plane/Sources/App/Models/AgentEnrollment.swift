@@ -73,6 +73,12 @@ final class AgentEnrollment: Model, Content, @unchecked Sendable {
     @Timestamp(key: "expires_at", on: .none)
     var expiresAt: Date?
 
+    /// Whether the outstanding credential renewal was authorized while the node
+    /// hosted another organization's workloads, which an organization's own
+    /// admin may not do. Redemption is refused if such workloads arrived later.
+    @OptionalField(key: "renewal_covers_foreign_workloads")
+    var renewalCoversForeignWorkloads: Bool?
+
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
 
@@ -110,11 +116,29 @@ final class AgentEnrollment: Model, Content, @unchecked Sendable {
         return nil
     }
 
+    /// The node this enrollment admits.
+    var identity: AgentIdentity { AgentIdentity(trustDomain: trustDomain, name: agentName) }
+
     /// Whether the unclaimed bootstrap bearer can still be exchanged for
-    /// configuration and its single SPIRE join token.
+    /// configuration and its single SPIRE join token. Independent of `isUsed`:
+    /// registration and redemption both clear the hash, so a used enrollment
+    /// has one only while a credential renewal is outstanding.
     var isValid: Bool {
         guard bootstrapTokenHash != nil, let expires = expiresAt else { return false }
-        return !isUsed && expires > Date()
+        return expires > Date()
+    }
+
+    /// Issue a bootstrap bearer for a node that is already registered, so it
+    /// can attest to SPIRE again (STR-424). Replaces any unclaimed one.
+    func armCredentialRenewal(
+        coversForeignWorkloads: Bool, validFor lifetime: TimeInterval = 3600
+    ) -> String {
+        if !isUsed { markAsUsed() }
+        renewalCoversForeignWorkloads = coversForeignWorkloads
+        let token = Self.generateBootstrapToken()
+        bootstrapTokenHash = Self.hashBootstrapToken(token)
+        expiresAt = Date().addingTimeInterval(lifetime)
+        return token
     }
 
     /// A bootstrap token carries no configuration. It is only a high-entropy
@@ -137,15 +161,17 @@ final class AgentEnrollment: Model, Content, @unchecked Sendable {
             .first()
     }
 
-    /// Serialize credential minting and revocation for one enrollment across
-    /// every control-plane replica. This is session-scoped because both paths
+    /// Serialize credential minting and revocation for one node across every
+    /// control-plane replica. Keyed by the node's identity, not the enrollment
+    /// row: the row can be revoked and recreated while the node stays
+    /// registered, and deregistration must exclude a renewal either way. This is session-scoped because both paths
     /// await SPIRE: a database transaction must not stay open across that
     /// external call. The production SPIRE adapter bounds every RPC at ten
     /// seconds. The shared helper pins the winning PostgreSQL session through
     /// the checked unlock, returns busy connections to the pool between polls,
     /// and turns the bounded acquisition deadline into an actionable conflict.
     static func withOperationLock<T: Sendable>(
-        enrollmentID: UUID,
+        for identity: AgentIdentity,
         on db: any Database,
         logger: Logger,
         timeout: Duration = .seconds(5),
@@ -154,7 +180,7 @@ final class AgentEnrollment: Model, Content, @unchecked Sendable {
     ) async throws -> T {
         do {
             return try await AdvisoryLock.withSessionLock(
-                .object(.agentEnrollment, id: enrollmentID),
+                .object(.agentEnrollment, name: identity.key),
                 on: db,
                 timeout: timeout,
                 pollInterval: pollInterval,
@@ -185,7 +211,6 @@ final class AgentEnrollment: Model, Content, @unchecked Sendable {
             UPDATE \(ident: schema)
             SET bootstrap_token_hash = NULL
             WHERE bootstrap_token_hash = \(bind: hashBootstrapToken(token))
-              AND is_used = FALSE
               AND expires_at > \(bind: now)
             RETURNING id
             """
@@ -221,7 +246,8 @@ struct AgentEnrollmentResponse: Content {
         from enrollment: AgentEnrollment,
         publicOrigin: String,
         bootstrapToken: String,
-        spire: SPIREAgentConfiguration
+        spire: SPIREAgentConfiguration,
+        renewing identity: AgentIdentity? = nil
     ) throws {
         guard let id = enrollment.id else {
             throw Abort(.internalServerError, reason: "Agent enrollment missing ID")
@@ -241,6 +267,9 @@ struct AgentEnrollmentResponse: Content {
         self.bootstrapCommand =
             "curl -fsSL \(Self.shellQuote(installerURL))"
             + " | sudo bash -s -- \(Self.shellQuote(bootstrapToken))"
+            // Names the node, so the installer can refuse on another host
+            // before it spends the token.
+            + (identity.map { " --renew-credentials \(Self.shellQuote($0.key))" } ?? "")
     }
 
     private static func shellQuote(_ value: String) -> String {

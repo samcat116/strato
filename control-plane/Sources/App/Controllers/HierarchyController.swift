@@ -189,24 +189,16 @@ struct HierarchyController: RouteCollection {
         try await user.$organizations.load(on: req.db)
         let organizationIDs = user.organizations.compactMap { $0.id }
 
-        if organizationIDs.isEmpty {
-            return HierarchySearchResponse(
-                query: query,
-                organizationId: nil,
-                results: [],
-                totalResults: 0
-            )
-        }
-
-        let results = try await HierarchySearchService.readable(
-            try await HierarchySearchService.globalSearch(
+        let matches =
+            organizationIDs.isEmpty
+            ? []
+            : try await HierarchySearchService.globalSearch(
                 organizationIDs: organizationIDs,
                 query: query,
                 entityType: entityType,
                 on: req.db
-            ),
-            on: req
-        )
+            )
+        let results = try await HierarchySearchService.readable(matches, on: req)
 
         return HierarchySearchResponse(
             query: query,
@@ -250,9 +242,7 @@ struct HierarchyController: RouteCollection {
     // MARK: - Validation and Repair
 
     func validateHierarchy(req: Request) async throws -> HierarchyValidationResponse {
-        // Platform plumbing with no node to attach a policy to: the
-        // decision-marking admin gate, not a bypass.
-        _ = try await req.requireSystemAdmin()
+        try await req.requirePlatformAction("platform:readHierarchy")
 
         let issues = try await HierarchyMaintenanceService.findHierarchyIssues(on: req.db)
 
@@ -269,9 +259,7 @@ struct HierarchyController: RouteCollection {
     }
 
     func repairHierarchy(req: Request) async throws -> HierarchyRepairResponse {
-        // Platform plumbing with no node to attach a policy to: the
-        // decision-marking admin gate, not a bypass.
-        _ = try await req.requireSystemAdmin()
+        try await req.requirePlatformAction("platform:repairHierarchy")
 
         let repairRequest = try req.content.decode(HierarchyRepairRequest.self)
 

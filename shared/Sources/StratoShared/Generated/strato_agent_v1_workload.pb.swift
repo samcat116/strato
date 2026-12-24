@@ -483,6 +483,182 @@ public nonisolated enum Strato_Agent_V1_DesiredSnapshotStatus: SwiftProtobuf.Enu
 
 }
 
+/// Which side of a live migration the receiving agent is.
+public nonisolated enum Strato_Agent_V1_VMMigrationRole: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public typealias RawValue = Int
+  case unspecified // = 0
+  case source // = 1
+  case target // = 2
+  case UNRECOGNIZED(Int)
+
+  public init() {
+    self = .unspecified
+  }
+
+  public init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .unspecified
+    case 1: self = .source
+    case 2: self = .target
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  public var rawValue: Int {
+    switch self {
+    case .unspecified: return 0
+    case .source: return 1
+    case .target: return 2
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  public static let allCases: [Strato_Agent_V1_VMMigrationRole] = [
+    .unspecified,
+    .source,
+    .target,
+  ]
+
+}
+
+/// What the control plane wants from one side of a live migration. A directive
+/// only ever moves forward for a given migration: `RUN`, then at most one
+/// `CANCEL`, then at most one of the two source-only verdicts.
+public nonisolated enum Strato_Agent_V1_VMMigrationDirective: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public typealias RawValue = Int
+  case unspecified // = 0
+
+  /// Carry the migration out.
+  case run // = 1
+
+  /// Stop. The target discards anything it holds for the migration and promises
+  /// never to start the guest under this migration id. The source aborts the
+  /// transfer, but a source that has already handed the guest over must keep it
+  /// paused: the target may have started it.
+  case cancel // = 2
+
+  /// Source only. The target has confirmed it does not and will not run the
+  /// guest, so a source holding it paused may resume it.
+  case keepSource // = 3
+
+  /// Source only. The guest runs on the target and the control plane has moved
+  /// ownership there. Whatever is left of it here must be removed, without
+  /// touching the disks or the shared logical ports the target now uses.
+  case releaseSource // = 4
+  case UNRECOGNIZED(Int)
+
+  public init() {
+    self = .unspecified
+  }
+
+  public init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .unspecified
+    case 1: self = .run
+    case 2: self = .cancel
+    case 3: self = .keepSource
+    case 4: self = .releaseSource
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  public var rawValue: Int {
+    switch self {
+    case .unspecified: return 0
+    case .run: return 1
+    case .cancel: return 2
+    case .keepSource: return 3
+    case .releaseSource: return 4
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  public static let allCases: [Strato_Agent_V1_VMMigrationDirective] = [
+    .unspecified,
+    .run,
+    .cancel,
+    .keepSource,
+    .releaseSource,
+  ]
+
+}
+
+/// How far one side of a live migration has got.
+public nonisolated enum Strato_Agent_V1_VMMigrationPhase: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public typealias RawValue = Int
+  case unspecified // = 0
+
+  /// Not started, or setting up. The guest runs on the source.
+  case preparing // = 1
+
+  /// Guest memory is being copied. The guest runs on the source.
+  case transferring // = 2
+
+  /// Source only. The source has handed the guest over and holds it paused, but
+  /// does not know whether the target started it.
+  case handedOver // = 3
+
+  /// Target only. The guest runs here.
+  case arrived // = 4
+
+  /// Target only. No guest runs here and none ever will under this migration id.
+  case absent // = 5
+
+  /// Source only. The guest still belongs here and the transfer is over.
+  case retained // = 6
+
+  /// Source only. Nothing of the guest is left here.
+  case released // = 7
+  case UNRECOGNIZED(Int)
+
+  public init() {
+    self = .unspecified
+  }
+
+  public init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .unspecified
+    case 1: self = .preparing
+    case 2: self = .transferring
+    case 3: self = .handedOver
+    case 4: self = .arrived
+    case 5: self = .absent
+    case 6: self = .retained
+    case 7: self = .released
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  public var rawValue: Int {
+    switch self {
+    case .unspecified: return 0
+    case .preparing: return 1
+    case .transferring: return 2
+    case .handedOver: return 3
+    case .arrived: return 4
+    case .absent: return 5
+    case .retained: return 6
+    case .released: return 7
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  public static let allCases: [Strato_Agent_V1_VMMigrationPhase] = [
+    .unspecified,
+    .preparing,
+    .transferring,
+    .handedOver,
+    .arrived,
+    .absent,
+    .retained,
+    .released,
+  ]
+
+}
+
 /// The state the control plane wants a VM to be in. Distinct from `VMStatus`,
 /// which is purely *observed*: desired state is a goal ("be running"), never a
 /// report ("is starting"), so it has no transitional or diagnostic cases.
@@ -5438,8 +5614,7 @@ public nonisolated struct Strato_Agent_V1_DesiredNetworkState: @unchecked Sendab
   public mutating func clearRouterKey() {_uniqueStorage()._routerKey = nil}
 
   /// Whether the agent should program outbound SNAT to the site uplink for
-  /// this network. The uplink IP is auto-detected on the agent. IPv4-only:
-  /// IPv6 stays internal (no NAT66, no default route) in this phase.
+  /// this network.
   /// Required:
   public var externalAccess: Bool {
     get {_storage._externalAccess ?? false}
@@ -5636,6 +5811,34 @@ public nonisolated struct Strato_Agent_V1_DesiredNetworkState: @unchecked Sendab
   public var hasNetworkAcLs: Bool {_storage._networkAcLs != nil}
   /// Clears the value of `networkAcLs`. Subsequent reads from it will return its default value.
   public mutating func clearNetworkAcLs() {_uniqueStorage()._networkAcLs = nil}
+
+  /// The address this network's router uses on the uplink, without a prefix:
+  /// the gateway port's own address and the SNAT `external_ip` (STR-425). Every
+  /// network with the same `router_key` carries the same one. It replaces only
+  /// the address of the agent's `[ovn_uplink] external_cidr`, which still
+  /// supplies the prefix and next hop. Absent when the site has no range of
+  /// uplink addresses, and the configured address is used.
+  /// Optional:
+  public var uplinkAddress: String {
+    get {_storage._uplinkAddress ?? String()}
+    set {_uniqueStorage()._uplinkAddress = newValue}
+  }
+  /// Returns true if `uplinkAddress` has been explicitly set.
+  public var hasUplinkAddress: Bool {_storage._uplinkAddress != nil}
+  /// Clears the value of `uplinkAddress`. Subsequent reads from it will return its default value.
+  public mutating func clearUplinkAddress() {_uniqueStorage()._uplinkAddress = nil}
+
+  /// The IPv6 counterpart, replacing the address of `external_cidr6`. An agent
+  /// without `external_cidr6` has no IPv6 uplink and ignores it.
+  /// Optional:
+  public var uplinkAddress6: String {
+    get {_storage._uplinkAddress6 ?? String()}
+    set {_uniqueStorage()._uplinkAddress6 = newValue}
+  }
+  /// Returns true if `uplinkAddress6` has been explicitly set.
+  public var hasUplinkAddress6: Bool {_storage._uplinkAddress6 != nil}
+  /// Clears the value of `uplinkAddress6`. Subsequent reads from it will return its default value.
+  public mutating func clearUplinkAddress6() {_uniqueStorage()._uplinkAddress6 = nil}
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -6511,11 +6714,278 @@ public nonisolated struct Strato_Agent_V1_DesiredStateMessage: @unchecked Sendab
   /// Clears the value of `networkControllerEpoch`. Subsequent reads from it will return its default value.
   public mutating func clearNetworkControllerEpoch() {_uniqueStorage()._networkControllerEpoch = nil}
 
+  /// The live migrations this agent takes part in (STR-13, ADR 0015), as the
+  /// full set. A VM named here is excluded from ordinary reconciliation on this
+  /// agent for as long as it is listed, whatever `vms` says about it. An agent
+  /// drops its record of a migration once it is no longer listed.
+  ///
+  /// Absence means the same as an empty list: this agent takes part in none.
+  /// Optional:
+  public var migrations: Strato_Agent_V1_DesiredStateMessageMigrationsSection {
+    get {_storage._migrations ?? Strato_Agent_V1_DesiredStateMessageMigrationsSection()}
+    set {_uniqueStorage()._migrations = newValue}
+  }
+  /// Returns true if `migrations` has been explicitly set.
+  public var hasMigrations: Bool {_storage._migrations != nil}
+  /// Clears the value of `migrations`. Subsequent reads from it will return its default value.
+  public mutating func clearMigrations() {_uniqueStorage()._migrations = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _storage = _StorageClass.defaultInstance
+}
+
+public nonisolated struct Strato_Agent_V1_DesiredVMMigration: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Required:
+  /// Format: uuid.
+  public var migrationID: String {
+    get {_migrationID ?? String()}
+    set {_migrationID = newValue}
+  }
+  /// Returns true if `migrationID` has been explicitly set.
+  public var hasMigrationID: Bool {self._migrationID != nil}
+  /// Clears the value of `migrationID`. Subsequent reads from it will return its default value.
+  public mutating func clearMigrationID() {self._migrationID = nil}
+
+  /// Required:
+  /// Format: uuid.
+  public var vmID: String {
+    get {_vmID ?? String()}
+    set {_vmID = newValue}
+  }
+  /// Returns true if `vmID` has been explicitly set.
+  public var hasVmID: Bool {self._vmID != nil}
+  /// Clears the value of `vmID`. Subsequent reads from it will return its default value.
+  public mutating func clearVmID() {self._vmID = nil}
+
+  /// Required:
+  public var role: Strato_Agent_V1_VMMigrationRole {
+    get {_role ?? .unspecified}
+    set {_role = newValue}
+  }
+  /// Returns true if `role` has been explicitly set.
+  public var hasRole: Bool {self._role != nil}
+  /// Clears the value of `role`. Subsequent reads from it will return its default value.
+  public mutating func clearRole() {self._role = nil}
+
+  /// Required:
+  public var directive: Strato_Agent_V1_VMMigrationDirective {
+    get {_directive ?? .unspecified}
+    set {_directive = newValue}
+  }
+  /// Returns true if `directive` has been explicitly set.
+  public var hasDirective: Bool {self._directive != nil}
+  /// Clears the value of `directive`. Subsequent reads from it will return its default value.
+  public mutating func clearDirective() {self._directive = nil}
+
+  /// The exact SPIFFE id the other agent must prove over mTLS.
+  /// Required:
+  public var peerSpiffeID: String {
+    get {_peerSpiffeID ?? String()}
+    set {_peerSpiffeID = newValue}
+  }
+  /// Returns true if `peerSpiffeID` has been explicitly set.
+  public var hasPeerSpiffeID: Bool {self._peerSpiffeID != nil}
+  /// Clears the value of `peerSpiffeID`. Subsequent reads from it will return its default value.
+  public mutating func clearPeerSpiffeID() {self._peerSpiffeID = nil}
+
+  /// The target's `HypervisorSupport.live_migration_endpoint`. Sent to the
+  /// source, which is the side that dials.
+  /// Optional:
+  public var peerEndpoint: String {
+    get {_peerEndpoint ?? String()}
+    set {_peerEndpoint = newValue}
+  }
+  /// Returns true if `peerEndpoint` has been explicitly set.
+  public var hasPeerEndpoint: Bool {self._peerEndpoint != nil}
+  /// Clears the value of `peerEndpoint`. Subsequent reads from it will return its default value.
+  public mutating func clearPeerEndpoint() {self._peerEndpoint = nil}
+
+  /// The VM as the target will own it. Sent to the target only; the VM is not
+  /// in the target's `vms` until ownership has moved.
+  /// Optional:
+  public var vm: Strato_Agent_V1_DesiredVMState {
+    get {_vm ?? Strato_Agent_V1_DesiredVMState()}
+    set {_vm = newValue}
+  }
+  /// Returns true if `vm` has been explicitly set.
+  public var hasVm: Bool {self._vm != nil}
+  /// Clears the value of `vm`. Subsequent reads from it will return its default value.
+  public mutating func clearVm() {self._vm = nil}
+
+  /// The volumes `vm` references, so the target can prepare its access to them.
+  /// Sent to the target only.
+  /// Optional:
+  public var volumes: Strato_Agent_V1_DesiredVMMigrationVolumesSection {
+    get {_volumes ?? Strato_Agent_V1_DesiredVMMigrationVolumesSection()}
+    set {_volumes = newValue}
+  }
+  /// Returns true if `volumes` has been explicitly set.
+  public var hasVolumes: Bool {self._volumes != nil}
+  /// Clears the value of `volumes`. Subsequent reads from it will return its default value.
+  public mutating func clearVolumes() {self._volumes = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _migrationID: String? = nil
+  fileprivate var _vmID: String? = nil
+  fileprivate var _role: Strato_Agent_V1_VMMigrationRole? = nil
+  fileprivate var _directive: Strato_Agent_V1_VMMigrationDirective? = nil
+  fileprivate var _peerSpiffeID: String? = nil
+  fileprivate var _peerEndpoint: String? = nil
+  fileprivate var _vm: Strato_Agent_V1_DesiredVMState? = nil
+  fileprivate var _volumes: Strato_Agent_V1_DesiredVMMigrationVolumesSection? = nil
+}
+
+public nonisolated struct Strato_Agent_V1_DesiredVMMigrationVolumesSection: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Collection contents; the enclosing field carries presence.
+  public var values: [Strato_Agent_V1_DesiredVolumeState] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+public nonisolated struct Strato_Agent_V1_DesiredStateMessageMigrationsSection: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Collection contents; the enclosing field carries presence.
+  public var values: [Strato_Agent_V1_DesiredVMMigration] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+public nonisolated struct Strato_Agent_V1_ObservedVMMigration: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Required:
+  /// Format: uuid.
+  public var migrationID: String {
+    get {_migrationID ?? String()}
+    set {_migrationID = newValue}
+  }
+  /// Returns true if `migrationID` has been explicitly set.
+  public var hasMigrationID: Bool {self._migrationID != nil}
+  /// Clears the value of `migrationID`. Subsequent reads from it will return its default value.
+  public mutating func clearMigrationID() {self._migrationID = nil}
+
+  /// Required:
+  /// Format: uuid.
+  public var vmID: String {
+    get {_vmID ?? String()}
+    set {_vmID = newValue}
+  }
+  /// Returns true if `vmID` has been explicitly set.
+  public var hasVmID: Bool {self._vmID != nil}
+  /// Clears the value of `vmID`. Subsequent reads from it will return its default value.
+  public mutating func clearVmID() {self._vmID = nil}
+
+  /// Required:
+  public var role: Strato_Agent_V1_VMMigrationRole {
+    get {_role ?? .unspecified}
+    set {_role = newValue}
+  }
+  /// Returns true if `role` has been explicitly set.
+  public var hasRole: Bool {self._role != nil}
+  /// Clears the value of `role`. Subsequent reads from it will return its default value.
+  public mutating func clearRole() {self._role = nil}
+
+  /// Required:
+  public var phase: Strato_Agent_V1_VMMigrationPhase {
+    get {_phase ?? .unspecified}
+    set {_phase = newValue}
+  }
+  /// Returns true if `phase` has been explicitly set.
+  public var hasPhase: Bool {self._phase != nil}
+  /// Clears the value of `phase`. Subsequent reads from it will return its default value.
+  public mutating func clearPhase() {self._phase = nil}
+
+  /// Why the migration did not succeed, on the side that knows.
+  /// Optional:
+  public var lastError: String {
+    get {_lastError ?? String()}
+    set {_lastError = newValue}
+  }
+  /// Returns true if `lastError` has been explicitly set.
+  public var hasLastError: Bool {self._lastError != nil}
+  /// Clears the value of `lastError`. Subsequent reads from it will return its default value.
+  public mutating func clearLastError() {self._lastError = nil}
+
+  /// Transfer progress, from the source.
+  /// Optional:
+  public var transferredBytes: Int64 {
+    get {_transferredBytes ?? 0}
+    set {_transferredBytes = newValue}
+  }
+  /// Returns true if `transferredBytes` has been explicitly set.
+  public var hasTransferredBytes: Bool {self._transferredBytes != nil}
+  /// Clears the value of `transferredBytes`. Subsequent reads from it will return its default value.
+  public mutating func clearTransferredBytes() {self._transferredBytes = nil}
+
+  /// Optional:
+  public var remainingBytes: Int64 {
+    get {_remainingBytes ?? 0}
+    set {_remainingBytes = newValue}
+  }
+  /// Returns true if `remainingBytes` has been explicitly set.
+  public var hasRemainingBytes: Bool {self._remainingBytes != nil}
+  /// Clears the value of `remainingBytes`. Subsequent reads from it will return its default value.
+  public mutating func clearRemainingBytes() {self._remainingBytes = nil}
+
+  /// How long the guest was paused, from the source, once known.
+  /// Optional:
+  public var downtimeMs: Int64 {
+    get {_downtimeMs ?? 0}
+    set {_downtimeMs = newValue}
+  }
+  /// Returns true if `downtimeMs` has been explicitly set.
+  public var hasDowntimeMs: Bool {self._downtimeMs != nil}
+  /// Clears the value of `downtimeMs`. Subsequent reads from it will return its default value.
+  public mutating func clearDowntimeMs() {self._downtimeMs = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _migrationID: String? = nil
+  fileprivate var _vmID: String? = nil
+  fileprivate var _role: Strato_Agent_V1_VMMigrationRole? = nil
+  fileprivate var _phase: Strato_Agent_V1_VMMigrationPhase? = nil
+  fileprivate var _lastError: String? = nil
+  fileprivate var _transferredBytes: Int64? = nil
+  fileprivate var _remainingBytes: Int64? = nil
+  fileprivate var _downtimeMs: Int64? = nil
+}
+
+public nonisolated struct Strato_Agent_V1_ObservedStateReportMigrationsSection: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Collection contents; the enclosing field carries presence.
+  public var values: [Strato_Agent_V1_ObservedVMMigration] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
 }
 
 /// One VM's authoritative desired state, as assembled by the control plane.
@@ -9525,6 +9995,31 @@ public nonisolated struct Strato_Agent_V1_HypervisorSupport: Sendable {
   /// Clears the value of `maximumMemoryBytes`. Subsequent reads from it will return its default value.
   public mutating func clearMaximumMemoryBytes() {self._maximumMemoryBytes = nil}
 
+  /// Whether this host can send and receive running guests of this
+  /// hypervisor (STR-13). Absence must be treated as not capable: the control
+  /// plane never names such a host in a `DesiredVMMigration`.
+  /// Optional:
+  public var supportsLiveMigration: Bool {
+    get {_supportsLiveMigration ?? false}
+    set {_supportsLiveMigration = newValue}
+  }
+  /// Returns true if `supportsLiveMigration` has been explicitly set.
+  public var hasSupportsLiveMigration: Bool {self._supportsLiveMigration != nil}
+  /// Clears the value of `supportsLiveMigration`. Subsequent reads from it will return its default value.
+  public mutating func clearSupportsLiveMigration() {self._supportsLiveMigration = nil}
+
+  /// Where a migration source dials this host, as `host:port` with an IPv6
+  /// host in brackets. The port is only open while a migration is expected.
+  /// Optional:
+  public var liveMigrationEndpoint: String {
+    get {_liveMigrationEndpoint ?? String()}
+    set {_liveMigrationEndpoint = newValue}
+  }
+  /// Returns true if `liveMigrationEndpoint` has been explicitly set.
+  public var hasLiveMigrationEndpoint: Bool {self._liveMigrationEndpoint != nil}
+  /// Clears the value of `liveMigrationEndpoint`. Subsequent reads from it will return its default value.
+  public mutating func clearLiveMigrationEndpoint() {self._liveMigrationEndpoint = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -9540,6 +10035,8 @@ public nonisolated struct Strato_Agent_V1_HypervisorSupport: Sendable {
   fileprivate var _version: String? = nil
   fileprivate var _minimumMemoryBytes: Int64? = nil
   fileprivate var _maximumMemoryBytes: Int64? = nil
+  fileprivate var _supportsLiveMigration: Bool? = nil
+  fileprivate var _liveMigrationEndpoint: String? = nil
 }
 
 /// Whether — and as what — the IMDS may vend this instance a SPIFFE identity
@@ -12062,6 +12559,19 @@ public nonisolated struct Strato_Agent_V1_ObservedStateReport: @unchecked Sendab
   public var hasConfirmedAbsences: Bool {_storage._confirmedAbsences != nil}
   /// Clears the value of `confirmedAbsences`. Subsequent reads from it will return its default value.
   public mutating func clearConfirmedAbsences() {_uniqueStorage()._confirmedAbsences = nil}
+
+  /// Where this agent's live migrations stand (STR-13), one entry per
+  /// `DesiredVMMigration` it holds a record of. Absence means it takes part in
+  /// none, never that an earlier phase no longer holds.
+  /// Optional:
+  public var migrations: Strato_Agent_V1_ObservedStateReportMigrationsSection {
+    get {_storage._migrations ?? Strato_Agent_V1_ObservedStateReportMigrationsSection()}
+    set {_uniqueStorage()._migrations = newValue}
+  }
+  /// Returns true if `migrations` has been explicitly set.
+  public var hasMigrations: Bool {_storage._migrations != nil}
+  /// Clears the value of `migrations`. Subsequent reads from it will return its default value.
+  public mutating func clearMigrations() {_uniqueStorage()._migrations = nil}
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -16906,6 +17416,18 @@ nonisolated extension Strato_Agent_V1_DesiredSnapshotStatus: SwiftProtobuf._Prot
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0DESIRED_SNAPSHOT_STATUS_UNSPECIFIED\0\u{1}DESIRED_SNAPSHOT_STATUS_PRESENT\0\u{1}DESIRED_SNAPSHOT_STATUS_ABSENT\0")
 }
 
+nonisolated extension Strato_Agent_V1_VMMigrationRole: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0VM_MIGRATION_ROLE_UNSPECIFIED\0\u{1}VM_MIGRATION_ROLE_SOURCE\0\u{1}VM_MIGRATION_ROLE_TARGET\0")
+}
+
+nonisolated extension Strato_Agent_V1_VMMigrationDirective: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0VM_MIGRATION_DIRECTIVE_UNSPECIFIED\0\u{1}VM_MIGRATION_DIRECTIVE_RUN\0\u{1}VM_MIGRATION_DIRECTIVE_CANCEL\0\u{1}VM_MIGRATION_DIRECTIVE_KEEP_SOURCE\0\u{1}VM_MIGRATION_DIRECTIVE_RELEASE_SOURCE\0")
+}
+
+nonisolated extension Strato_Agent_V1_VMMigrationPhase: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0VM_MIGRATION_PHASE_UNSPECIFIED\0\u{1}VM_MIGRATION_PHASE_PREPARING\0\u{1}VM_MIGRATION_PHASE_TRANSFERRING\0\u{1}VM_MIGRATION_PHASE_HANDED_OVER\0\u{1}VM_MIGRATION_PHASE_ARRIVED\0\u{1}VM_MIGRATION_PHASE_ABSENT\0\u{1}VM_MIGRATION_PHASE_RETAINED\0\u{1}VM_MIGRATION_PHASE_RELEASED\0")
+}
+
 nonisolated extension Strato_Agent_V1_DesiredVMStatus: SwiftProtobuf._ProtoNameProviding {
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0DESIRED_VM_STATUS_UNSPECIFIED\0\u{1}DESIRED_VM_STATUS_RUNNING\0\u{1}DESIRED_VM_STATUS_SHUTDOWN\0\u{1}DESIRED_VM_STATUS_PAUSED\0\u{1}DESIRED_VM_STATUS_ABSENT\0")
 }
@@ -19261,7 +19783,7 @@ nonisolated extension Strato_Agent_V1_DesiredNetworkACLRule: SwiftProtobuf.Messa
 
 nonisolated extension Strato_Agent_V1_DesiredNetworkState: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DesiredNetworkState"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}network_id\0\u{1}name\0\u{1}subnet\0\u{1}gateway\0\u{1}subnet6\0\u{1}gateway6\0\u{3}router_key\0\u{3}external_access\0\u{3}dhcp_enabled\0\u{3}dns_servers\0\u{3}domain_name\0\u{3}lease_time\0\u{3}metadata_enabled\0\u{3}resolver_enabled\0\u{3}resolver_addresses\0\u{1}generation\0\u{3}floating_i_ps\0\u{3}load_balancers\0\u{3}network_ac_ls\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}network_id\0\u{1}name\0\u{1}subnet\0\u{1}gateway\0\u{1}subnet6\0\u{1}gateway6\0\u{3}router_key\0\u{3}external_access\0\u{3}dhcp_enabled\0\u{3}dns_servers\0\u{3}domain_name\0\u{3}lease_time\0\u{3}metadata_enabled\0\u{3}resolver_enabled\0\u{3}resolver_addresses\0\u{1}generation\0\u{3}floating_i_ps\0\u{3}load_balancers\0\u{3}network_ac_ls\0\u{3}uplink_address\0\u{3}uplink_address6\0")
 
   fileprivate class _StorageClass {
     var _networkID: String? = nil
@@ -19283,6 +19805,8 @@ nonisolated extension Strato_Agent_V1_DesiredNetworkState: SwiftProtobuf.Message
     var _floatingIPs: Strato_Agent_V1_DesiredNetworkStateFloatingIPsSection? = nil
     var _loadBalancers: Strato_Agent_V1_DesiredNetworkStateLoadBalancersSection? = nil
     var _networkAcLs: Strato_Agent_V1_DesiredNetworkStateNetworkAcLsSection? = nil
+    var _uplinkAddress: String? = nil
+    var _uplinkAddress6: String? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -19312,6 +19836,8 @@ nonisolated extension Strato_Agent_V1_DesiredNetworkState: SwiftProtobuf.Message
       _floatingIPs = source._floatingIPs
       _loadBalancers = source._loadBalancers
       _networkAcLs = source._networkAcLs
+      _uplinkAddress = source._uplinkAddress
+      _uplinkAddress6 = source._uplinkAddress6
     }
   }
 
@@ -19349,6 +19875,8 @@ nonisolated extension Strato_Agent_V1_DesiredNetworkState: SwiftProtobuf.Message
         case 17: try { try decoder.decodeSingularMessageField(value: &_storage._floatingIPs) }()
         case 18: try { try decoder.decodeSingularMessageField(value: &_storage._loadBalancers) }()
         case 19: try { try decoder.decodeSingularMessageField(value: &_storage._networkAcLs) }()
+        case 20: try { try decoder.decodeSingularStringField(value: &_storage._uplinkAddress) }()
+        case 21: try { try decoder.decodeSingularStringField(value: &_storage._uplinkAddress6) }()
         default: break
         }
       }
@@ -19418,6 +19946,12 @@ nonisolated extension Strato_Agent_V1_DesiredNetworkState: SwiftProtobuf.Message
       try { if let v = _storage._networkAcLs {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 19)
       } }()
+      try { if let v = _storage._uplinkAddress {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 20)
+      } }()
+      try { if let v = _storage._uplinkAddress6 {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 21)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -19446,6 +19980,8 @@ nonisolated extension Strato_Agent_V1_DesiredNetworkState: SwiftProtobuf.Message
         if _storage._floatingIPs != rhs_storage._floatingIPs {return false}
         if _storage._loadBalancers != rhs_storage._loadBalancers {return false}
         if _storage._networkAcLs != rhs_storage._networkAcLs {return false}
+        if _storage._uplinkAddress != rhs_storage._uplinkAddress {return false}
+        if _storage._uplinkAddress6 != rhs_storage._uplinkAddress6 {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -19958,7 +20494,7 @@ nonisolated extension Strato_Agent_V1_DesiredSnapshotState: SwiftProtobuf.Messag
 
 nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DesiredStateMessage"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}timestamp\0\u{3}sync_id\0\u{1}vms\0\u{1}sandboxes\0\u{1}networks\0\u{3}networks_authoritative\0\u{3}desired_agent_update\0\u{3}security_groups\0\u{1}tombstones\0\u{1}volumes\0\u{1}snapshots\0\u{3}ceph_credential_revocations\0\u{3}dns_zones\0\u{3}network_controller_epoch\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}timestamp\0\u{3}sync_id\0\u{1}vms\0\u{1}sandboxes\0\u{1}networks\0\u{3}networks_authoritative\0\u{3}desired_agent_update\0\u{3}security_groups\0\u{1}tombstones\0\u{1}volumes\0\u{1}snapshots\0\u{3}ceph_credential_revocations\0\u{3}dns_zones\0\u{3}network_controller_epoch\0\u{1}migrations\0")
 
   fileprivate class _StorageClass {
     var _requestID: String? = nil
@@ -19976,6 +20512,7 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
     var _cephCredentialRevocations: Strato_Agent_V1_DesiredStateMessageCephCredentialRevocationsSection? = nil
     var _dnsZones: Strato_Agent_V1_DesiredStateMessageDnsZonesSection? = nil
     var _networkControllerEpoch: UInt64? = nil
+    var _migrations: Strato_Agent_V1_DesiredStateMessageMigrationsSection? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -20001,6 +20538,7 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
       _cephCredentialRevocations = source._cephCredentialRevocations
       _dnsZones = source._dnsZones
       _networkControllerEpoch = source._networkControllerEpoch
+      _migrations = source._migrations
     }
   }
 
@@ -20034,6 +20572,7 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
         case 13: try { try decoder.decodeSingularMessageField(value: &_storage._cephCredentialRevocations) }()
         case 14: try { try decoder.decodeSingularMessageField(value: &_storage._dnsZones) }()
         case 15: try { try decoder.decodeSingularUInt64Field(value: &_storage._networkControllerEpoch) }()
+        case 16: try { try decoder.decodeSingularMessageField(value: &_storage._migrations) }()
         default: break
         }
       }
@@ -20091,6 +20630,9 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
       try { if let v = _storage._networkControllerEpoch {
         try visitor.visitSingularUInt64Field(value: v, fieldNumber: 15)
       } }()
+      try { if let v = _storage._migrations {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 16)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -20115,10 +20657,239 @@ nonisolated extension Strato_Agent_V1_DesiredStateMessage: SwiftProtobuf.Message
         if _storage._cephCredentialRevocations != rhs_storage._cephCredentialRevocations {return false}
         if _storage._dnsZones != rhs_storage._dnsZones {return false}
         if _storage._networkControllerEpoch != rhs_storage._networkControllerEpoch {return false}
+        if _storage._migrations != rhs_storage._migrations {return false}
         return true
       }
       if !storagesAreEqual {return false}
     }
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_DesiredVMMigration: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".DesiredVMMigration"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}migration_id\0\u{3}vm_id\0\u{1}role\0\u{1}directive\0\u{3}peer_spiffe_id\0\u{3}peer_endpoint\0\u{1}vm\0\u{1}volumes\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self._migrationID) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self._vmID) }()
+      case 3: try { try decoder.decodeSingularEnumField(value: &self._role) }()
+      case 4: try { try decoder.decodeSingularEnumField(value: &self._directive) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self._peerSpiffeID) }()
+      case 6: try { try decoder.decodeSingularStringField(value: &self._peerEndpoint) }()
+      case 7: try { try decoder.decodeSingularMessageField(value: &self._vm) }()
+      case 8: try { try decoder.decodeSingularMessageField(value: &self._volumes) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._migrationID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._vmID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._role {
+      try visitor.visitSingularEnumField(value: v, fieldNumber: 3)
+    } }()
+    try { if let v = self._directive {
+      try visitor.visitSingularEnumField(value: v, fieldNumber: 4)
+    } }()
+    try { if let v = self._peerSpiffeID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 5)
+    } }()
+    try { if let v = self._peerEndpoint {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 6)
+    } }()
+    try { if let v = self._vm {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 7)
+    } }()
+    try { if let v = self._volumes {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 8)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_DesiredVMMigration, rhs: Strato_Agent_V1_DesiredVMMigration) -> Bool {
+    if lhs._migrationID != rhs._migrationID {return false}
+    if lhs._vmID != rhs._vmID {return false}
+    if lhs._role != rhs._role {return false}
+    if lhs._directive != rhs._directive {return false}
+    if lhs._peerSpiffeID != rhs._peerSpiffeID {return false}
+    if lhs._peerEndpoint != rhs._peerEndpoint {return false}
+    if lhs._vm != rhs._vm {return false}
+    if lhs._volumes != rhs._volumes {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_DesiredVMMigrationVolumesSection: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".DesiredVMMigrationVolumesSection"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}values\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.values) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.values.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.values, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_DesiredVMMigrationVolumesSection, rhs: Strato_Agent_V1_DesiredVMMigrationVolumesSection) -> Bool {
+    if lhs.values != rhs.values {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_DesiredStateMessageMigrationsSection: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".DesiredStateMessageMigrationsSection"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}values\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.values) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.values.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.values, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_DesiredStateMessageMigrationsSection, rhs: Strato_Agent_V1_DesiredStateMessageMigrationsSection) -> Bool {
+    if lhs.values != rhs.values {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_ObservedVMMigration: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ObservedVMMigration"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}migration_id\0\u{3}vm_id\0\u{1}role\0\u{1}phase\0\u{3}last_error\0\u{3}transferred_bytes\0\u{3}remaining_bytes\0\u{3}downtime_ms\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self._migrationID) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self._vmID) }()
+      case 3: try { try decoder.decodeSingularEnumField(value: &self._role) }()
+      case 4: try { try decoder.decodeSingularEnumField(value: &self._phase) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self._lastError) }()
+      case 6: try { try decoder.decodeSingularInt64Field(value: &self._transferredBytes) }()
+      case 7: try { try decoder.decodeSingularInt64Field(value: &self._remainingBytes) }()
+      case 8: try { try decoder.decodeSingularInt64Field(value: &self._downtimeMs) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._migrationID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._vmID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._role {
+      try visitor.visitSingularEnumField(value: v, fieldNumber: 3)
+    } }()
+    try { if let v = self._phase {
+      try visitor.visitSingularEnumField(value: v, fieldNumber: 4)
+    } }()
+    try { if let v = self._lastError {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 5)
+    } }()
+    try { if let v = self._transferredBytes {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 6)
+    } }()
+    try { if let v = self._remainingBytes {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 7)
+    } }()
+    try { if let v = self._downtimeMs {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 8)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_ObservedVMMigration, rhs: Strato_Agent_V1_ObservedVMMigration) -> Bool {
+    if lhs._migrationID != rhs._migrationID {return false}
+    if lhs._vmID != rhs._vmID {return false}
+    if lhs._role != rhs._role {return false}
+    if lhs._phase != rhs._phase {return false}
+    if lhs._lastError != rhs._lastError {return false}
+    if lhs._transferredBytes != rhs._transferredBytes {return false}
+    if lhs._remainingBytes != rhs._remainingBytes {return false}
+    if lhs._downtimeMs != rhs._downtimeMs {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_ObservedStateReportMigrationsSection: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ObservedStateReportMigrationsSection"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}values\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.values) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.values.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.values, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_ObservedStateReportMigrationsSection, rhs: Strato_Agent_V1_ObservedStateReportMigrationsSection) -> Bool {
+    if lhs.values != rhs.values {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -22483,7 +23254,7 @@ nonisolated extension Strato_Agent_V1_HostResourceTelemetry: SwiftProtobuf.Messa
 
 nonisolated extension Strato_Agent_V1_HypervisorSupport: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".HypervisorSupport"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}type\0\u{1}available\0\u{1}accelerated\0\u{3}unavailability_reason\0\u{3}supports_snapshots\0\u{3}supports_vsock\0\u{3}supports_guest_exec\0\u{3}supports_volume_io_limits\0\u{1}version\0\u{3}minimum_memory_bytes\0\u{3}maximum_memory_bytes\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}type\0\u{1}available\0\u{1}accelerated\0\u{3}unavailability_reason\0\u{3}supports_snapshots\0\u{3}supports_vsock\0\u{3}supports_guest_exec\0\u{3}supports_volume_io_limits\0\u{1}version\0\u{3}minimum_memory_bytes\0\u{3}maximum_memory_bytes\0\u{3}supports_live_migration\0\u{3}live_migration_endpoint\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -22502,6 +23273,8 @@ nonisolated extension Strato_Agent_V1_HypervisorSupport: SwiftProtobuf.Message, 
       case 9: try { try decoder.decodeSingularStringField(value: &self._version) }()
       case 10: try { try decoder.decodeSingularInt64Field(value: &self._minimumMemoryBytes) }()
       case 11: try { try decoder.decodeSingularInt64Field(value: &self._maximumMemoryBytes) }()
+      case 12: try { try decoder.decodeSingularBoolField(value: &self._supportsLiveMigration) }()
+      case 13: try { try decoder.decodeSingularStringField(value: &self._liveMigrationEndpoint) }()
       default: break
       }
     }
@@ -22545,6 +23318,12 @@ nonisolated extension Strato_Agent_V1_HypervisorSupport: SwiftProtobuf.Message, 
     try { if let v = self._maximumMemoryBytes {
       try visitor.visitSingularInt64Field(value: v, fieldNumber: 11)
     } }()
+    try { if let v = self._supportsLiveMigration {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 12)
+    } }()
+    try { if let v = self._liveMigrationEndpoint {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 13)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -22560,6 +23339,8 @@ nonisolated extension Strato_Agent_V1_HypervisorSupport: SwiftProtobuf.Message, 
     if lhs._version != rhs._version {return false}
     if lhs._minimumMemoryBytes != rhs._minimumMemoryBytes {return false}
     if lhs._maximumMemoryBytes != rhs._maximumMemoryBytes {return false}
+    if lhs._supportsLiveMigration != rhs._supportsLiveMigration {return false}
+    if lhs._liveMigrationEndpoint != rhs._liveMigrationEndpoint {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -24180,7 +24961,7 @@ nonisolated extension Strato_Agent_V1_ObservedSnapshotState: SwiftProtobuf.Messa
 
 nonisolated extension Strato_Agent_V1_ObservedStateReport: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ObservedStateReport"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}timestamp\0\u{3}agent_id\0\u{1}vms\0\u{1}sandboxes\0\u{1}resources\0\u{3}resource_enforcement\0\u{3}host_resource_telemetry\0\u{3}agent_update_status\0\u{1}unrecognized\0\u{3}teardown_refusal\0\u{3}manifest_status\0\u{1}volumes\0\u{1}snapshots\0\u{3}load_balancers\0\u{1}networks\0\u{3}security_groups\0\u{3}port_memberships\0\u{3}storage_devices\0\u{3}confirmed_absences\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}timestamp\0\u{3}agent_id\0\u{1}vms\0\u{1}sandboxes\0\u{1}resources\0\u{3}resource_enforcement\0\u{3}host_resource_telemetry\0\u{3}agent_update_status\0\u{1}unrecognized\0\u{3}teardown_refusal\0\u{3}manifest_status\0\u{1}volumes\0\u{1}snapshots\0\u{3}load_balancers\0\u{1}networks\0\u{3}security_groups\0\u{3}port_memberships\0\u{3}storage_devices\0\u{3}confirmed_absences\0\u{1}migrations\0")
 
   fileprivate class _StorageClass {
     var _requestID: String? = nil
@@ -24203,6 +24984,7 @@ nonisolated extension Strato_Agent_V1_ObservedStateReport: SwiftProtobuf.Message
     var _portMemberships: Strato_Agent_V1_ObservedStateReportPortMembershipsSection? = nil
     var _storageDevices: Strato_Agent_V1_ObservedStateReportStorageDevicesSection? = nil
     var _confirmedAbsences: Strato_Agent_V1_ObservedStateReportConfirmedAbsencesSection? = nil
+    var _migrations: Strato_Agent_V1_ObservedStateReportMigrationsSection? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -24233,6 +25015,7 @@ nonisolated extension Strato_Agent_V1_ObservedStateReport: SwiftProtobuf.Message
       _portMemberships = source._portMemberships
       _storageDevices = source._storageDevices
       _confirmedAbsences = source._confirmedAbsences
+      _migrations = source._migrations
     }
   }
 
@@ -24271,6 +25054,7 @@ nonisolated extension Strato_Agent_V1_ObservedStateReport: SwiftProtobuf.Message
         case 18: try { try decoder.decodeSingularMessageField(value: &_storage._portMemberships) }()
         case 19: try { try decoder.decodeSingularMessageField(value: &_storage._storageDevices) }()
         case 20: try { try decoder.decodeSingularMessageField(value: &_storage._confirmedAbsences) }()
+        case 21: try { try decoder.decodeSingularMessageField(value: &_storage._migrations) }()
         default: break
         }
       }
@@ -24343,6 +25127,9 @@ nonisolated extension Strato_Agent_V1_ObservedStateReport: SwiftProtobuf.Message
       try { if let v = _storage._confirmedAbsences {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 20)
       } }()
+      try { if let v = _storage._migrations {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 21)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -24372,6 +25159,7 @@ nonisolated extension Strato_Agent_V1_ObservedStateReport: SwiftProtobuf.Message
         if _storage._portMemberships != rhs_storage._portMemberships {return false}
         if _storage._storageDevices != rhs_storage._storageDevices {return false}
         if _storage._confirmedAbsences != rhs_storage._confirmedAbsences {return false}
+        if _storage._migrations != rhs_storage._migrations {return false}
         return true
       }
       if !storagesAreEqual {return false}

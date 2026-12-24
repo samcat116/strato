@@ -13,6 +13,8 @@ struct SiteController: RouteCollection {
         sites.get(":siteId", use: getSite)
         sites.put(":siteId", use: updateSite)
         sites.delete(":siteId", use: deleteSite)
+        sites.get(":siteId", "uplink-addresses", use: getUplinkAddresses)
+        sites.put(":siteId", "uplink-addresses", use: updateUplinkAddresses)
         // Membership for agents that already exist; new nodes join via the
         // registration token's `siteId` instead.
         sites.post(":siteId", "agents", ":agentId", use: assignAgent)
@@ -331,6 +333,26 @@ struct SiteController: RouteCollection {
         return .noContent
     }
 
+    /// GET /api/sites/:siteId/uplink-addresses. `site:manage`, because the list
+    /// names every project at the site.
+    func getUplinkAddresses(req: Request) async throws -> SiteUplinkAddressesResponse {
+        let site = try await req.authorizedSite(action: "site:manage")
+        return try await SiteUplinkAddressService.response(for: site.requireID(), on: req.db)
+    }
+
+    /// PUT /api/sites/:siteId/uplink-addresses
+    func updateUplinkAddresses(req: Request) async throws -> SiteUplinkAddressesResponse {
+        let site = try await req.authorizedSite(action: "site:manage")
+        let siteID = try site.requireID()
+        let request = try req.content.decodeValidated(UpdateSiteUplinkAddressesRequest.self)
+        try await DatabaseTransactionRetry.run(on: req.db) { db in
+            try await SiteUplinkAddressService.setRange(
+                (request.cidr, request.cidr6), siteID: siteID, on: db)
+        }
+        await req.application.agentService.syncDesiredStateToFleet()
+        return try await SiteUplinkAddressService.response(for: siteID, on: req.db)
+    }
+
     func assignAgent(req: Request) async throws -> AgentResponse {
         let site = try await req.authorizedSite(action: "site:manage")
         let agentId = try req.requireUUIDParameter("agentId", reason: "Invalid agent ID")
@@ -374,28 +396,37 @@ struct SiteController: RouteCollection {
         // by current membership, so networks referenced only by this agent's
         // still-running VMs would drop out of the old shared NB. Require a
         // drain first.
-        if agent.$site.id != targetSiteId {
-            let hostedVMs = try await VM.query(on: req.db)
-                .filter(\.$hypervisorId == agentId.uuidString)
-                .count()
-            guard hostedVMs == 0 else {
-                throw Abort(
-                    .conflict,
-                    reason: "Agent hosts \(hostedVMs) VM(s); migrate or delete them before changing its site")
+        let currentSiteId = agent.$site.id
+        try await req.db.transaction { db in
+            // A live migration picks its target among the members of a site.
+            try await Site.lockMembership(currentSiteId, for: .update, on: db)
+            guard try await Agent.find(agentId, on: db)?.$site.id == currentSiteId else {
+                throw Abort(.conflict, reason: "The agent's site changed in the meantime. Try again.")
             }
-            let hostedSandboxes = try await Sandbox.query(on: req.db)
-                .filter(\.$hypervisorId == agentId.uuidString)
-                .count()
-            guard hostedSandboxes == 0 else {
-                throw Abort(
-                    .conflict,
-                    reason:
-                        "Agent hosts \(hostedSandboxes) sandbox(es); delete them before changing its site")
+            if agent.$site.id != targetSiteId {
+                let hostedVMs = try await VM.query(on: db)
+                    .filter(\.$hypervisorId == agentId.uuidString)
+                    .count()
+                guard hostedVMs == 0 else {
+                    throw Abort(
+                        .conflict,
+                        reason: "Agent hosts \(hostedVMs) VM(s); migrate or delete them before changing its site")
+                }
+                let hostedSandboxes = try await Sandbox.query(on: db)
+                    .filter(\.$hypervisorId == agentId.uuidString)
+                    .count()
+                guard hostedSandboxes == 0 else {
+                    throw Abort(
+                        .conflict,
+                        reason:
+                            "Agent hosts \(hostedSandboxes) sandbox(es); delete them before changing its site")
+                }
+                try await VMMigration.requireNoneActive(on: agent, before: "changing its site", db: db)
             }
-        }
 
-        agent.$site.id = targetSiteId
-        try await agent.save(on: req.db)
+            agent.$site.id = targetSiteId
+            try await agent.save(on: db)
+        }
         let instant = try await ClusterClock.read(on: req.db)
         // The other way an agent joins a site (registration is the first): a
         // site with no designated controller reconciles no topology, so its

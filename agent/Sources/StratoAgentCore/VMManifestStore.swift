@@ -50,16 +50,10 @@ public struct VMManifestEntry: Codable, Sendable {
     /// Whether this sandbox was created through the Firecracker jailer.
     ///
     /// False is an explicit, durable statement that the sandbox has no host
-    /// jail identity. Nil is reserved for VMs and sandbox manifests written
-    /// before this fact was recorded; only those legacy sandbox entries may
-    /// adopt the historical hash-derived uid during startup.
+    /// jail identity. Nil is for VMs. A sandbox entry with neither this fact
+    /// nor a uid cannot be re-adopted or deleted, because guessing its identity
+    /// could act on another sandbox's jail.
     public private(set) var jailerUsed: Bool?
-    /// True only for the ambiguous pre-marker shape that needs one-time
-    /// STR-290 adoption. A marked jailed entry with no uid is corrupt and must
-    /// fail closed rather than receiving a newly invented identity.
-    public var needsLegacyJailUIDAdoption: Bool {
-        kind == .sandbox && jailUID == nil && jailerUsed == nil
-    }
     /// The edge nonces this host has already applied for the workload — the
     /// last reboot and the last restore (ADR 0001 stage 9, STR-151).
     ///
@@ -202,22 +196,6 @@ public struct VMManifestEntry: Codable, Sendable {
         }
     }
 
-    /// Records the non-root uid/gid assigned to this sandbox's jail.
-    ///
-    /// Copying the entry keeps its spec and edge-nonce history intact both for
-    /// one-time adoption of a pre-STR-290 manifest and for a conflicted sandbox
-    /// that is re-created under a fresh identity.
-    public func recordingJailUID(_ uid: UInt32) -> VMManifestEntry {
-        precondition(kind == .sandbox, "only sandbox manifest entries have jail uids")
-        precondition(
-            uid != 0 && uid != UInt32.max,
-            "a sandbox jail uid must be a concrete non-root identity")
-        var copy = self
-        copy.jailUID = uid
-        copy.jailerUsed = true
-        return copy
-    }
-
     /// Records the desired spec after re-adopting a surviving VM without
     /// claiming that immutable hypervisor policy changed with it.
     ///
@@ -318,14 +296,8 @@ public struct QuarantinedManifestEntry: Sendable {
     /// have a live process and owned files under this identity, so the uid stays
     /// unavailable to new sandboxes even though this build cannot route it.
     public let jailUID: UInt32?
-    /// Salvaged creation-time jailer state. False prevents a future-schema,
-    /// explicitly unjailed sandbox from acquiring an invented legacy uid.
+    /// Salvaged creation-time jailer state.
     public let jailerUsed: Bool?
-    /// The quarantined equivalent of
-    /// ``VMManifestEntry.needsLegacyJailUIDAdoption``.
-    public var needsLegacyJailUIDAdoption: Bool {
-        effectiveKind == .sandbox && jailUID == nil && jailerUsed == nil
-    }
     /// Why this entry could not be used, for the log and the operator.
     public let reason: String
     /// The entry as read, for verbatim re-persistence.

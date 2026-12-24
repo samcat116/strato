@@ -9,6 +9,16 @@ import SQLKit
 import Tracing
 import Metrics
 
+/// What an operator's teardown of an agent's connection could establish.
+enum AgentDisconnectOutcome: Sendable, Equatable {
+    /// The replica holding the socket closed it, or this one did.
+    case confirmed
+    /// Nothing proves the socket is gone: no replica is recorded as holding it
+    /// (coordination fails open, so that is not proof of absence), or the
+    /// recorded one did not acknowledge.
+    case unconfirmed
+}
+
 /// Owns agent enrollment, connection identity, heartbeat ingestion, and presence refresh.
 extension AgentService {
     // MARK: - Agent Registration
@@ -25,7 +35,6 @@ extension AgentService {
         _ message: AgentRegisterMessage,
         agentName: String,
         trustDomain: String = PlatformTrustDomain.current,
-        identityOrganizationID: UUID? = nil,
         siteID: UUID? = nil,
         organizationScope: OrganizationScope? = nil,
         inventorySessionID: UUID? = nil
@@ -33,7 +42,6 @@ extension AgentService {
         try await registerAgent(
             message,
             identity: AgentIdentity(trustDomain: trustDomain, name: agentName),
-            identityOrganizationID: identityOrganizationID,
             siteID: siteID,
             organizationScope: organizationScope,
             inventorySessionID: inventorySessionID
@@ -41,18 +49,9 @@ extension AgentService {
     }
 
     /// Registers an agent by its full identity (trust domain + name).
-    ///
-    /// `identityOrganizationID` is the organization the agent's *trust domain*
-    /// resolves to — nil for the platform domain, which is every agent until
-    /// per-org trust domains are switched on (issue #613). It is not an
-    /// authorization claim: it only supplies the owning scope when the
-    /// enrollment carries none, and refuses a registration whose enrollment
-    /// scope belongs to a different organization than the CA that vouched for
-    /// the node.
     func registerAgent(
         _ message: AgentRegisterMessage,
         identity: AgentIdentity,
-        identityOrganizationID: UUID? = nil,
         siteID: UUID? = nil,
         organizationScope: OrganizationScope? = nil,
         inventorySessionID: UUID? = nil,
@@ -100,7 +99,7 @@ extension AgentService {
                     ) { connection in
                         try await connection.transaction { tx in
                             try await self.persistAgentRegistration(
-                                message, identity: identity, identityOrganizationID: identityOrganizationID,
+                                message, identity: identity,
                                 siteID: siteID, organizationScope: organizationScope,
                                 targetAgentID: targetAgentID, capturedAgentID: capturedAgentID,
                                 expectation: registrationExpectation, session: session,
@@ -279,7 +278,12 @@ extension AgentService {
     /// silently — and since nothing is keyed by name any more, the lookup below
     /// missed and every teardown step was skipped. A dedicated type makes that
     /// mistake a compile error rather than a silent no-op.
-    func forceUnregisterAgent(_ identity: AgentIdentity) async throws {
+    ///
+    /// Callers commit the durable change first, so this never throws: an
+    /// unreachable agent is the usual reason to run it, and not knowing whether
+    /// a socket closed does not undo what was saved. The caller must report an
+    /// `.unconfirmed` outcome rather than claim the agent disconnected.
+    func forceUnregisterAgent(_ identity: AgentIdentity) async -> AgentDisconnectOutcome {
         let agentKey = identity.key
         // Capture routing before local cleanup clears claims. This works even
         // after the agent row and enrollment have been deleted.
@@ -287,29 +291,25 @@ extension AgentService {
         // Coordination fails open: a missing route cannot prove a remote
         // socket is absent. A known local connection can still be revoked.
         let hasLocalConnection = app.websocketManager.getConnection(agentKey: agentKey) != nil
-        var failure: (any Error)?
+        var outcome: AgentDisconnectOutcome = owner == nil && !hasLocalConnection ? .unconfirmed : .confirmed
         do {
             if let owner, owner != app.replicaID {
                 try await app.replicaBridge.disconnectAgent(agentKey: agentKey, owner: owner)
             }
         } catch {
-            failure = error
+            outcome = .unconfirmed
             app.logger.error("Agent revocation acknowledgement failed: \(error)")
         }
         await disconnectLocalAgent(agentKey: agentKey)
         if let owner {
             await app.coordination.clearAgentRoute(agentKey: agentKey, replicaId: owner)
         }
-        if owner == nil && !hasLocalConnection {
-            throw Abort(
-                .serviceUnavailable,
-                reason: "Agent revocation is durable, but socket ownership is unknown and teardown was not acknowledged"
-            )
+        if outcome == .unconfirmed {
+            app.logger.warning(
+                "Agent revocation is durable, but its disconnect was not confirmed",
+                metadata: ["strato.agent.identity": .string(agentKey)])
         }
-        if failure != nil {
-            throw Abort(
-                .serviceUnavailable, reason: "Agent revocation is durable, but socket teardown was not acknowledged")
-        }
+        return outcome
     }
 
     /// The bridge calls only this local half; never route a received RPC again.
@@ -678,7 +678,7 @@ extension AgentService {
     /// Metadata, designation, enrollment and inventory ownership commit together.
     /// Check the predecessor before any registration-derived durable write.
     private func persistAgentRegistration(
-        _ message: AgentRegisterMessage, identity: AgentIdentity, identityOrganizationID: UUID?,
+        _ message: AgentRegisterMessage, identity: AgentIdentity,
         siteID: UUID?, organizationScope: OrganizationScope?, targetAgentID: UUID,
         capturedAgentID: UUID?, expectation: InventorySessionExpectation, session: UUID,
         afterCheckingRegistrationPredecessor: (@Sendable () async -> Void)?, on db: any Database
@@ -763,23 +763,6 @@ extension AgentService {
                 .first()
             if organizationScope == nil { organizationScope = enrollment?.organizationScope }
             if siteID == nil { siteID = enrollment?.siteID }
-
-            // An org trust domain is a cryptographic statement about *whose*
-            // node this is, so it must agree with the enrollment's scope: a
-            // node attested by org A's CA may not join org B's capacity, and a
-            // node whose enrollment carries no scope at all inherits its
-            // domain's org rather than being refused.
-            if let identityOrganizationID {
-                if let scope = organizationScope {
-                    let owner = try await scope.rootOrganizationID(on: db)
-                    guard owner == identityOrganizationID else {
-                        Telemetry.agentRegistrationFailed(reason: "organization_scope_mismatch")
-                        throw AgentServiceError.missingOrganizationScope(agentName: agentName)
-                    }
-                } else {
-                    organizationScope = .organization(identityOrganizationID)
-                }
-            }
 
             guard organizationScope != nil else {
                 Telemetry.agentRegistrationFailed(reason: "missing_organization_scope")

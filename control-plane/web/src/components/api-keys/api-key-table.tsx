@@ -1,5 +1,7 @@
 "use client";
 
+import { RowAction } from "@/components/ui/row-action";
+import { ResourceTable } from "@/components/ui/resource-table";
 import { formatDate, formatDateTime } from "@/lib/format-time";
 
 import { errorMessage } from "@/lib/errors";
@@ -7,19 +9,11 @@ import { errorMessage } from "@/lib/errors";
 import { confirmAction } from "@/providers/confirmation-provider";
 
 import { useState } from "react";
-import { Loader2, Trash2 } from "lucide-react";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { Pencil, Power, Trash2 } from "lucide-react";
+import { TableCell, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
-import { useRevokeAPIKey } from "@/lib/hooks";
+import { EditAPIKeyDialog } from "@/components/api-keys/edit-api-key-dialog";
+import { useRevokeAPIKey, useUpdateAPIKey } from "@/lib/hooks";
 import { toast } from "sonner";
 import { CredentialRestrictionBadges } from "@/components/credentials/credential-restriction-badges";
 import type { APIKey } from "@/types/api";
@@ -35,7 +29,27 @@ function isExpired(key: APIKey): boolean {
 
 export function APIKeyTable({ apiKeys, isLoading }: APIKeyTableProps) {
   const revokeKey = useRevokeAPIKey();
+  const updateKey = useUpdateAPIKey();
   const [pendingId, setPendingId] = useState<string | null>(null);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [editing, setEditing] = useState<APIKey | null>(null);
+
+  const handleToggle = async (key: APIKey) => {
+    setTogglingId(key.id);
+    try {
+      await updateKey.mutateAsync({
+        id: key.id,
+        data: { isActive: !key.isActive },
+      });
+      toast.success(
+        `API key "${key.name}" turned ${key.isActive ? "off" : "on"}`
+      );
+    } catch (error) {
+      toast.error(errorMessage(error, "Failed to update API key"));
+    } finally {
+      setTogglingId(null);
+    }
+  };
 
   const handleRevoke = async (key: APIKey) => {
     if (
@@ -59,48 +73,26 @@ export function APIKeyTable({ apiKeys, isLoading }: APIKeyTableProps) {
     }
   };
 
-  if (isLoading) {
-    return (
-      <div className="space-y-2">
-        {[...Array(3)].map((_, i) => (
-          <Skeleton key={i} className="h-12 w-full bg-muted" />
-        ))}
-      </div>
-    );
-  }
-
-  if (apiKeys.length === 0) {
-    return (
-      <div className="text-center py-8 text-muted-foreground">
-        No API keys yet. Create one to access the Strato API programmatically.
-      </div>
-    );
-  }
-
   return (
-    <Table>
-      <TableHeader className="bg-background">
-        <TableRow className="border-border hover:bg-transparent">
-          <TableHead className="text-muted-foreground font-medium">Name</TableHead>
-          <TableHead className="text-muted-foreground font-medium">Key</TableHead>
-          <TableHead className="text-muted-foreground font-medium">Access</TableHead>
-          <TableHead className="text-muted-foreground font-medium">Status</TableHead>
-          <TableHead className="text-muted-foreground font-medium">Created</TableHead>
-          <TableHead className="text-muted-foreground font-medium">Expires</TableHead>
-          <TableHead className="text-muted-foreground font-medium">Last Used</TableHead>
-          <TableHead className="text-muted-foreground font-medium text-right">
-            Actions
-          </TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody className="divide-y divide-border">
+    <>
+      <ResourceTable
+        columns={[
+          "Name",
+          "Key",
+          "Access",
+          "Status",
+          "Created",
+          "Expires",
+          "Last Used",
+        ]}
+        isLoading={isLoading}
+        isEmpty={apiKeys.length === 0}
+        emptyMessage="No API keys yet. Create one to access the Strato API programmatically."
+      >
         {apiKeys.map((key) => {
           const expired = isExpired(key);
           return (
-            <TableRow
-              key={key.id}
-              className="border-border hover:bg-accent/60"
-            >
+            <TableRow key={key.id}>
               <TableCell>
                 <span className="font-medium text-foreground">{key.name}</span>
               </TableCell>
@@ -121,7 +113,7 @@ export function APIKeyTable({ apiKeys, isLoading }: APIKeyTableProps) {
                   </Badge>
                 ) : (
                   <Badge className="bg-muted text-foreground/80 border-transparent">
-                    Inactive
+                    Off
                   </Badge>
                 )}
               </TableCell>
@@ -141,25 +133,46 @@ export function APIKeyTable({ apiKeys, isLoading }: APIKeyTableProps) {
                   : "Never"}
               </TableCell>
               <TableCell className="text-right">
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                <RowAction
+                  icon={Power}
+                  label={`Turn ${key.name} ${key.isActive ? "off" : "on"}`}
+                  title={
+                    expired
+                      ? "This key has expired"
+                      : key.isActive
+                        ? "Turn off"
+                        : "Turn on"
+                  }
+                  onClick={() => handleToggle(key)}
+                  disabled={expired}
+                  busy={togglingId === key.id}
+                />
+                <RowAction
+                  icon={Pencil}
+                  label={`Edit ${key.name}`}
+                  title="Edit"
+                  onClick={() => setEditing(key)}
+                />
+                <RowAction
+                  icon={Trash2}
+                  label={`Revoke ${key.name}`}
+                  title="Revoke"
                   onClick={() => handleRevoke(key)}
-                  disabled={pendingId === key.id}
-                  aria-label={`Revoke ${key.name}`}
-                >
-                  {pendingId === key.id ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Trash2 className="h-4 w-4" />
-                  )}
-                </Button>
+                  destructive
+                  busy={pendingId === key.id}
+                />
               </TableCell>
             </TableRow>
           );
         })}
-      </TableBody>
-    </Table>
+      </ResourceTable>
+      {editing && (
+        <EditAPIKeyDialog
+          key={editing.id}
+          apiKey={editing}
+          onOpenChange={(open) => !open && setEditing(null)}
+        />
+      )}
+    </>
   );
 }

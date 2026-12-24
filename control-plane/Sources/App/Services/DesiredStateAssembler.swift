@@ -55,8 +55,17 @@ struct DesiredStateAssembler {
             throw Abort(.notFound, reason: "Agent not found")
         }
         let site = try await agent.$site.get(on: db)
+        // Live migrations this agent takes part in (STR-13). A VM on its way
+        // here is projected like the agent's own, but travels in the migration
+        // instead of `vms`: it is not this agent's to converge yet.
+        let migrations = try await VMMigration.involving(agentID: agentUUID, on: db)
+        let incomingVMIDs = migrations.filter { $0.targetAgentID == agentUUID && $0.targetDirective != nil }
+            .map(\.$vm.id)
         let vms = try await VM.query(on: db)
-            .filter(\.$hypervisorId == agentId)
+            .group(.or) { placed in
+                placed.filter(\.$hypervisorId == agentId)
+                if !incomingVMIDs.isEmpty { placed.filter(\.$id ~~ incomingVMIDs) }
+            }
             .with(\.$volumes)
             .with(\.$networkInterfaces) { $0.with(\.$addresses) }
             // Artifacts are required so buildImageInfo can emit the explicit
@@ -83,7 +92,8 @@ struct DesiredStateAssembler {
             sandboxes.flatMap { $0.networkInterfaces.map(\.logicalNetworkID) })
         let requiredNetworkIDs =
             ownVMNetworkIDs.union(sandboxNetworkIDs).union(scope.networkIDs)
-        let networksByID = try await logicalNetworks(ids: requiredNetworkIDs, on: db)
+        let (networksByID, uplinkAddresses) = try await networksAndUplinkAddresses(
+            ids: requiredNetworkIDs, on: db)
 
         // Whether this agent can realize a sandbox NIC at all (STR-103), which
         // is what decides if `SandboxSpec.network` goes on the wire to it.
@@ -135,6 +145,7 @@ struct DesiredStateAssembler {
             for: vms.flatMap(\.volumes), accessibleFrom: agentId, on: db)
 
         var entries: [DesiredVMState] = []
+        var incomingEntries: [UUID: DesiredVMState] = [:]
         for vm in vms {
             guard let vmId = vm.id else { continue }
             let image = vm.sourceImage
@@ -219,20 +230,21 @@ struct DesiredStateAssembler {
                 restore = DesiredRestore(generation: vm.restoreGeneration, snapshotId: snapshotID)
             }
 
-            entries.append(
-                DesiredVMState(
-                    vmId: vmId,
-                    hypervisorType: vm.hypervisorType,
-                    spec: spec,
-                    desiredStatus: vm.desiredStatus,
-                    generation: vm.generation,
-                    imageInfo: imageInfo,
-                    metadata: metadata,
-                    rebootGeneration: rebootGeneration,
-                    restore: restore,
-                    guestConfig: vm.guestConfig,
-                    guestConfigFailedGeneration: vm.guestConfigFailedGeneration
-                ))
+            let entry = DesiredVMState(
+                vmId: vmId,
+                hypervisorType: vm.hypervisorType,
+                spec: spec,
+                desiredStatus: vm.desiredStatus,
+                generation: vm.generation,
+                imageInfo: imageInfo,
+                metadata: metadata,
+                rebootGeneration: rebootGeneration,
+                restore: restore,
+                guestConfig: vm.guestConfig,
+                guestConfigFailedGeneration: vm.guestConfigFailedGeneration
+            )
+            if vm.hypervisorId == agentId { entries.append(entry) }
+            if incomingVMIDs.contains(vmId) { incomingEntries[vmId] = entry }
         }
 
         // First-class network desired state (issue #342): the logical networks
@@ -259,6 +271,8 @@ struct DesiredStateAssembler {
             .sorted { $0.uuidString < $1.uuidString }
             .compactMap { networkId -> DesiredNetworkState? in
                 guard let network = networksByID[networkId] else { return nil }
+                let uplink =
+                    network.externalAccess ? uplinkAddresses[[network.$site.id, network.$project.id]] : nil
                 return DesiredNetworkState(
                     networkId: networkId,
                     name: network.name,
@@ -282,7 +296,9 @@ struct DesiredStateAssembler {
                     // The current lockstep wire always carries an
                     // authoritative opinion: [] tears down managed switch
                     // ACLs, while the schema limits this list to one entry.
-                    networkACLs: networkACLsByNetwork[networkId].map { [$0] } ?? []
+                    networkACLs: networkACLsByNetwork[networkId].map { [$0] } ?? [],
+                    uplinkAddress: uplink?.address,
+                    uplinkAddress6: uplink?.address6
                 )
             }
 
@@ -330,6 +346,15 @@ struct DesiredStateAssembler {
                     snapshot.id.map { ($0, snapshot) }
                 })
         }
+        // Registry material first, for all of them at once: digest pinning
+        // mutates the in-memory models that buildSpec() reads. A fork already
+        // has its rootfs in the checkpoint archive and must not depend on
+        // registry access.
+        let registryCredentials = await sandboxRegistryMaterial(
+            sandboxes.filter { sandbox in
+                sandbox.restoredFromSnapshotId.map { restoreSnapshots[$0] == nil } ?? true
+            },
+            secretsByProject: pullSecretsByProject)
         for sandbox in sandboxes {
             guard let sandboxId = sandbox.id else { continue }
             let restoreFrom = sandbox.restoredFromSnapshotId.flatMap { snapshotID -> SandboxSnapshotRef? in
@@ -355,18 +380,6 @@ struct DesiredStateAssembler {
                 }
                 return SandboxSnapshotRef(
                     snapshotId: snapshotID, sourceSandboxId: snapshot.$sandbox.id, artifacts: artifacts)
-            }
-            // Registry material first: digest pinning mutates the in-memory
-            // model that buildSpec() reads. A fork already has its rootfs in
-            // the checkpoint archive and must not depend on registry access.
-            let registryCredential: RegistryCredential?
-            if restoreFrom == nil {
-                registryCredential = await sandboxRegistryMaterial(
-                    sandbox,
-                    secrets: pullSecretsByProject[sandbox.$project.id] ?? [],
-                    on: db)
-            } else {
-                registryCredential = nil
             }
             // The sandbox's single NIC spec (issue #416), built from its
             // eager-loaded interface + the interface's logical network (for
@@ -440,7 +453,7 @@ struct DesiredStateAssembler {
                     spec: sandbox.buildSpec(network: networkSpec, restoreFrom: restoreFrom),
                     desiredStatus: sandbox.desiredStatus,
                     generation: sandbox.generation,
-                    registryCredential: registryCredential,
+                    registryCredential: registryCredentials[sandboxId],
                     restore: restore,
                     suspensionStorageBudgetBytes: sandbox.suspensionStorageBytes,
                     suspensionAfterSnapshotId: sandbox.suspensionAfterSnapshotId,
@@ -472,6 +485,8 @@ struct DesiredStateAssembler {
         // set (STR-150).
         let volumes = try await desiredVolumes(agentId: agentId, on: db, imageGrants: &imageGrants)
         let snapshots = try await desiredSnapshots(agentId: agentId, on: db)
+        let liveMigrations = try await desiredMigrations(
+            migrations, agentID: agentUUID, incoming: incomingEntries, imageGrants: &imageGrants, on: db)
         // Credential revocations are scoped to the site's lifetime, not its
         // current cluster registration. Replay every row forever so an agent
         // that was offline, re-enrolled, or newly added still removes stale
@@ -521,7 +536,7 @@ struct DesiredStateAssembler {
             scope.authoritative ? site.networkControllerEpoch.flatMap { UInt64(exactly: $0) } : nil
 
         await app.coordination.grantImageDownloads(agentId: agentId, imageIds: imageGrants)
-        return DesiredStateMessage(
+        var message = DesiredStateMessage(
             vms: entries, sandboxes: sandboxEntries, networks: networkStates,
             networksAuthoritative: scope.authoritative,
             networkControllerEpoch: networkControllerEpoch,
@@ -532,6 +547,8 @@ struct DesiredStateAssembler {
             snapshots: snapshots,
             cephCredentialRevocations: cephCredentialRevocations,
             dnsZones: dnsZones)
+        message.migrations.values = liveMigrations
+        return message
     }
 
     /// Omit one bad VM while making the omission visible on that VM. The

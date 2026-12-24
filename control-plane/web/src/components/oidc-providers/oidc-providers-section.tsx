@@ -1,28 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { FlaskConical, Loader2, Pencil, Plus, Power, Trash2 } from "lucide-react";
+import { FlaskConical, Pencil, Plus, Power, Trash2 } from "lucide-react";
+import { RowAction } from "@/components/ui/row-action";
+import { ResourceTable } from "@/components/ui/resource-table";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { TableCell, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { CopyButton } from "@/components/ui/copy-button";
-import { Skeleton } from "@/components/ui/skeleton";
 import { OIDCProviderDialog } from "./oidc-provider-dialog";
 import {
   useOIDCProviders,
@@ -31,6 +17,7 @@ import {
   useTestOIDCProvider,
   oidcProviderErrorMessage,
 } from "@/lib/hooks/use-oidc-providers";
+import { confirmAction } from "@/providers/confirmation-provider";
 import { toast } from "sonner";
 import type { OIDCProvider } from "@/types/api";
 
@@ -45,7 +32,6 @@ export function OIDCProvidersSection({
 }: OIDCProvidersSectionProps) {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<OIDCProvider | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<OIDCProvider | null>(null);
   const { data: providers = [], isLoading } = useOIDCProviders(orgId);
   const updateProvider = useUpdateOIDCProvider(orgId);
   const deleteProvider = useDeleteOIDCProvider(orgId);
@@ -88,12 +74,17 @@ export function OIDCProvidersSection({
     }
   };
 
-  const handleDelete = async () => {
-    if (!deleteTarget) return;
+  const handleDelete = async (provider: OIDCProvider) => {
+    const confirmed = await confirmAction({
+      title: `Delete ${provider.name}?`,
+      description:
+        "Members will no longer be able to sign in with this provider. Deletion is blocked while user accounts are still linked to it. This can't be undone.",
+      confirmLabel: "Delete",
+    });
+    if (!confirmed) return;
     try {
-      await deleteProvider.mutateAsync(deleteTarget.id);
-      toast.success(`Provider "${deleteTarget.name}" deleted`);
-      setDeleteTarget(null);
+      await deleteProvider.mutateAsync(provider.id);
+      toast.success(`Provider "${provider.name}" deleted`);
     } catch (error) {
       toast.error(oidcProviderErrorMessage(error, "Failed to delete provider"));
     }
@@ -122,7 +113,7 @@ export function OIDCProvidersSection({
             onClick={openCreate}
           >
             <Plus className="h-4 w-4" />
-            Add Provider
+            Create Provider
           </Button>
         )}
       </CardHeader>
@@ -134,156 +125,108 @@ export function OIDCProvidersSection({
           name.
         </p>
 
-        {isLoading ? (
-          <div className="space-y-2">
-            {[...Array(2)].map((_, i) => (
-              <Skeleton key={i} className="h-12 w-full bg-muted" />
-            ))}
-          </div>
-        ) : providers.length === 0 ? (
-          <div className="text-center py-8 text-muted-foreground">
-            No SSO providers configured.
-            {canManage && " Add one to let members sign in with your identity provider."}
-          </div>
-        ) : (
-          <Table>
-            <TableHeader className="bg-background">
-              <TableRow className="border-border hover:bg-transparent">
-                <TableHead className="text-muted-foreground font-medium">
-                  Name
-                </TableHead>
-                <TableHead className="text-muted-foreground font-medium">
-                  Provider ID
-                </TableHead>
-                <TableHead className="text-muted-foreground font-medium">
-                  Client ID
-                </TableHead>
-                <TableHead className="text-muted-foreground font-medium">
-                  Configuration
-                </TableHead>
-                <TableHead className="text-muted-foreground font-medium">
-                  Status
-                </TableHead>
-                {canManage && (
-                  <TableHead className="text-muted-foreground font-medium text-right">
-                    Actions
-                  </TableHead>
+        <ResourceTable
+          columns={[
+            "Name",
+            "Provider ID",
+            "Client ID",
+            "Configuration",
+            "Status",
+          ]}
+          isLoading={isLoading}
+          isEmpty={providers.length === 0}
+          emptyMessage={
+            canManage
+              ? "No SSO providers configured. Add one to let members sign in with your identity provider."
+              : "No SSO providers configured."
+          }
+          hasActions={canManage}
+        >
+          {providers.map((provider) => (
+            <TableRow key={provider.id}>
+              <TableCell>
+                <span className="font-medium text-foreground">
+                  {provider.name}
+                </span>
+              </TableCell>
+              <TableCell>
+                <div className="flex items-center gap-1">
+                  <span className="text-foreground/80 font-mono text-sm max-w-48 truncate">
+                    {provider.id}
+                  </span>
+                  <CopyButton
+                    value={provider.id}
+                    label={`Copy ${provider.name} provider ID`}
+                    toastMessage="Provider ID copied to clipboard"
+                  />
+                </div>
+              </TableCell>
+              <TableCell className="text-foreground/80 font-mono text-sm max-w-48 truncate">
+                {provider.clientID}
+              </TableCell>
+              <TableCell>
+                {provider.discoveryURL ? (
+                  <Badge className="bg-info/10 text-info border-transparent">
+                    Discovery
+                  </Badge>
+                ) : (
+                  <Badge className="bg-muted text-foreground/80 border-transparent">
+                    Manual endpoints
+                  </Badge>
                 )}
-              </TableRow>
-            </TableHeader>
-            <TableBody className="divide-y divide-border">
-              {providers.map((provider) => (
-                <TableRow
-                  key={provider.id}
-                  className="border-border hover:bg-accent/60"
-                >
-                  <TableCell>
-                    <span className="font-medium text-foreground">
-                      {provider.name}
-                    </span>
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex items-center gap-1">
-                      <span className="text-foreground/80 font-mono text-sm max-w-48 truncate">
-                        {provider.id}
-                      </span>
-                      <CopyButton
-                        value={provider.id}
-                        label={`Copy ${provider.name} provider ID`}
-                        toastMessage="Provider ID copied to clipboard"
-                      />
-                    </div>
-                  </TableCell>
-                  <TableCell className="text-foreground/80 font-mono text-sm max-w-48 truncate">
-                    {provider.clientID}
-                  </TableCell>
-                  <TableCell>
-                    {provider.discoveryURL ? (
-                      <Badge className="bg-info/10 text-info border-transparent">
-                        Discovery
-                      </Badge>
-                    ) : (
-                      <Badge className="bg-muted text-foreground/80 border-transparent">
-                        Manual endpoints
-                      </Badge>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    {provider.enabled ? (
-                      <Badge className="bg-success/10 text-success border-transparent">
-                        Enabled
-                      </Badge>
-                    ) : (
-                      <Badge className="bg-muted text-foreground/80 border-transparent">
-                        Disabled
-                      </Badge>
-                    )}
-                  </TableCell>
-                  {canManage && (
-                    <TableCell className="text-right">
-                      <div className="flex items-center justify-end gap-1">
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          className="text-muted-foreground hover:text-foreground"
-                          onClick={() => handleTest(provider)}
-                          disabled={testPendingId === provider.id}
-                          aria-label={`Test ${provider.name} configuration`}
-                          title="Test configuration"
-                        >
-                          {testPendingId === provider.id ? (
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                          ) : (
-                            <FlaskConical className="h-4 w-4" />
-                          )}
-                        </Button>
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          className="text-muted-foreground hover:text-foreground"
-                          onClick={() => handleToggleEnabled(provider)}
-                          disabled={togglePendingId === provider.id}
-                          aria-label={
-                            provider.enabled
-                              ? `Disable ${provider.name}`
-                              : `Enable ${provider.name}`
-                          }
-                          title={provider.enabled ? "Disable" : "Enable"}
-                        >
-                          {togglePendingId === provider.id ? (
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                          ) : (
-                            <Power className="h-4 w-4" />
-                          )}
-                        </Button>
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          className="text-muted-foreground hover:text-foreground"
-                          onClick={() => openEdit(provider)}
-                          aria-label={`Edit ${provider.name}`}
-                          title="Edit"
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-                          onClick={() => setDeleteTarget(provider)}
-                          aria-label={`Delete ${provider.name}`}
-                          title="Delete"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  )}
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
+              </TableCell>
+              <TableCell>
+                {provider.enabled ? (
+                  <Badge className="bg-success/10 text-success border-transparent">
+                    Enabled
+                  </Badge>
+                ) : (
+                  <Badge className="bg-muted text-foreground/80 border-transparent">
+                    Disabled
+                  </Badge>
+                )}
+              </TableCell>
+              {canManage && (
+                <TableCell className="text-right">
+                  <div className="flex items-center justify-end gap-1">
+                    <RowAction
+                      icon={FlaskConical}
+                      label={`Test ${provider.name} configuration`}
+                      title="Test configuration"
+                      onClick={() => handleTest(provider)}
+                      busy={testPendingId === provider.id}
+                    />
+                    <RowAction
+                      icon={Power}
+                      label={
+                        provider.enabled
+                          ? `Disable ${provider.name}`
+                          : `Enable ${provider.name}`
+                      }
+                      title={provider.enabled ? "Disable" : "Enable"}
+                      onClick={() => handleToggleEnabled(provider)}
+                      busy={togglePendingId === provider.id}
+                    />
+                    <RowAction
+                      icon={Pencil}
+                      label={`Edit ${provider.name}`}
+                      title="Edit"
+                      onClick={() => openEdit(provider)}
+                    />
+                    <RowAction
+                      icon={Trash2}
+                      label={`Delete ${provider.name}`}
+                      title="Delete"
+                      onClick={() => handleDelete(provider)}
+                      busy={deleteProvider.isPending && deleteProvider.variables === provider.id}
+                      destructive
+                    />
+                  </div>
+                </TableCell>
+              )}
+            </TableRow>
+          ))}
+        </ResourceTable>
       </CardContent>
 
       {canManage && (
@@ -294,47 +237,6 @@ export function OIDCProvidersSection({
           provider={editTarget}
         />
       )}
-
-      {/* Delete confirmation dialog */}
-      <Dialog
-        open={!!deleteTarget}
-        onOpenChange={(open) => {
-          if (!open) setDeleteTarget(null);
-        }}
-      >
-        <DialogContent className="bg-card border-border text-foreground">
-          <DialogHeader>
-            <DialogTitle>Delete {deleteTarget?.name}?</DialogTitle>
-            <DialogDescription className="text-muted-foreground">
-              Members will no longer be able to sign in with this provider.
-              Deletion is blocked while user accounts are still linked to it.
-              This cannot be undone.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              className="border-input"
-              onClick={() => setDeleteTarget(null)}
-              disabled={deleteProvider.isPending}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={handleDelete}
-              disabled={deleteProvider.isPending}
-            >
-              {deleteProvider.isPending ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Trash2 className="h-4 w-4" />
-              )}
-              Delete
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </Card>
   );
 }

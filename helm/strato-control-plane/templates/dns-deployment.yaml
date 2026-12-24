@@ -1,0 +1,114 @@
+{{- if .Values.outsideDNS.enabled }}
+{{- $name := printf "%s-dns" (include "strato-control-plane.fullname" .) }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "strato-control-plane.labels" . | nindent 4 }}
+    app.kubernetes.io/component: outside-dns
+spec:
+  replicas: {{ .Values.outsideDNS.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "strato-control-plane.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: outside-dns
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/dns-configmap.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "strato-control-plane.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: outside-dns
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "strato-control-plane.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      initContainers:
+        # Fills the empty volume, so that CoreDNS never starts without zones and
+        # tells clients that their names do not exist. Waits for the control
+        # plane when it is down.
+        - name: export-once
+          {{- include "strato-control-plane.dnsExporter" (dict "ctx" . "once" true) | nindent 10 }}
+      containers:
+        - name: exporter
+          {{- include "strato-control-plane.dnsExporter" (dict "ctx" . "once" false) | nindent 10 }}
+        - name: coredns
+          image: "{{ .Values.outsideDNS.image.repository }}:{{ .Values.outsideDNS.image.tag }}"
+          imagePullPolicy: {{ .Values.outsideDNS.image.pullPolicy }}
+          args: ["-conf", "/etc/coredns/Corefile"]
+          # The port is above 1024, but the image's binary carries this capability
+          # and the kernel refuses to run it in a container that dropped it.
+          securityContext:
+            {{- include "strato-control-plane.dnsSecurityContext" (dict "add" (list "NET_BIND_SERVICE")) | nindent 12 }}
+          ports:
+            - name: dns
+              containerPort: 5353
+              protocol: UDP
+            - name: dns-tcp
+              containerPort: 5353
+              protocol: TCP
+            - name: health
+              containerPort: 8080
+              protocol: TCP
+            - name: ready
+              containerPort: 8181
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: health
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 5
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: ready
+            periodSeconds: 5
+          resources:
+            {{- toYaml .Values.outsideDNS.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/coredns
+              readOnly: true
+            - name: zones
+              mountPath: /zones
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $name }}
+        - name: zones
+          emptyDir: {}
+      # One node's failure should not take every replica. It also decides which
+      # nodes take traffic, because externalTrafficPolicy is Local.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "strato-control-plane.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: outside-dns
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

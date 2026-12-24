@@ -13,11 +13,15 @@ struct IAMNode: Content, Hashable, Sendable {
         self.id = id
     }
 
+    /// The deployment itself, the one node of type `platform`. It shares the
+    /// zero-UUID sentinel that platform-owned roles use.
+    static let platform = IAMNode(type: .platform, id: IAMRoleDefinition.platformOwnerID)
+
     /// Parse a wire `(resourceType, resourceId)` pair into a tree node. An
     /// unknown type is a `400`, not a `403` — naming a type that does not
     /// exist is a malformed request, not a denied one.
     init(resourceType: String, resourceId: String) throws {
-        guard let type = IAMNodeType(rawValue: resourceType) else {
+        guard let type = IAMNodeType(wireName: resourceType) else {
             throw Abort(.badRequest, reason: "Unknown resource type '\(resourceType)'")
         }
         guard let id = UUID(uuidString: resourceId) else {
@@ -288,6 +292,12 @@ enum IAMResourceTree {
             // that. Access to a user record comes from the two tier-1
             // policies instead of from anything inherited.
             return Dictionary(uniqueKeysWithValues: idList.map { ($0, Step(parent: nil, leaf: IAMLeafFacts())) })
+
+        case .platform:
+            // The deployment sits above every organization, so it has no
+            // parent. Only the singleton resolves.
+            guard ids.contains(IAMNode.platform.id) else { return [:] }
+            return [IAMNode.platform.id: Step(parent: nil, leaf: IAMLeafFacts())]
 
         case .organizationalUnit:
             let unknown = ids.subtracting(folders.attempted)

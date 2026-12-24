@@ -213,15 +213,6 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         return finalAttachment
     }
 
-    public func materializeDisk(
-        at path: String, from imageInfo: ImageInfo, format: DiskFormat, artifactKind: ArtifactKind
-    ) async throws -> DiskAttachment {
-        try beginOperation()
-        defer { endOperation() }
-        throw StorageBackendError.createFailed(
-            "Ceph RBD materialization requires a managed volume id, not path '\(path)'")
-    }
-
     public func deleteVolume(volumeId: String) async throws {
         try beginOperation()
         defer { endOperation() }
@@ -403,7 +394,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         try beginOperation()
         defer { endOperation() }
         try await prepareClient()
-        let result = try await runRBD(["ls", "--format", "json", configuration.pool])
+        let result = try await runRBD(["ls", "--format", "json", "\(configuration.pool)/\(configuration.namespace)"])
         try requireSuccess(result, operation: "rbd ls", error: StorageBackendError.infoFailed)
         guard let names = try? JSONDecoder().decode([String].self, from: result.standardOutput) else {
             throw StorageBackendError.infoFailed("rbd ls returned malformed JSON")
@@ -431,8 +422,11 @@ public actor CephRBDStorageBackend: CephStorageBackend {
             root: clientRoot, clusterId: validatedProtocolUUID(configuration.clusterID),
             credentialId: validatedProtocolUUID(configuration.credentialID))
         let writer = DurableFileWriter()
-        try writer.write(Data(renderConfig().utf8), to: configPath, permissions: 0o600)
-        try writer.write(Data(configuration.keyring.utf8), to: keyringPath, permissions: 0o600)
+        // Ceph rejects a client file whose last line has no newline.
+        for (contents, path) in [(renderConfig(), configPath), (configuration.keyring, keyringPath)] {
+            let terminated = contents.hasSuffix("\n") ? contents : contents + "\n"
+            try writer.write(Data(terminated.utf8), to: path, permissions: 0o600)
+        }
 
         // Per-call destinations will never be reused. Reclaim only interrupted
         // staging, not published inputs still needed by another pool's reader.
@@ -472,8 +466,9 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         let writer = DurableFileWriter()
 
         // Libvirt needs only the cephx key value, not the whole keyring. Parse
-        // it into a protected file because `--file --plain` is the only safe
-        // virsh interface: the key never appears in argv or a process listing.
+        // it into a protected file because `--file` is the only safe virsh
+        // interface: the key never appears in argv or a process listing. A
+        // cephx key is base64 already, which is what virsh expects by default.
         let secretValue = try Self.parseKey(
             from: configuration.keyring, expectedClientName: configuration.clientName)
         try writer.write(Data(secretValue.utf8), to: secretValuePath, permissions: 0o600)
@@ -501,7 +496,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
                 URL(fileURLWithPath: virshPath),
                 [
                     "secret-set-value", "--secret", configuration.credentialID.lowercased(),
-                    "--file", secretValuePath, "--plain",
+                    "--file", secretValuePath,
                 ])
         } catch {
             retainSecretInput = SubprocessBudget.preserveStaging(after: error)
@@ -630,7 +625,6 @@ public actor CephRBDStorageBackend: CephStorageBackend {
             Self.keyringPath(
                 root: clientRoot, clusterId: validatedProtocolUUID(configuration.clusterID),
                 credentialId: validatedProtocolUUID(configuration.credentialID)),
-            "--namespace", configuration.namespace,
         ]
         let directory = Self.clientDirectory(
             root: clientRoot, clusterId: validatedProtocolUUID(configuration.clusterID),
@@ -744,8 +738,10 @@ public actor CephRBDStorageBackend: CephStorageBackend {
             : configuration.clientName
     }
 
+    /// The namespace is part of the coordinate because `rbd import` knows no
+    /// `--namespace`, and `rbd clone` applies it to the source alone.
     private func coordinate(for attachment: DiskAttachment) -> String {
-        "\(configuration.pool)/\(image(of: attachment))"
+        "\(configuration.pool)/\(configuration.namespace)/\(image(of: attachment))"
     }
 
     private func imageExists(_ attachment: DiskAttachment) async throws -> Bool {

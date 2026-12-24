@@ -127,6 +127,13 @@ public actor MetadataStore {
         return .applied
     }
 
+    /// Serve a VM that is arriving from another host (STR-13). Moving it back to
+    /// a host it once left changes no generation, so the seal that departure put
+    /// on its record has to give way here, and only here.
+    public func admit(_ metadata: InstanceMetadata?, generation: Int64, for vmId: UUID) {
+        records[vmId] = Record(generation: generation, metadata: metadata)
+    }
+
     /// Stop serving `vmId`, and seal the generation so no replay resurrects the
     /// payload.
     ///

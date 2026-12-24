@@ -110,7 +110,7 @@ parallel imperative path (see [overview](./overview.md) for the loop itself):
 Private images need pull credentials agent-side (issue #414). Durable storage
 is control-plane-only: a project stores at most one credential per registry
 host under `/api/projects/:projectID/registry-credentials` (reads need
-`view_project`, mutations `manage_project`), with the secret **encrypted at
+`registrycredential:read`, mutations `registrycredential:manage`), with the secret **encrypted at
 rest** through the same `SecretsEncryptionService` machinery as OIDC client
 secrets and never echoed back by the API.
 
@@ -128,6 +128,17 @@ unreachable — does it fall back to sending the stored credential itself
 it. Public images work with no credential and zero configuration; sandboxes
 already pinned to a digest keep converging on it even if the credential is
 later deleted.
+
+Registry calls never hold a host's sync for long, because that message also
+carries every other change for the host. One assembly starts the lookups for
+all of its sandboxes together and waits at most five seconds for them
+(`sandboxRegistryWaitBudget`). A lookup that takes longer keeps running in the
+background, and the sync goes out without its result: the tag unpinned, and the
+stored credential in place of a minted token. The next sync carries the digest
+and token once they are known. `SandboxRegistryLookups` shares one lookup
+between sandboxes that use the same image and credential, runs at most four at
+a time against a registry, and does not wait again for a minute on a registry
+that used up the budget.
 
 ### Protocol versioning and placement gating
 
@@ -323,12 +334,11 @@ manifest.
   manifest claim is reserved again before new creates after a restart. A freed
   uid is not the allocator's next candidate, and exhaustion refuses the create
   instead of sharing an identity. Writable artifacts are chowned to the
-  assignment. A pre-allocation manifest with no `jailUID` adopts the owner of
-  its surviving jail tree when available, or reproduces the historical hash
-  assignment as a fallback, then persists that uid before it can be used. A
-  duplicate legacy claim poisons the shared uid against new allocation; each
-  already-existing jail can still be adopted and torn down using its recorded
-  identity so the upgrade does not strand it.
+  assignment. A jailed sandbox whose manifest entry has no `jailUID` can be
+  neither adopted nor deleted, because guessing its identity could act on
+  another sandbox's jail. A duplicate claim poisons the shared uid against new
+  allocation; each already-existing jail can still be adopted and torn down
+  using its recorded identity.
 - **Network namespace**: every jailed sandbox gets a dedicated netns
   (`strato-sbx-<id>`, created with `ip netns add`) which the jailer enters via
   `--netns` — a compromised VMM sees no host interfaces at all. A network-free

@@ -264,7 +264,8 @@ compatibility option and the replacement workflow for an existing VM.
 docker compose logs -f control-plane
 
 # Kubernetes
-kubectl logs -f deployment/strato-strato-control-plane
+kubectl logs -f -l app.kubernetes.io/component=control-plane \
+  -c strato-control-plane
 kubectl get pods
 ```
 

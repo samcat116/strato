@@ -7,8 +7,6 @@ struct ConsoleMessageTests {
     @Test func consoleConnectDefaultsToSerial() throws {
         let message = ConsoleConnectMessage(vmId: "vm-1", sessionId: "sess-1")
         #expect(message._jsonStream == .serial)
-        let json = String(decoding: try encodeJSON(message), as: UTF8.self)
-        #expect(json.contains("\"stream\":\"Serial\""))
     }
 
     @Test func consoleConnectCarriesTheVNCStream() throws {

@@ -116,7 +116,7 @@ struct AgentRevocationTests {
         }
     }
 
-    @Test("An unknown socket owner reports failure while preserving the administrative hold on retries")
+    @Test("An unknown socket owner reports an unconfirmed disconnect and keeps the administrative hold on retries")
     func unknownOwnerKeepsDurableHold() async throws {
         try await withTestApp { app in
             let builder = TestDataBuilder(db: app.db)
@@ -133,7 +133,9 @@ struct AgentRevocationTests {
                 try await app.test(.POST, "/api/agents/\(id)/actions/force-offline") { req in
                     req.headers.bearerAuthorization = BearerAuthorization(token: token)
                 } afterResponse: { res in
-                    #expect(res.status == .serviceUnavailable)
+                    #expect(res.status == .accepted)
+                    let body = try res.content.decode(AgentController.AgentDisconnectUnconfirmed.self)
+                    #expect(!body.disconnectConfirmed)
                 }
                 let held = try #require(try await Agent.find(id, on: app.db))
                 #expect(held.administrativelyOffline)
@@ -141,6 +143,30 @@ struct AgentRevocationTests {
                 #expect(!held.isOnline(at: .testing(Date())))
                 #expect(await app.coordination.isAgentPresent(agentKey: agent.identity.key) == false)
             }
+        }
+    }
+
+    @Test("Removing an agent nobody holds a socket for succeeds without claiming it disconnected")
+    func removingUnreachableAgentSucceeds() async throws {
+        try await withTestApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let org = try await builder.createOrganization(name: "Unreachable Removal Org")
+            let agent = try await builder.createAgent(
+                named: "unreachable-removal", status: .offline,
+                organizationScope: .organization(try org.requireID()))
+            let admin = try await builder.createUser(
+                username: "unreachable-removal-admin", email: "unreachable-removal@example.test",
+                isSystemAdmin: true)
+            let token = try await admin.generateAPIKey(on: app.db)
+            let id = try agent.requireID()
+            try await app.test(.DELETE, "/api/agents/\(id)") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                #expect(res.status == .accepted)
+                let body = try res.content.decode(AgentController.AgentDisconnectUnconfirmed.self)
+                #expect(!body.disconnectConfirmed)
+            }
+            #expect(try await Agent.find(id, on: app.db) == nil)
         }
     }
 
@@ -192,7 +218,7 @@ struct AgentRevocationTests {
             let identity = AgentIdentity(trustDomain: "strato.local", name: "already-deleted")
             await app.coordination.recordAgentPresence(agentKey: identity.key)
             await app.replicaBridge.recordRoute(agentKey: identity.key)
-            try await app.agentService.forceUnregisterAgent(identity)
+            #expect(await app.agentService.forceUnregisterAgent(identity) == .confirmed)
             #expect(await app.coordination.isAgentPresent(agentKey: identity.key) == false)
             #expect(await app.coordination.agentRoute(agentKey: identity.key) == nil)
         }

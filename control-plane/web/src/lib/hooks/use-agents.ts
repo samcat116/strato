@@ -1,9 +1,10 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { agentsApi } from "@/lib/api/agents";
 import { ApiError } from "@/lib/api/client";
 import { useInvalidatingMutation } from "@/lib/hooks/use-invalidating-mutation";
 import { useOrganization } from "@/providers";
+import type { AgentDisconnectUnconfirmed } from "@/types/api";
 
 /** Listing agents is system-admin-only; regular users get a 403. */
 export function isAgentsForbidden(error: unknown): boolean {
@@ -78,48 +79,33 @@ export function useAdoptAgentWorkloads() {
   );
 }
 
-// The control plane records the change first and closes the agent's connection
-// second. For an unreachable agent it can't confirm the second part and answers
-// 503 although the change stands, so ask what is true before reporting failure.
-// The agent may still be connected then, which the operator has to know.
-async function toleratingUnconfirmedDisconnect(
-  request: () => Promise<unknown>,
-  tookEffect: () => Promise<boolean>
-): Promise<void> {
-  try {
-    await request();
-  } catch (error) {
-    const isUnconfirmed = error instanceof ApiError && error.status === 503;
-    // Not knowing whether it took effect is no reason to hide the first error.
-    if (!isUnconfirmed || !(await tookEffect().catch(() => false))) throw error;
-    toast.warning("Strato couldn't confirm that the agent disconnected", {
-      description:
-        "The change is saved. If the host is still running, stop the agent there.",
-    });
-  }
+// The control plane saves the change first and closes the agent's connection
+// second. For an unreachable agent it can't confirm the second part, and says so
+// in the response. The agent may still be connected then, which the operator has
+// to know.
+function warnIfDisconnectUnconfirmed(
+  result: AgentDisconnectUnconfirmed | undefined
+): void {
+  if (!result) return;
+  toast.warning("Strato couldn't confirm that the agent disconnected", {
+    description:
+      "The change is saved. If the host is still running, stop the agent there.",
+  });
 }
 
 export function useForceAgentOffline() {
   return useInvalidatingMutation(
-    (id: string) =>
-      toleratingUnconfirmedDisconnect(
-        () => agentsApi.forceOffline(id),
-        async () => (await agentsApi.get(id)).administrativelyOffline
-      ),
+    async (id: string) =>
+      warnIfDisconnectUnconfirmed(await agentsApi.forceOffline(id)),
     (id) => [["agents"], ["agents", id]],
   );
 }
 
 export function useRemoveAgent() {
   return useInvalidatingMutation(
-    ({ id, skipSpireDeprovision }: { id: string; skipSpireDeprovision: boolean }) =>
-      toleratingUnconfirmedDisconnect(
-        () => agentsApi.deregister(id, skipSpireDeprovision),
-        () =>
-          agentsApi.get(id).then(
-            () => false,
-            (error) => error instanceof ApiError && error.status === 404
-          )
+    async ({ id, skipSpireDeprovision }: { id: string; skipSpireDeprovision: boolean }) =>
+      warnIfDisconnectUnconfirmed(
+        await agentsApi.deregister(id, skipSpireDeprovision)
       ),
     () => [["agents"], ["agent-enrollments"]],
   );
@@ -130,6 +116,12 @@ export function useResumeAgent() {
     (id: string) => agentsApi.resume(id),
     (id) => [["agents"], ["agents", id]],
   );
+}
+
+export function useRenewAgentCredentials() {
+  return useMutation({
+    mutationFn: (id: string) => agentsApi.renewCredentials(id),
+  });
 }
 
 export function useAgentEnrollments(organizationId: string | undefined) {

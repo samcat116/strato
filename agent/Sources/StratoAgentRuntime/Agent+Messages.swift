@@ -151,6 +151,9 @@ extension Agent {
                 // copy of user data (STR-148). Snapshots carry the same nil
                 // contract.
                 await verifyMissingInventories(using: message)
+                // Before the reconciler, which must already know which VMs a
+                // live migration owns (STR-13).
+                await applyLiveMigrations(message)
                 await reconciler?.apply(message)
                 // Revocations are durable tombstones. Apply them after this
                 // sync's ordinary storage work has been enqueued.
@@ -441,22 +444,7 @@ extension Agent {
         case .loaded(var entries, let quarantined):
             manifestAbsent = false
             manifestReadFailure = nil
-            sandboxJailUIDRecoveryBlockedReason = nil
             quarantinedWorkloads = quarantined
-            // STR-290 migration: a nil jailUID on an entry with no recorded
-            // creation mode is an old manifest, not an invitation to allocate
-            // a different identity. Explicitly unjailed entries keep nil.
-            // Recover a surviving jail's owner when possible; otherwise replay
-            // the exact historical hash base (including the retired 100000
-            // default), then persist it before any new sandbox can be created.
-            var adoptedLegacyJailUIDs: [String: UInt32] = [:]
-            for id in entries.keys.sorted() {
-                guard let entry = entries[id], entry.needsLegacyJailUIDAdoption,
-                    let uid = legacyJailUID(for: id)
-                else { continue }
-                entries[id] = entry.recordingJailUID(uid)
-                adoptedLegacyJailUIDs[id] = uid
-            }
             // STR-366: an edge intent still on disk means a reboot or restore
             // was in flight, or its acknowledgement never became durable. This
             // agent cannot tell which, so it is read as applied rather than
@@ -490,23 +478,6 @@ extension Agent {
                     "Found \(recovered.count) workload(s) managed before restart; their processes are now unmanaged but their resources stay reserved",
                     metadata: ["workloadIds": .string(recovered.sorted().joined(separator: ","))])
             }
-            if !adoptedLegacyJailUIDs.isEmpty {
-                if persistManifest() {
-                    logger.warning(
-                        "Adopted and persisted legacy sandbox jail UID assignments",
-                        metadata: [
-                            "sandboxIds": .string(adoptedLegacyJailUIDs.keys.sorted().joined(separator: ",")),
-                            "assignments": .string(
-                                adoptedLegacyJailUIDs.keys.sorted().map {
-                                    "\($0)=\(adoptedLegacyJailUIDs[$0]!)"
-                                }.joined(separator: ",")),
-                        ])
-                } else {
-                    logger.error(
-                        "Could not persist adopted legacy sandbox jail UIDs; their in-memory reservations remain held and new creates will fail until the manifest is writable"
-                    )
-                }
-            }
 
         case .unreadable(let failure):
             manifestAbsent = false
@@ -515,63 +486,9 @@ extension Agent {
         }
     }
 
-    /// Recover the identity an older build actually used. Filesystem ownership
-    /// outranks configuration because an operator may have changed the base;
-    /// the old hash is the fallback for an unjailed/dead sandbox with no jail
-    /// tree left to inspect.
-    func legacyJailUID(for sandboxId: String) -> UInt32? {
-        let jailDirectory = SandboxJailPlan.jailDirectory(
-            sandboxId: sandboxId,
-            chrootBaseDir: configuration.sandboxJailerChrootDir,
-            firecrackerBinaryPath: configuration.firecrackerBinaryPath)
-        for path in [
-            jailDirectory + "/root",
-            jailDirectory + "/root/rootfs.ext4",
-            jailDirectory + "/root/config.img",
-        ] {
-            let attributes: [FileAttributeKey: Any]
-            do {
-                attributes = try FileManager.default.attributesOfItem(atPath: path)
-            } catch {
-                guard !FileSystemError.isFileNotFound(error) else { continue }
-                let reason =
-                    "could not inspect legacy jail ownership at \(path): \(error.localizedDescription)"
-                sandboxJailUIDRecoveryBlockedReason = reason
-                logger.error(
-                    "Cannot recover a legacy sandbox jail UID without guessing",
-                    metadata: [
-                        "strato.sandbox.id": .string(sandboxId),
-                        "path": .string(path),
-                        "error": .string(error.localizedDescription),
-                    ])
-                return nil
-            }
-            if let owner = attributes[.ownerAccountID] as? NSNumber,
-                owner.uint64Value > 0, owner.uint64Value < UInt64(UInt32.max)
-            {
-                return owner.uint32Value
-            }
-        }
-        do {
-            return try SandboxJailPlan.legacyUID(
-                sandboxId: sandboxId, uidBase: configuration.legacySandboxJailerUidBase)
-        } catch {
-            logger.error(
-                "Cannot recover a legacy sandbox jail UID",
-                metadata: [
-                    "strato.sandbox.id": .string(sandboxId),
-                    "legacyUIDBase": .stringConvertible(configuration.legacySandboxJailerUidBase),
-                    "error": .string(error.localizedDescription),
-                ])
-            return nil
-        }
-    }
-
     /// Restore the whole host UID namespace before any create. Quarantined
     /// entries participate because their process may still be running even
-    /// though this build cannot route it; legacy quarantined sandboxes cannot
-    /// be rewritten without violating verbatim quarantine, so their recovered
-    /// claim is held in memory on every start.
+    /// though this build cannot route it.
     func reserveSandboxJailUIDs(
         entries: [String: VMManifestEntry], quarantined: [String: QuarantinedManifestEntry]
     ) async {
@@ -580,17 +497,9 @@ extension Agent {
                 sandboxId: refusal.sandboxId, uid: refusal.uid, reason: refusal.reason)
         }
 
-        var claims: [(id: String, uid: UInt32)] =
+        let claims: [(id: String, uid: UInt32)] =
             entries.compactMap { id, entry in entry.jailUID.map { (id, $0) } }
             + quarantined.compactMap { id, entry in entry.jailUID.map { (id, $0) } }
-        for (id, entry) in quarantined where entry.needsLegacyJailUIDAdoption {
-            guard let uid = legacyJailUID(for: id) else { continue }
-            claims.append((id, uid))
-            let result = sandboxJailUIDs.reserve(uid, for: id)
-            if case .reserved = result { continue }
-            if case .unchanged = result { continue }
-            logSandboxJailUIDRefusal(sandboxId: id, uid: uid, reason: result)
-        }
 
         // On the initial load the concrete runtime does not exist yet and
         // receives `sandboxJailUIDs` by value during construction. This branch
@@ -745,7 +654,8 @@ extension Agent {
         }
         let conditions = AutoUpdateGate.Conditions(
             installMode: configuration.installMode,
-            inFlightReconcileItems: inFlightReconcileItems
+            inFlightReconcileItems: inFlightReconcileItems,
+            liveMigrations: await liveMigrations?.observed.count ?? 0
         )
         if let reason = AutoUpdateGate.blockedReason(conditions) {
             let changed = autoUpdateStatus?.reason != reason

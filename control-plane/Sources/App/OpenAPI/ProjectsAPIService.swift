@@ -25,26 +25,20 @@ struct ProjectsAPIService: APIProtocol {
 
     func listProjects(_ input: Operations.ListProjects.Input) async throws -> Operations.ListProjects.Output {
         let req = try OpenAPIRequestContext.require()
-        guard let user = req.auth.get(User.self) else {
-            throw Abort(.unauthorized)
-        }
+        try Self.requireAuthenticated(req)
 
-        // Every organization the caller belongs to.
-        try await user.$organizations.load(on: req.db)
-        let organizationIDs = user.organizations.compactMap { $0.id }
-        if organizationIDs.isEmpty {
+        // The candidates come from the caller's grants, never from their
+        // membership rows: a binding can reach a project in an organization
+        // the caller is not a member of, and the item route allows that read
+        // (STR-410). `decidedSummaries` still decides every row.
+        let visibility = try await ProjectVisibility.resolve(on: req)
+        if try await visibility.listsNoRows(on: req) {
             return .ok(.init(body: .json([])))
         }
+        let candidates = try await Project.all(ids: visibility.candidateProjectIDs, on: req.db)
 
-        // Projects nested under folders (OUs) within those organizations.
-        let ous = try await OrganizationalUnit.query(on: req.db)
-            .filter(\.$organization.$id ~~ organizationIDs)
-            .all()
-        let ouIDs = ous.compactMap { $0.id }
-        let allProjects = try await Project.all(
-            inOrganizations: organizationIDs, folders: ouIDs, on: req.db)
-
-        return .ok(.init(body: .json(try await readableSummaries(for: allProjects, on: req))))
+        return .ok(
+            .init(body: .json(try await decidedSummaries(for: candidates, visibility: visibility, on: req))))
     }
 
     func getProject(_ input: Operations.GetProject.Input) async throws -> Operations.GetProject.Output {
@@ -343,7 +337,8 @@ struct ProjectsAPIService: APIProtocol {
                 reason: "Cannot specify organizationalUnitId when creating project directly in organization")
         }
 
-        try await OrganizationAccessService.requireMember(organizationID: organizationID, on: req)
+        try await Self.requireProjectCreate(
+            in: IAMNode(type: .organization, id: organizationID), on: req)
 
         let name = try Validate.name(create.name)
         try await Self.validateNameUniqueness(
@@ -402,7 +397,12 @@ struct ProjectsAPIService: APIProtocol {
             case .json(let payload): payload
             }
 
-        try await OrganizationAccessService.requireMember(organizationID: organizationID, on: req)
+        // The organization in the path only says which tree the folder is in;
+        // the act is decided on the folder below. So membership is probed
+        // without the credential's ceiling (STR-203): a key confined to this
+        // folder is not refused for an `org:read` it was never going to use.
+        try await OrganizationAccessService.requireMembershipForNarrowing(
+            organizationID: organizationID, on: req)
 
         guard let ou = try await OrganizationalUnit.find(ouID, on: req.db) else {
             throw Abort(.notFound, reason: "Folder not found")
@@ -410,6 +410,9 @@ struct ProjectsAPIService: APIProtocol {
         if ou.$organization.id != organizationID {
             throw Abort(.badRequest, reason: "Folder does not belong to the specified organization")
         }
+
+        try await Self.requireProjectCreate(
+            in: IAMNode(type: .organizationalUnit, id: ouID), on: req)
 
         let name = try Validate.name(create.name)
         try await Self.validateNameUniqueness(
@@ -643,7 +646,7 @@ struct ProjectsAPIService: APIProtocol {
         -> [Components.Schemas.ProjectSummary]
     {
         let visibility = try await ProjectVisibility.resolve(on: req)
-        if visibility.reachesNoProject { return [] }
+        if try await visibility.listsNoRows(on: req) { return [] }
 
         // Bound the candidates to the SQL-narrowed set before deciding, when
         // one exists (nil = no bound, e.g. a system admin).
@@ -653,10 +656,17 @@ struct ProjectsAPIService: APIProtocol {
         } else {
             narrowed = projects
         }
+        return try await decidedSummaries(for: narrowed, visibility: visibility, on: req)
+    }
 
+    /// Decides every one of `candidates`, already bounded by `visibility`, and
+    /// summarizes the readable ones.
+    private func decidedSummaries(
+        for candidates: [Project], visibility: ProjectVisibility, on req: Request
+    ) async throws -> [Components.Schemas.ProjectSummary] {
         let readable = try await visibility.readableProjects(
-            among: narrowed.compactMap(\.id), on: req)
-        let filtered = narrowed.filter { project in
+            among: candidates.compactMap(\.id), on: req)
+        let filtered = candidates.filter { project in
             project.id.map(readable.contains) ?? false
         }
         return try await summaries(for: filtered, on: req.db)
@@ -879,6 +889,19 @@ struct ProjectsAPIService: APIProtocol {
 
         if try await query.first() != nil {
             throw Abort(.conflict, reason: "Project name already exists in this scope")
+        }
+    }
+
+    /// Throws `.forbidden` unless the caller may create a project in
+    /// `container`, an organization or a folder.
+    ///
+    /// Both create routes used to ask `org:read`. Membership grants that and
+    /// `project:create` together, so the answer was the same until something
+    /// told them apart: a guardrail forbidding `project:create`, or a
+    /// credential restricted to reads, was never asked about the create.
+    private static func requireProjectCreate(in container: IAMNode, on req: Request) async throws {
+        guard try await req.can("project:create", on: container) else {
+            throw Abort(.forbidden, reason: "Not permitted to create projects here")
         }
     }
 

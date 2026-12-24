@@ -12,6 +12,7 @@ extension Application {
         // fixtures already register .psql, but normal startup must do so first.
         databases.middleware.use(UserIdentityMiddleware(), on: .psql)
         registerMigrations()
+        try await waitForDatabase()
 
         // Not `app.autoMigrate()` (STR-183). Fluent's migrator takes no lock and
         // wraps no transaction around a migration and the `_fluent_migrations` row
@@ -267,14 +268,27 @@ extension Application {
         migrations.add(AddSiteNetworkControllerEpoch())
 
         // STR-166: every sandbox is an IAM principal, as every VM is. The
-        // backfill chooses trust domains by the runtime rule, so it reads the
-        // same settings `GuestIdentity.trustDomain` does.
+        // backfill uses the configured trust domain, as `GuestIdentity.register`
+        // does.
         migrations.add(
             AddSandboxWorkloadRegistrations(
-                platformTrustDomain: loadedControlPlaneConfiguration?.requiredString(.spireTrustDomain),
-                orgTrustDomainsEnabled: loadedControlPlaneConfiguration?.bool(.spireOrgTrustDomainsEnabled)))
+                platformTrustDomain: loadedControlPlaneConfiguration?.requiredString(.spireTrustDomain)))
 
         // STR-382: how long a checkpoint's memory may hold a live credential.
         migrations.add(AddSandboxSnapshotGuestCredentialExpiry())
+
+        // STR-13: live migrations between agents.
+        migrations.add(CreateVMMigrations())
+
+        // STR-424: what an outstanding credential renewal was authorized for.
+        migrations.add(AddAgentEnrollmentRenewalScope())
+
+        // STR-426: a system administrator may publish a zone to clients
+        // outside the overlay. Existing zones stay private.
+        migrations.add(AddInboundToDNSZone())
+        // STR-427: serials for the exported zone files.
+        migrations.add(CreateDNSZoneSerials())
+        // STR-425: an uplink address for each project router at a site.
+        migrations.add(CreateSiteUplinkAddresses())
     }
 }

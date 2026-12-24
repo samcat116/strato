@@ -9,6 +9,7 @@ import StratoShared
 import Testing
 
 @testable import StratoAgentSPIFFE
+import StratoAgentSPIFFETestSupport
 
 @Suite("SPIFFE update bridge trust")
 struct SPIFFEUpdateBridgeTests {

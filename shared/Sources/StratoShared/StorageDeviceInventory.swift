@@ -189,7 +189,7 @@ extension Strato_Agent_V1_StorageDeviceState: Codable {
 }
 
 public typealias ObservedStorageDevice = Strato_Agent_V1_ObservedStorageDevice
-extension Strato_Agent_V1_ObservedStorageDevice: Codable {
+extension Strato_Agent_V1_ObservedStorageDevice {
 
     public init(
         identity: StorageDeviceIdentity?,
@@ -212,39 +212,6 @@ extension Strato_Agent_V1_ObservedStorageDevice: Codable {
         self._jsonRotational = rotational
         self._jsonState = state
         self._jsonUses = uses
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case identity; case devicePath; case sizeBytes; case model; case serial; case wwn; case rotational; case state;
-        case uses
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonIdentity = try container.decodeIfPresent(StorageDeviceIdentity.self, forKey: .identity)
-        self._jsonDevicePath = try container.decode(String.self, forKey: .devicePath)
-        self._jsonSizeBytes = try container.decode(Int64.self, forKey: .sizeBytes)
-        self._jsonModel = try container.decodeIfPresent(String.self, forKey: .model)
-        self._jsonSerial = try container.decodeIfPresent(String.self, forKey: .serial)
-        self._jsonWwn = try container.decodeIfPresent(String.self, forKey: .wwn)
-        self._jsonRotational = try container.decode(Bool.self, forKey: .rotational)
-        self._jsonState = try container.decode(StorageDeviceState.self, forKey: .state)
-        self._jsonUses = try container.decode([StorageDeviceUse].self, forKey: .uses)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encodeIfPresent(_jsonIdentity, forKey: .identity)
-        try container.encode(_jsonDevicePath, forKey: .devicePath)
-        try container.encode(_jsonSizeBytes, forKey: .sizeBytes)
-        try container.encodeIfPresent(_jsonModel, forKey: .model)
-        try container.encodeIfPresent(_jsonSerial, forKey: .serial)
-        try container.encodeIfPresent(_jsonWwn, forKey: .wwn)
-        try container.encode(_jsonRotational, forKey: .rotational)
-        try container.encode(_jsonState, forKey: .state)
-        try container.encode(_jsonUses, forKey: .uses)
     }
 
 }

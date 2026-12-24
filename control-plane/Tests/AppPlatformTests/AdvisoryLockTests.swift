@@ -16,7 +16,7 @@ struct AdvisoryLockTests {
         let values = AdvisoryLockNamespace.allCases.map(\.rawValue)
 
         #expect(Set(values).count == values.count)
-        #expect(values == Array(Int32(0)...Int32(15)))
+        #expect(values == Array(Int32(0)...Int32(16)))
     }
 
     @Test("UUID digests are stable and singleton locks use zero")
@@ -121,8 +121,8 @@ struct AdvisoryLockTests {
     @Test("Enrollment lock contention returns conflict at its deadline")
     func enrollmentDeadlineReturnsConflict() async throws {
         try await withSharedDatabase { holder, waiter in
-            let enrollmentID = UUID()
-            let key = AdvisoryLockKey.object(.agentEnrollment, id: enrollmentID)
+            let identity = AgentIdentity(trustDomain: "strato.local", name: "node-a")
+            let key = AdvisoryLockKey.object(.agentEnrollment, name: identity.key)
 
             let attempt = try await AdvisoryLock.withSessionLock(
                 key,
@@ -133,7 +133,7 @@ struct AdvisoryLockTests {
             ) { _ in
                 do {
                     try await AgentEnrollment.withOperationLock(
-                        enrollmentID: enrollmentID,
+                        for: identity,
                         on: waiter.db,
                         logger: waiter.logger,
                         timeout: .milliseconds(75),

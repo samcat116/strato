@@ -1,22 +1,15 @@
 "use client";
 
+import { RowAction } from "@/components/ui/row-action";
+import { ResourceTable } from "@/components/ui/resource-table";
 import { formatDate } from "@/lib/format-time";
 
 import { confirmAction } from "@/providers/confirmation-provider";
 
 import { useState } from "react";
-import { Loader2, Trash2 } from "lucide-react";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { Trash2 } from "lucide-react";
+import { TableCell, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
   Select,
   SelectContent,
@@ -95,128 +88,93 @@ export function MembersTable({
     }
   };
 
-  if (isLoading) {
-    return (
-      <div className="space-y-2">
-        {[...Array(3)].map((_, i) => (
-          <Skeleton key={i} className="h-12 w-full bg-muted" />
-        ))}
-      </div>
-    );
-  }
-
-  if (members.length === 0) {
-    return (
-      <div className="text-center py-8 text-muted-foreground">
-        No members have a direct role on this {scope.type} yet.
-      </div>
-    );
-  }
-
   return (
-    <Table>
-      <TableHeader className="bg-background">
-        <TableRow className="border-border hover:bg-transparent">
-          <TableHead className="text-muted-foreground font-medium">User</TableHead>
-          <TableHead className="text-muted-foreground font-medium">Role</TableHead>
-          <TableHead className="text-muted-foreground font-medium">Added</TableHead>
-          {canManage && (
-            <TableHead className="text-muted-foreground font-medium text-right">
-              Actions
-            </TableHead>
-          )}
-        </TableRow>
-      </TableHeader>
-      <TableBody className="divide-y divide-border">
-        {members.map((member) => {
-          const isPending = pendingId === member.userId;
-          return (
-            <TableRow
-              key={member.userId}
-              className="border-border hover:bg-accent/60"
-            >
-              <TableCell>
-                <div className="flex flex-col">
-                  <span className="font-medium text-foreground flex items-center gap-2">
-                    {member.displayName || member.username}
-                    {member.external && (
-                      <Badge
-                        variant="outline"
-                        className="border-warning/60 bg-warning/10 text-warning"
-                        title={`This user is not a member of the ${scope.type}'s organization`}
+    <ResourceTable
+      columns={["User", "Role", "Added"]}
+      isLoading={isLoading}
+      isEmpty={members.length === 0}
+      emptyMessage={`No members have a direct role on this ${scope.type} yet.`}
+      hasActions={canManage}
+    >
+      {members.map((member) => {
+        const isPending = pendingId === member.userId;
+        return (
+          <TableRow key={member.userId}>
+            <TableCell>
+              <div className="flex flex-col">
+                <span className="font-medium text-foreground flex items-center gap-2">
+                  {member.displayName || member.username}
+                  {member.external && (
+                    <Badge
+                      variant="outline"
+                      className="border-warning/60 bg-warning/10 text-warning"
+                      title={`This user is not a member of the ${scope.type}'s organization`}
+                    >
+                      External
+                    </Badge>
+                  )}
+                </span>
+                <span className="text-sm text-muted-foreground">{member.email}</span>
+              </div>
+            </TableCell>
+            <TableCell>
+              {canManage ? (
+                <Select
+                  value={member.role}
+                  onValueChange={(role) =>
+                    handleRoleChange(member, role)
+                  }
+                  disabled={isPending || rolesLoading}
+                >
+                  <SelectTrigger className="w-32 bg-background border-border text-foreground">
+                    <SelectValue placeholder={member.roleDisplayName} />
+                  </SelectTrigger>
+                  <SelectContent className="bg-card border-border">
+                    {roles.map((role) => (
+                      <SelectItem
+                        key={role.id}
+                        value={role.id}
+                        className="text-foreground focus:bg-accent focus:text-accent-foreground"
                       >
-                        External
-                      </Badge>
-                    )}
-                  </span>
-                  <span className="text-sm text-muted-foreground">{member.email}</span>
-                </div>
-              </TableCell>
-              <TableCell>
-                {canManage ? (
-                  <Select
-                    value={member.role}
-                    onValueChange={(role) =>
-                      handleRoleChange(member, role)
-                    }
-                    disabled={isPending || rolesLoading}
-                  >
-                    <SelectTrigger className="w-32 bg-background border-border text-foreground">
-                      <SelectValue placeholder={member.roleDisplayName} />
-                    </SelectTrigger>
-                    <SelectContent className="bg-card border-border">
-                      {roles.map((role) => (
-                        <SelectItem
-                          key={role.id}
-                          value={role.id}
-                          className="text-foreground focus:bg-accent focus:text-accent-foreground"
-                        >
-                          {role.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                ) : (
-                  <Badge
-                    variant="secondary"
-                    className="bg-muted text-foreground"
-                  >
-                    {member.roleDisplayName}
-                  </Badge>
-                )}
-              </TableCell>
-              <TableCell className="text-muted-foreground text-sm">
-                {member.grantedAt
-                  ? formatDate(member.grantedAt)
-                  : "—"}
-                {member.expiresAt && (
-                  <div className="text-xs text-warning">
-                    Expires {formatDate(member.expiresAt)}
-                  </div>
-                )}
-              </TableCell>
-              {canManage && (
-                <TableCell className="text-right">
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-                    onClick={() => handleRevoke(member)}
-                    disabled={isPending}
-                    aria-label={`Remove ${member.displayName || member.username}`}
-                  >
-                    {isPending ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Trash2 className="h-4 w-4" />
-                    )}
-                  </Button>
-                </TableCell>
+                        {role.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <Badge
+                  variant="secondary"
+                  className="bg-muted text-foreground"
+                >
+                  {member.roleDisplayName}
+                </Badge>
               )}
-            </TableRow>
-          );
-        })}
-      </TableBody>
-    </Table>
+            </TableCell>
+            <TableCell className="text-muted-foreground text-sm">
+              {member.grantedAt
+                ? formatDate(member.grantedAt)
+                : "—"}
+              {member.expiresAt && (
+                <div className="text-xs text-warning">
+                  Expires {formatDate(member.expiresAt)}
+                </div>
+              )}
+            </TableCell>
+            {canManage && (
+              <TableCell className="text-right">
+                <RowAction
+                  icon={Trash2}
+                  label={`Remove ${member.displayName || member.username}`}
+                  title="Remove"
+                  onClick={() => handleRevoke(member)}
+                  destructive
+                  busy={isPending}
+                />
+              </TableCell>
+            )}
+          </TableRow>
+        );
+      })}
+    </ResourceTable>
   );
 }

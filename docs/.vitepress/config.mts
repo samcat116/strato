@@ -103,6 +103,22 @@ export default defineConfig({
             text: 'ADR 0012: Refuse Checkpoints on Non-qcow2 Disks',
             link: '/adr/0012-refuse-checkpoints-on-non-qcow2-disks',
           },
+          {
+            text: 'ADR 0013: SPIFFE for the Valkey Hop',
+            link: '/adr/0013-spiffe-for-the-valkey-hop',
+          },
+          {
+            text: 'ADR 0014: Ceph RGW for Object Storage',
+            link: '/adr/0014-ceph-rgw-for-object-storage',
+          },
+          {
+            text: 'ADR 0015: Agents Move Running VMs Directly',
+            link: '/adr/0015-agents-migrate-vms-directly',
+          },
+          {
+            text: 'ADR 0016: Outside DNS Served from Exported Zones',
+            link: '/adr/0016-outside-dns-served-from-exported-zones',
+          },
           { text: 'Authorization Edge Audit (July 2026)', link: '/architecture/authorization-edge-audit' }
         ]
       },
@@ -129,6 +145,7 @@ export default defineConfig({
           { text: 'Docker Compose', link: '/deployment/docker-compose' },
           { text: 'Kubernetes (Helm)', link: '/deployment/kubernetes' },
           { text: 'Agents', link: '/deployment/agents' },
+          { text: 'Resolving Names from Outside', link: '/deployment/outside-dns' },
           { text: 'Host Memory Profile (Opt-in)', link: '/deployment/host-memory-profile' },
           { text: 'IAM & Permissions', link: '/deployment/iam' },
           { text: 'Health Checks & Controlled Deploys', link: '/deployment/health-checks' },
@@ -143,10 +160,6 @@ export default defineConfig({
         text: 'Cutovers and Validation',
         collapsed: true,
         items: [
-          { text: 'Membership Role Cutover', link: '/deployment/membership-role-cutover' },
-          { text: 'Credential Restriction Cutover', link: '/runbooks/credential-restriction-cutover' },
-          { text: 'VM Boot-Volume Cutover', link: '/operations/vm-boot-volume-cutover' },
-          { text: 'Volume Replica Cutover', link: '/operations/volume-replica-cutover' },
           { text: 'QEMU Block Policy Benchmark', link: '/operations/qemu-block-policy-benchmark' }
         ]
       },

@@ -240,14 +240,13 @@ struct VMFleetRunTests {
             let executionID = try #require(fleet.entries.first?.operationID)
             let execution = try #require(try await VMCommandExecution.find(executionID, on: app.db))
             let service = VMCommandExecutionService(app: app, sendEnvelope: { _, _ in })
-            #expect(await service.handleStarted(sessionId: executionID.uuidString, fromAgentKey: execution.agentKey))
             #expect(
-                await service.handleOutput(
-                    sessionId: executionID.uuidString, fromAgentKey: execution.agentKey,
-                    stream: "stdout", data: Data(repeating: 65, count: 5000)))
-            #expect(
-                await service.handleExit(
-                    sessionId: executionID.uuidString, fromAgentKey: execution.agentKey, exitCode: 7))
+                await service.handleRecordedState(
+                    GuestExecRecordedStateMessage(
+                        sessionId: executionID.uuidString, revision: 1, status: .exited,
+                        rawStdout: Data(repeating: 65, count: 5000), rawStderr: Data(),
+                        exitCode: 7, truncated: false),
+                    fromAgentKey: execution.agentKey))
             fleet.entries[0].state = "dispatched"
             try await fleet.save(on: app.db)
             let result = try await VMFleetRunController().response(fleet, on: app.db)

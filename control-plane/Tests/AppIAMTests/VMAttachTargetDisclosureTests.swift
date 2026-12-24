@@ -25,11 +25,8 @@ import AppTestSupport
 /// pin that the refusal is not unconditional, by checking that a caller who
 /// *can* reach the VM gets past it to the containment guard behind it.
 ///
-/// Not pinned here, because it is deliberately still split: the `sandboxId`
-/// half of security-group attach/detach, which resolves through
-/// `Request.authorizedSandbox` and answers `404` absent / `403` forbidden. The
-/// scope of #881 was VMs; the sandbox oracle is the same shape and awaits
-/// parity (see `docs/architecture/iam.md`).
+/// Security-group attach and detach also take a `sandboxId`, which resolves
+/// through `Request.reachableSandbox(_:action:)` under the same rule (STR-410).
 ///
 /// The sibling refusal, "the two resources you named live in different
 /// projects", is pinned in `CrossProjectContainmentTests`.
@@ -60,6 +57,8 @@ struct VMAttachTargetDisclosureTests {
         let floatingIpId: UUID
         /// A real VM in `other`: exists, and is forbidden to the editor.
         let foreignVMId: UUID
+        /// The sandbox counterpart, also in `other`.
+        let foreignSandboxId: UUID
         let adminToken: String
         /// Editor on `home` only — clears the check on the attachable resource
         /// and fails the one on the VM, which is the case under test.
@@ -159,6 +158,8 @@ struct VMAttachTargetDisclosureTests {
                 family: .ipv4, address: "10.95.0.5", prefixLength: 24, gateway: network.gateway
             ).save(on: app.db)
 
+            let sandbox = try await builder.createSandbox(name: "disclosure-sandbox", project: other)
+
             try await test(
                 Fixture(
                     app: app, home: home, other: other,
@@ -166,6 +167,7 @@ struct VMAttachTargetDisclosureTests {
                     groupId: try group.requireID(),
                     floatingIpId: try floatingIP.requireID(),
                     foreignVMId: try vm.requireID(),
+                    foreignSandboxId: try sandbox.requireID(),
                     adminToken: try await admin.generateAPIKey(on: app.db),
                     homeEditorToken: try await editor.generateAPIKey(on: app.db)))
         }
@@ -279,6 +281,42 @@ struct VMAttachTargetDisclosureTests {
             let floatingIP = try #require(
                 try await FloatingIP.find(fixture.floatingIpId, on: fixture.app.db))
             #expect(floatingIP.$interface.id == nil)
+        }
+    }
+
+    @Test("Security-group attach and detach cannot tell a missing sandbox from a forbidden one")
+    func securityGroupSandboxTargetHidesExistence() async throws {
+        try await withApp { fixture in
+            func refusal(_ verb: String, _ sandboxId: UUID, as token: String) async throws -> Refusal {
+                var result = Refusal(status: .ok, reason: "")
+                try await fixture.app.test(.POST, "/api/security-groups/\(fixture.groupId)/\(verb)") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: token)
+                    try req.content.encode(AttachSecurityGroupRequest(sandboxId: sandboxId))
+                } afterResponse: { res in
+                    result = Self.refusal(from: res)
+                }
+                return result
+            }
+
+            for verb in ["attach", "detach"] {
+                // Was `404` for the missing one and `403` for the forbidden one.
+                let unknownId = UUID()
+                let unknown = try await refusal(verb, unknownId, as: fixture.homeEditorToken)
+                let forbidden = try await refusal(
+                    verb, fixture.foreignSandboxId, as: fixture.homeEditorToken)
+                #expect(unknown.status == .notFound)
+                #expect(forbidden.status == .notFound)
+                #expect(
+                    unknown.reason.replacingOccurrences(of: unknownId.uuidString, with: "")
+                        == forbidden.reason.replacingOccurrences(
+                            of: fixture.foreignSandboxId.uuidString, with: ""))
+
+                // A caller who can reach the sandbox gets the containment
+                // refusal behind the check instead.
+                let reachable = try await refusal(verb, fixture.foreignSandboxId, as: fixture.adminToken)
+                #expect(reachable.status == .badRequest)
+                #expect(reachable.reason.contains("belongs to a different project than"))
+            }
         }
     }
 

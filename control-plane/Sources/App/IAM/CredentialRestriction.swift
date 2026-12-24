@@ -89,9 +89,7 @@ struct CredentialRestriction: Hashable, Sendable {
         return chain.contains(node)
     }
 
-    /// The action half on its own, for the node-less platform surfaces
-    /// (`Request.allowsScopelessPlatformRow`) where there is no resource to
-    /// scope against.
+    /// The action half on its own.
     func permits(action: String) -> Bool {
         if actions.contains(Self.readPattern), IAMRoleRegistry.readActions.contains(action) { return true }
         return GuardrailRendering.patternsCover(actions, action: action)
@@ -139,8 +137,14 @@ struct CredentialRestriction: Hashable, Sendable {
         // action — and merged after. Canonicalizing an empty remainder would
         // hand back `["*"]` (the broadest *ceiling*), so a `read`-only list
         // skips the call entirely.
-        let concrete = trimmed.filter { $0 != readPattern }
         let symbolic = trimmed.contains(readPattern) ? [readPattern] : []
+        // A retired action permits nothing, so it is dropped rather than
+        // refused: automation that mints `["vm:read", "vm:list"]` keeps
+        // getting the same credential. A list of nothing else is refused by
+        // `canonicalize`, since dropping it all would leave no restriction.
+        let named = trimmed.filter { $0 != readPattern }
+        let live = named.filter { !IAMRoleRegistry.retiredActions.contains($0) }
+        let concrete = live.isEmpty && symbolic.isEmpty ? named : live
         let canonicalConcrete = concrete.isEmpty ? [] : try GuardrailActions.canonicalize(concrete)
         let canonical =
             canonicalConcrete.contains(GuardrailActions.wildcard)
@@ -152,7 +156,7 @@ struct CredentialRestriction: Hashable, Sendable {
         case (nil, nil):
             node = nil
         case (let type?, let id?):
-            guard let parsed = IAMNodeType(rawValue: type) else {
+            guard let parsed = IAMNodeType(wireName: type) else {
                 throw Abort(.badRequest, reason: "Unknown resource type '\(type)' in credential restriction")
             }
             node = IAMNode(type: parsed, id: id)

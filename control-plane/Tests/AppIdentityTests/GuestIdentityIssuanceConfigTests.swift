@@ -40,18 +40,6 @@ struct GuestIdentityIssuanceConfigTests {
         }
     }
 
-    @Test(
-        "TTL parsing uses the fallback unless the value is positive",
-        arguments: [nil, "", "words", "0", "-1"])
-    func ttlFallback(raw: String?) {
-        #expect(GuestIdentityIssuanceConfig.ttlSeconds(rawValue: raw, fallback: 300) == 300)
-    }
-
-    @Test("TTL parsing accepts a trimmed positive value")
-    func ttlParsing() {
-        #expect(GuestIdentityIssuanceConfig.ttlSeconds(rawValue: " 450 ", fallback: 300) == 450)
-    }
-
     @Test("Requested TTL defaults, passes through, and clamps to the maximum")
     func resolvedTTL() {
         let config = GuestIdentityIssuanceConfig(

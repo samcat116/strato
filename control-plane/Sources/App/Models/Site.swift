@@ -1,6 +1,7 @@
 import Fluent
-import Vapor
+import SQLKit
 import StratoShared
+import Vapor
 
 /// Operational lifecycle of a `Site`. String-backed so it stores as a plain
 /// column and round-trips over JSON as a stable slug.
@@ -120,6 +121,16 @@ final class Site: Model, Content, @unchecked Sendable {
     /// assign it from Swift. Nil only on a model that was not read back.
     @OptionalField(key: "network_controller_epoch")
     var networkControllerEpoch: Int64?
+
+    /// The part of the provider subnet that project routers get their uplink
+    /// addresses from (STR-425). Nil on a site that uses the one address in its
+    /// agents' `[ovn_uplink]` configuration. Written only by
+    /// `SiteUplinkAddressService.setRange`.
+    @OptionalField(key: "uplink_cidr")
+    var uplinkCIDR: String?
+
+    @OptionalField(key: "uplink_cidr6")
+    var uplinkCIDR6: String?
 
     /// Owning organization (exactly one of organization / organizational
     /// unit). All agents in a site must share the site's root organization —
@@ -359,5 +370,22 @@ struct UpdateSiteRequest: Content, ValidatedRequestBody {
         if let policy = burstableResourcePolicy, policy.kind != .burstable {
             throw Abort(.badRequest, reason: "The guaranteed resource class is immutable")
         }
+    }
+}
+
+extension Site {
+    enum MembershipLock: String {
+        /// For a decision that rests on which agents belong to the site.
+        case share = "FOR SHARE"
+        /// For taking an agent out of the site. Lets a transaction that only
+        /// refers to the site by foreign key go on, or two agents moving in
+        /// opposite directions would wait for each other.
+        case update = "FOR NO KEY UPDATE"
+    }
+
+    /// Holds the site's membership still until the transaction ends.
+    static func lockMembership(_ siteID: UUID, for lock: MembershipLock, on db: any Database) async throws {
+        guard let sql = db as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
+        try await sql.raw("SELECT id FROM sites WHERE id = \(bind: siteID) \(unsafeRaw: lock.rawValue)").run()
     }
 }

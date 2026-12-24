@@ -348,6 +348,15 @@ extension VM: FinalizableResource {
                 kind: .vm)
             await app.coordination.releaseReservation(agentId: agentId, vmId: vmID.uuidString)
         }
+        // The VM's names leave DNS with its row. This rings the VM's agent, which
+        // has nothing left to do, and its site's network controller. Any ring
+        // also wakes the outside exporter. The last two answer for those names
+        // until they are told.
+        if let agentId = vm.hypervisorId {
+            await app.agentService.syncDesiredState(agentId: agentId)
+        } else {
+            await app.agentService.syncDesiredStateToFleet()
+        }
         return true
     }
 }

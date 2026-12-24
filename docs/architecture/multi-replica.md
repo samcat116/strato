@@ -350,11 +350,14 @@ event loop. It waits for the active handler before clearing presence, routes,
 inventory sessions, and interactive console/exec sessions. Captured command
 records keep their existing terminal-event/deadline contract. Ordinary EOF still
 drains accepted final frames. Identity-keyed cleanup runs even after row deletion;
-an unacknowledged remote close returns 503 rather than claiming success. An
-unknown socket owner also returns 503 unless this replica holds and revokes a
-local connection. Coordination route loss cannot prove socket absence, even
-on a retry after the durable hold has already been saved. Local identity cleanup
-still runs on this failure path.
+an unacknowledged remote close returns 202 with `disconnectConfirmed: false`
+rather than 204, because the durable change stands but the disconnect is not
+proven. An unknown socket owner also returns 202 unless this replica holds and
+revokes a local connection. Coordination route loss cannot prove socket absence,
+even on a retry after the durable hold has already been saved. Neither is an
+error: an unreachable agent is the usual reason to remove one or force it
+offline, and a caller that retried a removal would get a 404. Local identity
+cleanup still runs on this path.
 
 Live sockets periodically recheck durable agent/enrollment authority; operator
 teardown stops queued frame processing before acknowledging revocation. A

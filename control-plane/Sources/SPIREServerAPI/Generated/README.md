@@ -15,10 +15,9 @@ exists because `MintWITSVIDResponse` names the type, and dropping it would mean
 editing a vendored proto and having to re-edit it on every bump.
 
 Only the protobuf *messages* are generated; `SPIREServerAPIClient` invokes the
-RPCs it needs (`CreateJoinToken`, `BatchCreateEntry`, `BatchUpdateEntry`,
-`ListEntries`, `BatchDeleteEntry`, `ListAgents`, `GetBundle`,
-`ListFederationRelationships`, `BatchCreate/Update/DeleteFederationRelationship`,
-`MintJWTSVID`, and the Workload API's `FetchX509SVID`) with manual
+RPCs it needs (`CreateJoinToken`, `BatchCreateEntry`, `ListEntries`,
+`BatchDeleteEntry`, `DeleteAgent`, `ListAgents`, `GetBundle`,
+`ListFederationRelationships`, `MintJWTSVID`, and the Workload API's `FetchX509SVID`) with manual
 `MethodDescriptor`s, so no
 gRPC codegen plugin is required and CI needs no protoc.
 

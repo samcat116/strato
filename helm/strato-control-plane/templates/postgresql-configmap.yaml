@@ -1,0 +1,31 @@
+{{- if .Values.postgresql.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "strato-control-plane.databaseHost" . }}
+  labels:
+    {{- include "strato-control-plane.postgresql.labels" . | nindent 4 }}
+data:
+  # Passed explicitly rather than read from the data directory, because Bitnami
+  # images kept these files outside it.
+  postgresql.conf: |
+    listen_addresses = '*'
+    password_encryption = 'scram-sha-256'
+    max_connections = {{ .Values.postgresql.primary.maxConnections }}
+    log_timezone = 'UTC'
+    timezone = 'UTC'
+  pg_hba.conf: |
+    local all all scram-sha-256
+    host  all all all scram-sha-256
+  # Runs once, when the init container initializes an empty volume.
+  create-application-database.sh: |
+    #!/bin/sh
+    set -eu
+    PGPASSWORD="$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 -U postgres -d postgres \
+      --set=app_user="$APP_DB_USER" \
+      --set=app_password="$APP_DB_PASSWORD" \
+      --set=app_database="$APP_DB_NAME" <<'SQL'
+    CREATE ROLE :"app_user" LOGIN PASSWORD :'app_password';
+    CREATE DATABASE :"app_database" OWNER :"app_user";
+    SQL
+{{- end }}

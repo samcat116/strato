@@ -1,5 +1,7 @@
 "use client";
 
+import { ResourceTable } from "@/components/ui/resource-table";
+import { RowAction } from "@/components/ui/row-action";
 import { confirmAction } from "@/providers/confirmation-provider";
 
 import { useState } from "react";
@@ -8,16 +10,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
 import { formatShortDate } from "@/lib/format-time";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { TableCell, TableRow } from "@/components/ui/table";
 import {
   passkeyErrorMessage,
   useAddPasskey,
@@ -52,17 +46,15 @@ function NameCell({ passkey }: { passkey: Passkey }) {
         <span className={passkey.name ? "" : "text-muted-foreground"}>
           {passkey.name || "Unnamed passkey"}
         </span>
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-label="Rename passkey"
+        <RowAction
+          icon={Pencil}
+          label="Rename passkey"
+          title="Rename"
           onClick={() => {
             setValue(passkey.name ?? "");
             setEditing(true);
           }}
-        >
-          <Pencil className="h-3.5 w-3.5" />
-        </Button>
+        />
       </div>
     );
   }
@@ -81,27 +73,19 @@ function NameCell({ passkey }: { passkey: Passkey }) {
           if (e.key === "Escape") setEditing(false);
         }}
       />
-      <Button
-        variant="ghost"
-        size="sm"
-        aria-label="Save name"
-        disabled={rename.isPending}
+      <RowAction
+        icon={Check}
+        label="Save name"
+        title="Save"
         onClick={save}
-      >
-        {rename.isPending ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-        ) : (
-          <Check className="h-3.5 w-3.5" />
-        )}
-      </Button>
-      <Button
-        variant="ghost"
-        size="sm"
-        aria-label="Cancel rename"
+        busy={rename.isPending}
+      />
+      <RowAction
+        icon={X}
+        label="Cancel rename"
+        title="Cancel"
         onClick={() => setEditing(false)}
-      >
-        <X className="h-3.5 w-3.5" />
-      </Button>
+      />
     </div>
   );
 }
@@ -178,81 +162,49 @@ export function PasskeysSection() {
           </p>
         )}
 
-        {isLoading ? (
-          <div className="space-y-2">
-            {[...Array(2)].map((_, i) => (
-              <Skeleton key={i} className="h-12 w-full bg-muted" />
-            ))}
-          </div>
-        ) : passkeys.length === 0 ? (
-          <div className="py-8 text-center text-muted-foreground">
-            No passkeys yet.
-          </div>
-        ) : (
-          <Table>
-            <TableHeader className="bg-background">
-              <TableRow className="border-border hover:bg-transparent">
-                <TableHead className="font-medium text-muted-foreground">
-                  Name
-                </TableHead>
-                <TableHead className="font-medium text-muted-foreground">
-                  Type
-                </TableHead>
-                <TableHead className="font-medium text-muted-foreground">
-                  Added
-                </TableHead>
-                <TableHead className="font-medium text-muted-foreground">
-                  Last used
-                </TableHead>
-                <TableHead className="w-16" />
+        <ResourceTable
+          columns={["Name", "Type", "Added", "Last used"]}
+          isLoading={isLoading}
+          isEmpty={passkeys.length === 0}
+          emptyMessage="No passkeys yet."
+        >
+          {passkeys.map((passkey) => {
+            const isLast = passkeys.length === 1;
+            const blocked = isLast && !canRemoveLast;
+            return (
+              <TableRow key={passkey.id}>
+                <TableCell>
+                  <NameCell passkey={passkey} />
+                </TableCell>
+                <TableCell>
+                  <Badge variant="secondary">
+                    {passkey.backedUp ? "Synced" : "Device-bound"}
+                  </Badge>
+                </TableCell>
+                <TableCell className="text-muted-foreground">
+                  {formatShortDate(passkey.createdAt)}
+                </TableCell>
+                <TableCell className="text-muted-foreground">
+                  {formatShortDate(passkey.lastUsedAt)}
+                </TableCell>
+                <TableCell className="text-right">
+                  <RowAction
+                    icon={Trash2}
+                    label="Remove passkey"
+                    title={
+                      blocked
+                        ? "Add another passkey before removing your only one"
+                        : "Remove passkey"
+                    }
+                    onClick={() => handleDelete(passkey)}
+                    disabled={blocked}
+                    busy={pendingId === passkey.id}
+                  />
+                </TableCell>
               </TableRow>
-            </TableHeader>
-            <TableBody>
-              {passkeys.map((passkey) => {
-                const isLast = passkeys.length === 1;
-                const blocked = isLast && !canRemoveLast;
-                return (
-                  <TableRow key={passkey.id} className="border-border">
-                    <TableCell>
-                      <NameCell passkey={passkey} />
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="secondary">
-                        {passkey.backedUp ? "Synced" : "Device-bound"}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-muted-foreground">
-                      {formatShortDate(passkey.createdAt)}
-                    </TableCell>
-                    <TableCell className="text-muted-foreground">
-                      {formatShortDate(passkey.lastUsedAt)}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        aria-label="Remove passkey"
-                        title={
-                          blocked
-                            ? "Add another passkey before removing your only one"
-                            : "Remove passkey"
-                        }
-                        disabled={blocked || pendingId === passkey.id}
-                        onClick={() => handleDelete(passkey)}
-                      >
-                        {pendingId === passkey.id ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : (
-                          <Trash2 className="h-4 w-4" />
-                        )}
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        )}
+            );
+          })}
+        </ResourceTable>
       </CardContent>
     </Card>
   );

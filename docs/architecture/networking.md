@@ -544,6 +544,26 @@ that **multi-PoP anycast is a genuine CDN build**, not a single-edge feature.
   L3; build L2 stretch only for a concrete same-tenant need (legacy same-subnet
   app, cross-site live migration).
 
+## Ports of a VM that moves
+
+A VM that live-migrates (STR-13) keeps its logical switch port. For the length
+of the move the target agent sets two of the port's `options`:
+
+- `requested-chassis=<source>,<target>`: both chassis may bind it, the source as
+  the main one.
+- `activation-strategy=rarp`: OVN drops traffic from and to the port on the
+  target until it sees the RARP that QEMU sends when the guest starts there.
+
+When the guest has arrived the port requests the target alone, and when the
+migration closes both options are removed. An agent only clears them while the
+list names its own chassis, so a late cleanup cannot disturb the next move.
+Releasing the VM on the source removes its TAP device and OVS port, never the
+logical port.
+
+On a switch with a localnet port, OVN tunnels all traffic of a port that requests
+several chassis. The tunnel network's MTU therefore has to be large enough for
+the encapsulated frames, or large packets are lost during the move.
+
 ## Sandbox NICs
 
 A VM's VMM runs in the host network namespace, so its NIC is a host TAP plugged
@@ -1176,6 +1196,35 @@ single network within a site** (Phase 2).
   uplink config, routers and east-west are realized but no SNAT
   (`externalAccess` has no effect). The operator connects the provider bridge to
   the external network out of band.
+- **One uplink address per project (STR-425).** Every project with external access
+  at a site has a router, and a router needs an address of its own there. Routers
+  that share one also share the MAC derived from it, so the provider bridge sends
+  replies to whichever router spoke last. `external_cidr` holds a single address,
+  which is enough for one project. For more, give the site a range with
+  `PUT /api/sites/{id}/uplink-addresses`:
+
+  - `SiteUplinkAddressService` assigns one address (and one from the optional
+    IPv6 range) to each project that has a network with external access there. The
+    project keeps it until its last such network goes. A network that would need
+    an address when none is free is refused with `409`.
+  - Desired state carries the address on each network. The agent uses it for the
+    gateway router port, its MAC and the SNAT rules, and takes the prefix and next
+    hop from `[ovn_uplink]`. An IPv4 address outside that subnet, or equal to the
+    gateway, is an error on the network, and so is such an IPv6 address on a
+    network with IPv6. IPv4 keeps working when only the IPv6 address is wrong.
+  - An address can go to another project as soon as it is free. The agent takes
+    obsolete routers off the uplink before it sets up any router, so two routers
+    don't hold it at once.
+  - The range must be free on the provider network, and `external_cidr` itself is
+    no longer used by a router. The range may lie inside a floating IP pool:
+    neither side assigns what the other has.
+  - An agent from before STR-425 ignores the address. While such an agent is the
+    site's network controller, networks report `uplinkWarning` and no
+    `uplinkAddress`. Update the agent before you point routes at the addresses.
+  - Without a range nothing changes. Networks then report `uplinkWarning` once a
+    second project at the site has external access.
+  - Set the IPv6 range too when the uplink has `external_cidr6`. Without it the
+    routers keep sharing that address.
 - **Removing the uplink:** taking `[ovn_uplink]` out of the config and restarting
   the agent tears down what it realized: SNAT and floating-IP rules, the default
   routes, the gateway router port, and the external switch. Egress stops, and
@@ -1212,6 +1261,29 @@ single network within a site** (Phase 2).
   provably have no route to the internet. Tradeoff: an egress and a no-egress
   network in the same project are on different routers and don't route to each
   other; per-network egress policy that preserves that east-west is a follow-up.
+
+#### Reaching private subnets from outside
+
+A project's router forwards from the uplink to its networks as well as the other
+way, so a host outside can use a VM's private address once your own router knows
+the way. Add a static route for the network's subnet with the network's
+`uplinkAddress` as the next hop, and `uplinkAddress6` for its IPv6 subnet. For
+example, on a Linux router:
+
+```bash
+ip route add 10.20.0.0/24 via 192.168.1.209
+ip -6 route add fd12:3456:789a::/64 via 2001:db8::d1
+```
+
+- Networks without external access have no router on the uplink and stay
+  unreachable.
+- Security groups apply to this traffic. SNAT does not: replies carry the VM's
+  private address.
+- At a site without a range the next hop is `external_cidr`, and only one project
+  can be reached.
+- Two projects may use the same IPv4 subnet, but outside there is one route per
+  subnet, so only one of them can be reached. Choose subnets that do not overlap
+  for projects that need this. Generated IPv6 subnets are unique.
 
 ### Phase 2 — Multi-node single network within a site _(top priority)_ — **implemented (first cut)**
 

@@ -33,7 +33,8 @@ enum CedarSchemaBuilder {
         let resourceTypes: [CedarEntityType]?
     }
 
-    /// The full action inventory: service groups, then every registry action,
+    /// The full action inventory: service groups, then every declared action
+    /// (the registry's, and the retired ones stored text may still name),
     /// sorted for a deterministic schema.
     static func actionDecls() -> [ActionDecl] {
         var decls: [ActionDecl] = []
@@ -42,7 +43,7 @@ enum CedarSchemaBuilder {
             decls.append(ActionDecl(name: serviceGroupName(service), memberOf: [], resourceTypes: nil))
         }
 
-        for action in IAMRoleRegistry.allActions.sorted() {
+        for action in IAMRoleRegistry.declaredActions.sorted() {
             var memberOf: [String] = []
             if let service = action.split(separator: ":", maxSplits: 1).first {
                 memberOf.append(serviceGroupName(String(service)))
@@ -74,21 +75,30 @@ enum CedarSchemaBuilder {
         case "volume": return [.volume, .volumeSnapshot] + projectContainers
         case "image": return [.image] + projectContainers
         case "network": return [.network] + projectContainers
-        case "floatingip": return [.floatingIP] + projectContainers
+        // A pool with no owning organization is listed on the platform node.
+        case "floatingip": return [.floatingIP, .platform] + projectContainers
         case "loadbalancer": return [.loadBalancer] + projectContainers
         case "securitygroup": return [.securityGroup] + projectContainers
         // Records sit under their zone, so a `dns:*` action can target either
         // — a binding on one zone reaches its records and nothing else.
         case "dns": return [.dnsZone, .dnsRecord] + projectContainers
         case "serviceaccount": return [.serviceAccount] + projectContainers
-        case "operation": return [.vm, .sandbox] + projectContainers
+        // An operation whose resource is gone is read on the platform node.
+        case "operation": return [.vm, .sandbox, .platform] + projectContainers
         case "project": return projectContainers
         case "folder": return [.folder, .organization]
         case "org": return [.organization]
         case "group": return [.organization]
-        case "quota": return projectContainers
+        // Organization integrations. None is a node of its own, so each is
+        // decided on the organization that owns it (STR-410).
+        case "webhook", "ssf", "scim": return [.organization]
+        // A project's registry pull secrets, decided on the project.
+        case "registrycredential": return projectContainers
+        // Quotas and agents with no owning organization fall to the platform.
+        case "quota": return projectContainers + [.platform]
         case "site": return [.site, .folder, .organization]
-        case "agent": return [.agent, .folder, .organization]
+        case "agent": return [.agent, .folder, .organization, .platform]
+        case IAMRoleRegistry.platformService: return [.platform]
         // Identity plane: a `user:*` action always targets a user record, and
         // never a container — there is no "list the users under this org"
         // check, so no container type belongs here.
@@ -96,8 +106,8 @@ enum CedarSchemaBuilder {
         // Policy is written *on* tree nodes. `User` is excluded: it is a node
         // type only so `user:*` has somewhere to land, and it inherits
         // nothing, so a binding or guardrail attached to a user record could
-        // never grant or deny anything.
-        case "iam": return CedarEntityType.nodeTypes.filter { $0 != .user }
+        // never grant or deny anything. `Platform` is excluded alike.
+        case "iam": return CedarEntityType.nodeTypes.filter { $0 != .user && $0 != .platform }
         default:
             // A new service nobody mapped yet: the broadest valid answer, so
             // its actions validate everywhere rather than nowhere.
@@ -253,7 +263,7 @@ enum CedarSchemaBuilder {
         // cannot exist outside a zone, so delegating a zone carries them.
         case .dnsRecord: return [.dnsZone]
         case .site, .agent: return [.organization, .folder]
-        case .user, .group, .workload: return []
+        case .user, .group, .workload, .platform: return []
         }
     }
 }

@@ -5,7 +5,7 @@ model** with swappable realization. This document describes that model — what 
 zone is, where records come from, and how a zone's contents are assembled — and
 sketches the layers that will realize it.
 
-Status: **phases 1, 3 and 4 are implemented.** Zones, attachments, records, and
+Status: **phases 1, 3, 4 and 5 are implemented.** Zones, attachments, records, and
 hostnames are fully manageable through the API and CLI; the assembler produces a
 correct record set for a zone; the A/AAAA/PTR subset of that set is realized into
 the OVN `DNS` table by each network's topology authority, so a guest resolves its
@@ -15,8 +15,11 @@ resolver of its own on a link-local address, which its guests are pointed at.
 Phase 4's resolver serves the **full record vocabulary** — CNAME, TXT and SRV,
 which the datapath cannot express — and **forwards everything else through the
 hypervisor's own egress**, which is what lets a guest on a network with no
-external access resolve a public name at all. Inbound resolution from outside the
-overlay (phase 5) and external publication (phase 6) are untouched.
+external access resolve a public name at all. For inbound resolution from outside
+the overlay (phase 5), a system administrator can turn a zone on, and a CoreDNS
+beside the control plane serves it once the deployment runs one; see "Resolving a
+zone from outside" below. External publication
+(phase 6) is untouched.
 
 ## How resolver settings reach a guest
 
@@ -99,6 +102,7 @@ A `DNSZone` is a **first-class, arbitrarily-named, project-owned** resource.
 |---|---|
 | `name` | An FQDN — `acme.internal`, `corp.example.com`. Lowercased, no trailing dot. |
 | `project_id` | The owner. Unique on `(project_id, name)`. |
+| `inbound_enabled` | Whether clients outside the overlay may resolve the zone. Unique on `name` among the zones that are on. |
 | `description`, `created_by_id`, timestamps | |
 
 Two decisions here are load-bearing:
@@ -286,8 +290,9 @@ must not silently break.
 ## API, authz, CLI
 
 `/api/dns-zones` — zone CRUD, `…/{id}/records` for authored records,
-`…/{id}/networks` for attachments, and `…/{id}/recordset` for the assembled
-view (exactly what a realization driver will consume).
+`…/{id}/networks` for attachments, `…/{id}/recordset` for the assembled
+view (exactly what a realization driver will consume), and `…/{id}/inbound` for
+the outside-clients setting, which only a system administrator can change.
 
 Authorization is ordinary: `dns_zone` and `dns_record` are Cedar resource types
 with a `dns:*` action group (`read`/`list`/`create`/`update`/`delete`/`attach`/
@@ -604,6 +609,76 @@ namespaces since ADR 0008. What it protects is the hypervisor rather than either
 service, which is why the resolver's foot needs it most — one CoreDNS in the
 host's own namespace answers for every network on the host.
 
+## Resolving a zone from outside (phase 5)
+
+[ADR 0016](../adr/0016-outside-dns-served-from-exported-zones.md) has the design:
+a CoreDNS beside the control plane serves the zones that are on, from files an
+exporter writes, and gives clients the VMs' private addresses. It is off by
+default. [Docker Compose](../deployment/docker-compose.md#resolving-names-from-outside)
+and [Kubernetes](../deployment/kubernetes.md#resolving-names-from-outside) have the
+settings.
+
+### Turning a zone on
+
+A system administrator changes it with `PUT /api/dns-zones/{id}/inbound`, or
+`strato dns zone inbound enable` and `disable`. The decision is
+`platform:manageInboundDNS` on the platform and not a `dns:*` action on the zone,
+because outside clients share one namespace across every organization.
+
+- **One owner per name.** Turning a zone on is refused with `409` while another
+  project's zone is on under the same name, or under a parent or child of it.
+  `DNSZoneService.assertInboundNameAvailable` decides under a deployment-wide
+  advisory lock, and a partial unique index backs it for identical names.
+- **No renames while on.** What the administrator approved is the name.
+- **A warning, not a refusal, for unreachable VMs.** `inboundWarning` on the zone
+  names the networks that register into it and have no external access.
+
+Each change is recorded as a `dns.inbound_enabled` or `dns.inbound_disabled` audit
+event.
+
+### Exporting the zones
+
+```
+zone, record or VM changes
+        |  agent:doorbell (Valkey)
+control plane   GET /dns-export/zones, held open
+        |  200 with every exported zone file, or 304
+App dns-export
+        |  <zone>.zone, written whole and renamed into place
+CoreDNS   auto plugin
+```
+
+`App dns-export --control-plane-url <url> --directory <dir>` is the control
+plane's own binary, started without a database or Valkey connection. With
+`--once` it fills the directory and exits, for an init container.
+
+- **Event driven.** The endpoint has the shape of `GET /agent/desired-state`: a
+  request whose `If-None-Match` is current parks until the desired-state doorbell
+  rings or its hold window ends in `304`. It uses the same doorbell because every
+  change to a zone's contents already rings it to update hypervisors. One request
+  renders at most once a second, however often the doorbell rings.
+- **One secret.** Both sides are given `DNS_EXPORT_TOKEN`. The endpoint answers
+  `404` when it is not set on the control plane. The token opens nothing else,
+  but it reads every zone that is on, so keep the endpoint off public listeners.
+- **What is exported.** Every zone with `inboundEnabled`, without the records in
+  the `external` view, and the reverse zones for the addresses in them. The zone
+  files come from `DNSZoneFileRenderer`, which the hypervisors' resolvers use too.
+- **Serials.** `dns_zone_serials` keeps each zone's serial and a hash of its
+  contents. A changed hash sets the serial to the larger of the old one plus one
+  and the current time. Rows outlive a zone that is turned off, but lose the
+  hash, so turning it on again always gives it a higher serial. An advisory lock
+  makes replicas take turns.
+- **Restoring the database** brings back older serials, and DNS servers ignore a
+  zone whose serial went down. The exporter compares each zone with the file it
+  has already written. When one went back, or has the same serial with other
+  contents, it requests the zones again with `?serialsAbove=<serial>`, and the
+  control plane moves them past it. An exporter that starts with an empty
+  directory has nothing to compare. If its secondaries have seen later serials,
+  change any record in the zone after the restore.
+- **When the control plane is down** the files stay as they are and CoreDNS keeps
+  answering. `strato_dns_export_last_success_timestamp_seconds` shows how old they
+  may be.
+
 ## Open questions
 
 - **Do sandboxes get derived records?** They share IPAM and the NIC shape, so
@@ -632,6 +707,12 @@ host's own namespace answers for every network on the host.
 - CoreDNS realization: `agent/Sources/StratoAgentCore/CoreDNSZoneRenderer.swift`
   (pure), `ResolverSupervisionPolicy.swift` (pure),
   `agent/Sources/StratoAgentCore/ResolverSupervisor.swift` (processes)
+- Zone file text, for both CoreDNS servers:
+  `shared/Sources/StratoShared/DNSZoneFileRenderer.swift`
+- Outside export: `control-plane/Sources/App/Services/DNSZoneExport.swift` and
+  `Controllers/DNSZoneExportController.swift` (control plane),
+  `Services/DNSZoneExporter.swift` and `Commands/DNSExportCommand.swift`
+  (exporter)
 - Addresses: `shared/Sources/StratoShared/NetworkResolverEndpoint.swift`;
   allocation in `control-plane/Sources/App/Services/ResolverAddressAllocator.swift`
 - Host foot: `agent/Sources/StratoAgentCore/ResolverHostPortPlan.swift`, and

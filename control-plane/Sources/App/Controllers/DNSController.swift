@@ -32,6 +32,8 @@ struct DNSController: RouteCollection {
         zones.put(":zoneId", use: updateZone)
         zones.delete(":zoneId", use: deleteZone)
 
+        zones.put(":zoneId", "inbound", use: setInbound)
+
         zones.get(":zoneId", "recordset", use: getRecordSet)
 
         zones.get(":zoneId", "records", use: listRecords)
@@ -75,7 +77,7 @@ struct DNSController: RouteCollection {
             query = query.filter(\.$project.$id == requestedProjectID)
         } else {
             let resolved = try await ProjectVisibility.resolve(on: req)
-            guard !resolved.reachesNoProject else { return [] }
+            guard try await !resolved.listsNoRows(on: req) else { return [] }
             if let candidates = resolved.candidateProjectIDs {
                 query = query.filter(\.$project.$id ~~ candidates)
             }
@@ -156,8 +158,10 @@ struct DNSController: RouteCollection {
             // authored one with it. That is the operator's call to make — the
             // zone name is the suffix, not an identity anything resolves
             // through — but it is worth being a deliberate PUT rather than a
-            // side effect.
-            zone.name = name
+            // side effect. Repeating the current name writes nothing: this
+            // request holds no lock, so it would undo a rename made meanwhile,
+            // even of a zone that has since been turned on for outside clients.
+            if name != originalName { zone.name = name }
         }
         if let description = request.description {
             zone.zoneDescription = description.trimmingCharacters(in: .whitespacesAndNewlines).nilWhenEmpty
@@ -173,6 +177,15 @@ struct DNSController: RouteCollection {
                     try await DNSZoneService.lockZone(try zone.requireID(), on: db)
                     try await DNSZoneService.assertAttachedNetworksUnchanged(
                         affectedNetworkIDs, zoneID: try zone.requireID(), on: db)
+                    // An administrator turned on the name, not whatever the
+                    // zone is called next. Re-read under the zone's lock,
+                    // which `setInbound` also holds.
+                    guard try await DNSZone.find(zone.requireID(), on: db)?.inboundEnabled != true else {
+                        throw Abort(
+                            .conflict,
+                            reason: "'\(originalName)' is on for outside clients and can't be renamed; a system "
+                                + "administrator has to turn that off first")
+                    }
                 }
                 try await zone.save(on: db)
 
@@ -236,7 +249,75 @@ struct DNSController: RouteCollection {
         req.logger.info(
             "DNS zone deleted",
             metadata: ["dnsZoneId": .string(zoneID.uuidString), "name": .string(zone.name)])
+        // No agent has an unattached zone, but the outside exporter may.
+        if zone.inboundEnabled {
+            await req.application.agentService.syncDesiredStateToFleet()
+        }
         return .noContent
+    }
+
+    // MARK: - Resolution from outside the overlay
+
+    /// PUT /api/dns-zones/:zoneId/inbound — whether clients outside the overlay
+    /// may resolve this zone (STR-426, ADR 0016). Idempotent.
+    ///
+    /// Decided on the platform rather than on the zone: outside clients share
+    /// one namespace, so turning a zone on claims its name from every other
+    /// project.
+    @Sendable
+    func setInbound(req: Request) async throws -> DNSZoneResponse {
+        let admin = try await req.requirePlatformAction("platform:manageInboundDNS")
+        let zoneID = try req.requireUUIDParameter("zoneId", reason: "Invalid DNS zone ID")
+        let enabled = try req.content.decodeValidated(SetDNSZoneInboundRequest.self).enabled
+
+        let (zone, changed) = try await req.db.transaction { db in
+            try await AdvisoryLock.acquireTransactionLock(.singleton(.dnsZone), on: db)
+            try await DNSZoneService.lockZone(zoneID, on: db)
+            guard let zone = try await DNSZone.find(zoneID, on: db) else {
+                throw Abort(.notFound, reason: "DNS zone not found")
+            }
+            guard zone.inboundEnabled != enabled else { return (zone, false) }
+            if enabled {
+                guard zone.name.utf8.count <= DNSZoneFileDirectory.longestZoneName else {
+                    throw Abort(
+                        .badRequest,
+                        reason: "A zone for outside clients can have a name of at most "
+                            + "\(DNSZoneFileDirectory.longestZoneName) characters")
+                }
+                try await DNSZoneService.assertInboundNameAvailable(zone: zone, on: db)
+            }
+            zone.inboundEnabled = enabled
+            try await zone.save(on: db)
+            return (zone, true)
+        }
+
+        if changed {
+            await req.application.agentService.syncDesiredStateToFleet()
+            let event: AuditEventType = enabled ? .dnsInboundEnabled : .dnsInboundDisabled
+            await req.audit.record(
+                AuditRecord(
+                    eventType: event.rawValue,
+                    userID: admin.id,
+                    username: admin.username,
+                    apiKeyID: req.apiKey?.id,
+                    organizationID: try? await CrossOrgBindingGate.rootOrganizationID(
+                        of: IAMNode(type: .dnsZone, id: zoneID), on: req.db),
+                    method: req.method.rawValue,
+                    path: req.url.path,
+                    resourceType: "dns-zones",
+                    resourceID: zoneID.uuidString,
+                    action: "platform:manageInboundDNS",
+                    sourceIP: req.auditClientIP,
+                    metadata: ["zone": zone.name, "projectId": zone.$project.id.uuidString]))
+            req.logger.info(
+                "DNS zone resolution from outside changed",
+                metadata: [
+                    "dnsZoneId": .string(zoneID.uuidString),
+                    "name": .string(zone.name),
+                    "enabled": .stringConvertible(enabled),
+                ])
+        }
+        return try await Self.responses(for: [zone], on: req.db)[0]
     }
 
     // MARK: - Assembled record set
@@ -647,7 +728,11 @@ struct DNSController: RouteCollection {
             return try DNSZoneResponse(
                 from: zone,
                 networks: (attachedByZone[id] ?? []).sorted { $0.networkName < $1.networkName },
-                recordCount: recordCounts[id] ?? 0)
+                recordCount: recordCounts[id] ?? 0,
+                inboundWarning: zone.inboundEnabled
+                    ? DNSZoneService.inboundWarning(
+                        registeringNetworks: networks.values.filter { $0.$primaryDNSZone.id == id })
+                    : nil)
         }
     }
 }

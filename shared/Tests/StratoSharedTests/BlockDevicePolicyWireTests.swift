@@ -4,22 +4,9 @@ import Testing
 
 @Suite("QEMU block-device policy wire format")
 struct BlockDevicePolicyWireTests {
-    @Test("older desired and manifest shapes remain conservative")
+    @Test("older manifest shapes remain conservative")
     func legacyDefaults() throws {
         let volumeID = UUID()
-        let desired = try decodeJSON(
-            DesiredVolumeState.self,
-            from: """
-                {
-                  "volumeId": "\(volumeID)",
-                  "desiredStatus": "Present",
-                  "generation": 1,
-                  "sizeBytes": 1073741824,
-                  "format": "qcow2"
-                }
-                """)
-        #expect(desired._jsonBlockMode == .conservative)
-
         let spec = try decodeJSON(
             VolumeSpec.self,
             from: """
@@ -46,12 +33,12 @@ struct BlockDevicePolicyWireTests {
         let desired = DesiredVolumeState(
             volumeId: UUID(), desiredStatus: .present, generation: 1,
             sizeBytes: 1 << 30, format: "qcow2", blockMode: .direct)
-        #expect(try roundTrip(desired)._jsonBlockMode == .direct)
+        #expect(try throughProtobuf(desired)._jsonBlockMode == .direct)
 
         let observed = ObservedVolumeState(
             volumeId: desired._jsonVolumeId, present: true, observedGeneration: 1,
             blockPolicy: policy)
-        #expect(try roundTrip(observed)._jsonBlockPolicy == policy)
+        #expect(try throughProtobuf(observed)._jsonBlockPolicy == policy)
     }
 
     @Test("detached is explicit rather than agent silence")

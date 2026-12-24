@@ -19,7 +19,10 @@ struct DNSCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             commandName: "zone",
             abstract: "Manage DNS zones.",
-            subcommands: [List.self, Get.self, Create.self, Delete.self, Attach.self, Detach.self, Records.self],
+            subcommands: [
+                List.self, Get.self, Create.self, Delete.self, Attach.self, Detach.self, Records.self,
+                Inbound.self,
+            ],
             defaultSubcommand: List.self
         )
 
@@ -73,6 +76,10 @@ struct DNSCommand: AsyncParsableCommand {
                         table.addRow(["name", zone.name])
                         table.addRow(["description", zone.description ?? ""])
                         table.addRow(["records", String(zone.recordCount)])
+                        table.addRow(["outside clients", zone.inboundEnabled ? "on" : "off"])
+                        if let warning = zone.inboundWarning {
+                            table.addRow(["warning", warning])
+                        }
                         for attachment in zone.networks {
                             table.addRow([
                                 attachment.isPrimary ? "network (primary)" : "network",
@@ -214,6 +221,59 @@ struct DNSCommand: AsyncParsableCommand {
                             ])
                         }
                         return table
+                    }
+                }
+            }
+        }
+
+        struct Inbound: AsyncParsableCommand {
+            static let configuration = CommandConfiguration(
+                abstract: "Choose whether clients outside the overlay can resolve a zone (system administrators).",
+                subcommands: [Enable.self, Disable.self]
+            )
+
+            struct Enable: AsyncParsableCommand {
+                static let configuration = CommandConfiguration(
+                    abstract: "Let clients outside the overlay resolve a zone.")
+
+                @OptionGroup var global: GlobalOptions
+
+                @Argument(help: "Zone id.")
+                var id: String
+
+                func run() async throws {
+                    try await Inbound.setInbound(true, zone: id, global: global)
+                }
+            }
+
+            struct Disable: AsyncParsableCommand {
+                static let configuration = CommandConfiguration(
+                    abstract: "Stop clients outside the overlay from resolving a zone.")
+
+                @OptionGroup var global: GlobalOptions
+
+                @Argument(help: "Zone id.")
+                var id: String
+
+                func run() async throws {
+                    try await Inbound.setInbound(false, zone: id, global: global)
+                }
+            }
+
+            fileprivate static func setInbound(_ enabled: Bool, zone id: String, global: GlobalOptions) async throws {
+                try await runHandlingCLIErrors {
+                    let environment = try CLIEnvironment.resolve(global)
+                    let zone = try await environment.makeClient().setDNSZoneInbound(
+                        path: .init(zoneId: id), body: .json(.init(enabled: enabled))
+                    ).ok.body.json
+                    switch global.output {
+                    case .table:
+                        print("DNS zone '\(zone.name)' is \(enabled ? "on" : "off") for outside clients.")
+                        if let warning = zone.inboundWarning {
+                            print("Warning: \(warning).")
+                        }
+                    case .json:
+                        print(try renderJSON(zone))
                     }
                 }
             }

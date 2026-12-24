@@ -5,19 +5,17 @@ import StratoShared
 import Vapor
 
 /// Owns the live capture window for durable, non-interactive VM commands.
-/// PostgreSQL owns status; this actor owns bounded bytes from
-/// `guest_exec_started` until the terminal result is durably committed.
+/// PostgreSQL owns status; this actor owns the bounded bytes of each running
+/// snapshot until the terminal result is durably committed.
 actor VMCommandExecutionService {
     static let outputLimitBytes = GuestExecRecordedStateMessage.outputLimitBytes
     static let aggregateOutputLimitBytes = 16 * outputLimitBytes
     static let maxBufferedExecutions = 64
-    static let maxDiscardedExecutions = 64
     static let completionBudget: TimeInterval = 300
     static let timeoutReason = "Command execution timed out"
 
     struct BufferStats: Sendable {
         let states: Int
-        let discardedStates: Int
         let capturedBytes: Int
         let stateShedTotal: Int
         let outputShedTotal: Int
@@ -29,13 +27,11 @@ actor VMCommandExecutionService {
     }
 
     private enum PayloadRevisionPolicy {
+        /// The bytes are a complete agent snapshot at this revision.
         case authoritative(Int64)
-        case legacy(expectedRevision: Int64?)
-
-        var authoritativeRevision: Int64? {
-            guard case .authoritative(let revision) = self else { return nil }
-            return revision
-        }
+        /// A session close carries no revision, so it may only finish the
+        /// exact payload its capture was built from.
+        case unversioned(expectedRevision: Int64?)
     }
 
     private struct Capture {
@@ -48,19 +44,14 @@ actor VMCommandExecutionService {
         /// reject delayed local running frames.
         var authoritativeRevision: Int64? = nil
         /// Database compare-and-write rule for the next persistence attempt.
-        /// Legacy deltas retain the revision they were based on but never
-        /// claim to be a newer authoritative snapshot.
-        var revisionPolicy: PayloadRevisionPolicy = .legacy(expectedRevision: nil)
-        /// True when these bytes already include (or authoritatively replace)
-        /// any result currently stored in `vm_command_payloads`.
-        var replacesPersistedResult = false
+        var revisionPolicy: PayloadRevisionPolicy = .unversioned(expectedRevision: nil)
         /// Actor-local ABA guard. Every dictionary write receives a new token,
         /// so a sweep cannot evict a capture that changed while it awaited I/O.
         var mutationToken: UInt64 = 0
 
-        mutating func prepareForLegacyFrame() {
+        mutating func prepareForUnversionedClose() {
             if case .authoritative(let revision) = revisionPolicy {
-                revisionPolicy = .legacy(expectedRevision: revision)
+                revisionPolicy = .unversioned(expectedRevision: revision)
             }
         }
 
@@ -75,11 +66,6 @@ actor VMCommandExecutionService {
                 stdout.append(contentsOf: accepted)
             }
         }
-    }
-
-    private struct PendingCompletion {
-        let capture: Capture
-        let exitCode: Int
     }
 
     private enum PersistenceOutcome: Equatable {
@@ -155,13 +141,10 @@ actor VMCommandExecutionService {
 
     private let app: Application
     private let sendEnvelope: @Sendable (MessageEnvelope, String) async throws -> Void
-    private let beforeClassifyStart: (@Sendable () async throws -> Void)?
+    private let beforeClassifySnapshot: (@Sendable () async throws -> Void)?
     private let beforePersistResult: (@Sendable () async throws -> Void)?
     private let retryDelay: Duration
     private var captures: [UUID: Capture] = [:]
-    private var pendingCompletions: [UUID: PendingCompletion] = [:]
-    private var discardedCaptures: Set<CaptureKey> = []
-    private var discardedCaptureOrder: [CaptureKey] = []
     private var stateShedTotal = 0
     private var outputShedTotal = 0
     private var nextCaptureMutationToken: UInt64 = 0
@@ -169,12 +152,12 @@ actor VMCommandExecutionService {
     init(
         app: Application,
         sendEnvelope: (@Sendable (MessageEnvelope, String) async throws -> Void)? = nil,
-        beforeClassifyStart: (@Sendable () async throws -> Void)? = nil,
+        beforeClassifySnapshot: (@Sendable () async throws -> Void)? = nil,
         beforePersistResult: (@Sendable () async throws -> Void)? = nil,
         retryDelay: Duration = .seconds(1)
     ) {
         self.app = app
-        self.beforeClassifyStart = beforeClassifyStart
+        self.beforeClassifySnapshot = beforeClassifySnapshot
         self.beforePersistResult = beforePersistResult
         self.retryDelay = retryDelay
         self.sendEnvelope =
@@ -187,15 +170,8 @@ actor VMCommandExecutionService {
     @discardableResult
     private func storeCapture(_ unstampedCapture: Capture, id: UUID) -> Bool {
         let key = CaptureKey(executionID: id, agentKey: unstampedCapture.agentKey)
-        if let displaced = captures[id], displaced.agentKey != unstampedCapture.agentKey {
-            rememberDiscardedCapture(
-                CaptureKey(executionID: id, agentKey: displaced.agentKey))
-        }
-        if captures[id] == nil, pendingCompletions[id] == nil,
-            captures.count + pendingCompletions.count >= Self.maxBufferedExecutions
-        {
+        if captures[id] == nil, captures.count >= Self.maxBufferedExecutions {
             recordStateShedding(key: key, reason: "recorded capture capacity exhausted")
-            rememberDiscardedCapture(key)
             return false
         }
 
@@ -205,32 +181,16 @@ actor VMCommandExecutionService {
             0, Self.aggregateOutputLimitBytes - (liveCapturedByteCount - existingBytes))
         let captureBytes = Self.capturedByteCount(capture)
         if captureBytes > aggregateRemaining {
-            if capture.authoritativeRevision != nil {
-                // The complete snapshot is already durable. Retaining a
-                // compacted actor-local copy would let the timeout sweep
-                // replace that fuller row at the same revision.
-                captures.removeValue(forKey: id)
-                recordOutputShedding(
-                    key: key, droppedBytes: captureBytes - aggregateRemaining)
-                rememberDiscardedCapture(key)
-                return false
-            }
-            var compacted = Capture(agentKey: capture.agentKey, deadline: capture.deadline)
-            compacted.authoritativeRevision = capture.authoritativeRevision
-            compacted.revisionPolicy = capture.revisionPolicy
-            compacted.replacesPersistedResult = capture.replacesPersistedResult
-            compacted.append(Data(capture.stdout.prefix(aggregateRemaining)), stream: "stdout")
-            let stderrRemaining = max(0, aggregateRemaining - compacted.stdout.count)
-            compacted.append(Data(capture.stderr.prefix(stderrRemaining)), stream: "stderr")
-            compacted.truncated = true
+            // Retaining a compacted actor-local copy would let the timeout
+            // sweep replace a fuller durable row at the same revision.
+            captures.removeValue(forKey: id)
             recordOutputShedding(
-                key: key, droppedBytes: captureBytes - Self.capturedByteCount(compacted))
-            capture = compacted
+                key: key, droppedBytes: captureBytes - aggregateRemaining)
+            return false
         }
         nextCaptureMutationToken &+= 1
         capture.mutationToken = nextCaptureMutationToken
         captures[id] = capture
-        forgetDiscardedCapture(key)
         return true
     }
 
@@ -260,33 +220,14 @@ actor VMCommandExecutionService {
 
     private var liveCapturedByteCount: Int {
         captures.values.reduce(into: 0) { $0 += Self.capturedByteCount($1) }
-            + pendingCompletions.values.reduce(into: 0) {
-                $0 += Self.capturedByteCount($1.capture)
-            }
     }
 
     func bufferStats() -> BufferStats {
         BufferStats(
-            states: captures.count + pendingCompletions.count,
-            discardedStates: discardedCaptures.count,
+            states: captures.count,
             capturedBytes: liveCapturedByteCount,
             stateShedTotal: stateShedTotal,
             outputShedTotal: outputShedTotal)
-    }
-
-    private func rememberDiscardedCapture(_ key: CaptureKey) {
-        guard discardedCaptures.insert(key).inserted else { return }
-        discardedCaptureOrder.append(key)
-        if discardedCaptureOrder.count > Self.maxDiscardedExecutions {
-            discardedCaptures.remove(discardedCaptureOrder.removeFirst())
-        }
-    }
-
-    @discardableResult
-    private func forgetDiscardedCapture(_ key: CaptureKey) -> Bool {
-        guard discardedCaptures.remove(key) != nil else { return false }
-        discardedCaptureOrder.removeAll { $0 == key }
-        return true
     }
 
     private func recordStateShedding(key: CaptureKey, reason: String) {
@@ -316,193 +257,9 @@ actor VMCommandExecutionService {
             ])
     }
 
-    /// Returns true only for a recorded command. Interactive session starts
-    /// fall through to `GuestExecSessionManager` without changing behavior.
-    func handleStarted(sessionId: String, fromAgentKey agentKey: String) async -> Bool {
-        guard let id = UUID(uuidString: sessionId) else { return false }
-        guard app.guestExecSessionManager.getSession(sessionId: sessionId) == nil else {
-            return false
-        }
-        if let capture = captures[id], capture.agentKey == agentKey { return true }
-        if let completion = pendingCompletions[id] {
-            if completion.capture.agentKey == agentKey { return true }
-        }
-        let key = CaptureKey(executionID: id, agentKey: agentKey)
-        if discardedCaptures.contains(key) { return true }
-        do {
-            guard let execution = try await recordedExecution(id: id, agentKey: agentKey) else {
-                return false
-            }
-
-            storeCapture(
-                Capture(agentKey: execution.agentKey, deadline: execution.deadline), id: id)
-            await closeStdin(sessionId: sessionId, id: id, agentKey: agentKey)
-            return true
-        } catch {
-            // The process has already started, so falling through would lose
-            // all later frames. Install a bounded provisional capture while
-            // the durable classification is retried.
-            storeCapture(
-                Capture(
-                    agentKey: agentKey,
-                    deadline: Date().addingTimeInterval(Self.completionBudget)),
-                id: id)
-            app.logger.warning(
-                "Could not classify started VM command; retrying",
-                metadata: [
-                    "executionId": .string(id.uuidString),
-                    "agentKey": .string(agentKey),
-                    "error": .string(error.localizedDescription),
-                ])
-            Task { [weak self] in
-                await self?.retryStartClassification(id: id, agentKey: agentKey)
-            }
-            await closeStdin(sessionId: sessionId, id: id, agentKey: agentKey)
-            return true
-        }
-    }
-
-    func handleOutput(
-        sessionId: String, fromAgentKey agentKey: String, stream: String, data: Data
-    ) async -> Bool {
-        guard let id = UUID(uuidString: sessionId) else { return false }
-        guard app.guestExecSessionManager.getSession(sessionId: sessionId) == nil else {
-            return false
-        }
-
-        var capture: Capture
-        let key = CaptureKey(executionID: id, agentKey: agentKey)
-        if let existing = captures[id], existing.agentKey == agentKey {
-            capture = existing
-        } else if let completion = pendingCompletions[id] {
-            if completion.capture.agentKey == agentKey { return true }
-            do {
-                guard
-                    let execution = try await recordedExecution(
-                        id: id, agentKey: agentKey, acceptingSweptFailure: true)
-                else { return false }
-                capture = try await restoredCapture(id: id, execution: execution)
-            } catch {
-                return false
-            }
-        } else if discardedCaptures.contains(key) {
-            return true
-        } else {
-            do {
-                guard
-                    let execution = try await recordedExecution(
-                        id: id, agentKey: agentKey, acceptingSweptFailure: true)
-                else { return false }
-                capture = try await restoredCapture(id: id, execution: execution)
-            } catch {
-                // A database outage must not turn a potentially recorded frame
-                // into an interactive one and discard it. Keep at most the
-                // normal one-MiB capture while ownership is retried. Every
-                // terminal database claim still includes agent_key, so this
-                // provisional classification cannot complete another agent's
-                // command.
-                capture = Capture(
-                    agentKey: agentKey,
-                    deadline: Date().addingTimeInterval(Self.completionBudget))
-                app.logger.warning(
-                    "Could not classify VM command output; retrying",
-                    metadata: [
-                        "executionId": .string(id.uuidString),
-                        "agentKey": .string(agentKey),
-                        "error": .string(error.localizedDescription),
-                    ])
-                Task { [weak self] in
-                    await self?.retryClassification(
-                        id: id, agentKey: agentKey, acceptingSweptFailure: true)
-                }
-            }
-        }
-        capture.prepareForLegacyFrame()
-        guard stream == "stdout" || stream == "stderr" else {
-            capture.truncated = true
-            storeCapture(capture, id: id)
-            return true
-        }
-        capture.append(data, stream: stream)
-        storeCapture(capture, id: id)
-        return true
-    }
-
-    func handleExit(sessionId: String, fromAgentKey agentKey: String, exitCode: Int) async -> Bool {
-        guard let id = UUID(uuidString: sessionId) else { return false }
-        guard app.guestExecSessionManager.getSession(sessionId: sessionId) == nil else {
-            return false
-        }
-
-        var capture: Capture
-        let key = CaptureKey(executionID: id, agentKey: agentKey)
-        if let existing = captures[id], existing.agentKey == agentKey {
-            capture = existing
-        } else if let completion = pendingCompletions[id] {
-            if completion.capture.agentKey == agentKey { return true }
-            do {
-                guard
-                    let execution = try await recordedExecution(
-                        id: id, agentKey: agentKey, acceptingSweptFailure: true)
-                else { return false }
-                capture = try await restoredCapture(id: id, execution: execution)
-            } catch {
-                return false
-            }
-        } else if forgetDiscardedCapture(key) {
-            capture = Self.compactCapture(agentKey: agentKey)
-        } else {
-            do {
-                guard
-                    let execution = try await recordedExecution(
-                        id: id, agentKey: agentKey, acceptingSweptFailure: true)
-                else { return false }
-                capture = try await restoredCapture(id: id, execution: execution)
-            } catch {
-                capture = Capture(
-                    agentKey: agentKey,
-                    deadline: Date().addingTimeInterval(Self.completionBudget))
-                app.logger.warning(
-                    "Could not classify VM command exit; retaining it provisionally",
-                    metadata: [
-                        "executionId": .string(id.uuidString),
-                        "agentKey": .string(agentKey),
-                        "error": .string(error.localizedDescription),
-                    ])
-            }
-        }
-        capture.prepareForLegacyFrame()
-        if captures[id]?.agentKey == agentKey {
-            captures.removeValue(forKey: id)
-        }
-        let completion = PendingCompletion(capture: capture, exitCode: exitCode)
-        let retainForRetry =
-            pendingCompletions[id] != nil
-            || captures.count + pendingCompletions.count < Self.maxBufferedExecutions
-        if retainForRetry {
-            pendingCompletions[id] = completion
-        } else {
-            recordStateShedding(key: key, reason: "completion retry capacity exhausted")
-        }
-        do {
-            _ = try await complete(id: id, capture: capture, exitCode: exitCode)
-            if retainForRetry { pendingCompletions.removeValue(forKey: id) }
-        } catch {
-            app.logger.warning(
-                "Could not persist completed VM command; retrying",
-                metadata: [
-                    "executionId": .string(id.uuidString),
-                    "error": .string(error.localizedDescription),
-                ])
-            if retainForRetry {
-                Task { [weak self] in
-                    await self?.retryCompletion(id: id, completion: completion)
-                }
-            }
-        }
-        return true
-    }
-
+    /// Fails a recorded command whose session the agent closed without
+    /// retaining a snapshot for it, such as a start it refused. Returns false
+    /// for sessions that are not recorded commands.
     func handleClosed(
         sessionId: String, fromAgentKey agentKey: String, reason: String?
     ) async -> Bool {
@@ -510,15 +267,13 @@ actor VMCommandExecutionService {
         guard app.guestExecSessionManager.getSession(sessionId: sessionId) == nil else {
             return false
         }
-        let key = CaptureKey(executionID: id, agentKey: agentKey)
         let hadCapture = captures[id]?.agentKey == agentKey
-        let wasDiscarding = forgetDiscardedCapture(key)
         var capture =
             (hadCapture ? captures[id] : nil)
             ?? Capture(
                 agentKey: agentKey,
                 deadline: Date().addingTimeInterval(Self.completionBudget))
-        capture.prepareForLegacyFrame()
+        capture.prepareForUnversionedClose()
         capture.truncated = true
 
         do {
@@ -529,18 +284,17 @@ actor VMCommandExecutionService {
             switch outcome {
             case .persisted, .duplicate:
                 captures.removeValue(forKey: id)
-                pendingCompletions.removeValue(forKey: id)
                 return true
             case .discarded:
                 if hadCapture { captures.removeValue(forKey: id) }
-                return hadCapture || wasDiscarding
+                return hadCapture
             }
         } catch {
             app.logger.error("Could not fail closed recorded VM command: \(error)")
             // A known recorded capture must not fall through to the
             // interactive manager. Retain it so the deadline sweep gets
             // another opportunity to persist the partial bytes.
-            return hadCapture || wasDiscarding
+            return hadCapture
         }
     }
 
@@ -610,7 +364,6 @@ actor VMCommandExecutionService {
                         ])
                 }
                 removeCaptureUnlessNewer(id: id, than: message.revision)
-                pendingCompletions.removeValue(forKey: id)
                 await acknowledgeRecordedSession(id: id, agentKey: agentKey)
             } catch {
                 app.logger.warning(
@@ -679,7 +432,6 @@ actor VMCommandExecutionService {
                         ])
                 }
                 removeCaptureUnlessNewer(id: id, than: message.revision)
-                pendingCompletions.removeValue(forKey: id)
                 await acknowledgeRecordedSession(id: id, agentKey: agentKey)
             } catch {
                 app.logger.warning(
@@ -707,7 +459,6 @@ actor VMCommandExecutionService {
                         ])
                 }
                 removeCaptureUnlessNewer(id: id, than: message.revision)
-                pendingCompletions.removeValue(forKey: id)
                 await acknowledgeRecordedSession(id: id, agentKey: agentKey)
             } catch {
                 app.logger.warning(
@@ -740,7 +491,7 @@ actor VMCommandExecutionService {
         let expiredCaptures = captures.filter { $0.value.deadline <= now }
         guard app.db is any SQLDatabase else { return }
         do {
-            let (transitions, payloadWrites, evictableCaptureIDs) = try await app.db.transaction { db in
+            let (transitions, evictableCaptureIDs) = try await app.db.transaction { db in
                 guard let sql = db as? any SQLDatabase else {
                     throw Abort(.internalServerError)
                 }
@@ -774,7 +525,6 @@ actor VMCommandExecutionService {
                         """
                     ).run()
                 }
-                var payloadWrites: Set<UUID> = []
                 var evictableCaptureIDs: Set<UUID> = []
                 for (id, originalCapture) in expiredCaptures {
                     var capture = originalCapture
@@ -793,11 +543,8 @@ actor VMCommandExecutionService {
                     guard ownsTimedOutRow else { continue }
                     evictableCaptureIDs.insert(id)
                     capture.truncated = true
-                    if try await self.recordPayload(
+                    _ = try await self.recordPayload(
                         id: id, capture: capture, exitCode: nil, on: db)
-                    {
-                        payloadWrites.insert(id)
-                    }
                 }
                 var transitions: [TimedOutTransition] = []
                 transitions.reserveCapacity(timedOut.count)
@@ -809,7 +556,7 @@ actor VMCommandExecutionService {
                             context: try await Self.auditContext(id: execution.id, on: db),
                             timestamp: execution.completedAt))
                 }
-                return (transitions, payloadWrites, evictableCaptureIDs)
+                return (transitions, evictableCaptureIDs)
             }
 
             // Also bound actor-local memory if a database state transition
@@ -817,18 +564,9 @@ actor VMCommandExecutionService {
             // return this id from the conditional update above. Wait until the
             // transaction commits so every newly timed-out capture is flushed
             // before eviction.
-            for (id, expiredCapture) in expiredCaptures {
-                guard evictableCaptureIDs.contains(id) else { continue }
-                guard var current = captures[id] else { continue }
-                if current.mutationToken == expiredCapture.mutationToken {
+            for (id, expiredCapture) in expiredCaptures where evictableCaptureIDs.contains(id) {
+                if captures[id]?.mutationToken == expiredCapture.mutationToken {
                     captures.removeValue(forKey: id)
-                } else if payloadWrites.contains(id) {
-                    // The current capture is the same full prefix plus a
-                    // mutation accepted while the sweep was suspended. Mark
-                    // it as replacing the just-persisted stale snapshot so a
-                    // late legacy exit cannot append that prefix twice.
-                    current.replacesPersistedResult = true
-                    storeCapture(current, id: id)
                 }
             }
             for transition in transitions {
@@ -869,13 +607,10 @@ actor VMCommandExecutionService {
                     return CompletionPersistence(outcome: .discarded, transition: nil)
                 }
 
-                // A newer authoritative terminal snapshot may replace a
-                // legacy payload after the status already reached succeeded,
-                // but it must not append a second completion audit fact.
+                // A newer terminal snapshot may replace the payload after the
+                // status already reached succeeded, but it must not append a
+                // second completion audit fact.
                 if candidate.status == "succeeded" {
-                    guard case .authoritative = capture.revisionPolicy else {
-                        return CompletionPersistence(outcome: .duplicate, transition: nil)
-                    }
                     guard
                         try await self.recordPayload(
                             id: id, capture: capture, exitCode: exitCode, on: db)
@@ -929,18 +664,10 @@ actor VMCommandExecutionService {
         } catch is StalePayloadWrite {
             // The thrown sentinel rolled the status claim back with the stale
             // payload write. Classify against the now-current durable row so a
-            // legacy delta cannot leave `succeeded` with an older/no result.
+            // stale snapshot cannot leave `succeeded` with an older/no result.
             return try await persistenceOutcomeAfterRejectedWrite(
                 id: id, agentKey: capture.agentKey)
         }
-    }
-
-    private func ownedExecution(id: UUID, agentKey: String) async throws -> VMCommandExecution? {
-        try await beforeClassifyStart?()
-        return try await VMCommandExecution.query(on: app.db)
-            .filter(\.$id == id)
-            .filter(\.$agentKey == agentKey)
-            .first()
     }
 
     /// Classify a running snapshot and advance its durable watermark in the
@@ -953,7 +680,7 @@ actor VMCommandExecutionService {
         guard case .authoritative(let revision) = capture.revisionPolicy else {
             return .unknown
         }
-        try await beforeClassifyStart?()
+        try await beforeClassifySnapshot?()
         return try await app.db.transaction { db in
             guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
             let locked = try await sql.raw(
@@ -1000,55 +727,6 @@ actor VMCommandExecutionService {
         }
     }
 
-    private func recordedExecution(
-        id: UUID, agentKey: String, acceptingSweptFailure: Bool = false
-    ) async throws -> VMCommandExecution? {
-        guard let execution = try await ownedExecution(id: id, agentKey: agentKey) else {
-            return nil
-        }
-        if execution.status == .pending { return execution }
-        if acceptingSweptFailure, execution.status == .failed,
-            execution.timedOutBySweeper
-        {
-            return execution
-        }
-        return nil
-    }
-
-    /// Rehydrate partial bytes that a deadline sweep flushed before evicting
-    /// its actor-local capture. Ownership and the accepted swept-failure state
-    /// are established by `recordedExecution` before this lookup. Appending
-    /// through `Capture` re-applies the combined one-MiB ceiling even if a
-    /// malformed database row somehow exceeds the schema constraint.
-    private func restoredCapture(
-        id: UUID, execution: VMCommandExecution
-    ) async throws -> Capture {
-        var capture = Capture(
-            agentKey: execution.agentKey,
-            deadline: execution.status == .pending
-                ? execution.deadline
-                : Date().addingTimeInterval(Self.completionBudget))
-        guard execution.status == .failed,
-            let payload = try await VMCommandPayload.find(id, on: app.db)
-        else { return capture }
-
-        capture.append(payload.stdout ?? Data(), stream: "stdout")
-        capture.append(payload.stderr ?? Data(), stream: "stderr")
-        capture.truncated = capture.truncated || (payload.truncated ?? false)
-        capture.authoritativeRevision = payload.resultRevision
-        capture.revisionPolicy = .legacy(expectedRevision: payload.resultRevision)
-        capture.replacesPersistedResult = true
-        return capture
-    }
-
-    private static func compactCapture(agentKey: String) -> Capture {
-        var capture = Capture(
-            agentKey: agentKey,
-            deadline: Date().addingTimeInterval(Self.completionBudget))
-        capture.truncated = true
-        return capture
-    }
-
     private func capture(
         from message: GuestExecRecordedStateMessage, agentKey: String
     ) -> Capture? {
@@ -1075,7 +753,6 @@ actor VMCommandExecutionService {
         capture.append(stdout, stream: "stdout")
         capture.append(stderr, stream: "stderr")
         capture.truncated = capture.truncated || message.truncated
-        capture.replacesPersistedResult = true
         return capture
     }
 
@@ -1083,40 +760,20 @@ actor VMCommandExecutionService {
         id: UUID, capture: Capture, exitCode: Int?, on db: any Database
     ) async throws -> Bool {
         guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
-        guard let payload = try await VMCommandPayload.find(id, on: db) else {
+        guard try await VMCommandPayload.find(id, on: db) != nil else {
             throw Abort(.internalServerError, reason: "VM command payload is missing")
-        }
-        var persistedCapture = capture
-        if !capture.replacesPersistedResult,
-            payload.stdout != nil || payload.stderr != nil || payload.truncated != nil
-        {
-            // A transient classification error can leave only post-sweep
-            // bytes in memory. Merge the previously flushed prefix inside the
-            // same transaction that claims completion, preserving stream
-            // order and re-applying the combined output ceiling.
-            var merged = Capture(agentKey: capture.agentKey, deadline: capture.deadline)
-            merged.append(payload.stdout ?? Data(), stream: "stdout")
-            merged.append(payload.stderr ?? Data(), stream: "stderr")
-            merged.append(capture.stdout, stream: "stdout")
-            merged.append(capture.stderr, stream: "stderr")
-            merged.truncated =
-                merged.truncated || (payload.truncated ?? false) || capture.truncated
-            merged.authoritativeRevision = capture.authoritativeRevision
-            merged.revisionPolicy = capture.revisionPolicy
-            merged.replacesPersistedResult = true
-            persistedCapture = merged
         }
 
         let updated: [Claimed]
-        switch persistedCapture.revisionPolicy {
+        switch capture.revisionPolicy {
         case .authoritative(let revision):
             updated = try await sql.raw(
                 """
                 UPDATE vm_command_payloads
-                SET stdout = \(bind: persistedCapture.stdout),
-                    stderr = \(bind: persistedCapture.stderr),
+                SET stdout = \(bind: capture.stdout),
+                    stderr = \(bind: capture.stderr),
                     exit_code = \(bind: exitCode),
-                    truncated = \(bind: persistedCapture.truncated),
+                    truncated = \(bind: capture.truncated),
                     result_revision = \(bind: revision)
                 WHERE execution_id = \(bind: id)
                   AND (
@@ -1129,24 +786,24 @@ actor VMCommandExecutionService {
                     )
                     OR (
                         result_revision = \(bind: revision)
-                        AND \(bind: persistedCapture.truncated) = TRUE
+                        AND \(bind: capture.truncated) = TRUE
                         AND truncated IS DISTINCT FROM TRUE
                     )
                   )
                 RETURNING execution_id AS id
                 """
             ).all(decoding: Claimed.self)
-        case .legacy(let expectedRevision):
-            // A legacy delta is valid only against the exact watermark its
-            // capture was built from. `IS NOT DISTINCT FROM` gives nil the
+        case .unversioned(let expectedRevision):
+            // A close is valid only against the exact watermark its capture
+            // was built from. `IS NOT DISTINCT FROM` gives nil the
             // required SQL-null equality without letting it match a revision.
             updated = try await sql.raw(
                 """
                 UPDATE vm_command_payloads
-                SET stdout = \(bind: persistedCapture.stdout),
-                    stderr = \(bind: persistedCapture.stderr),
+                SET stdout = \(bind: capture.stdout),
+                    stderr = \(bind: capture.stderr),
                     exit_code = \(bind: exitCode),
-                    truncated = \(bind: persistedCapture.truncated)
+                    truncated = \(bind: capture.truncated)
                 WHERE execution_id = \(bind: id)
                   AND result_revision IS NOT DISTINCT FROM \(bind: expectedRevision)
                 RETURNING execution_id AS id
@@ -1242,7 +899,6 @@ actor VMCommandExecutionService {
     }
 
     private func acknowledgeRecordedSession(id: UUID, agentKey: String) async {
-        forgetDiscardedCapture(CaptureKey(executionID: id, agentKey: agentKey))
         do {
             try await sendEnvelope(
                 MessageEnvelope(
@@ -1276,58 +932,6 @@ actor VMCommandExecutionService {
                     "agentKey": .string(agentKey),
                     "error": .string(error.localizedDescription),
                 ])
-        }
-    }
-
-    private func closeStdin(sessionId: String, id: UUID, agentKey: String) async {
-        do {
-            try await sendEnvelope(
-                MessageEnvelope(message: GuestExecInputMessage(sessionId: sessionId, eof: true)),
-                agentKey)
-        } catch {
-            // `guest_exec_started` proves the process may already have run.
-            // An EOF delivery failure therefore cannot safely become a
-            // retryable command failure; the terminal stream or deadline owns
-            // the outcome from here.
-            app.logger.warning(
-                "Could not deliver VM command stdin EOF; awaiting command stream",
-                metadata: [
-                    "executionId": .string(id.uuidString),
-                    "agentKey": .string(agentKey),
-                    "error": .string(error.localizedDescription),
-                ])
-        }
-    }
-
-    private func retryStartClassification(id: UUID, agentKey: String) async {
-        await retryClassification(id: id, agentKey: agentKey, acceptingSweptFailure: false)
-    }
-
-    private func retryClassification(
-        id: UUID, agentKey: String, acceptingSweptFailure: Bool
-    ) async {
-        await retryWithBackoff(
-            while: { captures[id]?.agentKey == agentKey },
-            message: "Could not classify started VM command; retrying",
-            metadata: ["executionId": .string(id.uuidString), "agentKey": .string(agentKey)]
-        ) {
-            guard
-                let execution = try await recordedExecution(
-                    id: id, agentKey: agentKey,
-                    acceptingSweptFailure: acceptingSweptFailure)
-            else {
-                captures.removeValue(forKey: id)
-                return
-            }
-            // The database query suspends this actor. A terminal frame may
-            // have moved the capture into pending completion meanwhile;
-            // never resurrect it after that transition.
-            guard var capture = captures[id], capture.agentKey == agentKey else { return }
-            capture.deadline =
-                execution.status == .pending
-                ? execution.deadline
-                : Date().addingTimeInterval(Self.completionBudget)
-            storeCapture(capture, id: id)
         }
     }
 
@@ -1369,18 +973,6 @@ actor VMCommandExecutionService {
                 storeCapture(capture, id: id)
                 return
             }
-        }
-    }
-
-    private func retryCompletion(id: UUID, completion: PendingCompletion) async {
-        await retryWithBackoff(
-            while: { pendingCompletions[id] != nil },
-            message: "Could not persist completed VM command; retrying",
-            metadata: ["executionId": .string(id.uuidString)]
-        ) {
-            _ = try await complete(
-                id: id, capture: completion.capture, exitCode: completion.exitCode)
-            pendingCompletions.removeValue(forKey: id)
         }
     }
 

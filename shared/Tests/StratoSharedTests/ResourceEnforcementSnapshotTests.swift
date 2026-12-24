@@ -17,8 +17,7 @@ struct ResourceEnforcementSnapshotTests {
             cpuQuotaUnlimited: true, ownershipVerified: true)
         let report = ResourceEnforcementSnapshot(
             agentBootID: UUID(), sequence: 12, sampledAt: Date(), inventoryComplete: true, acknowledgements: [ack])
-        let decoded = try JSONDecoder().decode(
-            ResourceEnforcementSnapshot.self, from: JSONEncoder().encode(report))
+        let decoded = try throughProtobuf(report)
         #expect(decoded == report)
         #expect(Int(AgentProtocolCompatibility.major) == 1)
     }

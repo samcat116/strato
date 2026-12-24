@@ -45,6 +45,7 @@ import { confirmAction } from "@/providers/confirmation-provider";
 import { DNSRecordFormDialog } from "./dns-record-form-dialog";
 import { DNSZoneFormDialog } from "./dns-zone-form-dialog";
 import { DNSZoneNetworksCard } from "./dns-zone-networks-card";
+import { DNSZoneOutsideCard } from "./dns-zone-outside-card";
 
 const BACK = { backHref: "/dns-zones", backLabel: "Back to DNS Zones" };
 
@@ -265,6 +266,7 @@ export function DNSZoneDetailPage({ id }: { id: string }) {
         }
       />
       <RecordsCard zone={zone} onChanged={refresh} />
+      <DNSZoneOutsideCard zone={zone} onChanged={refresh} />
       <DNSZoneNetworksCard zone={zone} onChanged={refresh} />
       <DerivedRecordsCard zone={zone} />
       {editing && (

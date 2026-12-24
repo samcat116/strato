@@ -544,6 +544,179 @@ final class RegistryPullSecretTests {
             #expect(entry.spec.imageDigest == sampleDigest)
         }
     }
+
+    // MARK: - Slow registries (STR-388)
+
+    /// A placed copy of the fixture sandbox, on the same agent.
+    private func addSandbox(
+        named name: String, image: String, project: Project, agentID: String, app: Application
+    ) async throws -> Sandbox {
+        let sandbox = try await TestDataBuilder(db: app.db).createSandbox(
+            name: name, project: project, image: image)
+        sandbox.hypervisorId = agentID
+        try await sandbox.save(on: app.db)
+        return sandbox
+    }
+
+    private func eventually(_ condition: () async throws -> Bool) async throws {
+        for _ in 0..<500 {
+            if try await condition() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        Issue.record("condition was not met within 5 seconds")
+    }
+
+    @Test("A registry that doesn't answer holds up neither this sync nor the next, and its pin still arrives")
+    func slowResolutionDoesNotBlockAssembly() async throws {
+        try await withPullSecretTestApp { app, _, project, sandbox, _ in
+            app.sandboxRegistryWaitBudget = .milliseconds(100)
+            let scripted = ScriptedRegistryClient(digest: sampleDigest, token: nil)
+            scripted.hold(registry: "ghcr.io")
+            app.registryClient = scripted
+
+            let agentId = try await registerAgent(app: app, sandbox: sandbox)
+            _ = try await addSandbox(
+                named: "healthy-registry", image: "quay.io/acme/api:v1", project: project, agentID: agentId, app: app)
+
+            let message = try await app.desiredStateAssembler.assemble(agentId: agentId)
+            #expect(message.sandboxes.values.count == 2)
+            for entry in message.sandboxes.values {
+                // The registry that answers is unaffected by the one that doesn't.
+                #expect(entry.spec.hasImageDigest == entry.spec.image.hasPrefix("quay.io"))
+            }
+
+            // Still running, so the next sync joins it rather than asking again.
+            _ = try await app.desiredStateAssembler.assemble(agentId: agentId)
+            #expect(scripted.resolveCallCount == 2)
+
+            scripted.release()
+            try await eventually {
+                try await Sandbox.find(sandbox.id, on: app.db)?.imageDigest == sampleDigest
+            }
+            let pinned = try await app.desiredStateAssembler.assemble(agentId: agentId)
+            #expect(pinned.sandboxes.values.allSatisfy { $0.spec.imageDigest == sampleDigest })
+            #expect(scripted.resolveCallCount == 2)
+        }
+    }
+
+    @Test("A registry that used up the wait is not waited for again while it is slow")
+    func slowRegistryIsWaitedForOnce() async throws {
+        try await withPullSecretTestApp { app, _, project, sandbox, _ in
+            app.sandboxRegistryWaitBudget = .seconds(1)
+            let scripted = ScriptedRegistryClient(digest: sampleDigest, token: nil)
+            scripted.hold(registry: "ghcr.io")
+            defer { scripted.release() }
+            app.registryClient = scripted
+
+            let agentId = try await registerAgent(app: app, sandbox: sandbox)
+            let clock = ContinuousClock()
+            let first = try await clock.measure {
+                _ = try await app.desiredStateAssembler.assemble(agentId: agentId)
+            }
+            #expect(first >= .seconds(1))
+
+            // A different image, so this is new work and not the one in progress.
+            _ = try await addSandbox(
+                named: "second-image", image: "ghcr.io/acme/api:v1", project: project, agentID: agentId, app: app)
+            let second = try await clock.measure {
+                _ = try await app.desiredStateAssembler.assemble(agentId: agentId)
+            }
+            #expect(second < .seconds(1))
+            try await eventually { scripted.resolveCallCount == 2 }
+        }
+    }
+
+    @Test("Sandboxes sharing an image share one lookup, and all of them are pinned")
+    func sharedImageIsLookedUpOnce() async throws {
+        try await withPullSecretTestApp { app, _, project, sandbox, _ in
+            let scripted = ScriptedRegistryClient(digest: sampleDigest, token: nil)
+            app.registryClient = scripted
+
+            let agentId = try await registerAgent(app: app, sandbox: sandbox)
+            for index in 0..<5 {
+                _ = try await addSandbox(
+                    named: "copy-\(index)", image: sandbox.image, project: project, agentID: agentId, app: app)
+            }
+
+            let message = try await app.desiredStateAssembler.assemble(agentId: agentId)
+            #expect(message.sandboxes.values.count == 6)
+            #expect(message.sandboxes.values.allSatisfy { $0.spec.imageDigest == sampleDigest })
+            #expect(scripted.resolveCallCount == 1)
+            let unpinned = try await Sandbox.query(on: app.db).filter(\.$imageDigest == nil).count()
+            #expect(unpinned == 0)
+        }
+    }
+
+    @Test("A slow token service leaves the stored credential in the sync, and the token follows")
+    func slowMintFallsBackToStoredCredential() async throws {
+        try await withPullSecretTestApp { app, _, project, sandbox, _ in
+            let row = RegistryPullSecret(
+                projectID: project.id!, registry: "ghcr.io", username: "acme-bot",
+                secret: "ghp_supersecret")
+            try await row.save(on: app.db)
+
+            app.sandboxRegistryWaitBudget = .milliseconds(100)
+            let scripted = ScriptedRegistryClient(
+                digest: sampleDigest,
+                token: RegistryPullToken(token: "short-lived-jwt", expiresAt: Date().addingTimeInterval(300)))
+            scripted.hold(registry: "ghcr.io")
+            app.registryClient = scripted
+
+            let agentId = try await registerAgent(app: app, sandbox: sandbox)
+            let early = try #require(
+                try await app.desiredStateAssembler.assemble(agentId: agentId).sandboxes.values.first)
+            try #require(early.hasRegistryCredential)
+            #expect(early.registryCredential.password == "ghp_supersecret")
+            #expect(early.registryCredential.bearer == false)
+
+            scripted.release()
+            try await eventually {
+                try await Sandbox.find(sandbox.id, on: app.db)?.imageDigest == sampleDigest
+            }
+            let later = try #require(
+                try await app.desiredStateAssembler.assemble(agentId: agentId).sandboxes.values.first)
+            #expect(later.registryCredential.password == "short-lived-jwt")
+            #expect(later.registryCredential.bearer == true)
+            #expect(scripted.mintCallCount == 1)
+        }
+    }
+
+    @Test("A burst of images reaches one registry a few at a time")
+    func lookupsPerRegistryAreCapped() async throws {
+        try await withPullSecretTestApp { app, _, project, sandbox, _ in
+            app.sandboxRegistryWaitBudget = .milliseconds(100)
+            let scripted = ScriptedRegistryClient(digest: sampleDigest, token: nil)
+            scripted.hold(registry: "ghcr.io")
+            app.registryClient = scripted
+
+            let agentId = try await registerAgent(app: app, sandbox: sandbox)
+            for index in 0..<9 {
+                _ = try await addSandbox(
+                    named: "image-\(index)", image: "ghcr.io/acme/image-\(index):v1", project: project,
+                    agentID: agentId, app: app)
+            }
+            _ = try await app.desiredStateAssembler.assemble(agentId: agentId)
+            #expect(scripted.resolveCallCount == SandboxRegistryLookups.maxConcurrentPerRegistry)
+
+            // The rest follow without another sync asking for them.
+            scripted.release()
+            try await eventually {
+                try await Sandbox.query(on: app.db).filter(\.$imageDigest == nil).count() == 0
+            }
+            #expect(scripted.resolveCallCount == 10)
+        }
+    }
+
+    @Test("A late pin does not replace one the sandbox already has")
+    func firstPinWins() async throws {
+        try await withPullSecretTestApp { app, _, _, sandbox, _ in
+            let sandboxID = try sandbox.requireID()
+            await app.persistImageDigest(sampleDigest, for: [sandboxID])
+            await app.persistImageDigest("sha256:" + String(repeating: "0", count: 64), for: [sandboxID])
+            let stored = try #require(await Sandbox.find(sandboxID, on: app.db))
+            #expect(stored.imageDigest == sampleDigest)
+        }
+    }
 }
 
 // MARK: - Scripted registry client
@@ -559,9 +732,36 @@ private final class ScriptedRegistryClient: RegistryClientProtocol, Sendable {
         let mintError: Error?
         var resolveCredentials: [String?] = []
         var mintCallCount = 0
+        var heldRegistry: String?
+        var held: [CheckedContinuation<Void, Never>] = []
     }
 
     private let state: NIOLockedValueBox<State>
+
+    /// Makes digest lookups against `registry` hang until `release()`.
+    func hold(registry: String) {
+        state.withLockedValue { $0.heldRegistry = registry }
+    }
+
+    func release() {
+        let held = state.withLockedValue { state in
+            state.heldRegistry = nil
+            defer { state.held = [] }
+            return state.held
+        }
+        for continuation in held { continuation.resume() }
+    }
+
+    private func waitWhileHeld(_ registry: String) async {
+        await withCheckedContinuation { continuation in
+            let isHeld = state.withLockedValue { state in
+                guard state.heldRegistry == registry else { return false }
+                state.held.append(continuation)
+                return true
+            }
+            if !isHeld { continuation.resume() }
+        }
+    }
 
     init(
         digest: String?, token: RegistryPullToken?, throwOnResolve: Bool = false,
@@ -591,6 +791,7 @@ private final class ScriptedRegistryClient: RegistryClientProtocol, Sendable {
             state.resolveCredentials.append(credential?.password)
             return (state.digest, state.throwOnResolve)
         }
+        await waitWhileHeld(ref.registry)
         if result.shouldThrow {
             throw Abort(.badGateway, reason: "scripted resolution failure")
         }

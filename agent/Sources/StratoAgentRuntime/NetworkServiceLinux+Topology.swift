@@ -299,11 +299,16 @@ extension NetworkServiceLinux: NetworkActuator {
         // router port claims this address on the provider network, so it must be
         // one the host itself does not own (otherwise host and router conflict).
         // Without it we realize the router + east-west but no uplink/SNAT.
-        guard let uplink = uplinkConfig else {
+        guard let configured = uplinkConfig else {
             logger.info(
                 "No OVN uplink configured; realizing router without SNAT egress",
                 metadata: ["router": .string(router.name)])
             return try await unconfiguredUplinkState(for: router)
+        }
+        let (uplink, unusableIPv6) = try configured.addressed(for: router)
+        if let unusableIPv6 {
+            logger.error(
+                "\(unusableIPv6); realizing a v4-only uplink", metadata: ["router": .string(router.name)])
         }
         guard let externalIP = uplink.externalIP,
             let uplinkMAC = OVNNaming.routerPortMAC(gateway: externalIP)
@@ -348,8 +353,8 @@ extension NetworkServiceLinux: NetworkActuator {
             _ = try await ovnManager.createLogicalSwitchPort(localnet, onSwitch: router.externalSwitchName)
         }
 
-        // Gateway router port on the external switch, at the configured
-        // dedicated external address. Dual-stack when the operator supplied an
+        // Gateway router port on the external switch, at the router's own
+        // external address. Dual-stack when the operator supplied an
         // `external_cidr6`: the same port then also claims the v6 external
         // address that IPv6 SNAT translates to (issue #519). A malformed
         // `external_cidr6` degrades the uplink to v4 rather than failing it —
@@ -438,14 +443,17 @@ extension NetworkServiceLinux: NetworkActuator {
         #endif
     }
 
-    func ensureSNAT(router routerName: String, logicalIP: String) async throws {
+    func ensureSNAT(router: DesiredRouter, logicalIP: String) async throws {
         #if os(Linux)
         guard let ovnManager else {
             throw NetworkError.notConnected("OVN manager not connected")
         }
-        // SNAT to the configured dedicated external IP of the rule's own address
-        // family (reconcile only calls this after ensureUplink returned .ready, so
-        // the v4 uplink config is present/valid).
+        let routerName = router.name
+        let addressed = try uplinkConfig?.addressed(for: router)
+        let uplink = addressed?.uplink
+        // SNAT to the router's external IP of the rule's own address family
+        // (reconcile only calls this after ensureUplink returned .ready, so the
+        // v4 uplink config is present/valid).
         let externalIP: String
         if IPv6CIDR(logicalIP) != nil {
             // An IPv6 uplink is optional and additive, so a dual-stack tenant
@@ -453,10 +461,13 @@ extension NetworkServiceLinux: NetworkActuator {
             // error. Skip the rule rather than throw: reconcile catches per
             // subnet, so throwing wouldn't break v4 egress, but it would log an
             // error every pass for a site that simply has no IPv6 uplink.
-            guard let externalIP6 = uplinkConfig?.externalIP6 else {
-                logger.warning(
-                    "IPv6 SNAT skipped: no external_cidr6 configured on the OVN uplink",
-                    metadata: ["router": .string(routerName), "logicalIP": .string(logicalIP)])
+            guard let externalIP6 = uplink?.externalIP6 else {
+                let unusableIPv6 = addressed?.unusableIPv6
+                if unusableIPv6 == nil {
+                    logger.warning(
+                        "IPv6 SNAT skipped: no external_cidr6 configured on the OVN uplink",
+                        metadata: ["router": .string(routerName), "logicalIP": .string(logicalIP)])
+                }
                 // Drop any rule an earlier, since-removed v6 uplink left behind.
                 // Teardown can't: the plan still *wants* this rule (planning is
                 // pure and can't see the uplink config), so the stale rule is
@@ -472,11 +483,14 @@ extension NetworkServiceLinux: NetworkActuator {
                 // would otherwise have its hand-authored rule deleted on every
                 // reconcile.
                 try await removeManagedSNAT(router: routerName, logicalIP: logicalIP)
+                // Here the site does want IPv6, so the network must not look
+                // converged. Only this subnet's rule fails: IPv4 is already up.
+                if let unusableIPv6 { throw unusableIPv6 }
                 return
             }
             externalIP = externalIP6
         } else {
-            guard let externalIP4 = uplinkConfig?.externalIP else {
+            guard let externalIP4 = uplink?.externalIP else {
                 throw NetworkError.invalidConfiguration(
                     "SNAT for \(logicalIP) requested without a configured uplink external IP")
             }

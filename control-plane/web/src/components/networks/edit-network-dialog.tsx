@@ -15,8 +15,10 @@ import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { errorMessage } from "@/lib/errors";
 import { networksApi } from "@/lib/api/networks";
+import { changedFields } from "@/lib/changed-fields";
 import type { Network } from "@/types/api";
 import { toast } from "sonner";
+import { ExternalAccessField } from "./external-access-field";
 import {
   NetworkServicesFields,
   parseDhcpForm,
@@ -80,9 +82,18 @@ function EditNetworkForm({
   onUpdated?: () => void;
 }) {
   const [isLoading, setIsLoading] = useState(false);
+  // What the edit started from, so that saving sends only the user's changes.
+  const [initial] = useState(() => ({
+    gateway: network.gateway || undefined,
+    ...parseDhcpForm(dhcpFormFrom(network)),
+    externalAccess: network.externalAccess,
+    metadataEnabled: network.metadataEnabled,
+    resolverEnabled: network.resolverEnabled,
+  }));
   const [gateway, setGateway] = useState(network.gateway ?? "");
   const [enableIpv6, setEnableIpv6] = useState(false);
   const [dhcp, setDhcp] = useState<DhcpFormState>(() => dhcpFormFrom(network));
+  const [externalAccess, setExternalAccess] = useState(network.externalAccess);
   const [metadataEnabled, setMetadataEnabled] = useState(network.metadataEnabled);
   const [resolverEnabled, setResolverEnabled] = useState(network.resolverEnabled);
 
@@ -93,13 +104,16 @@ function EditNetworkForm({
     setIsLoading(true);
     try {
       await networksApi.update(network.id, {
-        gateway: gateway.trim() || undefined,
+        ...changedFields(initial, {
+          gateway: gateway.trim() || undefined,
+          ...parseDhcpForm(dhcp),
+          externalAccess,
+          metadataEnabled,
+          resolverEnabled,
+        }),
         // Adding IPv6 is always safe (existing NICs stay v4); the server
         // generates a ULA /64 and re-syncs agents.
         ipv6Enabled: enableIpv6 ? true : undefined,
-        ...parseDhcpForm(dhcp),
-        metadataEnabled,
-        resolverEnabled,
       });
       toast.success(`Network "${network.name}" updated`);
       onOpenChange(false);
@@ -134,7 +148,7 @@ function EditNetworkForm({
           />
         }
       >
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-4 sm:grid-cols-3">
           <Field
             id="editGateway"
             label="Gateway"
@@ -168,6 +182,13 @@ function EditNetworkForm({
               />
             </div>
           )}
+          <ExternalAccessField
+            checked={externalAccess}
+            onCheckedChange={setExternalAccess}
+          />
+          {externalAccess && network.uplinkWarning && (
+            <p className="text-xs text-warning text-pretty">{network.uplinkWarning}</p>
+          )}
         </div>
         <NetworkServicesFields
           dhcp={dhcp}
@@ -176,6 +197,7 @@ function EditNetworkForm({
           onResolverEnabledChange={setResolverEnabled}
           metadataEnabled={metadataEnabled}
           onMetadataEnabledChange={setMetadataEnabled}
+          resolverAddresses={network.resolverAddresses}
         />
       </DialogForm>
     </>

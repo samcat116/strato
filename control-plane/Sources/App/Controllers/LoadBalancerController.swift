@@ -43,7 +43,7 @@ struct LoadBalancerController: RouteCollection {
             query = query.filter(\.$project.$id == requestedProjectId)
         } else {
             let resolved = try await ProjectVisibility.resolve(on: req)
-            guard !resolved.reachesNoProject else { return paging.page([]) }
+            guard try await !resolved.listsNoRows(on: req) else { return paging.page([]) }
             if let candidates = resolved.candidateProjectIDs {
                 query = query.filter(\.$project.$id ~~ candidates)
             }

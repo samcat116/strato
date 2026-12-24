@@ -12,22 +12,16 @@ import AppTestSupport
 /// Organization create commits its whole bootstrap or nothing (STR-374).
 ///
 /// Each bootstrap table gets a failure injected through a PostgreSQL trigger,
-/// and each failure must leave no organization, membership, binding, claim,
+/// and each failure must leave no organization, membership, binding,
 /// project, security group or site behind, and must leave the name free for a
 /// retry. The ownerless-organization audit finds what the old shape left.
 @Suite("Organization Create Atomicity", .serialized, .postgresFixture)
 final class OrganizationCreateAtomicityTests {
 
-    private func withApp(
-        trustDomains: Bool = false, _ test: (Application) async throws -> Void
-    ) async throws {
+    private func withApp(_ test: (Application) async throws -> Void) async throws {
         let app = try await Application.makeForTesting()
         do {
             try await configure(app)
-            if trustDomains {
-                app.controlPlaneConfiguration = try await ControlPlaneConfiguration.load(
-                    environmentVariables: ["SPIRE_ORG_TRUST_DOMAINS_ENABLED": "true"], for: .testing)
-            }
             try await test(app)
         } catch {
             try await app.shutdownForTesting()
@@ -61,7 +55,7 @@ final class OrganizationCreateAtomicityTests {
     }
 
     private static let bootstrapTables = [
-        "organizations", "user_organizations", "role_bindings", "org_trust_domains", "projects",
+        "organizations", "user_organizations", "role_bindings", "projects",
         "security_groups", "security_group_rules", "sites",
     ]
 
@@ -97,51 +91,45 @@ final class OrganizationCreateAtomicityTests {
 
     @Test("A successful create commits the whole bootstrap")
     func successfulBootstrapIsComplete() async throws {
-        for trustDomains in [false, true] {
-            try await withApp(trustDomains: trustDomains) { app in
-                let (user, token) = try await makeCreator(app, "org-boot-ok")
-                let created = try await createOrganization(app, name: "Bootstrapped", token: token)
-                #expect(created.status == .ok)
-                let organizationID = try #require(created.id)
-                let userID = try user.requireID()
+        try await withApp { app in
+            let (user, token) = try await makeCreator(app, "org-boot-ok")
+            let created = try await createOrganization(app, name: "Bootstrapped", token: token)
+            #expect(created.status == .ok)
+            let organizationID = try #require(created.id)
+            let userID = try user.requireID()
 
-                #expect(
-                    try await UserOrganization.query(on: app.db)
-                        .filter(\.$organization.$id == organizationID).filter(\.$user.$id == userID).count() == 1)
-                let orgBindings = try await RoleBindingService.activeBindings(
-                    nodeType: .organization, nodeID: organizationID, on: app.db)
-                #expect(
-                    orgBindings.contains { $0.principalID == userID && $0.roleID == IAMRole.admin.seededID })
-                let project = try #require(
-                    try await Project.query(on: app.db).filter(\.$organization.$id == organizationID).first())
-                #expect(project.path == "/\(organizationID)/\(try project.requireID())")
-                let projectBindings = try await RoleBindingService.activeBindings(
-                    nodeType: .project, nodeID: try project.requireID(), on: app.db)
-                #expect(projectBindings.contains { $0.principalID == userID })
-                #expect(
-                    try await SecurityGroup.query(on: app.db)
-                        .filter(\.$project.$id == (try project.requireID())).filter(\.$isDefault == true)
-                        .count() == 1)
-                #expect(try await Site.query(on: app.db).filter(\.$organization.$id == organizationID).count() == 1)
-                #expect(
-                    try await OrgTrustDomain.query(on: app.db).filter(\.$organizationID == organizationID).count()
-                        == (trustDomains ? 1 : 0))
-                #expect(try await User.find(userID, on: app.db)?.currentOrganizationId == organizationID)
-                #expect(
-                    try await OrganizationOwnershipAudit.organizationsWithoutAdmin(on: app.db)
-                        .contains { $0.organizationID == organizationID } == false)
-            }
+            #expect(
+                try await UserOrganization.query(on: app.db)
+                    .filter(\.$organization.$id == organizationID).filter(\.$user.$id == userID).count() == 1)
+            let orgBindings = try await RoleBindingService.activeBindings(
+                nodeType: .organization, nodeID: organizationID, on: app.db)
+            #expect(
+                orgBindings.contains { $0.principalID == userID && $0.roleID == IAMRole.admin.seededID })
+            let project = try #require(
+                try await Project.query(on: app.db).filter(\.$organization.$id == organizationID).first())
+            #expect(project.path == "/\(organizationID)/\(try project.requireID())")
+            let projectBindings = try await RoleBindingService.activeBindings(
+                nodeType: .project, nodeID: try project.requireID(), on: app.db)
+            #expect(projectBindings.contains { $0.principalID == userID })
+            #expect(
+                try await SecurityGroup.query(on: app.db)
+                    .filter(\.$project.$id == (try project.requireID())).filter(\.$isDefault == true)
+                    .count() == 1)
+            #expect(try await Site.query(on: app.db).filter(\.$organization.$id == organizationID).count() == 1)
+            #expect(try await User.find(userID, on: app.db)?.currentOrganizationId == organizationID)
+            #expect(
+                try await OrganizationOwnershipAudit.organizationsWithoutAdmin(on: app.db)
+                    .contains { $0.organizationID == organizationID } == false)
         }
     }
 
     @Test(
         "A failure at any bootstrap step leaves nothing behind, and the name can be retried",
         arguments: [
-            ("user_organizations", false), ("role_bindings", false), ("org_trust_domains", true),
-            ("projects", false), ("security_groups", false), ("sites", false),
+            "user_organizations", "role_bindings", "projects", "security_groups", "sites",
         ])
-    func failedBootstrapLeavesNothing(table: String, trustDomains: Bool) async throws {
-        try await withApp(trustDomains: trustDomains) { app in
+    func failedBootstrapLeavesNothing(table: String) async throws {
+        try await withApp { app in
             let (user, token) = try await makeCreator(app, "org-boot-fail")
             let before = try await counts(app)
 

@@ -6,11 +6,14 @@ import { dnsApi, type DNSRecord, type DNSZone } from "@/lib/api/platform-service
 import { DNSRecordFormDialog } from "./dns-record-form-dialog";
 import { DNSZoneFormDialog } from "./dns-zone-form-dialog";
 import { DNSZoneNetworksCard } from "./dns-zone-networks-card";
+import { DNSZoneOutsideCard } from "./dns-zone-outside-card";
 
 const mocks = vi.hoisted(() => ({
   mutate: vi.fn((work: () => unknown) => work()),
   networks: { data: [] as unknown[] | undefined, error: null as Error | null, refetch: vi.fn() },
+  user: { isSystemAdmin: true },
 }));
+vi.mock("@/providers", () => ({ useAuth: () => ({ user: mocks.user }) }));
 vi.mock("@/lib/hooks", () => ({
   useNetworks: () => mocks.networks,
   usePermissions: (checks: { key: string }[]) => ({
@@ -28,6 +31,7 @@ const zone = {
   description: "Shared",
   projectId: "project-1",
   recordCount: 1,
+  inboundEnabled: false,
   networks: [
     { networkId: "net-1", networkName: "frontend", isPrimary: true },
     { networkId: "net-2", networkName: "backend", isPrimary: false },
@@ -43,6 +47,8 @@ const callbacks = () => ({ onClose: vi.fn(), onSaved: vi.fn() });
 beforeEach(() => {
   mocks.networks.data = [];
   mocks.networks.error = null;
+  mocks.user.isSystemAdmin = true;
+  vi.spyOn(dnsApi, "setInbound").mockResolvedValue(zone);
   vi.spyOn(dnsApi, "updateZone").mockResolvedValue(zone);
   vi.spyOn(dnsApi, "attachNetwork").mockResolvedValue(zone);
   vi.spyOn(dnsApi, "createRecord").mockResolvedValue({} as DNSRecord);
@@ -73,6 +79,43 @@ describe("DNSZoneFormDialog", () => {
     await waitFor(() =>
       expect(dnsApi.updateZone).toHaveBeenCalledWith("zone-1", { description: "" })
     );
+  });
+});
+
+describe("DNSZoneOutsideCard", () => {
+  const outside = () =>
+    screen.getByRole("switch", { name: "Resolve acme.internal from outside" });
+
+  it("lets a system administrator turn the zone on and off", async () => {
+    const onChanged = vi.fn();
+    const view = render(<DNSZoneOutsideCard zone={zone} onChanged={onChanged} />);
+    fireEvent.click(outside());
+    await waitFor(() =>
+      expect(dnsApi.setInbound).toHaveBeenCalledWith("zone-1", true)
+    );
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+
+    view.rerender(
+      <DNSZoneOutsideCard
+        zone={{ ...zone, inboundEnabled: true, inboundWarning: "No route to backend." }}
+        onChanged={onChanged}
+      />
+    );
+    expect(screen.getByText("No route to backend.")).toBeInTheDocument();
+    await waitFor(() => expect(outside()).toBeEnabled());
+    fireEvent.click(outside());
+    await waitFor(() =>
+      expect(dnsApi.setInbound).toHaveBeenLastCalledWith("zone-1", false)
+    );
+  });
+
+  it("is read-only for everyone else", () => {
+    mocks.user.isSystemAdmin = false;
+    render(<DNSZoneOutsideCard zone={zone} onChanged={vi.fn()} />);
+    expect(outside()).toBeDisabled();
+    expect(
+      screen.getByText(/A system administrator can change this\./)
+    ).toBeInTheDocument();
   });
 });
 

@@ -31,7 +31,7 @@ extension Agent {
         // No await before ownership is installed: concurrent start calls on
         // this actor must not both pass the startup guard.
         stateDirectoryLock = try AgentStateDirectoryLock(at: configuration.vmStoragePath)
-        try ManagedStatePermissions.migrate(at: configuration.vmStoragePath, legacyStagingRoot: NSTemporaryDirectory())
+        try ManagedStatePermissions.migrate(at: configuration.vmStoragePath)
 
         // Recover the workload manifest from a previous incarnation of this agent.
         // These workloads are not re-adopted here — the reconciler re-adopts them
@@ -40,11 +40,15 @@ extension Agent {
         let manifestLoad = manifestStore.load()
         if case .loaded(let entries, _) = manifestLoad {
             let qemuVMIds = Set(entries.compactMap { $0.value.hypervisorType == .qemu ? $0.key : nil })
-            try ManagedStatePermissions.migrate(
-                at: configuration.vmStoragePath, qemuVMIds: qemuVMIds, legacyStagingRoot: NSTemporaryDirectory())
+            try ManagedStatePermissions.migrate(at: configuration.vmStoragePath, qemuVMIds: qemuVMIds)
         }
         await applyManifestLoad(manifestLoad)
         applySnapshotInventory(snapshotRecordStore.load())
+        // Before anything can be converged: a VM here may be one this host has
+        // already handed over (STR-13).
+        let liveMigrations = makeLiveMigrationCoordinator()
+        await liveMigrations.loadJournal()
+        self.liveMigrations = liveMigrations
 
         // Simulation mode drives no real network backend. `NetworkOrchestrator`
         // already degrades to a no-op when `networkService` is nil, so
@@ -467,11 +471,10 @@ extension Agent {
 
         do {
             let spiffeClient = try createSPIFFEClient(config: spiffe)
-            // The control plane's trust domain, not necessarily our own: with
-            // per-org trust domains (issue #600) the agent is issued in
-            // `org-<id>.<platform>` while the control plane stays in the
-            // platform domain, so every peer verification has to select that
-            // domain's federated roots rather than the SVID's own bundle.
+            // The control plane's trust domain, not necessarily our own: a
+            // configured `controlPlaneSPIFFEID` may name another domain, and
+            // peer verification has to select that domain's federated roots
+            // rather than the SVID's own bundle.
             svidManager = SVIDManager(
                 client: spiffeClient,
                 logger: logger,
@@ -503,6 +506,9 @@ extension Agent {
         // heartbeats, and reconciliation consume only the last completed cache.
         startResourceTelemetryObservation()
         try await startDependencyObservation()
+
+        // Needs an identity to talk to the other host with, and the drivers.
+        await self.liveMigrations?.resume()
 
         // Begin draining inbound frames before the connection opens so the registration
         // response (and any early frames) are processed in order.
@@ -544,8 +550,7 @@ extension Agent {
     /// Establishes the first registered socket without treating a transient
     /// control-plane outage as a fatal agent startup error.
     func establishInitialControlPlaneConnection(_ client: WebSocketClient) async throws -> Bool {
-        var delaySeconds = 1.0
-        let maxDelaySeconds = 30.0
+        var backoff = ControlPlaneReconnectBackoff()
 
         while !shutdownRequested {
             _ = reconnectState.consumeStartupConnectionLoss()
@@ -569,13 +574,12 @@ extension Agent {
                     "Initial control-plane registration failed; retrying with backoff: \(error)")
                 await client.disconnect()
                 _ = reconnectState.consumeStartupConnectionLoss()
-                let jitter = Double.random(in: 0...(delaySeconds * 0.3))
                 do {
-                    try await Task.sleep(for: .seconds(delaySeconds + jitter))
+                    try await Task.sleep(for: backoff.delay())
                 } catch {
                     return false
                 }
-                delaySeconds = min(delaySeconds * 2, maxDelaySeconds)
+                backoff.recordFailure()
             }
         }
         return false
@@ -607,6 +611,8 @@ extension Agent {
         await messageQueue.closeAndDrain()
         await desiredStatePoller?.stop()
         desiredStatePoller = nil
+        // Its journal carries whatever was under way into the next process.
+        await liveMigrations?.stop()
 
         // Before anything else that can block: the listeners are separate
         // processes, and one left running would keep answering guests with

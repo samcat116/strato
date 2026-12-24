@@ -87,12 +87,12 @@ struct ResourceBindingCleanupTests {
                 .union(ResourceBindingCleanup.cascadingPrincipals.keys)
             for parent in parents {
                 let declared = declaredDescendants(of: parent)
-                let tables = try await cascadingTables(from: parent.table)
+                let tables = try await cascadingTables(from: try #require(parent.table))
 
                 // Only cascading children that are themselves bindable matter:
                 // a NIC or an interface-address row carries no bindings, so its
                 // removal orphans nothing.
-                let bindableChildren = IAMNodeType.allCases.filter { tables.contains($0.table) }
+                let bindableChildren = IAMNodeType.allCases.filter { $0.table.map(tables.contains) ?? false }
                 for child in bindableChildren {
                     #expect(
                         declared.contains(child),

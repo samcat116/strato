@@ -595,8 +595,8 @@ final class IAMAuthorizerBackstopTests {
         }
     }
 
-    @Test("requireSystemAdmin denies non-admins, marks the decision, and flags admins for audit")
-    func requireSystemAdminBranches() async throws {
+    @Test("requirePlatformAction denies non-admins, marks the decision, and flags admins for audit")
+    func requirePlatformActionBranches() async throws {
         try await withApp { app in
             let builder = TestDataBuilder(db: app.db)
             let user = try await builder.createUser(username: "rsa-user", email: "rsa-user@example.com")
@@ -607,7 +607,7 @@ final class IAMAuthorizerBackstopTests {
                 application: app, method: .GET, url: "/api/audit-events", on: app.eventLoopGroup.next())
             denied.auth.login(user)
             var thrown: (any Error)?
-            do { _ = try await denied.requireSystemAdmin() } catch { thrown = error }
+            do { _ = try await denied.requirePlatformAction("platform:readAuditEvents") } catch { thrown = error }
             #expect((thrown as? any AbortError)?.status == .forbidden)
             #expect(denied.iamAuthState.decisionEvaluated.withLockedValue { $0 })
             #expect(!denied.iamAuthState.adminPolicyUsed.withLockedValue { $0 })
@@ -615,13 +615,15 @@ final class IAMAuthorizerBackstopTests {
             let allowed = Request(
                 application: app, method: .GET, url: "/api/audit-events", on: app.eventLoopGroup.next())
             allowed.auth.login(admin)
-            _ = try await allowed.requireSystemAdmin()
+            _ = try await allowed.requirePlatformAction("platform:readAuditEvents")
             #expect(allowed.iamAuthState.adminPolicyUsed.withLockedValue { $0 })
 
             let anonymous = Request(
                 application: app, method: .GET, url: "/api/audit-events", on: app.eventLoopGroup.next())
             var anonThrown: (any Error)?
-            do { _ = try await anonymous.requireSystemAdmin() } catch { anonThrown = error }
+            do {
+                _ = try await anonymous.requirePlatformAction("platform:readAuditEvents")
+            } catch { anonThrown = error }
             #expect((anonThrown as? any AbortError)?.status == .unauthorized)
         }
     }
@@ -670,6 +672,8 @@ final class IAMAuthorizerBackstopTests {
         #expect(M.classify(path: "/api/projects/\(id)/images/\(id)/download") == .isPublic)
         #expect(M.classify(path: "/api/sandboxes/\(id)/snapshots/\(id)/artifacts/rootfs") == .isPublic)
         #expect(M.classify(path: "/agent/desired-state") == .isPublic)
+        #expect(M.classify(path: "/dns-export/zones") == .isPublic)
+        #expect(M.classify(path: "/dns-export/zones-other") == nil)
         #expect(M.classify(path: "/api/agent-enrollments/install") == .isPublic)
         #expect(M.classify(path: "/api/agent-enrollments/bootstrap") == .isPublic)
         // Matched exactly, not by prefix: neither a sibling under `/agent/` nor

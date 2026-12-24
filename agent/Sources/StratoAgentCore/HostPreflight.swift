@@ -380,7 +380,8 @@ public enum HostPreflight {
                     supportsVsock: hypervisor.supportsVsock,
                     supportsGuestExec: hypervisor.supportsGuestExec,
                     supportsVolumeIOLimits: hypervisor.supportsVolumeIoLimits,
-                    version: hypervisor.version
+                    version: hypervisor.version,
+                    supportsLiveMigration: false
                 )
             }
         }

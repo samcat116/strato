@@ -36,10 +36,16 @@ public enum ControlPlaneMain {
         // app.logger.debug("Tried to install SwiftNIO's EventLoopGroup as Swift's global concurrency executor", metadata: ["success": .stringConvertible(executorTakeoverSuccess)])
 
         do {
-            try await configure(
-                app,
-                resolvedConfiguration: controlPlaneConfiguration,
-                preparedObservability: observability)
+            if env.commandInput.arguments.first == DNSExportCommand.name {
+                try app.bootstrapFoundation(
+                    resolvedConfiguration: controlPlaneConfiguration, preparedObservability: observability)
+                app.asyncCommands.use(DNSExportCommand(), as: DNSExportCommand.name)
+            } else {
+                try await configure(
+                    app,
+                    resolvedConfiguration: controlPlaneConfiguration,
+                    preparedObservability: observability)
+            }
         } catch {
             app.logger.report(error: error)
             try? await app.asyncShutdown()

@@ -527,12 +527,8 @@ their authorized row sets in memory.
 - **Agents are keyed by full SPIFFE ID, never by bare name.** The connection
   map, the Valkey presence key and console/exec session ownership all use
   `spiffe://<trust-domain>/agent/<name>` (`AgentIdentity.key`), and
-  `agents`/`agent_enrollments` are unique on `(trust_domain, name)`. With one
-  trust domain this is invisible; with a trust domain per organization
-  ([per-org trust domains](#per-organization-trust-domains)) two tenants may
-  each enroll an `agent-1`, and a name-keyed map would hand one org's socket
-  the other's desired state. Bare names remain what logs and metric labels
-  show.
+  `agents`/`agent_enrollments` are unique on `(trust_domain, name)`. Bare names
+  remain what logs and metric labels show.
 - Message dispatch switches on the envelope type: registration, heartbeats,
   observed-state reports, console/exec/log frames (see
   [wire-protocol](./wire-protocol.md) for the catalog). There is no arm for
@@ -578,81 +574,28 @@ their authorized row sets in memory.
   organization whose projects still hold VMs or sandboxes used to succeed; it
   now returns 409 naming the projects that block it.
 
-## Per-organization trust domains
+## Trust domain
 
-Each organization is getting its own SPIFFE trust domain — and therefore its own
-SPIRE server — federated with the platform trust domain that holds the control
-plane's identities (umbrella issue #600). The trust boundary follows the org,
-not the site, so a compromised CA blast-radiuses to one tenant and org deletion
-becomes CA destruction.
+Every identity Strato issues, for the control plane, agents and guests, lives in
+one SPIFFE trust domain (`SPIRE_TRUST_DOMAIN`, default `strato.local`).
+`SPIREService` holds that domain's roots and refuses a certificate that names
+any other. Agents and enrollments still record their trust domain, and
+`(trust_domain, name)` is an agent's identity. If the configured domain changes,
+rows from the old one can't be enrolled or renewed, and their SPIRE entries can
+only be revoked with `?skipSpireDeprovision=true` after removing them out of
+band.
 
-**Currently shipped, and dormant behind `SPIRE_ORG_TRUST_DOMAINS_ENABLED`
-(default off):**
-
-- **`org_trust_domains`** (`Models/OrgTrustDomain.swift`) — one row per org:
-  the immutable domain string (`org-<shortid>.<platform-td>`, derived once from
-  the org UUID), a lifecycle `phase`, `generation`/`observed_generation`, the
-  server/bundle/node addresses, the cached `org_bundle_pem`, federation
-  checkpoints, and a `deleted_at` tombstone. The row deliberately carries **no
-  foreign key** to `organizations` and is not Fluent-soft-deletable: a
-  `deleting` row is the instruction to destroy the org's CA and must outlive —
-  and stay findable after — the organization it names.
-- **`SPIREService` holds a trust-domain-keyed bundle map, never a union.**
-  `validateCertificate` reads the leaf's SPIFFE ID *first*, uses its trust
-  domain to select that domain's roots, and verifies against those alone.
-  Verifying against a union would let any org's CA mint an identity in any
-  other org's domain, which is exactly what per-org domains exist to prevent.
-  It returns a `ValidatedSPIFFEIdentity { identity, organizationID? }`, threaded
-  through `AgentMTLSAuthenticator` to the agent WebSocket and the image /
-  snapshot download routes.
-- **Org resolution is a registry lookup that scopes a Cedar principal, never an
-  authorization claim** (see [iam](./iam.md), issue #491). The trust domain says
-  whose CA vouched for the identity; the decision is still Cedar's. At
-  registration it only supplies the owning scope when the enrollment carries
-  none, and refuses a node whose enrollment scope belongs to a different org
-  than its CA.
-- **Organization lifecycle hooks** (`Services/SPIFFE/OrgTrustDomainProvisioning.swift`)
-  claim the domain inside the org-create transaction and mark it `deleting` inside
-  the org-delete transaction. Only the claim is flag-gated; teardown is not, so
-  an organization created with the flag on and deleted with it off still records
-  the intent to destroy its CA rather than orphaning the row.
-
-- **Enrollment resolves to the owning org's SPIRE instance**
-  (`Services/SPIFFE/OrgSPIREClientRegistry.swift`, issue #615).
-  `AgentController.createEnrollment` asks the registry which instance owns the
-  enrollment scope's organization; a folder-scoped enrollment resolves to its
-  root org, because a folder has no CA of its own. A ready domain (`active`
-  *and* holding a cached bundle — the same gate `SPIREService` verifies
-  against) provisions against that org's own server, with the workload entry
-  carrying `federatesWith: [platform-td]` so the node's Workload API hands the
-  agent the platform roots it needs to verify the control plane at all. The
-  bootstrap command then names the org's node-attestation address and passes
-  `--control-plane-spiffe-id` explicitly, since an org-domain agent cannot
-  derive `spiffe://<platform-td>/control-plane` from its own domain.
-  - Organizations whose domain is not ready yet fall back to the platform
-    domain while `SPIRE_LEGACY_ENROLLMENTS` is not `false` (the default), which
-    is what keeps enrollment working for every org the reconciler has yet to
-    reach. Setting it to `false` makes "no new platform-domain agents"
-    enforceable (phase 7).
-  - **Deprovisioning resolves by trust domain, not by current organization.**
-    The enrollment/agent row records the domain that was actually provisioned,
-    while an agent's org can be reassigned afterwards — resolving a revocation
-    by scope would aim at the wrong server, delete nothing, and report success.
-    It also ignores the feature flag and accepts any phase: entries issued
-    while the flag was on must stay revocable after it is switched off, and a
-    domain being torn down is exactly when its entries most need removing.
-
-Provisioning the SPIRE instances, establishing federation and caching bundles is
-the reconciler's job and has not shipped yet (issue #614); until it does, no row
-ever reaches `active`, so the enrollment path above always takes the platform
-fallback.
+An earlier design gave each organization its own trust domain and SPIRE server
+(issue #600). The reconciler that would have activated those domains was never
+written, so the code for them was removed. The `org_trust_domains` table stays
+for STR-22, and nothing reads or writes it.
 
 ## Background work
 
 A single heartbeat-monitor loop in `AgentService` (30s tick, injectable for
 tests) runs, per tick: stale-agent detection (60s threshold, skipped when a
-live Valkey presence key exists), pub/sub subscription re-arming, and six
-sweeps — stuck convergence (STR-147),
+live Valkey presence key exists), pub/sub subscription re-arming, and seven
+sweeps — live migration deadlines (STR-13), stuck convergence (STR-147),
 steady-state divergence (STR-123), stranded volume attachments (STR-129), orphaned terminating resources
 (STR-144), expired sandboxes (TTL + retention reaping), and agent auto-update
 rollout.
@@ -669,6 +612,9 @@ conditional `UPDATE` on the convergence deadline. That is the ADR 0001
 multi-replica argument in miniature: coordination demoted from a correctness
 dependency to a latency optimization.
 
+The live migration sweep takes no lock either: it changes a migration only
+under that row's lock, so a second replica finds nothing left to do.
+
 The steady-state divergence sweep is also replica-local and lock-free. Its
 level-triggered count is harmless to repeat, and its only edge-triggered
 effect — the warning — is claimed through `divergence_detected_at` on the row.
@@ -677,6 +623,32 @@ Fire-and-forget work must go through `app.backgroundTasks.spawn { ... }`
 (`Services/BackgroundTaskRegistry.swift`) — shutdown drains the registry so
 in-flight DB writes finish before Fluent tears down its pools. This is also
 what makes the test harness safe.
+
+## Moving a running VM (STR-13)
+
+`LiveMigration/` holds the control plane's half of
+[ADR 0015](../adr/0015-agents-migrate-vms-directly.md). `POST
+/api/vms/:id/migrate` checks the VM, lets the scheduler choose among the
+suitable agents, reserves the VM's size there and writes a `vm_migrations` row.
+Everything after that is a function of what the two agents have reported:
+
+| Status | Meaning | Source is told | Target is told |
+| --- | --- | --- | --- |
+| `running` | The transfer is under way | `RUN` | `RUN` |
+| `cancelling` | A user or the deadline ended it; nobody knows the outcome yet | `CANCEL` | `CANCEL` |
+| `completing` | The target reported `ARRIVED` and owns the VM | `RELEASE_SOURCE` | `RUN` |
+| `reverting` | The target has none, or the source never handed over | `KEEP_SOURCE` | `CANCEL` |
+
+`succeeded`, `failed` and `cancelled` are final. `VMMigration.advance` is the
+only place that decides, and `VMMigrationService.apply` moves `hypervisorId` and
+the volumes' owner in the transaction that records `ARRIVED`.
+
+While a migration is active, `VMMigrationFreeze` keeps the rest of the control
+plane off the VM: `ObservedStateApplier` ignores what either agent reports about
+it and its volumes, the inventory guard does not count it, what is left on the
+source is not claimed as a stray workload, and `ResourceMutation.accept` and
+volume attachment answer `409`. An agent with an unfinished migration can't be
+deregistered, adopted from or moved to another site.
 
 ## Model and migration conventions
 
@@ -700,6 +672,12 @@ what makes the test harness safe.
   and never query live models in a migration — snapshot the columns in a
   private model instead. Migration ordering in `configure.swift` matters when
   models select newly added columns.
+- **Startup waits for Postgres** (`DatabaseStartupWait.swift`) for up to
+  `STRATO_DATABASE_STARTUP_TIMEOUT_SECONDS`, default 30, before the migration
+  phase. Docker ignores `depends_on` after a reboot, so the control plane often
+  starts first. Only failures that waiting can fix are retried: a wrong password
+  or a missing database still stops startup at once. This wait and the migration
+  lock's timeout below share the Helm chart's startup-probe budget.
 - **The migration phase is `SchemaMigrator`, not `app.autoMigrate()`**
   (`SchemaMigrator.swift`, STR-183). Fluent's own migrator takes no lock and
   wraps no transaction around a migration and the `_fluent_migrations` row that

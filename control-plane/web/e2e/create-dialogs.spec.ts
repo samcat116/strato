@@ -29,6 +29,16 @@ const images = [
     compatibleHypervisors: ["qemu"],
     artifacts: [{ kind: "disk-image", status: "ready" }],
   },
+  {
+    id: "image-2",
+    name: "microvm",
+    status: "ready",
+    architecture: "x86_64",
+    compatibleHypervisors: ["firecracker"],
+    defaultMemory: 2 * 1024 ** 3,
+    defaultCmdline: "console=ttyS0 image=1",
+    artifacts: [{ kind: "kernel", status: "ready" }, { kind: "rootfs", status: "ready" }],
+  },
 ];
 const organization = { id: "e2e-org", name: "Dialog tests", description: "", userRole: "admin" };
 
@@ -59,7 +69,7 @@ async function fixture(page: Page) {
     let items: unknown[] = [];
     if (url.pathname === "/api/organizations") items = [organization];
     else if (url.pathname.endsWith("/projects")) {
-      items = [{ id: "e2e-project", name: "platform", organizationId: "e2e-org", environments: ["development"], defaultEnvironment: "development" }];
+      items = [{ id: "e2e-project", name: "platform", organizationId: "e2e-org", environments: ["development", "production"], defaultEnvironment: "development" }];
     } else if (url.pathname.endsWith("/networks")) items = networks;
     else if (url.pathname.endsWith("/images")) items = images;
     else if (url.pathname.endsWith("/security-groups")) items = securityGroups;
@@ -98,8 +108,7 @@ test.describe("in a 1280×720 window", () => {
     { path: "/sites", button: "Create Site" },
     { path: "/projects", button: "Create Project" },
     { path: "/settings/api-keys", button: "Create API Key", submit: "Create Key" },
-    { path: "/settings/organization", button: "Add Provider", tab: "OIDC" },
-    { path: "/settings/organization", button: "Add Stream", tab: "SSF" },
+    { path: "/settings/organization", button: "Create Stream", tab: "SSF" },
     { path: "/settings/webhooks", button: "Create Webhook" },
   ]) {
     test(`${button} shows the whole form at once`, async ({ page }) => {
@@ -110,16 +119,22 @@ test.describe("in a 1280×720 window", () => {
     });
   }
 
-  test("every Create VM tab shows its whole form at once", async ({ page }) => {
-    await fixture(page);
-    const dialog = await openDialog(page, "/vms", "Create VM");
-    for (const tab of await dialog.getByRole("tab").all()) {
-      await tab.click();
-      await expect(tab).toHaveAttribute("aria-selected", "true");
-      await expect(dialog.getByRole("button", { name: "Create VM" })).toBeInViewport({ ratio: 1 });
-      expect(await scrolledParts(dialog), (await tab.textContent()) ?? "").toEqual([]);
-    }
-  });
+  for (const { path, button, tab: pageTab } of [
+    { path: "/vms", button: "Create VM" },
+    { path: "/images", button: "Add Image" },
+    { path: "/settings/organization", button: "Create Provider", tab: "OIDC" },
+  ]) {
+    test(`every ${button} tab shows its whole form at once`, async ({ page }) => {
+      await fixture(page);
+      const dialog = await openDialog(page, path, button, pageTab);
+      for (const tab of await dialog.getByRole("tab").all()) {
+        await tab.click();
+        await expect(tab).toHaveAttribute("aria-selected", "true");
+        await expect(dialog.locator("button[type=submit]")).toBeInViewport({ ratio: 1 });
+        expect(await scrolledParts(dialog), (await tab.textContent()) ?? "").toEqual([]);
+      }
+    });
+  }
 });
 
 test("a rejected VM returns to the tab and field that need attention", async ({ page }) => {
@@ -140,6 +155,73 @@ test("the network chosen on General is the VM's first interface", async ({ page 
   await dialog.getByLabel("Network", { exact: true }).selectOption("net-1");
   await dialog.getByRole("tab", { name: "Networking" }).click();
   await expect(dialog.getByRole("combobox").first()).toHaveValue("net-1");
+});
+
+test("a VM's maximum size can't be below the size it starts with", async ({ page }) => {
+  const { writes } = await fixture(page);
+  const dialog = await openDialog(page, "/vms", "Create VM");
+  await dialog.getByLabel("Name", { exact: true }).fill("web-1");
+  await dialog.getByLabel("Disk Image").selectOption("image-1");
+  await dialog.getByLabel("Network", { exact: true }).selectOption("net-1");
+  await dialog.getByRole("tab", { name: "Compute & Storage" }).click();
+  await dialog.getByLabel("Maximum CPU (optional)").fill("8");
+  await dialog.getByLabel("Maximum memory (GiB, optional)").fill("2");
+  await dialog.getByRole("button", { name: "Create VM" }).click();
+
+  await expect(page.getByText("Maximum memory must be a whole number from 4 to 65536")).toBeVisible();
+  await expect(dialog.getByLabel("Maximum memory (GiB, optional)")).toBeFocused();
+  expect(writes).toEqual([]);
+
+  await dialog.getByLabel("Maximum memory (GiB, optional)").fill("16");
+  const request = page.waitForRequest((candidate) => candidate.method() === "POST" && candidate.url().endsWith("/api/vms"));
+  await dialog.getByRole("button", { name: "Create VM" }).click();
+  expect((await request).postDataJSON()).toMatchObject({ cpu: 2, maxCpu: 8, memory: 4 * 1024 ** 3, maxMemory: 16 * 1024 ** 3 });
+});
+
+test("a VM is created in the chosen environment", async ({ page }) => {
+  await fixture(page);
+  const dialog = await openDialog(page, "/vms", "Create VM");
+  await expect(dialog.getByLabel("Environment")).toHaveValue("development");
+  await dialog.getByLabel("Environment").selectOption("production");
+  await dialog.getByLabel("Name", { exact: true }).fill("web-1");
+  await dialog.getByLabel("Disk Image").selectOption("image-1");
+  await dialog.getByLabel("Network", { exact: true }).selectOption("net-1");
+  await dialog.getByRole("tab", { name: "Compute & Storage" }).click();
+  await expect(dialog.getByLabel("Kernel command line (optional)")).toHaveCount(0);
+  const request = page.waitForRequest((candidate) => candidate.method() === "POST" && candidate.url().endsWith("/api/vms"));
+  await dialog.getByRole("button", { name: "Create VM" }).click();
+  const body = (await request).postDataJSON();
+  expect(body).toMatchObject({ environment: "production" });
+  expect(body).not.toHaveProperty("cmdline");
+});
+
+test("a Firecracker VM can replace its image's kernel command line", async ({ page }) => {
+  await fixture(page);
+  const dialog = await openDialog(page, "/vms", "Create VM");
+  await dialog.getByLabel("Name", { exact: true }).fill("micro-1");
+  await dialog.getByLabel("Disk Image").selectOption("image-2");
+  await expect(dialog.getByLabel("Memory (GiB)")).toHaveValue("2");
+  await dialog.getByLabel("Network", { exact: true }).selectOption("net-1");
+  await dialog.getByRole("tab", { name: "Compute & Storage" }).click();
+  const cmdline = dialog.getByLabel("Kernel command line (optional)");
+  await expect(cmdline).toHaveAttribute("placeholder", "console=ttyS0 image=1");
+  await cmdline.fill("console=ttyS0 quiet");
+  const request = page.waitForRequest((candidate) => candidate.method() === "POST" && candidate.url().endsWith("/api/vms"));
+  await dialog.getByRole("button", { name: "Create VM" }).click();
+  expect((await request).postDataJSON()).toMatchObject({ cmdline: "console=ttyS0 quiet", memory: 2 * 1024 ** 3 });
+});
+
+test("a volume is created with its environment and I/O limits", async ({ page }) => {
+  await fixture(page);
+  const dialog = await openDialog(page, "/storage/volumes", "Create Volume");
+  await dialog.getByLabel("Name", { exact: true }).fill("data");
+  await expect(dialog.getByLabel("Environment")).toHaveValue("development");
+  await dialog.getByLabel("Environment").selectOption("production");
+  await dialog.getByLabel("Operations per second").fill("500");
+  await dialog.getByLabel("Throughput (MiB/s)").fill("2");
+  const request = page.waitForRequest((candidate) => candidate.method() === "POST" && candidate.url().endsWith("/api/volumes"));
+  await dialog.getByRole("button", { name: "Create Volume" }).click();
+  expect((await request).postDataJSON()).toMatchObject({ environment: "production", iopsTotal: 500, bpsTotal: 2 * 1024 ** 2 });
 });
 
 test("Create VM locks its fields while the request is in flight", async ({ page }) => {

@@ -2,24 +2,6 @@ import Configuration
 import Foundation
 import Vapor
 
-/// One operator-facing configuration setting. The registry is deliberately
-/// data, not documentation assembled at call sites, so the deployment reference
-/// can be generated without rediscovering defaults and accepted values.
-struct ControlPlaneConfigurationEntry: Equatable, Sendable {
-    enum ValueType: String, Sendable {
-        case boolean
-        case integer
-        case number
-        case string
-    }
-
-    let name: String
-    let valueType: ValueType
-    let defaultValue: String?
-    let acceptedValues: String
-    let isSecret: Bool
-}
-
 enum ControlPlaneBoolKey: String, CaseIterable, Sendable {
     case sandboxIdleSuspendEnabled = "SANDBOX_IDLE_SUSPEND_ENABLED"
     case observedInventoryAllowBulkLoss = "OBSERVED_INVENTORY_ALLOW_BULK_LOSS"
@@ -43,8 +25,6 @@ enum ControlPlaneBoolKey: String, CaseIterable, Sendable {
     case ssfAllowUnverifiedTokens = "SSF_ALLOW_UNVERIFIED_TOKENS"
     case ssfPollEnabled = "SSF_POLL_ENABLED"
     case spireEnabled = "SPIRE_ENABLED"
-    case spireLegacyEnrollments = "SPIRE_LEGACY_ENROLLMENTS"
-    case spireOrgTrustDomainsEnabled = "SPIRE_ORG_TRUST_DOMAINS_ENABLED"
     case spiffeJWTSVIDAuthEnabled = "SPIFFE_JWT_SVID_AUTH_ENABLED"
 
     func defaultValue(for environment: Environment) -> Bool? {
@@ -58,12 +38,11 @@ enum ControlPlaneBoolKey: String, CaseIterable, Sendable {
         case .outboundFetchAllowPrivateHosts, .imageFetchAllowPrivateHosts:
             nil
         case .runMigrations, .selfRegistrationEnabled, .rateLimitTrustForwardedFor,
-            .auditEnabled, .otelMetricsEnabled, .otelLogsEnabled, .otelTracesEnabled,
-            .spireLegacyEnrollments:
+            .auditEnabled, .otelMetricsEnabled, .otelLogsEnabled, .otelTracesEnabled:
             true
         case .sandboxIdleSuspendEnabled, .observedInventoryAllowBulkLoss, .httpTLSEnabled, .auditIncludeReads,
             .ssfAllowUnverifiedTokens,
-            .imageS3VirtualHostStyle, .spireEnabled, .spireOrgTrustDomainsEnabled,
+            .imageS3VirtualHostStyle, .spireEnabled,
             .spiffeJWTSVIDAuthEnabled:
             false
         }
@@ -189,6 +168,7 @@ enum ControlPlaneIntKey: String, CaseIterable, Sendable {
 }
 
 enum ControlPlaneDoubleKey: String, CaseIterable, Sendable {
+    case databaseStartupTimeoutSeconds = "STRATO_DATABASE_STARTUP_TIMEOUT_SECONDS"
     case migrationLockTimeoutSeconds = "STRATO_MIGRATION_LOCK_TIMEOUT_SECONDS"
     case migrationLockPollSeconds = "STRATO_MIGRATION_LOCK_POLL_SECONDS"
     case siteControllerOfflineGraceSeconds = "SITE_CONTROLLER_OFFLINE_GRACE_SECONDS"
@@ -197,6 +177,9 @@ enum ControlPlaneDoubleKey: String, CaseIterable, Sendable {
 
     var defaultValue: Double {
         switch self {
+        // With the migration lock's 240 s, still inside the Helm chart's
+        // five-minute startup probe.
+        case .databaseStartupTimeoutSeconds: 30
         case .migrationLockTimeoutSeconds: 240
         case .migrationLockPollSeconds: 2
         case .siteControllerOfflineGraceSeconds: 300
@@ -262,6 +245,7 @@ enum ControlPlaneStringKey: String, CaseIterable, Sendable {
     case stratoSecretEncryptionKeysPrevious = "STRATO_SECRET_ENCRYPTION_KEYS_PREVIOUS"
     case iamDecisionLogMaxConcurrency = "IAM_DECISION_LOG_MAX_CONCURRENCY"
     case iamSymCCSolverPath = "IAM_SYMCC_SOLVER_PATH"
+    case dnsExportToken = "DNS_EXPORT_TOKEN"
 
     func defaultValue(for environment: Environment) -> String? {
         switch self {
@@ -294,7 +278,7 @@ enum ControlPlaneStringKey: String, CaseIterable, Sendable {
             .spiffeJWTAudience, .spireMetricsPrometheusURL, .guestIdentityAudiences,
             .ssfTransmitterAllowedHosts, .ssfTransmitterAllowedSuffixes, .ssfCallbackBaseURL,
             .stratoSecretEncryptionKey, .stratoSecretEncryptionKeysPrevious,
-            .iamDecisionLogMaxConcurrency, .iamSymCCSolverPath:
+            .iamDecisionLogMaxConcurrency, .iamSymCCSolverPath, .dnsExportToken:
             nil
         }
     }
@@ -319,7 +303,7 @@ enum ControlPlaneStringKey: String, CaseIterable, Sendable {
         switch self {
         case .databasePassword, .valkeyPassword, .sessionValkeyPassword,
             .imageS3AccessKeyID, .imageS3SecretAccessKey, .imageS3SessionToken,
-            .stratoSecretEncryptionKey, .stratoSecretEncryptionKeysPrevious:
+            .stratoSecretEncryptionKey, .stratoSecretEncryptionKeysPrevious, .dnsExportToken:
             true
         default:
             false
@@ -544,48 +528,6 @@ struct ControlPlaneConfiguration: Sendable {
         isConfigured(key.rawValue) ? strings[key] : nil
     }
     func isConfigured(_ name: String) -> Bool { configuredNames.contains(name.uppercased()) }
-
-    static func registry(for environment: Environment) -> [ControlPlaneConfigurationEntry] {
-        let bools = ControlPlaneBoolKey.allCases.map { key in
-            ControlPlaneConfigurationEntry(
-                name: key.rawValue,
-                valueType: .boolean,
-                defaultValue: key.defaultValue(for: environment).map(String.init),
-                acceptedValues: "true, false, yes, no, 1, 0 (case-insensitive)",
-                isSecret: false)
-        }
-        let ints = ControlPlaneIntKey.allCases.map { key in
-            let accepted: String
-            if let range = key.validRange {
-                accepted = "integer from \(range.lowerBound) through \(range.upperBound)"
-            } else {
-                accepted = "integer"
-            }
-            return ControlPlaneConfigurationEntry(
-                name: key.rawValue,
-                valueType: .integer,
-                defaultValue: key.defaultValue().map(String.init),
-                acceptedValues: accepted,
-                isSecret: false)
-        }
-        let doubles = ControlPlaneDoubleKey.allCases.map { key in
-            ControlPlaneConfigurationEntry(
-                name: key.rawValue,
-                valueType: .number,
-                defaultValue: String(key.defaultValue),
-                acceptedValues: key.validRangeDescription,
-                isSecret: false)
-        }
-        let strings = ControlPlaneStringKey.allCases.map { key in
-            ControlPlaneConfigurationEntry(
-                name: key.rawValue,
-                valueType: .string,
-                defaultValue: key.defaultValue(for: environment),
-                acceptedValues: key.allowedValues?.sorted().joined(separator: ", ") ?? "string",
-                isSecret: key.isSecret)
-        }
-        return (bools + ints + doubles + strings).sorted { $0.name < $1.name }
-    }
 }
 
 enum ControlPlaneConfigurationError: Error, CustomStringConvertible {

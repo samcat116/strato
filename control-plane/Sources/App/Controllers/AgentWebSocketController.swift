@@ -177,10 +177,10 @@ struct AgentWebSocketController: RouteCollection {
             }
 
             do {
-                _ = try await spireService.validateAgentIdentity(verified.identity)
-                guard let identity = verified.identity.agentIdentity else {
+                _ = try await spireService.validateAgentIdentity(verified)
+                guard let identity = verified.agentIdentity else {
                     throw SPIREServiceError.certificateValidationFailed(
-                        "SPIFFE ID is not an agent identity: \(verified.identity.uri)")
+                        "SPIFFE ID is not an agent identity: \(verified.uri)")
                 }
                 // The workload registry is authoritative for the mapping
                 // (issue #491): a URI registered to a different principal is
@@ -190,18 +190,16 @@ struct AgentWebSocketController: RouteCollection {
                 req.logger.info(
                     "Agent authenticated via XFCC header (Envoy mTLS)",
                     metadata: [
-                        "strato.agent.identity": .string(verified.identity.uri),
+                        "strato.agent.identity": .string(verified.uri),
                         "strato.agent.name": .string(identity.name),
-                        "organizationId": .string(verified.organizationID?.uuidString ?? "platform"),
                     ])
 
                 // Continue with WebSocket setup using the validated identity.
-                // The socket is keyed by the full SPIFFE ID, not the bare name:
-                // two organizations may each enroll an `agent-1` once per-org
-                // trust domains are on (issue #613).
+                // The socket is keyed by the full SPIFFE ID, not the bare name,
+                // which is unique only within a trust domain (issue #613).
                 setupWebSocketConnection(
                     req: req, ws: ws,
-                    agent: AuthenticatedAgent(identity: identity, organizationID: verified.organizationID),
+                    agent: AuthenticatedAgent(identity: identity),
                     authMethod: "mTLS-XFCC", state: state)
             } catch {
                 req.logger.error("SPIFFE ID validation failed: \(error)")
@@ -295,8 +293,7 @@ struct AgentWebSocketController: RouteCollection {
                     // enrollment row, resolved inside registerAgent: an SVID
                     // authenticates the node's identity but carries neither.
                     let agentUUID = try await req.agentService.registerAgent(
-                        message, identity: agent.identity,
-                        identityOrganizationID: agent.organizationID, inventorySessionID: inventorySessionID)
+                        message, identity: agent.identity, inventorySessionID: inventorySessionID)
 
                     // Send registration response with the assigned UUID
                     let response = AgentRegisterResponseMessage(
@@ -457,37 +454,22 @@ struct AgentWebSocketController: RouteCollection {
 
             case .guestExecStarted:
                 let message = try envelope.decode(as: GuestExecStartedMessage.self)
-                if !(await req.vmCommandExecutionService.handleStarted(
-                    sessionId: message.sessionID, fromAgentKey: agentKey))
-                {
-                    await req.guestExecSessionManager.handleStarted(
-                        sessionId: message.sessionID, fromAgentKey: agentKey)
-                }
+                await req.guestExecSessionManager.handleStarted(
+                    sessionId: message.sessionID, fromAgentKey: agentKey)
 
             case .guestExecOutput:
                 let message = try envelope.decode(as: GuestExecOutputMessage.self)
                 if message.hasData {
-                    let data = message.data
-                    if !(await req.vmCommandExecutionService.handleOutput(
+                    req.guestExecSessionManager.handleOutput(
                         sessionId: message.sessionID, fromAgentKey: agentKey,
-                        stream: message.stream, data: data))
-                    {
-                        req.guestExecSessionManager.handleOutput(
-                            sessionId: message.sessionID, fromAgentKey: agentKey,
-                            stream: message.stream, data: data)
-                    }
+                        stream: message.stream, data: message.data)
                 }
 
             case .guestExecExit:
                 let message = try envelope.decode(as: GuestExecExitMessage.self)
-                if !(await req.vmCommandExecutionService.handleExit(
+                await req.guestExecSessionManager.handleExit(
                     sessionId: message.sessionID, fromAgentKey: agentKey,
-                    exitCode: Int(message.exitCode)))
-                {
-                    await req.guestExecSessionManager.handleExit(
-                        sessionId: message.sessionID, fromAgentKey: agentKey,
-                        exitCode: Int(message.exitCode))
-                }
+                    exitCode: Int(message.exitCode))
 
             case .guestExecClosed:
                 let message = try envelope.decode(as: GuestExecClosedMessage.self)

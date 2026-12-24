@@ -136,6 +136,10 @@ struct VMController: RouteCollection {
             vm.post("restart", use: restart).supportsIdempotency()
             vm.post("pause", use: pause).supportsIdempotency()
             vm.post("resume", use: resume).supportsIdempotency()
+            vm.post("migrate", use: migrate)
+            vm.get("migrations", use: listMigrations)
+            vm.get("migrations", ":migrationID", use: showMigration)
+            vm.post("migrations", ":migrationID", "cancel", use: cancelMigration)
             vm.get("status", use: status)
             vm.get("operations", use: listOperations)
             vm.post("exec", use: exec)
@@ -1004,6 +1008,7 @@ struct VMController: RouteCollection {
                 nextTags != committed.tags
                 || nextAuthorizedKeys != committed.effectiveSSHAuthorizedKeys
             guard changed else { return (committed, false) }
+            try await VMMigrationFreeze.requireSettled(vmID: vmID, on: db)
 
             committed.tags = nextTags
             committed.setSSHAuthorizedKeys(nextAuthorizedKeys)

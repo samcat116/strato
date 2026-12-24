@@ -613,6 +613,99 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/vms/{vmID}/migrate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The virtual machine's id. */
+                vmID: components["parameters"]["VMID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move a running virtual machine to another host
+         * @description Live-migrates a running QEMU VM to another agent of its site. The guest keeps running and pauses only for the final hand-over. No disk is copied, so every volume of the VM must be in a Ceph pool, and both agents must support live migration and have the same CPU model. Without a request body the scheduler chooses the agent. A VM that cannot move, or an agent that cannot take it, is refused with `409` and the reason. Asynchronous: poll the returned migration until its `status` is `succeeded`, `failed` or `cancelled`. Until then other changes to the VM and its volumes are refused with `409`.
+         */
+        post: operations["migrateVM"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vms/{vmID}/migrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The virtual machine's id. */
+                vmID: components["parameters"]["VMID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List a virtual machine's moves between hosts
+         * @description Newest first.
+         */
+        get: operations["listVMMigrations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vms/{vmID}/migrations/{migrationID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The virtual machine's id. */
+                vmID: components["parameters"]["VMID"];
+                /** @description The migration's id. */
+                migrationID: components["parameters"]["VMMigrationID"];
+            };
+            cookie?: never;
+        };
+        /** Show one of a virtual machine's moves */
+        get: operations["getVMMigration"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vms/{vmID}/migrations/{migrationID}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The virtual machine's id. */
+                vmID: components["parameters"]["VMID"];
+                /** @description The migration's id. */
+                migrationID: components["parameters"]["VMMigrationID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a virtual machine's move
+         * @description Asks both hosts to stop. A cancel can come too late: a guest that is already running on the target stays there and the migration ends as `succeeded`. Cancelling one that has already moved is refused with `409`.
+         */
+        post: operations["cancelVMMigration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/vms/{vmID}/snapshots": {
         parameters: {
             query?: never;
@@ -2009,7 +2102,7 @@ export interface paths {
         get: operations["getDNSZone"];
         /**
          * Update a DNS zone's name or description
-         * @description Renaming a zone moves every record in it, derived and authored alike.
+         * @description Renaming a zone moves every record in it, derived and authored alike. Refused with `409` while the zone is on for outside clients.
          */
         put: operations["updateDNSZone"];
         post?: never;
@@ -2018,6 +2111,29 @@ export interface paths {
          * @description Refused while any network is attached; detach first, so losing resolution is always an explicit act. Records cascade with the zone.
          */
         delete: operations["deleteDNSZone"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/dns-zones/{zoneId}/inbound": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The DNS zone's id. */
+                zoneId: components["parameters"]["DNSZoneID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Choose whether outside clients can resolve a zone
+         * @description Turns resolution of this zone from outside the overlay on or off. Idempotent. Requires a system administrator, because outside clients share one namespace: turning a zone on is refused with `409` while another project's zone is on under the same name, or under a parent or child of it. A change is recorded as a `dns.inbound_enabled` or `dns.inbound_disabled` audit event.
+         */
+        put: operations["setDNSZoneInbound"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3143,13 +3259,13 @@ export interface paths {
         };
         /**
          * List groups
-         * @description Returns every group in the organization, sorted by name, with member counts.
+         * @description Requires `group:read` on the organization. Returns every group, sorted by name, with member counts.
          */
         get: operations["listGroups"];
         put?: never;
         /**
          * Create a group
-         * @description Organization admins only. Group names must be unique within the organization.
+         * @description Requires `group:manage` on the organization. Group names must be unique within the organization.
          */
         post: operations["createGroup"];
         delete?: never;
@@ -3170,17 +3286,20 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Get a group */
+        /**
+         * Get a group
+         * @description Requires `group:read` on the organization.
+         */
         get: operations["getGroup"];
         /**
          * Update a group
-         * @description Organization admins only. Only `name` and `description` are mutable.
+         * @description Requires `group:manage` on the organization. Only `name` and `description` are mutable.
          */
         put: operations["updateGroup"];
         post?: never;
         /**
          * Delete a group
-         * @description Organization admins only. Memberships are removed along with the group.
+         * @description Requires `group:manage` on the organization. Memberships are removed along with the group.
          */
         delete: operations["deleteGroup"];
         options?: never;
@@ -3200,17 +3319,20 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** List group members */
+        /**
+         * List group members
+         * @description Requires `group:read` on the organization.
+         */
         get: operations["listGroupMembers"];
         put?: never;
         /**
          * Add members to a group
-         * @description Organization admins only. Users that are not members of the owning organization are skipped rather than failing the request, so a 200 does not guarantee every id in `userIds` was added.
+         * @description Requires `group:manage` on the organization. Users that are not members of the owning organization are skipped rather than failing the request, so a 200 does not guarantee every id in `userIds` was added.
          */
         post: operations["addGroupMembers"];
         /**
          * Remove members from a group
-         * @description Organization admins only. Removals are idempotent — ids that are not members are ignored.
+         * @description Requires `group:manage` on the organization. Removals are idempotent — ids that are not members are ignored.
          */
         delete: operations["removeGroupMembers"];
         options?: never;
@@ -3237,7 +3359,7 @@ export interface paths {
         post?: never;
         /**
          * Remove one member from a group
-         * @description Organization admins only. Idempotent — removing a non-member still returns 200.
+         * @description Requires `group:manage` on the organization. Idempotent — removing a non-member still returns 200.
          */
         delete: operations["removeGroupMember"];
         options?: never;
@@ -3440,7 +3562,7 @@ export interface paths {
         };
         /**
          * List the caller's projects
-         * @description Every project in the organizations the caller belongs to, including projects nested under folders (organizational units), sorted by name.
+         * @description Every project the caller can read, including projects nested under folders (organizational units), sorted by name. A role on a project, or on a folder or organization above it, is what makes it readable.
          */
         get: operations["listProjects"];
         put?: never;
@@ -3785,13 +3907,13 @@ export interface paths {
         };
         /**
          * List a project's registry pull secrets
-         * @description Metadata only — the secret value is never returned.
+         * @description Requires `registrycredential:read` on the project. Metadata only — the secret value is never returned.
          */
         get: operations["listRegistryPullSecrets"];
         put?: never;
         /**
          * Add a registry pull secret to a project
-         * @description Requires project admin. The registry host is normalized the same way image references are (scheme and path stripped, Docker Hub aliases collapsed to `docker.io`); a project may hold only one credential per normalized host.
+         * @description Requires `registrycredential:manage` on the project. The registry host is normalized the same way image references are (scheme and path stripped, Docker Hub aliases collapsed to `docker.io`); a project may hold only one credential per normalized host.
          */
         post: operations["createRegistryPullSecret"];
         delete?: never;
@@ -3815,13 +3937,13 @@ export interface paths {
         get?: never;
         /**
          * Rotate a registry pull secret
-         * @description Requires project admin. The registry host is immutable; omitting `secret` keeps the stored value.
+         * @description Requires `registrycredential:manage` on the project. The registry host is immutable; omitting `secret` keeps the stored value.
          */
         put: operations["updateRegistryPullSecret"];
         post?: never;
         /**
          * Delete a registry pull secret
-         * @description Requires project admin. Subsequent pulls for that registry become anonymous.
+         * @description Requires `registrycredential:manage` on the project. Subsequent pulls for that registry become anonymous.
          */
         delete: operations["deleteRegistryPullSecret"];
         options?: never;
@@ -4205,6 +4327,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agents/{agentId}/actions/renew-credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The agent's id. */
+                agentId: components["parameters"]["AgentID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Renew an agent's node credentials
+         * @description Lets a registered node attest to SPIRE again. A node that was offline for longer than its SPIRE certificate lasts cannot rejoin by itself, because its join token works only once. Returns a `bootstrapCommand` to run on that node within an hour. It replaces the node's SPIRE identity and restarts its agents, and changes nothing else on the host.
+         *
+         *     The agent record and its workload placements are kept. Nothing changes in SPIRE until the command runs, at which point the node's previous identity stops working. Calling this again invalidates a command that has not been run. Requires `agent:renewCredentials`, which only system admins have unless a custom role grants it, and system admin while the agent hosts foreign-organization workloads.
+         */
+        post: operations["renewAgentCredentials"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agents/{agentId}/actions/update": {
         parameters: {
             query?: never;
@@ -4310,6 +4457,33 @@ export interface paths {
          * @description Refused with `409` while any agent, logical network, or floating IP pool still references the site. Requires `manage` on the site.
          */
         delete: operations["deleteSite"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sites/{siteId}/uplink-addresses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get the uplink addresses of a site's project routers
+         * @description Each project with external access at the site has one router, and its address here is the next hop for static routes to the project's private subnets. Requires `manage` on the site.
+         */
+        get: operations["getSiteUplinkAddresses"];
+        /**
+         * Set the range a site's project routers get uplink addresses from
+         * @description Full-replace semantics: an omitted range is removed, and the routers go back to sharing the address in the agent's `[ovn_uplink]` configuration. The range must be a part of the provider subnet that nothing else uses. It may lie inside a floating IP pool, which then stops allocating from it. Addresses that still fit are kept. Routers whose address changes drop their open connections. Refused with `409` when the range has too few addresses for the projects already at the site. Requires `manage` on the site.
+         */
+        put: operations["updateSiteUplinkAddresses"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -5225,13 +5399,13 @@ export interface paths {
         };
         /**
          * List an organization's SCIM tokens
-         * @description Requires organization admin (or system admin). Only the token prefix is returned; the secret is shown once at creation.
+         * @description Requires `scim:read` on the organization. Only the token prefix is returned; the secret is shown once at creation.
          */
         get: operations["listSCIMTokens"];
         put?: never;
         /**
          * Create a SCIM token
-         * @description Requires organization admin. The response is the only time the full `scim_`-prefixed token value is returned.
+         * @description Requires `scim:manage` on the organization. The response is the only time the full `scim_`-prefixed token value is returned.
          */
         post: operations["createSCIMToken"];
         delete?: never;
@@ -5252,20 +5426,23 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Get a SCIM token */
+        /**
+         * Get a SCIM token
+         * @description Requires `scim:read` on the organization.
+         */
         get: operations["getSCIMToken"];
         put?: never;
         post?: never;
         /**
          * Delete a SCIM token
-         * @description Requires organization admin. Revokes the token immediately.
+         * @description Requires `scim:manage` on the organization. Revokes the token immediately.
          */
         delete: operations["deleteSCIMToken"];
         options?: never;
         head?: never;
         /**
          * Update a SCIM token
-         * @description Only `name` and `isActive` are mutable. Requires organization admin.
+         * @description Only `name` and `isActive` are mutable. Requires `scim:manage` on the organization.
          */
         patch: operations["updateSCIMToken"];
         trace?: never;
@@ -5493,13 +5670,13 @@ export interface paths {
         };
         /**
          * List an organization's Shared Signals streams
-         * @description Requires organization membership.
+         * @description Requires `ssf:read` on the organization.
          */
         get: operations["listSSFStreams"];
         put?: never;
         /**
          * Create a Shared Signals stream
-         * @description Requires organization admin. Records the transmitter configuration only; the stream is created at the transmitter by the separate `register` call.
+         * @description Requires `ssf:manage` on the organization. Records the transmitter configuration only; the stream is created at the transmitter by the separate `register` call.
          */
         post: operations["createSSFStream"];
         delete?: never;
@@ -5520,17 +5697,20 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Get a Shared Signals stream */
+        /**
+         * Get a Shared Signals stream
+         * @description Requires `ssf:read` on the organization.
+         */
         get: operations["getSSFStream"];
         /**
          * Update a Shared Signals stream
-         * @description Requires organization admin. Omitted fields are left unchanged. The transmitter URL and delivery method are immutable.
+         * @description Requires `ssf:manage` on the organization. Omitted fields are left unchanged. The transmitter URL and delivery method are immutable.
          */
         put: operations["updateSSFStream"];
         post?: never;
         /**
          * Delete a Shared Signals stream
-         * @description Requires organization admin. Best-effort deletes the stream at the transmitter before removing the local record.
+         * @description Requires `ssf:manage` on the organization. Best-effort deletes the stream at the transmitter before removing the local record.
          */
         delete: operations["deleteSSFStream"];
         options?: never;
@@ -5554,7 +5734,7 @@ export interface paths {
         put?: never;
         /**
          * Register a stream at the transmitter
-         * @description Requires organization admin. Creates the stream at the transmitter. For push streams the response carries the inbound bearer token — it is stored hashed and shown only once.
+         * @description Requires `ssf:manage` on the organization. Creates the stream at the transmitter. For push streams the response carries the inbound bearer token — it is stored hashed and shown only once.
          */
         post: operations["registerSSFStream"];
         delete?: never;
@@ -5579,7 +5759,7 @@ export interface paths {
         put?: never;
         /**
          * Request a verification event
-         * @description Requires organization admin. Asks the transmitter to emit a verification SET; arrival is observed asynchronously via `verifiedAt`.
+         * @description Requires `ssf:manage` on the organization. Asks the transmitter to emit a verification SET; arrival is observed asynchronously via `verifiedAt`.
          */
         post: operations["verifySSFStream"];
         delete?: never;
@@ -5602,7 +5782,7 @@ export interface paths {
         };
         /**
          * Get transmitter-side stream status
-         * @description Requires organization membership. Proxied live from the transmitter.
+         * @description Requires `ssf:read` on the organization. Proxied live from the transmitter.
          */
         get: operations["getSSFStreamStatus"];
         put?: never;
@@ -5629,7 +5809,7 @@ export interface paths {
         put?: never;
         /**
          * Drain a poll-delivery stream now
-         * @description Requires organization admin. Performs an immediate RFC 8936 poll and reports how many security events were processed.
+         * @description Requires `ssf:manage` on the organization. Performs an immediate RFC 8936 poll and reports how many security events were processed.
          */
         post: operations["pollSSFStream"];
         delete?: never;
@@ -5673,13 +5853,13 @@ export interface paths {
         };
         /**
          * List an organization's webhook subscriptions
-         * @description Requires organization membership.
+         * @description Requires `webhook:read` on the organization.
          */
         get: operations["listWebhooks"];
         put?: never;
         /**
          * Create a webhook subscription
-         * @description Requires organization admin. The target URL is validated against the SSRF guard. The response carries the generated signing secret — it is stored encrypted and this is the only time it is shown.
+         * @description Requires `webhook:manage` on the organization. The target URL is validated against the SSRF guard. The response carries the generated signing secret — it is stored encrypted and this is the only time it is shown.
          */
         post: operations["createWebhook"];
         delete?: never;
@@ -5700,17 +5880,20 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Get a webhook subscription */
+        /**
+         * Get a webhook subscription
+         * @description Requires `webhook:read` on the organization.
+         */
         get: operations["getWebhook"];
         /**
          * Update a webhook subscription
-         * @description Requires organization admin. Omitted fields are left unchanged. Re-activating a subscription clears its failure bookkeeping (and any auto-disable reason).
+         * @description Requires `webhook:manage` on the organization. Omitted fields are left unchanged. Re-activating a subscription clears its failure bookkeeping (and any auto-disable reason).
          */
         put: operations["updateWebhook"];
         post?: never;
         /**
          * Delete a webhook subscription
-         * @description Requires organization admin. Also removes its delivery history.
+         * @description Requires `webhook:manage` on the organization. Also removes its delivery history.
          */
         delete: operations["deleteWebhook"];
         options?: never;
@@ -5734,7 +5917,7 @@ export interface paths {
         put?: never;
         /**
          * Rotate a webhook's signing secret
-         * @description Requires organization admin. Replaces the signing secret immediately; the response is the only time the new secret is shown.
+         * @description Requires `webhook:manage` on the organization. Replaces the signing secret immediately; the response is the only time the new secret is shown.
          */
         post: operations["rotateWebhookSecret"];
         delete?: never;
@@ -5759,7 +5942,7 @@ export interface paths {
         put?: never;
         /**
          * Enqueue a test event
-         * @description Requires organization admin. Enqueues a `webhook.test` delivery for this subscription (bypassing its event-type selection); the delivery sweep posts it like any other event.
+         * @description Requires `webhook:manage` on the organization. Enqueues a `webhook.test` delivery for this subscription (bypassing its event-type selection); the delivery sweep posts it like any other event.
          */
         post: operations["sendWebhookTestEvent"];
         delete?: never;
@@ -5785,7 +5968,7 @@ export interface paths {
         };
         /**
          * List a webhook's recent deliveries
-         * @description Requires organization admin — delivery payloads carry operational detail from any project in the organization. Most recently updated first. Terminal deliveries are pruned after the history retention window.
+         * @description Requires `webhook:read` on the organization: delivery payloads carry operational detail from any project in the organization. Most recently updated first. Terminal deliveries are pruned after the history retention window.
          */
         get: operations["listWebhookDeliveries"];
         put?: never;
@@ -5814,7 +5997,7 @@ export interface paths {
         put?: never;
         /**
          * Re-enqueue a delivery
-         * @description Requires organization admin. Resets a terminal (succeeded, dead, or dropped) delivery to pending with a fresh attempt budget; the delivery sweep posts it again.
+         * @description Requires `webhook:manage` on the organization. Resets a terminal (succeeded, dead, or dropped) delivery to pending with a fresh attempt budget; the delivery sweep posts it again.
          */
         post: operations["redeliverWebhookDelivery"];
         delete?: never;
@@ -6165,6 +6348,7 @@ export interface components {
              * @description Ceiling for online memory growth in bytes. Defaults to `memory`.
              */
             maxMemory?: number;
+            /** @description Kernel command line for a VM that boots its kernel directly, which is every Firecracker VM. Replaces the image's `defaultCmdline`, and the hypervisor's own default after that. A VM that boots from its disk ignores it. At most 4096 bytes, without control characters. */
             cmdline?: string;
             /**
              * Format: uuid
@@ -6228,6 +6412,11 @@ export interface components {
              * @description Target memory in bytes. On a running VM it must not exceed `maxMemory`.
              */
             memory?: number;
+            /**
+             * Format: int64
+             * @description Memory in bytes to hold a running guest to, reclaiming the rest for the host. It must not exceed `memory`, and quota still charges for all of `memory`. Send `null` to clear the target and give the guest its memory back; omit the field to leave the target alone. Rejected for Apple Virtualization VMs.
+             */
+            balloonTarget?: number | null;
             /** @description Apple Virtualization always disables this service and rejects true. Whether the instance metadata service answers this VM. Editable on a running VM and applied without a restart. Switching it *off* is refused with `409` when the VM sits on an agent too old to honour it, rather than reported as applied while the guest keeps reading its metadata. */
             metadataEnabled?: boolean;
         };
@@ -6264,6 +6453,8 @@ export interface components {
             imageId?: string;
             /** Format: uuid */
             projectId?: string;
+            /** @description Which of the project's environments the VM is charged to. Volumes attach only within the same one. */
+            environment?: string;
             status: components["schemas"]["VMStatus"];
             hypervisorType?: components["schemas"]["HypervisorType"];
             hypervisorId?: string;
@@ -6693,6 +6884,59 @@ export interface components {
          * @enum {string}
          */
         SandboxSnapshotArtifactKind: "memory" | "vmstate" | "rootfs" | "config";
+        MigrateVMRequest: {
+            /**
+             * Format: uuid
+             * @description The agent to move to. Omitted, the scheduler chooses one.
+             */
+            targetAgentId?: string;
+        };
+        CancelVMMigrationRequest: {
+            /**
+             * @description Your word that the target host is powered off for good. A source that has handed the guest over resumes it only once it is certain that the target does not run it, so it waits for an offline target to come back. This ends the wait. It needs `agent:manage` on the target, which must be offline. If the target is in fact still running the guest, two copies write to the same disks and corrupt them.
+             * @default false
+             */
+            targetIsGone: boolean;
+        };
+        /**
+         * @description `running`: the guest's memory is on its way. `cancelling`: both hosts are asked to stop. `completing`: the guest runs on the target, and the source is cleaning up. `reverting`: the guest stays on the source, and the target is cleaning up. `succeeded`, `failed` and `cancelled` are final.
+         * @enum {string}
+         */
+        VMMigrationStatus: "running" | "cancelling" | "completing" | "reverting" | "succeeded" | "failed" | "cancelled";
+        VMMigration: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            vmId: string;
+            /** Format: uuid */
+            sourceAgentId: string;
+            /** Format: uuid */
+            targetAgentId: string;
+            status: components["schemas"]["VMMigrationStatus"];
+            /** @description Why the move failed or is being abandoned. */
+            error?: string;
+            /**
+             * Format: uuid
+             * @description The user who asked for the move.
+             */
+            requestedById?: string;
+            /**
+             * Format: int64
+             * @description Memory sent so far, repeated pages included.
+             */
+            transferredBytes?: number;
+            /** Format: int64 */
+            remainingBytes?: number;
+            /**
+             * Format: int64
+             * @description How long the guest was paused, as measured by the source.
+             */
+            downtimeMs?: number;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            finishedAt?: string;
+        };
         CreateVMSnapshotRequest: {
             name?: string;
             description?: string;
@@ -7129,13 +7373,12 @@ export interface components {
             /** @description DHCP search domain for the network's guests. A sequence of RFC 1123 labels — `corp.example.com` or a bare `internal` — stored lowercased and without a trailing dot. An empty string clears it. */
             domainName?: string;
             leaseTime?: number;
+            /** @description Whether guests can reach addresses outside the project's networks through the site's uplink. Defaults true. */
             externalAccess?: boolean;
             /** @description Whether the network publishes the link-local instance metadata service to its guests. Defaults true; this is an opt-out. */
             metadataEnabled?: boolean;
             /** @description Whether the network gives its guests a DNS resolver at its own link-local address, serving the zones attached to the network in full — including the CNAME, TXT and SRV records the datapath cannot express — and forwarding everything else to `dnsServers` through the hypervisor's own egress. Defaults true. Enabling it allocates the network a resolver address pair, which is kept if it is later disabled. */
             resolverEnabled?: boolean;
-            /** @description The addresses this network's guests resolve through, IPv4 first. Distinct per network, and absent until the resolver is first enabled. */
-            resolverAddresses?: string[];
             /** Format: uuid */
             siteId: string;
         };
@@ -7152,6 +7395,7 @@ export interface components {
             /** @description DHCP search domain for the network's guests. A sequence of RFC 1123 labels — `corp.example.com` or a bare `internal` — stored lowercased and without a trailing dot. An empty string clears it. */
             domainName?: string;
             leaseTime?: number;
+            /** @description Whether guests can reach addresses outside the project's networks through the site's uplink. Turning it off is refused with `409` while a floating IP is attached to the network. */
             externalAccess?: boolean;
             /** @description Whether the network publishes the link-local instance metadata service to its guests. Defaults true; this is an opt-out. */
             metadataEnabled?: boolean;
@@ -7188,11 +7432,14 @@ export interface components {
             dnsServers: string[];
             domainName?: string;
             leaseTime?: number;
+            /** @description Whether guests can reach addresses outside the project's networks through the site's uplink. */
             externalAccess: boolean;
             /** @description Whether the network publishes the link-local instance metadata service to its guests. Defaults true; this is an opt-out. */
             metadataEnabled: boolean;
             /** @description Whether the network gives its guests a DNS resolver at its own link-local address, serving the zones attached to the network in full — including the CNAME, TXT and SRV records the datapath cannot express — and forwarding everything else to `dnsServers` through the hypervisor's own egress. Defaults true. Enabling it allocates the network a resolver address pair, which is kept if it is later disabled. */
             resolverEnabled: boolean;
+            /** @description The addresses this network's guests resolve through, IPv4 first. Distinct per network, and absent until the resolver is first enabled. Kept, but not served, while the resolver is off. */
+            resolverAddresses?: string[];
             /** Format: uuid */
             siteId: string;
             /**
@@ -7202,6 +7449,12 @@ export interface components {
             primaryDnsZoneId?: string;
             /** @description Why this network's guests will not resolve the DNS zones attached to it, with the remedy, or absent when they will — the network's resolver is off, its site cannot run one, or it has no address yet. Absent for a network with no attached zone, which has nothing to fail to deliver. */
             zoneResolutionWarning?: string;
+            /** @description The IPv4 address the project's router holds on the site's uplink, which is the next hop for a static route to this network. Absent without external access, at a site that has no range of uplink addresses, and while the agent of the site's network controller is too old to use one. */
+            uplinkAddress?: string;
+            /** @description The IPv6 counterpart of `uplinkAddress`. */
+            uplinkAddress6?: string;
+            /** @description Set when the router shares its uplink address with other projects, because the site has no range or the agent of its network controller is too old to use one. Outbound replies can then get lost, and only one of the projects can be reached from outside. */
+            uplinkWarning?: string;
             conditions: components["schemas"]["ResourceConditions"];
             /** Format: date-time */
             createdAt?: string;
@@ -7552,6 +7805,10 @@ export interface components {
             networks: components["schemas"]["DNSZoneNetworkAttachment"][];
             /** @description Authored records only. Derived records are assembled on demand and never stored — fetch the record set for the effective view. */
             recordCount: number;
+            /** @description Whether clients outside the overlay may resolve this zone. Only a system administrator can change it. */
+            inboundEnabled: boolean;
+            /** @description Why outside clients would resolve some of this zone's names and still not reach the VMs behind them. Absent when nothing known stands in the way, or when the zone is not on for outside clients. */
+            inboundWarning?: string;
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
@@ -7570,6 +7827,10 @@ export interface components {
         UpdateDNSZoneRequest: {
             name?: string;
             description?: string;
+        };
+        SetDNSZoneInboundRequest: {
+            /** @description Whether clients outside the overlay may resolve the zone. */
+            enabled: boolean;
         };
         AttachDNSZoneRequest: {
             /** Format: uuid */
@@ -8406,7 +8667,7 @@ export interface components {
              */
             id: string;
             /** @enum {string} */
-            type: "circular_reference" | "broken_path" | "orphaned_resource" | "quota_violation";
+            type: "circular_reference" | "broken_path" | "orphaned_resource" | "quota_violation" | "over_depth";
             /** @enum {string} */
             severity: "critical" | "warning" | "info";
             /** @enum {string} */
@@ -9295,6 +9556,10 @@ export interface components {
             maximumMemoryBytes?: number;
             /** @description Whether this backend can enforce and read back per-volume total IOPS and bytes-per-second ceilings; null is treated as unsupported. */
             supportsVolumeIOLimits?: boolean | null;
+            /** @description Whether running VMs can be moved to and from this host; null is treated as unsupported. */
+            supportsLiveMigration?: boolean | null;
+            /** @description The `host:port` other agents dial to move a VM to this host. */
+            liveMigrationEndpoint?: string | null;
             /** @description The hypervisor binary's probed version; null for agents predating version probing or when the probe failed. */
             version?: string | null;
         };
@@ -9317,6 +9582,12 @@ export interface components {
         UpdateAgentRequest: {
             /** @description Enroll in (or withdraw from) declarative auto-update. */
             autoUpdate?: boolean;
+        };
+        /** @description The requested change is saved, but the agent may still hold a connection until it next checks in or its certificate expires. */
+        AgentDisconnectUnconfirmed: {
+            /** @enum {boolean} */
+            disconnectConfirmed: false;
+            message: string;
         };
         /** @description Optional overrides for an operator-triggered agent self-update. With no body at all, the agent updates to the configured target version along the release path. */
         AgentUpdateRequest: {
@@ -9365,7 +9636,7 @@ export interface components {
             /** Format: uuid */
             organizationalUnitId?: string | null;
         };
-        /** @description A newly created enrollment. Returned only from the create endpoint, because it carries the one-time bootstrap bearer. */
+        /** @description A newly created enrollment, or one re-armed to renew a registered node's credentials. Returned only from those two endpoints, because it carries the one-time bootstrap bearer. */
         AgentEnrollmentDetail: {
             /** Format: uuid */
             id: string;
@@ -9379,7 +9650,7 @@ export interface components {
             spireServerAddress: string;
             /** @description Short-lived bearer shown once and stored only as a hash. It carries no configuration; the installer exchanges it for the bootstrap bundle. */
             bootstrapToken: string;
-            /** @description Copy-paste one-liner that installs strato-agent and spire-agent, redeems the bootstrap token, attests the node with the resulting join token, and points it at this control plane's mTLS listener. */
+            /** @description Copy-paste one-liner that installs strato-agent and spire-agent, redeems the bootstrap token, attests the node with the resulting join token, and points it at this control plane's mTLS listener. For a credential renewal it passes `--renew-credentials` with the node's SPIFFE ID, which only replaces that node's SPIRE identity and refuses to run on another. */
             bootstrapCommand: string;
         };
         /** @description List-safe view of an enrollment. Deliberately omits the bootstrap token, which is shown exactly once at creation time. */
@@ -9392,7 +9663,7 @@ export interface components {
             expiresAt: string;
             /** @description Whether the named agent has registered. */
             isUsed: boolean;
-            /** @description Has a bootstrap credential, unused and not yet expired. */
+            /** @description Has a bootstrap credential that is unclaimed and not yet expired. */
             isValid: boolean;
             /** Format: uuid */
             organizationId?: string | null;
@@ -9620,6 +9891,32 @@ export interface components {
             labels?: {
                 [key: string]: string;
             } | null;
+        };
+        UpdateSiteUplinkAddressesRequest: {
+            /**
+             * @description IPv4 range, from /20 to /30. Its first and last address are not used.
+             * @example 192.168.1.208/28
+             */
+            cidr?: string;
+            /**
+             * @description IPv6 range, from /96 to /126. Needs `cidr`. Set it when the site's uplink has IPv6 (`external_cidr6`).
+             * @example 2001:db8::d0/124
+             */
+            cidr6?: string;
+        };
+        SiteUplinkAddresses: {
+            cidr?: string;
+            cidr6?: string;
+            /** @description Ordered by project name. */
+            addresses: {
+                /** Format: uuid */
+                projectId: string;
+                projectName: string;
+                address: string;
+                address6?: string;
+            }[];
+            /** @description Set when the site has no range and more than one project with external access, or when the agent of its network controller is too old to use the range. */
+            warning?: string;
         };
         /** @description Full-replace (PUT) semantics for descriptive fields: omitting one clears it (labels omitted → empty map). `status` is the exception — an omitted status leaves the current lifecycle unchanged. */
         UpdateSiteRequest: {
@@ -10250,6 +10547,13 @@ export interface components {
         };
         SandboxSnapshotListPage: {
             items: components["schemas"]["SandboxSnapshot"][];
+            /** @description Total visible items, ignoring `limit`/`offset`. */
+            total: number;
+            limit: number;
+            offset: number;
+        };
+        VMMigrationListPage: {
+            items: components["schemas"]["VMMigration"][];
             /** @description Total visible items, ignoring `limit`/`offset`. */
             total: number;
             limit: number;
@@ -11050,6 +11354,15 @@ export interface components {
                 "application/json": components["schemas"]["AcceptedVolumeMutation"];
             };
         };
+        /** @description The migration, which goes on in the background. */
+        AcceptedVMMigration: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["VMMigration"];
+            };
+        };
         /** @description The mutation was accepted. Refetch the checkpoint until its `conditions` report `observedGeneration >= targetGeneration` with `converged` true, or `degraded.sinceGeneration == targetGeneration` — the failure, with the agent's reason. Exactly one of the two ever holds. A delete's completion is the checkpoint's absence — poll `GET /api/operations/{mutationId}` for that one. */
         AcceptedVMSnapshotMutation: {
             headers: {
@@ -11100,6 +11413,8 @@ export interface components {
         SandboxSnapshotID: string;
         /** @description The VM checkpoint's id. */
         VMSnapshotID: string;
+        /** @description The migration's id. */
+        VMMigrationID: string;
         /** @description The operation's id. */
         OperationID: string;
         /** @description The project's id. */
@@ -12195,6 +12510,117 @@ export interface operations {
                 content?: never;
             };
             503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    migrateVM: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The virtual machine's id. */
+                vmID: components["parameters"]["VMID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["MigrateVMRequest"];
+            };
+        };
+        responses: {
+            202: components["responses"]["AcceptedVMMigration"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listVMMigrations: {
+        parameters: {
+            query?: {
+                /** @description Maximum number of items to return per page (1–500). */
+                limit?: components["parameters"]["ListLimitQuery"];
+                /** @description Number of items to skip before the page starts. */
+                offset?: components["parameters"]["ListOffsetQuery"];
+            };
+            header?: never;
+            path: {
+                /** @description The virtual machine's id. */
+                vmID: components["parameters"]["VMID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the VM's migrations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VMMigrationListPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getVMMigration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The virtual machine's id. */
+                vmID: components["parameters"]["VMID"];
+                /** @description The migration's id. */
+                migrationID: components["parameters"]["VMMigrationID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The migration. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VMMigration"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    cancelVMMigration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The virtual machine's id. */
+                vmID: components["parameters"]["VMID"];
+                /** @description The migration's id. */
+                migrationID: components["parameters"]["VMMigrationID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CancelVMMigrationRequest"];
+            };
+        };
+        responses: {
+            202: components["responses"]["AcceptedVMMigration"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     listVMSnapshots: {
@@ -14794,6 +15220,38 @@ export interface operations {
         requestBody?: never;
         responses: {
             204: components["responses"]["NoContent"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    setDNSZoneInbound: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The DNS zone's id. */
+                zoneId: components["parameters"]["DNSZoneID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetDNSZoneInboundRequest"];
+            };
+        };
+        responses: {
+            /** @description The zone, with its updated setting. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DNSZone"];
+                };
+            };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
@@ -18317,7 +18775,16 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description SPIRE could not mint a node-attestation token. The bootstrap bearer remains consumed; revoke and recreate the enrollment. */
+            /** @description The token is for a credential renewal, and the agent has started hosting another organization's workloads since it was requested. The bearer is not consumed. Request the renewal again. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description SPIRE could not mint a node-attestation token. The bootstrap bearer remains consumed; revoke and recreate the enrollment, or renew the credentials again for a registered agent. */
             502: {
                 headers: {
                     [name: string]: unknown;
@@ -18419,6 +18886,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The agent is deregistered, but the agent's disconnect could not be confirmed: it was already unreachable, or the replica holding its socket did not acknowledge. The change stands, so there is nothing to retry. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentDisconnectUnconfirmed"];
+                };
+            };
             204: components["responses"]["NoContent"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
@@ -18434,7 +18910,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description SPIRE entries for this agent cannot be revoked because the SPIRE server API is not configured, or the durable deregistration completed but the owning replica did not acknowledge socket teardown. */
+            /** @description SPIRE entries for this agent cannot be revoked because the SPIRE server API is not configured; the agent was not deregistered. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -18488,20 +18964,20 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The offline hold is saved, but the agent's disconnect could not be confirmed: it was already unreachable, or the replica holding its socket did not acknowledge. The change stands, so there is nothing to retry. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentDisconnectUnconfirmed"];
+                };
+            };
             204: components["responses"]["NoContent"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description The offline hold is durable but socket teardown was not acknowledged. */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
         };
     };
     resumeAgent: {
@@ -18521,6 +18997,61 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    renewAgentCredentials: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The agent's id. */
+                agentId: components["parameters"]["AgentID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The command to run on the node. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentEnrollmentDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Another operation on this agent's enrollment is in progress. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description SPIRE could not prepare the agent's identity. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The agent's SPIRE instance is not configured or not available. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     updateAgentBinary: {
@@ -18758,6 +19289,65 @@ export interface operations {
         requestBody?: never;
         responses: {
             204: components["responses"]["NoContent"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    getSiteUplinkAddresses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The site's range and the addresses assigned from it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteUplinkAddresses"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateSiteUplinkAddresses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSiteUplinkAddressesRequest"];
+            };
+        };
+        responses: {
+            /** @description The site's range and the addresses assigned from it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteUplinkAddresses"];
+                };
+            };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];

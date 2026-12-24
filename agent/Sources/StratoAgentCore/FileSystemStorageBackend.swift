@@ -36,19 +36,6 @@ public actor FileSystemStorageBackend: StorageBackend {
     private let publishItem: @Sendable (String, String) throws -> Void
     private let freeDiskSpace: @Sendable (String) -> Int64?
 
-    /// Legacy overlay flattening (STR-375): done once every snapshot on the
-    /// host is independent; otherwise retried no sooner than this instant.
-    private var legacyOverlaysFlattened = false
-    private var legacyOverlayScanInFlight = false
-    private var nextLegacyOverlayScan: ContinuousClock.Instant?
-    /// Snapshot paths a flatten is converting right now, and those of them
-    /// `deleteSnapshot` removed meanwhile. A flatten suspends on `qemu-img`,
-    /// so a deletion can run in between; publishing afterwards would bring
-    /// back a file whose deletion was already confirmed.
-    private var flatteningSnapshotPaths: Set<String> = []
-    private var snapshotPathsDeletedWhileFlattening: Set<String> = []
-    static let legacyOverlayRetryInterval: Duration = .seconds(600)
-
     /// Default storage path for volumes (platform-specific)
     public static var defaultStoragePath: String {
         #if os(macOS)
@@ -609,9 +596,6 @@ public actor FileSystemStorageBackend: StorageBackend {
                 "path": .string(snapshotPath),
             ])
 
-        if flatteningSnapshotPaths.contains(snapshotPath) {
-            snapshotPathsDeletedWhileFlattening.insert(snapshotPath)
-        }
         if FileManager.default.fileExists(atPath: snapshotPath) {
             try FileManager.default.removeItem(atPath: snapshotPath)
             logger.info("Snapshot deleted", metadata: ["path": .string(snapshotPath)])
@@ -793,7 +777,6 @@ public actor FileSystemStorageBackend: StorageBackend {
         }
 
         var volumes: [String: DiskAttachment] = [:]
-        var volumeDirectories: [String] = []
         for entry in entries {
             guard let volumeId = UUID(uuidString: entry)?.uuidString else { continue }
             if FileManager.default.fileExists(atPath: rejectedVolumeMarker(volumeId: entry)) {
@@ -810,126 +793,11 @@ public actor FileSystemStorageBackend: StorageBackend {
                 let path = volumePath(volumeId: entry, format: format)
                 if FileManager.default.fileExists(atPath: path) {
                     volumes[volumeId] = .file(path: path, format: format)
-                    volumeDirectories.append(entry)
                     break
                 }
             }
         }
-        // The first inventory precedes any boot the reconciler plans, so this
-        // is the earliest point at which a legacy overlay can be cut loose
-        // from a volume that is about to be written again.
-        await flattenLegacyOverlaySnapshotsIfDue(volumeDirectories: volumeDirectories)
         return volumes
-    }
-
-    // MARK: - Legacy overlay snapshots (STR-375)
-
-    /// Converts snapshots captured by earlier builds, which were empty qcow2
-    /// overlays backed by the live volume, into independent copies.
-    ///
-    /// Such an overlay is still correct only while its volume has not been
-    /// written since capture. Flattening it before the next write keeps that
-    /// state; flattening later still stops it drifting any further. The
-    /// replacement is staged and published atomically over the same path, so
-    /// a crash leaves either the old overlay or the complete copy, never a
-    /// partial file under the canonical name.
-    ///
-    /// Best effort and never a reason to fail inventory. The usual failure is
-    /// a running guest holding the volume's write lock, which `convert`
-    /// correctly refuses to read through. Those are retried at most every
-    /// `legacyOverlayRetryInterval`, so a long-running VM does not cost a
-    /// failed subprocess per sync.
-    private func flattenLegacyOverlaySnapshotsIfDue(volumeDirectories: [String]) async {
-        guard !legacyOverlaysFlattened, !legacyOverlayScanInFlight else { return }
-        if let next = nextLegacyOverlayScan, ContinuousClock.now < next { return }
-        legacyOverlayScanInFlight = true
-        defer { legacyOverlayScanInFlight = false }
-
-        var failures = 0
-        for volumeDirectory in volumeDirectories {
-            let snapshotsDirectory = "\(volumeStoragePath)/\(volumeDirectory)/snapshots"
-            guard let names = try? FileManager.default.contentsOfDirectory(atPath: snapshotsDirectory) else {
-                continue
-            }
-            // Only published names: staging files end in `.partial.<uuid>`.
-            for name in names.sorted() where name.hasSuffix(".qcow2") {
-                let path = "\(snapshotsDirectory)/\(name)"
-                guard Self.qcow2HasBackingFile(atPath: path) else { continue }
-                do {
-                    guard try await flattenSnapshot(at: path) else { continue }
-                    logger.info(
-                        "Flattened a legacy overlay snapshot into an independent copy",
-                        metadata: ["path": .string(path)])
-                } catch {
-                    // Deleted while the flatten ran: nothing left to protect.
-                    if !FileManager.default.fileExists(atPath: path) { continue }
-                    failures += 1
-                    logger.error(
-                        "Legacy overlay snapshot still depends on its volume; later writes to the volume will change it",
-                        metadata: [
-                            "path": .string(path),
-                            "error": .string(error.localizedDescription),
-                        ])
-                }
-            }
-        }
-        if failures == 0 {
-            legacyOverlaysFlattened = true
-        } else {
-            nextLegacyOverlayScan = ContinuousClock.now.advanced(by: Self.legacyOverlayRetryInterval)
-        }
-    }
-
-    /// Returns false, publishing nothing, when `deleteSnapshot` removed the
-    /// snapshot while the conversion ran.
-    private func flattenSnapshot(at path: String) async throws -> Bool {
-        flatteningSnapshotPaths.insert(path)
-        defer {
-            flatteningSnapshotPaths.remove(path)
-            snapshotPathsDeletedWhileFlattening.remove(path)
-        }
-        let info = try await queryImageInfo(path: path)
-        do {
-            try await publishAtomically(to: path) { stagingPath in
-                let result = try await self.runQemuImg(
-                    ["convert", "-f", "qcow2", "-O", "qcow2", path, stagingPath],
-                    budget: .imageWork(bytes: info.virtualSize))
-                if result.terminationStatus != 0 {
-                    throw self.qemuImgFailure(
-                        output: result.combinedOutput, context: "qemu-img flatten snapshot",
-                        fallback: StorageBackendError.snapshotFailed)
-                }
-                // Checked after the last suspension and before the rename,
-                // which runs without yielding the actor: a deletion cannot
-                // slip in between this check and publication.
-                if self.snapshotPathsDeletedWhileFlattening.contains(path) {
-                    throw SnapshotDeletedDuringFlatten()
-                }
-            }
-        } catch is SnapshotDeletedDuringFlatten {
-            logger.info(
-                "Discarded a legacy overlay flatten; the snapshot was deleted while it ran",
-                metadata: ["path": .string(path)])
-            return false
-        }
-        return true
-    }
-
-    private struct SnapshotDeletedDuringFlatten: Error {}
-
-    /// Whether `path` is a qcow2 image that names a backing file.
-    ///
-    /// Read straight from the header (magic `QFI\xfb`, then a big-endian
-    /// backing-file offset at byte 8) so the scan costs no subprocess for
-    /// the common case of a host whose snapshots are already independent.
-    static func qcow2HasBackingFile(atPath path: String) -> Bool {
-        guard let handle = FileHandle(forReadingAtPath: path) else { return false }
-        defer { try? handle.close() }
-        guard let header = try? handle.read(upToCount: 16), header.count == 16 else { return false }
-        let bytes = [UInt8](header)
-        guard bytes[0..<4].elementsEqual([0x51, 0x46, 0x49, 0xFB]) else { return false }
-        let backingFileOffset = bytes[8..<16].reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
-        return backingFileOffset != 0
     }
 
     private func unreadableVolumeStore(_ error: Error) -> StorageBackendError {

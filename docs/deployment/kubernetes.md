@@ -24,6 +24,10 @@ for reproducible installations and include those image values in your
 production values file. If using local builds, make both images available to
 every eligible cluster node instead.
 
+The bundled PostgreSQL is a single instance of the official `postgres` image,
+without replication or scheduled backups. To run the database elsewhere, set
+`postgresql.enabled=false` and `externalDatabase.*`.
+
 For local browser access, forward the frontend service:
 
 ```bash
@@ -55,6 +59,7 @@ with:
 |---|---|
 | `db-password` | PostgreSQL and the control plane |
 | `postgres-admin-password` | PostgreSQL superuser |
+| `dns-export-token` | The control plane and the DNS exporter, with `outsideDNS.enabled` |
 
 The same values are reused on every upgrade, and the secret is kept on
 `helm uninstall` so a reinstall keeps matching a retained database volume.
@@ -126,9 +131,10 @@ against `spire.<host>:443` — outbound-443-only, the friendliest shape for
 nodes behind home networks. The chart points `EXTERNAL_HOSTNAME` at
 `agents.<host>`, so the bootstrap command and telemetry-ingest origin the UI
 hands you already target the passthrough listener — no manual rewrite needed.
-`TLSRoute` is an experimental Gateway API channel; the chart pins
-`gateway.networking.k8s.io/v1alpha2` for it, matching Envoy Gateway's
-experimental install. Deploying Envoy Gateway itself, and DNS for the three
+The chart uses `TLSRoute` `gateway.networking.k8s.io/v1` when the cluster serves
+it and `v1alpha2` otherwise. Tools that render without asking the cluster, such
+as `helm template`, need `--api-versions gateway.networking.k8s.io/v1/TLSRoute`
+to get `v1`. Deploying Envoy Gateway itself, and DNS for the three
 hosts (external-dns needs `--source=gateway-httproute` and
 `--source=gateway-tlsroute`), are infrastructure concerns handled outside the
 chart.
@@ -205,6 +211,39 @@ password from `externalValkey`, so set each one the endpoint needs. Pointing
 `host` at the coordination server with a different `database` is the cheap
 middle ground — separate keyspaces on one instance.
 
+### Resolving names from outside
+
+`outsideDNS` runs a CoreDNS that answers clients on your own network for the DNS
+zones a system administrator has turned on. Clients are given the VMs' private
+addresses, so they also need a route to those subnets.
+[Resolving names from outside](/deployment/outside-dns) covers the client side.
+
+```yaml
+outsideDNS:
+  enabled: true
+  # Required: who may ask. Everyone else is refused.
+  allowedClients: ["192.0.2.0/24", "2001:db8:14::/64"]
+  # Optional: secondary DNS servers that may copy the zones.
+  transferTo: ["192.0.2.53"]
+  service:
+    annotations:
+      metallb.io/loadBalancerIPs: 192.0.2.10
+```
+
+- The Service is a `LoadBalancer` with UDP and TCP port 53. The allowlist decides
+  on each client's own address, so the load balancer has to keep it. The chart
+  sets `externalTrafficPolicy: Local` for that. A load balancer that proxies
+  connections hides the address, and clients are refused.
+- Two replicas run on different nodes when they can. A new pod waits for the
+  control plane before it starts to answer. A running pod keeps answering while
+  the control plane is down.
+- The control plane and the exporter share a generated token in the
+  `<release>-strato-credentials` Secret. Turning this on restarts the control
+  plane.
+- A notice of a change comes from a node's or pod's address, which a secondary
+  may not accept. It then picks up the change at its next refresh, within 5
+  minutes.
+
 ## Workload identity (SPIRE)
 
 The chart always deploys a SPIRE server (StatefulSet), a spire-agent
@@ -234,6 +273,34 @@ Agents need no configuration either way: swift-nio-ssl offers the group by
 default from 2.37.1, and older agents fall back to X25519 automatically, so
 control plane and agents can be upgraded in either order.
 :::
+
+### Post-quantum key exchange at the Gateway
+
+Agent and SPIRE traffic passes through the Gateway untouched, but the web host's
+TLS ends there, so the Gateway decides its key exchange. Envoy Gateway 1.10
+ships Envoy 1.40, which uses `X25519MLKEM768` by default. Envoy Gateway 1.9
+ships Envoy 1.39, which knows the group but does not use it until you name it:
+
+```yaml
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: ClientTrafficPolicy
+metadata:
+  name: strato-web-tls
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: strato-strato-control-plane   # your Gateway's name
+      sectionName: web-https              # gateway.listeners.web
+  tls:
+    ecdhCurves: [X25519MLKEM768, X25519, P-256]
+```
+
+SPIRE's own port is still classical: SPIRE 1.9.6 does not support the group.
+
+For an external Postgres, and for a command that checks any endpoint, see
+[Docker Compose](/deployment/docker-compose#post-quantum-key-exchange-on-the-other-connections).
+The Postgres advice is the same on Kubernetes.
 
 Two pieces make the control plane a first-class member of its own trust
 domain:
@@ -296,6 +363,107 @@ The chart still ships startup/liveness/readiness probes and a `preStop` drain
 delay so old requests and agent WebSockets receive the configured shutdown
 budget. See [Health checks & controlled deploys](/deployment/health-checks) for
 what each probe promises and which knobs to raise for a slow database or ingress.
+
+### Moving off the Bitnami PostgreSQL image
+
+Charts from before December 2026 ran the bundled PostgreSQL from a Bitnami
+subchart. An ordinary `helm upgrade` moves such a release to the official image
+and keeps its data: the volume, PostgreSQL major version, Debian release, and
+passwords stay the same. PostgreSQL restarts once, so expect a short outage.
+
+1. Make the current revision one that you can roll back to. It names an image
+   that Bitnami has removed, so point it at Bitnami's archive while you are still
+   on the old chart:
+
+   ```bash
+   helm upgrade strato <old-chart-directory> -f my-values.yaml \
+     --set global.security.allowInsecureImages=true \
+     --set postgresql.image.repository=bitnamilegacy/postgresql --wait
+   ```
+
+2. Take a backup, as described in
+   [Rolling back after migrations](#rolling-back-after-migrations).
+3. Upgrade to the new chart with `-f my-values.yaml`, without the two `--set`
+   options above. Do not use `--reuse-values`: it keeps the old chart's defaults,
+   including its image, and the chart refuses to render with them.
+
+Only these `postgresql` values still apply; remove any others:
+
+- `enabled`, `image.repository`, `image.tag`, `image.pullPolicy`
+- `auth.database`, `auth.username`, `auth.password`, `auth.postgresPassword`
+- `primary.persistence.enabled`, `.size`, `.storageClass`
+- `primary.resources`, `.nodeSelector`, `.affinity`, `.tolerations`,
+  `.maxConnections`
+
+An override that points `postgresql.image` at a Bitnami image must go too. The
+chart refuses it, because that image cannot run in the new pod.
+
+### Rolling back after migrations
+
+`helm rollback` restores the old image, not the old database. A control plane
+refuses to start on a database that a newer build has migrated, so rolling back
+across a migration needs the backup taken before the upgrade. Changes made since
+that backup are lost.
+
+Before upgrading, note the current revision with `helm history strato`, then
+take a backup and check that it is complete:
+
+```bash
+(
+  set -euo pipefail
+  PGPASSWORD=$(kubectl get secret strato-strato-credentials \
+    -o jsonpath='{.data.db-password}' | base64 -d)
+  in_postgres() {
+    kubectl exec -i strato-postgresql-0 -c postgresql -- \
+      env PGPASSWORD="$PGPASSWORD" "$@"
+  }
+
+  in_postgres pg_dump -Fc -U vapor_username vapor_database \
+    > strato-before-upgrade.dump
+  in_postgres pg_restore --file=/dev/null < strato-before-upgrade.dump
+  echo "Backup is complete"
+)
+```
+
+To go back, stop any HPA that can rescale the Deployment, then run this with the
+revision you noted. It restores the backup into a new database and swaps the two
+only if that succeeds. The first failure stops it, so `helm rollback` never runs
+on a database that was not restored. Chart and image return together:
+
+```bash
+(
+  set -euo pipefail
+  PGPASSWORD=$(kubectl get secret strato-strato-credentials \
+    -o jsonpath='{.data.postgres-admin-password}' | base64 -d)
+  in_postgres() {
+    kubectl exec -i strato-postgresql-0 -c postgresql -- \
+      env PGPASSWORD="$PGPASSWORD" "$@"
+  }
+
+  in_postgres psql -v ON_ERROR_STOP=1 -U postgres \
+    -c 'DROP DATABASE IF EXISTS vapor_database_restored' \
+    -c 'CREATE DATABASE vapor_database_restored OWNER vapor_username'
+  in_postgres pg_restore --exit-on-error --no-owner --role=vapor_username \
+    -U postgres -d vapor_database_restored < strato-before-upgrade.dump
+
+  kubectl scale deployment/strato-strato-control-plane --replicas=0
+  kubectl wait --for=delete pod --timeout=120s \
+    -l app.kubernetes.io/component=control-plane
+
+  in_postgres psql -v ON_ERROR_STOP=1 -U postgres --single-transaction \
+    -c 'ALTER DATABASE vapor_database RENAME TO vapor_database_upgraded' \
+    -c 'ALTER DATABASE vapor_database_restored RENAME TO vapor_database'
+
+  helm rollback strato <previous-revision> --wait
+)
+```
+
+The upgraded data stays in `vapor_database_upgraded`. Drop that database once you
+no longer need it, and before you use this procedure again.
+
+If the new version is only failing to start and you have no backup, fix forward:
+upgrading again to a build that supports the applied migrations recovers the
+release. The backup does not cover the SPIRE database or uploaded images.
 
 ### Agent wire-version transitions
 

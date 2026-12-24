@@ -58,8 +58,8 @@ struct CedarSchemaTests {
         #expect(editor != admin)
         // `admin` carries the whole vocabulary except the actions no role
         // carries by design: `project:create` (bare org membership grants it),
-        // the identity-plane `user:*` set, the system-admin-only actions, and
-        // the in-guest execution pair. The identity and system-admin sets reach
+        // the identity-plane `user:*` set, the system-admin-only actions, the
+        // platform's own, and the in-guest execution pair. The first three reach
         // principals through the tier-1 policies, never through a binding;
         // in-guest execution reaches them only through a custom role somebody
         // wrote on purpose.
@@ -67,6 +67,7 @@ struct CedarSchemaTests {
             .union(IAMRoleRegistry.systemAdminOnlyActions)
             .union(IAMRoleRegistry.guestExecutionActions)
             .union(IAMRoleRegistry.guestConfigurationActions)
+            .union(IAMRoleRegistry.platformActions)
             .union(["project:create"])
         #expect(admin == IAMRoleRegistry.allActions.subtracting(roleless))
     }
@@ -135,7 +136,7 @@ struct CedarSchemaTests {
     @Test("Every action is a member of its service group")
     func serviceGroupMembership() {
         let decls = CedarSchemaBuilder.actionDecls()
-        for action in IAMRoleRegistry.allActions.sorted() {
+        for action in IAMRoleRegistry.declaredActions.sorted() {
             let service = String(action.split(separator: ":", maxSplits: 1).first!)
             let groups = closure(of: action, in: decls)
             #expect(
@@ -151,8 +152,8 @@ struct CedarSchemaTests {
     func inventoryComplete() {
         let decls = CedarSchemaBuilder.actionDecls()
         let concrete = decls.filter { $0.resourceTypes != nil }
-        #expect(Set(concrete.map(\.name)) == IAMRoleRegistry.allActions)
-        #expect(concrete.count == IAMRoleRegistry.allActions.count)
+        #expect(Set(concrete.map(\.name)) == IAMRoleRegistry.declaredActions)
+        #expect(concrete.count == IAMRoleRegistry.declaredActions.count)
         for decl in concrete {
             let types = decl.resourceTypes ?? []
             #expect(!types.isEmpty, "\(decl.name) applies to no resource type")

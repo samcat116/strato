@@ -8,3 +8,4 @@ export {
   IssuanceCard,
 } from "./rail-cards";
 export { formatTTL, formatRelative } from "./format";
+export { WorkloadRegistrationsSection } from "./workload-registrations-section";

@@ -153,7 +153,7 @@ extension Strato_Agent_V1_SandboxSpec: Codable {
 /// for the pull and must never persist it; durable credential storage lives
 /// only on the control plane (issue #414).
 public typealias RegistryCredential = Strato_Agent_V1_RegistryCredential
-extension Strato_Agent_V1_RegistryCredential: Codable {
+extension Strato_Agent_V1_RegistryCredential {
 
     public init(
         registry: String, username: String, password: String, expiresAt: Date? = nil, bearer: Bool = false
@@ -164,30 +164,6 @@ extension Strato_Agent_V1_RegistryCredential: Codable {
         self._jsonPassword = password
         self._jsonExpiresAt = expiresAt
         self._jsonBearer = bearer
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case registry; case username; case password; case expiresAt; case bearer
-    }
-
-    public init(from decoder: any Swift.Decoder) throws {
-        self.init()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self._jsonRegistry = try container.decode(String.self, forKey: .registry)
-        self._jsonUsername = try container.decode(String.self, forKey: .username)
-        self._jsonPassword = try container.decode(String.self, forKey: .password)
-        self._jsonExpiresAt = try container.decodeIfPresent(Date.self, forKey: .expiresAt)
-        self._jsonBearer = try container.decode(Bool.self, forKey: .bearer)
-    }
-
-    public func encode(to encoder: any Swift.Encoder) throws {
-        try validateProtocol()
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(_jsonRegistry, forKey: .registry)
-        try container.encode(_jsonUsername, forKey: .username)
-        try container.encode(_jsonPassword, forKey: .password)
-        try container.encodeIfPresent(_jsonExpiresAt, forKey: .expiresAt)
-        try container.encode(_jsonBearer, forKey: .bearer)
     }
 
 }

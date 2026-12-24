@@ -223,14 +223,14 @@ public struct SandboxJailPlan: Sendable, Equatable {
         self.netnsName = Self.netnsName(sandboxId: sandboxId)
     }
 
-    /// The historical hash assignment used by manifests written before
-    /// `VMManifestEntry.jailUID`. Kept only for one-time legacy adoption; new
-    /// identities must come from `SandboxJailUIDAllocator`.
+    /// The hash-derived uid that stands in for a leaked warm template when a
+    /// crash left neither its recorded uid nor anything that shows an owner.
+    /// New identities must come from `SandboxJailUIDAllocator`.
     public static func legacyUID(sandboxId: String, uidBase: UInt32) throws -> UInt32 {
         // Preserve the pre-STR-290 arithmetic exactly, including wrapping an
         // old directly-constructed/high configured base and mapping a wrapped
-        // zero to 1. This helper is migration-only; new ranges are validated
-        // before the allocator is constructed.
+        // zero to 1. New ranges are validated before the allocator is
+        // constructed.
         guard uidBase > 0 else {
             throw SandboxJailerConfigError.invalidUIDBase(uidBase)
         }

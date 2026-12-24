@@ -108,9 +108,9 @@ service:
 #   spire.<host>   -> TLSRoute passthrough -> SPIRE server node API (:8081);
 #                     SPIRE does its own TLS
 #
-# TLSRoute is still an experimental Gateway API channel: the chart pins
-# gateway.networking.k8s.io/v1alpha2 for it (shipped by Envoy Gateway's
-# experimental install). Gateway/GatewayClass/HTTPRoute use the stable v1.
+# TLSRoute uses gateway.networking.k8s.io/v1 when the cluster serves it and
+# falls back to v1alpha2 (the experimental channel of older Gateway API
+# releases). Gateway/GatewayClass/HTTPRoute use the stable v1.
 gateway:
   enabled: false
 
@@ -422,9 +422,22 @@ strato:
   # by an external gateway or LoadBalancer not managed by this chart.
   httpTlsEnabled: null
 
-# PostgreSQL configuration
+# Bundled PostgreSQL configuration
 postgresql:
   enabled: true
+  # The official Docker image. The tag moves with PostgreSQL 17 minor releases,
+  # but a node keeps the copy it already has; pin a tag such as 17.12-bookworm to
+  # choose when to update.
+  # Stay on this major version and Debian release for a database that already
+  # exists: another major version cannot read its files, and another Debian
+  # release or Alpine sorts text differently, which corrupts text indexes
+  # unless you rebuild them.
+  image:
+    repository: docker.io/library/postgres
+    tag: 17-bookworm
+    pullPolicy: IfNotPresent
+  # Used once, when PostgreSQL initializes an empty volume. Keep the database
+  # and username equal to strato.database.name and strato.database.username.
   auth:
     database: vapor_database
     username: vapor_username
@@ -434,30 +447,23 @@ postgresql:
     #   kubectl get secret <release>-strato-credentials -o jsonpath='{.data.db-password}' | base64 -d
     password: ""
     postgresPassword: ""
-    # The bitnami subchart reads all passwords from the release credentials
-    # secret owned by this chart (see templates/credentials-secret.yaml), so
-    # the database and DATABASE_PASSWORD always stay in sync. Do not change
-    # these unless you manage the secret yourself.
-    existingSecret: '{{ printf "%s-strato-credentials" .Release.Name }}'
-    secretKeys:
-      adminPasswordKey: postgres-admin-password
-      userPasswordKey: db-password
   primary:
+    maxConnections: 100
     persistence:
       enabled: true
       size: 20Gi
-      
-  metrics:
-    enabled: false
-    
-  resources:
-    limits:
-      cpu: 1000m
-      memory: 2Gi
-    requests:
-      cpu: 500m
-      memory: 1Gi
-    
+      storageClass: ""  # cluster default when empty
+    resources:
+      limits:
+        cpu: 1000m
+        memory: 2Gi
+      requests:
+        cpu: 500m
+        memory: 1Gi
+    nodeSelector: {}
+    affinity: {}
+    tolerations: []
+
 # External PostgreSQL configuration (if postgresql.enabled is false)
 externalDatabase:
   host: ""
@@ -488,6 +494,51 @@ podDisruptionBudget:
   enabled: false
   minAvailable: 1
   # maxUnavailable: 1
+
+# DNS for clients outside Strato's networks (STR-41). A CoreDNS answers them for
+# the DNS zones a system administrator has turned on. See
+# docs/deployment/kubernetes.md.
+outsideDNS:
+  enabled: false
+  replicaCount: 2
+
+  # Required: the client networks that may ask, e.g. ["192.0.2.0/24"]. Everyone
+  # else is refused. These clients see the private addresses of your VMs.
+  allowedClients: []
+
+  # Secondary DNS servers that may copy whole zones and are told of changes, as
+  # plain IP addresses. They are allowed to ask without being listed above.
+  transferTo: []
+
+  image:
+    repository: coredns/coredns
+    tag: "1.15.0"
+    pullPolicy: IfNotPresent
+
+  # UDP and TCP port 53 on one address. The allowlist decides on the client's own
+  # address, so the load balancer must keep it: externalTrafficPolicy is always
+  # Local, and a load balancer that proxies connections will not work.
+  service:
+    type: LoadBalancer
+    # Where a load balancer implementation takes its address and pool from.
+    annotations: {}
+    loadBalancerClass: ""
+    # For NodePort only.
+    nodePort: null
+
+  resources:
+    limits:
+      memory: 128Mi
+    requests:
+      cpu: 50m
+      memory: 64Mi
+
+  exporterResources:
+    limits:
+      memory: 256Mi
+    requests:
+      cpu: 25m
+      memory: 96Mi
 
 # Network policies for security
 networkPolicy:
@@ -585,8 +636,9 @@ opentelemetry:
   # chart without also running `opentelemetry.prometheus`.
   #
   # Exposes: the collector's `prometheus` exporter (application metrics), the
-  # collector's own internal telemetry, and SPIRE server telemetry (the
-  # SVID-signing counters behind the Workload Identity "Issuance" panel).
+  # collector's own internal telemetry, SPIRE server telemetry (the
+  # SVID-signing counters behind the Workload Identity "Issuance" panel), and
+  # the Envoy sidecar's metrics (agent connections and their key exchange).
   prometheusExport:
     enabled: true
 
@@ -610,8 +662,8 @@ opentelemetry:
       # queue depth, refused spans) alongside the application metrics.
       collectorTelemetry: true
 
-    # prometheus.io/{scrape,port,path} annotations on the collector and SPIRE
-    # metrics pods, for annotation-based discovery (plain Prometheus
+    # prometheus.io/{scrape,port,path} annotations on the collector, SPIRE and
+    # Envoy metrics Services, for annotation-based discovery (plain Prometheus
     # kubernetes_sd, Grafana Alloy, DataDog) instead of the operator.
     podAnnotations: false
 
@@ -763,15 +815,15 @@ spire:
 
   # Database configuration (uses the same PostgreSQL as control plane).
   # With the bundled Postgres the chart provisions the `spire` database and
-  # role automatically (spire-db-init-job.yaml); with an external database
-  # create them yourself, using either the password from the <fullname>-spire
-  # secret or — when the external role's password is imposed on you —
-  # existingSecret below.
+  # role automatically (an init container on the SPIRE server pod); with an
+  # external database create them yourself, using either the password from the
+  # <fullname>-spire secret or — when the external role's password is imposed
+  # on you — existingSecret below.
   database:
     username: spire
-    # Image for the provisioning job (needs psql; only used when
-    # postgresql.enabled).
-    initImage: postgres:17-alpine
+    # Image for that init container (needs psql and pg_isready; only used when
+    # postgresql.enabled). Defaults to postgresql.image when empty.
+    initImage: ""
     # Leave empty to auto-generate a strong password on first install; it is
     # stored in the <release>-spire secret and reused across upgrades. When you
     # provision the `spire` PostgreSQL role, set its password to this value.
@@ -906,9 +958,10 @@ spire:
       # v1.39.0+ required: earlier releases vendor a BoringSSL without the
       # X25519MLKEM768 group used for hybrid post-quantum key exchange in
       # templates/envoy-sidecar-configmap.yaml.
-      tag: "v1.39.0"
+      tag: "v1.40.2"
       pullPolicy: IfNotPresent
-    # TLS parameters for the agent mTLS listener.
+    # TLS parameters for the agent mTLS listener. The sidecar's own HTTPS
+    # connections (an external Prometheus or Loki) use the same ecdhCurves.
     #
     # ecdh_curves leads with X25519MLKEM768 so the control channel negotiates
     # hybrid post-quantum key exchange: the ML-KEM-768 half defeats "harvest
@@ -935,6 +988,9 @@ spire:
     healthPort: 8444
     # Port for Envoy admin interface (localhost only)
     adminPort: 9901
+    # Port for Envoy metrics (GET /stats/prometheus only), scraped by
+    # Prometheus. Present only when opentelemetry exposes scrape endpoints.
+    statsPort: 9902
     # Directory containing SPIRE Agent socket
     spireAgentSocketDir: /var/run/spire/sockets
     # Full path to SPIRE Agent socket

@@ -69,7 +69,7 @@ coverage. The workflows below do not repeat them.
 ### PR Validation (`build.yaml`)
 Runs on pull requests, for what Dagger does not cover:
 - Shell scripts (`deploy/agent/**`, `deploy/compose/**/*.sh`): syntax, shellcheck
-  and behavioral tests
+  and behavioral tests, including a real handshake with the Compose Envoy config
 - Homebrew formula: render the template, then install the last stable release's
   formula on macOS
 - `Package.resolved` macOS drift check (`macos-15`, ~90s, compiles nothing) —
@@ -123,6 +123,12 @@ Builds release binaries and Docker images when code is pushed to the main branch
 - Commit-specific agent prereleases after both Linux architecture probes and
   image publication succeed, retaining the existing `agent-manifest.json` updater
   contract and stable `latest`. See [agent updates](../../docs/architecture/agent-updates.md#main-branch-bare-host-artifacts).
+
+### Swift Build Cache (`swift-build-cache.yaml`)
+Daily, and on demand. Builds the agent and control plane with their test targets
+on a GitHub-hosted runner and replaces the assets of the `swift-build-cache`
+prerelease. Claude cloud sessions restore them with `scripts/swift-build-cache.sh`
+to skip the cold build. It is not a check, and nothing depends on it.
 
 ### Release (`release.yaml`)
 Triggered when a new tag is pushed (e.g., `v1.0.0`):

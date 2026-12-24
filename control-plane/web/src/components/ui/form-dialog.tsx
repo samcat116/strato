@@ -14,20 +14,19 @@ import { DialogForm } from "@/components/ui/dialog-form";
 import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
 import { errorMessage } from "@/lib/errors";
 
-interface FormDialogProps {
+interface FormDialogFrameProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
   description?: ReactNode;
   submitLabel: string;
   pendingLabel?: string;
+  /** While true the fields are disabled and the dialog can't be closed. */
+  isPending: boolean;
   disabled?: boolean;
   /** Style the submit button for an action that removes something. */
   destructive?: boolean;
-  /** Throw to keep the dialog open with the entered values and show why. */
-  onSubmit: () => Promise<unknown>;
-  successMessage: string;
-  errorFallback: string;
+  onSubmit: () => void;
   /** Use a wider size, with fields in columns, for more than about six fields. */
   size?: ComponentProps<typeof DialogContent>["size"];
   className?: string;
@@ -35,45 +34,31 @@ interface FormDialogProps {
 }
 
 /**
- * A dialog around one form: submits once, reports the outcome, and closes only
- * when the request succeeded.
- *
- * Give it a `key` (or mount it conditionally) so each opening starts from the
- * current values rather than from what was last typed.
+ * The look of a `FormDialog` for a request that something else tracks, such as
+ * `useAcceptedMutation`: the caller owns the pending state, the messages, and
+ * closing the dialog on success.
  */
-export function FormDialog({
+export function FormDialogFrame({
   open,
   onOpenChange,
   title,
   description,
   submitLabel,
   pendingLabel = "Saving…",
+  isPending,
   disabled,
   destructive,
   onSubmit,
-  successMessage,
-  errorFallback,
   size,
   className,
   children,
-}: FormDialogProps) {
-  const [isPending, setIsPending] = useState(false);
-
-  const handleSubmit = async (event: FormEvent) => {
+}: FormDialogFrameProps) {
+  const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     // React portals bubble submits to the form around the dialog, if any.
     event.stopPropagation();
     if (isPending || disabled) return;
-    setIsPending(true);
-    try {
-      await onSubmit();
-      toast.success(successMessage);
-      onOpenChange(false);
-    } catch (error) {
-      toast.error(errorMessage(error, errorFallback));
-    } finally {
-      setIsPending(false);
-    }
+    onSubmit();
   };
 
   return (
@@ -103,5 +88,52 @@ export function FormDialog({
         </DialogForm>
       </DialogContent>
     </Dialog>
+  );
+}
+
+interface FormDialogProps
+  extends Omit<FormDialogFrameProps, "isPending" | "onSubmit"> {
+  /** Throw to keep the dialog open with the entered values and show why. */
+  onSubmit: () => Promise<unknown>;
+  successMessage: string;
+  errorFallback: string;
+}
+
+/**
+ * A dialog around one form: submits once, reports the outcome, and closes only
+ * when the request succeeded.
+ *
+ * Give it a `key` (or mount it conditionally) so each opening starts from the
+ * current values rather than from what was last typed.
+ */
+export function FormDialog({
+  onOpenChange,
+  onSubmit,
+  successMessage,
+  errorFallback,
+  ...frame
+}: FormDialogProps) {
+  const [isPending, setIsPending] = useState(false);
+
+  const submit = async () => {
+    setIsPending(true);
+    try {
+      await onSubmit();
+      toast.success(successMessage);
+      onOpenChange(false);
+    } catch (error) {
+      toast.error(errorMessage(error, errorFallback));
+    } finally {
+      setIsPending(false);
+    }
+  };
+
+  return (
+    <FormDialogFrame
+      {...frame}
+      onOpenChange={onOpenChange}
+      isPending={isPending}
+      onSubmit={() => void submit()}
+    />
   );
 }

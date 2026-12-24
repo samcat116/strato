@@ -52,12 +52,8 @@ data:
                     # the SPIRE agent's SDS for a SPIFFECertValidator carrying
                     # every trust domain's bundle keyed by domain, so a client
                     # is checked against the roots of its *own* domain instead
-                    # of one fixed bundle. With per-org trust domains (issue
-                    # #600) agents attest in `org-<id>.{{ .Values.spire.trustDomain }}`
-                    # while the control plane stays in the platform domain, and
-                    # a single-bundle validation context would reject all of
-                    # them. It keeps per-domain separation: this is not a union
-                    # of roots that any CA could satisfy.
+                    # of one fixed bundle. It keeps per-domain separation: this
+                    # is not a union of roots that any CA could satisfy.
                     validation_context_sds_secret_config:
                       name: "ALL"
                       sds_config:
@@ -116,7 +112,7 @@ data:
                                             - authenticated:
                                                 principal_name:
                                                   safe_regex:
-                                                    regex: 'spiffe://(org-[0-9a-f]{16}\.)?{{ regexQuoteMeta (lower .Values.spire.trustDomain) }}/agent/.+'
+                                                    regex: 'spiffe://{{ regexQuoteMeta (lower .Values.spire.trustDomain) }}/agent/.+'
                             {{- end }}
                             {{- if $lokiURL }}
                             - match:
@@ -139,7 +135,7 @@ data:
                                             - authenticated:
                                                 principal_name:
                                                   safe_regex:
-                                                    regex: 'spiffe://(org-[0-9a-f]{16}\.)?{{ regexQuoteMeta (lower .Values.spire.trustDomain) }}/agent/.+'
+                                                    regex: 'spiffe://{{ regexQuoteMeta (lower .Values.spire.trustDomain) }}/agent/.+'
                             {{- end }}
                             # Image/artifact downloads (issue #493): agents
                             # fetch base-image bytes with their SVID as the
@@ -174,21 +170,10 @@ data:
                                                     # reach RE2 intact.
                                                     #
                                                     # Lowercased to match what is actually in an SVID:
-                                                    # SPIFFE trust domain names are lowercase, and
-                                                    # OrgTrustDomain.trustDomain(forOrganization:) lowercases
-                                                    # the whole derived domain for exactly that reason. A
-                                                    # mixed-case spire.trustDomain would otherwise render an
-                                                    # org alternative that matches no SVID at all — and only
-                                                    # the /ingest/* routes would break, since the platform
-                                                    # alternative keeps working.
-                                                    #
-                                                    # Optional org- prefix rather than a two-branch
-                                                    # alternation: spelling the trust domain twice
-                                                    # pushes the compiled RE2 program past Envoy's
-                                                    # default 100-instruction error threshold once the
-                                                    # domain is long enough (dev.stratocloud.app hit
-                                                    # 106), and Envoy refuses to start.
-                                                    regex: 'spiffe://(org-[0-9a-f]{16}\.)?{{ regexQuoteMeta (lower .Values.spire.trustDomain) }}/agent/.+'
+                                                    # SPIFFE trust domain names are lowercase, so a
+                                                    # mixed-case spire.trustDomain would otherwise match
+                                                    # no SVID at all.
+                                                    regex: 'spiffe://{{ regexQuoteMeta (lower .Values.spire.trustDomain) }}/agent/.+'
                             # Sandbox snapshot artifact transfer (issue #428):
                             # agents PUT exported checkpoint artifacts during an
                             # export and GET them back for cross-agent
@@ -220,21 +205,10 @@ data:
                                                     # reach RE2 intact.
                                                     #
                                                     # Lowercased to match what is actually in an SVID:
-                                                    # SPIFFE trust domain names are lowercase, and
-                                                    # OrgTrustDomain.trustDomain(forOrganization:) lowercases
-                                                    # the whole derived domain for exactly that reason. A
-                                                    # mixed-case spire.trustDomain would otherwise render an
-                                                    # org alternative that matches no SVID at all — and only
-                                                    # the /ingest/* routes would break, since the platform
-                                                    # alternative keeps working.
-                                                    #
-                                                    # Optional org- prefix rather than a two-branch
-                                                    # alternation: spelling the trust domain twice
-                                                    # pushes the compiled RE2 program past Envoy's
-                                                    # default 100-instruction error threshold once the
-                                                    # domain is long enough (dev.stratocloud.app hit
-                                                    # 106), and Envoy refuses to start.
-                                                    regex: 'spiffe://(org-[0-9a-f]{16}\.)?{{ regexQuoteMeta (lower .Values.spire.trustDomain) }}/agent/.+'
+                                                    # SPIFFE trust domain names are lowercase, so a
+                                                    # mixed-case spire.trustDomain would otherwise match
+                                                    # no SVID at all.
+                                                    regex: 'spiffe://{{ regexQuoteMeta (lower .Values.spire.trustDomain) }}/agent/.+'
                             # The agent control channel: the WebSocket at
                             # /agent/ws and the desired-state long-poll at
                             # /agent/desired-state (STR-146). Both are
@@ -264,18 +238,11 @@ data:
                       # existing model — the control plane re-verifies the
                       # forwarded client cert (XFCC) itself.
                       #
-                      # Those overrides match the principal name by regex
-                      # rather than by a single-trust-domain prefix, because
-                      # with per-org trust domains (issue #600) an agent's SVID
-                      # reads spiffe://org-<16 hex>.<td>/agent/<name> — while
-                      # platform-domain agents enrolled before the cutover keep
-                      # spiffe://<td>/agent/<name>, so both alternatives have
-                      # to be admitted. Envoy string matchers are full matches,
-                      # hence the trailing `/agent/.+` rather than a bare
-                      # prefix: a domain merely *ending* in the trust domain,
-                      # or a path that only starts with /agent/, does not
-                      # match. The trust domain is regex-escaped so its dots
-                      # cannot act as wildcards.
+                      # Those overrides admit agent SVIDs only. Envoy string
+                      # matchers are full matches, hence the trailing
+                      # `/agent/.+`: another trust domain, or an empty agent
+                      # name, does not match. The trust domain is regex-escaped
+                      # so its dots cannot act as wildcards.
                       #
                       # Note the shape: because the catch-all "/" route carries
                       # no RBAC, a path that misses a guarded route's matcher is
@@ -326,6 +293,41 @@ data:
                         typed_config:
                           "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
 
+        {{- if include "strato-control-plane.metricsExposed" . }}
+
+        # Read-only metrics for Prometheus. The admin interface can also stop Envoy
+        # and dump its config, so it stays on loopback and only this path is exposed.
+        - name: stats_listener
+          address:
+            socket_address:
+              address: 0.0.0.0
+              port_value: {{ .Values.spire.envoy.statsPort }}
+          filter_chains:
+            - filters:
+                - name: envoy.filters.network.http_connection_manager
+                  typed_config:
+                    "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                    stat_prefix: stats
+                    route_config:
+                      name: stats_route
+                      virtual_hosts:
+                        - name: stats
+                          domains: ["*"]
+                          routes:
+                            - match:
+                                path: "/stats/prometheus"
+                                headers:
+                                  - name: ":method"
+                                    string_match:
+                                      exact: GET
+                              route:
+                                cluster: envoy_admin
+                    http_filters:
+                      - name: envoy.filters.http.router
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+        {{- end }}
+
       clusters:
         # Local control plane (upstream)
         - name: control_plane_local
@@ -368,6 +370,8 @@ data:
             typed_config:
               "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
               sni: {{ $prometheusHost | quote }}
+              common_tls_context:
+                {{- include "strato-control-plane.envoyUpstreamTLSParams" . | nindent 16 }}
           {{- end }}
         {{- end }}
 
@@ -397,7 +401,25 @@ data:
             typed_config:
               "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
               sni: {{ $lokiHost | quote }}
+              common_tls_context:
+                {{- include "strato-control-plane.envoyUpstreamTLSParams" . | nindent 16 }}
           {{- end }}
+        {{- end }}
+
+        {{- if include "strato-control-plane.metricsExposed" . }}
+        # Envoy's own admin interface, for the stats listener.
+        - name: envoy_admin
+          connect_timeout: 1s
+          type: STATIC
+          load_assignment:
+            cluster_name: envoy_admin
+            endpoints:
+              - lb_endpoints:
+                  - endpoint:
+                      address:
+                        socket_address:
+                          address: 127.0.0.1
+                          port_value: {{ .Values.spire.envoy.adminPort }}
         {{- end }}
 
         # SPIRE Agent for SDS (Secret Discovery Service)

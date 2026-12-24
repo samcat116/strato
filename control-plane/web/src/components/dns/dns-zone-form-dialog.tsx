@@ -53,7 +53,9 @@ export function DNSZoneFormDialog({
         id="zone-name"
         label="Name"
         hint={
-          renaming
+          zone?.inboundEnabled
+            ? "Can't be changed while the zone resolves from outside."
+            : renaming
             ? `Every record moves to the new name. Lookups under ${initial.name} stop working.`
             : undefined
         }
@@ -63,6 +65,7 @@ export function DNSZoneFormDialog({
           value={name}
           onChange={(event) => setName(event.target.value)}
           placeholder="acme.internal"
+          disabled={zone?.inboundEnabled}
           required
           autoFocus
         />

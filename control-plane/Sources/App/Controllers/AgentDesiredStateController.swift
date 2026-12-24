@@ -121,7 +121,7 @@ struct AgentDesiredStateController: RouteCollection {
             // A conditional poll therefore assembles at least once even when
             // it ends in `304`, recording grants for a payload that is never
             // delivered. That is safe, and it is the specific question the ADR
-            // left open: `grantImageDownload` is a fixed-TTL `SETEX` of
+            // left open: `grantImageDownloads` is a fixed-TTL `SETEX` of
             // `imggrant:agent:{agentId}:image:{imageId}` — purely additive, and
             // scoped to the placement this assembly just read. Re-recording it
             // for an agent that is *currently* placed on the image is exactly

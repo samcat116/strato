@@ -48,7 +48,7 @@ struct ImageDownloadMTLSTests {
                 totalCPU: 8, availableCPU: 8,
                 totalMemory: 1 << 33, availableMemory: 1 << 33,
                 totalDisk: 1 << 40, availableDisk: 1 << 40))
-        await app.coordination.grantImageDownload(agentId: agent.id!.uuidString, imageId: image.id!)
+        await app.coordination.grantImageDownloads(agentId: agent.id!.uuidString, imageIds: [image.id!])
     }
 
     /// A ready image whose bytes live in the app's object store, plus the

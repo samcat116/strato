@@ -85,6 +85,8 @@ extension AgentConfig {
         ["desired_state_full_refetch_seconds"],
         ["metadata_service"],
         ["metadata_response_hop_limit"],
+        ["live_migration"],
+        ["live_migration_endpoint"],
     ]
 
     private static let knownTablePaths: Set<[String]> = [
@@ -293,6 +295,9 @@ extension AgentConfig {
             throw AgentConfigError.invalidConfiguration(
                 "metadata_response_hop_limit must be between 1 and 255, got \(metadataResponseHopLimit)")
         }
+
+        let liveMigration = try await values.bool("live_migration")
+        let liveMigrationEndpoint = try await values.string("live_migration_endpoint")
 
         // Validate and parse network mode
         let networkMode: NetworkMode?
@@ -565,7 +570,9 @@ extension AgentConfig {
             allowBulkTeardown: allowBulkTeardown,
             desiredStateFullRefetchSeconds: desiredStateFullRefetchSeconds,
             metadataService: metadataService,
-            metadataResponseHopLimit: metadataResponseHopLimit
+            metadataResponseHopLimit: metadataResponseHopLimit,
+            liveMigration: liveMigration,
+            liveMigrationEndpoint: liveMigrationEndpoint
         )
     }
 

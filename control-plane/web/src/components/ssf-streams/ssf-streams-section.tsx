@@ -1,13 +1,13 @@
 "use client";
 
+import { RowAction } from "@/components/ui/row-action";
+import { ResourceTable } from "@/components/ui/resource-table";
+import { CopyableCode } from "@/components/ui/copyable-code";
 import { formatDateTime } from "@/lib/format-time";
 
 import { useState } from "react";
 import {
   Activity,
-  Check,
-  Copy,
-  Loader2,
   Pencil,
   Plus,
   Power,
@@ -26,17 +26,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { TableCell, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { Label } from "@/components/ui/label";
-import { Skeleton } from "@/components/ui/skeleton";
 import { SSFStreamDialog } from "./ssf-stream-dialog";
 import {
   useSSFStreams,
@@ -48,6 +39,7 @@ import {
   usePollSSFStream,
   ssfStreamErrorMessage,
 } from "@/lib/hooks/use-ssf-streams";
+import { confirmAction } from "@/providers/confirmation-provider";
 import { toast } from "sonner";
 import type { RegisterSSFStreamResponse, SSFStream } from "@/types/api";
 
@@ -59,7 +51,6 @@ interface SSFStreamsSectionProps {
 export function SSFStreamsSection({ orgId, canManage }: SSFStreamsSectionProps) {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<SSFStream | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<SSFStream | null>(null);
   const [registration, setRegistration] =
     useState<RegisterSSFStreamResponse | null>(null);
   const { data: streams = [], isLoading } = useSSFStreams(orgId);
@@ -151,12 +142,17 @@ export function SSFStreamsSection({ orgId, canManage }: SSFStreamsSectionProps) 
     }
   };
 
-  const handleDelete = async () => {
-    if (!deleteTarget) return;
+  const handleDelete = async (stream: SSFStream) => {
+    const confirmed = await confirmAction({
+      title: `Delete ${stream.name}?`,
+      description:
+        "The stream is also deleted at the transmitter, and security events from it will no longer be received or acted on. This can't be undone.",
+      confirmLabel: "Delete",
+    });
+    if (!confirmed) return;
     try {
-      await deleteStream.mutateAsync(deleteTarget.id);
-      toast.success(`Stream "${deleteTarget.name}" deleted`);
-      setDeleteTarget(null);
+      await deleteStream.mutateAsync(stream.id);
+      toast.success(`Stream "${stream.name}" deleted`);
     } catch (error) {
       toast.error(ssfStreamErrorMessage(error, "Failed to delete stream"));
     }
@@ -185,7 +181,7 @@ export function SSFStreamsSection({ orgId, canManage }: SSFStreamsSectionProps) 
             onClick={openCreate}
           >
             <Plus className="h-4 w-4" />
-            Add Stream
+            Create Stream
           </Button>
         )}
       </CardHeader>
@@ -198,217 +194,144 @@ export function SSFStreamsSection({ orgId, canManage }: SSFStreamsSectionProps) 
           start receiving events.
         </p>
 
-        {isLoading ? (
-          <div className="space-y-2">
-            {[...Array(2)].map((_, i) => (
-              <Skeleton key={i} className="h-12 w-full bg-muted" />
-            ))}
-          </div>
-        ) : streams.length === 0 ? (
-          <div className="text-center py-8 text-muted-foreground">
-            No SSF streams configured.
-            {canManage &&
-              " Add one to receive security events from your identity provider."}
-          </div>
-        ) : (
-          <Table>
-            <TableHeader className="bg-background">
-              <TableRow className="border-border hover:bg-transparent">
-                <TableHead className="text-muted-foreground font-medium">
-                  Name
-                </TableHead>
-                <TableHead className="text-muted-foreground font-medium">
-                  Transmitter
-                </TableHead>
-                <TableHead className="text-muted-foreground font-medium">
-                  Delivery
-                </TableHead>
-                <TableHead className="text-muted-foreground font-medium">
-                  Status
-                </TableHead>
-                <TableHead className="text-muted-foreground font-medium">
-                  Last Event
-                </TableHead>
-                {canManage && (
-                  <TableHead className="text-muted-foreground font-medium text-right">
-                    Actions
-                  </TableHead>
-                )}
-              </TableRow>
-            </TableHeader>
-            <TableBody className="divide-y divide-border">
-              {streams.map((stream) => (
-                <TableRow
-                  key={stream.id}
-                  className="border-border hover:bg-accent/60"
-                >
-                  <TableCell>
-                    <span className="font-medium text-foreground">
-                      {stream.name}
-                    </span>
-                  </TableCell>
-                  <TableCell className="text-foreground/80 font-mono text-sm max-w-48 truncate">
-                    {stream.transmitterURL}
-                  </TableCell>
-                  <TableCell>
+        <ResourceTable
+          columns={[
+            "Name",
+            "Transmitter",
+            "Delivery",
+            "Status",
+            "Last Event",
+          ]}
+          isLoading={isLoading}
+          isEmpty={streams.length === 0}
+          emptyMessage={
+            canManage
+              ? "No SSF streams configured. Add one to receive security events from your identity provider."
+              : "No SSF streams configured."
+          }
+          hasActions={canManage}
+        >
+          {streams.map((stream) => (
+            <TableRow key={stream.id}>
+              <TableCell>
+                <span className="font-medium text-foreground">
+                  {stream.name}
+                </span>
+              </TableCell>
+              <TableCell className="text-foreground/80 font-mono text-sm max-w-48 truncate">
+                {stream.transmitterURL}
+              </TableCell>
+              <TableCell>
+                <Badge className="bg-muted text-foreground/80 border-transparent">
+                  {stream.deliveryMethod === "push" ? "Push" : "Poll"}
+                </Badge>
+              </TableCell>
+              <TableCell>
+                <div className="flex flex-wrap items-center gap-1">
+                  {!stream.enabled ? (
                     <Badge className="bg-muted text-foreground/80 border-transparent">
-                      {stream.deliveryMethod === "push" ? "Push" : "Poll"}
+                      Disabled
                     </Badge>
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex flex-wrap items-center gap-1">
-                      {!stream.enabled ? (
-                        <Badge className="bg-muted text-foreground/80 border-transparent">
-                          Disabled
-                        </Badge>
-                      ) : !stream.registered ? (
-                        <Badge className="bg-warning/10 text-warning border-transparent">
-                          Not registered
-                        </Badge>
-                      ) : stream.verifiedAt ? (
-                        <Badge className="bg-success/10 text-success border-transparent">
-                          Verified
-                        </Badge>
-                      ) : (
-                        <Badge className="bg-info/10 text-info border-transparent">
-                          Registered
-                        </Badge>
-                      )}
-                      {stream.lastError && (
-                        <Badge
-                          className="bg-destructive/10 text-destructive border-transparent"
-                          title={stream.lastError}
-                        >
-                          Error
-                        </Badge>
-                      )}
-                    </div>
-                  </TableCell>
-                  <TableCell className="text-muted-foreground text-sm">
-                    {stream.lastEventAt
-                      ? formatDateTime(stream.lastEventAt)
-                      : "—"}
-                  </TableCell>
-                  {canManage && (
-                    <TableCell className="text-right">
-                      <div className="flex items-center justify-end gap-1">
-                        {!stream.registered && stream.enabled && (
-                          <Button
-                            size="icon-sm"
-                            variant="ghost"
-                            className="text-muted-foreground hover:text-foreground"
-                            onClick={() => handleRegister(stream)}
-                            disabled={isPending(stream, "register")}
-                            aria-label={`Register ${stream.name} at the transmitter`}
-                            title="Register at transmitter"
-                          >
-                            {isPending(stream, "register") ? (
-                              <Loader2 className="h-4 w-4 animate-spin" />
-                            ) : (
-                              <Radio className="h-4 w-4" />
-                            )}
-                          </Button>
-                        )}
-                        {stream.registered && (
-                          <>
-                            <Button
-                              size="icon-sm"
-                              variant="ghost"
-                              className="text-muted-foreground hover:text-foreground"
-                              onClick={() => handleVerify(stream)}
-                              disabled={isPending(stream, "verify")}
-                              aria-label={`Request verification for ${stream.name}`}
-                              title="Request verification event"
-                            >
-                              {isPending(stream, "verify") ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                              ) : (
-                                <ShieldCheck className="h-4 w-4" />
-                              )}
-                            </Button>
-                            <Button
-                              size="icon-sm"
-                              variant="ghost"
-                              className="text-muted-foreground hover:text-foreground"
-                              onClick={() => handleStatus(stream)}
-                              disabled={isPending(stream, "status")}
-                              aria-label={`Check transmitter status of ${stream.name}`}
-                              title="Check transmitter status"
-                            >
-                              {isPending(stream, "status") ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                              ) : (
-                                <Activity className="h-4 w-4" />
-                              )}
-                            </Button>
-                          </>
-                        )}
-                        {stream.registered &&
-                          stream.enabled &&
-                          stream.deliveryMethod === "poll" && (
-                            <Button
-                              size="icon-sm"
-                              variant="ghost"
-                              className="text-muted-foreground hover:text-foreground"
-                              onClick={() => handlePoll(stream)}
-                              disabled={isPending(stream, "poll")}
-                              aria-label={`Poll ${stream.name} now`}
-                              title="Poll now"
-                            >
-                              {isPending(stream, "poll") ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                              ) : (
-                                <RefreshCw className="h-4 w-4" />
-                              )}
-                            </Button>
-                          )}
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          className="text-muted-foreground hover:text-foreground"
-                          onClick={() => handleToggleEnabled(stream)}
-                          disabled={isPending(stream, "toggle")}
-                          aria-label={
-                            stream.enabled
-                              ? `Disable ${stream.name}`
-                              : `Enable ${stream.name}`
-                          }
-                          title={stream.enabled ? "Disable" : "Enable"}
-                        >
-                          {isPending(stream, "toggle") ? (
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                          ) : (
-                            <Power className="h-4 w-4" />
-                          )}
-                        </Button>
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          className="text-muted-foreground hover:text-foreground"
-                          onClick={() => openEdit(stream)}
-                          aria-label={`Edit ${stream.name}`}
-                          title="Edit"
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-                          onClick={() => setDeleteTarget(stream)}
-                          aria-label={`Delete ${stream.name}`}
-                          title="Delete"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
-                    </TableCell>
+                  ) : !stream.registered ? (
+                    <Badge className="bg-warning/10 text-warning border-transparent">
+                      Not registered
+                    </Badge>
+                  ) : stream.verifiedAt ? (
+                    <Badge className="bg-success/10 text-success border-transparent">
+                      Verified
+                    </Badge>
+                  ) : (
+                    <Badge className="bg-info/10 text-info border-transparent">
+                      Registered
+                    </Badge>
                   )}
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
+                  {stream.lastError && (
+                    <Badge
+                      className="bg-destructive/10 text-destructive border-transparent"
+                      title={stream.lastError}
+                    >
+                      Error
+                    </Badge>
+                  )}
+                </div>
+              </TableCell>
+              <TableCell className="text-muted-foreground text-sm">
+                {stream.lastEventAt
+                  ? formatDateTime(stream.lastEventAt)
+                  : "—"}
+              </TableCell>
+              {canManage && (
+                <TableCell className="text-right">
+                  <div className="flex items-center justify-end gap-1">
+                    {!stream.registered && stream.enabled && (
+                      <RowAction
+                        icon={Radio}
+                        label={`Register ${stream.name} at the transmitter`}
+                        title="Register at transmitter"
+                        onClick={() => handleRegister(stream)}
+                        busy={isPending(stream, "register")}
+                      />
+                    )}
+                    {stream.registered && (
+                      <>
+                        <RowAction
+                          icon={ShieldCheck}
+                          label={`Request verification for ${stream.name}`}
+                          title="Request verification event"
+                          onClick={() => handleVerify(stream)}
+                          busy={isPending(stream, "verify")}
+                        />
+                        <RowAction
+                          icon={Activity}
+                          label={`Check transmitter status of ${stream.name}`}
+                          title="Check transmitter status"
+                          onClick={() => handleStatus(stream)}
+                          busy={isPending(stream, "status")}
+                        />
+                      </>
+                    )}
+                    {stream.registered &&
+                      stream.enabled &&
+                      stream.deliveryMethod === "poll" && (
+                        <RowAction
+                          icon={RefreshCw}
+                          label={`Poll ${stream.name} now`}
+                          title="Poll now"
+                          onClick={() => handlePoll(stream)}
+                          busy={isPending(stream, "poll")}
+                        />
+                      )}
+                    <RowAction
+                      icon={Power}
+                      label={
+                        stream.enabled
+                          ? `Disable ${stream.name}`
+                          : `Enable ${stream.name}`
+                      }
+                      title={stream.enabled ? "Disable" : "Enable"}
+                      onClick={() => handleToggleEnabled(stream)}
+                      busy={isPending(stream, "toggle")}
+                    />
+                    <RowAction
+                      icon={Pencil}
+                      label={`Edit ${stream.name}`}
+                      title="Edit"
+                      onClick={() => openEdit(stream)}
+                    />
+                    <RowAction
+                      icon={Trash2}
+                      label={`Delete ${stream.name}`}
+                      title="Delete"
+                      onClick={() => handleDelete(stream)}
+                      busy={deleteStream.isPending && deleteStream.variables === stream.id}
+                      destructive
+                    />
+                  </div>
+                </TableCell>
+              )}
+            </TableRow>
+          ))}
+        </ResourceTable>
       </CardContent>
 
       {canManage && (
@@ -425,47 +348,6 @@ export function SSFStreamsSection({ orgId, canManage }: SSFStreamsSectionProps) 
         registration={registration}
         onClose={() => setRegistration(null)}
       />
-
-      {/* Delete confirmation dialog */}
-      <Dialog
-        open={!!deleteTarget}
-        onOpenChange={(open) => {
-          if (!open) setDeleteTarget(null);
-        }}
-      >
-        <DialogContent className="bg-card border-border text-foreground">
-          <DialogHeader>
-            <DialogTitle>Delete {deleteTarget?.name}?</DialogTitle>
-            <DialogDescription className="text-muted-foreground">
-              The stream is also deleted at the transmitter, and security
-              events from it will no longer be received or acted on. This
-              cannot be undone.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              className="border-input"
-              onClick={() => setDeleteTarget(null)}
-              disabled={deleteStream.isPending}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={handleDelete}
-              disabled={deleteStream.isPending}
-            >
-              {deleteStream.isPending ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Trash2 className="h-4 w-4" />
-              )}
-              Delete
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </Card>
   );
 }
@@ -477,19 +359,6 @@ function PushTokenDialog({
   registration: RegisterSSFStreamResponse | null;
   onClose: () => void;
 }) {
-  const [copiedField, setCopiedField] = useState<"token" | "endpoint" | null>(
-    null
-  );
-
-  const handleCopy = async (field: "token" | "endpoint", value: string) => {
-    await navigator.clipboard.writeText(value);
-    setCopiedField(field);
-    toast.success(
-      field === "token" ? "Token copied to clipboard" : "Endpoint copied to clipboard"
-    );
-    setTimeout(() => setCopiedField(null), 2000);
-  };
-
   return (
     <Dialog
       open={!!registration}
@@ -507,57 +376,22 @@ function PushTokenDialog({
 
         <div className="space-y-4 py-4">
           {registration?.stream.pushEndpoint && (
-            <div className="p-4 bg-background rounded-lg border border-border">
-              <Label className="text-muted-foreground text-sm">
-                Push delivery endpoint
-              </Label>
-              <div className="flex items-center gap-2 mt-2">
-                <code className="flex-1 min-w-0 p-2 bg-gray-950 rounded text-sm text-green-400 font-mono overflow-x-auto whitespace-nowrap">
-                  {registration.stream.pushEndpoint}
-                </code>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="border-input shrink-0"
-                  onClick={() =>
-                    handleCopy("endpoint", registration.stream.pushEndpoint!)
-                  }
-                >
-                  {copiedField === "endpoint" ? (
-                    <Check className="h-4 w-4 text-success" />
-                  ) : (
-                    <Copy className="h-4 w-4" />
-                  )}
-                </Button>
-              </div>
-            </div>
+            <CopyableCode
+              label="Push delivery endpoint"
+              value={registration.stream.pushEndpoint}
+              copyLabel="Copy endpoint"
+              toastMessage="Endpoint copied to clipboard"
+            />
           )}
 
-          <div className="p-4 bg-background rounded-lg border border-border">
-            <Label className="text-muted-foreground text-sm">
-              Delivery bearer token
-            </Label>
-            <div className="flex items-center gap-2 mt-2">
-              <code className="flex-1 min-w-0 p-2 bg-gray-950 rounded text-sm text-green-400 font-mono overflow-x-auto whitespace-nowrap">
-                {registration?.pushToken}
-              </code>
-              <Button
-                size="sm"
-                variant="outline"
-                className="border-input shrink-0"
-                onClick={() =>
-                  registration?.pushToken &&
-                  handleCopy("token", registration.pushToken)
-                }
-              >
-                {copiedField === "token" ? (
-                  <Check className="h-4 w-4 text-success" />
-                ) : (
-                  <Copy className="h-4 w-4" />
-                )}
-              </Button>
-            </div>
-          </div>
+          {registration?.pushToken && (
+            <CopyableCode
+              label="Delivery bearer token"
+              value={registration.pushToken}
+              copyLabel="Copy token"
+              toastMessage="Token copied to clipboard"
+            />
+          )}
 
           <div className="p-4 bg-info/10 rounded-lg border border-info/30">
             <p className="text-sm text-info">

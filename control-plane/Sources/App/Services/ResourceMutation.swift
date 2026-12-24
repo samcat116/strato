@@ -206,6 +206,7 @@ struct ResourceMutation {
                     .notFound,
                     reason: "This \(R.operationResourceKind.displayName) no longer exists")
             }
+            try await VMMigrationFreeze.requireSettled(resource, on: db)
             let expectedGeneration = resource.generation
 
             // Resolve the delivery/attribution scope before the mutation: the

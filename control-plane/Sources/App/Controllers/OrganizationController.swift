@@ -28,7 +28,7 @@ struct OrganizationController: RouteCollection {
     /// isn't necessarily a member of the target. `index` stays membership-scoped
     /// for the normal org switcher.
     func listAll(req: Request) async throws -> [OrganizationResponse] {
-        _ = try await req.requireSystemAdmin("System admin access required")
+        try await req.requirePlatformAction("platform:readOrganizations", "System admin access required")
 
         let organizations = try await Organization.query(on: req.db)
             .sort(\.$name)
@@ -38,13 +38,19 @@ struct OrganizationController: RouteCollection {
 
     func index(req: Request) async throws -> [OrganizationResponse] {
         let user = try req.auth.require(User.self)
-
-        // Get all organizations the user belongs to
+        // Membership bounds the list; `org:read` decides each row, exactly as
+        // `show` does. Membership grants that action, so a member loses a row
+        // only to a guardrail or a restricted credential.
         try await user.$organizations.load(on: req.db)
+        let readable = try await req.canFilter(
+            "org:read", on: user.organizations.compactMap { $0.id }.map { IAMNode(type: .organization, id: $0) })
+        let organizations = user.organizations.filter { organization in
+            organization.id.map { readable.contains(IAMNode(type: .organization, id: $0)) } ?? false
+        }
 
         // The roles come from the same pivot rows the load above walked, so
         // read them once for the whole list rather than once per organization.
-        let organizationIDs = user.organizations.compactMap { $0.id }
+        let organizationIDs = organizations.compactMap { $0.id }
         var roles: [UUID: UUID] = [:]
         if !organizationIDs.isEmpty {
             let memberships = try await UserOrganization.query(on: req.db)
@@ -58,7 +64,7 @@ struct OrganizationController: RouteCollection {
             }
         }
 
-        return user.organizations.map { organization in
+        return organizations.map { organization in
             OrganizationResponse(
                 from: organization,
                 userRole: organization.id.flatMap { roles[$0] }
@@ -140,15 +146,6 @@ struct OrganizationController: RouteCollection {
                 createdBy: userID,
                 on: db
             )
-            // Claim the organization's trust domain with its Cedar bindings,
-            // so an org can never exist without the row the reconciler (issue
-            // #614) provisions its SPIRE instance from. Off by default: with
-            // the feature flag down no row is written and only the platform
-            // trust domain exists.
-            try await OrgTrustDomainProvisioning.claim(
-                organizationID: organizationID,
-                configuration: req.controlPlaneConfiguration,
-                on: db)
 
             // Set as current organization if user doesn't have one. Written
             // as a conditional update rather than through the request's user
@@ -379,11 +376,6 @@ struct OrganizationController: RouteCollection {
                         + "or external Ceph storage access. Delete or move the workloads and revoke "
                         + "Ceph project access first.")
             }
-            // The trust domain row deliberately outlives the organization: it
-            // is the instruction to destroy the org's CA, and the reconciler
-            // has to be able to read it after the org is gone. Mark it for
-            // teardown rather than deleting it.
-            try await OrgTrustDomainProvisioning.markForTeardown(organizationID: organizationID, on: db)
             var removedRoles = try await RoleStore.deleteOwned(
                 by: .organization, ownerID: organizationID, on: db)
             var removedPolicies = try await PolicyStore.deleteOwned(

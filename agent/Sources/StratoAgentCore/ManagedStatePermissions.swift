@@ -19,14 +19,13 @@ public enum ManagedStatePermissions {
         guard mkdir(path, 0o700) == 0 else { throw failure("create fresh seed staging", path) }
     }
 
-    public static func migrate(at root: String, qemuVMIds: Set<String> = [], legacyStagingRoot: String? = nil) throws {
+    public static func migrate(at root: String, qemuVMIds: Set<String> = []) throws {
         let descriptor = try directory(at: root, create: true)
         defer { _ = close(descriptor) }
         // The storage root can also contain sandbox and operator-managed data;
         // existing ancestors are deliberately not chmod'ed.
         let names = try FileManager.default.contentsOfDirectory(atPath: root)
         try migrateRecords(in: descriptor, root: root, names: names)
-        var managedVMIds = qemuVMIds
         for name in names where UUID(uuidString: name) != nil {
             let vm = openat(descriptor, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
             guard vm >= 0 else {
@@ -40,12 +39,8 @@ public enum ManagedStatePermissions {
             let hasISO = fstatat(vm, "cloud-init.iso", &info, AT_SYMLINK_NOFOLLOW) == 0
             let hasNVRAM = fstatat(vm, "nvram.fd", &info, AT_SYMLINK_NOFOLLOW) == 0
             guard hasISO || hasNVRAM || qemuVMIds.contains(name) else { continue }
-            managedVMIds.insert(name)
             try restrict(vm, mode: 0o700, path: root + "/" + name)
             if hasISO { try restrictFile("cloud-init.iso", in: vm, path: root + "/" + name + "/cloud-init.iso") }
-        }
-        if let legacyStagingRoot {
-            try migrateLegacyStaging(in: legacyStagingRoot, vmIds: managedVMIds)
         }
     }
 
@@ -58,50 +53,14 @@ public enum ManagedStatePermissions {
             let isStaging =
                 name == "vm-manifest.json.tmp" || OwnedFileCleanup.isStagingName(name, for: "vm-manifest.json")
             guard
-                isStaging || ["vm-manifest.json", "snapshot-records.json", "instance-metadata.json"].contains(name)
+                isStaging
+                    || [
+                        "vm-manifest.json", "snapshot-records.json", "instance-metadata.json",
+                        LiveMigrationJournal.fileName,
+                    ].contains(name)
                     || name.hasPrefix("vm-manifest.json.corrupt-")
             else { continue }
             try restrictFile(name, in: descriptor, path: root + "/" + name, ownedBy: isStaging ? effectiveUID : nil)
-        }
-    }
-
-    static func migrateLegacyStaging(in root: String, vmIds: Set<String>, effectiveUID: uid_t = geteuid()) throws {
-        let parent = try directory(at: root, create: false)
-        defer { _ = close(parent) }
-        let legacyIds = try FileManager.default.contentsOfDirectory(atPath: root).compactMap { name -> String? in
-            guard name.hasPrefix("cloud-init-") else { return nil }
-            let suffix = String(name.dropFirst("cloud-init-".count))
-            return UUID(uuidString: suffix) == nil ? nil : suffix
-        }
-        // A crash during first creation can precede manifest publication.
-        // Recognize the old reserved namespace, but only migrate our own dirs.
-        for vmId in vmIds.union(legacyIds) where UUID(uuidString: vmId) != nil {
-            let name = "cloud-init-" + vmId
-            let path = root + "/" + name
-            var info = stat()
-            if fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) != 0 {
-                if errno == ENOENT { continue }
-                throw failure("inspect legacy seed staging", path)
-            }
-            // Shared temporary namespaces can contain entries planted by
-            // other accounts. Refuse to migrate them without blocking startup.
-            guard info.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR), info.st_uid == effectiveUID else { continue }
-            let descriptor = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-            if descriptor < 0, errno == ENOENT || errno == ELOOP || errno == ENOTDIR { continue }
-            guard descriptor >= 0 else {
-                throw failure("open legacy seed staging", path)
-            }
-            defer { _ = close(descriptor) }
-            guard fstat(descriptor, &info) == 0 else { throw failure("inspect legacy seed staging", path) }
-            guard info.st_uid == effectiveUID else { continue }
-            try restrict(descriptor, mode: 0o700, path: path)
-            for name in ["meta-data", "user-data", "network-config"] {
-                if fstatat(descriptor, name, &info, AT_SYMLINK_NOFOLLOW) != 0 {
-                    if errno == ENOENT { continue }
-                    throw failure("inspect legacy seed document", path + "/" + name)
-                }
-                try restrictFile(name, in: descriptor, path: path + "/" + name, ownedBy: effectiveUID)
-            }
         }
     }
 

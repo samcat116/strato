@@ -981,7 +981,6 @@ struct ImageController: RouteCollection {
                 metadata: [
                     "imageId": .string(imageID.uuidString),
                     "strato.agent.identity": .string(agent.identity.key),
-                    "organizationId": .string(agent.organizationID?.uuidString ?? "platform"),
                     "artifact": .string(artifactKind.protocolValue),
                 ])
 

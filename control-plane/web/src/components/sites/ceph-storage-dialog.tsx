@@ -6,8 +6,11 @@ import {
   type FormEvent,
   type SetStateAction,
 } from "react";
-import { Database, Loader2, ShieldCheck, Trash2 } from "lucide-react";
+import { Database, Loader2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { Field } from "@/components/ui/field";
+import { DialogSubmitFooter } from "@/components/ui/dialog-submit-footer";
+import { DialogForm } from "@/components/ui/dialog-form";
 import { errorMessage } from "@/lib/errors";
 import { describeCephCapacity } from "@/lib/ceph-capacity";
 import { Button } from "@/components/ui/button";
@@ -19,7 +22,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
@@ -115,6 +117,9 @@ function projectIdsInFolder(
   }
   return null;
 }
+
+/** Lets the form inside scroll while the tabs and buttons stay in view. */
+const TAB_PANEL = "min-h-0 flex-col data-[state=active]:flex";
 
 export function CephStorageDialog({
   site,
@@ -277,6 +282,13 @@ function CephStorageDialogEditor({
   const clusterPending =
     registerCluster.isPending || updateCluster.isPending || deleteCluster.isPending;
   const accessPending = configureAccess.isPending || deleteAccess.isPending;
+  // The access fields only show once it is known what they would change.
+  const accessReady =
+    !!selectedProjectId &&
+    !projectPermissionsError &&
+    !hierarchyQuery.error &&
+    !accessQuery.isLoading &&
+    !accessQuery.error;
 
   const handleClusterSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -295,7 +307,9 @@ function CephStorageDialogEditor({
       return;
     }
 
+    // Only a saved keyring is cleared, so a rejected one can be corrected.
     const onSuccess = () => {
+      setClusterForm((current) => ({ ...current, keyring: "" }));
       toast.success(cluster ? "Ceph cluster updated" : "Ceph cluster registered");
     };
     const onError = (error: unknown) =>
@@ -311,10 +325,7 @@ function CephStorageDialogEditor({
         {
           onSuccess,
           onError,
-          onSettled: () => {
-            setClusterForm((current) => ({ ...current, keyring: "" }));
-            updateCluster.reset();
-          },
+          onSettled: () => updateCluster.reset(),
         }
       );
     } else {
@@ -328,10 +339,7 @@ function CephStorageDialogEditor({
         {
           onSuccess,
           onError,
-          onSettled: () => {
-            setClusterForm((current) => ({ ...current, keyring: "" }));
-            registerCluster.reset();
-          },
+          onSettled: () => registerCluster.reset(),
         }
       );
     }
@@ -381,14 +389,12 @@ function CephStorageDialogEditor({
       },
       {
         onSuccess: () => {
+          setAccessForm((current) => ({ ...current, keyring: "" }));
           toast.success(access ? "Project Ceph access updated" : "Project Ceph access configured");
         },
         onError: (error) =>
           toast.error(errorMessage(error, "Failed to configure project access")),
-        onSettled: () => {
-          setAccessForm((current) => ({ ...current, keyring: "" }));
-          configureAccess.reset();
-        },
+        onSettled: () => configureAccess.reset(),
       }
     );
   };
@@ -463,7 +469,7 @@ function CephStorageDialogEditor({
             {errorMessage(clusterQuery.error, "Failed to load Ceph configuration")}
           </div>
         ) : (
-          <Tabs defaultValue="cluster" className="gap-4">
+          <Tabs defaultValue="cluster" className="min-h-0 flex-1 gap-4">
             {/* Projects can only be given access once there is a cluster. */}
             {cluster && (
               <TabsList>
@@ -471,8 +477,34 @@ function CephStorageDialogEditor({
                 <TabsTrigger value="access">Project Access</TabsTrigger>
               </TabsList>
             )}
-            <TabsContent value="cluster">
-              <form onSubmit={handleClusterSubmit} className="space-y-4">
+            <TabsContent value="cluster" className={TAB_PANEL}>
+              <DialogForm
+                onSubmit={handleClusterSubmit}
+                disabled={clusterPending}
+                footer={
+                  <DialogSubmitFooter
+                    submitLabel={cluster ? "Save Cluster" : "Register Cluster"}
+                    pendingLabel="Saving…"
+                    isPending={clusterPending}
+                    cancelLabel="Close"
+                    onCancel={() => handleOpenChange(false)}
+                    leading={
+                      cluster && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          className="text-destructive hover:text-destructive"
+                          onClick={handleDeleteCluster}
+                          disabled={clusterPending}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                          Remove Cluster
+                        </Button>
+                      )
+                    }
+                  />
+                }
+              >
                 <div className="flex items-start gap-3">
                   <Database className="mt-0.5 h-4 w-4 text-muted-foreground" />
                   <div className="flex-1">
@@ -502,8 +534,7 @@ function CephStorageDialogEditor({
                 </div>
 
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="space-y-2">
-                    <Label htmlFor="ceph-fsid">Cluster FSID</Label>
+                  <Field id="ceph-fsid" label="Cluster FSID">
                     <Input
                       id="ceph-fsid"
                       value={clusterForm.fsid}
@@ -514,12 +545,11 @@ function CephStorageDialogEditor({
                           fsid: event.target.value,
                         }))
                       }
-                      disabled={clusterPending || !!cluster}
+                      disabled={!!cluster}
                       required
                     />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="ceph-observer-client">Observer client</Label>
+                  </Field>
+                  <Field id="ceph-observer-client" label="Observer client">
                     <Input
                       id="ceph-observer-client"
                       value={clusterForm.clientName}
@@ -530,15 +560,17 @@ function CephStorageDialogEditor({
                           clientName: event.target.value,
                         }))
                       }
-                      disabled={clusterPending}
                       required
                     />
-                  </div>
+                  </Field>
                 </div>
 
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="space-y-2">
-                    <Label htmlFor="ceph-monitors">Monitor endpoints</Label>
+                  <Field
+                    id="ceph-monitors"
+                    label="Monitor endpoints"
+                    hint="One explicit v2 endpoint per line. Agents force secure messenger mode."
+                  >
                     <Textarea
                       id="ceph-monitors"
                       rows={5}
@@ -551,18 +583,19 @@ function CephStorageDialogEditor({
                           monEndpoints: event.target.value,
                         }))
                       }
-                      disabled={clusterPending}
                       spellCheck={false}
                       required
                     />
-                    <p className="text-xs text-muted-foreground">
-                      One explicit v2 endpoint per line. Agents force secure messenger mode.
-                    </p>
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="ceph-observer-keyring">
-                      Observer keyring {cluster && "(leave blank to keep current)"}
-                    </Label>
+                  </Field>
+                  <Field
+                    id="ceph-observer-keyring"
+                    label={
+                      cluster
+                        ? "Observer keyring (leave blank to keep current)"
+                        : "Observer keyring"
+                    }
+                    hint="Encrypted at rest and write-only; it is never returned by the API."
+                  >
                     <Textarea
                       id="ceph-observer-keyring"
                       rows={5}
@@ -575,42 +608,45 @@ function CephStorageDialogEditor({
                           keyring: event.target.value,
                         }))
                       }
-                      disabled={clusterPending}
                       autoComplete="off"
                       spellCheck={false}
                     />
-                    <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <ShieldCheck className="h-3.5 w-3.5" />
-                      Encrypted at rest and write-only; it is never returned by the API.
-                    </p>
-                  </div>
+                  </Field>
                 </div>
-
-                <div className="flex justify-between gap-3">
-                  <div>
-                    {cluster && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        className="text-destructive hover:text-destructive"
-                        onClick={handleDeleteCluster}
-                        disabled={clusterPending}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                        Remove cluster
-                      </Button>
-                    )}
-                  </div>
-                  <Button type="submit" disabled={clusterPending}>
-                    {clusterPending && <Loader2 className="h-4 w-4 animate-spin" />}
-                    {cluster ? "Save cluster" : "Register cluster"}
-                  </Button>
-                </div>
-              </form>
+              </DialogForm>
             </TabsContent>
             {cluster && (
-              <TabsContent value="access">
-                <form onSubmit={handleAccessSubmit} className="space-y-4">
+              <TabsContent value="access" className={TAB_PANEL}>
+                <DialogForm
+                  onSubmit={handleAccessSubmit}
+                  disabled={accessPending}
+                  footer={
+                    <DialogSubmitFooter
+                      submitLabel={
+                        access ? "Save Project Access" : "Configure Project"
+                      }
+                      pendingLabel="Saving…"
+                      isPending={accessPending}
+                      disabled={!accessReady}
+                      cancelLabel="Close"
+                      onCancel={() => handleOpenChange(false)}
+                      leading={
+                        access && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            className="text-destructive hover:text-destructive"
+                            onClick={handleDeleteAccess}
+                            disabled={accessPending || !accessReady}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                            Remove Project Access
+                          </Button>
+                        )
+                      }
+                    />
+                  }
+                >
                   <div className="grid gap-4 sm:grid-cols-2">
                     <div>
                       <div className="text-sm font-semibold">Project isolation</div>
@@ -620,13 +656,12 @@ function CephStorageDialogEditor({
                         supported.
                       </p>
                     </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="ceph-project">Project</Label>
+                    <Field id="ceph-project" label="Project">
                       <NativeSelect
                         id="ceph-project"
                         value={selectedProjectId}
                         onChange={(event) => setSelectedProjectId(event.target.value)}
-                        disabled={projectsLoading || accessPending}
+                        disabled={projectsLoading}
                       >
                         {projectsLoading ? (
                           <option value="">Loading eligible projects…</option>
@@ -639,7 +674,7 @@ function CephStorageDialogEditor({
                           </option>
                         ))}
                       </NativeSelect>
-                    </div>
+                    </Field>
                   </div>
 
                   {projectPermissionsError || hierarchyQuery.error ? (
@@ -661,8 +696,7 @@ function CephStorageDialogEditor({
                   ) : selectedProjectId ? (
                     <>
                       <div className="grid gap-4 sm:grid-cols-2">
-                        <div className="space-y-2">
-                          <Label htmlFor="ceph-project-client">Scoped client</Label>
+                        <Field id="ceph-project-client" label="Scoped client">
                           <Input
                             id="ceph-project-client"
                             value={accessForm.clientName}
@@ -672,12 +706,13 @@ function CephStorageDialogEditor({
                                 clientName: event.target.value,
                               }))
                             }
-                            disabled={accessPending}
                             required
                           />
-                        </div>
-                        <div className="space-y-2">
-                          <Label htmlFor="ceph-storage-pool-name">Strato pool name</Label>
+                        </Field>
+                        <Field
+                          id="ceph-storage-pool-name"
+                          label="Strato pool name"
+                        >
                           <Input
                             id="ceph-storage-pool-name"
                             value={accessForm.storagePoolName}
@@ -687,12 +722,10 @@ function CephStorageDialogEditor({
                                 storagePoolName: event.target.value,
                               }))
                             }
-                            disabled={accessPending}
                             required
                           />
-                        </div>
-                        <div className="space-y-2">
-                          <Label htmlFor="ceph-rbd-pool">Ceph RBD pool</Label>
+                        </Field>
+                        <Field id="ceph-rbd-pool" label="Ceph RBD pool">
                           <Input
                             id="ceph-rbd-pool"
                             value={accessForm.cephPoolName}
@@ -702,12 +735,10 @@ function CephStorageDialogEditor({
                                 cephPoolName: event.target.value,
                               }))
                             }
-                            disabled={accessPending}
                             required
                           />
-                        </div>
-                        <div className="space-y-2">
-                          <Label htmlFor="ceph-rbd-namespace">RBD namespace</Label>
+                        </Field>
+                        <Field id="ceph-rbd-namespace" label="RBD namespace">
                           <Input
                             id="ceph-rbd-namespace"
                             value={accessForm.namespace}
@@ -717,15 +748,30 @@ function CephStorageDialogEditor({
                                 namespace: event.target.value,
                               }))
                             }
-                            disabled={accessPending}
                             required
                           />
-                        </div>
+                        </Field>
                       </div>
-                      <div className="space-y-2">
-                        <Label htmlFor="ceph-project-keyring">
-                          Project keyring {access && "(leave blank to keep current)"}
-                        </Label>
+                      <Field
+                        id="ceph-project-keyring"
+                        label={
+                          access
+                            ? "Project keyring (leave blank to keep current)"
+                            : "Project keyring"
+                        }
+                        hint={
+                          <>
+                            Paste the complete <code>ceph auth get</code> output.
+                            Strato requires exactly <code>profile rbd</code> for
+                            monitors and pool-and-namespace-scoped{" "}
+                            <code>profile rbd</code> caps for both managers and
+                            OSDs. Create the namespace in Ceph before saving this
+                            configuration; Strato does not create pools,
+                            namespaces, users, or caps in a bring-your-own
+                            cluster.
+                          </>
+                        }
+                      >
                         <Textarea
                           id="ceph-project-keyring"
                           rows={5}
@@ -738,46 +784,17 @@ function CephStorageDialogEditor({
                               keyring: event.target.value,
                             }))
                           }
-                          disabled={accessPending}
                           autoComplete="off"
                           spellCheck={false}
                         />
-                        <p className="text-xs text-muted-foreground">
-                          Paste the complete <code>ceph auth get</code> output. Strato
-                          requires exactly <code>profile rbd</code> for monitors and
-                          pool-and-namespace-scoped <code>profile rbd</code> caps for
-                          both managers and OSDs. Create the namespace in Ceph before
-                          saving this configuration; Strato does not create pools,
-                          namespaces, users, or caps in a bring-your-own cluster.
-                        </p>
-                      </div>
-                      <div className="flex justify-between gap-3">
-                        <div>
-                          {access && (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              className="text-destructive hover:text-destructive"
-                              onClick={handleDeleteAccess}
-                              disabled={accessPending}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                              Remove project access
-                            </Button>
-                          )}
-                        </div>
-                        <Button type="submit" disabled={accessPending}>
-                          {accessPending && <Loader2 className="h-4 w-4 animate-spin" />}
-                          {access ? "Save project access" : "Configure project"}
-                        </Button>
-                      </div>
+                      </Field>
                     </>
                   ) : (
                     <p className="py-6 text-sm text-muted-foreground">
                       No project in this site scope is available for you to manage.
                     </p>
                   )}
-                </form>
+                </DialogForm>
               </TabsContent>
             )}
           </Tabs>

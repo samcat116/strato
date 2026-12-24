@@ -1,0 +1,35 @@
+{{- if .Values.outsideDNS.enabled }}
+{{- if not .Values.outsideDNS.allowedClients }}
+{{- fail "outsideDNS.allowedClients is required when outsideDNS.enabled is true: list the client networks that may resolve Strato's names, e.g. [\"192.0.2.0/24\"]" }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "strato-control-plane.fullname" . }}-dns
+  labels:
+    {{- include "strato-control-plane.labels" . | nindent 4 }}
+    app.kubernetes.io/component: outside-dns
+data:
+  Corefile: |
+    .:5353 {
+        acl {
+            allow net {{ concat .Values.outsideDNS.allowedClients .Values.outsideDNS.transferTo | join " " }}
+            block
+        }
+        auto {
+            directory /zones ^(.*)\.zone$ {1}
+            reload 1s
+        }
+        {{- with .Values.outsideDNS.transferTo }}
+        transfer {
+            to {{ join " " . }}
+        }
+        {{- end }}
+        errors
+        health :8080 {
+            # Keep answering until the load balancer has stopped sending queries.
+            lameduck 15s
+        }
+        ready :8181
+    }
+{{- end }}

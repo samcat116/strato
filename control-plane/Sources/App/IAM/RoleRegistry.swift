@@ -111,6 +111,22 @@ enum IAMNodeType: String, Codable, Sendable, CaseIterable {
     /// checks go through the one evaluator path rather than a controller-local
     /// `isSystemAdmin` read.
     case user
+    /// The deployment itself: the resource of the `platform:*` actions, and of
+    /// an action asked about a row that belongs to no organization (STR-410).
+    /// A singleton, `IAMNode.platform`, with no table behind it. Parentless
+    /// like `user`, and reached the same way: only the tier-1
+    /// `platform-system-admin` policy grants anything here. Nothing can be
+    /// bound, attached, or scoped to it, so a request that names it as a node
+    /// is refused (`IAMNodeType.init(wireName:)`).
+    case platform
+
+    /// The node type a request names, or nil when it names none a caller may
+    /// use. `platform` is held back: it is where the platform's own checks
+    /// land, never a place to put a binding, a guardrail, or a credential.
+    init?(wireName: String) {
+        guard let type = IAMNodeType(rawValue: wireName), type != .platform else { return nil }
+        self = type
+    }
 
     /// The canonical action that reads this node. Snapshot and DNS record
     /// nodes intentionally share their parent service's action vocabulary.
@@ -132,18 +148,19 @@ enum IAMNodeType: String, Codable, Sendable, CaseIterable {
         case .agent: return "agent:read"
         case .serviceAccount: return "serviceaccount:read"
         case .user: return "user:read"
+        case .platform: return "platform:readHierarchy"
         }
     }
 
     /// The table whose rows this node type names — the model's own `schema`,
     /// never a guess from the case name (`virtual_machine` → `vms`).
     ///
-    /// Every node type is backed by exactly one UUID-keyed table, so this is
-    /// total rather than optional, and the exhaustive switch makes a new node
-    /// type a compile error here: anything that reasons about whether a node
-    /// still exists (the orphaned-binding sweep, the cascade-coverage guard in
+    /// Every node type but `platform` is backed by exactly one UUID-keyed
+    /// table, and the exhaustive switch makes a new node type a compile error
+    /// here: anything that reasons about whether a node still exists (the
+    /// orphaned-binding sweep, the cascade-coverage guard in
     /// `ResourceBindingCleanup`'s tests) has to be told where to look.
-    var table: String {
+    var table: String? {
         switch self {
         case .organization: return Organization.schema
         case .organizationalUnit: return OrganizationalUnit.schema
@@ -165,6 +182,7 @@ enum IAMNodeType: String, Codable, Sendable, CaseIterable {
         case .agent: return Agent.schema
         case .serviceAccount: return ServiceAccount.schema
         case .user: return User.schema
+        case .platform: return nil
         }
     }
 }
@@ -197,16 +215,18 @@ enum IAMRoleRegistry {
     /// `implies`. Use `actions(for:)` for the full expanded group.
     static let directActions: [IAMRole: Set<String>] = [
         .viewer: [
-            "vm:read", "vm:list",
-            "sandbox:read", "sandbox:list",
-            "volume:read", "volume:list",
-            "image:read", "image:list", "image:download",
-            "network:read", "network:list",
+            "vm:read",
+            "sandbox:read",
+            "volume:read",
+            "image:read", "image:download",
+            "network:read",
             "floatingip:read", "floatingip:list",
-            "loadbalancer:read", "loadbalancer:list",
-            "securitygroup:read", "securitygroup:list",
-            "dns:read", "dns:list",
+            "loadbalancer:read",
+            "securitygroup:read",
+            "dns:read",
             "serviceaccount:read", "serviceaccount:list",
+            // Registry host and username only; the secret is write-only.
+            "registrycredential:read",
             "project:read",
             "folder:read",
             "org:read",
@@ -218,6 +238,9 @@ enum IAMRoleRegistry {
         ],
         .operator: [
             "vm:start", "vm:stop", "vm:restart", "vm:pause", "vm:resume",
+            // Live migration (STR-13). It interrupts the guest less than a
+            // restart does. Naming a host also takes `agent:read` on it.
+            "vm:migrate",
             "sandbox:start", "sandbox:stop", "sandbox:restart", "sandbox:exec",
         ],
         .editor: [
@@ -231,7 +254,7 @@ enum IAMRoleRegistry {
             "sandbox:snapshot", "sandbox:restore", "sandbox:export",
             "volume:create", "volume:update", "volume:delete",
             "volume:attach", "volume:detach",
-            "volume:snapshot", "volume:clone", "volume:restore",
+            "volume:snapshot", "volume:clone",
             "image:create", "image:update", "image:delete",
             "network:create", "network:update", "network:delete",
             "floatingip:create", "floatingip:release",
@@ -254,13 +277,19 @@ enum IAMRoleRegistry {
             // *distinct* action rather than part of `iam:setPolicy` so custom
             // roles can withhold it and guardrails can ceiling it on its own.
             "iam:setPolicy", "iam:readPolicy", "iam:grantExternal",
-            // Impersonation lets a caller act as the service account — a
-            // grant-shaped power, so it sits with the other admin actions
-            // rather than in editor (issue #491).
-            "serviceaccount:impersonate",
             "project:transfer", "project:delete",
             "quota:manage",
             "group:manage",
+            // An organization's outbound and identity integrations (STR-410).
+            // Their reads sit here rather than in viewer: a webhook delivery
+            // URL often embeds the receiver's token, delivery history carries
+            // payloads from every project, and SCIM tokens and SSF streams
+            // describe how accounts are provisioned and revoked. A custom role
+            // can grant a read on its own.
+            "webhook:read", "webhook:manage",
+            "ssf:read", "ssf:manage",
+            "scim:read", "scim:manage",
+            "registrycredential:manage",
             "folder:create", "folder:update", "folder:delete",
             "org:update", "org:delete",
             "agent:manage",
@@ -285,9 +314,8 @@ enum IAMRoleRegistry {
     ///
     /// There is deliberately no `user:list` or `user:create`. Listing filters
     /// per row on `user:read` like every other list endpoint, and creating an
-    /// invite has no existing record to name as its resource — it stays a
-    /// `requireSystemAdmin()` surface, with the other node-less platform
-    /// plumbing.
+    /// invite has no existing record to name as its resource, so it is
+    /// `platform:inviteUser` on the platform node.
     static let identityActions: Set<String> = ["user:read", "user:update", "user:delete"]
 
     /// The read half of `identityActions`.
@@ -298,7 +326,7 @@ enum IAMRoleRegistry {
     /// is entirely about *reading* a record, so only the read half is exempt
     /// from a restriction's node scope (STR-115): a token issued for one
     /// project must not be able to delete users anywhere, which is exactly the
-    /// reach `requireSystemAdmin` refuses it on every other platform surface.
+    /// reach the platform node refuses it on every other platform surface.
     static let identityReadActions: Set<String> = identityActions.intersection(readActions)
 
     /// In-guest command execution on a VM (the guest-agent stack, issue #804):
@@ -331,16 +359,58 @@ enum IAMRoleRegistry {
     /// strictly larger power than `agent:manage` and gets a name of its own
     /// rather than riding along inside it. A custom role can grant it
     /// deliberately; nothing grants it by accident.
-    static let systemAdminOnlyActions: Set<String> = ["agent:updateArtifact"]
+    ///
+    /// `agent:renewCredentials` issues a credential for the node's identity,
+    /// which whoever redeems it can use to read the configuration of every
+    /// workload placed there. Placement ignores folders, so that can include
+    /// projects a folder's `agent:manage` holder has no access to.
+    static let systemAdminOnlyActions: Set<String> = ["agent:updateArtifact", "agent:renewCredentials"]
+
+    /// Reads of the deployment itself, decided on `IAMNode.platform`.
+    /// `platform:readDecisions` covers the decision log and the policy-set
+    /// version its rows are stamped with.
+    static let platformReadActions: Set<String> = [
+        "platform:readAuditEvents", "platform:readDecisions", "platform:readHierarchy",
+        "platform:readOrganizations", "platform:readWorkloadIdentities",
+    ]
+
+    /// Every action on the deployment itself (STR-410). These surfaces used to
+    /// read `isSystemAdmin` and never reach the evaluator, so they left no
+    /// decision row and gave a credential restriction nothing to intersect
+    /// with.
+    ///
+    /// Unlike `systemAdminOnlyActions`, no role can carry one: a role grants on
+    /// the node it is bound to and beneath, and nothing binds to the platform
+    /// node. Roles and guardrails that name one are refused, because the
+    /// action would look granted or protected and be neither. A credential
+    /// restriction can name them.
+    static let platformActions: Set<String> = platformReadActions.union([
+        "platform:inviteUser", "platform:manageWorkloadIdentities", "platform:repairHierarchy",
+        // A floating IP pool with no owning organization. Pools have no
+        // actions of their own: a scoped one is managed through its owner's
+        // `org:update` or `folder:update`, which a scopeless one cannot be.
+        "platform:manageFloatingIPPools",
+        // Which zones outside clients may resolve. They share one namespace
+        // across every organization, so no zone's owner can decide it alone.
+        "platform:manageInboundDNS",
+    ])
+
+    /// The service of `platformActions`, as a `service:*` pattern names it.
+    static let platformService = "platform"
+
+    /// Why a role, guardrail or authored policy that names a platform action is
+    /// refused.
+    static let platformActionReason =
+        "Platform actions ('platform:*') belong to system administrators only: no role or policy can grant one, and no guardrail or policy can forbid one."
 
     /// Every action whose name says it reads — the symbolic `read` credential
     /// restriction (STR-115).
     ///
     /// Derived from the names rather than curated, so an action shipped later
     /// lands on the right side by default: a new `:read`/`:list` is readable, a
-    /// new verb is not. `image:download` and `iam:readPolicy` are named
-    /// explicitly because they read without saying so in their suffix, and a
-    /// read-only credential reaches both today.
+    /// new verb is not. `image:download`, `iam:readPolicy`, and the platform
+    /// reads are named explicitly because they read without saying so in their
+    /// suffix, and a read-only credential reaches them today.
     ///
     /// Three actions a `read` credential can reach on a safe method today are
     /// deliberately *not* here, and lose that reach when their credential's
@@ -354,12 +424,13 @@ enum IAMRoleRegistry {
     static let readActions: Set<String> =
         allActions.filter { $0.hasSuffix(":read") || $0.hasSuffix(":list") }
         .union(["image:download", "iam:readPolicy"])
+        .union(platformReadActions)
 
     /// The actions the tier-1 `platform-agent-foreign-workloads` forbid
     /// covers. Read by the policy text *and* by the entity-slice loader, which
     /// only pays for the workload-inventory attribute on these actions — one
     /// constant, so the two can never drift into a silently detached ceiling.
-    static let agentForeignWorkloadGuardedActions: Set<String> = ["agent:manage"]
+    static let agentForeignWorkloadGuardedActions: Set<String> = ["agent:manage", "agent:renewCredentials"]
 
     /// Every action the registry knows, including the membership-derived ones
     /// that no role carries. This is the action *vocabulary*: guardrails
@@ -368,10 +439,44 @@ enum IAMRoleRegistry {
     static let allActions: Set<String> =
         IAMRole.allCases.reduce(
             into: membershipDerivedActions.union(identityActions).union(systemAdminOnlyActions)
-                .union(guestExecutionActions).union(guestConfigurationActions)
+                .union(guestExecutionActions).union(guestConfigurationActions).union(platformActions)
         ) {
             $0.formUnion(actions(for: $1))
         }
+
+    /// Actions the vocabulary used to offer although no check ever asked them
+    /// (STR-410). Naming one in a guardrail or withholding it from a role
+    /// looked like protection and did nothing.
+    ///
+    /// - The `:list` actions: every one of these lists decides `:read` per row,
+    ///   which is the stronger question. Asking `:list` as well would refuse a
+    ///   list to a credential that may read everything on it.
+    /// - `volume:restore`: there is no volume restore. A snapshot is turned
+    ///   back into a volume with `volume:clone`.
+    /// - `serviceaccount:impersonate`: the flow it was meant to gate does not
+    ///   exist. Whoever builds it adds the action back as a reviewed change,
+    ///   which is better than waking a grant that old roles already carry.
+    ///
+    /// They stay declared in the Cedar schema for good. A stored role,
+    /// guardrail, or authored policy may still name one, and text that names an
+    /// undeclared action fails validation: `CedarPolicySetCache` would then
+    /// drop the *whole* row, losing every other action in a role and lifting
+    /// every other action in a guardrail.
+    static let retiredActions: Set<String> = [
+        "vm:list", "sandbox:list", "volume:list", "image:list", "network:list",
+        "loadbalancer:list", "securitygroup:list", "dns:list",
+        "volume:restore",
+        "serviceaccount:impersonate",
+    ]
+
+    /// Every action the Cedar schema declares: the live vocabulary, plus the
+    /// retired actions stored policy text may still name.
+    static let declaredActions: Set<String> = allActions.union(retiredActions)
+
+    /// Why a write that names a retired action is refused.
+    static func retiredActionReason(_ action: String) -> String {
+        "Action '\(action)' is retired: nothing checks it, so it neither grants nor protects anything. Remove it."
+    }
 
     /// The service prefixes appearing in `allActions` (`vm`, `volume`, `iam`,
     /// …) — the valid left-hand sides of a `service:*` guardrail pattern.

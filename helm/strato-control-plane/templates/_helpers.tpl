@@ -97,6 +97,36 @@ See issue #56.
 {{- end }}
 {{- end }}
 
+{{/*
+Selector labels of the bundled PostgreSQL. They deliberately do not carry the
+chart's own name label, and must never change (see postgresql.yaml).
+*/}}
+{{- define "strato-control-plane.postgresql.selectorLabels" -}}
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/name: postgresql
+app.kubernetes.io/component: primary
+{{- end }}
+
+{{- define "strato-control-plane.postgresql.securityContext" -}}
+# The owner of the data files on volumes that Bitnami images created.
+runAsUser: 1001
+runAsGroup: 1001
+runAsNonRoot: true
+allowPrivilegeEscalation: false
+readOnlyRootFilesystem: true
+capabilities:
+  drop:
+    - ALL
+seccompProfile:
+  type: RuntimeDefault
+{{- end }}
+
+{{- define "strato-control-plane.postgresql.labels" -}}
+helm.sh/chart: {{ include "strato-control-plane.chart" . }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+{{ include "strato-control-plane.postgresql.selectorLabels" . }}
+{{- end }}
+
 {{- define "strato-control-plane.databaseUsername" -}}
 {{- if .Values.postgresql.enabled }}
 {{- .Values.strato.database.username }}
@@ -108,8 +138,8 @@ See issue #56.
 {{/*
 Get the database password secret name.
 When the bundled PostgreSQL is enabled this is the release credentials secret
-(see credentials-secret.yaml), which the bitnami subchart also reads via
-auth.existingSecret so there is a single source of truth.
+(see credentials-secret.yaml), which postgresql.yaml also reads, so there is a
+single source of truth.
 */}}
 {{- define "strato-control-plane.databaseSecretName" -}}
 {{- if .Values.postgresql.enabled }}
@@ -153,6 +183,19 @@ Defaults to spire.<webHost>.
 */}}
 {{- define "strato-control-plane.gateway.spireHost" -}}
 {{- default (printf "spire.%s" (include "strato-control-plane.gateway.webHost" .)) .Values.gateway.hostnames.spire -}}
+{{- end }}
+
+{{/*
+TLSRoute API version. Clusters that serve the stable v1 get it, because newer
+Gateway API releases deprecate v1alpha2. Older clusters, and renders without a
+cluster (`helm template` without --api-versions), keep v1alpha2.
+*/}}
+{{- define "strato-control-plane.gateway.tlsRouteAPIVersion" -}}
+{{- if .Capabilities.APIVersions.Has "gateway.networking.k8s.io/v1/TLSRoute" -}}
+gateway.networking.k8s.io/v1
+{{- else -}}
+gateway.networking.k8s.io/v1alpha2
+{{- end -}}
 {{- end }}
 
 {{/*
@@ -351,6 +394,17 @@ prometheus.io/path: {{ .path | default "/metrics" | quote }}
 {{- end }}
 {{- end }}
 
+{{/*
+TLS parameters for the Envoy sidecar's outbound connections. Envoy's client side
+stops at TLS 1.2 unless told otherwise, and X25519MLKEM768 needs TLS 1.3.
+*/}}
+{{- define "strato-control-plane.envoyUpstreamTLSParams" -}}
+tls_params:
+  tls_maximum_protocol_version: TLSv1_3
+  ecdh_curves:
+    {{- toYaml .Values.spire.envoy.tlsParams.ecdhCurves | nindent 4 }}
+{{- end }}
+
 {{/* Configurable HTTP probes shared by the control plane and frontend. */}}
 {{- define "strato-control-plane.probe" -}}
 {{- if .probe.enabled }}
@@ -368,4 +422,89 @@ prometheus.io/path: {{ .path | default "/metrics" | quote }}
   {{- end }}
   failureThreshold: {{ .probe.failureThreshold | default .defaults.failureThreshold }}
 {{- end }}
+{{- end }}
+
+{{/*
+OpenTelemetry environment for a process built from the control-plane image. Call
+with a dict: (dict "ctx" $ "serviceName" "strato-control-plane").
+*/}}
+{{- define "strato-control-plane.telemetryEnv" -}}
+{{- if .ctx.Values.opentelemetry.enabled -}}
+- name: OTEL_SERVICE_NAME
+  value: "{{ .serviceName }}"
+- name: OTEL_METRICS_ENABLED
+  value: "{{ .ctx.Values.opentelemetry.metrics.enabled }}"
+- name: OTEL_LOGS_ENABLED
+  value: "{{ .ctx.Values.opentelemetry.logs.enabled }}"
+- name: OTEL_TRACES_ENABLED
+  value: "{{ .ctx.Values.opentelemetry.traces.enabled }}"
+{{- if .ctx.Values.opentelemetry.collector.enabled }}
+- name: OTEL_EXPORTER_OTLP_ENDPOINT
+  value: "http://{{ include "strato-control-plane.fullname" .ctx }}-otel-collector:{{ .ctx.Values.opentelemetry.collector.service.grpcPort }}"
+{{- else if .ctx.Values.opentelemetry.collector.endpoint }}
+- name: OTEL_EXPORTER_OTLP_ENDPOINT
+  value: "{{ .ctx.Values.opentelemetry.collector.endpoint }}"
+{{- end }}
+{{- else -}}
+# Disable OpenTelemetry when not enabled
+- name: OTEL_METRICS_ENABLED
+  value: "false"
+- name: OTEL_LOGS_ENABLED
+  value: "false"
+- name: OTEL_TRACES_ENABLED
+  value: "false"
+{{- end }}
+{{- end }}
+
+{{/*
+A container that writes the outside DNS zone files. Call with a dict:
+(dict "ctx" $ "once" true).
+*/}}
+{{- define "strato-control-plane.dnsExporter" -}}
+image: "{{ .ctx.Values.image.repository }}:{{ .ctx.Values.image.tag | default .ctx.Chart.AppVersion }}"
+imagePullPolicy: {{ .ctx.Values.image.pullPolicy }}
+command:
+  - "./App"
+  - "dns-export"
+  - "--env"
+  - "production"
+  - "--control-plane-url"
+  - "http://{{ include "strato-control-plane.fullname" .ctx }}:{{ .ctx.Values.service.port }}"
+  - "--directory"
+  - "/zones"
+  {{- if .once }}
+  - "--once"
+  {{- end }}
+securityContext:
+  {{- include "strato-control-plane.dnsSecurityContext" (dict) | nindent 2 }}
+env:
+  - name: LOG_LEVEL
+    value: "{{ .ctx.Values.strato.logLevel }}"
+  - name: DNS_EXPORT_TOKEN
+    valueFrom:
+      secretKeyRef:
+        name: {{ printf "%s-strato-credentials" .ctx.Release.Name | quote }}
+        key: dns-export-token
+  {{- include "strato-control-plane.telemetryEnv" (dict "ctx" .ctx "serviceName" "strato-dns-exporter") | nindent 2 }}
+resources:
+  {{- toYaml .ctx.Values.outsideDNS.exporterResources | nindent 2 }}
+volumeMounts:
+  - name: zones
+    mountPath: /zones
+{{- end }}
+
+{{/*
+Neither the exporter nor CoreDNS needs more than its volume and its ports. Call
+with the capabilities to keep.
+*/}}
+{{- define "strato-control-plane.dnsSecurityContext" -}}
+allowPrivilegeEscalation: false
+readOnlyRootFilesystem: true
+runAsNonRoot: true
+runAsUser: 65532
+capabilities:
+  drop: ["ALL"]
+  {{- with .add }}
+  add: {{ toJson . }}
+  {{- end }}
 {{- end }}

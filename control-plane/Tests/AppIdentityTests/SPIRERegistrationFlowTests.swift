@@ -459,16 +459,15 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
         }
     }
 
-    // MARK: - Revoking a grant whose trust domain no longer exists
+    // MARK: - Revoking a grant from another trust domain
 
-    /// An enrollment naming an org trust domain with no `org_trust_domains`
-    /// row: what is left after that org's teardown completes, or after a row is
-    /// lost, while the enrollment still records the domain.
+    /// An enrollment naming a trust domain other than the configured one, as
+    /// is left behind when `SPIRE_TRUST_DOMAIN` changes.
     private func makeOrphanedDomainEnrollment(agentName: String = "node-orphan") -> AgentEnrollment {
         AgentEnrollment(
             agentName: agentName,
-            spiffeID: "spiffe://org-deadbeefdeadbeef.strato.local/agent/\(agentName)",
-            trustDomain: "org-deadbeefdeadbeef.strato.local",
+            spiffeID: "spiffe://former.example/agent/\(agentName)",
+            trustDomain: "former.example",
             expirationHours: 1)
     }
 
@@ -488,8 +487,8 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
             }
 
             // Nothing was deleted anywhere — in particular not against the
-            // *platform* server, which would have reported success while the
-            // org's entries stood.
+            // configured domain's server, which would have reported success while
+            // the other domain's entries stood.
             let deleted = await fake.deletedSPIFFEIDs
             #expect(deleted.isEmpty)
 
@@ -508,8 +507,8 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
             try await enrollment.save(on: app.db)
 
             // Without this escape hatch the row is permanently undeletable:
-            // no `org_trust_domains` row will ever come back, so there is
-            // nothing to retry.
+            // no server for its domain is configured, so there is nothing to
+            // retry.
             try await app.test(
                 .DELETE, "/api/agent-enrollments/\(enrollment.id!)?skipSpireDeprovision=true"
             ) { req in
@@ -519,7 +518,7 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
             }
 
             // The override skips deprovisioning; it must not silently retarget
-            // the platform server.
+            // the configured server.
             let deleted = await fake.deletedSPIFFEIDs
             #expect(deleted.isEmpty)
 
@@ -535,7 +534,7 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
             let fake = installFakeSPIRE(on: app, fake: FakeSPIREServerAPI())
 
             let agent = try await makeAgent(named: "node-orphan", on: app)
-            agent.trustDomain = "org-deadbeefdeadbeef.strato.local"
+            agent.trustDomain = "former.example"
             try await agent.save(on: app.db)
             await app.replicaBridge.recordRoute(agentKey: agent.identity.key)
 
@@ -852,6 +851,240 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
         }
     }
 
+    // MARK: - Credential renewal
+
+    @Test("Renewing a registered agent's credentials re-arms its enrollment and keeps its record")
+    func renewCredentialsKeepsAgent() async throws {
+        try await withTestApp { app in
+            let adminToken = try await makeAdmin(on: app.db)
+            let fake = installFakeSPIRE(on: app, fake: FakeSPIREServerAPI())
+            let agent = try await makeAgent(named: "node-a", on: app)
+            let agentID = try agent.requireID()
+            let enrollment = makeEnrollment()
+            enrollment.markAsUsed()
+            try await enrollment.save(on: app.db)
+
+            let renewal = try await Self.renewCredentials(agentID, adminToken: adminToken, on: app)
+            #expect(renewal.id == enrollment.id)
+            #expect(renewal.agentName == "node-a")
+            #expect(
+                renewal.bootstrapCommand.hasSuffix(
+                    "'\(renewal.bootstrapToken)' --renew-credentials 'spiffe://strato.local/agent/node-a'"))
+            #expect((3590...3600).contains(renewal.expiresAt.timeIntervalSinceNow.rounded(.up)))
+
+            // Until the host runs the command, its current identity still works.
+            #expect(await fake.joinTokenRequests.isEmpty)
+            #expect(await fake.deletedSPIFFEIDs.isEmpty)
+            #expect(await fake.createdEntries.map(\.spiffeID) == ["spiffe://strato.local/agent/node-a"])
+
+            #expect(try await Self.redeemBootstrap(renewal.bootstrapToken, on: app) == .ok)
+            // Only the node's identity is replaced. Withdrawing the workload
+            // entry too would leave the renewed node with nothing to fetch.
+            #expect(await fake.deletedSPIFFEIDs == ["spiffe://strato.local/node/node-a"])
+            #expect(await fake.joinTokenRequests.map(\.agentID) == ["spiffe://strato.local/node/node-a"])
+
+            #expect(try await Self.redeemBootstrap(renewal.bootstrapToken, on: app) == .unauthorized)
+            #expect(try await Agent.find(agentID, on: app.db) != nil)
+            let row = try #require(try await AgentEnrollment.find(enrollment.id, on: app.db))
+            #expect(row.isUsed)
+            #expect(!row.isValid)
+        }
+    }
+
+    @Test("Renewing again invalidates the earlier command")
+    func renewCredentialsReplacesEarlierToken() async throws {
+        try await withTestApp { app in
+            let adminToken = try await makeAdmin(on: app.db)
+            installFakeSPIRE(on: app, fake: FakeSPIREServerAPI())
+            let agentID = try await makeAgent(named: "node-a", on: app).requireID()
+
+            let first = try await Self.renewCredentials(agentID, adminToken: adminToken, on: app)
+            let second = try await Self.renewCredentials(agentID, adminToken: adminToken, on: app)
+
+            #expect(try await Self.redeemBootstrap(first.bootstrapToken, on: app) == .unauthorized)
+            #expect(try await Self.redeemBootstrap(second.bootstrapToken, on: app) == .ok)
+        }
+    }
+
+    @Test("An agent whose enrollment was revoked can still renew, in its own site and organization")
+    func renewCredentialsRecreatesRevokedEnrollment() async throws {
+        try await withTestApp { app in
+            let adminToken = try await makeAdmin(on: app.db)
+            installFakeSPIRE(on: app, fake: FakeSPIREServerAPI())
+            let agent = try await makeAgent(named: "node-a", on: app)
+
+            let renewal = try await Self.renewCredentials(
+                agent.requireID(), adminToken: adminToken, on: app)
+
+            let row = try #require(try await AgentEnrollment.find(renewal.id, on: app.db))
+            #expect(row.isUsed)
+            #expect(row.siteID == agent.$site.id)
+            #expect(row.organizationScope == agent.organizationScope)
+            #expect(try await Self.redeemBootstrap(renewal.bootstrapToken, on: app) == .ok)
+        }
+    }
+
+    @Test(
+        "A renewal stops working when another organization's workload lands on the node",
+        arguments: [false, true])
+    func renewalRefusedAfterForeignPlacement(stillOnItsWay: Bool) async throws {
+        try await withTestApp { app in
+            let adminToken = try await makeAdmin(on: app.db)
+            let fake = installFakeSPIRE(on: app, fake: FakeSPIREServerAPI())
+            let agentID = try await makeAgent(named: "node-a", on: app).requireID()
+            let early = try await Self.renewCredentials(agentID, adminToken: adminToken, on: app)
+
+            let builder = TestDataBuilder(db: app.db)
+            let foreignOrg = try await builder.createOrganization(name: "Foreign Org")
+            let foreignProject = try await builder.createProject(
+                name: "Foreign Project", description: "d", organization: foreignOrg)
+            let vm = try await builder.createVM(name: "foreign-vm", project: foreignProject)
+            if stillOnItsWay {
+                try await VMMigration(
+                    vmID: vm.requireID(), sourceAgentID: UUID(), targetAgentID: agentID, requestedByID: nil,
+                    deadline: Date().addingTimeInterval(600)
+                ).save(on: app.db)
+            } else {
+                vm.hypervisorId = agentID.uuidString
+                try await vm.save(on: app.db)
+            }
+
+            #expect(try await Self.redeemBootstrap(early.bootstrapToken, on: app) == .forbidden)
+            #expect(await fake.deletedSPIFFEIDs.isEmpty)
+            #expect(await fake.joinTokenRequests.isEmpty)
+
+            // Asking again is allowed only for someone who may manage a node
+            // that hosts these workloads, such as this system admin.
+            let late = try await Self.renewCredentials(agentID, adminToken: adminToken, on: app)
+            #expect(try await Self.redeemBootstrap(late.bootstrapToken, on: app) == .ok)
+        }
+    }
+
+    @Test("Deregistering an agent cancels its unused renewal")
+    func deregisterCancelsRenewal() async throws {
+        try await withTestApp { app in
+            let adminToken = try await makeAdmin(on: app.db)
+            let fake = installFakeSPIRE(on: app, fake: FakeSPIREServerAPI())
+            let agentID = try await makeAgent(named: "node-a", on: app).requireID()
+            let renewal = try await Self.renewCredentials(agentID, adminToken: adminToken, on: app)
+
+            #expect(try await Self.deregister(agentID, adminToken: adminToken, on: app) == .noContent)
+
+            #expect(try await Self.redeemBootstrap(renewal.bootstrapToken, on: app) == .unauthorized)
+            #expect(await fake.joinTokenRequests.isEmpty)
+        }
+    }
+
+    @Test("Deregistration waits for an in-flight renewal and withdraws its credential")
+    func deregisterSerializesWithRenewal() async throws {
+        try await withTestApp { app in
+            let adminToken = try await makeAdmin(on: app.db)
+            let fake = installFakeSPIRE(on: app, fake: FakeSPIREServerAPI())
+            let agentID = try await makeAgent(named: "node-a", on: app).requireID()
+            let renewal = try await Self.renewCredentials(agentID, adminToken: adminToken, on: app)
+
+            await fake.holdNextJoinTokenRequest()
+            async let redemption = Self.redeemBootstrap(renewal.bootstrapToken, on: app)
+            await fake.waitForJoinTokenRequests(1)
+            async let deregistration = Self.deregister(agentID, adminToken: adminToken, on: app)
+
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(try await Agent.find(agentID, on: app.db) != nil)
+            await fake.releaseHeldJoinTokenRequest()
+
+            #expect(try await redemption == .ok)
+            #expect(try await deregistration == .noContent)
+            // The last deletions follow the mint, so its identity goes too.
+            #expect(
+                await fake.deletedSPIFFEIDs.suffix(2)
+                    == ["spiffe://strato.local/agent/node-a", "spiffe://strato.local/node/node-a"])
+            #expect(try await Agent.find(agentID, on: app.db) == nil)
+        }
+    }
+
+    @Test("Deregistration waits for the node's lock even when its enrollment was revoked")
+    func deregisterLocksWithoutEnrollment() async throws {
+        try await withTestApp { app in
+            let adminToken = try await makeAdmin(on: app.db)
+            let fake = installFakeSPIRE(on: app, fake: FakeSPIREServerAPI())
+            let agent = try await makeAgent(named: "node-a", on: app)
+            let agentID = try agent.requireID()
+
+            // Stands in for a renewal that has not saved its enrollment yet.
+            let status = try await AgentEnrollment.withOperationLock(
+                for: agent.identity, on: app.db, logger: app.logger
+            ) { _ in
+                try await Self.deregister(agentID, adminToken: adminToken, on: app)
+            }
+
+            #expect(status == .conflict)
+            #expect(await fake.deletedSPIFFEIDs.isEmpty)
+            #expect(try await Agent.find(agentID, on: app.db) != nil)
+        }
+    }
+
+    @Test("A renewal that cannot reach SPIRE is refused without issuing a token")
+    func renewCredentialsFailsClosedWhenSPIREUnreachable() async throws {
+        try await withTestApp { app in
+            let adminToken = try await makeAdmin(on: app.db)
+            let fake = installFakeSPIRE(on: app, fake: FakeSPIREServerAPI())
+            await fake.setFailCreateEntry(true)
+            let agentID = try await makeAgent(named: "node-a", on: app).requireID()
+
+            try await app.test(.POST, "/api/agents/\(agentID)/actions/renew-credentials") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: adminToken)
+            } afterResponse: { res in
+                #expect(res.status == .badGateway)
+            }
+            #expect(try await AgentEnrollment.query(on: app.db).count() == 0)
+        }
+    }
+
+    @Test("Renewing credentials requires permission on the agent")
+    func renewCredentialsRequiresPermission() async throws {
+        try await withTestApp { app in
+            installFakeSPIRE(on: app, fake: FakeSPIREServerAPI())
+            let agentID = try await makeAgent(named: "node-a", on: app).requireID()
+            let outsider = User(
+                username: "outsider", email: "outsider@example.com", displayName: "Outsider")
+            try await outsider.save(on: app.db)
+            let token = try await outsider.generateAPIKey(on: app.db)
+
+            try await app.test(.POST, "/api/agents/\(agentID)/actions/renew-credentials") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                #expect(res.status == .forbidden)
+            }
+            #expect(try await AgentEnrollment.query(on: app.db).count() == 0)
+        }
+    }
+
+    private static func renewCredentials(
+        _ agentID: UUID, adminToken: String, on app: Application
+    ) async throws -> AgentEnrollmentResponse {
+        var renewal: AgentEnrollmentResponse?
+        try await app.test(.POST, "/api/agents/\(agentID)/actions/renew-credentials") { req in
+            req.headers.bearerAuthorization = BearerAuthorization(token: adminToken)
+        } afterResponse: { response in
+            #expect(response.status == .ok)
+            #expect(response.headers.first(name: .cacheControl) == "no-store")
+            renewal = try response.content.decode(AgentEnrollmentResponse.self)
+        }
+        return try #require(renewal)
+    }
+
+    private static func deregister(
+        _ agentID: UUID, adminToken: String, on app: Application
+    ) async throws -> HTTPStatus {
+        var status: HTTPStatus?
+        try await app.test(.DELETE, "/api/agents/\(agentID)") { req in
+            req.headers.bearerAuthorization = BearerAuthorization(token: adminToken)
+        } afterResponse: { response in
+            status = response.status
+        }
+        return try #require(status)
+    }
+
     private func makeAgent(named name: String, on app: Application) async throws -> Agent {
         let builder = TestDataBuilder(db: app.db)
         let organization: Organization
@@ -992,8 +1225,6 @@ actor FakeSPIREServerAPI: SPIREServerAPI {
         let parentID: String
         let selectors: [SPIRESelector]
         let x509SVIDTTLSeconds: Int32
-        let federatesWith: [String]
-        let admin: Bool
     }
 
     struct MintJWTSVIDRequest: Sendable {
@@ -1005,19 +1236,14 @@ actor FakeSPIREServerAPI: SPIREServerAPI {
     private(set) var joinTokenRequests: [JoinTokenRequest] = []
     private(set) var createdEntries: [CreateEntryRequest] = []
     private(set) var mintedJWTSVIDs: [MintJWTSVIDRequest] = []
-    private(set) var entryUpdates: [SPIREEntryUpdate] = []
     private(set) var deletedSPIFFEIDs: [String] = []
     private(set) var evictedAgentIDs: [String] = []
-    private(set) var createdFederationRelationships: [SPIREFederationRelationshipInput] = []
-    private(set) var updatedFederationRelationships: [SPIREFederationRelationshipInput] = []
-    private(set) var deletedFederationTrustDomains: [String] = []
 
     private var failJoinToken = false
     private var holdNextJoinToken = false
     private var heldJoinTokenContinuation: CheckedContinuation<Void, Never>?
     private var joinTokenRequestWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
     private var failCreateEntry = false
-    private var failEntryUpdates = false
     private var failMintJWTSVID = false
     private var mintedSPIFFEIDOverride: String?
     private var failDelete = false
@@ -1062,10 +1288,6 @@ actor FakeSPIREServerAPI: SPIREServerAPI {
     /// attested agent (a node that never redeemed its join token).
     func setEvictInvalidArgument(_ fail: Bool) { evictInvalidArgument = fail }
     func setEntryResult(_ result: SPIREEntryCreationResult) { entryResult = result }
-    /// updateEntries throws, as SPIRE does when the server is unreachable —
-    /// used to check that a failed federation reconcile fails the provisioning
-    /// rather than yielding an entry with the wrong federation set.
-    func setFailEntryUpdates(_ fail: Bool) { failEntryUpdates = fail }
 
     func createJoinToken(ttlSeconds: Int32, agentID: String?) async throws -> SPIREJoinToken {
         if failJoinToken {
@@ -1093,9 +1315,7 @@ actor FakeSPIREServerAPI: SPIREServerAPI {
         spiffeID: String,
         parentID: String,
         selectors: [SPIRESelector],
-        x509SVIDTTLSeconds: Int32,
-        federatesWith: [String],
-        admin: Bool
+        x509SVIDTTLSeconds: Int32
     ) async throws -> SPIREEntryCreationResult {
         if failCreateEntry {
             throw SPIREServerAPIError.unreachable("fake: SPIRE server down")
@@ -1105,19 +1325,9 @@ actor FakeSPIREServerAPI: SPIREServerAPI {
                 spiffeID: spiffeID,
                 parentID: parentID,
                 selectors: selectors,
-                x509SVIDTTLSeconds: x509SVIDTTLSeconds,
-                federatesWith: federatesWith,
-                admin: admin
+                x509SVIDTTLSeconds: x509SVIDTTLSeconds
             ))
         return entryResult
-    }
-
-    func updateEntries(_ updates: [SPIREEntryUpdate]) async throws -> [SPIREEntry] {
-        if failEntryUpdates {
-            throw SPIREServerAPIError.unreachable("fake: SPIRE server down")
-        }
-        entryUpdates.append(contentsOf: updates)
-        return []
     }
 
     func deleteEntries(spiffeID: String) async throws -> Int {
@@ -1171,33 +1381,5 @@ actor FakeSPIREServerAPI: SPIREServerAPI {
             throw SPIREServerAPIError.unreachable("fake: SPIRE bundle API down")
         }
         return bundle
-    }
-
-    func createFederationRelationships(
-        _ relationships: [SPIREFederationRelationshipInput]
-    ) async throws -> [SPIREFederationRelationshipCreationResult] {
-        if failFederation {
-            throw SPIREServerAPIError.unreachable("fake: SPIRE trustdomain API down")
-        }
-        createdFederationRelationships.append(contentsOf: relationships)
-        return relationships.map { .created(trustDomain: $0.trustDomain) }
-    }
-
-    func updateFederationRelationships(
-        _ relationships: [SPIREFederationRelationshipInput]
-    ) async throws -> [SPIREFederationRelationship] {
-        if failFederation {
-            throw SPIREServerAPIError.unreachable("fake: SPIRE trustdomain API down")
-        }
-        updatedFederationRelationships.append(contentsOf: relationships)
-        return federationRelationships
-    }
-
-    func deleteFederationRelationships(trustDomains: [String]) async throws -> [String] {
-        if failFederation {
-            throw SPIREServerAPIError.unreachable("fake: SPIRE trustdomain API down")
-        }
-        deletedFederationTrustDomains.append(contentsOf: trustDomains)
-        return trustDomains
     }
 }

@@ -124,6 +124,12 @@ info:
       contacts the guest, which may be paused for checkpoint validation.
     - `POST /agent/vms/{vmID}/jwt-svid` — placement-checked guest JWT-SVID
       issuance for the hosting agent (SPIFFE mTLS).
+    - `GET /dns-export/zones` — the zone files for outside DNS clients, read by
+      the DNS exporter. Authenticated by the deployment's `DNS_EXPORT_TOKEN` as
+      a bearer token, `404` when none is set. A long-poll like
+      `GET /agent/desired-state`: `200` with an `ETag`, or `304`.
+      `?serialsAbove=` raises the zones' serials past one already served. See
+      `docs/architecture/dns.md`.
     - `GET /api/vms/{vmID}/console` — VM serial console (WebSocket).
     - `POST /api/vms/{vmID}/console/vnc` + `GET
       /api/vms/{vmID}/console/vnc/{sessionID}/attach` — VM graphics console
@@ -1024,6 +1030,103 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
         "429": { description: VM session cap or project command rate limit reached. }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/vms/{vmID}/migrate:
+    parameters:
+      - $ref: "#/components/parameters/VMID"
+    post:
+      operationId: migrateVM
+      summary: Move a running virtual machine to another host
+      description: >-
+        Live-migrates a running QEMU VM to another agent of its site. The guest
+        keeps running and pauses only for the final hand-over. No disk is
+        copied, so every volume of the VM must be in a Ceph pool, and both
+        agents must support live migration and have the same CPU model. Without
+        a request body the scheduler chooses the agent. A VM that cannot move,
+        or an agent that cannot take it, is refused with `409` and the reason.
+        Asynchronous: poll the returned migration until its `status` is
+        `succeeded`, `failed` or `cancelled`. Until then other changes to the
+        VM and its volumes are refused with `409`.
+      tags: [Virtual Machines]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MigrateVMRequest"
+      responses:
+        "202": { $ref: "#/components/responses/AcceptedVMMigration" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/vms/{vmID}/migrations:
+    parameters:
+      - $ref: "#/components/parameters/VMID"
+    get:
+      operationId: listVMMigrations
+      summary: List a virtual machine's moves between hosts
+      description: Newest first.
+      tags: [Virtual Machines]
+      parameters:
+        - $ref: "#/components/parameters/ListLimitQuery"
+        - $ref: "#/components/parameters/ListOffsetQuery"
+      responses:
+        "200":
+          description: A page of the VM's migrations.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VMMigrationListPage"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/vms/{vmID}/migrations/{migrationID}:
+    parameters:
+      - $ref: "#/components/parameters/VMID"
+      - $ref: "#/components/parameters/VMMigrationID"
+    get:
+      operationId: getVMMigration
+      summary: Show one of a virtual machine's moves
+      tags: [Virtual Machines]
+      responses:
+        "200":
+          description: The migration.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VMMigration"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/vms/{vmID}/migrations/{migrationID}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/VMID"
+      - $ref: "#/components/parameters/VMMigrationID"
+    post:
+      operationId: cancelVMMigration
+      summary: Cancel a virtual machine's move
+      description: >-
+        Asks both hosts to stop. A cancel can come too late: a guest that is
+        already running on the target stays there and the migration ends as
+        `succeeded`. Cancelling one that has already moved is refused with
+        `409`.
+      tags: [Virtual Machines]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CancelVMMigrationRequest"
+      responses:
+        "202": { $ref: "#/components/responses/AcceptedVMMigration" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/vms/{vmID}/snapshots:
     parameters:
       - $ref: "#/components/parameters/VMID"
@@ -3028,6 +3131,7 @@ paths:
       summary: Update a DNS zone's name or description
       description: >-
         Renaming a zone moves every record in it, derived and authored alike.
+        Refused with `409` while the zone is on for outside clients.
       tags: [DNS]
       requestBody:
         required: true
@@ -3056,6 +3160,38 @@ paths:
       tags: [DNS]
       responses:
         "204": { $ref: "#/components/responses/NoContent" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/dns-zones/{zoneId}/inbound:
+    parameters:
+      - $ref: "#/components/parameters/DNSZoneID"
+    put:
+      operationId: setDNSZoneInbound
+      summary: Choose whether outside clients can resolve a zone
+      description: >-
+        Turns resolution of this zone from outside the overlay on or off.
+        Idempotent. Requires a system administrator, because outside clients
+        share one namespace: turning a zone on is refused with `409` while
+        another project's zone is on under the same name, or under a parent or
+        child of it. A change is recorded as a `dns.inbound_enabled` or
+        `dns.inbound_disabled` audit event.
+      tags: [DNS]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetDNSZoneInboundRequest"
+      responses:
+        "200":
+          description: The zone, with its updated setting.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DNSZone"
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -4617,7 +4753,9 @@ paths:
     get:
       operationId: listGroups
       summary: List groups
-      description: Returns every group in the organization, sorted by name, with member counts.
+      description: >-
+        Requires `group:read` on the organization. Returns every group, sorted
+        by name, with member counts.
       tags: [Groups]
       responses:
         "200":
@@ -4634,7 +4772,7 @@ paths:
     post:
       operationId: createGroup
       summary: Create a group
-      description: Organization admins only. Group names must be unique within the organization.
+      description: Requires `group:manage` on the organization. Group names must be unique within the organization.
       tags: [Groups]
       requestBody:
         required: true
@@ -4660,6 +4798,7 @@ paths:
     get:
       operationId: getGroup
       summary: Get a group
+      description: Requires `group:read` on the organization.
       tags: [Groups]
       responses:
         "200":
@@ -4675,7 +4814,7 @@ paths:
     put:
       operationId: updateGroup
       summary: Update a group
-      description: Organization admins only. Only `name` and `description` are mutable.
+      description: Requires `group:manage` on the organization. Only `name` and `description` are mutable.
       tags: [Groups]
       requestBody:
         required: true
@@ -4698,7 +4837,7 @@ paths:
     delete:
       operationId: deleteGroup
       summary: Delete a group
-      description: Organization admins only. Memberships are removed along with the group.
+      description: Requires `group:manage` on the organization. Memberships are removed along with the group.
       tags: [Groups]
       responses:
         "204": { $ref: "#/components/responses/NoContent" }
@@ -4713,6 +4852,7 @@ paths:
     get:
       operationId: listGroupMembers
       summary: List group members
+      description: Requires `group:read` on the organization.
       tags: [Groups]
       responses:
         "200":
@@ -4731,7 +4871,7 @@ paths:
       operationId: addGroupMembers
       summary: Add members to a group
       description: >-
-        Organization admins only. Users that are not members of the owning
+        Requires `group:manage` on the organization. Users that are not members of the owning
         organization are skipped rather than failing the request, so a 200 does
         not guarantee every id in `userIds` was added.
       tags: [Groups]
@@ -4751,7 +4891,7 @@ paths:
     delete:
       operationId: removeGroupMembers
       summary: Remove members from a group
-      description: Organization admins only. Removals are idempotent — ids that are not members are ignored.
+      description: Requires `group:manage` on the organization. Removals are idempotent — ids that are not members are ignored.
       tags: [Groups]
       requestBody:
         required: true
@@ -4774,7 +4914,7 @@ paths:
     delete:
       operationId: removeGroupMember
       summary: Remove one member from a group
-      description: Organization admins only. Idempotent — removing a non-member still returns 200.
+      description: Requires `group:manage` on the organization. Idempotent — removing a non-member still returns 200.
       tags: [Groups]
       responses:
         "200":
@@ -4967,8 +5107,9 @@ paths:
       operationId: listProjects
       summary: List the caller's projects
       description: >-
-        Every project in the organizations the caller belongs to, including
-        projects nested under folders (organizational units), sorted by name.
+        Every project the caller can read, including projects nested under
+        folders (organizational units), sorted by name. A role on a project,
+        or on a folder or organization above it, is what makes it readable.
       tags: [Projects]
       responses:
         "200":
@@ -5458,7 +5599,9 @@ paths:
     get:
       operationId: listRegistryPullSecrets
       summary: List a project's registry pull secrets
-      description: Metadata only — the secret value is never returned.
+      description: >-
+        Requires `registrycredential:read` on the project. Metadata only — the
+        secret value is never returned.
       tags: [Projects]
       responses:
         "200":
@@ -5477,7 +5620,7 @@ paths:
       operationId: createRegistryPullSecret
       summary: Add a registry pull secret to a project
       description: >-
-        Requires project admin. The registry host is normalized the same way
+        Requires `registrycredential:manage` on the project. The registry host is normalized the same way
         image references are (scheme and path stripped, Docker Hub aliases
         collapsed to `docker.io`); a project may hold only one credential per
         normalized host.
@@ -5508,7 +5651,7 @@ paths:
       operationId: updateRegistryPullSecret
       summary: Rotate a registry pull secret
       description: >-
-        Requires project admin. The registry host is immutable; omitting
+        Requires `registrycredential:manage` on the project. The registry host is immutable; omitting
         `secret` keeps the stored value.
       tags: [Projects]
       requestBody:
@@ -5531,7 +5674,7 @@ paths:
     delete:
       operationId: deleteRegistryPullSecret
       summary: Delete a registry pull secret
-      description: Requires project admin. Subsequent pulls for that registry become anonymous.
+      description: Requires `registrycredential:manage` on the project. Subsequent pulls for that registry become anonymous.
       tags: [Projects]
       responses:
         "204": { $ref: "#/components/responses/NoContent" }
@@ -6004,10 +6147,19 @@ paths:
             application/vnd.strato.agent-bootstrap.v1:
               schema: { type: string }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: >-
+            The token is for a credential renewal, and the agent has started
+            hosting another organization's workloads since it was requested.
+            The bearer is not consumed. Request the renewal again.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "502":
           description: >-
             SPIRE could not mint a node-attestation token. The bootstrap bearer
-            remains consumed; revoke and recreate the enrollment.
+            remains consumed; revoke and recreate the enrollment, or renew
+            the credentials again for a registered agent.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -6115,6 +6267,16 @@ paths:
       parameters:
         - $ref: "#/components/parameters/SkipSpireDeprovisionQuery"
       responses:
+        "202":
+          description: >-
+            The agent is deregistered, but the agent's disconnect could not be
+            confirmed: it was already unreachable, or the replica holding its
+            socket did not acknowledge. The change stands, so there is
+            nothing to retry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentDisconnectUnconfirmed"
         "204": { $ref: "#/components/responses/NoContent" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
@@ -6130,8 +6292,7 @@ paths:
         "503":
           description: >-
             SPIRE entries for this agent cannot be revoked because the SPIRE
-            server API is not configured, or the durable deregistration completed
-            but the owning replica did not acknowledge socket teardown.
+            server API is not configured; the agent was not deregistered.
           content:
             application/json:
               schema:
@@ -6150,17 +6311,21 @@ paths:
         workloads.
       tags: [Agents]
       responses:
+        "202":
+          description: >-
+            The offline hold is saved, but the agent's disconnect could not be
+            confirmed: it was already unreachable, or the replica holding its
+            socket did not acknowledge. The change stands, so there is
+            nothing to retry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentDisconnectUnconfirmed"
         "204": { $ref: "#/components/responses/NoContent" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "503":
-          description: The offline hold is durable but socket teardown was not acknowledged.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
   /api/agents/{agentId}/actions/resume:
     parameters:
       - $ref: "#/components/parameters/AgentID"
@@ -6178,6 +6343,59 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/agents/{agentId}/actions/renew-credentials:
+    parameters:
+      - $ref: "#/components/parameters/AgentID"
+    post:
+      operationId: renewAgentCredentials
+      summary: Renew an agent's node credentials
+      description: >-
+        Lets a registered node attest to SPIRE again. A node that was offline
+        for longer than its SPIRE certificate lasts cannot rejoin by itself,
+        because its join token works only once. Returns a `bootstrapCommand` to
+        run on that node within an hour. It replaces the node's SPIRE identity
+        and restarts its agents, and changes nothing else on the host.
+
+
+        The agent record and its workload placements are kept. Nothing changes
+        in SPIRE until the command runs, at which point the node's previous
+        identity stops working. Calling this again invalidates a command that
+        has not been run. Requires `agent:renewCredentials`, which only system
+        admins have unless a custom role grants it, and system admin while the
+        agent hosts foreign-organization workloads.
+      tags: [Agents]
+      responses:
+        "200":
+          description: The command to run on the node.
+          headers:
+            Cache-Control:
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentEnrollmentDetail"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: Another operation on this agent's enrollment is in progress.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "502":
+          description: SPIRE could not prepare the agent's identity.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: The agent's SPIRE instance is not configured or not available.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /api/agents/{agentId}/actions/update:
     parameters:
       - $ref: "#/components/parameters/AgentID"
@@ -6405,6 +6623,60 @@ paths:
       tags: [Sites]
       responses:
         "204": { $ref: "#/components/responses/NoContent" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/sites/{siteId}/uplink-addresses:
+    parameters:
+      - $ref: "#/components/parameters/SiteID"
+    get:
+      operationId: getSiteUplinkAddresses
+      summary: Get the uplink addresses of a site's project routers
+      description: >-
+        Each project with external access at the site has one router, and its
+        address here is the next hop for static routes to the project's private
+        subnets. Requires `manage` on the site.
+      tags: [Sites]
+      responses:
+        "200":
+          description: The site's range and the addresses assigned from it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SiteUplinkAddresses"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      operationId: updateSiteUplinkAddresses
+      summary: Set the range a site's project routers get uplink addresses from
+      description: >-
+        Full-replace semantics: an omitted range is removed, and the routers go
+        back to sharing the address in the agent's `[ovn_uplink]` configuration.
+        The range must be a part of the provider subnet that nothing else uses.
+        It may lie inside a floating IP pool, which then stops allocating from
+        it. Addresses that still fit are kept. Routers whose address changes
+        drop their open connections. Refused with `409` when the range has too
+        few addresses for the projects already at the site. Requires `manage` on
+        the site.
+      tags: [Sites]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSiteUplinkAddressesRequest"
+      responses:
+        "200":
+          description: The site's range and the addresses assigned from it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SiteUplinkAddresses"
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -7910,7 +8182,7 @@ paths:
       operationId: listSCIMTokens
       summary: List an organization's SCIM tokens
       description: >-
-        Requires organization admin (or system admin). Only the token prefix is
+        Requires `scim:read` on the organization. Only the token prefix is
         returned; the secret is shown once at creation.
       tags: [SCIM]
       responses:
@@ -7929,7 +8201,7 @@ paths:
       operationId: createSCIMToken
       summary: Create a SCIM token
       description: >-
-        Requires organization admin. The response is the only time the full
+        Requires `scim:manage` on the organization. The response is the only time the full
         `scim_`-prefixed token value is returned.
       tags: [SCIM]
       requestBody:
@@ -7959,6 +8231,7 @@ paths:
     get:
       operationId: getSCIMToken
       summary: Get a SCIM token
+      description: Requires `scim:read` on the organization.
       tags: [SCIM]
       responses:
         "200":
@@ -7974,7 +8247,7 @@ paths:
     patch:
       operationId: updateSCIMToken
       summary: Update a SCIM token
-      description: Only `name` and `isActive` are mutable. Requires organization admin.
+      description: Only `name` and `isActive` are mutable. Requires `scim:manage` on the organization.
       tags: [SCIM]
       requestBody:
         required: true
@@ -7996,7 +8269,7 @@ paths:
     delete:
       operationId: deleteSCIMToken
       summary: Delete a SCIM token
-      description: Requires organization admin. Revokes the token immediately.
+      description: Requires `scim:manage` on the organization. Revokes the token immediately.
       tags: [SCIM]
       responses:
         "204": { $ref: "#/components/responses/NoContent" }
@@ -8612,7 +8885,7 @@ paths:
     get:
       operationId: listSSFStreams
       summary: List an organization's Shared Signals streams
-      description: Requires organization membership.
+      description: Requires `ssf:read` on the organization.
       tags: [Shared Signals]
       responses:
         "200":
@@ -8630,7 +8903,7 @@ paths:
       operationId: createSSFStream
       summary: Create a Shared Signals stream
       description: >-
-        Requires organization admin. Records the transmitter configuration only;
+        Requires `ssf:manage` on the organization. Records the transmitter configuration only;
         the stream is created at the transmitter by the separate `register`
         call.
       tags: [Shared Signals]
@@ -8661,6 +8934,7 @@ paths:
     get:
       operationId: getSSFStream
       summary: Get a Shared Signals stream
+      description: Requires `ssf:read` on the organization.
       tags: [Shared Signals]
       responses:
         "200":
@@ -8677,7 +8951,7 @@ paths:
       operationId: updateSSFStream
       summary: Update a Shared Signals stream
       description: >-
-        Requires organization admin. Omitted fields are left unchanged. The
+        Requires `ssf:manage` on the organization. Omitted fields are left unchanged. The
         transmitter URL and delivery method are immutable.
       tags: [Shared Signals]
       requestBody:
@@ -8701,7 +8975,7 @@ paths:
       operationId: deleteSSFStream
       summary: Delete a Shared Signals stream
       description: >-
-        Requires organization admin. Best-effort deletes the stream at the
+        Requires `ssf:manage` on the organization. Best-effort deletes the stream at the
         transmitter before removing the local record.
       tags: [Shared Signals]
       responses:
@@ -8722,7 +8996,7 @@ paths:
       operationId: registerSSFStream
       summary: Register a stream at the transmitter
       description: >-
-        Requires organization admin. Creates the stream at the transmitter. For
+        Requires `ssf:manage` on the organization. Creates the stream at the transmitter. For
         push streams the response carries the inbound bearer token — it is
         stored hashed and shown only once.
       tags: [Shared Signals]
@@ -8750,7 +9024,7 @@ paths:
       operationId: verifySSFStream
       summary: Request a verification event
       description: >-
-        Requires organization admin. Asks the transmitter to emit a
+        Requires `ssf:manage` on the organization. Asks the transmitter to emit a
         verification SET; arrival is observed asynchronously via `verifiedAt`.
       tags: [Shared Signals]
       responses:
@@ -8770,7 +9044,7 @@ paths:
     get:
       operationId: getSSFStreamStatus
       summary: Get transmitter-side stream status
-      description: Requires organization membership. Proxied live from the transmitter.
+      description: Requires `ssf:read` on the organization. Proxied live from the transmitter.
       tags: [Shared Signals]
       responses:
         "200":
@@ -8795,7 +9069,7 @@ paths:
       operationId: pollSSFStream
       summary: Drain a poll-delivery stream now
       description: >-
-        Requires organization admin. Performs an immediate RFC 8936 poll and
+        Requires `ssf:manage` on the organization. Performs an immediate RFC 8936 poll and
         reports how many security events were processed.
       tags: [Shared Signals]
       responses:
@@ -8863,7 +9137,7 @@ paths:
     get:
       operationId: listWebhooks
       summary: List an organization's webhook subscriptions
-      description: Requires organization membership.
+      description: Requires `webhook:read` on the organization.
       tags: [Webhooks]
       responses:
         "200":
@@ -8881,7 +9155,7 @@ paths:
       operationId: createWebhook
       summary: Create a webhook subscription
       description: >-
-        Requires organization admin. The target URL is validated against the
+        Requires `webhook:manage` on the organization. The target URL is validated against the
         SSRF guard. The response carries the generated signing secret — it is
         stored encrypted and this is the only time it is shown.
       tags: [Webhooks]
@@ -8912,6 +9186,7 @@ paths:
     get:
       operationId: getWebhook
       summary: Get a webhook subscription
+      description: Requires `webhook:read` on the organization.
       tags: [Webhooks]
       responses:
         "200":
@@ -8928,7 +9203,7 @@ paths:
       operationId: updateWebhook
       summary: Update a webhook subscription
       description: >-
-        Requires organization admin. Omitted fields are left unchanged.
+        Requires `webhook:manage` on the organization. Omitted fields are left unchanged.
         Re-activating a subscription clears its failure bookkeeping (and any
         auto-disable reason).
       tags: [Webhooks]
@@ -8952,7 +9227,7 @@ paths:
     delete:
       operationId: deleteWebhook
       summary: Delete a webhook subscription
-      description: Requires organization admin. Also removes its delivery history.
+      description: Requires `webhook:manage` on the organization. Also removes its delivery history.
       tags: [Webhooks]
       responses:
         "204": { $ref: "#/components/responses/NoContent" }
@@ -8972,7 +9247,7 @@ paths:
       operationId: rotateWebhookSecret
       summary: Rotate a webhook's signing secret
       description: >-
-        Requires organization admin. Replaces the signing secret immediately;
+        Requires `webhook:manage` on the organization. Replaces the signing secret immediately;
         the response is the only time the new secret is shown.
       tags: [Webhooks]
       responses:
@@ -8998,7 +9273,7 @@ paths:
       operationId: sendWebhookTestEvent
       summary: Enqueue a test event
       description: >-
-        Requires organization admin. Enqueues a `webhook.test` delivery for
+        Requires `webhook:manage` on the organization. Enqueues a `webhook.test` delivery for
         this subscription (bypassing its event-type selection); the delivery
         sweep posts it like any other event.
       tags: [Webhooks]
@@ -9031,7 +9306,7 @@ paths:
       operationId: listWebhookDeliveries
       summary: List a webhook's recent deliveries
       description: >-
-        Requires organization admin — delivery payloads carry operational
+        Requires `webhook:read` on the organization: delivery payloads carry operational
         detail from any project in the organization. Most recently updated
         first. Terminal deliveries are pruned after the history retention
         window.
@@ -9062,7 +9337,7 @@ paths:
       operationId: redeliverWebhookDelivery
       summary: Re-enqueue a delivery
       description: >-
-        Requires organization admin. Resets a terminal (succeeded, dead, or
+        Requires `webhook:manage` on the organization. Resets a terminal (succeeded, dead, or
         dropped) delivery to pending with a fresh attempt budget; the delivery
         sweep posts it again.
       tags: [Webhooks]
@@ -9230,6 +9505,14 @@ components:
       in: path
       required: true
       description: The VM checkpoint's id.
+      schema:
+        type: string
+        format: uuid
+    VMMigrationID:
+      name: migrationID
+      in: path
+      required: true
+      description: The migration's id.
       schema:
         type: string
         format: uuid
@@ -10053,6 +10336,12 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/AcceptedVolumeMutation"
+    AcceptedVMMigration:
+      description: The migration, which goes on in the background.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/VMMigration"
     AcceptedVMSnapshotMutation:
       description: >-
         The mutation was accepted. Refetch the checkpoint until its `conditions`
@@ -10643,6 +10932,12 @@ components:
           maximum: 70368744177664
         cmdline:
           type: string
+          maxLength: 4096
+          description: >-
+            Kernel command line for a VM that boots its kernel directly, which
+            is every Firecracker VM. Replaces the image's `defaultCmdline`, and
+            the hypervisor's own default after that. A VM that boots from its
+            disk ignores it. At most 4096 bytes, without control characters.
         networkId:
           type: string
           format: uuid
@@ -10795,6 +11090,17 @@ components:
           description: >-
             Target memory in bytes. On a running VM it must not exceed `maxMemory`.
           maximum: 70368744177664
+        balloonTarget:
+          type: integer
+          format: int64
+          nullable: true
+          minimum: 134217728
+          description: >-
+            Memory in bytes to hold a running guest to, reclaiming the rest for
+            the host. It must not exceed `memory`, and quota still charges for
+            all of `memory`. Send `null` to clear the target and give the guest
+            its memory back; omit the field to leave the target alone. Rejected
+            for Apple Virtualization VMs.
         metadataEnabled:
           type: boolean
           description: >-
@@ -10886,6 +11192,11 @@ components:
         projectId:
           type: string
           format: uuid
+        environment:
+          type: string
+          description: >-
+            Which of the project's environments the VM is charged to. Volumes
+            attach only within the same one.
         status:
           $ref: "#/components/schemas/VMStatus"
         hypervisorType:
@@ -11663,6 +11974,78 @@ components:
       description: A component of an exported sandbox snapshot.
       enum: [memory, vmstate, rootfs, config]
 
+    MigrateVMRequest:
+      type: object
+      properties:
+        targetAgentId:
+          type: string
+          format: uuid
+          description: The agent to move to. Omitted, the scheduler chooses one.
+    CancelVMMigrationRequest:
+      type: object
+      properties:
+        targetIsGone:
+          type: boolean
+          default: false
+          description: >-
+            Your word that the target host is powered off for good. A source
+            that has handed the guest over resumes it only once it is certain
+            that the target does not run it, so it waits for an offline target
+            to come back. This ends the wait. It needs `agent:manage` on the
+            target, which must be offline. If the target is in fact still
+            running the guest, two copies write to the same disks and corrupt
+            them.
+    VMMigrationStatus:
+      type: string
+      description: >-
+        `running`: the guest's memory is on its way. `cancelling`: both hosts
+        are asked to stop. `completing`: the guest runs on the target, and the
+        source is cleaning up. `reverting`: the guest stays on the source, and
+        the target is cleaning up. `succeeded`, `failed` and `cancelled` are
+        final.
+      enum: [running, cancelling, completing, reverting, succeeded, failed, cancelled]
+    VMMigration:
+      type: object
+      required: [id, vmId, sourceAgentId, targetAgentId, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        vmId:
+          type: string
+          format: uuid
+        sourceAgentId:
+          type: string
+          format: uuid
+        targetAgentId:
+          type: string
+          format: uuid
+        status:
+          $ref: "#/components/schemas/VMMigrationStatus"
+        error:
+          type: string
+          description: Why the move failed or is being abandoned.
+        requestedById:
+          type: string
+          format: uuid
+          description: The user who asked for the move.
+        transferredBytes:
+          type: integer
+          format: int64
+          description: Memory sent so far, repeated pages included.
+        remainingBytes:
+          type: integer
+          format: int64
+        downtimeMs:
+          type: integer
+          format: int64
+          description: How long the guest was paused, as measured by the source.
+        createdAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
     CreateVMSnapshotRequest:
       type: object
       properties:
@@ -12498,6 +12881,9 @@ components:
           type: integer
         externalAccess:
           type: boolean
+          description: >-
+            Whether guests can reach addresses outside the project's networks
+            through the site's uplink. Defaults true.
         metadataEnabled:
           type: boolean
           description: >-
@@ -12513,13 +12899,6 @@ components:
             hypervisor's own egress. Defaults true. Enabling it allocates the
             network a resolver address pair, which is kept if it is later
             disabled.
-        resolverAddresses:
-          type: array
-          items:
-            type: string
-          description: >-
-            The addresses this network's guests resolve through, IPv4 first.
-            Distinct per network, and absent until the resolver is first enabled.
         siteId:
           type: string
           format: uuid
@@ -12560,6 +12939,10 @@ components:
           type: integer
         externalAccess:
           type: boolean
+          description: >-
+            Whether guests can reach addresses outside the project's networks
+            through the site's uplink. Turning it off is refused with `409`
+            while a floating IP is attached to the network.
         metadataEnabled:
           type: boolean
           description: >-
@@ -12644,6 +13027,9 @@ components:
           type: integer
         externalAccess:
           type: boolean
+          description: >-
+            Whether guests can reach addresses outside the project's networks
+            through the site's uplink.
         metadataEnabled:
           type: boolean
           description: >-
@@ -12659,6 +13045,14 @@ components:
             hypervisor's own egress. Defaults true. Enabling it allocates the
             network a resolver address pair, which is kept if it is later
             disabled.
+        resolverAddresses:
+          type: array
+          items:
+            type: string
+          description: >-
+            The addresses this network's guests resolve through, IPv4 first.
+            Distinct per network, and absent until the resolver is first enabled.
+            Kept, but not served, while the resolver is off.
         siteId:
           type: string
           format: uuid
@@ -12674,6 +13068,24 @@ components:
             resolver is off, its site cannot run one, or it has no address yet.
             Absent for a network with no attached zone, which has nothing to
             fail to deliver.
+        uplinkAddress:
+          type: string
+          description: >-
+            The IPv4 address the project's router holds on the site's uplink,
+            which is the next hop for a static route to this network. Absent
+            without external access, at a site that has no range of uplink
+            addresses, and while the agent of the site's network controller is too
+            old to use one.
+        uplinkAddress6:
+          type: string
+          description: The IPv6 counterpart of `uplinkAddress`.
+        uplinkWarning:
+          type: string
+          description: >-
+            Set when the router shares its uplink address with other projects,
+            because the site has no range or the agent of its network controller
+            is too old to use one. Outbound replies can then get lost,
+            and only one of the projects can be reached from outside.
         conditions:
           $ref: "#/components/schemas/ResourceConditions"
         createdAt:
@@ -13274,7 +13686,7 @@ components:
             repeats it.
     DNSZone:
       type: object
-      required: [id, name, projectId, networks, recordCount]
+      required: [id, name, projectId, networks, recordCount, inboundEnabled]
       properties:
         id:
           type: string
@@ -13300,6 +13712,17 @@ components:
           description: >-
             Authored records only. Derived records are assembled on demand and
             never stored — fetch the record set for the effective view.
+        inboundEnabled:
+          type: boolean
+          description: >-
+            Whether clients outside the overlay may resolve this zone. Only a
+            system administrator can change it.
+        inboundWarning:
+          type: string
+          description: >-
+            Why outside clients would resolve some of this zone's names and
+            still not reach the VMs behind them. Absent when nothing known
+            stands in the way, or when the zone is not on for outside clients.
         createdAt:
           type: string
           format: date-time
@@ -13330,6 +13753,13 @@ components:
         description:
           type: string
           maxLength: 4096
+    SetDNSZoneInboundRequest:
+      type: object
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
+          description: Whether clients outside the overlay may resolve the zone.
     AttachDNSZoneRequest:
       type: object
       required: [networkId]
@@ -14965,7 +15395,7 @@ components:
             `HierarchyRepairRequest.specificIssues`.
         type:
           type: string
-          enum: [circular_reference, broken_path, orphaned_resource, quota_violation]
+          enum: [circular_reference, broken_path, orphaned_resource, quota_violation, over_depth]
         severity:
           type: string
           enum: [critical, warning, info]
@@ -16698,6 +17128,16 @@ components:
           description: >-
             Whether this backend can enforce and read back per-volume total
             IOPS and bytes-per-second ceilings; null is treated as unsupported.
+        supportsLiveMigration:
+          type: boolean
+          nullable: true
+          description: >-
+            Whether running VMs can be moved to and from this host; null is
+            treated as unsupported.
+        liveMigrationEndpoint:
+          type: string
+          nullable: true
+          description: The `host:port` other agents dial to move a VM to this host.
         version:
           type: string
           nullable: true
@@ -16750,6 +17190,15 @@ components:
           type: boolean
           description: Enroll in (or withdraw from) declarative auto-update.
 
+    AgentDisconnectUnconfirmed:
+      type: object
+      description: >-
+        The requested change is saved, but the agent may still hold a connection
+        until it next checks in or its certificate expires.
+      required: [disconnectConfirmed, message]
+      properties:
+        disconnectConfirmed: { type: boolean, enum: [false] }
+        message: { type: string }
     AgentUpdateRequest:
       type: object
       description: >-
@@ -16859,8 +17308,9 @@ components:
     AgentEnrollmentDetail:
       type: object
       description: >-
-        A newly created enrollment. Returned only from the create endpoint,
-        because it carries the one-time bootstrap bearer.
+        A newly created enrollment, or one re-armed to renew a registered
+        node's credentials. Returned only from those two endpoints, because it
+        carries the one-time bootstrap bearer.
       required:
         - id
         - agentName
@@ -16899,6 +17349,9 @@ components:
             Copy-paste one-liner that installs strato-agent and spire-agent,
             redeems the bootstrap token, attests the node with the resulting
             join token, and points it at this control plane's mTLS listener.
+            For a credential renewal it passes `--renew-credentials` with the
+            node's SPIFFE ID, which only replaces that node's SPIRE identity
+            and refuses to run on another.
 
     AgentEnrollmentListItem:
       type: object
@@ -16922,7 +17375,7 @@ components:
           description: Whether the named agent has registered.
         isValid:
           type: boolean
-          description: Has a bootstrap credential, unused and not yet expired.
+          description: Has a bootstrap credential that is unclaimed and not yet expired.
         organizationId:
           type: string
           format: uuid
@@ -17424,6 +17877,49 @@ components:
             type: string
           nullable: true
 
+    UpdateSiteUplinkAddressesRequest:
+      type: object
+      properties:
+        cidr:
+          type: string
+          description: IPv4 range, from /20 to /30. Its first and last address are not used.
+          example: 192.168.1.208/28
+        cidr6:
+          type: string
+          description: >-
+            IPv6 range, from /96 to /126. Needs `cidr`. Set it when the site's
+            uplink has IPv6 (`external_cidr6`).
+          example: 2001:db8::d0/124
+    SiteUplinkAddresses:
+      type: object
+      required: [addresses]
+      properties:
+        cidr:
+          type: string
+        cidr6:
+          type: string
+        addresses:
+          type: array
+          description: Ordered by project name.
+          items:
+            type: object
+            required: [projectId, projectName, address]
+            properties:
+              projectId:
+                type: string
+                format: uuid
+              projectName:
+                type: string
+              address:
+                type: string
+              address6:
+                type: string
+        warning:
+          type: string
+          description: >-
+            Set when the site has no range and more than one project with
+            external access, or when the agent of its network controller is too
+            old to use the range.
     UpdateSiteRequest:
       type: object
       description: >-
@@ -18789,6 +19285,21 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/SandboxSnapshot"
+        total:
+          type: integer
+          description: Total visible items, ignoring `limit`/`offset`.
+        limit:
+          type: integer
+        offset:
+          type: integer
+    VMMigrationListPage:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/VMMigration"
         total:
           type: integer
           description: Total visible items, ignoring `limit`/`offset`.
