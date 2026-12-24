@@ -57,7 +57,9 @@ extension FirecrackerSandboxRuntime {
             let observation = idleActivityObservations[sandboxId],
             let activity = suspensionGuards[sandboxId]
         else { return nil }
-        let execCount = execSessions.values.filter { $0.sandboxId == sandboxId }.count
+        let execCount =
+            execSessions.values.count { $0.sandboxId == sandboxId }
+            + guestStreams.values.count { $0.sandboxId == sandboxId }
         return observation.evidence(
             sandboxID: id, agentIncarnation: idleActivityIncarnation,
             activityGeneration: activity.activityEpoch, lastLocalActivity: idleLastActivity[sandboxId],

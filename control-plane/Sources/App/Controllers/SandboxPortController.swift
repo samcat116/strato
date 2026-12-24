@@ -1,0 +1,138 @@
+import Foundation
+import NIOWebSocket
+import StratoShared
+import Vapor
+
+/// `GET /api/sandboxes/:id/ports/:port/connect`: a WebSocket that is one
+/// connection to a TCP port inside a running sandbox (STR-318). `strato
+/// sandbox forward` opens one for every connection it accepts.
+///
+/// `SandboxPortFrame` describes what is said on it. It needs the permission
+/// that exec needs, because whoever can run commands in a sandbox can reach
+/// its ports already.
+struct SandboxPortController: RouteCollection {
+    func boot(routes: RoutesBuilder) throws {
+        routes.grouped("api", "sandboxes", ":sandboxID", "ports", ":port").get("connect", use: connect)
+    }
+
+    func connect(req: Request) async throws -> Response {
+        let sandboxID = try req.requireUUIDParameter("sandboxID", reason: "Invalid sandbox ID")
+        guard let port = req.parameters.get("port").flatMap(UInt16.init), port > 0 else {
+            throw Abort(.badRequest, reason: "The port must be a number from 1 to 65535")
+        }
+        // Checked before the upgrade, so that a refusal is an ordinary response.
+        _ = try await req.authorizedSandbox(sandboxID, action: "sandbox:exec")
+        guard req.headers[canonicalForm: "upgrade"].contains(where: { $0.lowercased() == "websocket" }) else {
+            throw Abort(.upgradeRequired, reason: "This endpoint only speaks WebSocket")
+        }
+
+        let response = Response(status: .switchingProtocols)
+        response.upgrader = WebSocketUpgrader(
+            maxFrameSize: .init(integerLiteral: SandboxStreamLimits.maxDataBytes),
+            shouldUpgrade: { req.eventLoop.makeSucceededFuture([:]) },
+            onUpgrade: { websocket in
+                let client = WebSocketByteStream(websocket)
+                Task { await Self.serve(client, sandboxID: sandboxID, port: port, on: req) }
+            })
+        return response
+    }
+
+    private static func serve(_ client: WebSocketByteStream, sandboxID: UUID, port: UInt16, on req: Request) async {
+        do {
+            let stream = try await req.application.sandboxStreams.open(sandboxID: sandboxID, target: .port(port))
+            do {
+                try await client.start()
+                try await stream.relay(with: client)
+            } catch {
+                await stream.close()
+                throw error
+            }
+            await stream.close()
+            await client.finish()
+        } catch {
+            if !(error is SandboxStreamError) {
+                req.logger.debug("Connection to a sandbox port ended: \(error)")
+            }
+            await client.fail(error as? SandboxStreamError ?? SandboxStreamError(.failed))
+        }
+    }
+}
+
+/// The control plane's end of a sandbox port WebSocket.
+private struct WebSocketByteStream: ByteDuplex {
+    private let websocket: WebSocket
+    private let bytes: FlowControlledStream
+
+    private enum Received: Sendable {
+        case binary(Data)
+        case text(String)
+    }
+
+    /// Call on the WebSocket's event loop, before any frame can arrive.
+    init(_ websocket: WebSocket) {
+        self.websocket = websocket
+        let bytes = FlowControlledStream(window: SandboxStreamLimits.window) { frame in
+            switch frame {
+            case .data(let data, let end):
+                if !data.isEmpty { try await websocket.send([UInt8](data)) }
+                if end { try await websocket.send(SandboxPortFrame.end.text) }
+            case .window(let count):
+                try await websocket.send(SandboxPortFrame.window(count).text)
+            }
+        }
+        self.bytes = bytes
+
+        // Keeps a quiet connection open through proxies, and notices a client
+        // that has gone away.
+        websocket.pingInterval = .seconds(30)
+
+        // One consumer keeps the frames in order. It never waits for long, so
+        // what a client may have queued here is bounded by its window.
+        let (received, queue) = AsyncStream.makeStream(of: Received.self)
+        websocket.onBinary { _, buffer in queue.yield(.binary(Data(buffer.readableBytesView))) }
+        websocket.onText { _, text in queue.yield(.text(text)) }
+        websocket.onClose.whenComplete { _ in queue.finish() }
+        Task {
+            do {
+                for await frame in received {
+                    switch frame {
+                    case .binary(let data): try await bytes.receive(data)
+                    case .text(let text):
+                        switch try SandboxPortFrame(text: text) {
+                        case .window(let count): try await bytes.receiveCredit(count)
+                        case .end: try await bytes.receive(Data(), end: true)
+                        case .connected, .error: break
+                        }
+                    }
+                }
+                await bytes.close(error: SandboxStreamError(.cancelled))
+            } catch {
+                await bytes.close(error: error)
+            }
+        }
+    }
+
+    /// Tells the client that the port has answered and lets it send.
+    func start() async throws {
+        try await websocket.send(SandboxPortFrame.connected.text)
+        try await websocket.send(SandboxPortFrame.window(SandboxStreamLimits.window).text)
+    }
+
+    func read() async throws -> Data? { try await bytes.read() }
+    func write(_ data: Data) async throws { try await bytes.write(data) }
+    func endWriting() async throws { try await bytes.endWriting() }
+
+    func finish() async {
+        await bytes.close()
+        websocket.closeAbandoningStalledPeer(code: .normalClosure)
+    }
+
+    func fail(_ error: SandboxStreamError) async {
+        await bytes.close(error: error)
+        guard !websocket.isClosed else { return }
+        let frame = SandboxPortFrame.error(
+            SandboxPortFailure(error.reason), message: error.errorDescription ?? "The connection failed")
+        if let text = try? frame.text { websocket.send(text, promise: nil) }
+        websocket.closeAbandoningStalledPeer(code: .normalClosure)
+    }
+}
