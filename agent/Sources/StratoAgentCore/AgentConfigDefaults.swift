@@ -167,9 +167,8 @@ extension AgentConfig {
     /// ownership and subordinate delegations are checked by `HostPreflight`.
     public static let minimumSandboxJailerUidBase: UInt32 = SandboxJailerConfig.minimumUIDBase
 
-    /// The implicit base used by builds before STR-290. Kept solely so a
-    /// manifest entry without a persisted jail uid can adopt the identity its
-    /// already-created jail actually used after the default changes.
+    /// The implicit base used by builds before STR-290. Used only to clean up
+    /// a leaked warm template whose uid was not recorded.
     public static let legacySandboxJailerUidBase: UInt32 = 100_000
 
     /// Default first uid of the per-sandbox uid/gid range. 0x70000000 starts

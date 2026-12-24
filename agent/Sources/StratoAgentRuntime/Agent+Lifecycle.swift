@@ -31,7 +31,7 @@ extension Agent {
         // No await before ownership is installed: concurrent start calls on
         // this actor must not both pass the startup guard.
         stateDirectoryLock = try AgentStateDirectoryLock(at: configuration.vmStoragePath)
-        try ManagedStatePermissions.migrate(at: configuration.vmStoragePath, legacyStagingRoot: NSTemporaryDirectory())
+        try ManagedStatePermissions.migrate(at: configuration.vmStoragePath)
 
         // Recover the workload manifest from a previous incarnation of this agent.
         // These workloads are not re-adopted here — the reconciler re-adopts them
@@ -40,8 +40,7 @@ extension Agent {
         let manifestLoad = manifestStore.load()
         if case .loaded(let entries, _) = manifestLoad {
             let qemuVMIds = Set(entries.compactMap { $0.value.hypervisorType == .qemu ? $0.key : nil })
-            try ManagedStatePermissions.migrate(
-                at: configuration.vmStoragePath, qemuVMIds: qemuVMIds, legacyStagingRoot: NSTemporaryDirectory())
+            try ManagedStatePermissions.migrate(at: configuration.vmStoragePath, qemuVMIds: qemuVMIds)
         }
         await applyManifestLoad(manifestLoad)
         applySnapshotInventory(snapshotRecordStore.load())

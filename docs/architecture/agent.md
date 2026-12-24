@@ -609,11 +609,7 @@ only the seed ISO is chmod'ed inside those directories. Disk images, NVRAM, back
 chains, sockets, sandbox directories, operator files, and existing ancestors retain
 their modes. Manifest staging leftovers (the legacy fixed name and UUID names) are also
 restricted without deleting their contents when owned by the agent; foreign-owned
-crash candidates retain their modes and contents. Legacy `cloud-init-<UUID>` directories
-in the system temporary directory are migrated only when owned by the current
-agent account; their known seed documents become `0600`, with other contents
-preserved. Foreign or linked legacy temporary entries are skipped without following
-them, even for known VMs, so shared temporary namespaces cannot block startup.
+crash candidates retain their modes and contents.
 Symlinks or hardlinks at canonical managed secret paths abort startup.
 Unmanaged UUID files and links are preserved.
 

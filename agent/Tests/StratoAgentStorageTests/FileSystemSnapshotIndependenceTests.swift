@@ -63,7 +63,6 @@ struct FileSystemSnapshotIndependenceTests {
         try QemuTools.io(volume.path, format: format.protocolValue, "write -P 0xbb 0 64k")
         try QemuTools.io(volume.path, format: format.protocolValue, "write -P 0xdd 2M 64k")
 
-        #expect(!FileSystemStorageBackend.qcow2HasBackingFile(atPath: snapshot))
         #expect(QemuTools.reads(snapshot, pattern: 0xAA, at: "0"))
         #expect(QemuTools.reads(snapshot, pattern: 0xCC, at: "1M"))
         #expect(QemuTools.reads(snapshot, pattern: 0x00, at: "2M"))
@@ -123,37 +122,6 @@ struct FileSystemSnapshotIndependenceTests {
 
         #expect(retried == published)
         #expect(QemuTools.reads(retried, pattern: 0xAA, at: "0"))
-    }
-
-    /// Hosts upgraded from an overlay-writing build hold dependent snapshots.
-    /// Inventory flattens them before the reconciler can boot anything that
-    /// writes their volume.
-    @Test(
-        "Inventory flattens a legacy overlay before its volume is written again",
-        arguments: [DiskFormat.raw, DiskFormat.qcow2])
-    func legacyOverlayIsFlattened(format: DiskFormat) async throws {
-        let root = try makeTempDir()
-        defer { try? FileManager.default.removeItem(atPath: root) }
-        let backend = makeBackend(root: root)
-        let volume = try await makeMarkedVolume(backend, format: format)
-        let snapshots = "\(root)/\(volume.id)/snapshots"
-        try FileManager.default.createDirectory(atPath: snapshots, withIntermediateDirectories: true)
-        let overlay = "\(snapshots)/legacy.qcow2"
-        // Exactly what the previous build ran.
-        try QemuTools.run(
-            QemuTools.qemuImg,
-            ["create", "-f", "qcow2", "-b", volume.path, "-F", format.protocolValue, overlay])
-        #expect(FileSystemStorageBackend.qcow2HasBackingFile(atPath: overlay))
-
-        let inventory = try await backend.listVolumes()
-        #expect(inventory[volume.id] != nil)
-        #expect(!FileSystemStorageBackend.qcow2HasBackingFile(atPath: overlay))
-
-        try QemuTools.io(volume.path, format: format.protocolValue, "write -P 0xbb 0 64k")
-        #expect(QemuTools.reads(overlay, pattern: 0xAA, at: "0"))
-        #expect(QemuTools.reads(overlay, pattern: 0xCC, at: "1M"))
-        let leftovers = try FileManager.default.contentsOfDirectory(atPath: snapshots)
-        #expect(leftovers == ["legacy.qcow2"])
     }
 }
 
