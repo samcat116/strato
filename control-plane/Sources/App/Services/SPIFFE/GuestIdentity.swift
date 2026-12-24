@@ -44,9 +44,8 @@ enum GuestIdentity {
     /// * It is the house spelling for every identifier derived from a UUID:
     ///   Cedar entity ids (`CedarEntityUID`), role and policy descriptors, and
     ///   every OVN name the agent builds.
-    /// * The authority half is already lowercase —
-    ///   SPIFFE requires it — so an uppercase `uuidString` would make the URI
-    ///   half-and-half.
+    /// * SPIFFE requires a lowercase trust domain, so an uppercase `uuidString`
+    ///   would make the URI half-and-half.
     static func path(forVM vmID: UUID) -> String {
         "\(vmPathPrefix)\(vmID.uuidString.lowercased())"
     }
