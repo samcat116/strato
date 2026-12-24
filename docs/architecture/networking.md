@@ -1225,11 +1225,34 @@ single network within a site** (Phase 2).
     second project at the site has external access.
   - Set the IPv6 range too when the uplink has `external_cidr6`. Without it the
     routers keep sharing that address.
+- **Uplink settings of a site (STR-433).** What all hosts of a site must agree on
+  is set once, with `PUT /api/sites/{id}/uplink` or the Uplink dialog on the Sites
+  page: the outside network's gateway for IPv4 and optionally IPv6, and which
+  hosts may be gateway hosts.
+
+  - Every agent of the site gets the settings as `DesiredStateMessage.site_uplink`,
+    not only the network controller. A change reaches them without a restart.
+  - They replace the prefix and next hop from `[ovn_uplink]`, for both address
+    families. Without an IPv6 gateway in the settings, routers get no IPv6 uplink
+    even when a host has `external_cidr6`.
+  - With settings and a range of uplink addresses, a host needs no `[ovn_uplink]`
+    section. Without a range, the network controller still needs `external_cidr`
+    for its address.
+  - The range must lie inside the gateway's subnet. Routers and floating IPs never
+    get the gateway's address.
+  - The choice of gateway hosts is stored and sent, but does not move traffic yet.
+    The network controller's host is still the only gateway (STR-438).
+  - An agent that is too old keeps its own configuration, and the site's settings
+    name it in a warning.
+  - A site without settings behaves as before. The API refuses the types `bgp` and
+    `peered` of ADR 0017 (`docs/adr/0017-routed-site-uplinks.md`) until agents can
+    set them up.
 - **Removing the uplink:** taking `[ovn_uplink]` out of the config and restarting
-  the agent tears down what it realized: SNAT and floating-IP rules, the default
-  routes, the gateway router port, and the external switch. Egress stops, and
-  networks that ask for it report that no uplink is available. This waits a pass
-  when the sync carries an outdated generation of a network on the same router.
+  the agent, at a site without uplink settings, tears down what it realized: SNAT
+  and floating-IP rules, the default routes, the gateway router port, and the
+  external switch. Egress stops, and networks that ask for it report that no
+  uplink is available. This waits a pass when the sync carries an outdated
+  generation of a network on the same router.
   Two cases keep the live uplink instead: an invalid `external_cidr` (a typo must
   not cut traffic), and a gateway port bound to another chassis (the site's
   network controller moved to a host without an uplink, while the previous one

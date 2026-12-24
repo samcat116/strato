@@ -268,16 +268,17 @@ enum IPAMService {
             .all()
             .compactMap { parseIPv4($0.address) }
         // The site's uplink range may lie inside the pool, and belongs to the
-        // project routers.
+        // project routers. Its gateway may too.
         try await AdvisoryLock.acquireTransactionLock(
             .object(.floatingIPSiteAdmission, id: pool.$site.id), on: db)
-        let uplinkRange = try await Site.find(pool.$site.id, on: db)?.uplinkCIDR.flatMap(IPv4CIDR.init)
+        let site = try await Site.find(pool.$site.id, on: db)
+        let uplinkRange = site?.uplinkCIDR.flatMap(IPv4CIDR.init)
             .map { $0.networkAddress.raw...($0.networkAddress.raw | ~$0.mask) }
         return try allocateIP(
             networkName: pool.name,
             subnet: pool.cidr,
             gateway: pool.gateway,
-            used: Set(used).union(uplinkRange.map(Set.init) ?? [])
+            used: Set(used).union(uplinkRange.map(Set.init) ?? []).union([site?.gatewayAddress?.raw].compactMap { $0 })
         ).ipAddress
     }
 

@@ -191,6 +191,8 @@ struct FloatingIPController: RouteCollection {
                 reason: "A floating IP pool named '\(create.name)' already exists in this organization scope")
         }
 
+        // Every agent of the site is told its pools (STR-433).
+        await req.application.agentService.syncDesiredStateToFleet()
         return try FloatingIPPoolResponse(from: pool, allocatedCount: 0)
     }
 
@@ -284,6 +286,7 @@ struct FloatingIPController: RouteCollection {
         let count = try await FloatingIP.query(on: req.db)
             .filter(\.$pool.$id == pool.requireID())
             .count()
+        await req.application.agentService.syncDesiredStateToFleet()
         return try FloatingIPPoolResponse(from: committed, allocatedCount: count)
     }
 
@@ -302,6 +305,7 @@ struct FloatingIPController: RouteCollection {
         }
 
         try await pool.delete(on: req.db)
+        await req.application.agentService.syncDesiredStateToFleet()
 
         return .noContent
     }

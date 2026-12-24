@@ -118,7 +118,8 @@ extension Agent {
                 networkService = NetworkServiceLinux(
                     nbConnection: configuration.ovnNorthbound, nbTLS: configuration.ovnNorthboundTLS,
                     chassisConfig: configuration.ovnChassisConfig,
-                    uplink: configuration.ovnUplink, hostUplink: configuration.hostUplink, dynamicRouting: configuration.ovnDynamicRouting,
+                    uplink: configuration.ovnUplink, hostUplink: configuration.hostUplink,
+                    dynamicRouting: configuration.ovnDynamicRouting,
                     ipBinaryPath: ipBinaryPath,
                     tcBinaryPath: SandboxJailerResolver.resolveTCBinaryPath(isExecutable: isExecutable),
                     sysctlBinaryPath: sysctlBinaryPath,

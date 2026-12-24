@@ -546,7 +546,8 @@ struct DesiredStateAssembler {
             volumes: volumes,
             snapshots: snapshots,
             cephCredentialRevocations: cephCredentialRevocations,
-            dnsZones: dnsZones)
+            dnsZones: dnsZones,
+            siteUplink: try await SiteUplinkService.desired(for: site, on: db))
         message.migrations.values = liveMigrations
         return message
     }

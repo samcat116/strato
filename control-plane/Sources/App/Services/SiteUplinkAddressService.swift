@@ -42,7 +42,7 @@ enum SiteUplinkAddressService {
             return
         }
         let range6 = site.uplinkCIDR6.flatMap(IPv6CIDR.init)
-        let reserved = try await reservedAddresses(siteID: siteID, on: db)
+        let reserved = try await reservedAddresses(site: site, on: db)
 
         var needsAddress = try await projectsWithExternalAccess(siteIDs: [siteID], on: db)[siteID] ?? []
         // Each family separately, and all of them before anything is assigned:
@@ -101,6 +101,7 @@ enum SiteUplinkAddressService {
         }
         site.uplinkCIDR = range.cidr
         site.uplinkCIDR6 = range.cidr6
+        try SiteUplinkService.assertRangeFits(site)
         try await site.save(on: db)
         // Networks that got external access while this waited for the lock. From
         // here on others wait for it before they are assigned an address. An
@@ -112,7 +113,7 @@ enum SiteUplinkAddressService {
 
     /// Give the site's networks with external access a new generation, and
     /// return their IDs.
-    private static func advanceExternalNetworks(
+    static func advanceExternalNetworks(
         siteID: UUID, except done: Set<UUID>, on db: any Database
     ) async throws -> Set<UUID> {
         let networkIDs = try await LogicalNetwork.query(on: db)
@@ -147,15 +148,15 @@ enum SiteUplinkAddressService {
         return (canonical, "\(range6.networkAddress)/\(range6.prefix)")
     }
 
-    /// Floating IPs that are already allocated at the site, and its pools'
-    /// gateways. A pool often covers the whole provider subnet, so the range may
+    /// Floating IPs that are already allocated at the site, its pools' gateways
+    /// and its own. A pool often covers the whole provider subnet, so the range may
     /// lie inside one.
-    private static func reservedAddresses(siteID: UUID, on db: any Database) async throws -> Set<UInt32> {
+    private static func reservedAddresses(site: Site, on db: any Database) async throws -> Set<UInt32> {
         let pools = try await FloatingIPPool.query(on: db)
-            .filter(\.$site.$id == siteID).with(\.$floatingIPs).all()
+            .filter(\.$site.$id == site.requireID()).with(\.$floatingIPs).all()
         return Set(
             pools.flatMap { pool in pool.floatingIPs.map(\.address) + [pool.gateway].compactMap { $0 } }
-                .compactMap { IPv4Address($0)?.raw })
+                .compactMap { IPv4Address($0)?.raw } + [site.gatewayAddress?.raw].compactMap { $0 })
     }
 
     /// Refuse a floating IP pool whose gateway or allocated addresses a project
