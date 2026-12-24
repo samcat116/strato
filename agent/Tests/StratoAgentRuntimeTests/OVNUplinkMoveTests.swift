@@ -150,7 +150,7 @@ extension OVNUplinkSwitchTests {
         }
     }
 
-    @Test("A VLAN tag that the uplink switch doesn't have keeps a project where it is")
+    @Test("The first project brings its VLAN tag, and one with another tag stays where it is")
     func differentVLAN() async throws {
         try await withOldLayout { _, agent, manager in
             let port = try #require(await manager.getLogicalSwitchPort(named: "ln-ext-a"))
@@ -159,8 +159,9 @@ extension OVNUplinkSwitchTests {
             let networks = [a.network(17, moveAttempt: 1), b.network(18, moveAttempt: 1)]
             await move(networks, agent: agent, path: Path(manager: manager))
             let observed = await agent.observeUplinkSwitches(networks)
-            #expect(observed["a"]?.moveError.contains("VLAN") == true)
-            #expect(observed["b"]?.isShared == true)
+            #expect(observed["a"]?.isShared == true)
+            #expect(try await manager.getLogicalSwitchPort(named: "ln-uplink")?.tag == 7)
+            #expect(observed["b"]?.moveError.contains("VLAN") == true)
         }
     }
 

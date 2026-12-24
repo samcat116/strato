@@ -59,7 +59,10 @@ IDs and the `firecracker_placement` and `sandbox_placement` capabilities on
 heartbeats. Registration precedes the agreement, so it never carries them.
 `network/uplink-addresses-v1` (STR-425) says the agent applies a network's
 `uplink_address` fields. An agent without it ignores them, so the control plane
-reports the shared address as such instead of the assigned one. UUID strings are validated and
+reports the shared address as such instead of the assigned one.
+`network/uplink-switch-move-v1` (STR-439) says the agent moves routers when
+`uplink_move_attempt` goes up, and reports `uplink_switch`. A site can only start
+the move when all its agents have it. UUID strings are validated and
 canonicalized throughout nested messages at binary encode/decode boundaries,
 preserving the case-insensitive identity semantics of the former UUID models
 without dropping unknown Protobuf fields. Stored-manifest quarantine and salvage

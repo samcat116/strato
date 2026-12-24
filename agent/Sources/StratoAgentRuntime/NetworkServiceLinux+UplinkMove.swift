@@ -160,12 +160,16 @@ extension NetworkServiceLinux {
 
     /// Nil once every address that answered before the move answers again.
     private func problem(with move: RouterMove, expecting addresses: Set<String>) async throws -> String? {
-        let deadline = ContinuousClock.now + move.checkTimeout
+        var deadline = ContinuousClock.now + move.checkTimeout
         var served: Set<String>?
         var problem = ""
         repeat {
             do {
-                if served == nil { served = try await move.path.waitUntilApplied(for: move.router) }
+                if served == nil {
+                    served = try await move.path.waitUntilApplied(for: move.router)
+                    // Traffic stops until this ends, and answers are due within a second now.
+                    deadline = min(deadline, .now + .seconds(5))
+                }
                 // A floating IP whose VM has stopped meanwhile can't answer.
                 let expected = move.targets.enumerated().filter { index, target in
                     index == 0
@@ -186,7 +190,7 @@ extension NetworkServiceLinux {
     }
 
     /// What an operator set on a router's own switch that it would lose on the
-    /// uplink switch, or nil.
+    /// uplink switch, or nil. The first router to move brings the VLAN tag along.
     private func settingsLostByMoving(from switchName: String, router: DesiredRouter) async throws -> String? {
         guard let ovnManager, let ownSwitch = try await ovnManager.getLogicalSwitch(named: switchName) else {
             throw NetworkError.ovnError("OVN has no logical switch \(switchName)")
@@ -209,12 +213,18 @@ extension NetworkServiceLinux {
         guard settings.isEmpty else {
             return "\(switchName) has settings that Strato did not make: \(settings.joined(separator: ", "))"
         }
-        let own = ports.first { $0.name == router.localnetPortName }
-        let shared = ports.first { $0.name == OVNNaming.uplinkLocalnetPortName }
-        guard own?.tag == shared?.tag, own?.options ?? [:] == shared?.options ?? [:] else {
-            return "the VLAN tag or options of port \(router.localnetPortName) differ from those of "
-                + "\(OVNNaming.uplinkLocalnetPortName). Set them the same first"
+        guard let own = ports.first(where: { $0.name == router.localnetPortName }),
+            let shared = ports.first(where: { $0.name == OVNNaming.uplinkLocalnetPortName }),
+            let sharedID = shared.uuid
+        else { throw NetworkError.ovnError("\(switchName) or the uplink switch has no localnet port") }
+        if own.tag == shared.tag, own.options ?? [:] == shared.options ?? [:] { return nil }
+        guard try await ovnManager.getLogicalSwitch(named: OVNNaming.uplinkSwitchName)?.ports == [sharedID] else {
+            return "the VLAN tag or options of port \(own.name) differ from those of \(shared.name). "
+                + "Set them the same first"
         }
+        // Nobody uses the uplink switch yet, so it takes them over.
+        try await ovnManager.updateLogicalSwitchPort(
+            uuid: sharedID, OVNLogicalSwitchPort(name: shared.name, tag: own.tag, options: own.options))
         return nil
     }
 
