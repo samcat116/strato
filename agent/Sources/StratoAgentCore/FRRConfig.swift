@@ -14,11 +14,12 @@ public struct FRRConfig: Sendable, Equatable {
     public let pools: [IPv4CIDR]
     public let pools6: [IPv6CIDR]
 
-    /// Whether FRR has to handle IPv6 routes at all.
-    var usesIPv6: Bool { loopback6 != nil || !pools6.isEmpty }
+    /// Whether any session carries IPv6 routes. This doesn't depend on the site
+    /// having IPv6 addresses: turning IPv6 on later would reset every session.
+    var peersOverIPv6: Bool { links.contains(where: \.carriesIPv6) }
 
     /// The site or host has IPv6 addresses, and no link can announce them.
-    public var hasUnannouncedIPv6: Bool { usesIPv6 && !links.contains(where: \.carriesIPv6) }
+    public var hasUnannouncedIPv6: Bool { (loopback6 != nil || !pools6.isEmpty) && !peersOverIPv6 }
 
     /// Nil when FRR has nothing to do at this site.
     public init?(site: DesiredSiteUplink?, host: HostUplinkConfig?) throws(FRRConfigError) {
@@ -170,7 +171,7 @@ public enum FRRConfigRenderer {
             ["\(config.loopback)/32"]
             + config.pools.map { hostRoutes(in: "\($0.networkAddress)/\($0.prefix)", length: $0.prefix, of: 32) }
         lines += prefixList(prefixes, family: "ip", name: filter)
-        if config.usesIPv6 {
+        if config.peersOverIPv6 {
             let prefixes =
                 (config.loopback6.map { ["\($0)/128"] } ?? [])
                 + config.pools6.map { hostRoutes(in: $0.description, length: $0.prefix, of: 128) }
@@ -182,7 +183,7 @@ public enum FRRConfigRenderer {
         // hosts' addresses are in the same pools.
         lines += ["bgp as-path access-list \(localRoutes) seq 5 permit ^$", "!"]
         lines += routeMap(filter, family: "ip")
-        if config.usesIPv6 { lines += routeMap(filter6, family: "ipv6") }
+        if config.peersOverIPv6 { lines += routeMap(filter6, family: "ipv6") }
 
         lines += [
             "router bgp \(config.asNumber)",
@@ -194,7 +195,7 @@ public enum FRRConfigRenderer {
         for link in config.links { lines += neighbor(link, version: version) }
         lines += addressFamily(
             "ipv4", network: "\(config.loopback)/32", links: config.links.filter(\.carriesIPv4), filter: filter)
-        if config.usesIPv6 {
+        if config.peersOverIPv6 {
             lines += addressFamily(
                 "ipv6", network: config.loopback6.map { "\($0)/128" }, links: config.links.filter(\.carriesIPv6),
                 filter: filter6)

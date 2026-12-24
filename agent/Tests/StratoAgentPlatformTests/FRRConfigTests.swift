@@ -43,7 +43,20 @@ struct FRRConfigTests {
         #expect(lines.contains(" bgp bestpath as-path multipath-relax"))
         #expect(lines.contains("  network 10.255.0.1/32"))
         #expect(lines.contains("  redistribute table-direct 4200"))
-        #expect(!lines.contains { $0.contains("ipv6 unicast") || $0.contains("STRATO-OUT6") })
+    }
+
+    @Test("Giving a site its first IPv6 pool only changes the filter, so no session is reset")
+    func firstIPv6Pool() throws {
+        let before = try render(site(), host())
+        let after = try render(site(pools: ["203.0.113.0/24", "2001:db8:113::/64"]), host())
+        #expect(before.allSatisfy(after.contains))
+        #expect(after.filter { !before.contains($0) }.allSatisfy { $0.hasPrefix("ipv6 prefix-list STRATO-OUT6 ") })
+    }
+
+    @Test("A host whose links only carry IPv4 gets no IPv6 settings")
+    func ipv4Only() throws {
+        let lines = try render(site(), host(["eth0=192.0.2.1"]))
+        #expect(!lines.contains { $0.contains("ipv6") || $0.contains("STRATO-OUT6") })
     }
 
     @Test("Only this host's loopback, single pool addresses and local routes may go out")
