@@ -70,3 +70,19 @@ if [[ "$unchecked" != "control-plane-netns" ]]; then
 fi
 
 echo 'docker-compose.yml: every other long-running service has a health check'
+
+# SPIRE supports agents that are no newer than their server, and the installer and
+# the chart follow this deployment's version.
+spire_versions="$({
+  jq -r '.services[] | select(.build.args.SPIRE_VERSION) | .build.args.SPIRE_VERSION, (.image | sub(".*:"; ""))' <<<"$config"
+  sed -n 's/^SPIRE_VERSION="\(.*\)"/\1/p' "$repo_root/deploy/agent/install.sh"
+  grep -A1 'repository: ghcr.io/spiffe/spire-server' "$repo_root/helm/strato-control-plane/values.yaml" \
+    | sed -n 's/.*tag: "\(.*\)"/\1/p'
+  grep -rhoE 'SPIRE_VERSION:-[0-9.]+' "$repo_root/deploy/compose" | sed 's/.*:-//'
+} | sort | uniq -c)"
+if [[ "$(wc -l <<<"$spire_versions")" -ne 1 ]]; then
+  printf 'not ok: SPIRE is pinned at different versions:\n%s\n' "$spire_versions" >&2
+  exit 1
+fi
+
+echo 'docker-compose.yml: the server, the installer and the chart pin the same SPIRE version'

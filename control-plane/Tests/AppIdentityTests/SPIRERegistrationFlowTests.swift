@@ -92,17 +92,63 @@ final class SPIRERegistrationFlowTests: BaseTestCase {
             installerURL: installerURL)
 
         #expect(script.contains("if [ \"$#\" -lt 1 ]; then"))
-        #expect(script.contains("token=$1\nshift"))
         #expect(
             script.contains(
                 "https://raw.githubusercontent.com/samcat116/strato/\(gitSHA)/deploy/agent/install.sh"))
         #expect(!script.contains("/main/deploy/agent/install.sh"))
-        #expect(
-            script.contains(
-                "--enrollment-api-url \"$bootstrap_url\" \"$@\""))
         #expect(throws: Abort.self) {
             try AgentController.installerURL(gitSHA: "unknown")
         }
+
+        let enrollment = try Self.runInstallerWrapper(script, ["enroll_v1_abc", "--network-mode", "user"])
+        #expect(enrollment.status == 0)
+        #expect(
+            enrollment.installerArguments == [
+                "--enrollment-token", "enroll_v1_abc",
+                "--enrollment-api-url", "https://strato.example.com/api/agent-enrollments/bootstrap",
+                "--network-mode", "user",
+            ])
+
+        let upgrade = try Self.runInstallerWrapper(script, ["--upgrade-spire-agent", "--spire-version", "1.2.3"])
+        #expect(upgrade.status == 0)
+        #expect(upgrade.installerArguments == ["--upgrade-spire-agent", "--spire-version", "1.2.3"])
+
+        for arguments in [[], ["not-a-token"], ["--network-mode", "user"]] {
+            let refused = try Self.runInstallerWrapper(script, arguments)
+            #expect(refused.status == 2)
+            #expect(refused.installerArguments.isEmpty)
+        }
+    }
+
+    /// Runs the wrapper with a `curl` that delivers an installer which only
+    /// prints its arguments, one per line.
+    private static func runInstallerWrapper(
+        _ script: String, _ arguments: [String]
+    ) throws -> (status: Int32, installerArguments: [String]) {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("installer-wrapper-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let curl = directory.appendingPathComponent("curl")
+        try #"""
+        #!/bin/sh
+        while [ "$1" != -o ]; do shift; done
+        echo 'printf "%s\n" "$@"' > "$2"
+        """#.write(to: curl, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: curl.path)
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", script, "install"] + arguments
+        process.environment = ["PATH": "\(directory.path):/usr/bin:/bin"]
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        let lines = String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
+        return (process.terminationStatus, lines)
     }
 
     @Test("Creating an enrollment returns one opaque token and redemption derives SPIRE configuration")

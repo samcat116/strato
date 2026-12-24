@@ -39,6 +39,11 @@
 #                                agent's "renew credentials" action. ID is that
 #                                agent's SPIFFE ID; any other host refuses. Of
 #                                the flags below, only --trust-bundle applies.
+#   --upgrade-spire-agent        Replace an installed node's spire-agent binary
+#                                with the version pinned below and restart it,
+#                                changing nothing else. Needs no token. Upgrade
+#                                the SPIRE server first. Of the flags below, only
+#                                --spire-version applies.
 #
 # Explicit bootstrap flags (legacy/manual alternative to an enrollment token):
 #   --control-plane-url URL  Agent WebSocket endpoint (ws:// or wss://; always
@@ -109,6 +114,7 @@ ENROLLMENT_TOKEN=""
 ENROLLMENT_API_URL=""
 EXPLICIT_BOOTSTRAP_VALUES=0
 RENEW_IDENTITY=""
+UPGRADE_SPIRE_AGENT=0
 VERSION="latest"
 REPO="samcat116/strato"
 BIN_DIR="/usr/local/bin"
@@ -149,7 +155,7 @@ LIBVIRT_QEMU_CONF=/etc/libvirt/qemu.conf
 LIBVIRT_APPARMOR_DIR=/etc/apparmor.d
 
 # SPIRE / telemetry. Versions are pinned for reproducible installs: SPIRE
-# matches the compose spire-server image (deploy/compose/spiffe/Dockerfile);
+# matches the SPIRE server's version (deploy/compose/docker-compose.yml);
 # bump Alloy/spiffe-helper deliberately, checking their release notes.
 JOIN_TOKEN=""
 SPIRE_SERVER_ADDRESS=""
@@ -159,7 +165,7 @@ CONTROL_PLANE_SPIFFE_ID=""
 ENABLE_GUEST_IDENTITY=0
 INSTALL_TELEMETRY=1
 INGEST_URL=""
-SPIRE_VERSION="1.9.6"
+SPIRE_VERSION="1.16.1"
 ALLOY_VERSION="v1.17.1"
 SPIFFE_HELPER_VERSION="v0.11.0"
 COREDNS_VERSION="1.12.0"
@@ -192,6 +198,7 @@ while [ $# -gt 0 ]; do
     --enrollment-token)   ENROLLMENT_TOKEN="$2"; shift 2 ;;
     --enrollment-api-url) ENROLLMENT_API_URL="$2"; shift 2 ;;
     --renew-credentials)  RENEW_IDENTITY="$2"; shift 2 ;;
+    --upgrade-spire-agent) UPGRADE_SPIRE_AGENT=1; shift ;;
     --control-plane-url) CONTROL_PLANE_URL="$2"; EXPLICIT_BOOTSTRAP_VALUES=1; shift 2 ;;
     --agent-name)       AGENT_NAME="$2"; EXPLICIT_BOOTSTRAP_VALUES=1; shift 2 ;;
     --version)          VERSION="$2"; shift 2 ;;
@@ -377,6 +384,11 @@ if [ -n "$RENEW_IDENTITY" ]; then
   preflight_renewal
 fi
 
+if [ "$UPGRADE_SPIRE_AGENT" -eq 1 ]; then
+  [ -z "$ENROLLMENT_TOKEN$RENEW_IDENTITY" ] && [ "$EXPLICIT_BOOTSTRAP_VALUES" -eq 0 ] \
+    || die "--upgrade-spire-agent takes no token and no bootstrap values"
+fi
+
 if [ -n "$ENROLLMENT_TOKEN" ]; then
   redeem_enrollment
 elif [ -n "$ENROLLMENT_API_URL" ]; then
@@ -391,25 +403,29 @@ esac
 # Every install is a SPIFFE install: the node attests to the SPIRE server and
 # the agent authenticates to the control plane with its SVID (mTLS). There is
 # no other agent auth path, so all of these are required rather than optional.
-[ -n "$CONTROL_PLANE_URL" ] || die "--control-plane-url is required (from the enrollment's bootstrap command)"
-[ -n "$AGENT_NAME" ]        || die "--agent-name is required (must match the name the node was enrolled under)"
-[ -n "$JOIN_TOKEN" ]        || die "--spire-join-token is required (from the enrollment's bootstrap command)"
-[ -n "$SPIRE_SERVER_ADDRESS" ] || die "--spire-server-address is required (the SPIRE server this node attests to)"
-[ -n "$TRUST_DOMAIN" ]      || die "--trust-domain must not be empty"
+check_bootstrap_values() {
+  [ -n "$CONTROL_PLANE_URL" ] || die "--control-plane-url is required (from the enrollment's bootstrap command)"
+  [ -n "$AGENT_NAME" ]        || die "--agent-name is required (must match the name the node was enrolled under)"
+  [ -n "$JOIN_TOKEN" ]        || die "--spire-join-token is required (from the enrollment's bootstrap command)"
+  [ -n "$SPIRE_SERVER_ADDRESS" ] || die "--spire-server-address is required (the SPIRE server this node attests to)"
+  [ -n "$TRUST_DOMAIN" ]      || die "--trust-domain must not be empty"
 
-case "$CONTROL_PLANE_URL" in
-  ws://*|wss://*) ;;
-  *) die "--control-plane-url must start with ws:// or wss:// (got '$CONTROL_PLANE_URL')" ;;
-esac
-case "$CONTROL_PLANE_URL" in
-  ws://*) warn "--control-plane-url is ws:// (no TLS); mTLS agent auth needs wss://" ;;
-esac
+  case "$CONTROL_PLANE_URL" in
+    ws://*|wss://*) ;;
+    *) die "--control-plane-url must start with ws:// or wss:// (got '$CONTROL_PLANE_URL')" ;;
+  esac
+  case "$CONTROL_PLANE_URL" in
+    ws://*) warn "--control-plane-url is ws:// (no TLS); mTLS agent auth needs wss://" ;;
+  esac
 
-# Mirrors the control plane's own validation, so a bad name fails here rather
-# than after the whole install with an opaque registration rejection.
-case "$AGENT_NAME" in
-  *[!A-Za-z0-9._-]*|"") die "--agent-name must be ASCII letters, digits, '-', '_' or '.' (got '$AGENT_NAME')" ;;
-esac
+  # Mirrors the control plane's own validation, so a bad name fails here rather
+  # than after the whole install with an opaque registration rejection.
+  case "$AGENT_NAME" in
+    *[!A-Za-z0-9._-]*|"") die "--agent-name must be ASCII letters, digits, '-', '_' or '.' (got '$AGENT_NAME')" ;;
+  esac
+}
+
+[ "$UPGRADE_SPIRE_AGENT" -eq 1 ] || check_bootstrap_values
 
 # --- platform detection ------------------------------------------------------
 
@@ -572,6 +588,83 @@ if [ -n "$RENEW_IDENTITY" ]; then
   exit 0
 fi
 
+# --- spire-agent download and upgrade ------------------------------------------
+
+# fetch <url> <dest> <what>
+fetch() {
+  curl -fsSL "$1" -o "$2" || die "download failed: $1 ($3)"
+}
+
+# Leaves the verified binary of the pinned version at <directory>/spire-agent.
+download_spire_agent() { # <directory>
+  local name="spire-${SPIRE_VERSION}-linux-${GOARCH}-musl"
+  local base="https://github.com/spiffe/spire/releases/download/v${SPIRE_VERSION}"
+  log "Downloading spire-agent ${SPIRE_VERSION} (${GOARCH})"
+  fetch "${base}/${name}.tar.gz" "$1/${name}.tar.gz" "spire-agent"
+  fetch "${base}/${name}_sha256sum.txt" "$1/sums.txt" "spire checksum"
+  (cd "$1" && sha256sum -c sums.txt >/dev/null) || die "checksum verification failed for ${name}.tar.gz"
+  tar -xzf "$1/${name}.tar.gz" -C "$1" --strip-components=2 "spire-${SPIRE_VERSION}/bin/spire-agent" \
+    || die "SPIRE tarball did not contain bin/spire-agent"
+}
+
+# Restarts spire-agent alone and waits until it serves certificates again.
+# strato-agent requires spire-agent.service, so an ordinary restart would restart
+# it too. It has no need for that: it keeps its certificate and its connection,
+# and picks up the new spire-agent within seconds.
+restart_spire_agent() { # <binary>
+  systemctl reset-failed spire-agent.service 2>/dev/null || true
+  systemctl --job-mode=ignore-dependencies restart spire-agent.service || return 1
+  for _ in $(seq 1 30); do
+    "$1" healthcheck -socketPath "$SPIRE_SOCKET" >/dev/null 2>&1 && return 0
+    sleep 1
+  done
+  return 1
+}
+
+upgrade_spire_agent() {
+  local conf="$SPIRE_CONF_DIR/agent.conf" binary="" current tmp
+  if [ -f "$SPIRE_UNIT_FILE" ] && [ -f "$conf" ] && command -v systemctl >/dev/null 2>&1; then
+    binary="$(sed -n 's/^ExecStart=\([^ ]*\) .*/\1/p' "$SPIRE_UNIT_FILE" | head -1)"
+  fi
+  [ -n "$binary" ] && [ -x "$binary" ] \
+    || die "no spire-agent from this installer runs here ($SPIRE_UNIT_FILE and $conf are expected). Replace its binary yourself"
+
+  current="$("$binary" --version 2>&1)"
+  if [ "$current" = "$SPIRE_VERSION" ]; then
+    log "spire-agent $SPIRE_VERSION is already installed"
+    return 0
+  fi
+  # A node whose certificate has expired can't attest again after a restart, and
+  # that must not look like a failed upgrade.
+  "$binary" healthcheck -socketPath "$SPIRE_SOCKET" >/dev/null 2>&1 \
+    || die "spire-agent is not healthy; fix that first (journalctl -u spire-agent). A node that was offline for too long needs its credentials renewed"
+
+  tmp="$(mktemp -d)"
+  # shellcheck disable=SC2064
+  trap "rm -rf '$tmp'" RETURN
+  download_spire_agent "$tmp"
+  "$tmp/spire-agent" validate -config "$conf" \
+    || die "spire-agent $SPIRE_VERSION does not accept $conf (see above); nothing was changed"
+
+  log "Upgrading spire-agent $current to $SPIRE_VERSION"
+  cp -p "$binary" "$binary.prev"
+  # Staged beside the binary, so that the rename is atomic.
+  install -m 0755 "$tmp/spire-agent" "$binary.new"
+  mv -f "$binary.new" "$binary"
+  if ! restart_spire_agent "$binary"; then
+    warn "spire-agent $SPIRE_VERSION did not become healthy; going back to $current"
+    mv -f "$binary.prev" "$binary"
+    restart_spire_agent "$binary" || warn "spire-agent $current is not healthy either"
+    die "spire-agent was not upgraded; see: journalctl -u spire-agent"
+  fi
+  log "Done. The previous version is at $binary.prev"
+}
+
+if [ "$UPGRADE_SPIRE_AGENT" -eq 1 ]; then
+  upgrade_spire_agent
+  exit 0
+fi
+
 # --- binary install ----------------------------------------------------------
 
 sha256_verify() {
@@ -694,31 +787,18 @@ fi
 # when a binary of the requested version is already present, so re-runs are
 # cheap and an operator-managed binary at the same version is left alone.
 
-# fetch <url> <dest> <what>
-fetch() {
-  curl -fsSL "$1" -o "$2" || die "download failed: $1 ($3)"
-}
-
 install_spire_agent() {
   if command -v spire-agent >/dev/null 2>&1 \
-    && spire-agent --version 2>&1 | grep -q "$SPIRE_VERSION"; then
+    && [ "$(spire-agent --version 2>&1)" = "$SPIRE_VERSION" ]; then
     log "spire-agent $SPIRE_VERSION already installed; skipping download"
     return 0
   fi
-  local tarball="spire-${SPIRE_VERSION}-linux-${GOARCH}-musl.tar.gz"
-  local base="https://github.com/spiffe/spire/releases/download/v${SPIRE_VERSION}"
   local tmp
   tmp="$(mktemp -d)"
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
-  log "Downloading spire-agent ${SPIRE_VERSION} (${GOARCH})"
-  fetch "${base}/${tarball}" "${tmp}/${tarball}" "spire-agent"
-  if fetch "${base}/${tarball%.tar.gz}_sha256sum.txt" "${tmp}/sums.txt" "spire checksum" 2>/dev/null; then
-    (cd "$tmp" && sha256sum -c sums.txt >/dev/null) || die "checksum verification failed for ${tarball}"
-  fi
-  tar -xzf "${tmp}/${tarball}" -C "$tmp" "spire-${SPIRE_VERSION}/bin/spire-agent" \
-    || die "SPIRE tarball did not contain bin/spire-agent"
-  install -m 0755 "${tmp}/spire-${SPIRE_VERSION}/bin/spire-agent" "${BIN_DIR}/spire-agent"
+  download_spire_agent "$tmp"
+  install -m 0755 "${tmp}/spire-agent" "${BIN_DIR}/spire-agent"
   log "Installed spire-agent to ${BIN_DIR}/spire-agent"
 }
 

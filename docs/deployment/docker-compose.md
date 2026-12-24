@@ -479,10 +479,69 @@ To go back to an older compose file, add `--remove-orphans` to
 `docker compose up -d`. Otherwise `control-plane-netns` keeps the agent port.
 :::
 
+### Upgrading SPIRE
+
+`docker-compose.yml` pins the SPIRE version, so pulling a newer copy of this
+directory can bring a newer SPIRE. SPIRE supports upgrading its server one minor
+version at a time, and the server before the agents on the nodes. Nodes stay
+enrolled, and running VMs are not affected. The site stays up, except for a brief
+restart if the pull also changed the control plane.
+
+1. Back up the SPIRE server. An older SPIRE refuses a database that a newer one
+   has opened, so this is the only way back. The file holds the keys that sign
+   every node's certificate: keep it private, and delete it when you no longer
+   need it.
+
+   ```bash
+   docker compose stop spire-server
+   (umask 077; docker compose cp spire-server:/var/lib/spire/server - > spire-server-backup.tar)
+   docker compose start spire-server
+   ```
+
+2. See which version runs, then step the server through the ones after it. From
+   1.9.6 to 1.16.1 this takes about two minutes:
+
+   ```bash
+   docker compose exec spire-server spire-server --version
+
+   for version in 1.10.4 1.11.3 1.12.6 1.13.6 1.14.9 1.15.5 1.16.1; do
+     SPIRE_VERSION=$version docker compose up -d --wait spire-server || break
+   done
+   ```
+
+3. Bring the rest of the stack to the pinned version:
+
+   ```bash
+   docker compose up -d
+   ```
+
+4. [Upgrade `spire-agent` on each node](/deployment/agents#upgrading-spire-agent).
+
+A plain `docker compose up -d` without step 2 takes the server to the pinned
+version in one jump. SPIRE does not support that, but going from 1.9.6 to 1.16.1
+this way worked when we tested it, and the nodes stayed enrolled.
+
+To go back, restore the backup and start the version it came from:
+
+```bash
+docker compose stop spire-server
+docker compose run --rm --no-deps -T spire-server \
+  sh -c 'rm -rf /var/lib/spire/server/* && tar -C /var/lib/spire -xf -' \
+  < spire-server-backup.tar
+SPIRE_VERSION=1.9.6 docker compose up -d
+```
+
+Set `SPIRE_VERSION` in `.env` to stay on that version. A node whose certificate
+was renewed after the backup may be refused, because the restored server doesn't
+know the new certificate. Certificates last an hour and are renewed halfway
+through. [Renew that node's credentials](/deployment/agents#a-node-that-was-offline-too-long).
+Nodes that already run the newer `spire-agent` keep working with the older server.
+
 ## Post-quantum key exchange on the other connections
 
 Traffic recorded today can be decrypted later if its key exchange is classical.
-Agent connections are covered by the Envoy listener above. Two connections
+Agent connections are covered by the Envoy listener above, and the SPIRE server's
+port by SPIRE 1.16 or newer. Two connections
 depend on software you choose:
 
 - **Browsers and the CLI to your HTTPS proxy.** The proxy in front of nginx
