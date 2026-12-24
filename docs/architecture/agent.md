@@ -640,20 +640,25 @@ shape at creation:
 - `iso` is the compatibility option and carries `meta-data`, `user-data`, and
   — when addressing requires it — a v2 `network-config`.
 - `imds` is the default for new x86_64 QEMU VMs. ARM64 QEMU defaults to `iso`
-  until it has an equivalent NoCloudNet discovery hint. IMDS keeps the required
-  `network-config` and an empty `user-data` on the
-  ISO, then replaces `meta-data` with a `seedfrom` URL under
-  `http://169.254.169.254/latest/nocloud/<per-VM capability>/`. NoCloud requires
-  both local `meta-data` and `user-data` to accept a filesystem seed. Once the
-  seed has addressed the NIC, cloud-init follows the stub to the agent's live
-  metadata listener for the real documents.
+  until the seed has been verified there without the SMBIOS hint. IMDS keeps
+  `meta-data` and the required `network-config` on the ISO. Its `user-data` is
+  only an `#include` of
+  `http://169.254.169.254/latest/nocloud/<per-VM capability>/user-data`, and its
+  `meta-data` adds `dsmode: net`. cloud-init's local stage applies the network
+  configuration before networking starts; its network stage then fetches the
+  real user data from the agent's live metadata listener.
 
 The ISO cannot disappear even in `imds` mode: a statically addressed QEMU guest
-needs `network-config` before it can reach the link-local listener. Guest
+needs `network-config` before it can reach the link-local listener. The seed
+must not use an HTTP `seedfrom` either. cloud-init's local stage rejects one
+together with the `network-config` beside it, and writes its fallback (DHCP on
+one interface) on every boot (STR-453, STR-454). The hostname is therefore read
+from the ISO, which the agent rebuilds each time it boots the VM. A restart from
+inside the guest refreshes user data, but not the hostname. Guest
 bootstrap is deliberately per-backend. Firecracker has no seed disk and does
 not use this selector; it exposes the EC2-compatible tree through MMDS instead.
 VM creation still rejects `metadataSource: imds` for Firecracker because that
-value specifically selects QEMU's NoCloud `seedfrom` shape, but it accepts
+value specifically selects QEMU's NoCloud seed, but it accepts
 caller user data when VM metadata is enabled and at least one NIC has both
 metadata and DHCP enabled.
 
@@ -1636,10 +1641,12 @@ nothing. EC2's header spellings are used rather than Strato-prefixed ones so
 stock guest tooling can complete the handshake at all; see
 [ADR 0006](../adr/0006-imds-session-auth.md).
 
-The one protocol adapter is the NoCloud `seedfrom` tree at
+The one protocol adapter is the NoCloud document tree at
 `/latest/nocloud/<per-VM capability>/`. Stock NoCloud cannot perform the
 IMDSv2 handshake, so those exact `meta-data`, `user-data`, and
-`network-config` GETs use a random capability embedded in the seed ISO. The
+`network-config` GETs use a random capability embedded in the seed ISO. Seeds
+fetch only `user-data` from it; the other two paths serve guests whose seed ISO
+an older agent built with a `seedfrom` URL. The
 responder still binds the request to the source VM and applies its kill switch;
 ordinary `/latest/*` reads stay token-only. Request logging replaces everything
 after `/latest/nocloud/` with `[redacted]`.

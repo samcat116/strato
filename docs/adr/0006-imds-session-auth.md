@@ -11,8 +11,8 @@
 Ordinary reads from `169.254.169.254` require a session token, minted by
 `PUT /latest/api/token` with an `X-aws-ec2-metadata-token-ttl-seconds` header
 and presented as `X-aws-ec2-metadata-token`. The only exception is a per-VM,
-source-bound capability URL used by stock NoCloud while it follows the
-`seedfrom` stub; there is no general unauthenticated mode and no flag to enable
+source-bound capability URL used by stock NoCloud to fetch the documents its
+seed points to; there is no general unauthenticated mode and no flag to enable
 one. The header names are **EC2's**, not
 `X-strato-metadata-token-*` as STR-56 was originally written. Each token is
 bound to the instance it was minted for and is refused when presented by
@@ -48,9 +48,10 @@ turns the whole listener off; it cannot weaken it.
 
 ### NoCloud bootstrap uses a narrow URL capability
 
-NoCloud's `seedfrom` fetcher performs ordinary document GETs. It cannot mint an
-IMDSv2 token or attach one to those GETs, so an IMDS-backed VM gets a random,
-stable UUID capability in its local seed URL:
+cloud-init fetches a NoCloud seed's `#include` and `seedfrom` URLs with ordinary
+document GETs. (Strato's seeds use `#include`; before STR-453 they used
+`seedfrom`.) It cannot mint an IMDSv2 token or attach one to those GETs, so an
+IMDS-backed VM gets a random, stable UUID capability in its local seed URL:
 `/latest/nocloud/<capability>/`. Only `meta-data`, `user-data`, and
 `network-config` exist below that prefix. The responder still derives the VM
 from the request's source address, compares the capability only with that VM's

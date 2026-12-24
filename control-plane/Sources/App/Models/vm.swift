@@ -186,9 +186,9 @@ final class VM: Model, @unchecked Sendable {
     @ProtocolEnum(key: "metadata_source")
     var metadataSource: MetadataSource
 
-    /// Secret capability used only by an IMDS-backed NoCloud `seedfrom` URL.
-    /// It is stable for the VM's lifetime because the ISO is materialized once,
-    /// and it is not part of any public VM response.
+    /// Secret capability used only by an IMDS-backed NoCloud seed's URL.
+    /// It is stable for the VM's lifetime because a running guest keeps the
+    /// seed it booted with, and it is not part of any public VM response.
     @Field(key: "metadata_seed_token")
     var metadataSeedToken: UUID
 

@@ -498,8 +498,8 @@ enum VMCreationWorkflow {
 
                     // An IMDS seed carries no real user data of its own. At
                     // least one selected network must publish the metadata
-                    // localport/listener or the seedfrom hand-off can never
-                    // complete. This runs inside the create transaction after
+                    // localport/listener or the guest can never fetch it.
+                    // This runs inside the create transaction after
                     // project-scoped resolution; throwing rolls back the VM
                     // row and quota reservation together.
                     if vm.metadataSource == .imds,

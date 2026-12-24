@@ -417,8 +417,8 @@ final class SchedulerService: Sendable {
     ///
     /// A plain NIC remains satisfiable by user-mode/SLIRP agents (outbound
     /// NAT), so NIC presence alone does not require overlay networking. An
-    /// IMDS-backed NoCloud seed is different: its `seedfrom` hand-off must
-    /// reach the per-VM metadata localport, which only an OVN-backed agent can
+    /// IMDS-backed NoCloud seed is different: the guest fetches its user data
+    /// from the per-VM metadata localport, which only an OVN-backed agent can
     /// realize. That bootstrap choice therefore imposes the hard network
     /// capability requirement. It also requires the independent metadata
     /// listener capability because an OVN host can disable that service or
