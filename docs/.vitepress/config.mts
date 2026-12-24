@@ -132,7 +132,7 @@ export default defineConfig({
             link: '/adr/0019-share-snapshot-memory-through-one-file',
           },
           {
-            text: '0020: Sandbox Previews on Their Own Origin',
+            text: 'ADR 0020: Sandbox Previews on Their Own Origin',
             link: '/adr/0020-sandbox-previews-on-their-own-origin',
           },
           { text: 'Authorization Edge Audit (July 2026)', link: '/architecture/authorization-edge-audit' }
