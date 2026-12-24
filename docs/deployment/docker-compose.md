@@ -349,8 +349,7 @@ everyone out, at no extra infrastructure. A second instance buys full isolation.
 
 Clients on your own network can resolve the names in a Strato DNS zone, such as
 `web.acme.internal`, through a CoreDNS that runs beside the control plane. They
-are given the VMs' private addresses, so they also need a route to those subnets;
-see [Networking](/architecture/networking).
+are given the VMs' private addresses, so they also need a route to those subnets.
 
 This is off by default. To turn it on, add these to `.env` and run
 `docker compose up -d`:
@@ -383,7 +382,8 @@ plane is down, CoreDNS keeps answering from the last zone files.
   and `docker compose logs dns` names the missing setting.
 - To keep a copy of the zones on another DNS server, list its IP addresses in
   `DNS_TRANSFER_TO`. It may then copy whole zones and is told of changes.
-- Clients normally keep their own DNS server, which forwards these zones here.
+- Clients normally keep their own DNS server, which forwards these zones here. See
+  [Resolving names from outside](/deployment/outside-dns) for how to set that up.
 
 ## Version pinning
 

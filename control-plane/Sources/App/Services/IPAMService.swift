@@ -1,6 +1,7 @@
 import Fluent
 import Foundation
 import StratoShared
+import Vapor
 
 /// Control-plane IP address management: allocates static NIC addresses from a
 /// `LogicalNetwork`'s subnet. The control plane is the IPAM owner (issue #212) —
@@ -87,7 +88,7 @@ enum IPAMService {
 
     /// Keyed on the id because pool names are unique only within their owning
     /// org or folder (STR-105).
-    private static func lockFloatingIPPoolAllocation(
+    static func lockFloatingIPPoolAllocation(
         _ poolID: UUID,
         on db: any Database
     ) async throws {
@@ -257,15 +258,26 @@ enum IPAMService {
     static func allocateFloatingIP(for pool: FloatingIPPool, on db: Database) async throws -> String {
         let poolID = try pool.requireID()
         try await lockFloatingIPPoolAllocation(poolID, on: db)
+        // The pool may have moved to another site since the caller read it. It
+        // cannot move again while this holds the allocation lock.
+        guard let pool = try await FloatingIPPool.find(poolID, on: db) else {
+            throw Abort(.notFound, reason: "Floating IP pool no longer exists")
+        }
         let used = try await FloatingIP.query(on: db)
             .filter(\.$pool.$id == poolID)
             .all()
             .compactMap { parseIPv4($0.address) }
+        // The site's uplink range may lie inside the pool, and belongs to the
+        // project routers.
+        try await AdvisoryLock.acquireTransactionLock(
+            .object(.floatingIPSiteAdmission, id: pool.$site.id), on: db)
+        let uplinkRange = try await Site.find(pool.$site.id, on: db)?.uplinkCIDR.flatMap(IPv4CIDR.init)
+            .map { $0.networkAddress.raw...($0.networkAddress.raw | ~$0.mask) }
         return try allocateIP(
             networkName: pool.name,
             subnet: pool.cidr,
             gateway: pool.gateway,
-            used: Set(used)
+            used: Set(used).union(uplinkRange.map(Set.init) ?? [])
         ).ipAddress
     }
 

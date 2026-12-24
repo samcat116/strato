@@ -212,6 +212,32 @@ final class OVNLeftoverObjectsTests {
         }
     }
 
+    @Test("An unusable IPv6 uplink address fails only the IPv6 rule, and removes the one before it")
+    func unusableIPv6AddressIsReported() async throws {
+        try await withNorthbound { northbound in
+            let agent = try await northbound.agent(
+                uplink: OVNUplinkConfig(externalCIDR: "203.0.113.2/24", externalCIDR6: "2001:db8::2/64"))
+            let observer = try await northbound.manager()
+            _ = try await observer.createLogicalRouter(OVNLogicalRouter(name: "lr-p"))
+            func router(_ address6: String) -> DesiredRouter {
+                DesiredRouter(
+                    name: "lr-p", routerKey: "p", ports: [], snatSubnets: ["10.1.0.0/24", "fd00::/64"],
+                    uplinkAddress: "203.0.113.18", uplinkAddress6: address6)
+            }
+            for subnet in ["10.1.0.0/24", "fd00::/64"] {
+                try await agent.ensureSNAT(router: router("2001:db8::12"), logicalIP: subnet)
+            }
+            #expect(try await Set(observer.getNATRules().map(\.external_ip)) == ["203.0.113.18", "2001:db8::12"])
+
+            let outside = router("2001:db8:1::12")
+            try await agent.ensureSNAT(router: outside, logicalIP: "10.1.0.0/24")
+            await #expect(throws: OVNUplinkAddressError.self) {
+                try await agent.ensureSNAT(router: outside, logicalIP: "fd00::/64")
+            }
+            #expect(try await observer.getNATRules().map(\.external_ip) == ["203.0.113.18"])
+        }
+    }
+
     /// The rows `ensureUplink` and `ensureSNAT` write for router key `p`, seeded
     /// directly because realizing them needs a running Open vSwitch.
     private func seedUplink(on manager: OVNManager, gatewayChassis: String?) async throws {

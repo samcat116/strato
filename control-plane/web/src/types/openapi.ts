@@ -4462,6 +4462,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sites/{siteId}/uplink-addresses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get the uplink addresses of a site's project routers
+         * @description Each project with external access at the site has one router, and its address here is the next hop for static routes to the project's private subnets. Requires `manage` on the site.
+         */
+        get: operations["getSiteUplinkAddresses"];
+        /**
+         * Set the range a site's project routers get uplink addresses from
+         * @description Full-replace semantics: an omitted range is removed, and the routers go back to sharing the address in the agent's `[ovn_uplink]` configuration. The range must be a part of the provider subnet that nothing else uses. It may lie inside a floating IP pool, which then stops allocating from it. Addresses that still fit are kept. Routers whose address changes drop their open connections. Refused with `409` when the range has too few addresses for the projects already at the site. Requires `manage` on the site.
+         */
+        put: operations["updateSiteUplinkAddresses"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sites/{siteId}/ceph-cluster": {
         parameters: {
             query?: never;
@@ -7422,6 +7449,12 @@ export interface components {
             primaryDnsZoneId?: string;
             /** @description Why this network's guests will not resolve the DNS zones attached to it, with the remedy, or absent when they will — the network's resolver is off, its site cannot run one, or it has no address yet. Absent for a network with no attached zone, which has nothing to fail to deliver. */
             zoneResolutionWarning?: string;
+            /** @description The IPv4 address the project's router holds on the site's uplink, which is the next hop for a static route to this network. Absent without external access, at a site that has no range of uplink addresses, and while the agent of the site's network controller is too old to use one. */
+            uplinkAddress?: string;
+            /** @description The IPv6 counterpart of `uplinkAddress`. */
+            uplinkAddress6?: string;
+            /** @description Set when the router shares its uplink address with other projects, because the site has no range or the agent of its network controller is too old to use one. Outbound replies can then get lost, and only one of the projects can be reached from outside. */
+            uplinkWarning?: string;
             conditions: components["schemas"]["ResourceConditions"];
             /** Format: date-time */
             createdAt?: string;
@@ -9858,6 +9891,32 @@ export interface components {
             labels?: {
                 [key: string]: string;
             } | null;
+        };
+        UpdateSiteUplinkAddressesRequest: {
+            /**
+             * @description IPv4 range, from /20 to /30. Its first and last address are not used.
+             * @example 192.168.1.208/28
+             */
+            cidr?: string;
+            /**
+             * @description IPv6 range, from /96 to /126. Needs `cidr`. Set it when the site's uplink has IPv6 (`external_cidr6`).
+             * @example 2001:db8::d0/124
+             */
+            cidr6?: string;
+        };
+        SiteUplinkAddresses: {
+            cidr?: string;
+            cidr6?: string;
+            /** @description Ordered by project name. */
+            addresses: {
+                /** Format: uuid */
+                projectId: string;
+                projectName: string;
+                address: string;
+                address6?: string;
+            }[];
+            /** @description Set when the site has no range and more than one project with external access, or when the agent of its network controller is too old to use the range. */
+            warning?: string;
         };
         /** @description Full-replace (PUT) semantics for descriptive fields: omitting one clears it (labels omitted → empty map). `status` is the exception — an omitted status leaves the current lifecycle unchanged. */
         UpdateSiteRequest: {
@@ -19230,6 +19289,65 @@ export interface operations {
         requestBody?: never;
         responses: {
             204: components["responses"]["NoContent"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    getSiteUplinkAddresses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The site's range and the addresses assigned from it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteUplinkAddresses"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateSiteUplinkAddresses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSiteUplinkAddressesRequest"];
+            };
+        };
+        responses: {
+            /** @description The site's range and the addresses assigned from it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteUplinkAddresses"];
+                };
+            };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];

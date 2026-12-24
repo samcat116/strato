@@ -216,6 +216,7 @@ middle ground — separate keyspaces on one instance.
 `outsideDNS` runs a CoreDNS that answers clients on your own network for the DNS
 zones a system administrator has turned on. Clients are given the VMs' private
 addresses, so they also need a route to those subnets.
+[Resolving names from outside](/deployment/outside-dns) covers the client side.
 
 ```yaml
 outsideDNS:

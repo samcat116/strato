@@ -29,9 +29,10 @@ final class FloatingIPPool: Model, @unchecked Sendable {
     @Field(key: "cidr")
     var cidr: String
 
-    /// Router/gateway address inside the range, excluded from allocation.
-    /// Operators should also size or split the range so agents' dedicated
-    /// uplink IPs (`[ovn_uplink] external_cidr`) fall outside it.
+    /// Router/gateway address inside the range, excluded from allocation, as is
+    /// the site's range of uplink addresses. Operators should also size or split
+    /// the pool so agents' dedicated uplink IPs (`[ovn_uplink] external_cidr`)
+    /// fall outside it.
     @OptionalField(key: "gateway")
     var gateway: String?
 

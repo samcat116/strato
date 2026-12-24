@@ -102,6 +102,9 @@ export const dnsApi = {
     api.post<DNSZone>("/api/dns-zones", data),
   updateZone: (id: string, data: UpdateDNSZoneRequest) =>
     api.put<DNSZone>(`/api/dns-zones/${id}`, data),
+  /** Whether clients outside the overlay may resolve the zone. */
+  setInbound: (id: string, enabled: boolean) =>
+    api.put<DNSZone>(`/api/dns-zones/${id}/inbound`, { enabled }),
   /** The records resolvers actually serve: authored plus VM-derived. */
   recordSet: (id: string, signal?: AbortSignal) =>
     api.get<AssembledDNSZone>(`/api/dns-zones/${id}/recordset`, undefined, signal),

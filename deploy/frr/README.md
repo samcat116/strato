@@ -54,6 +54,8 @@ configuration.
 
 BGP is optional. Floating IPs work with plain static routing: point the
 floating pool's CIDR at the agent's uplink IP (`[ovn_uplink] external_cidr`)
-on your upstream router. If the pool is carved from the uplink subnet itself,
+on your upstream router. At a site with a range of uplink addresses, each
+project's router has its own: route a floating IP to the `uplinkAddress` of the
+network it is attached to. If the pool is carved from the uplink subnet itself,
 no route is needed at all — the VM's chassis answers ARP for the floating
 address directly (distributed NAT).

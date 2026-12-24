@@ -186,6 +186,25 @@ struct DNSZoneExportTests {
         }
     }
 
+    @Test("A zone that was off gets a new serial, even with its old contents and a restored serial")
+    func turningOnAgainAfterRestore() async throws {
+        try await withFixture { fixture in
+            let zone = try await fixture.zone("acme.internal")
+            let served = try #require(try await fixture.export()["acme.internal"]?.serial)
+
+            // The backup has the zone off, with an older serial for the same contents.
+            let sql = try #require(fixture.app.db as? any SQLDatabase)
+            try await sql.raw("UPDATE dns_zone_serials SET serial = serial - 1000").run()
+            zone.inboundEnabled = false
+            try await zone.save(on: fixture.app.db)
+            #expect(try await fixture.export().isEmpty)
+
+            zone.inboundEnabled = true
+            try await zone.save(on: fixture.app.db)
+            #expect(try #require(try await fixture.export()["acme.internal"]?.serial) >= served)
+        }
+    }
+
     @Test("Unchanged zones move above a requested serial, but not far past the clock")
     func serialsAboveFloor() async throws {
         try await withFixture { fixture in
@@ -396,6 +415,50 @@ struct DNSZoneExportTests {
                     #expect(try await exporter.export(ifChangedFrom: restored) == restored)
                 }
             }
+        }
+    }
+
+    @Test("A restored zone that arrives at a served serial with other contents gets a higher one")
+    func exporterRecoversFromReusedSerial() async throws {
+        try await withFixture { fixture in
+            let zone = try await fixture.zone("acme.internal")
+            try await self.withDirectory { directory in
+                try await self.withServer(fixture) { url, _ in
+                    let exporter = DNSZoneExporter(
+                        client: fixture.app.client, controlPlaneURL: url, token: Self.token,
+                        directory: directory, logger: fixture.app.logger)
+                    let lost = try await fixture.record("lost", .a, "10.0.0.1", in: zone)
+                    let served = try await exporter.export(ifChangedFrom: nil)
+                    let serial = try #require(try await fixture.export()["acme.internal"]?.serial)
+
+                    try await lost.delete(on: fixture.app.db)
+                    try await fixture.record("kept", .a, "10.0.0.2", in: zone)
+                    _ = try await fixture.export()
+                    let sql = try #require(fixture.app.db as? any SQLDatabase)
+                    try await sql.raw("UPDATE dns_zone_serials SET serial = \(bind: Int64(serial))").run()
+
+                    #expect(try await exporter.export(ifChangedFrom: served) != served)
+                    let contents = try String(
+                        contentsOf: directory.url.appending(path: "acme.internal.zone"), encoding: .utf8)
+                    #expect(contents.contains("kept"))
+                    #expect(try #require(try await fixture.export()["acme.internal"]?.serial) > serial)
+                }
+            }
+        }
+    }
+
+    @Test("A zone that is off loses its file even when another zone can't be written")
+    func removesDespiteFailedWrite() async throws {
+        try await withDirectory { directory in
+            _ = try directory.replace(with: [.init(name: "off.internal", serial: 1, contents: "old")])
+            // A directory where the temporary file goes makes the write fail.
+            try FileManager.default.createDirectory(
+                at: directory.url.appending(path: "new.internal.zone.new"), withIntermediateDirectories: false)
+            #expect(throws: (any Error).self) {
+                try directory.replace(with: [.init(name: "new.internal", serial: 1, contents: "new")])
+            }
+            let isEmpty = try directory.isEmpty
+            #expect(isEmpty)
         }
     }
 

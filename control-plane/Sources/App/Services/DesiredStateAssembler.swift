@@ -92,7 +92,8 @@ struct DesiredStateAssembler {
             sandboxes.flatMap { $0.networkInterfaces.map(\.logicalNetworkID) })
         let requiredNetworkIDs =
             ownVMNetworkIDs.union(sandboxNetworkIDs).union(scope.networkIDs)
-        let networksByID = try await logicalNetworks(ids: requiredNetworkIDs, on: db)
+        let (networksByID, uplinkAddresses) = try await networksAndUplinkAddresses(
+            ids: requiredNetworkIDs, on: db)
 
         // Whether this agent can realize a sandbox NIC at all (STR-103), which
         // is what decides if `SandboxSpec.network` goes on the wire to it.
@@ -270,6 +271,8 @@ struct DesiredStateAssembler {
             .sorted { $0.uuidString < $1.uuidString }
             .compactMap { networkId -> DesiredNetworkState? in
                 guard let network = networksByID[networkId] else { return nil }
+                let uplink =
+                    network.externalAccess ? uplinkAddresses[[network.$site.id, network.$project.id]] : nil
                 return DesiredNetworkState(
                     networkId: networkId,
                     name: network.name,
@@ -293,7 +296,9 @@ struct DesiredStateAssembler {
                     // The current lockstep wire always carries an
                     // authoritative opinion: [] tears down managed switch
                     // ACLs, while the schema limits this list to one entry.
-                    networkACLs: networkACLsByNetwork[networkId].map { [$0] } ?? []
+                    networkACLs: networkACLsByNetwork[networkId].map { [$0] } ?? [],
+                    uplinkAddress: uplink?.address,
+                    uplinkAddress6: uplink?.address6
                 )
             }
 

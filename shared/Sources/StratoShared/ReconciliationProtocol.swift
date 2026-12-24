@@ -1356,7 +1356,9 @@ extension Strato_Agent_V1_DesiredNetworkState: Codable {
         generation: Int64,
         floatingIPs: [DesiredFloatingIP] = [],
         loadBalancers: [DesiredLoadBalancer] = [],
-        networkACLs: [DesiredNetworkACL]? = nil
+        networkACLs: [DesiredNetworkACL]? = nil,
+        uplinkAddress: String? = nil,
+        uplinkAddress6: String? = nil
     ) {
         self.init()
         self._jsonNetworkId = networkId
@@ -1378,13 +1380,15 @@ extension Strato_Agent_V1_DesiredNetworkState: Codable {
         self._jsonFloatingIPs = floatingIPs
         self._jsonLoadBalancers = loadBalancers
         self._jsonNetworkACLs = networkACLs
+        self._jsonUplinkAddress = uplinkAddress
+        self._jsonUplinkAddress6 = uplinkAddress6
     }
 
     private enum CodingKeys: String, CodingKey {
         case networkId; case name; case subnet; case gateway; case subnet6; case gateway6; case routerKey;
         case externalAccess; case dhcpEnabled; case dnsServers; case domainName; case leaseTime; case metadataEnabled;
         case resolverEnabled; case resolverAddresses; case generation; case floatingIPs; case loadBalancers;
-        case networkACLs
+        case networkACLs; case uplinkAddress; case uplinkAddress6
     }
 
     public init(from decoder: any Swift.Decoder) throws {
@@ -1409,6 +1413,8 @@ extension Strato_Agent_V1_DesiredNetworkState: Codable {
         self._jsonFloatingIPs = try container.decode([DesiredFloatingIP].self, forKey: .floatingIPs)
         self._jsonLoadBalancers = try container.decode([DesiredLoadBalancer].self, forKey: .loadBalancers)
         self._jsonNetworkACLs = try container.decodeIfPresent([DesiredNetworkACL].self, forKey: .networkACLs)
+        self._jsonUplinkAddress = try container.decodeIfPresent(String.self, forKey: .uplinkAddress)
+        self._jsonUplinkAddress6 = try container.decodeIfPresent(String.self, forKey: .uplinkAddress6)
     }
 
     public func encode(to encoder: any Swift.Encoder) throws {
@@ -1433,6 +1439,8 @@ extension Strato_Agent_V1_DesiredNetworkState: Codable {
         try container.encode(_jsonFloatingIPs, forKey: .floatingIPs)
         try container.encode(_jsonLoadBalancers, forKey: .loadBalancers)
         try container.encodeIfPresent(_jsonNetworkACLs, forKey: .networkACLs)
+        try container.encodeIfPresent(_jsonUplinkAddress, forKey: .uplinkAddress)
+        try container.encodeIfPresent(_jsonUplinkAddress6, forKey: .uplinkAddress6)
     }
 
 }

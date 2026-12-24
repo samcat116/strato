@@ -53,8 +53,9 @@ public enum OVNNaming {
     /// The `type=router` switch port peering the external switch to the router's
     /// gateway port (the external-side counterpart of a tenant switch port).
     public static func externalSwitchRouterPortName(routerKey: String) -> String {
-        "lsp-ext-\(routerKey)-router"
+        "\(externalSwitchRouterPortPrefix)\(routerKey)-router"
     }
+    static let externalSwitchRouterPortPrefix = "lsp-ext-"
     public static func localnetPortName(routerKey: String) -> String { "ln-ext-\(routerKey)" }
     /// The `type=localport` switch port publishing a network's *resolver*
     /// addresses (STR-40).
@@ -349,16 +350,22 @@ public struct DesiredRouter: Equatable, Sendable {
     public let snatSubnets: [String]
     /// Floating IPs to realize as `dnat_and_snat` rules on this router.
     public let dnatRules: [DesiredDNATRule]
+    /// This router's own addresses on the uplink, from the site's range. Nil
+    /// uses the ones in `[ovn_uplink]`, which only one router at a site can hold.
+    public let uplinkAddress: String?
+    public let uplinkAddress6: String?
 
     public init(
         name: String, routerKey: String, ports: [DesiredRouterPort], snatSubnets: [String],
-        dnatRules: [DesiredDNATRule] = []
+        dnatRules: [DesiredDNATRule] = [], uplinkAddress: String? = nil, uplinkAddress6: String? = nil
     ) {
         self.name = name
         self.routerKey = routerKey
         self.ports = ports
         self.snatSubnets = snatSubnets
         self.dnatRules = dnatRules
+        self.uplinkAddress = uplinkAddress
+        self.uplinkAddress6 = uplinkAddress6
     }
 
     /// Whether this router needs an external uplink attachment (any NAT — a
@@ -541,6 +548,16 @@ public enum NetworkTeardownAction: Equatable, Sendable {
     /// Last, so the ports the actions above remove are already off the switch:
     /// it is only deleted once nothing is attached to it.
     case tenantSwitch(name: String)
+
+    /// Whether this takes a router off the uplink: its gateway port, or the
+    /// switch port that connects it.
+    var removesGatewayPort: Bool {
+        switch self {
+        case .routerPort(let name): name.hasPrefix(OVNNaming.externalRouterPortName(routerKey: ""))
+        case .switchRouterPort(let name): name.hasPrefix(OVNNaming.externalSwitchRouterPortPrefix)
+        default: false
+        }
+    }
 }
 
 /// What `NetworkActuator.ensureUplink` found for a router that wants egress.
@@ -712,7 +729,9 @@ public enum NetworkReconciler {
                     routerKey: routerKey,
                     ports: ports,
                     snatSubnets: snatSubnets,
-                    dnatRules: dnatRules.sorted { $0.externalIP < $1.externalIP }))
+                    dnatRules: dnatRules.sorted { $0.externalIP < $1.externalIP },
+                    uplinkAddress: members.lazy.compactMap(\.optionalUplinkAddress).first,
+                    uplinkAddress6: members.lazy.compactMap(\.optionalUplinkAddress6).first))
         }
 
         return NetworkTopologyPlan(switches: switches, routers: routers)
@@ -1016,7 +1035,8 @@ public protocol NetworkActuator: Sendable {
     /// Separate from the teardown actions because the topology snapshot doesn't
     /// carry static routes.
     func removeUplinkRoutes(for router: DesiredRouter) async throws
-    func ensureSNAT(router routerName: String, logicalIP: String) async throws
+    /// Translate `logicalIP` to the address the router holds on the uplink.
+    func ensureSNAT(router: DesiredRouter, logicalIP: String) async throws
     func removeSNAT(router routerName: String, logicalIP: String) async throws
     /// Ensure a floating IP's `dnat_and_snat` rule (issue #344), re-pointing
     /// an existing rule for the same external IP in place when the attachment
@@ -1055,7 +1075,9 @@ public protocol NetworkActuator: Sendable {
 extension NetworkReconciler {
     /// Converge the host's OVN L3 topology toward the desired networks. Ensures
     /// desired objects first (idempotent), then tears down owned objects the
-    /// plan no longer wants. Best-effort per object: a single failing network is
+    /// plan no longer wants. Gateway ports are the exception: an obsolete one can
+    /// hold the uplink address a new router was just given, so it goes before any
+    /// router is ensured. Best-effort per object: a single failing network is
     /// logged and skipped so it can't stall the rest of the sync — the periodic
     /// level-triggered sync retries it. Throws only when the topology snapshot
     /// itself can't be read (teardown can't be computed safely without it).
@@ -1102,6 +1124,15 @@ extension NetworkReconciler {
             {
                 failures.append(failure)
             }
+        }
+
+        // Only assigned addresses move between routers, so the others don't pay
+        // for a second snapshot.
+        if topology.routers.contains(where: { $0.uplinkAddress != nil }) {
+            let obsoleteGatewayPorts = teardownActions(
+                desired: topology, observed: try await actuator.observeTopology(), protected: protected
+            ).filter(\.removesGatewayPort)
+            failures += await tearDown(obsoleteGatewayPorts, networks: networks, actuator: actuator, logger: logger)
         }
 
         var withdrawnUplinks = Set<String>()
@@ -1197,7 +1228,7 @@ extension NetworkReconciler {
                     affectedNetworkIds: snatOwners(
                         router: router.name, logicalIP: subnet, in: networks),
                     {
-                        try await actuator.ensureSNAT(router: router.name, logicalIP: subnet)
+                        try await actuator.ensureSNAT(router: router, logicalIP: subnet)
                     })
                 {
                     failures.append(failure)
@@ -1225,9 +1256,18 @@ extension NetworkReconciler {
         }
 
         let observed = try await actuator.observeTopology()
-        for action in teardownActions(
+        let actions = teardownActions(
             desired: topology, observed: observed, protected: protected, withdrawnUplinks: withdrawnUplinks)
-        {
+        failures += await tearDown(actions, networks: networks, actuator: actuator, logger: logger)
+        return failures
+    }
+
+    private static func tearDown(
+        _ actions: [NetworkTeardownAction], networks: [DesiredNetworkState], actuator: any NetworkActuator,
+        logger: Logger
+    ) async -> [ReconcileStepFailure] {
+        var failures: [ReconcileStepFailure] = []
+        for action in actions {
             if let failure = await observeAttempt(
                 logger, "teardown \(action)",
                 affectedNetworkIds: teardownOwners(action, in: networks),

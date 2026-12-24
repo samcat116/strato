@@ -122,6 +122,16 @@ final class Site: Model, Content, @unchecked Sendable {
     @OptionalField(key: "network_controller_epoch")
     var networkControllerEpoch: Int64?
 
+    /// The part of the provider subnet that project routers get their uplink
+    /// addresses from (STR-425). Nil on a site that uses the one address in its
+    /// agents' `[ovn_uplink]` configuration. Written only by
+    /// `SiteUplinkAddressService.setRange`.
+    @OptionalField(key: "uplink_cidr")
+    var uplinkCIDR: String?
+
+    @OptionalField(key: "uplink_cidr6")
+    var uplinkCIDR6: String?
+
     /// Owning organization (exactly one of organization / organizational
     /// unit). All agents in a site must share the site's root organization —
     /// a site is one OVN deployment, and dedicated capacity must not mix
