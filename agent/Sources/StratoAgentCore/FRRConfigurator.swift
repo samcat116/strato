@@ -15,6 +15,11 @@ public protocol FRRHosting: Sendable {
     func load(_ config: String) async throws
     /// Stops the host's network service from deleting the routes FRR makes.
     func protectRoutes() async throws
+    /// Lets FRR's VRRP daemon open its sockets where AppArmor forbids it.
+    /// Returns whether that changed anything.
+    func allowVRRP() async throws -> Bool
+    /// Starts a VRRP group that isn't running. FRR tries only once by itself.
+    func startVRRP(group: Int, on interface: String) async throws
 }
 
 public enum FRRError: Error, Equatable, CustomStringConvertible, LocalizedError {
@@ -69,6 +74,8 @@ public actor FRRConfigurator {
     private var refused: (config: FRRConfig, at: ContinuousClock.Instant)?
     private var pending: FRRConfig?
     private var isApplying = false
+    /// VRRP may have failed to start before `allowVRRP`.
+    private var needsVRRPStart = false
     public private(set) var status: Status = .idle
 
     public init(
@@ -129,6 +136,7 @@ public actor FRRConfigurator {
         guard version >= .minimum else { throw FRRError.unsupportedVersion(version.description) }
 
         try await host.protectRoutes()
+        if config.peering != nil { await allowVRRP() }
         let text = FRRConfigRenderer.render(config, version: version)
         do {
             try await host.load(FRRConfigFile.reloadable(text, running: running))
@@ -140,6 +148,10 @@ public actor FRRConfigurator {
             throw error
         }
         refused = nil
+        if let peering = config.peering, needsVRRPStart {
+            try await host.startVRRP(group: peering.shared.routerID, on: peering.interface)
+            needsVRRPStart = false
+        }
         // A failed save leaves `applied` unset, so the next sync tries again.
         applied = nil
         if text != saved { try await host.saveConfig(text) }
@@ -155,6 +167,18 @@ public actor FRRConfigurator {
             logger.warning(
                 "No link in [host_uplink] links can announce this host's IPv6 addresses: each one names an IPv4 neighbor"
             )
+        }
+    }
+
+    /// Without VRRP the host still exchanges routes, so a failure doesn't stop the
+    /// rest. `FRRDependencyModule` reports a host that can't take the address.
+    private func allowVRRP() async {
+        do {
+            guard try await host.allowVRRP() else { return }
+            needsVRRPStart = true
+            logger.info("Allowed FRR's vrrpd to open raw sockets in its AppArmor profile")
+        } catch {
+            logger.warning("Could not change the AppArmor profile of FRR's vrrpd: \(error)")
         }
     }
 
@@ -209,10 +233,24 @@ public struct FRRHost: FRRInstallation {
 
         """
 
+    static let apparmorDirectory = "/etc/apparmor.d"
+    static let apparmorProfiles = "/sys/kernel/security/apparmor/profiles"
+    static let apparmorParser = "/usr/sbin/apparmor_parser"
+    /// Ubuntu 26.04's profile for vrrpd leaves this out, unlike the ones for bgpd
+    /// and bfdd, and without it vrrpd can't send or receive anything (STR-449).
+    static let vrrpRule = "capability net_raw,"
+
     private let executor: any NodeDependencyCommandExecuting
+    /// Where the host's files are. Only tests have them somewhere else.
+    private let root: String
 
     public init(executor: any NodeDependencyCommandExecuting = NodeDependencyCommandExecutor()) {
+        self.init(executor: executor, root: "")
+    }
+
+    init(executor: any NodeDependencyCommandExecuting, root: String) {
         self.executor = executor
+        self.root = root
     }
 
     public func missingTool() -> String? {
@@ -283,6 +321,59 @@ public struct FRRHost: FRRInstallation {
         try FileManager.default.createDirectory(
             atPath: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
         try DurableFileWriter().write(Data(Self.networkdConfig.utf8), to: Self.networkdPath, permissions: 0o644)
+    }
+
+    public func allowVRRP() async throws -> Bool {
+        let profile = root + Self.apparmorDirectory + "/vrrpd"
+        guard FileManager.default.fileExists(atPath: profile) else { return false }
+        // The profile includes this file, which is there for a host's own rules.
+        let directory = root + Self.apparmorDirectory + "/local"
+        let path = directory + "/vrrpd"
+        var rules = ""
+        if FileManager.default.fileExists(atPath: path) { rules = try String(contentsOfFile: path, encoding: .utf8) }
+        let isAllowed = rules.split(whereSeparator: \.isNewline)
+            .contains { $0.trimmingCharacters(in: .whitespaces) == Self.vrrpRule }
+        guard !isAllowed else { return false }
+
+        if !rules.isEmpty, !rules.hasSuffix("\n") { rules += "\n" }
+        let previous = rules
+        rules += "# Added by strato-agent: VRRP needs raw sockets.\n\(Self.vrrpRule)\n"
+        try FileManager.default.createDirectory(
+            atPath: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        let writer = DurableFileWriter()
+        try writer.write(Data(rules.utf8), to: path, permissions: 0o644)
+        // Without a loaded profile, AppArmor is off or doesn't confine vrrpd.
+        let loaded = (try? String(contentsOfFile: root + Self.apparmorProfiles, encoding: .utf8)) ?? ""
+        guard loaded.split(whereSeparator: \.isNewline).contains(where: { $0.hasPrefix("vrrpd ") }) else {
+            return false
+        }
+        // It also applies to the vrrpd that is running.
+        let result = try await run(Self.apparmorParser, ["--replace", profile])
+        guard result.terminationStatus == 0 else {
+            // So that the next try starts over.
+            try writer.write(Data(previous.utf8), to: path, permissions: 0o644)
+            throw FRRError.unavailable("apparmor_parser failed: \(Self.summary(result))")
+        }
+        return true
+    }
+
+    public func startVRRP(group: Int, on interface: String) async throws {
+        guard try await vrrpGroups().contains(where: { !$0.isRunning }) else { return }
+        let commands = [
+            "configure terminal", "interface \(interface)", "vrrp \(group) shutdown", "no vrrp \(group) shutdown",
+        ]
+        let result = try await run(Self.vtysh, commands.flatMap { ["-c", $0] })
+        guard result.terminationStatus == 0 else {
+            throw FRRError.unavailable("FRR didn't start VRRP: \(Self.summary(result))")
+        }
+    }
+
+    public func vrrpGroups() async throws -> [VRRPGroup] {
+        let result = try await run(Self.vtysh, ["-c", "show vrrp json"], timeout: .seconds(5))
+        guard result.terminationStatus == 0 else {
+            throw FRRError.unavailable("FRR didn't list its VRRP groups: \(Self.summary(result))")
+        }
+        return try VRRPGroup.parse(result.standardOutput)
     }
 
     public func sessions() async throws -> [FRRSession] {

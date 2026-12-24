@@ -37,17 +37,20 @@ public struct FRRDependencyModule: NodeDependencyModule {
     private let version: @Sendable () async -> String?
     private let expectation: @Sendable () async -> Expectation
     private let sessions: @Sendable () async throws -> [FRRSession]
+    private let vrrpGroups: @Sendable () async throws -> [VRRPGroup]
 
     public init(
         systemd: any SystemdControlling,
         version: @escaping @Sendable () async -> String?,
         expectation: @escaping @Sendable () async -> Expectation,
-        sessions: @escaping @Sendable () async throws -> [FRRSession]
+        sessions: @escaping @Sendable () async throws -> [FRRSession],
+        vrrpGroups: @escaping @Sendable () async throws -> [VRRPGroup]
     ) {
         self.systemd = systemd
         self.version = version
         self.expectation = expectation
         self.sessions = sessions
+        self.vrrpGroups = vrrpGroups
     }
 
     public func inspect() async -> NodeDependencyInspection {
@@ -89,8 +92,11 @@ public struct FRRDependencyModule: NodeDependencyModule {
 
     private func sessionHealth(_ expected: Expectation) async -> NodeDependencyFunctionalHealth {
         let current: [FRRSession]
+        let groups: [VRRPGroup]
         do {
             current = try await sessions()
+            // The hosts of a peered site share an address.
+            groups = expected.arePeersHosts ? try await vrrpGroups() : []
         } catch {
             return .unhealthy(expected.configurationFailure ?? error.localizedDescription)
         }
@@ -101,10 +107,18 @@ public struct FRRDependencyModule: NodeDependencyModule {
         var problems = expected.configurationFailure.map { [$0] } ?? []
         if peers.isEmpty, !expected.arePeersHosts { problems.append("FRR has no BGP neighbors") }
         if !down.isEmpty { problems.append("No BGP session with \(down.joined(separator: ", "))") }
+        let stopped = groups.filter { !$0.isRunning }
+        if !stopped.isEmpty {
+            let families = stopped.map { $0.isIPv6 ? "IPv6" : "IPv4" }.joined(separator: " and ")
+            problems.append(
+                "This host can't take the site's shared \(families) address, because VRRP doesn't start in FRR. Check "
+                    + "that the network card is up and that AppArmor allows vrrpd to use net_raw")
+        }
         guard !problems.isEmpty else { return .healthy }
         // With one session left the host is still reachable. At a peered site it
-        // is without any, through the shared address.
-        let isCutOff = down.count == peers.count && (!expected.arePeersHosts || expected.configurationFailure != nil)
+        // is without any, as long as it can take the shared address.
+        let canBeReached = expected.arePeersHosts && expected.configurationFailure == nil && stopped.isEmpty
+        let isCutOff = down.count == peers.count && !canBeReached
         return NodeDependencyFunctionalHealth(
             state: isCutOff ? .unhealthy : .degraded,
             reason: .init(code: .functionalProbeFailed, message: problems.joined(separator: ". ")))

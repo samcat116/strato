@@ -119,7 +119,7 @@ struct FRRDependencyModuleTests {
     private func inspect(
         load: String = "loaded", active: String = "active", version: String? = "10.5.1", required: Bool = true,
         peers: [String] = ["eth0", "eth1"], hosts: Bool = false, failure: String? = nil,
-        sessions: [String] = ["eth0", "eth1"], up: [String]? = ["eth0", "eth1"]
+        sessions: [String] = ["eth0", "eth1"], up: [String]? = ["eth0", "eth1"], vrrp: [VRRPGroup] = []
     ) async -> NodeDependencyInspection {
         await FRRDependencyModule(
             systemd: Systemd(load: load, active: active), version: { version },
@@ -129,7 +129,8 @@ struct FRRDependencyModuleTests {
             sessions: {
                 guard let up else { throw FRRError.unavailable("no answer") }
                 return sessions.map { FRRSession(peer: $0, state: up.contains($0) ? "Established" : "Idle") }
-            }
+            },
+            vrrpGroups: { vrrp }
         ).inspect()
     }
 
@@ -155,6 +156,31 @@ struct FRRDependencyModuleTests {
         #expect(await inspect(hosts: true, up: []).functionalState == .degraded)
         #expect(await inspect(peers: [], hosts: true, sessions: []).functionalState == .healthy)
         #expect(await inspect(peers: [], hosts: true, failure: "no", sessions: []).functionalState == .unhealthy)
+    }
+
+    @Test("A host of a peered site that can't take the shared address isn't healthy")
+    func stoppedVRRP() async throws {
+        // Two hosts of a real site, where AppArmor stopped vrrpd.
+        let json = """
+            [{"vrid":10,"interface":"lan0","v4":{"status":"Initialize","addresses":["192.168.50.10"]},
+            "v6":{"status":"Backup","addresses":["2001:db8:50::10"]}}]
+            """
+        let groups = try VRRPGroup.parse(Data(json.utf8))
+        #expect(groups == [.init(isIPv6: false, status: "Initialize"), .init(isIPv6: true, status: "Backup")])
+        let stopped = await inspect(hosts: true, vrrp: groups)
+        #expect(stopped.functionalState == .degraded)
+        #expect(stopped.reason?.message.contains("can't take the site's shared IPv4 address") == true)
+        // Nothing leads to this host any more.
+        #expect(await inspect(hosts: true, up: [], vrrp: groups).functionalState == .unhealthy)
+        #expect(await inspect(peers: [], hosts: true, sessions: [], vrrp: groups).functionalState == .unhealthy)
+
+        #expect(await inspect(hosts: true, vrrp: [groups[1]]).functionalState == .healthy)
+        #expect(await inspect(vrrp: groups).functionalState == .healthy)
+        let onlyIPv4 = """
+            [{"v4":{"status":"Master","addresses":["192.0.2.1"]},"v6":{"status":"Initialize","addresses":[]}}]
+            """
+        #expect(try VRRPGroup.parse(Data(onlyIPv4.utf8)) == [.init(isIPv6: false, status: "Master")])
+        #expect(try VRRPGroup.parse(Data("[]".utf8)).isEmpty)
     }
 
     @Test("A stopped or missing FRR fails a BGP site's host, and is only mentioned elsewhere")
