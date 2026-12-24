@@ -56,6 +56,9 @@ struct GatewayChassisPlanTests {
         #expect(
             try localSteps([row("there", 3, site: true), row("here", 2, site: true)])
                 == [.update(uuid: "row-here", target("here")), .delete(uuid: "row-there")])
+        #expect(
+            try localSteps([row("there", 3, site: true), row("other", 2, site: true)])
+                == [.create(target("here")), .delete(uuid: "row-other"), .delete(uuid: "row-there")])
     }
 
     @Test("An operator's bindings are kept, and a host that has one gets no second")
@@ -143,6 +146,8 @@ struct GatewayChassisPlanTests {
             ([("a", 3), ("b", 2), ("c", 1)], ["d", "a", "c"]),
             ([("a", 3), ("b", 2), ("c", 1)], ["d", "b", "e"]),
             ([("a", 3), ("b", 2)], ["c", "d"]),
+            // The network controller moves from one gateway host to another.
+            ([("a", 3), ("b", 2), ("c", 1)], ["c", "b", "a"]),
         ] as [([(String, Int)], [String])])
     func movesStraight(existing: [(String, Int)], order: [String]) {
         let rows = existing.map { row($0.0, $0.1, site: $0.0 != "nc") }

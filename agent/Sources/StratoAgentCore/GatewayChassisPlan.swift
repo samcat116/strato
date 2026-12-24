@@ -98,34 +98,29 @@ public enum GatewayChassisPlan {
     /// Rows that Strato didn't create belong to the operator. They are never
     /// changed, and a host that has one gets no second row.
     ///
-    /// Each step is a transaction of its own, and OVN acts on every one. Their
-    /// order moves the gateway at most once: only its old and its new host ever
-    /// have the highest priority.
+    /// Each step is a transaction of its own, and OVN acts on every one. The new
+    /// gateway therefore gets its priority first, and the old one goes last. In
+    /// between no third host has the highest priority, so the gateway moves at
+    /// most once.
     public static func steps(targets: [GatewayChassisTarget], existing: [GatewayChassisBinding]) -> [Step] {
         let operators = Set(existing.filter { !$0.managed }.map(\.target.chassisName))
-        var missing = targets.filter { !operators.contains($0.chassisName) }
+        var rows: [String: GatewayChassisBinding] = [:]
         var stale: [Step] = []
-        // Removed only once its successor is there.
-        var staleGateway: [Step] = []
-        var kept: [(binding: GatewayChassisBinding, target: GatewayChassisTarget)] = []
-        // Highest priority first, which makes the current gateway the first one.
-        let managed = existing.filter(\.managed).sorted { $0.target.priority > $1.target.priority }
-        for binding in managed {
-            if let index = missing.firstIndex(where: { $0.chassisName == binding.target.chassisName }) {
-                kept.append((binding, missing.remove(at: index)))
-            } else if binding == managed.first {
-                staleGateway = [.delete(uuid: binding.uuid)]
+        for binding in existing.sorted(by: { $0.target.priority < $1.target.priority }) where binding.managed {
+            let name = binding.target.chassisName
+            if rows[name] == nil, targets.contains(where: { $0.chassisName == name }), !operators.contains(name) {
+                rows[name] = binding
             } else {
                 stale.append(.delete(uuid: binding.uuid))
             }
         }
-
-        kept.sort { $0.target.priority < $1.target.priority }
-        let lowered = kept.filter { $0.target.priority < $0.binding.target.priority }
-        let others = kept.filter { $0.target.priority >= $0.binding.target.priority && $0.target != $0.binding.target }
-        let updates = (lowered + others.reversed()).map { Step.update(uuid: $0.binding.uuid, $0.target) }
-        let creates = missing.sorted { $0.priority > $1.priority }.map(Step.create)
-        return stale + updates + creates + staleGateway
+        let writes = targets.filter { !operators.contains($0.chassisName) }
+            .sorted { $0.priority > $1.priority }
+            .compactMap { target -> Step? in
+                guard let row = rows[target.chassisName] else { return .create(target) }
+                return row.target == target ? nil : .update(uuid: row.uuid, target)
+            }
+        return writes + stale
     }
 
     /// Whether a chassis other than `localChassis` is a gateway for the port on
