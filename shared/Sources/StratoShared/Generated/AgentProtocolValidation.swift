@@ -758,6 +758,7 @@ extension Strato_Agent_V1_AgentHeartbeatMessage {
         if hasHostResourceTelemetry { try hostResourceTelemetry.validateProtocol() }
         if hasHostAddresses { try hostAddresses.validateProtocol() }
         if hasGuestIdentityHealth { try guestIdentityHealth.validateProtocol() }
+        if hasNetworkPorts { try networkPorts.validateProtocol() }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
@@ -766,6 +767,7 @@ extension Strato_Agent_V1_AgentHeartbeatMessage {
         if hasHostResourceTelemetry { try hostResourceTelemetry.normalizeProtocolValues() }
         if hasHostAddresses { try hostAddresses.normalizeProtocolValues() }
         if hasGuestIdentityHealth { try guestIdentityHealth.normalizeProtocolValues() }
+        if hasNetworkPorts { try networkPorts.normalizeProtocolValues() }
     }
 }
 
@@ -4186,6 +4188,39 @@ extension Strato_Agent_V1_VMSpecNetworksSection {
 }
 
 extension Strato_Agent_V1_VMSpecSshAuthorizedKeysSection {
+    public func validateProtocol() throws {
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+    }
+}
+
+extension Strato_Agent_V1_AgentHeartbeatMessageNetworkPortsSection {
+    public func validateProtocol() throws {
+        for item in values { try item.validateProtocol() }
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+        for index in values.indices { try values[index].normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_HostNetworkPort {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasName)
+        try requireProtocolField(hasLinkUp)
+        if hasAddresses { try addresses.validateProtocol() }
+        try requireProtocolField(hasCarriesVmUplink)
+        try requireProtocolField(hasCarriesTunnels)
+        try requireProtocolField(hasCarriesDefaultRoute)
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+        if hasAddresses { try addresses.normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_HostNetworkPortAddressesSection {
     public func validateProtocol() throws {
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.

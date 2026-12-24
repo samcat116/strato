@@ -82,8 +82,8 @@ export function DetailPageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <div className="flex items-start justify-between">
-      <div>
+    <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+      <div className="min-w-0">
         <Link
           href={backHref}
           className="text-sm text-muted-foreground hover:text-foreground flex items-center mb-2"

@@ -5,15 +5,15 @@ import { formatDateTime } from "@/lib/format-time";
 import { errorMessage } from "@/lib/errors";
 
 import { useState } from "react";
-import { AlertTriangle, Loader2, ShieldAlert } from "lucide-react";
+import { AlertTriangle, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { useAdoptAgentWorkloads } from "@/lib/hooks";
 import type { Agent } from "@/types/api";
+import { PageSection } from "./detail-rows";
 
-interface AgentWorkloadSafetyCardProps {
+interface AgentWorkloadSafetyProps {
   agent: Agent;
 }
 
@@ -38,9 +38,9 @@ interface AgentWorkloadSafetyCardProps {
  *   nothing converged — until an operator repairs the file on the node. This
  *   one is the most urgent of the three: nothing on that host is being managed.
  *
- * The card renders nothing when none applies, which is the normal case.
+ * Renders nothing when none applies, which is the normal case.
  */
-export function AgentWorkloadSafetyCard({ agent }: AgentWorkloadSafetyCardProps) {
+export function AgentWorkloadSafety({ agent }: AgentWorkloadSafetyProps) {
   const adopt = useAdoptAgentWorkloads();
   const [adopting, setAdopting] = useState<string | null>(null);
 
@@ -80,10 +80,9 @@ export function AgentWorkloadSafetyCard({ agent }: AgentWorkloadSafetyCardProps)
   };
 
   return (
-    <Card className="bg-card border-border">
-      <CardHeader className="pb-3">
-        <CardTitle className="text-lg font-semibold text-foreground flex items-center gap-2">
-          <ShieldAlert className="h-5 w-5" />
+    <PageSection
+      title={
+        <>
           Workload safety
           <Badge
             variant="outline"
@@ -91,9 +90,10 @@ export function AgentWorkloadSafetyCard({ agent }: AgentWorkloadSafetyCardProps)
           >
             Attention
           </Badge>
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-4 text-sm">
+        </>
+      }
+    >
+      <div className="space-y-4 border-t border-border pt-3 text-sm">
         {agent.manifestStatusReason && (
           <div
             className={
@@ -138,7 +138,7 @@ export function AgentWorkloadSafetyCard({ agent }: AgentWorkloadSafetyCardProps)
             {[...bySourceAgent.entries()].map(([sourceAgentId, count]) => (
               <div
                 key={sourceAgentId}
-                className="flex items-start justify-between gap-3 rounded-md border border-border p-3"
+                className="flex flex-col items-start justify-between gap-3 border-b border-border pb-3 sm:flex-row"
               >
                 <div>
                   <p className="text-foreground">
@@ -177,7 +177,7 @@ export function AgentWorkloadSafetyCard({ agent }: AgentWorkloadSafetyCardProps)
             )}
           </div>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </PageSection>
   );
 }

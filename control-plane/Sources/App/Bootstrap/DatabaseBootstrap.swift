@@ -307,6 +307,7 @@ extension Application {
         migrations.add(AddVMGuestIdentityDaemon())
         // STR-457: a load balancer backend goes away with its VM interface.
         migrations.add(RemoveBackendsWithTheirInterface())
+        migrations.add(AddAgentNetworkPorts())
         // STR-160: the images that Ceph pools hold, which new volumes clone.
         migrations.add(CreateCephImageBases())
     }
