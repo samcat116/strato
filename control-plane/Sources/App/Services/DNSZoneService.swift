@@ -267,6 +267,45 @@ enum DNSZoneService {
         }
     }
 
+    // MARK: - Resolution from outside the overlay
+
+    /// Refuse to turn a zone on for outside clients when another project
+    /// already answers for its name, or for a parent or child of it.
+    ///
+    /// Inside the overlay two projects may both serve `corp.example.com`,
+    /// because each guest asks its own network's resolver. Outside clients all
+    /// ask one server, so there a name can have only one owner. A parent and a
+    /// child split between projects would be as bad as a duplicate: whoever
+    /// holds the child silently takes those names from the parent.
+    ///
+    /// Callers hold `.singleton(.dnsZone)`, so two zones cannot pass this check
+    /// at once.
+    static func assertInboundNameAvailable(zone: DNSZone, on db: any Database) async throws {
+        let others = try await DNSZone.query(on: db)
+            .filter(\.$inboundEnabled == true)
+            .filter(\.$project.$id != zone.$project.id)
+            .all()
+        guard let other = others.first(where: { DNSName.overlaps($0.name, zone.name) }) else { return }
+        let relation = other.name == zone.name ? "that name" : "'\(other.name)', which overlaps it,"
+        throw Abort(
+            .conflict,
+            reason: "'\(zone.name)' can't be turned on for outside clients: another project's zone already "
+                + "answers for \(relation) outside")
+    }
+
+    /// Why outside clients cannot reach the VMs some of a zone's names lead to.
+    ///
+    /// Outside clients are given a VM's private address, which only a network
+    /// with external access can be reached on. Only networks that register into
+    /// the zone count: an attached network that does not has no names in it.
+    static func inboundWarning(registeringNetworks networks: [LogicalNetwork]) -> String? {
+        let unreachable = networks.filter { !$0.externalAccess }.map(\.name).sorted()
+        guard !unreachable.isEmpty else { return nil }
+        let names = unreachable.map { "'\($0)'" }.joined(separator: ", ")
+        return "Outside clients can resolve the names of VMs on \(names) but can't connect to them: "
+            + (unreachable.count == 1 ? "that network has" : "those networks have") + " no external access"
+    }
+
     // MARK: - Hostnames
 
     /// The zones a VM registers derived records into: the primary zone of

@@ -390,6 +390,9 @@ enum IAMRoleRegistry {
         // actions of their own: a scoped one is managed through its owner's
         // `org:update` or `folder:update`, which a scopeless one cannot be.
         "platform:manageFloatingIPPools",
+        // Which zones outside clients may resolve. They share one namespace
+        // across every organization, so no zone's owner can decide it alone.
+        "platform:manageInboundDNS",
     ])
 
     /// The service of `platformActions`, as a `service:*` pattern names it.

@@ -283,5 +283,9 @@ extension Application {
 
         // STR-424: what an outstanding credential renewal was authorized for.
         migrations.add(AddAgentEnrollmentRenewalScope())
+
+        // STR-426: a system administrator may publish a zone to clients
+        // outside the overlay. Existing zones stay private.
+        migrations.add(AddInboundToDNSZone())
     }
 }

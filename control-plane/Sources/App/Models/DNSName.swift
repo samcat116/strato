@@ -50,6 +50,11 @@ enum DNSName {
         return isValidLabel(String(label.dropFirst()))
     }
 
+    /// Whether two normalized names are equal or one lies beneath the other.
+    static func overlaps(_ lhs: String, _ rhs: String) -> Bool {
+        lhs == rhs || lhs.hasSuffix("." + rhs) || rhs.hasSuffix("." + lhs)
+    }
+
     /// Normalize and validate a fully-qualified zone name.
     ///
     /// Deliberately not constrained to `.internal`: a tenant may serve

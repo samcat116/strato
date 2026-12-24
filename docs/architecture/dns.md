@@ -15,8 +15,10 @@ resolver of its own on a link-local address, which its guests are pointed at.
 Phase 4's resolver serves the **full record vocabulary** — CNAME, TXT and SRV,
 which the datapath cannot express — and **forwards everything else through the
 hypervisor's own egress**, which is what lets a guest on a network with no
-external access resolve a public name at all. Inbound resolution from outside the
-overlay (phase 5) and external publication (phase 6) are untouched.
+external access resolve a public name at all. For inbound resolution from outside
+the overlay (phase 5), a system administrator can turn a zone on, but nothing
+serves it yet; see "Resolving a zone from outside" below. External publication
+(phase 6) is untouched.
 
 ## How resolver settings reach a guest
 
@@ -99,6 +101,7 @@ A `DNSZone` is a **first-class, arbitrarily-named, project-owned** resource.
 |---|---|
 | `name` | An FQDN — `acme.internal`, `corp.example.com`. Lowercased, no trailing dot. |
 | `project_id` | The owner. Unique on `(project_id, name)`. |
+| `inbound_enabled` | Whether clients outside the overlay may resolve the zone. Unique on `name` among the zones that are on. |
 | `description`, `created_by_id`, timestamps | |
 
 Two decisions here are load-bearing:
@@ -286,8 +289,9 @@ must not silently break.
 ## API, authz, CLI
 
 `/api/dns-zones` — zone CRUD, `…/{id}/records` for authored records,
-`…/{id}/networks` for attachments, and `…/{id}/recordset` for the assembled
-view (exactly what a realization driver will consume).
+`…/{id}/networks` for attachments, `…/{id}/recordset` for the assembled
+view (exactly what a realization driver will consume), and `…/{id}/inbound` for
+the outside-clients setting, which only a system administrator can change.
 
 Authorization is ordinary: `dns_zone` and `dns_record` are Cedar resource types
 with a `dns:*` action group (`read`/`list`/`create`/`update`/`delete`/`attach`/
@@ -603,6 +607,29 @@ so metadata and DNS get one each: they are separate devices in separate
 namespaces since ADR 0008. What it protects is the hypervisor rather than either
 service, which is why the resolver's foot needs it most — one CoreDNS in the
 host's own namespace answers for every network on the host.
+
+## Resolving a zone from outside (phase 5)
+
+[ADR 0016](../adr/0016-outside-dns-served-from-exported-zones.md) has the design:
+a CoreDNS beside the control plane serves the zones that are on, from files an
+exporter writes, and gives clients the VMs' private addresses. Only the setting
+exists so far.
+
+A system administrator changes it with `PUT /api/dns-zones/{id}/inbound`, or
+`strato dns zone inbound enable` and `disable`. The decision is
+`platform:manageInboundDNS` on the platform and not a `dns:*` action on the zone,
+because outside clients share one namespace across every organization.
+
+- **One owner per name.** Turning a zone on is refused with `409` while another
+  project's zone is on under the same name, or under a parent or child of it.
+  `DNSZoneService.assertInboundNameAvailable` decides under a deployment-wide
+  advisory lock, and a partial unique index backs it for identical names.
+- **No renames while on.** What the administrator approved is the name.
+- **A warning, not a refusal, for unreachable VMs.** `inboundWarning` on the zone
+  names the networks that register into it and have no external access.
+
+Each change is recorded as a `dns.inbound_enabled` or `dns.inbound_disabled` audit
+event.
 
 ## Open questions
 
