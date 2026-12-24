@@ -19,6 +19,11 @@ extension NetworkServiceLinux {
         // Don't store the sender of every ARP request that reaches the switch.
         // A known neighbor whose MAC address changes is still updated.
         "always_learn_from_arp_request": "false",
+        // Ask again for a neighbor that hasn't sent anything for two minutes. The
+        // gateway's MAC address changes when a site becomes routed or stops being
+        // it, and a router with a /32 address doesn't learn that from the ARP
+        // request that announces it (STR-441).
+        "mac_binding_age_threshold": "120",
     ]
 
     static func isExternal(_ logicalSwitch: OVNLogicalSwitch) -> Bool {

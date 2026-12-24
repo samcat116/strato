@@ -36,8 +36,11 @@ extension NetworkServiceLinux {
     }
 
     private func convergeHostUplink() async throws -> HostUplinkStatus {
-        let target = try HostUplinkTarget(site: siteUplink, configured: uplinkConfig, host: hostUplink)
-        let plan = HostUplinkPlan(target: target, state: try await observeHostUplink(card: target?.interface))
+        let target = try HostUplinkTarget(
+            site: siteUplink, configured: uplinkConfig, host: hostUplink, chassis: chassisConfig)
+        let plan = HostUplinkPlan(
+            target: target, state: try await observeHostUplink(target: target), read: Self.readKernelSetting)
+        try await apply(plan.before)
         if !plan.commands.isEmpty {
             // Without --no-wait, so Open vSwitch has applied it when this returns.
             try await run("ovs-vsctl", ["--timeout=\(Self.ovsCommandTimeoutSeconds)"] + plan.ovsArguments)
@@ -46,21 +49,102 @@ extension NetworkServiceLinux {
         }
         for card in plan.cardsUp { try await run("ip", ["link", "set", "dev", card, "up"]) }
         for card in plan.cardsDown { try await run("ip", ["link", "set", "dev", card, "down"]) }
-        if let bridge = plan.bridge, plan.problem == nil {
+        if let bridge = plan.bridge, plan.problem == nil || plan.routed != nil {
             // Bridges from older agents can lack it.
             try await ensureBridgeLocalPort(bridge)
         }
+        try await apply(plan.after)
+        if let routed = plan.routed, let bridge = plan.bridge, !plan.isEmpty {
+            await announce(routed, on: bridge)
+        }
         if let problem = plan.problem { return .failed(problem) }
+        if let routed = plan.routed, let bridge = plan.bridge,
+            let problem = await firewallProblem(routed, bridge: bridge, links: plan.uplinkDevices)
+        {
+            return .failed(problem)
+        }
         return target == nil ? .notNeeded : .ready
     }
 
-    private func observeHostUplink(card: String?) async throws -> HostUplinkState {
+    /// Not having done this costs up to two minutes (`uplinkSwitchRouterOptions`),
+    /// so a failure doesn't fail the uplink.
+    private func announce(_ routed: RoutedHostUplink, on bridge: String) async {
+        do {
+            for frame in routed.announcements {
+                try await run(
+                    "ovs-ofctl", ["packet-out", bridge, "in_port=LOCAL packet=\(frame) actions=NORMAL"])
+            }
+        } catch {
+            logger.warning(
+                "Can't announce the gateway's MAC address to the project routers",
+                metadata: ["error": .string(error.localizedDescription)])
+        }
+    }
+
+    private func apply(_ steps: [HostNetworkStep]) async throws {
+        guard !steps.isEmpty else { return }
+        for step in steps {
+            switch step {
+            case .ip(let arguments): try await run("ip", arguments)
+            case .set(let key, let value): try Self.writeKernelSetting(key, value)
+            }
+        }
+        logger.info("Changed this host's routing", metadata: ["steps": .string("\(steps)")])
+    }
+
+    /// Nil when the device or the address family doesn't exist here.
+    private static func readKernelSetting(_ key: String) -> String? {
+        try? String(contentsOfFile: "/proc/sys/\(key)", encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func writeKernelSetting(_ key: String, _ value: String) throws {
+        // Not atomically: that would write another file next to it.
+        guard let file = FileHandle(forWritingAtPath: "/proc/sys/\(key)") else {
+            throw NetworkError.invalidConfiguration(
+                "cannot set the kernel setting \(key) to \(value). The agent needs root, and in a container a "
+                    + "writable /proc/sys")
+        }
+        defer { try? file.close() }
+        try file.write(contentsOf: Data(value.utf8))
+    }
+
+    /// Nil as well when the rules can't be read. The uplink may work then.
+    private func firewallProblem(_ routed: RoutedHostUplink, bridge: String, links: [String]) async -> String? {
+        do {
+            // The full ruleset of a host with many containers is large.
+            let tables = try ForwardFirewall(json: [await run("nft", ["-j", "list", "chains"])]).forwardTables
+            var json: [String] = []
+            var listings: [String] = []
+            for table in tables {
+                let table = ["list", "table", table.family, table.name]
+                json.append(try await run("nft", ["-j"] + table))
+                if ForwardFirewall.needsListing(json: json[json.count - 1]) {
+                    listings.append(try await run("nft", ["-a"] + table))
+                }
+            }
+            canCheckFirewall = true
+            return routed.firewallProblem(
+                try ForwardFirewall(json: json, listings: listings), bridge: bridge, links: links)
+        } catch {
+            if canCheckFirewall {
+                logger.warning(
+                    "Can't check whether this host's firewall drops forwarded traffic",
+                    metadata: ["error": .string(error.localizedDescription)])
+            }
+            canCheckFirewall = false
+            return nil
+        }
+    }
+
+    private func observeHostUplink(target: HostUplinkTarget?) async throws -> HostUplinkState {
         guard let ovsManager else { throw NetworkError.notConnected("OVS manager not connected") }
         let record = try await run(
             "ovs-vsctl",
             ["--timeout=\(Self.ovsCommandTimeoutSeconds)", "get", "open_vswitch", ".", "external_ids"])
+        let externalIDs = OVNChassisBootstrap.parseExternalIDs(record)
+        let interfaceRows = try await ovsManager.getInterfaces()
         let interfaces = Dictionary(
-            try await ovsManager.getInterfaces().compactMap { row in
+            interfaceRows.compactMap { row in
                 row.uuid.map {
                     ($0, HostUplinkState.Interface(name: row.name, type: row.interfaceType ?? "", error: row.error))
                 }
@@ -78,19 +162,41 @@ extension NetworkServiceLinux {
             }, uniquingKeysWith: { first, _ in first })
         let bridges = try await ovsManager.getBridges().map { row in
             HostUplinkState.Bridge(
-                name: row.name, externalIDs: row.external_ids ?? [:], ports: (row.ports ?? []).compactMap { ports[$0] })
+                name: row.name, externalIDs: row.external_ids ?? [:], otherConfig: row.other_config ?? [:],
+                ports: (row.ports ?? []).compactMap { ports[$0] })
         }
 
         // The configured card, and what the agent added before.
-        var names = Set([card].compactMap { $0 })
+        var names = Set([target?.interface].compactMap { $0 })
         for bridge in bridges {
-            if bridge.externalIDs[HostUplinkPlan.bridgeKey] != nil { names.insert(bridge.name) }
+            if bridge.externalIDs[HostUplinkPlan.bridgeKey] != nil || target?.routed != nil {
+                names.insert(bridge.name)
+            }
             names.formUnion(bridge.ports.filter { $0.externalIDs[HostUplinkPlan.cardKey] != nil }.map(\.name))
         }
         var devices: [String: HostUplinkState.Device] = [:]
         for name in names { devices[name] = try await observeDevice(name) }
-        return HostUplinkState(
-            externalIDs: OVNChassisBootstrap.parseExternalIDs(record), bridges: bridges, devices: devices)
+        var routing = HostRouting()
+        if target?.routed != nil || bridges.contains(where: { $0.externalIDs[HostUplinkPlan.addressesKey] != nil }) {
+            let guestDevices = interfaceRows.filter {
+                $0.external_ids?[ChassisServicePlan.roleKey] == ResolverHostPortPlan.roleValue
+            }.map(\.name)
+            routing = try await observeRouting(guestDevices: Set(guestDevices))
+        }
+        return HostUplinkState(externalIDs: externalIDs, bridges: bridges, devices: devices, routing: routing)
+    }
+
+    private func observeRouting(guestDevices: Set<String>) async throws -> HostRouting {
+        let devices = try FileManager.default.contentsOfDirectory(atPath: "/sys/class/net")
+        let hasIPv6 = FileManager.default.fileExists(atPath: "/proc/sys/net/ipv6")
+        return try HostRouting(
+            addressJSON: await run("ip", ["-j", "addr", "show"]),
+            routeJSON: [
+                await run("ip", ["-j", "-4", "route", "show"]),
+                hasIPv6 ? await run("ip", ["-j", "-6", "route", "show"]) : "",
+            ],
+            ruleJSON: hasIPv6 ? await run("ip", ["-j", "-6", "rule", "show"]) : "",
+            devices: Set(devices), guestDevices: guestDevices)
     }
 
     /// Nil when the host has no such device.

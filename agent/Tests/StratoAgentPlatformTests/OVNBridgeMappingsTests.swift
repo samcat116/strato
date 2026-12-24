@@ -113,15 +113,54 @@ struct SiteUplinkResolutionTests {
         #expect(try OVNUplinkConfig.resolved(for: router(), site: nil, configured: nil, host: nil) == nil)
     }
 
+    @Test("At a routed site a router has its address alone, and can have one from any range", arguments: [true, false])
+    func routedSite(isBGP: Bool) throws {
+        var site = site
+        site.uplinkType = isBGP ? .bgp : .peered
+        let host = HostUplinkConfig(bridge: "br-lan")
+        // Outside the gateway's subnet, which would be an error at a LAN site.
+        let resolved = try #require(
+            try OVNUplinkConfig.resolved(
+                for: router("192.0.2.5", "2001:db8:2::5"), site: site, configured: nil, host: host))
+        #expect(
+            resolved.uplink
+                == OVNUplinkConfig(
+                    externalCIDR: "192.0.2.5/32", gateway: "198.51.100.1", bridge: "br-lan",
+                    externalCIDR6: "2001:db8:2::5/128", gateway6: "2001:db8:1::1"))
+        #expect(resolved.unusableIPv6 == nil)
+
+        let gateway6 = try #require(
+            try OVNUplinkConfig.resolved(
+                for: router("192.0.2.5", "2001:db8:1::1"), site: site, configured: nil, host: host))
+        #expect(gateway6.uplink.externalCIDR6 == nil && gateway6.unusableIPv6 != nil)
+        #expect(throws: OVNUplinkAddressError.self) {
+            try OVNUplinkConfig.resolved(for: router("198.51.100.1"), site: site, configured: nil, host: nil)
+        }
+        // The host's own address is no substitute: every router would have it.
+        #expect(throws: SiteUplinkError.noAddressRange) {
+            try OVNUplinkConfig.resolved(
+                for: router(), site: site, configured: .init(externalCIDR: "198.51.100.2/24"), host: nil)
+        }
+    }
+
+    @Test("OVN has to be told the port for a next hop outside the router's subnet")
+    func offSubnet() {
+        #expect(OVNUplinkConfig.isOffSubnet("198.51.100.1", from: "198.51.100.65/32"))
+        #expect(!OVNUplinkConfig.isOffSubnet("198.51.100.1", from: "198.51.100.65/24"))
+        #expect(OVNUplinkConfig.isOffSubnet("2001:db8::1", from: "2001:db8::65/128"))
+        #expect(!OVNUplinkConfig.isOffSubnet("2001:db8::1", from: "2001:db8::65/64"))
+        #expect(!OVNUplinkConfig.isOffSubnet("fe80::1", from: "2001:db8::65/64"))
+    }
+
     @Test("A router that cannot get an uplink says why")
     func failures() {
         #expect(throws: SiteUplinkError.noAddress) {
             try OVNUplinkConfig.resolved(for: router(), site: site, configured: nil, host: nil)
         }
-        var bgp = site
-        bgp.uplinkType = .bgp
-        #expect(throws: SiteUplinkError.unsupportedType(.bgp)) {
-            try OVNUplinkConfig.resolved(for: router("198.51.100.65"), site: bgp, configured: nil, host: nil)
+        var unknown = site
+        unknown.uplinkType = .unspecified
+        #expect(throws: SiteUplinkError.unsupportedType(.unspecified)) {
+            try OVNUplinkConfig.resolved(for: router("198.51.100.65"), site: unknown, configured: nil, host: nil)
         }
         #expect(throws: OVNUplinkAddressError.self) {
             try OVNUplinkConfig.resolved(for: router("192.0.2.5"), site: site, configured: nil, host: nil)

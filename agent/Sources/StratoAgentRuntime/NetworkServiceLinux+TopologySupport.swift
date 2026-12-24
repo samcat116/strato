@@ -222,7 +222,7 @@ extension NetworkServiceLinux {
     /// a `::/0`, skip `0.0.0.0/0` entirely, and still report the uplink ready —
     /// leaving IPv4 SNAT running over a router with no IPv4 default route.
     func ensureDefaultRoute(
-        router routerName: String, nextHop: String, family: DefaultRouteFamily
+        router routerName: String, nextHop: String, family: DefaultRouteFamily, outputPort: String? = nil
     ) async throws {
         guard let ovnManager else {
             throw NetworkError.notConnected("OVN manager not connected")
@@ -254,7 +254,7 @@ extension NetworkServiceLinux {
         // the managed external ID), so it owns the router's default route too.
         // Mirrors ensureSNAT's reconcile-in-place stance.
         let route = OVNLogicalRouterStaticRoute(
-            ip_prefix: defaultPrefix, nexthop: hop,
+            ip_prefix: defaultPrefix, nexthop: hop, output_port: outputPort,
             external_ids: [Self.managedKey: Self.managedValue])
         // Only the main-table dst-ip default is the one the agent owns and that the
         // old `ovn-nbctl lr-route-add` (no --policy/--route-table) reconciled. Leave
@@ -270,7 +270,9 @@ extension NetworkServiceLinux {
         // every other default is stale, drifted, legacy-untagged, or a duplicate
         // from an earlier/concurrent reconcile. Delete them all so exactly one
         // default per family remains and OVN can't fall back to a stale next hop.
-        let keep = defaults.first(where: { $0.nexthop == hop && Self.isManaged($0.external_ids) })
+        let keep = defaults.first(where: {
+            $0.nexthop == hop && ($0.output_port ?? "") == (outputPort ?? "") && Self.isManaged($0.external_ids)
+        })
         for existing in defaults where existing.uuid != keep?.uuid {
             if let uuid = existing.uuid { try await ovnManager.deleteStaticRoute(uuid: uuid) }
         }
