@@ -17,6 +17,7 @@ struct SiteController: RouteCollection {
         sites.put(":siteId", "uplink", use: updateUplink)
         sites.get(":siteId", "uplink-addresses", use: getUplinkAddresses)
         sites.put(":siteId", "uplink-addresses", use: updateUplinkAddresses)
+        sites.post(":siteId", "uplink-addresses", "move", use: moveToUplinkSwitch)
         // Membership for agents that already exist; new nodes join via the
         // registration token's `siteId` instead.
         sites.post(":siteId", "agents", ":agentId", use: assignAgent)
@@ -370,6 +371,16 @@ struct SiteController: RouteCollection {
         try await DatabaseTransactionRetry.run(on: req.db) { db in
             try await SiteUplinkAddressService.setRange(
                 (request.cidr, request.cidr6), siteID: siteID, on: db)
+        }
+        await req.application.agentService.syncDesiredStateToFleet()
+        return try await SiteUplinkAddressService.response(for: siteID, on: req.db)
+    }
+
+    /// POST /api/sites/:siteId/uplink-addresses/move
+    func moveToUplinkSwitch(req: Request) async throws -> SiteUplinkAddressesResponse {
+        let siteID = try await req.authorizedSite(action: "site:manage").requireID()
+        try await DatabaseTransactionRetry.run(on: req.db) { db in
+            try await SiteUplinkAddressService.requestMove(siteID: siteID, on: db)
         }
         await req.application.agentService.syncDesiredStateToFleet()
         return try await SiteUplinkAddressService.response(for: siteID, on: req.db)

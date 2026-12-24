@@ -61,6 +61,9 @@ heartbeats. Registration precedes the agreement, so it never carries them.
 `network/uplink-addresses-v1` (STR-425) says the agent applies a network's
 `uplink_address` fields. An agent without it ignores them, so the control plane
 reports the shared address as such instead of the assigned one.
+`network/uplink-switch-move-v1` (STR-439) says the agent moves routers when
+`uplink_move_attempt` goes up, and reports `uplink_switch`. A site can only start
+the move when all its agents have it.
 `network/site-uplink-v1` (STR-433) says the agent takes its uplink from
 `site_uplink`. The control plane sends that field to every agent, and lists the
 hosts whose agent would ignore it. UUID strings are validated and

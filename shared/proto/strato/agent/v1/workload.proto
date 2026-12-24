@@ -1000,6 +1000,13 @@ message DesiredNetworkState {
   // without `external_cidr6` has no IPv6 uplink and ignores it.
   // Optional:
   optional string uplink_address6 = 21;
+  // How often an operator has asked to move the site's routers from switches of
+  // their own to the shared uplink switch (STR-439). The agent moves this
+  // network's router if it still has its own switch, unless a move for the same
+  // number already failed. Absent when nobody asked: every router then stays on
+  // the switch it is on.
+  // Optional:
+  optional uint32 uplink_move_attempt = 22;
 }
 
 // The restore the control plane wants a workload to have performed, carried on
@@ -3447,10 +3454,27 @@ message ObservedNetworkState {
   optional int64 failed_generation = 5;
   // Optional:
   optional ObservedFailureClassification failure_classification = 6;
+  // How this network's router is connected to the provider network. Absent when
+  // the router has no uplink address of its own, or isn't connected.
+  // Optional:
+  ObservedUplinkSwitch uplink_switch = 7;
   // The chassis that carries the outbound traffic of this network's router now,
   // as OVN reports it. Absent when the router has no gateway.
   // Optional:
   optional string gateway_chassis = 8;
+}
+
+// The switch between a project router and the provider network (STR-439).
+message ObservedUplinkSwitch {
+  // True for the site's uplink switch, false for a switch of the router's own.
+  // Required:
+  optional bool is_shared = 1;
+  // Present on a router with its own switch after a move to the uplink switch
+  // failed: the `uplink_move_attempt` it was for, and why.
+  // Optional:
+  optional uint32 failed_move_attempt = 2;
+  // Optional:
+  optional string move_error = 3;
 }
 
 // The result of converging one VM or sandbox port's security-group

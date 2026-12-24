@@ -629,6 +629,41 @@ install mode also marks the host SPIRE agent as externally supervised, so its
 mounted Workload API result remains authoritative when systemd is unavailable
 inside the container.
 
+### Moving a site to the shared uplink switch
+
+Since STR-436, projects with external access at a site share one OVN switch to the
+provider network. A project that had external access before keeps a switch of its
+own until you move it. Both layouts work, so there is no hurry, but failover
+between gateway hosts and routed uplinks need the shared one.
+
+1. Update all agents of the site.
+2. Give the site a range of uplink addresses if it has none: **Sites**, the site's
+   menu, **Uplink Addresses**. This changes the address of project routers and drops
+   their open connections, so do it before the move and update static routes that
+   point at the old address.
+3. In the same dialog, choose **Move to Shared Switch**, or call
+   `POST /api/sites/{id}/uplink-addresses/move`.
+
+The site's network controller moves one project at a time. Uplink addresses and
+floating IPs stay the same. Traffic between the project and the outside, and to
+other projects, stops briefly: up to 0.5 seconds in a lab with emulated hosts, where
+an open TCP connection survived. Traffic inside a project isn't affected.
+
+Each project is checked after its move. If one of its addresses stops answering, the
+project goes back to its own switch after 5 to 10 seconds, the dialog shows the
+reason, and the remaining projects wait. Fix the cause and choose **Move to Shared
+Switch** again. An agent that restarts, or a new network controller, finishes or
+takes back a move that was under way.
+
+A project isn't moved when its uplink address doesn't answer beforehand, or when
+someone added ports, ACLs or other settings to its old switch (`ls-ext-<key>` in
+`ovn-nbctl show`). The dialog says which. A VLAN tag on the old switch's port is
+kept, but all projects at the site need the same one.
+
+Move the projects while the site's uplink is a LAN. At a routed site the network
+controller can't reach a project whose gateway is on another host to check it, so it
+doesn't move that project.
+
 ## Configuration
 
 Most settings have platform defaults; see

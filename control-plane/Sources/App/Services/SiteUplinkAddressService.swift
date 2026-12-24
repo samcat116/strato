@@ -220,6 +220,69 @@ enum SiteUplinkAddressService {
         )
     }
 
+    // MARK: - Moving to the shared uplink switch
+
+    /// Ask the site's network controller to move the project routers that still
+    /// have a switch of their own (STR-439). Asking again while it is at it
+    /// changes nothing, and after a failure starts another attempt.
+    static func requestMove(siteID: UUID, on db: any Database) async throws {
+        try await AdvisoryLock.acquireTransactionLock(.object(.floatingIPSiteAdmission, id: siteID), on: db)
+        guard let site = try await Site.find(siteID, on: db) else {
+            throw Abort(.notFound, reason: "Site no longer exists")
+        }
+        let rows = try await SiteUplinkAddress.query(on: db).filter(\.$site.$id == siteID).all()
+        let projects = try await projectsWithExternalAccess(siteIDs: [siteID], on: db)[siteID] ?? []
+        guard site.uplinkCIDR != nil, projects.isSubset(of: rows.map(\.$project.id)) else {
+            throw Abort(
+                .conflict,
+                reason: "Each project router needs an uplink address of its own first. Set the site's range.")
+        }
+        guard site.$networkControllerAgent.id != nil else {
+            throw Abort(.conflict, reason: "The site has no network controller to move its project routers.")
+        }
+        // All of them, because each can become the network controller.
+        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let outdated = try await sql.raw(
+            """
+            SELECT name FROM agents
+            WHERE site_id = \(bind: siteID)
+                AND NOT protocol_capabilities::jsonb
+                    @> to_jsonb(\(bind: AgentProtocolCompatibility.uplinkSwitchMove)::text)
+            ORDER BY name
+            """
+        ).all(decodingColumn: "name", as: String.self)
+        guard outdated.isEmpty else {
+            throw Abort(
+                .conflict,
+                reason:
+                    "These agents do not support moving project routers: \(outdated.joined(separator: ", ")). Update them first."
+            )
+        }
+        guard site.uplinkMoveAttempt == 0 || rows.contains(where: { $0.failedMoveAttempt == site.uplinkMoveAttempt })
+        else { return }
+        site.uplinkMoveAttempt += 1
+        try await site.save(on: db)
+    }
+
+    /// Store what the site's network controller reports about a project's router.
+    static func record(
+        _ observed: ObservedUplinkSwitch, siteID: UUID, projectID: UUID, on db: any Database
+    ) async throws {
+        guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
+        let failedAttempt = observed.optionalFailedMoveAttempt.map(Int.init)
+        let error = observed.optionalMoveError
+        try await sql.raw(
+            """
+            UPDATE site_uplink_addresses
+            SET on_uplink_switch = \(bind: observed.isShared), failed_move_attempt = \(bind: failedAttempt),
+                move_error = \(bind: error)
+            WHERE site_id = \(bind: siteID) AND project_id = \(bind: projectID)
+                AND (on_uplink_switch, failed_move_attempt, move_error)
+                    IS DISTINCT FROM (\(bind: observed.isShared), \(bind: failedAttempt)::bigint, \(bind: error)::text)
+            """
+        ).run()
+    }
+
     // MARK: - Reading
 
     /// What a page of networks reports about its routers' uplink addresses.
@@ -313,10 +376,15 @@ enum SiteUplinkAddressService {
         let outdated = try await outdatedControllers(siteIDs: [siteID], on: db)[siteID]
         return SiteUplinkAddressesResponse(
             cidr: site.uplinkCIDR, cidr6: site.uplinkCIDR6,
-            addresses: rows.map {
-                .init(
-                    projectId: $0.$project.id, projectName: $0.project.name, address: $0.address,
-                    address6: $0.address6)
+            addresses: rows.map { row in
+                let hasFailed = row.failedMoveAttempt == site.uplinkMoveAttempt
+                return .init(
+                    projectId: row.$project.id, projectName: row.project.name, address: row.address,
+                    address6: row.address6,
+                    uplinkSwitch: row.onUplinkSwitch.map { isShared in
+                        isShared ? .shared : site.uplinkMoveAttempt == 0 || hasFailed ? .own : .moving
+                    },
+                    moveError: hasFailed ? row.moveError : nil)
             }.sorted { ($0.projectName, $0.projectId.uuidString) < ($1.projectName, $1.projectId.uuidString) },
             warning: outdated.map(outdatedControllerWarning)
                 ?? (site.uplinkCIDR == nil ? missingRangeWarning(projects: projects.count) : nil))

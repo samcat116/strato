@@ -675,6 +675,10 @@ struct ObservedStateApplier {
                         .first(),
                     network.site.$networkControllerAgent.id == reporterID
                 else { return }
+                if let uplinkSwitch = observed.optionalUplinkSwitch {
+                    try await SiteUplinkAddressService.record(
+                        uplinkSwitch, siteID: network.$site.id, projectID: network.$project.id, on: tx)
+                }
                 // Not a part of convergence: OVN moves a gateway by itself, also
                 // while the network's own state is old or failed.
                 if network.gatewayChassis != observed.optionalGatewayChassis {

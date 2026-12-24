@@ -67,6 +67,11 @@ export const sitesApi = {
     return api.put<SiteUplinkAddresses>(`/api/sites/${id}/uplink-addresses`, data);
   },
 
+  // Returns before the moves are done; the addresses show how far they are.
+  moveToUplinkSwitch(id: string): Promise<SiteUplinkAddresses> {
+    return api.post<SiteUplinkAddresses>(`/api/sites/${id}/uplink-addresses/move`);
+  },
+
   getCephCluster(id: string, signal?: AbortSignal): Promise<CephCluster> {
     return api.get<CephCluster>(`/api/sites/${id}/ceph-cluster`, undefined, signal);
   },

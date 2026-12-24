@@ -4516,6 +4516,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sites/{siteId}/uplink-addresses/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move a site's project routers to its shared uplink switch
+         * @description For projects that had external access before their site shared one uplink switch. The site's network controller moves them one at a time. It keeps their uplink and floating IP addresses, and checks that those still answer after the move. Traffic between a project and the outside stops for up to a second. A project that does not answer moves back, and no other project moves until the next request. The response returns before the moves are done; poll `uplinkSwitch` and `moveError` for the result. Repeating the request while projects move changes nothing. Refused with `409` when the site has no range of uplink addresses or no network controller, or when one of its agents does not support the move. Requires `manage` on the site.
+         */
+        post: operations["moveSiteToUplinkSwitch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sites/{siteId}/ceph-cluster": {
         parameters: {
             query?: never;
@@ -10023,6 +10046,13 @@ export interface components {
                 projectName: string;
                 address: string;
                 address6?: string;
+                /**
+                 * @description How the project's router is connected to the uplink: through the switch that the site's projects share (`shared`), through a switch of its own (`own`), or still through its own while a requested move is waiting or running (`moving`). Absent until the site's network controller has reported it.
+                 * @enum {string}
+                 */
+                uplinkSwitch?: "own" | "moving" | "shared";
+                /** @description Why the last requested move left the router on its own switch. */
+                moveError?: string;
             }[];
             /** @description Set when the site has no range and more than one project with external access, or when the agent of its network controller is too old to use the range. */
             warning?: string;
@@ -19506,6 +19536,34 @@ export interface operations {
                 "application/json": components["schemas"]["UpdateSiteUplinkAddressesRequest"];
             };
         };
+        responses: {
+            /** @description The site's range and the addresses assigned from it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteUplinkAddresses"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    moveSiteToUplinkSwitch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description The site's range and the addresses assigned from it. */
             200: {

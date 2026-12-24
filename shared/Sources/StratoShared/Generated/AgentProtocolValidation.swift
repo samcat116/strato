@@ -2346,10 +2346,21 @@ extension Strato_Agent_V1_ObservedNetworkState {
         try requireProtocolField(hasStatus)
         try status.validateProtocol()
         if hasFailureClassification { try failureClassification.validateProtocol() }
+        if hasUplinkSwitch { try uplinkSwitch.validateProtocol() }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
         if hasID { id = try UUID(protocolString: id).uuidString }
+        if hasUplinkSwitch { try uplinkSwitch.normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_ObservedUplinkSwitch {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasIsShared)
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
     }
 }
 

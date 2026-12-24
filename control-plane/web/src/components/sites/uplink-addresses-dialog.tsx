@@ -1,8 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 
+import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
@@ -23,7 +25,15 @@ export function UplinkAddressesDialog({
   const { data, error } = useQuery({
     queryKey,
     queryFn: ({ signal }) => sitesApi.getUplinkAddresses(site.id, signal),
+    refetchInterval: ({ state }) =>
+      state.data?.addresses.some((assigned) => assigned.uplinkSwitch === "moving") ? 3000 : false,
   });
+  const move = useMutation({
+    mutationFn: () => sitesApi.moveToUplinkSwitch(site.id),
+    onSuccess: (moving) => queryClient.setQueryData(queryKey, moving),
+    onError: (error) => toast.error(errorMessage(error, "Failed to move the projects")),
+  });
+  const isOnOwnSwitch = data?.addresses.some((assigned) => assigned.uplinkSwitch === "own");
   // Undefined until typed in, so the fields show what the site has.
   const [cidr, setCidr] = useState<string>();
   const [cidr6, setCidr6] = useState<string>();
@@ -93,11 +103,22 @@ export function UplinkAddressesDialog({
           <p className="text-sm font-medium">Assigned</p>
           <ul className="max-h-48 space-y-1 overflow-y-auto text-sm">
             {data.addresses.map((assigned) => (
-              <li key={assigned.projectId} className="flex justify-between gap-4">
-                <span className="truncate">{assigned.projectName}</span>
-                <span className="text-right font-mono text-xs text-muted-foreground">
-                  {[assigned.address, assigned.address6].filter(Boolean).join(", ")}
-                </span>
+              <li key={assigned.projectId}>
+                <div className="flex justify-between gap-4">
+                  <span className="truncate">{assigned.projectName}</span>
+                  <span className="text-right font-mono text-xs text-muted-foreground">
+                    {[assigned.address, assigned.address6].filter(Boolean).join(", ")}
+                  </span>
+                </div>
+                {assigned.uplinkSwitch === "own" && (
+                  <p className="text-xs text-muted-foreground">On its own switch</p>
+                )}
+                {assigned.uplinkSwitch === "moving" && (
+                  <p className="text-xs text-muted-foreground">Moving to the shared switch…</p>
+                )}
+                {assigned.moveError && (
+                  <p className="text-xs text-destructive">{assigned.moveError}</p>
+                )}
               </li>
             ))}
           </ul>
@@ -105,6 +126,25 @@ export function UplinkAddressesDialog({
             Use a project&apos;s address as the next hop for static routes to its
             private subnets. Changing it drops the project&apos;s open connections.
           </p>
+        </div>
+      )}
+      {isOnOwnSwitch && (
+        <div className="space-y-2">
+          <p className="text-sm font-medium">Shared uplink switch</p>
+          <p className="text-xs text-muted-foreground">
+            Projects from before this site had a shared switch still use one of their own.
+            They move one at a time and keep their addresses. Traffic to and from outside
+            stops for up to a second. A project that stops answering moves back.
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={move.isPending || isChanged}
+            onClick={() => move.mutate()}
+          >
+            Move to Shared Switch
+          </Button>
         </div>
       )}
     </FormDialog>

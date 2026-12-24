@@ -1462,9 +1462,9 @@ single network within a site** (Phase 2).
     keeps one external switch per project.
   - A router that already has its own switch stays there when the site gets a
     range, and takes its new address there. Projects added later join
-    `ls-uplink`. The two layouts work side by side, also between projects. Moving
-    the existing routers is STR-439. Removing the range puts every router back on
-    its own switch.
+    `ls-uplink`. The two layouts work side by side, also between projects. The
+    next item moves the existing routers. Removing the range puts every router
+    back on its own switch.
   - Two options on each router on `ls-uplink` keep OVN from storing something for
     every pair of projects. `dynamic_neigh_routers=true` makes a router ask for
     another one's MAC address when it needs it.
@@ -1481,6 +1481,33 @@ single network within a site** (Phase 2).
     working if such an agent becomes the network controller.
   - A logical switch named `ls-uplink` that Strato didn't create is an error on
     the networks that need it. Strato doesn't take it over.
+- **Moving existing routers to the uplink switch (STR-439).** An operator starts
+  it for a site, with `POST /api/sites/{id}/uplink-addresses/move` or from the
+  uplink addresses on the Sites page. [Agents](../deployment/agents.md#moving-a-site-to-the-shared-uplink-switch)
+  has the steps. The control plane counts the requests and sends the count as
+  `uplink_move_attempt`. The network controller (`NetworkServiceLinux+UplinkMove.swift`)
+  then does this for one router at a time, last in its pass over the topology:
+
+  1. It leaves the router alone when the move would lose something an operator
+     set on the old switch, such as an ACL or another VLAN tag, or when the router's
+     uplink address doesn't answer now, because the result couldn't be checked.
+  2. It notes which of the router's uplink and floating IP addresses answer an ARP
+     probe from the provider bridge. The probes have no sender address, so no
+     router stores anything from them.
+  3. One OVSDB transaction moves the router's switch port from `ls-ext-<key>` to
+     `ls-uplink` and marks the old switch as `checking`. The port, the router and
+     its NAT rules stay the same rows.
+  4. When the gateway host has applied that, the same addresses must answer. A
+     floating IP whose VM has stopped since is left out. `cr-lrp-ext-<key>` being
+     up isn't enough: it stays up when the localnet port names a network that no
+     bridge carries.
+  5. If they answer, the old switch goes. If they don't within 5 seconds, another
+     transaction moves the port back, and no other router moves for this request.
+
+  All progress is in the external IDs of the old switch. An agent that starts, or
+  becomes the network controller, first finishes a router marked `checking`, with
+  the same check. Until then the old switch is kept. The agent reports the result
+  per network as `uplink_switch`.
 - **Keeping VMs away from the hosts of a routed site (STR-444).** At a routed site
   the host's kernel forwards VM traffic, so a VM could connect to whatever
   listens on any of the site's hosts. The agent loads the nftables table

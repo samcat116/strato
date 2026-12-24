@@ -353,6 +353,20 @@ final class RealNorthbound: @unchecked Sendable {
         try Self.run(Self.tool, ["create", databasePath, Self.schema])
     }
 
+    /// The tables in which each transaction deleted rows, oldest first. The
+    /// database file is a journal with one JSON object per transaction.
+    func deletions() throws -> [[String: Int]] {
+        try String(contentsOfFile: databasePath, encoding: .utf8).split(separator: "\n").compactMap { line in
+            guard let tables = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else {
+                return nil
+            }
+            let deleted = tables.compactMapValues { rows in
+                (rows as? [String: Any])?.values.filter { $0 is NSNull }.count
+            }.filter { $0.value > 0 }
+            return deleted.isEmpty ? nil : deleted
+        }
+    }
+
     /// Starts (or restarts) the server on the same database and socket.
     func start() throws {
         let process = Process()
@@ -419,7 +433,8 @@ final class RealNorthbound: @unchecked Sendable {
 
     /// An agent's network service with its own northbound connection.
     func agent(uplink: OVNUplinkConfig? = nil) async throws -> NetworkServiceLinux {
-        let service = NetworkServiceLinux(uplink: uplink, logger: Logger(label: "agent"))
+        let service = NetworkServiceLinux(
+            nbConnection: "unix:\(socketPath)", uplink: uplink, logger: Logger(label: "agent"))
         await service.attachNorthbound(try await manager())
         return service
     }
