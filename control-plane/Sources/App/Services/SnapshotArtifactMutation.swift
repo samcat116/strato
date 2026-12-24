@@ -149,6 +149,13 @@ enum SnapshotArtifactMutation {
             },
             idempotencyResponseBody: idempotencyResponseBody,
             applying: { @Sendable transaction in
+                // Read under the row lock that accepting a restore takes too, so
+                // of a restore and a delete at the same time only one succeeds.
+                if A.artifactKind == .volumeSnapshot,
+                    let blocker = try await SnapshotDeletionGuard.blocker(for: artifact, on: transaction)
+                {
+                    throw Abort(.conflict, reason: blocker)
+                }
                 if let failureReason {
                     artifact.lastError = failureReason
                 }
@@ -257,9 +264,22 @@ enum SnapshotDeletionGuard {
     static func blocker<A: SnapshotArtifactResource>(
         for artifact: A, on db: any Database
     ) async throws -> String? {
-        guard A.artifactKind == .sandboxSnapshot, let snapshotID = artifact.id else { return nil }
-        guard try await SandboxController.liveForkCount(from: snapshotID, on: db) == 0 else {
-            return "Snapshot cannot be deleted while sandboxes forked from it still exist"
+        guard let snapshotID = artifact.id else { return nil }
+        switch A.artifactKind {
+        case .sandboxSnapshot:
+            guard try await SandboxController.liveForkCount(from: snapshotID, on: db) == 0 else {
+                return "Snapshot cannot be deleted while sandboxes forked from it still exist"
+            }
+        case .volumeSnapshot:
+            let restoring = try await Volume.query(on: db)
+                .filter(\.$restoreSnapshotID == snapshotID)
+                .filter(\.$desiredStatus == .present)
+                .count()
+            guard restoring == 0 else {
+                return "Snapshot cannot be deleted while its volume is being restored from it"
+            }
+        default:
+            break
         }
         return nil
     }

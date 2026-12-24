@@ -416,7 +416,8 @@ extension Strato_Agent_V1_DesiredVolumeState {
         source: DesiredVolumeSource? = nil,
         attachment: DesiredVolumeAttachment? = nil,
         ioLimits: VolumeIOLimits? = nil,
-        blockMode: VolumeBlockMode = .conservative
+        blockMode: VolumeBlockMode = .conservative,
+        restore: DesiredRestore? = nil
     ) {
         self.init()
         self._jsonVolumeId = volumeId
@@ -429,6 +430,7 @@ extension Strato_Agent_V1_DesiredVolumeState {
         self._jsonAttachment = attachment
         self._jsonIoLimits = ioLimits
         self._jsonBlockMode = blockMode
+        self.optionalRestore = restore
     }
 
 }
@@ -1118,7 +1120,8 @@ extension Strato_Agent_V1_ObservedVolumeState {
         failureClassification: ObservedFailureClassification? = nil,
         ioLimits: VolumeIOLimits? = nil,
         blockPolicy: AppliedBlockDevicePolicy? = nil,
-        ioObservedRate: VolumeIOObservedRate? = nil
+        ioObservedRate: VolumeIOObservedRate? = nil,
+        restoreGeneration: Int64? = nil
     ) {
         self.init()
         self._jsonVolumeId = volumeId
@@ -1134,6 +1137,7 @@ extension Strato_Agent_V1_ObservedVolumeState {
         self._jsonIoLimits = ioLimits
         self._jsonBlockPolicy = blockPolicy
         self._jsonIoObservedRate = ioObservedRate
+        self.optionalRestoreGeneration = restoreGeneration
     }
 
 }

@@ -1145,7 +1145,8 @@ extension Agent {
                         ? .inactive(
                             requestedMode: desiredVolumeStates[volumeId]?.blockMode ?? .conservative)
                         : appliedPolicies[volumeId],
-                    ioObservedRate: facts.ioObservedRate
+                    ioObservedRate: facts.ioObservedRate,
+                    restoreGeneration: facts.restoredGeneration
                 ))
             reported.insert(volumeId)
         }

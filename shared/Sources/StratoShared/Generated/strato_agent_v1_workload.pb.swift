@@ -8573,6 +8573,21 @@ public nonisolated struct Strato_Agent_V1_DesiredVolumeState: @unchecked Sendabl
   /// Clears the value of `blockMode`. Subsequent reads from it will return its default value.
   public mutating func clearBlockMode() {_uniqueStorage()._blockMode = nil}
 
+  /// The snapshot whose data this volume should be put back to, as a nonce
+  /// (STR-12). The control plane sends it from the request until the agent
+  /// reports the nonce, and only to agents that offer
+  /// `storage/volume-restore-v1`. The agent keeps the nonce with the volume's
+  /// data, so any agent that reaches the volume knows it.
+  /// Optional:
+  public var restore: Strato_Agent_V1_DesiredRestore {
+    get {_storage._restore ?? Strato_Agent_V1_DesiredRestore()}
+    set {_uniqueStorage()._restore = newValue}
+  }
+  /// Returns true if `restore` has been explicitly set.
+  public var hasRestore: Bool {_storage._restore != nil}
+  /// Clears the value of `restore`. Subsequent reads from it will return its default value.
+  public mutating func clearRestore() {_uniqueStorage()._restore = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -14861,6 +14876,19 @@ public nonisolated struct Strato_Agent_V1_ObservedVolumeState: @unchecked Sendab
   public var hasIoObservedRate: Bool {_storage._ioObservedRate != nil}
   /// Clears the value of `ioObservedRate`. Subsequent reads from it will return its default value.
   public mutating func clearIoObservedRate() {_uniqueStorage()._ioObservedRate = nil}
+
+  /// The nonce of the last restore that this volume's data went through, sent
+  /// while the desired entry carries a restore. Absence means the agent did not
+  /// look, never "no restore was done".
+  /// Optional:
+  public var restoreGeneration: Int64 {
+    get {_storage._restoreGeneration ?? 0}
+    set {_uniqueStorage()._restoreGeneration = newValue}
+  }
+  /// Returns true if `restoreGeneration` has been explicitly set.
+  public var hasRestoreGeneration: Bool {_storage._restoreGeneration != nil}
+  /// Clears the value of `restoreGeneration`. Subsequent reads from it will return its default value.
+  public mutating func clearRestoreGeneration() {_uniqueStorage()._restoreGeneration = nil}
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -23698,7 +23726,7 @@ nonisolated extension Strato_Agent_V1_DesiredVolumeSource: SwiftProtobuf.Message
 
 nonisolated extension Strato_Agent_V1_DesiredVolumeState: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DesiredVolumeState"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}volume_id\0\u{3}desired_status\0\u{1}generation\0\u{3}size_bytes\0\u{1}format\0\u{1}storage\0\u{1}source\0\u{1}attachment\0\u{3}io_limits\0\u{3}block_mode\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}volume_id\0\u{3}desired_status\0\u{1}generation\0\u{3}size_bytes\0\u{1}format\0\u{1}storage\0\u{1}source\0\u{1}attachment\0\u{3}io_limits\0\u{3}block_mode\0\u{1}restore\0")
 
   fileprivate class _StorageClass {
     var _volumeID: String? = nil
@@ -23711,6 +23739,7 @@ nonisolated extension Strato_Agent_V1_DesiredVolumeState: SwiftProtobuf.Message,
     var _attachment: Strato_Agent_V1_DesiredVolumeAttachment? = nil
     var _ioLimits: Strato_Agent_V1_VolumeIOLimits? = nil
     var _blockMode: Strato_Agent_V1_VolumeBlockMode? = nil
+    var _restore: Strato_Agent_V1_DesiredRestore? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -23731,6 +23760,7 @@ nonisolated extension Strato_Agent_V1_DesiredVolumeState: SwiftProtobuf.Message,
       _attachment = source._attachment
       _ioLimits = source._ioLimits
       _blockMode = source._blockMode
+      _restore = source._restore
     }
   }
 
@@ -23759,6 +23789,7 @@ nonisolated extension Strato_Agent_V1_DesiredVolumeState: SwiftProtobuf.Message,
         case 8: try { try decoder.decodeSingularMessageField(value: &_storage._attachment) }()
         case 9: try { try decoder.decodeSingularMessageField(value: &_storage._ioLimits) }()
         case 10: try { try decoder.decodeSingularEnumField(value: &_storage._blockMode) }()
+        case 11: try { try decoder.decodeSingularMessageField(value: &_storage._restore) }()
         default: break
         }
       }
@@ -23801,6 +23832,9 @@ nonisolated extension Strato_Agent_V1_DesiredVolumeState: SwiftProtobuf.Message,
       try { if let v = _storage._blockMode {
         try visitor.visitSingularEnumField(value: v, fieldNumber: 10)
       } }()
+      try { if let v = _storage._restore {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 11)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -23820,6 +23854,7 @@ nonisolated extension Strato_Agent_V1_DesiredVolumeState: SwiftProtobuf.Message,
         if _storage._attachment != rhs_storage._attachment {return false}
         if _storage._ioLimits != rhs_storage._ioLimits {return false}
         if _storage._blockMode != rhs_storage._blockMode {return false}
+        if _storage._restore != rhs_storage._restore {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -28504,7 +28539,7 @@ nonisolated extension Strato_Agent_V1_ObservedVMState: SwiftProtobuf.Message, Sw
 
 nonisolated extension Strato_Agent_V1_ObservedVolumeState: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ObservedVolumeState"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}volume_id\0\u{1}present\0\u{1}attachment\0\u{3}size_bytes\0\u{3}attached_vm_id\0\u{3}observed_generation\0\u{3}convergence_phase\0\u{3}last_error\0\u{3}failed_generation\0\u{3}failure_classification\0\u{3}io_limits\0\u{3}block_policy\0\u{3}io_observed_rate\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}volume_id\0\u{1}present\0\u{1}attachment\0\u{3}size_bytes\0\u{3}attached_vm_id\0\u{3}observed_generation\0\u{3}convergence_phase\0\u{3}last_error\0\u{3}failed_generation\0\u{3}failure_classification\0\u{3}io_limits\0\u{3}block_policy\0\u{3}io_observed_rate\0\u{3}restore_generation\0")
 
   fileprivate class _StorageClass {
     var _volumeID: String? = nil
@@ -28520,6 +28555,7 @@ nonisolated extension Strato_Agent_V1_ObservedVolumeState: SwiftProtobuf.Message
     var _ioLimits: Strato_Agent_V1_VolumeIOLimits? = nil
     var _blockPolicy: Strato_Agent_V1_AppliedBlockDevicePolicy? = nil
     var _ioObservedRate: Strato_Agent_V1_VolumeIOObservedRate? = nil
+    var _restoreGeneration: Int64? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -28543,6 +28579,7 @@ nonisolated extension Strato_Agent_V1_ObservedVolumeState: SwiftProtobuf.Message
       _ioLimits = source._ioLimits
       _blockPolicy = source._blockPolicy
       _ioObservedRate = source._ioObservedRate
+      _restoreGeneration = source._restoreGeneration
     }
   }
 
@@ -28574,6 +28611,7 @@ nonisolated extension Strato_Agent_V1_ObservedVolumeState: SwiftProtobuf.Message
         case 11: try { try decoder.decodeSingularMessageField(value: &_storage._ioLimits) }()
         case 12: try { try decoder.decodeSingularMessageField(value: &_storage._blockPolicy) }()
         case 13: try { try decoder.decodeSingularMessageField(value: &_storage._ioObservedRate) }()
+        case 14: try { try decoder.decodeSingularInt64Field(value: &_storage._restoreGeneration) }()
         default: break
         }
       }
@@ -28625,6 +28663,9 @@ nonisolated extension Strato_Agent_V1_ObservedVolumeState: SwiftProtobuf.Message
       try { if let v = _storage._ioObservedRate {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 13)
       } }()
+      try { if let v = _storage._restoreGeneration {
+        try visitor.visitSingularInt64Field(value: v, fieldNumber: 14)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -28647,6 +28688,7 @@ nonisolated extension Strato_Agent_V1_ObservedVolumeState: SwiftProtobuf.Message
         if _storage._ioLimits != rhs_storage._ioLimits {return false}
         if _storage._blockPolicy != rhs_storage._blockPolicy {return false}
         if _storage._ioObservedRate != rhs_storage._ioObservedRate {return false}
+        if _storage._restoreGeneration != rhs_storage._restoreGeneration {return false}
         return true
       }
       if !storagesAreEqual {return false}

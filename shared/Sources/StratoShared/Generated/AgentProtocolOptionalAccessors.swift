@@ -2450,6 +2450,13 @@ extension Strato_Agent_V1_DesiredVolumeState {
             if let newValue { blockMode = newValue } else { clearBlockMode() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalRestore: Strato_Agent_V1_DesiredRestore? {
+        get { hasRestore ? restore : nil }
+        set {
+            if let newValue { restore = newValue } else { clearRestore() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredVolumeStorageCeph {
@@ -5579,6 +5586,13 @@ extension Strato_Agent_V1_ObservedVolumeState {
         get { hasIoObservedRate ? ioObservedRate : nil }
         set {
             if let newValue { ioObservedRate = newValue } else { clearIoObservedRate() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalRestoreGeneration: Int64? {
+        get { hasRestoreGeneration ? restoreGeneration : nil }
+        set {
+            if let newValue { restoreGeneration = newValue } else { clearRestoreGeneration() }
         }
     }
 }

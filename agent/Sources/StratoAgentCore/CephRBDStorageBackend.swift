@@ -23,6 +23,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
     private static let cloneImagePrefix = "strato-clone-"
     private static let cloneMarkerImagePrefix = "strato-clone-marker-"
     private static let cloneSourceMetadataKey = "strato.clone-source-volume"
+    private static let restoreMetadataKey = "strato.restored-generation"
     /// A deleted image whose clones still read from it. Nothing refers to it by
     /// name any more; the deletion of its last clone removes it.
     static let retiredImagePrefix = "strato-retired-"
@@ -49,6 +50,8 @@ public actor CephRBDStorageBackend: CephStorageBackend {
     private var isLibvirtSecretPrepared = false
     private var isRevoked = false
     private var activeOperations = 0
+    /// The markers of the commands that are changing an image right now.
+    private var runningMutations: Set<String> = []
     private var revocationWaiters: [CheckedContinuation<Void, Never>] = []
     /// Shared by the volumes that clone one image base at the same time, so
     /// that only one of them makes its snapshot.
@@ -345,6 +348,58 @@ public actor CephRBDStorageBackend: CephStorageBackend {
             throw sanitizedFailure(
                 result, operation: "rbd snap rm", error: StorageBackendError.snapshotFailed)
         }
+    }
+
+    public func restoreSnapshot(
+        volumeId: String, snapshotId: String, attachment: DiskAttachment, sizeBytes: Int64, generation: Int64
+    ) async throws {
+        try beginOperation()
+        defer { endOperation() }
+        try validate(attachment: attachment)
+        guard image(of: attachment) == (try Self.imageName(volumeId: volumeId)) else {
+            throw StorageBackendError.restoreFailed("the attachment does not match the requested volume")
+        }
+        try await prepareClient()
+        guard try await recordedRestore(volumeId: volumeId, on: attachment) < generation else { return }
+        let snapshot = try Self.snapshotName(snapshotId: snapshotId)
+        guard let found = try await snapshots(of: attachment)?.first(where: { $0.name == snapshot }) else {
+            throw StorageBackendError.restoreFailed("snapshot \(snapshotId) is not in the Ceph pool")
+        }
+        let coordinate = coordinate(for: attachment)
+        // A rollback also takes back the size that the volume had.
+        let rollback = try await runRBD(
+            ["snap", "rollback", "--no-progress", "\(coordinate)@\(snapshot)"], budget: .imageWork(bytes: found.size))
+        try requireSuccess(
+            rollback, operation: "rbd snap rollback", error: StorageBackendError.restoreFailed)
+        if found.size < sizeBytes {
+            let resize = try await runRBD(["resize", coordinate, "--size", Self.sizeArgument(bytes: sizeBytes)])
+            try requireSuccess(resize, operation: "rbd resize", error: StorageBackendError.restoreFailed)
+        }
+        let record = try await runRBD([
+            "image-meta", "set", coordinate, Self.restoreMetadataKey, "\(volumeId.lowercased()) \(generation)",
+        ])
+        try requireSuccess(record, operation: "rbd restore record", error: StorageBackendError.restoreFailed)
+    }
+
+    public func restoredGeneration(volumeId: String) async throws -> Int64 {
+        try beginOperation()
+        defer { endOperation() }
+        try await prepareClient()
+        return try await recordedRestore(volumeId: volumeId, on: try attachment(volumeId: volumeId))
+    }
+
+    /// The record names its volume, because `rbd clone` copies an image's
+    /// metadata: without the name, a clone would take over its source's record.
+    private func recordedRestore(volumeId: String, on image: DiskAttachment) async throws -> Int64 {
+        let result = try await runRBD(["image-meta", "get", coordinate(for: image), Self.restoreMetadataKey])
+        if result.terminationStatus != 0, Self.isMetadataMissing(result) { return 0 }
+        try requireSuccess(result, operation: "rbd restore record", error: StorageBackendError.restoreFailed)
+        let fields = (String(data: result.standardOutput, encoding: .utf8) ?? "")
+            .split(whereSeparator: \.isWhitespace)
+        guard fields.count == 2, let generation = Int64(fields[1]) else {
+            throw StorageBackendError.restoreFailed("the volume's restore record is unreadable")
+        }
+        return fields[0] == volumeId.lowercased() ? generation : 0
     }
 
     public func cloneVolume(
@@ -647,7 +702,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
             """
     }
 
-    private func runRBD(_ arguments: [String]) async throws -> ProcessResult {
+    private func runRBD(_ arguments: [String], budget: SubprocessBudget? = nil) async throws -> ProcessResult {
         try requireNotRevoked()
         let common = [
             "--conf",
@@ -676,20 +731,25 @@ public actor CephRBDStorageBackend: CephStorageBackend {
             let digest = SHA256.hash(data: Data(coordinate.utf8)).map { String(format: "%02x", $0) }.joined()
             return directory + "/.rbd-building-" + digest
         }
-        for marker in markers where FileManager.default.fileExists(atPath: marker) {
-            throw SubprocessStagingBlockedError(path: marker)
-        }
         let mutates =
             arguments.first != "info" && arguments.first != "ls"
-            && Array(arguments.prefix(2)) != ["snap", "ls"]
+            && ![["snap", "ls"], ["image-meta", "get"]].contains(Array(arguments.prefix(2)))
+        for marker in markers where FileManager.default.fileExists(atPath: marker) {
+            // A rollback can take minutes. Until it ends, this host still has
+            // to read the volume to report its inventory.
+            if !mutates, runningMutations.contains(marker) { continue }
+            throw SubprocessStagingBlockedError(path: marker)
+        }
         let ownedMarkers = mutates ? markers : []
+        runningMutations.formUnion(ownedMarkers)
+        defer { runningMutations.subtract(ownedMarkers) }
         do {
             // Remote mutation can outlive the local child. Persist before
             // spawn so neither a crash nor a timeout authorizes staging reuse.
             for marker in ownedMarkers {
                 try DurableFileWriter().write(Data(), to: marker, permissions: 0o600)
             }
-            let result = try await runCommand(URL(fileURLWithPath: rbdPath), common + arguments)
+            let result = try await runCommand(URL(fileURLWithPath: rbdPath), common + arguments, budget: budget)
             for marker in ownedMarkers { try FileManager.default.removeItem(atPath: marker) }
             try requireNotRevoked()
             return result
@@ -1098,6 +1158,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
 
     private struct SnapshotListing: Decodable {
         let name: String
+        let size: Int64
         /// `rbd` prints the string "true" or "false".
         let protected: String?
 

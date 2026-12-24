@@ -1694,6 +1694,7 @@ extension Strato_Agent_V1_DesiredVolumeState {
         if hasIoLimits { try ioLimits.validateProtocol() }
         try requireProtocolField(hasBlockMode)
         try blockMode.validateProtocol()
+        if hasRestore { try restore.validateProtocol() }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
@@ -1702,6 +1703,7 @@ extension Strato_Agent_V1_DesiredVolumeState {
         if hasSource { try source.normalizeProtocolValues() }
         if hasAttachment { try attachment.normalizeProtocolValues() }
         if hasIoLimits { try ioLimits.normalizeProtocolValues() }
+        if hasRestore { try restore.normalizeProtocolValues() }
     }
 }
 

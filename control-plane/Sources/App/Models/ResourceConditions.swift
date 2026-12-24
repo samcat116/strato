@@ -560,6 +560,8 @@ extension Volume: ConvergingResource {
         // or move the reconciler back to an unavailable host.
         diskAttachment = committed.diskAttachment
         reconcilerAgentId = committed.reconcilerAgentId
+        restoreGeneration = committed.restoreGeneration
+        restoreSnapshotID = committed.restoreSnapshotID
         // The desired size, for the same read-modify-write reason as the
         // attachment below: `accept` saves the whole model, so an attach or a
         // throttle accepted while a resize commits would write its pre-request

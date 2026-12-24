@@ -30,6 +30,8 @@ struct VolumeController: RouteCollection {
         // Snapshot operations
         protected.get(":volumeId", "snapshots", use: listSnapshots)
         protected.delete(":volumeId", "snapshots", ":snapshotId", use: deleteSnapshot).supportsIdempotency()
+        protected.post(":volumeId", "snapshots", ":snapshotId", "restore", use: restoreSnapshot)
+            .supportsIdempotency()
         protectedSnapshots.get(use: listProjectSnapshots)
     }
 
@@ -1156,20 +1158,25 @@ struct VolumeController: RouteCollection {
     private func requireReadableCloneSource(
         _ volume: Volume, in pool: StoragePool?, agentID: String, on db: any Database
     ) async throws {
-        guard let vmID = volume.$vm.id else { return }
+        guard volume.$vm.id != nil else { return }
         if pool?.mode == .ceph,
             try await VolumeService.agent(
                 agentID, offers: AgentProtocolCompatibility.cephLiveClone, on: db)
         {
             return
         }
+        try await requireStoppedVM(of: volume, to: "cloned", on: db)
+    }
+
+    private func requireStoppedVM(of volume: Volume, to verb: String, on db: any Database) async throws {
+        guard let vmID = volume.$vm.id else { return }
         guard let vm = try await VM.find(vmID, on: db) else {
             throw Abort(.conflict, reason: "The volume's attached VM no longer exists")
         }
         guard vm.desiredStatus == .shutdown, vm.status == .shutdown || vm.status == .created else {
             throw Abort(
                 .conflict,
-                reason: "An attached volume can be cloned only while its VM is shut down")
+                reason: "An attached volume can be \(verb) only while its VM is shut down")
         }
     }
 
@@ -1513,20 +1520,8 @@ struct VolumeController: RouteCollection {
         let user = try req.auth.require(User.self)
         let volume = try await fetchVolumeWithAction(req: req, action: "volume:read")
 
-        guard let snapshotIdString = req.parameters.get("snapshotId"),
-            let snapshotId = UUID(uuidString: snapshotIdString)
-        else {
-            throw Abort(.badRequest, reason: "Invalid snapshot ID")
-        }
-
-        guard
-            let snapshot = try await VolumeSnapshot.query(on: req.db)
-                .filter(\.$id == snapshotId)
-                .filter(\.$volume.$id == volume.id!)
-                .first()
-        else {
-            throw Abort(.notFound, reason: "Snapshot not found")
-        }
+        let snapshot = try await fetchSnapshot(req: req, of: volume)
+        let snapshotId = try snapshot.requireID()
 
         let hasPermission = try await req.can(
             "volume:snapshot", on: IAMNode(type: .volumeSnapshot, id: snapshotId))
@@ -1553,7 +1548,119 @@ struct VolumeController: RouteCollection {
         return try AcceptedMutation(SnapshotResponse(from: snapshot), accepted).acceptedResponse()
     }
 
+    // MARK: - Restore Snapshot
+
+    /// Put a volume's data back to one of its snapshots
+    /// POST /api/volumes/:volumeId/snapshots/:snapshotId/restore
+    ///
+    /// Everything written since the snapshot is lost; its other snapshots stay.
+    /// The permission is asked on the volume, whose data this replaces, and not
+    /// on the snapshot, which its creator administers.
+    @Sendable
+    func restoreSnapshot(req: Request) async throws -> Response {
+        let user = try req.auth.require(User.self)
+        let volume = try await fetchVolumeWithAction(req: req, action: "volume:restore")
+        let snapshot = try await fetchSnapshot(req: req, of: volume)
+        let volumeID = try volume.requireID()
+        let snapshotID = try snapshot.requireID()
+
+        guard volume.canRestore else {
+            throw Abort(
+                .conflict, reason: "Volume cannot be restored in status '\(volume.status.rawValue)'")
+        }
+        guard let agentID = try await reachableAgentHolding(volume, req: req) else {
+            throw Abort(.conflict, reason: "Volume is not provisioned on any hypervisor")
+        }
+        guard
+            try await VolumeService.agent(
+                agentID, offers: AgentProtocolCompatibility.volumeRestore, on: req.db)
+        else {
+            throw Abort(
+                .conflict, reason: "The volume's agent cannot restore snapshots yet; update the agent first")
+        }
+        let pool = try await VolumeService.pool(of: volume, on: req.db)
+        if pool?.mode != .ceph, snapshot.agentId != agentID {
+            throw Abort(.conflict, reason: "The snapshot is on another hypervisor than the volume")
+        }
+        // The other snapshots keep every block that the restore replaces.
+        try await CephCapacityAdmission.requireHeadroom(
+            in: pool, for: "a restore", on: req.db, logger: req.logger)
+
+        let isLocal = pool?.mode != .ceph
+        let accepted = try await req.resourceMutation.accept(
+            .restore, on: volume, actor: .user(try user.requireID()), dispatch: .stateSync,
+            on: req.db, app: req.application
+        ) { @Sendable db in
+            // Everything here can change until the volume's row is locked.
+            guard volume.canRestore else {
+                throw Abort(
+                    .conflict, reason: "Volume cannot be restored in status '\(volume.status.rawValue)'")
+            }
+            try await requireStoppedVM(of: volume, to: "restored", on: db)
+            // Taking the row lock orders this against the snapshot's deletion.
+            guard try await snapshot.lockAndRefresh(on: db), snapshot.desiredStatus == .present,
+                snapshot.isPresentOnAgent
+            else {
+                throw Abort(.conflict, reason: "Only an available snapshot can be restored")
+            }
+            // A copy that starts while the data is being replaced would hold a
+            // mix of old and restored data.
+            let capturing = try await VolumeSnapshot.query(on: db)
+                .filter(\.$volume.$id == volumeID)
+                .filter(\.$status == .creating)
+                .filter(\.$desiredStatus == .present)
+                .count()
+            let cloning = try await Volume.query(on: db)
+                .filter(\.$sourceVolume.$id == volumeID)
+                .filter(\.$status == .creating)
+                .filter(\.$desiredStatus == .present)
+                .count()
+            guard capturing == 0, cloning == 0 else {
+                throw Abort(
+                    .conflict,
+                    reason: "A snapshot or clone of this volume is still being made; restore it after that")
+            }
+            // Full-VM checkpoints live inside the qcow2 files that a local
+            // restore replaces.
+            if isLocal, let vmID = volume.$vm.id {
+                guard try await VMSnapshot.query(on: db).filter(\.$vm.$id == vmID).count() == 0 else {
+                    throw Abort(
+                        .conflict,
+                        reason: "The volume holds checkpoints of its VM, which a restore would destroy; "
+                            + "delete the checkpoints or detach the volume first")
+                }
+            }
+            volume.requestRestore(snapshotID: snapshotID)
+        }
+
+        req.logger.info(
+            "Volume restore accepted",
+            metadata: [
+                "volumeId": .string(volumeID.uuidString),
+                "snapshotId": .string(snapshotID.uuidString),
+            ])
+        return try await AcceptedMutation(
+            VolumeService.response(for: volume, on: req.db), accepted
+        ).acceptedResponse()
+    }
+
     // MARK: - Helper Methods
+
+    /// The snapshot in the path, which must be one of this volume's.
+    private func fetchSnapshot(req: Request, of volume: Volume) async throws -> VolumeSnapshot {
+        guard let snapshotID = req.parameters.get("snapshotId").flatMap(UUID.init(uuidString:)) else {
+            throw Abort(.badRequest, reason: "Invalid snapshot ID")
+        }
+        guard
+            let snapshot = try await VolumeSnapshot.query(on: req.db)
+                .filter(\.$id == snapshotID)
+                .filter(\.$volume.$id == volume.requireID())
+                .first()
+        else {
+            throw Abort(.notFound, reason: "Snapshot not found")
+        }
+        return snapshot
+    }
 
     /// Resolves the current executor and rings the former one when a Ceph
     /// client failover changes ownership. The new agent is included in the
