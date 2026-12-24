@@ -406,7 +406,8 @@ use in code, tests, docs, and review. Architecture-level maps live in
 
 - **Gateway host** — a host that may carry a project's outbound traffic when the
   VM has no floating IP. Each project has up to three in priority order, with one
-  active at a time (ADR 0017, STR-438).
+  active at a time (ADR 0017, STR-438). At a site with two, the network
+  controller's agent chooses the active one instead of OVN.
 
 - **Advertiser router** — an OVN router tied to one host of a routed site, with
   no address and no traffic. OVN uses it to write the addresses that live on that

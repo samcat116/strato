@@ -27,10 +27,21 @@ extension NetworkServiceLinux {
         }
         let existing = try await gatewayChassisBindings(of: port)
         let siteHosts = siteUplink?.gatewayChassisNames
+        let routerKey = router.uplinkAddress == nil ? nil : router.routerKey
+        watchedGateways[portName] =
+            GatewayChassisPlan.needsWatch(siteHosts)
+            ? GatewayChassisPlan.order(
+                routerKey: routerKey, hosts: siteHosts ?? [], networkController: networkController) : nil
+        let now = ContinuousClock.now
         guard
             let targets = GatewayChassisPlan.targets(
-                routerKey: router.uplinkAddress == nil ? nil : router.routerKey, siteHosts: siteHosts,
-                networkController: networkController, existing: existing)
+                routerKey: routerKey, siteHosts: siteHosts, networkController: networkController,
+                existing: existing,
+                // With one row that is the gateway, and OVN may not have reported it yet.
+                current: existing.count > 1 ? port.status?["hosting-chassis"] : nil,
+                unreachable: (siteHosts ?? []).filter {
+                    gatewayWatch.reachability(of: $0, at: now) == .unreachable
+                })
         else {
             logger.warning(
                 "No gateway host of this site is usable; leaving the router's gateway where it is",
@@ -38,6 +49,21 @@ extension NetworkServiceLinux {
             return
         }
         let steps = GatewayChassisPlan.steps(targets: targets, existing: existing)
+        try await apply(steps, toPort: portName)
+        if !steps.isEmpty {
+            logger.info(
+                "Changed the gateway hosts of a router",
+                metadata: [
+                    "router": .string(router.name),
+                    "chassis": .string(targets.map(\.chassisName).joined(separator: ", ")),
+                ])
+        }
+    }
+
+    func apply(_ steps: [GatewayChassisPlan.Step], toPort portName: String) async throws {
+        guard let ovnManager else {
+            throw NetworkError.notConnected("OVN manager not connected")
+        }
         for step in steps {
             switch step {
             case .delete(let uuid):
@@ -48,14 +74,6 @@ extension NetworkServiceLinux {
                 _ = try await ovnManager.createGatewayChassis(
                     Self.gatewayChassis(target, onPort: portName), onRouterPort: portName)
             }
-        }
-        if !steps.isEmpty {
-            logger.info(
-                "Changed the gateway hosts of a router",
-                metadata: [
-                    "router": .string(router.name),
-                    "chassis": .string(targets.map(\.chassisName).joined(separator: ", ")),
-                ])
         }
     }
 

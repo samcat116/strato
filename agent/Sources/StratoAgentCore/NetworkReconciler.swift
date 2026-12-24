@@ -54,7 +54,14 @@ public enum OVNNaming {
     public static let uplinkLocalnetPortName = "ln-uplink"
     /// The external switch of a router that is not on the uplink switch.
     public static func externalSwitchName(routerKey: String) -> String { "ls-ext-\(routerKey)" }
-    public static func externalRouterPortName(routerKey: String) -> String { "lrp-ext-\(routerKey)" }
+    public static func externalRouterPortName(routerKey: String) -> String {
+        "\(externalRouterPortPrefix)\(routerKey)"
+    }
+    /// The router key in an external router port's name, or nil for another port.
+    public static func routerKey(fromExternalRouterPortName name: String) -> String? {
+        name.hasPrefix(externalRouterPortPrefix) ? String(name.dropFirst(externalRouterPortPrefix.count)) : nil
+    }
+    private static let externalRouterPortPrefix = "lrp-ext-"
     /// The `type=router` switch port peering the uplink switch, or the router's
     /// own external switch, to the router's gateway port (the external-side
     /// counterpart of a tenant switch port).
