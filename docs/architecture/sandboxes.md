@@ -991,8 +991,8 @@ apply only here:
 - The snapshot must be exported in full, otherwise the answer is `409`.
 - A snapshot whose memory may hold a live identity credential is refused with
   `409` and `Retry-After`, exactly like a fork (STR-382).
-- Each download leaves an `api.request` audit event, even with
-  `AUDIT_INCLUDE_READS` off.
+- Each download, and each refused or failed one, leaves an `api.request` audit
+  event with its status, even with `AUDIT_INCLUDE_READS` off.
 
 A request that carries a client certificate is only ever treated as an agent's.
 The web UI lists the four files under **Download** on an exported snapshot.

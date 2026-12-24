@@ -220,6 +220,9 @@ extension SandboxController {
         // These files hold everything the guest had in memory, so reading a
         // snapshot isn't enough: it takes the action that makes the copy.
         _ = try req.requireActingUser("Downloading a sandbox snapshot")
+        // Reads usually leave no audit event. Taking a copy of a guest's
+        // memory should, and so should trying to.
+        req.alwaysAudited = true
         let (snapshot, kind) = try await requestedSnapshotArtifact(req: req)
         try await req.authorize(
             "sandbox:export", on: IAMNode(type: .sandboxSnapshot, id: snapshot.requireID()))
@@ -231,11 +234,6 @@ extension SandboxController {
         try snapshot.requireCredentialFenceOpen(
             at: try await ClusterClock.read(on: req.db).date, toBe: .downloaded)
 
-        // Reads usually leave no audit event. Taking a copy of a guest's
-        // memory should.
-        if !req.audit.config.includeReads {
-            await req.recordAPIRequestAudit(status: .ok, force: true, failOpen: true)
-        }
         // Quotes and separators in a name can't be allowed into the header.
         let allowed = CharacterSet(
             charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.")

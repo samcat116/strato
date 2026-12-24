@@ -864,10 +864,12 @@ final class SandboxSnapshotTests {
             let path = SandboxSnapshot.artifactTransferPath(
                 sandboxId: try sandbox.requireID(), snapshotId: snapshotID, kind: .rootfs)
             func download(
-                _ method: HTTPMethod = .GET, token: String?, _ check: (TestingHTTPResponse) throws -> Void
+                _ method: HTTPMethod = .GET, token: String?, range: String? = nil,
+                _ check: (TestingHTTPResponse) throws -> Void
             ) async throws {
                 try await app.test(method, path) { req in
                     if let token { req.headers.bearerAuthorization = BearerAuthorization(token: token) }
+                    if let range { req.headers.replaceOrAdd(name: .range, value: range) }
                 } afterResponse: { res in
                     try check(res)
                 }
@@ -880,10 +882,10 @@ final class SandboxSnapshotTests {
                     res.headers.first(name: .contentDisposition)
                         == "attachment; filename=\"before__v2_-rootfs.ext4\"")
             }
-            // A copy of a guest's memory leaves a trace, though it is a read.
-            let audited = try await AuditEvent.query(on: app.db)
-                .filter(\.$method == "GET").filter(\.$path == path).filter(\.$status == 200).count()
-            #expect(audited == 1)
+            try await download(token: token, range: "bytes=0-3") { res in
+                #expect(res.status == .partialContent)
+                #expect(res.body.string == "root")
+            }
 
             try await download(token: nil) { #expect($0.status == .unauthorized) }
             // Uploading stays with agents, whoever asks.
@@ -909,6 +911,20 @@ final class SandboxSnapshotTests {
             snapshot.exportedAt = nil
             try await snapshot.save(on: app.db)
             try await download(token: token) { #expect($0.status == .conflict) }
+
+            snapshot.exportedAt = Date()
+            try await snapshot.save(on: app.db)
+            try await app.imageObjectStore.delete(
+                key: SandboxSnapshotObjectKey.artifact(
+                    projectId: sandbox.$project.id, snapshotId: snapshotID, kind: .rootfs))
+            try await download(token: token) { #expect($0.status == .notFound) }
+
+            // A copy of a guest's memory leaves a trace, though it is a read,
+            // and the trace says how each attempt ended.
+            await app.audit.flush()
+            let audited = try await AuditEvent.query(on: app.db)
+                .filter(\.$method == "GET").filter(\.$path == path).all().compactMap(\.status)
+            #expect(audited.sorted() == [200, 206, 401, 403, 404, 409, 409])
         }
     }
 
