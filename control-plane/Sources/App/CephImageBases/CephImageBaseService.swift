@@ -13,23 +13,31 @@ struct CephImageBaseService: Sendable {
 
     /// Makes sure that the pool gets a base for a new volume's image. Call it
     /// before an agent can see the volume, or that agent imports the image.
-    func prepare(imageID: UUID?, kind: ArtifactKind, pool: StoragePool, on db: any Database) async {
-        guard pool.mode == .ceph, let imageID else { return }
+    ///
+    /// Returns the agent that has a new base to import. Wake it only after
+    /// giving back a pinned `db`: ringing a doorbell takes another connection.
+    func prepare(
+        imageID: UUID?, kind: ArtifactKind, pool: StoragePool, on db: any Database
+    ) async -> String? {
+        guard pool.mode == .ceph, let imageID else { return nil }
         do {
             guard let image = try await Image.query(on: db).filter(\.$id == imageID).with(\.$artifacts).first()
-            else { return }
-            try await ensure(image: image, kind: kind, pool: pool, on: db)
+            else { return nil }
+            return try await ensure(image: image, kind: kind, pool: pool, on: db)
         } catch {
             app.logger.warning(
                 "Could not prepare an image's base in a Ceph pool; the volume imports the image itself",
                 metadata: ["imageId": .string(imageID.uuidString), "error": .string("\(error)")])
+            return nil
         }
     }
 
-    private func ensure(image: Image, kind: ArtifactKind, pool: StoragePool, on db: any Database) async throws {
-        guard let artifactID = Self.artifact(of: image, kind: kind)?.id else { return }
+    private func ensure(
+        image: Image, kind: ArtifactKind, pool: StoragePool, on db: any Database
+    ) async throws -> String? {
+        guard let artifactID = Self.artifact(of: image, kind: kind)?.id else { return nil }
         let poolID = try pool.requireID()
-        guard let importer = try await capableAgents(for: pool, on: db).first else { return }
+        guard let importer = try await capableAgents(for: pool, on: db).first else { return nil }
         // A failed base gets another try with each new volume.
         let changed = try await sql(db).raw(
             """
@@ -43,7 +51,7 @@ struct CephImageBaseService: Sendable {
             RETURNING agent_id
             """
         ).first()
-        if changed != nil { await app.agentService.syncDesiredState(agentId: importer) }
+        return changed == nil ? nil : importer
     }
 
     /// The artifact that a volume of this kind is made from.
@@ -54,10 +62,12 @@ struct CephImageBaseService: Sendable {
     // MARK: - Reports
 
     /// Applies what the agent says about the bases that it imports or removes.
-    func apply(_ report: ObservedStateReport, on db: any Database) async throws {
-        guard report.hasVolumes else { return }
+    /// Returns the agents to wake, because their volumes may wait for one.
+    func apply(_ report: ObservedStateReport, on db: any Database) async throws -> Set<String> {
+        guard report.hasVolumes else { return [] }
         let bases = try await CephImageBase.query(on: db).filter(\.$agentId == report.agentID).all()
-        guard !bases.isEmpty else { return }
+        guard !bases.isEmpty else { return [] }
+        var settledPools: Set<UUID> = []
         let reported = Dictionary(
             try report.volumes.values.map { (try UUID(protocolString: $0.volumeID), $0) },
             uniquingKeysWith: { first, _ in first })
@@ -99,8 +109,9 @@ struct CephImageBaseService: Sendable {
                         "error": .string(error),
                     ])
             }
-            if ready || error != nil { try await nudgeWaitingVolumes(poolIDs: [base.$pool.id], on: db) }
+            if ready || error != nil { settledPools.insert(base.$pool.id) }
         }
+        return try await agentsWaiting(in: settledPools, on: db)
     }
 
     // MARK: - Maintenance
@@ -140,7 +151,7 @@ struct CephImageBaseService: Sendable {
             RETURNING agent_id
             """
         ).all(decoding: Row.self)
-        await nudge(rows.compactMap(\.agent_id))
+        await nudge(Set(rows.compactMap(\.agent_id)))
     }
 
     private func reassign() async throws {
@@ -170,8 +181,8 @@ struct CephImageBaseService: Sendable {
                 """
             ).first()
             guard moved != nil else { continue }
-            await nudge([base.agentId, replacement].compactMap { $0 })
-            if replacement == nil { try await nudgeWaitingVolumes(poolIDs: [base.$pool.id], on: app.db) }
+            await nudge(Set([base.agentId, replacement].compactMap { $0 }))
+            if replacement == nil { await nudge(try await agentsWaiting(in: [base.$pool.id], on: app.db)) }
         }
     }
 
@@ -227,19 +238,20 @@ struct CephImageBaseService: Sendable {
             .sorted()
     }
 
-    /// Wakes the agents whose new volumes may be waiting for a base. Without
-    /// this they would find it at their next retry.
-    private func nudgeWaitingVolumes(poolIDs: [UUID], on db: any Database) async throws {
+    /// The agents whose new volumes may be waiting for a base. Unless they are
+    /// woken, they find it at their next retry.
+    private func agentsWaiting(in poolIDs: Set<UUID>, on db: any Database) async throws -> Set<String> {
+        guard !poolIDs.isEmpty else { return [] }
         let waiting = try await Volume.query(on: db)
-            .filter(\.$pool.$id ~~ poolIDs)
+            .filter(\.$pool.$id ~~ Array(poolIDs))
             .filter(\.$sourceImage.$id != nil)
             .filter(\.$observedGeneration == 0)
             .all()
-        await nudge(waiting.compactMap(\.reconcilerAgentId))
+        return Set(waiting.compactMap(\.reconcilerAgentId))
     }
 
-    private func nudge(_ agentIDs: [String]) async {
-        for agentID in Set(agentIDs).sorted() { await app.agentService.syncDesiredState(agentId: agentID) }
+    private func nudge(_ agentIDs: Set<String>) async {
+        for agentID in agentIDs.sorted() { await app.agentService.syncDesiredState(agentId: agentID) }
     }
 
     private func sql(_ db: any Database) throws -> any SQLDatabase {

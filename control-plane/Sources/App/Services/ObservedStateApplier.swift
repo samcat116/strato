@@ -153,7 +153,8 @@ struct ObservedStateApplier {
         /// Applying an observation normalized desired state, so the reporting
         /// agent needs a fresh sync instead of waiting for the periodic one.
         var desiredStateChanged = false
-        /// Other agents whose desired state changed with it (STR-13).
+        /// Other agents whose desired state changed with it (STR-13), or whose
+        /// volumes may have waited for this report (STR-160).
         var peersToSync: Set<String> = []
         /// Held claims bucketed by reason, for a gauge recorded on every
         /// report. Both buckets are always present, including at zero, so the
@@ -432,7 +433,8 @@ struct ObservedStateApplier {
             }
         }
 
-        try await CephImageBaseService(app: app).apply(report, on: db)
+        unrecognizedOutcome.peersToSync.formUnion(
+            try await CephImageBaseService(app: app).apply(report, on: db))
 
         // One dependency query per report, not per VM. It runs after volume
         // application so the snapshot includes this heartbeat's observed size,

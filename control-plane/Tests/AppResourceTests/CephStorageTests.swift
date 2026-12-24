@@ -1,6 +1,8 @@
 import Crypto
 import Fluent
+import FluentPostgresDriver
 import Foundation
+import NIOPosix
 import StratoShared
 import Testing
 import Vapor
@@ -190,6 +192,7 @@ final class CephStorageTests {
         architecture: CPUArchitecture = .current,
         cephCapable: Bool = true,
         imageBases: Bool = false,
+        overlayNetworking: Bool = false,
         availableDisk: Int64 = 1 << 40
     ) async throws -> String {
         let now = Date()
@@ -206,7 +209,7 @@ final class CephStorageTests {
                 HypervisorSupport(
                     type: hypervisorType, available: true, accelerated: true)
             ],
-            networkCapability: hypervisorType == .firecracker ? .overlay : .userMode,
+            networkCapability: hypervisorType == .firecracker || overlayNetworking ? .overlay : .userMode,
             protocolOffer: .with {
                 $0.major = UInt32(Int(AgentProtocolCompatibility.major))
                 $0.capabilities = imageBases ? [AgentProtocolCompatibility.cephImageBase] : []
@@ -228,7 +231,7 @@ final class CephStorageTests {
                             compatibility: .compatible, functionalState: .healthy,
                             checkedAt: now, affectedCapabilities: [.qemuPlacement])
                     ] : [])
-                + (hypervisorType == .firecracker
+                + (hypervisorType == .firecracker || overlayNetworking
                     ? [
                         NodeDependencyObservation(
                             id: .ovnOvs, role: .networking, desiredState: .required,
@@ -259,11 +262,14 @@ final class CephStorageTests {
     // MARK: - Image bases (STR-160)
 
     /// A pool, an image and one agent that knows image bases.
-    private func imageBaseFixture(_ fixture: Fixture) async throws -> (poolID: UUID, image: Image, agentID: String) {
+    private func imageBaseFixture(
+        _ fixture: Fixture, overlayNetworking: Bool = false
+    ) async throws -> (poolID: UUID, image: Image, agentID: String) {
         try await registerCluster(fixture)
         let poolID = try #require(await configureAccess(fixture).storagePool.id)
         let image = try await fixture.builder.createImage(project: fixture.project, uploadedBy: fixture.user)
-        let agentID = try await registerCephAgent(fixture, name: "image-agent", imageBases: true)
+        let agentID = try await registerCephAgent(
+            fixture, name: "image-agent", imageBases: true, overlayNetworking: overlayNetworking)
         return (poolID, image, agentID)
     }
 
@@ -344,6 +350,77 @@ final class CephStorageTests {
                     agentId: agentID,
                     volumes: [ObservedVolumeState(volumeId: baseID, present: true, observedGeneration: 1)]))
             #expect(try await onlyImageBase(fixture).ready)
+        }
+    }
+
+    @Test("Image bases are requested and reported with a single database connection")
+    func imageBaseWithOneConnection() async throws {
+        try await withFixture { fixture in
+            // The second application below has to read the Ceph keyring too.
+            let key = SymmetricKey(size: .bits256)
+            fixture.app.secretsEncryption = SecretsEncryptionService(key: key)
+            let (poolID, image, agentID) = try await imageBaseFixture(fixture, overlayNetworking: true)
+            let vm = try await fixture.builder.createVM(name: "clone-vm", project: fixture.project)
+            let network = try await fixture.builder.createNetwork(
+                name: "clone-net", project: fixture.project, site: fixture.site)
+            _ = try await fixture.builder.attachNIC(to: vm, network: network, macAddress: "02:00:00:00:00:60")
+            let boot = Volume(
+                name: "clone-boot", description: "", projectID: try fixture.project.requireID(),
+                environment: "default", size: 10 << 30, format: .raw, volumeType: .boot,
+                createdByID: try fixture.user.requireID(), poolID: poolID, sourceImageID: try image.requireID())
+            boot.$vm.id = try vm.requireID()
+            boot.deviceName = VolumeDeviceName.disk(0).rawValue
+            boot.bootOrder = 0
+            boot.generation = 1
+            try await boot.save(on: fixture.app.db)
+
+            // A second connection would never come, and doorbells swallow that
+            // error after the wait. So the time shows whether one was asked for.
+            let poolTimeout = Duration.seconds(5)
+            let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+            let single = try await Application.make(.testing, .shared(group))
+            let database = try #require(fixture.app.storage[TestDatabaseNameKey.self])
+            single.databases.use(
+                .postgres(
+                    configuration: PostgresTestDatabases.configuration(database: database),
+                    maxConnectionsPerEventLoop: 1, connectionPoolTimeout: .seconds(5)),
+                as: .psql)
+            do {
+                var environment = ProcessInfo.processInfo.environment
+                environment["STRATO_SECRET_ENCRYPTION_KEY"] =
+                    key.withUnsafeBytes { Data($0) }.base64EncodedString()
+                try await configure(single, environmentVariables: environment)
+                let agent = try #require(await Agent.find(UUID(uuidString: agentID), on: single.db))
+                await single.coordination.recordAgentPresence(agentKey: agent.identity.key)
+                let sameVM = try #require(await VM.find(vm.requireID(), on: single.db))
+                let clock = ContinuousClock()
+                let placement = try await clock.measure {
+                    try await single.workloadPlacement.createVM(vm: sameVM, db: single.db)
+                }
+                #expect(placement < poolTimeout)
+                #expect(sameVM.hypervisorId == agentID)
+                let baseID = try await onlyImageBase(fixture).requireID()
+
+                let ready = report(
+                    agentId: agentID,
+                    volumes: [ObservedVolumeState(volumeId: baseID, present: true, observedGeneration: 1)])
+                let started = clock.now
+                let outcome = try await AdvisoryLock.withSessionLock(
+                    .object(.vmPlacement, id: UUID()), on: single.db, timeout: .seconds(5),
+                    pollInterval: .milliseconds(25), logger: single.logger
+                ) { pinned in
+                    try await single.observedStateApplier.apply(
+                        ready, at: try await ClusterClock.read(on: pinned), on: pinned)
+                }
+                #expect(clock.now - started < poolTimeout)
+                #expect(outcome.peersToSync == [agentID])
+            } catch {
+                try? await single.asyncShutdown()
+                try? await group.shutdownGracefully()
+                throw error
+            }
+            try await single.asyncShutdown()
+            try await group.shutdownGracefully()
         }
     }
 

@@ -412,8 +412,9 @@ struct VolumeController: RouteCollection {
                         throw ResourceMutation.WorkError(
                             "No configured Ceph client is online in storage pool '\(currentPool.name)'.")
                     }
-                    await CephImageBaseService(app: app).prepare(
+                    let importer = await CephImageBaseService(app: app).prepare(
                         imageID: sourceImageID, kind: .diskImage, pool: currentPool, on: db)
+                    if let importer { await app.agentService.syncDesiredState(agentId: importer) }
                     if try await VolumeService.assignInitialCephReconciler(
                         volumeID: volumeId,
                         expectedGeneration: accepted.targetGeneration,
