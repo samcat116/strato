@@ -623,14 +623,16 @@ final class GuestExecSessionManager: @unchecked Sendable {
     /// What the message proves about the guest is stored first, by the replica
     /// that heard it. Then the replica with the browser gets the message, which
     /// is this one unless `AgentSessionRelay` holds the session for another.
-    func handleAgentMessage(_ envelope: MessageEnvelope, fromAgentKey agentKey: String) async throws {
+    func handleAgentMessage(
+        _ envelope: MessageEnvelope, fromAgentKey agentKey: String, timestamp: Date? = nil
+    ) async throws {
         let relay = app.agentSessionRelay
         switch envelope.type {
         case .guestExecStarted:
             let message = try envelope.decode(as: GuestExecStartedMessage.self)
             await noteSandboxStarted(sessionId: message.sessionID, agentKey: agentKey)
             if !relay.forward(sessionID: message.sessionID, agentKey: agentKey, envelope) {
-                await deliverStarted(sessionId: message.sessionID, fromAgentKey: agentKey)
+                await deliverStarted(sessionId: message.sessionID, fromAgentKey: agentKey, timestamp: timestamp)
             }
         case .guestExecOutput:
             let message = try envelope.decode(as: GuestExecOutputMessage.self)
@@ -646,14 +648,16 @@ final class GuestExecSessionManager: @unchecked Sendable {
             await releaseSandboxActivity(sessionId: message.sessionID, agentKey: agentKey)
             if !relay.forward(sessionID: message.sessionID, agentKey: agentKey, envelope, isLast: true) {
                 await deliverExit(
-                    sessionId: message.sessionID, fromAgentKey: agentKey, exitCode: Int(message.exitCode))
+                    sessionId: message.sessionID, fromAgentKey: agentKey, exitCode: Int(message.exitCode),
+                    timestamp: timestamp)
             }
         case .guestExecClosed:
             let message = try envelope.decode(as: GuestExecClosedMessage.self)
             await releaseSandboxActivity(sessionId: message.sessionID, agentKey: agentKey)
             if !relay.forward(sessionID: message.sessionID, agentKey: agentKey, envelope, isLast: true) {
                 await deliverClosed(
-                    sessionId: message.sessionID, fromAgentKey: agentKey, reason: message.optionalReason)
+                    sessionId: message.sessionID, fromAgentKey: agentKey, reason: message.optionalReason,
+                    timestamp: timestamp)
             }
         default:
             break
@@ -704,15 +708,6 @@ final class GuestExecSessionManager: @unchecked Sendable {
     }
 
     /// The exec process spawned: tell the browser it may start sending input.
-    func handleStarted(
-        sessionId: String,
-        fromAgentKey agentKey: String,
-        timestamp: Date? = nil
-    ) async {
-        await noteSandboxStarted(sessionId: sessionId, agentKey: agentKey)
-        await deliverStarted(sessionId: sessionId, fromAgentKey: agentKey, timestamp: timestamp)
-    }
-
     private func deliverStarted(
         sessionId: String,
         fromAgentKey agentKey: String,
@@ -806,17 +801,6 @@ final class GuestExecSessionManager: @unchecked Sendable {
     }
 
     /// The exec process ended: report the exit code and close normally.
-    func handleExit(
-        sessionId: String,
-        fromAgentKey agentKey: String,
-        exitCode: Int,
-        timestamp: Date? = nil
-    ) async {
-        await releaseSandboxActivity(sessionId: sessionId, agentKey: agentKey)
-        await deliverExit(
-            sessionId: sessionId, fromAgentKey: agentKey, exitCode: exitCode, timestamp: timestamp)
-    }
-
     private func deliverExit(
         sessionId: String,
         fromAgentKey agentKey: String,
@@ -851,16 +835,6 @@ final class GuestExecSessionManager: @unchecked Sendable {
 
     /// The exec session ended without an exit code (spawn failure, vsock
     /// died, sandbox stopped): report the error and close.
-    func handleClosed(
-        sessionId: String,
-        fromAgentKey agentKey: String,
-        reason: String?,
-        timestamp: Date? = nil
-    ) async {
-        await releaseSandboxActivity(sessionId: sessionId, agentKey: agentKey)
-        await deliverClosed(sessionId: sessionId, fromAgentKey: agentKey, reason: reason, timestamp: timestamp)
-    }
-
     private func deliverClosed(
         sessionId: String,
         fromAgentKey agentKey: String,
