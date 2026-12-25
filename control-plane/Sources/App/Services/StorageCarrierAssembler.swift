@@ -192,7 +192,8 @@ extension DesiredStateAssembler {
                     source = .image(
                         try VMSpecBuilder.buildImageInfo(from: image),
                         artifactKind: artifactKind,
-                        imageBaseVolumeId: imageBase)
+                        imageBaseVolumeId: imageBase?.id,
+                        imageBaseReady: imageBase?.ready)
                     // Emitting the URLs is what authorizes the fetch, exactly as
                     // it does for a VM's boot image (issue #562). This grant
                     // moved here from the old create RPC's dispatch: with no

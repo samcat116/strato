@@ -2112,6 +2112,16 @@ extension Strato_Agent_V1_DesiredVolumeSource {
             }
         }
     }
+    var _jsonImageBaseReady: Bool? {
+        get { hasImageBaseReady ? (imageBaseReady) : nil }
+        set {
+            if let value = newValue {
+                self.imageBaseReady = value
+            } else {
+                clearImageBaseReady()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredVolumeState {

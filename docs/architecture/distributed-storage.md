@@ -383,8 +383,10 @@ one site, so a base in one site or project says nothing about another.
    as any other import and writes `strato-volume-<base id>`.
 3. A volume's desired source names the base in `image_base_volume_id`. Its agent
    protects the base's `strato-base` snapshot and clones it. Until the base is
-   there the volume waits, without using up an attempt, and the control plane
-   wakes its agent when the import finishes.
+   there the volume waits, without using up an attempt. When the import
+   finishes, the control plane sets `image_base_ready` and wakes the volume's
+   agent. The flag exists to change the payload: without it, the agent's poll
+   would answer `304` and the volume would wait for the next full fetch.
 
 A base only makes creates faster, so nothing depends on having one. If its
 import fails, or no online agent can do it, the control plane stops naming it

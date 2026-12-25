@@ -311,7 +311,7 @@ extension DesiredStateAssembler {
     /// The bases that new volumes can clone, by pool and artifact.
     func usableImageBases(
         for volumes: [Volume], on db: any Database
-    ) async throws -> [CephImageBaseKey: UUID] {
+    ) async throws -> [CephImageBaseKey: (id: UUID, ready: Bool)] {
         let poolIDs = Set(volumes.filter { $0.$sourceImage.id != nil }.compactMap(\.$pool.id))
         guard !poolIDs.isEmpty else { return [:] }
         let bases = try await CephImageBase.query(on: db)
@@ -323,7 +323,10 @@ extension DesiredStateAssembler {
         return Dictionary(
             uniqueKeysWithValues: try bases.compactMap { base in
                 guard let artifactID = base.$artifact.id else { return nil }
-                return (CephImageBaseKey(poolID: base.$pool.id, artifactID: artifactID), try base.requireID())
+                return (
+                    CephImageBaseKey(poolID: base.$pool.id, artifactID: artifactID),
+                    (id: try base.requireID(), ready: base.ready)
+                )
             })
     }
 }
