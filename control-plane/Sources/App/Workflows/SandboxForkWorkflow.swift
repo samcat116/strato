@@ -220,22 +220,30 @@ extension SandboxCreationWorkflow {
         return forkBatchResponse(body: admitted.responseBody ?? Data())
     }
 
-    /// Answers a repeated batch from the body the first one stored, once the
-    /// caller is shown to still have access to every fork that is left.
+    /// Answers a repeated batch with its forks as they are now, once the
+    /// caller is shown to still have access to them. A fork that has been
+    /// deleted since keeps the entry the first answer stored.
     static func replayForkBatch(body: Data, req: Request) async throws -> Response {
-        struct Stored: Decodable {
-            struct Fork: Decodable {
-                struct Resource: Decodable { let id: UUID }
-                let resource: Resource
+        let stored = try ContentConfiguration.global.requireDecoder(for: .json).decode(
+            ForkSandboxSnapshotResponse.self, from: ByteBuffer(data: body), headers: [:])
+        let remaining = try await Sandbox.query(on: req.db)
+            .filter(\.$id ~~ stored.forks.compactMap(\.resource.id)).all()
+        let current = Dictionary(uniqueKeysWithValues: try remaining.map { (try $0.requireID(), $0) })
+        var forks: [AcceptedMutation<SandboxDetailResponse>] = []
+        for fork in stored.forks {
+            guard let id = fork.resource.id, let sandbox = current[id] else {
+                forks.append(fork)
+                continue
             }
-            let forks: [Fork]
-        }
-        let ids = try JSONDecoder().decode(Stored.self, from: body).forks.map(\.resource.id)
-        let remaining = try await Sandbox.query(on: req.db).filter(\.$id ~~ ids).all(\.$id)
-        for id in remaining {
             try await req.authorize("sandbox:read", on: IAMNode(type: .sandbox, id: id))
+            forks.append(
+                AcceptedMutation(
+                    try await SandboxController.detailResponse(for: sandbox, on: req),
+                    .init(mutationID: fork.mutationId, targetGeneration: fork.targetGeneration)))
         }
-        return forkBatchResponse(body: body)
+        let response = Response(status: .accepted)
+        try response.content.encode(ForkSandboxSnapshotResponse(forks: forks))
+        return response
     }
 
     private static func forkBatchResponse(body: Data) -> Response {

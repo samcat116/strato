@@ -934,8 +934,8 @@ one task from the same prepared checkout:
 - Send `forks` for forks that differ, or `count` for identical ones, never both.
 - `env`, `ttlSeconds`, `resourceClass`, and the network settings apply to every
   fork. An entry's own `env` wins over the shared one.
-- Forks are guaranteed unless `resourceClass` says otherwise, whatever class the
-  source has.
+- Forks don't inherit the source's resource class. They are guaranteed unless
+  the request names another `resourceClass`.
 - Forks without a name are numbered from `name`, or from `<source>-fork`. A
   base that is too long for the ending is shortened.
 - Project and environment default to the source's.
