@@ -119,6 +119,10 @@ use in code, tests, docs, and review. Architecture-level maps live in
   a sandbox's `restoreFrom`, a volume's `source` (blank / image / clone). Read
   only while the resource is absent, which is what makes a replayed sync unable
   to overwrite live data with a fresh copy.
+- **Image base** — the one copy of an image artifact in a Ceph pool, which that
+  pool's image-sourced volumes are cloned from (`ceph_image_bases`). To an agent
+  it is a volume that is never attached; to a user it doesn't exist. Not the
+  *image cache*, which is per host.
 - **Desired attachment** — which VM a volume should be presented to, and in
   which slot. A *field* of the volume's desired entry, not a status: modelling
   it as a status would make "present, but the attach failed" unrepresentable.
@@ -268,7 +272,8 @@ use in code, tests, docs, and review. Architecture-level maps live in
 
 - **Export** — that an artifact should *also* exist in the control plane's
   object store. A **placement fact**, not a verb: the desired entry carries the
-  upload slots, the agent converges by streaming to them, and the byte transfer
+  upload slots (for a volume snapshot, the snapshot to compare with), the agent
+  converges by streaming, and the byte transfer
   beneath stays a transport concern. Withdrawing one is the control plane's own
   bookkeeping, never a teardown the agent performs.
 
@@ -280,13 +285,15 @@ use in code, tests, docs, and review. Architecture-level maps live in
 
 - **Edge nonce** — a monotonic count of how many times a verb with no durable
   state delta was requested (`DesiredVMState.rebootGeneration`,
-  `DesiredVMState.restore`, `DesiredSandboxState.restore`). It is separate from
-  the resource generation because replaying an edge is a second disruption.
+  `DesiredVMState.restore`, `DesiredSandboxState.restore`,
+  `DesiredVolumeState.restore`). It is separate from the resource generation
+  because replaying an edge is a second disruption.
 
 - **Applied-nonce record** — the edges the agent has consumed for a workload,
-  stored durably in `VMManifestStore`. No record is not zero: the desired
-  nonces are **adopted** without execution so registration cannot replay old
-  disruptive actions.
+  stored durably in `VMManifestStore`. A volume's is stored beside its data, and
+  there no record does mean zero. For workloads no record is not zero: the
+  desired nonces are **adopted** without execution so registration cannot replay
+  old disruptive actions.
 
 - **Superseded** — a reboot edge consumed without execution because a later
   stop or a boot made it moot. Restore edges are never superseded; they remain

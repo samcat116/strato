@@ -1,4 +1,5 @@
 import Foundation
+import StratoShared
 import Testing
 import Vapor
 
@@ -71,6 +72,20 @@ struct ControlPlaneConfigurationTests {
             _ = try await ControlPlaneConfiguration.load(
                 environmentVariables: ["SCHEDULING_STRATEGY": "bestfit"],
                 for: .testing)
+        }
+    }
+
+    @Test("The default CPU type is a portable level, and never one vendor's model")
+    func defaultVMCPUType() async throws {
+        func load(_ environment: [String: String]) async throws -> VMCPUType {
+            try await ControlPlaneConfiguration.load(environmentVariables: environment, for: .testing)
+                .defaultVMCPUType
+        }
+        #expect(try await load([:]) == .portable(.v3))
+        #expect(try await load(["DEFAULT_VM_CPU_TYPE": "x86-64-v2"]) == .portable(.v2))
+        #expect(try await load(["DEFAULT_VM_CPU_TYPE": "host"]) == .host)
+        await #expect(throws: ControlPlaneConfigurationError.self) {
+            try await load(["DEFAULT_VM_CPU_TYPE": "EPYC-Milan"])
         }
     }
 

@@ -209,6 +209,18 @@ struct VMSpecBuilderTests {
         #expect(specWithVolumes.diskBytes == 10_737_418_240)
     }
 
+    @Test("VMSpecBuilder always names the CPU type, also when it is the host's own")
+    func cpuType() throws {
+        let vm = createTestVM()
+        #expect(vm.cpuType == .host)
+        func spec() -> VMSpec {
+            VMSpecBuilder.buildVMSpec(from: vm, image: createTestImage(), networkInterfaces: [])
+        }
+        #expect(spec().hasCpuType && spec().cpuType == "host")
+        vm.cpuType = .portable(.v3)
+        #expect(spec().requestedCPUType == .portable(.v3))
+    }
+
     // MARK: - Boot Source Tests
 
     @Test("VMSpecBuilder uses VM boot paths")

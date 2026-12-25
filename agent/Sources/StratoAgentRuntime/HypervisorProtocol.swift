@@ -156,6 +156,10 @@ public protocol HypervisorService: Actor, Sendable {
     /// the reconciliation still appears successful.
     func convergeDiskBootOrder(vmId: String, volumes: [VolumeSpec]) async throws
 
+    /// Gives a stopped persistent VM the CPU type of `spec`, before its next
+    /// start (STR-413). Required, like the disk boot order.
+    func convergeCPUType(vmId: String, spec: VMSpec) async throws
+
     /// Rewrites a stopped persistent domain with the freshly probed block
     /// policy that its next boot will use. Backends without persistent domain
     /// XML use the default no-op.
@@ -515,6 +519,8 @@ public extension HypervisorService {
     func redefineVM(vmId: String, spec: VMSpec) async throws {}
 
     func convergeDiskBootOrder(vmId: String, volumes: [VolumeSpec]) async throws {}
+
+    func convergeCPUType(vmId: String, spec: VMSpec) async throws {}
 
     func convergeDiskBlockPolicies(vmId: String, volumes: [VolumeSpec]) async throws {}
 

@@ -256,7 +256,7 @@ struct QuotaUsageAggregator {
     /// create: a query not issued here is lock time every other create in the
     /// organization does not wait for (issue #692).
     ///
-    /// Three things about what is counted:
+    /// Four things about what is counted:
     ///
     /// * **A volume is charged its desired size**, not raw
     ///   `observed_size_bytes`. Normally that is the size it asked for. A
@@ -276,6 +276,9 @@ struct QuotaUsageAggregator {
     ///   a small first report released the bound, callers could admit several
     ///   snapshots sequentially and oversubscribe the pool as they diverged.
     ///   `error` rows are excluded, matching the other two artifact families.
+    /// * **An exported copy is charged on top** (STR-12), at the volume's size
+    ///   until it is complete and then at what it stores. Its files never
+    ///   change after that, so the smaller figure is safe here.
     ///
     /// No status filter on `volumes`, deliberately: a row existing means the
     /// bytes are either asked for or not yet reclaimed. A volume being deleted
@@ -294,6 +297,7 @@ struct QuotaUsageAggregator {
             let volume_bytes: Int64
             let volume_count: Int64
             let snapshot_bytes: Int64
+            let export_bytes: Int64
             let network_count: Int64
             let load_balancer_count: Int64
         }
@@ -308,6 +312,9 @@ struct QuotaUsageAggregator {
                  FROM volume_snapshots
                  WHERE \(inScope) AND status::text <> \(bind: SnapshotStatus.error.rawValue)
                 ) AS snapshot_bytes,
+                (SELECT COALESCE(SUM(COALESCE(stored_bytes, volume_size)), 0)::bigint
+                 FROM volume_snapshot_exports
+                 WHERE \(inScope)) AS export_bytes,
                 (SELECT COUNT(*)::bigint FROM logical_networks
                  WHERE \(networkScope)) AS network_count,
                 (SELECT COUNT(*)::bigint FROM load_balancers
@@ -316,7 +323,8 @@ struct QuotaUsageAggregator {
         ).first(decoding: Totals.self)
 
         return QuotaInfrastructureTotals(
-            storageBytes: (totals?.volume_bytes ?? 0) + (totals?.snapshot_bytes ?? 0),
+            storageBytes: (totals?.volume_bytes ?? 0) + (totals?.snapshot_bytes ?? 0)
+                + (totals?.export_bytes ?? 0),
             volumeCount: Int(totals?.volume_count ?? 0),
             networkCount: Int(totals?.network_count ?? 0),
             loadBalancerCount: Int(totals?.load_balancer_count ?? 0))

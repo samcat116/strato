@@ -117,6 +117,8 @@ actor AgentMaintenanceLoop {
         try checkTickPreconditions()
         await sweepStrandedVolumeAttachments()
         try checkTickPreconditions()
+        await CephImageBaseService(app: app).sweep()
+        try checkTickPreconditions()
         await VMMigrationService(app: app).sweep(at: instant)
         try checkTickPreconditions()
         await sweepOrphanedTerminatingResources(at: instant)
@@ -126,6 +128,8 @@ actor AgentMaintenanceLoop {
         await sweepExpiredSandboxes(at: instant)
         try checkTickPreconditions()
         await SnapshotRetentionSweep.run(app: app, at: instant)
+        try checkTickPreconditions()
+        await VolumeSnapshotExportService.sweep(app: app)
         try checkTickPreconditions()
         // Image storage durability (STR-367, STR-369). Both judge time only
         // by PostgreSQL's `now()` and claim rows atomically, so every replica
@@ -300,10 +304,13 @@ actor AgentMaintenanceLoop {
             try await degradeOverdue(VolumeSnapshot.self, at: instant, on: db)
             try await degradeOverdue(VMSnapshot.self, at: instant, on: db)
             try await degradeOverdue(SandboxSnapshot.self, at: instant, on: db)
-            try await degradeOverdueNetworkFabric(
+            try await degradeOverdueSiteResource(
                 schema: LogicalNetwork.schema, resourceKind: "network", at: instant, on: db)
-            try await degradeOverdueNetworkFabric(
+            try await degradeOverdueSiteResource(
                 schema: SecurityGroup.schema, resourceKind: "security_group", at: instant, on: db)
+            try await degradeOverdueSiteResource(
+                schema: CephCluster.schema, resourceKind: "ceph_cluster", authority: "storage controller",
+                at: instant, on: db)
         } catch {
             app.logger.error("Stuck-convergence sweep failed: \(error)")
         }
@@ -529,21 +536,22 @@ actor AgentMaintenanceLoop {
         }
     }
 
-    private func degradeOverdueNetworkFabric(
+    private func degradeOverdueSiteResource(
         schema: String,
         resourceKind: String,
+        authority: String = "network authority",
         at instant: ClusterInstant,
         on db: any Database
     ) async throws {
         guard let sql = db as? any SQLDatabase else {
             throw ConvergenceWriteError.unsupportedDatabase
         }
-        struct OverdueFabricRow: Decodable {
+        struct OverdueRow: Decodable {
             let id: UUID
             let generation: Int64
             let observedGeneration: Int64
         }
-        let reason = "Timed out: the network authority did not report convergence before the deadline"
+        let reason = "Timed out: the \(authority) did not report convergence before the deadline"
         let rows = try await sql.raw(
             """
             UPDATE \(ident: schema)
@@ -555,10 +563,10 @@ actor AgentMaintenanceLoop {
               AND observed_generation < generation
             RETURNING id, generation, observed_generation AS "observedGeneration"
             """
-        ).all(decoding: OverdueFabricRow.self)
+        ).all(decoding: OverdueRow.self)
         for row in rows {
             app.logger.warning(
-                "Network fabric did not converge before its deadline; marked degraded",
+                "A site's resource did not converge before its deadline; marked degraded",
                 metadata: [
                     "resourceKind": .string(resourceKind),
                     "resourceId": .string(row.id.uuidString),

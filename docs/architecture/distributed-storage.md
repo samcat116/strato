@@ -1,9 +1,11 @@
-# Distributed Storage (Proposed)
+# Distributed Storage
 
-> **Status: design proposal, partially implemented.** The phase-1 data model
-> (`StoragePool` + `VolumeReplica`, issue #349) has shipped. Nothing else in
-> this document has. Current behavior is in [`storage.md`](./storage.md) —
-> today every volume is host-local and pinned to a single agent.
+> **Status: partially implemented.** Phases 1 to 3 below, volumes in an existing
+> Ceph cluster and live migration have shipped; [`storage.md`](./storage.md)
+> describes how they behave. Of phase 4, Strato can create a cluster (STR-157),
+> add the site's hosts and disks to it, give projects access (STR-158), replace
+> disks, take hosts out, and upgrade Ceph (STR-159). [Ceph Storage](/deployment/ceph)
+> is the operator's page.
 >
 > The choice of Ceph, and the reversal of the earlier ZFS + DRBD design, is
 > recorded in [ADR 0002](../adr/0002-ceph-for-distributed-block-storage.md).
@@ -36,7 +38,7 @@ Site "us-east-1a"
 ├── agent-3   cluster member       mon       + osd × 4   ceph client
 └── agent-4   client only                                ceph client
                     │
-                    └── RBD pool "strato-<siteId>" ── volumes as RBD images
+                    └── RBD pool "strato" ── volumes as RBD images
 ```
 
 A `Site` is already the group of agents sharing a routable underlay and one
@@ -88,13 +90,23 @@ CephCluster  (NEW)
   monEndpoints: [String]
   clientName: String                  // cephx identity, e.g. client.strato
   keyringSecretRef: String            // never the key itself
-  storageControllerAgentId: String?
-  health: { unknown, ok, warn, err }  // last observed
-  capacityBytes, usedBytes, observedAt
+  storageControllerAgentId: UUID?
+  health: { unknown, ok, warning, error }  // last observed
+  capacityBytes, usedBytes, observedAt, statusDetails
+  // managed clusters only
+  containerImage, clusterNetwork, orchestratorKey, bootstrappedAt
+  plan                                // hosts, monitors, disks, projects as asked for
+  contents                            // OSDs, pool and project identities as observed
+  generation, observedGeneration, convergencePhase, lastError, …
+
+CephClusterHost  (NEW — what each agent reports about its part)
+  clusterId, agentId
+  hostname, address, network, orchestratorKey, lastError, observedAt
+  isEnrolled, orchestratorIssue       // what the storage controller says about it
 
 StorageDevice  (NEW — physical inventory, see "Device inventory")
   id, agentId
-  devicePath, sizeBytes, model, serial, rotational
+  devicePath, stablePath, sizeBytes, model, serial, rotational
   role:  { unassigned, osd, excluded }
   state: { available, inUse, draining, faulted }
   osdId: Int?
@@ -222,32 +234,95 @@ control plane            desired state              storage controller
                           ObservedStorageState
 ```
 
-The control plane renders service specs from its own model — which agents
-are mons, which `StorageDevice` rows are OSDs — and never runs Ceph commands
-itself. The storage controller applies them. Nothing requires the control
-plane to reach into a site.
+The control plane decides what should run where from its own model — which
+agents are mons, which `StorageDevice` rows are OSDs — and never runs Ceph
+commands itself. It sends that as typed fields rather than as finished Ceph
+specs, so that an agent never applies text it can't check. The storage controller
+renders and applies the specs. Nothing requires the control plane to reach into a
+site.
 
 ### Bootstrap and host enrollment
 
-1. The control plane designates a storage controller and sends it a desired
-   state saying "bootstrap a cluster for this site."
-2. The agent runs `cephadm bootstrap --mon-ip <underlay IP>`, which creates
-   the first mon and mgr, writes `/etc/ceph/ceph.conf` and the admin
-   keyring, and generates an SSH key pair whose public half is
-   `/etc/ceph/ceph.pub`.
-3. The agent reports the fsid, mon endpoint, and `ceph.pub` back as observed
-   state. The control plane records the `CephCluster` row.
+1. An operator asks for a cluster. A site never gets one just because its hosts
+   could run it. The control plane creates the `CephCluster` row, picks the FSID,
+   designates a storage controller (`StorageControllerAuthority`) and tells it to
+   bootstrap.
+2. The agent runs `cephadm bootstrap` with that FSID on its tunnel address, which
+   creates the first mon and mgr, writes `/etc/ceph/ceph.conf` and the admin
+   keyring, and generates the orchestrator's SSH key pair.
+3. The agent reports the mon endpoint, the public key and Ceph's health as
+   observed state.
 4. Every other member agent receives `ceph.pub` in its next desired-state
    sync and installs it into root's `authorized_keys`. This is the
    intra-site trust path ADR 0002 calls out: agents authorize each other,
    and the control plane distributes the key but never holds an SSH session.
 5. The controller runs `ceph orch host add <host> <ip>` for each member that
-   has confirmed key installation, then applies mon/mgr/OSD specs.
+   has confirmed key installation, then applies the monitor and OSD specs.
+
+**Never two clusters, never lost data.** A bootstrap takes minutes, and the agent
+can restart or the operator can pick another controller meanwhile. Three rules
+keep that safe:
+
+- `needs_bootstrap` is true only until the control plane has seen the cluster.
+  After that no host creates one, whatever it finds on its disk.
+- Choosing another controller before that gives the cluster a new FSID, so a late
+  report from the first host can't be taken for the new one.
+- The agent keeps a record of its attempt in
+  `/var/lib/strato/ceph-cluster/bootstrap.json`. It removes a cluster only when
+  the record says that it made that cluster and that the control plane never saw
+  it. Disks are added only to a cluster that it has seen, so what is removed has
+  never held data.
+
+### What the cluster is made of
+
+`CephClusterPlan` says which hosts belong to the cluster, which of them run
+monitors, which disks are Ceph's, and which projects have an identity. The control
+plane computes it again whenever a host reports, a disk is marked, or a project's
+access changes. Only a different plan gives the cluster a new generation.
+
+- **Hosts** join once root there accepts the orchestrator's key and the host lacks
+  nothing. They stay when they are offline, because their daemons and data are
+  still part of the cluster. Ceph knows hosts by name, so of two with the same name
+  only the first joins, and the other one says why.
+- **Monitors**: three once three hosts belong to the cluster, one before that. Two
+  would be worse than one, because both would have to run. They stay where they are
+  when more hosts join. The storage controller always has one. Every monitor host
+  gets the admin keyring, so any of them can take over as storage controller. Its
+  monitor's key would open the cluster anyway.
+- **Disks**: one OSD spec for each host, with the `/dev/disk/by-id` paths of its
+  marked disks. Only disks that are present are listed: a path that is missing makes
+  Ceph skip the whole host. A path that disappears from a spec doesn't remove its
+  OSD.
+- **The pool** `strato` is created once three hosts have a disk, with three copies on
+  different hosts. Fewer hosts couldn't take any writes. All projects share it, each
+  in a namespace of its own.
+- **Projects**: the control plane makes each key, stores it encrypted, and sends it to
+  the storage controller, which imports it. Volumes are refused until the storage
+  controller reports the identity by name. That doesn't depend on the generation, so
+  a disk that can't be prepared doesn't lock new projects out. An identity that is no
+  longer wanted is removed from Ceph. Its namespace stays.
+
+The storage controller compares the cluster with what is wanted after every change,
+every 15 seconds while Ceph is still busy, and every 10 minutes otherwise. It looks
+at health and usage every 30 seconds. What fails for one host doesn't hold up the
+rest.
+
+**Project keys are for AES-128.** Ceph 20.2.4 and 19.2.6 introduced `aes256k` keys
+because the older kind can be tampered with (CVE-2025-30156), and new clusters accept
+only those. The hosts' own librbd can't read them on Ubuntu 26.04 (20.2.0), so the
+storage controller also allows `aes` once the first project gets access, and mutes the
+three warnings that Ceph then shows. The daemons' keys and the tickets they accept
+stay `aes256k`, which is what stops the forging of tickets that made the flaw serious.
+When all hosts' libraries can read the newer keys, projects should get them.
 
 Members must satisfy cephadm's host requirements — systemd, podman or
-docker, LVM2, python3, and working time sync. These belong in the existing
-`HostPreflight` checks, reported as capability, so a site cannot be
-configured for Ceph on hosts that cannot run it.
+docker, LVM2, python3, working time sync — and let root in over SSH with a key.
+The agent reports what is missing as the `ceph_cluster` dependency, so a site
+cannot be configured for Ceph on hosts that cannot run it.
+
+The agent runs `ceph` in a container of the cluster's own version (`cephadm
+shell`) and not the host's copy. New clusters use `aes256k` keys, which clients
+before 20.2.4 and 19.2.6 can't read, and Ubuntu 26.04 ships 20.2.0.
 
 ### Device inventory
 
@@ -260,21 +335,45 @@ follows `/dev/sdb` onto a different physical disk is a data-loss bug.
 
 ### Day two
 
-The parts that are easy to leave out of a design and impossible to leave out
-of an operable system:
+What leaves the cluster is part of the plan like what is in it: `departures`
+(hosts), `removals` (disks) and `upgrade`. The storage controller carries them out and
+the control plane takes them off the plan once Ceph no longer knows the host or disk.
+Until then all of it can be called off. An operator starts each of them. Strato never
+removes anything because it looks broken.
 
-- **Disk replacement** — `ceph orch osd rm <id> --replace` keeps the OSD ID
-  reserved for the new disk; the `StorageDevice` row moves to `faulted` and
-  its replacement to `osd`.
-- **Node decommission** — `ceph orch host drain <host>` before a site
-  removes an agent, and `Site.status = draining` should stop OSD growth.
-- **Near-full** — Ceph stops accepting writes at `full_ratio`. The control
-  plane surfaces observed usage and refuses new volume placement at the
-  nearfull ratio (`CephCapacityAdmission`, STR-163), rather than letting a
-  create fail at the agent. Recording that observation is still to be built.
-- **Upgrades** — `ceph orch upgrade start --image <version>` is staged and
-  resumable; cluster version belongs alongside the existing agent
-  auto-update story (`agent-updates.md`).
+- **A disk that works** goes with `ceph orch osd rm <id> --zap`, and `--replace` when it
+  gets a successor. Its path leaves the OSD spec at the same moment, or cephadm would
+  take the erased disk right back.
+- **A disk whose OSD is down** can't go that way. The orchestrator waits for `ceph osd
+  safe-to-destroy`, which is false until all copies are back, and with three hosts and
+  three copies there is no place for them without this disk. So the storage controller
+  uses `ceph osd destroy` (or `purge` without a successor), as soon as every placement
+  group is available without the disk. A destroyed OSD keeps its number, which cephadm
+  gives to the next disk of the same host. The `StorageDevice` row becomes `faulted` and
+  stays so until its agent sees the disk empty.
+- **Room.** Strato refuses to empty disks when the rest can't hold the data. That isn't a
+  question of the sum: a host holds one copy of anything at most, so each of the
+  remaining hosts counts with a third of the data or with 85% of its disks, whichever is
+  less. A disk that is down needs no room, as its copies are missing anyway.
+- **Hosts** go with `ceph orch host drain` and `host rm`. One that is lost goes with
+  `host rm --offline --force`, only while its agent and Ceph both see it offline and all
+  data is available without it. Its agent keeps the orchestrator's key until the host is
+  out, and removes it then (`is_excluded`). An agent whose host is in the cluster can't
+  be removed or change its site.
+- **`Site.status`** other than `active` freezes growth: hosts and disks that are in the
+  plan stay, and no others join.
+- **Near-full.** New storage is refused from 85% on, of the whole cluster or of any one
+  disk (`OSD_NEARFULL`, `OSD_BACKFILLFULL`, `OSD_FULL`). See `CephCapacityAdmission`.
+- **Recovery.** `ceph status` says how many copies are missing or in the wrong place.
+  The control plane passes that on. A change that moves data has no fixed time limit: its
+  deadline moves for as long as the storage controller reports that it works on it.
+- **Upgrades** are the operator's decision, and not part of the agents'
+  [automatic updates](/architecture/agent-updates). An agent can go back to its last
+  version when an update fails, and Ceph can't. A new Ceph version can also need newer
+  clients on the hosts. `ceph orch upgrade` does the staging, and needs a second manager to
+  stand in. The image becomes the cluster's own once every daemon runs it. A host that goes
+  away stops an upgrade, and Ceph may call it offline long after it is back. Trying again
+  therefore changes to another manager first, which looks at the hosts anew.
 
 ## Security boundaries
 
@@ -329,15 +428,25 @@ pool the VM's volumes live in" filter.
 `DesiredVMState`, generation-guarded and level-triggered:
 
 ```swift
-struct DesiredStorageState {
-    let siteId: UUID
-    let role: { none, client, member, controller }
-    let cluster: CephClusterConfig?   // fsid, mons, client keyring ref
-    let sshPublicKey: String?         // for members, to authorize
-    let serviceSpecs: [CephServiceSpec]?   // controller only
+struct DesiredCephCluster {           // absent: no managed cluster here
+    let clusterId: UUID
+    let fsid: UUID
     let generation: Int64
+    let orchestratorKey: String?      // SSH public key to authorize
+    let controller: DesiredCephController?   // the storage controller only
+}
+struct DesiredCephController {
+    let containerImage: String
+    let clusterNetwork: String?
+    let needsBootstrap: Bool
+    let hosts: [DesiredCephHost]      // name, address, network, monitor, disks
+    let pool: DesiredCephPool?
+    let clients: [DesiredCephClient]  // name, namespace, key
 }
 ```
+
+Every agent of the site that has the protocol capability is a member. Whether an
+agent is a client of a cluster stays with the volumes it is sent.
 
 Note what this *does not* carry: per-volume region state. The DRBD design
 needed `DesiredRegionState` per volume because Strato owned replica
@@ -364,25 +473,55 @@ two boundaries rather than adding imperative `volume_*` RPCs back.
 
 ## Images on RBD
 
-Ceph changes the image path for the better. Instead of every agent
-downloading and copying an image per VM:
+An image is written to a Ceph pool once, and every boot disk and
+image-sourced volume there is a copy-on-write clone of it (STR-160,
+[ADR 0020](../adr/0020-ceph-volumes-clone-one-image-base.md)). Create time no
+longer depends on the image's size, and a clone stores only its own writes.
+`ImageCacheService` still serves `local` pools, the one import into each Ceph
+pool, and Firecracker artifacts that are not disk images (kernel, initramfs).
 
-1. Import the image once into the site's RBD pool as a base image.
-2. Snapshot it and `rbd snap protect` the snapshot.
-3. Every VM boot disk is `rbd clone` of that snapshot — instant, COW,
-   consuming only its own writes.
+The stored copy is an **image base**: a row in `ceph_image_bases` for one
+storage pool and one image artifact. A Strato pool belongs to one project in
+one site, so a base in one site or project says nothing about another.
 
-That removes the per-agent `ImageCacheService` copy from VM create on Ceph
-pools, and makes create latency independent of image size. The existing
-cache stays for `local` pools and for Firecracker artifacts that are not
-disk images (kernel, initramfs).
+1. The first volume made from an artifact creates the row
+   (`CephImageBaseService`). It is placed on an online agent of the site that
+   reaches the pool and offers the `storage/ceph-image-base-v1` capability.
+2. That agent sees the base as an ordinary volume with an image source that is
+   never attached. It downloads the artifact through the same grant-scoped route
+   as any other import and writes `strato-volume-<base id>`.
+3. A volume's desired source names the base in `image_base_volume_id`. Its agent
+   protects the base's `strato-base` snapshot and clones it. Until the base is
+   there the volume waits, without using up an attempt. When the import
+   finishes, the control plane sets `image_base_ready` and wakes the volume's
+   agent. The flag exists to change the payload: without it, the agent's poll
+   would answer `304` and the volume would wait for the next full fetch.
 
-Two consequences to design for: a protected base snapshot cannot be deleted
-while clones exist (image deletion must either refuse or `rbd flatten` the
-children), and the import needs somewhere to run — the storage controller is
-the natural place, driven by the same grant-scoped download route agents
-already use (`storage.md`, "Why agents still fetch through the control
-plane").
+A base only makes creates faster, so nothing depends on having one. If its
+import fails, or no online agent can do it, the control plane stops naming it
+and each volume imports the image itself. The next new volume retries a failed
+base. An agent without the capability ignores the field and imports.
+
+**Deleting an image** never fails because of its clones and never copies data.
+The base's row turns `absent` once its artifact is gone. If the base still has
+clones, the agent renames it to `strato-retired-<base id>`, which librbd's
+clones follow, and removes it after the last clone is deleted. Until then it
+takes space in the pool although the image is gone. The row goes only when an
+agent confirms the removal.
+
+**Leaving a pool** (deleting a project's access, or pointing it at another pool
+or namespace) first removes the bases, and answers `409` while an agent is at
+it. If no agent has managed it after two minutes, for example because the
+operator has already revoked the key, the images stay in the namespace and the
+control plane logs their names.
+
+Bases are charged to no quota and appear in no list. An unused base stays for as
+long as its image does.
+
+To test against a real cluster, set `STRATO_TEST_CEPH_LAB` to a directory with
+`ceph.conf` and `p1.keyring`, whose user `client.p1` may use namespace `p1` of
+the pool `strato`, and run `swift test --package-path agent --filter
+CephRBDCluster`. The namespace must be empty.
 
 Separately, and independently of the block work: Ceph RGW speaks S3, so it
 can back `ImageObjectStore`'s existing `s3` mode with no code change. Offering
@@ -391,21 +530,54 @@ buckets to tenants through RGW is decided in
 
 ## Snapshots and backup
 
-RBD snapshots are instant, cheap, and — unlike qcow2 overlays — safe on an
-**attached** image. That lifts the detached-only restriction (#747) for Ceph
-pools; the restriction was never about snapshots being hard, it was about
-the overlay reading through to a base the guest kept writing.
+An RBD snapshot freezes one moment of an image in constant time, also while a
+guest writes it. The detached-only rule for snapshots (#747) and the
+stopped-VM rule for clones therefore apply only to `local` pools (STR-12).
 
-What follows:
+A copy of a volume in use is **crash-consistent**: it holds what a disk would
+after a power loss. Journaling filesystems and databases recover from that, but
+writes the guest had not flushed are missing. Strato does not freeze the guest's
+filesystems first. A snapshot covers one volume, so two volumes of one VM are
+frozen at two different moments.
 
-- **Snapshot** — `rbd snap create`, per volume, no overlay chain.
-- **Clone** — `rbd clone` from a protected snapshot, instant, replacing the
-  `qemu-img convert` that requires a quiesced source (`canClone`).
-- **Restore** — `rbd snap rollback`, which finally gives the modeled-but-
-  unimplemented `.restoring` status an agent operation behind it (#352).
-- **Off-node backup** — `rbd export-diff` / `import-diff` to S3-compatible
-  storage, incremental after the first full export. This closes the "the
-  agent dies and its snapshots die with it" gap for good.
+- **Snapshot**: `rbd snap create`. Whoever holds the image's exclusive lock takes
+  the snapshot between two writes, so it needs no help from the hypervisor
+  driver.
+- **Clone**: a protected snapshot `strato-clone-<target id>` of the source, and
+  an `rbd clone` of it. Nothing is copied, so the time does not depend on the
+  size, and the clone stores only its own writes. An agent says it does this with
+  the `storage/ceph-live-clone-v1` capability. With an older agent, the API still
+  asks for the source's VM to be shut down.
+
+A clone reads unchanged blocks through its source. Deleting the source follows
+the rule for images: it is renamed to `strato-retired-<id>` and removed after its
+last clone. Deleting a clone removes the source's snapshot for it; a small object
+`strato-clone-marker-<target id>` remembers which source that is. When a clone
+goes, its marker is first renamed to `strato-released-marker-<target id>`. If the
+agent stops before it has removed the source's snapshot, the next deletion in the
+namespace finds that name and finishes. A clone with more than five
+ancestors is flattened before it appears, because krbd follows at most 16 and
+every ancestor takes space until its last clone is gone. Such a full copy needs
+neither the source's snapshot nor the marker, so both are removed at once.
+
+During an upgrade, an agent from before STR-12 can't delete a volume that has
+clones. The deletion waits until the agent is upgraded or the clones are gone.
+
+**Restore** puts a volume's data back to one of its snapshots, with
+`rbd snap rollback`. Unlike a snapshot or a clone it copies data, so it takes
+longer the larger the volume is, and the VM must be shut down. `local` pools
+support it too; the rules that both share are in
+[storage.md](storage.md#restoring-a-volume-from-a-snapshot). A rollback also
+takes back the size that the volume had, so the agent grows it again afterwards.
+A rollback that is cut short leaves a mix of old and restored data. The agent
+does it again, and keeps the VM off until it has finished.
+
+**Export** copies a snapshot to the control plane's object storage, with
+`rbd export-diff`. After a volume's first export, only what changed since the
+last exported snapshot is copied. A new volume in any pool, also in another
+site or in a `local` pool, can be made from the copy. The rules that both pool
+modes share are in
+[storage.md](storage.md#exporting-a-snapshot-to-object-storage).
 
 Full-VM **checkpoints** (`storage.md`, "Full-VM checkpoints") are a separate
 mechanism and stay QEMU-internal for now. They are pinned to the agent that
@@ -427,7 +599,7 @@ compute-side problem. [ADR 0015](../adr/0015-agents-migrate-vms-directly.md)
 records the design; in short:
 
 1. The scheduler picks a target agent in the site that reaches every pool the
-   VM uses, has the same CPU model and has room.
+   VM uses, can run the VM's [CPU type](../guide/cpu-types.md) and has room.
 2. The source agent connects to the target agent directly, over mTLS pinned to
    the identity the control plane named, and offers the VM.
 3. QEMU on the target opens the *same* RBD images with the target's own Ceph
@@ -467,7 +639,7 @@ path is where all the value is.
    operations above.
 5. **RBD-native images and snapshots.** Base image + protected snapshot +
    COW clone boot disks; snapshots on attached volumes; restore; export to
-   object storage.
+   object storage. Done (STR-160, STR-12).
 6. **Live migration** (#353), then the Kubernetes CSI driver (#626).
 
 ## Non-goals and cost

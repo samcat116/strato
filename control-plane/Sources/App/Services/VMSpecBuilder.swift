@@ -300,7 +300,8 @@ struct VMSpecBuilder {
             userData: vm.userData,
             metadataSource: vm.metadataSource,
             resourceClass: vm.resourceClass,
-            admittedReservation: vm.admittedReservation
+            admittedReservation: vm.admittedReservation,
+            cpuType: vm.cpuType
         )
     }
 

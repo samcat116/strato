@@ -104,6 +104,87 @@ struct FileSystemSnapshotIndependenceTests {
         #expect(QemuTools.reads(volume.path, format: "qcow2", pattern: 0xEE, at: "0"))
     }
 
+    @Test(
+        "Restoring a snapshot brings back its data once, at the size the volume has now",
+        arguments: [DiskFormat.raw, DiskFormat.qcow2])
+    func restore(format: DiskFormat) async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let backend = makeBackend(root: root)
+        let volume = try await makeMarkedVolume(backend, format: format)
+        _ = try await backend.createSnapshot(
+            volumeId: volume.id, snapshotId: "first", attachment: volume.attachment)
+        try QemuTools.io(volume.path, format: format.protocolValue, "write -P 0xbb 0 64k")
+        let second = try await backend.createSnapshot(
+            volumeId: volume.id, snapshotId: "second", attachment: volume.attachment)
+        try await backend.resizeVolume(attachment: volume.attachment, newSizeBytes: 2 * Self.volumeBytes)
+        func restore(_ snapshot: String, generation: Int64) async throws {
+            try await backend.restoreSnapshot(
+                volumeId: volume.id, snapshotId: snapshot, attachment: volume.attachment,
+                sizeBytes: 2 * Self.volumeBytes, generation: generation)
+        }
+        #expect(try await backend.restoredGeneration(volumeId: volume.id) == 0)
+
+        try await restore("first", generation: 1)
+
+        #expect(QemuTools.reads(volume.path, format: format.protocolValue, pattern: 0xAA, at: "0"))
+        #expect(QemuTools.reads(volume.path, format: format.protocolValue, pattern: 0xCC, at: "1M"))
+        #expect(try await backend.volumeInfo(attachment: volume.attachment).virtualSize == 2 * Self.volumeBytes)
+        #expect(QemuTools.reads(second, pattern: 0xBB, at: "0"))
+        // Another backend stands in for the agent after a restart.
+        #expect(try await makeBackend(root: root).restoredGeneration(volumeId: volume.id) == 1)
+
+        // Its VM wrote the volume again. A repeat of the same request keeps that.
+        try QemuTools.io(volume.path, format: format.protocolValue, "write -P 0xee 0 64k")
+        try await restore("first", generation: 1)
+        #expect(QemuTools.reads(volume.path, format: format.protocolValue, pattern: 0xEE, at: "0"))
+        try await restore("second", generation: 2)
+        #expect(QemuTools.reads(volume.path, format: format.protocolValue, pattern: 0xBB, at: "0"))
+    }
+
+    @Test("A disk that Strato took over is restored under both of its names")
+    func restoreAdoptedDisk() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let backend = makeBackend(root: root)
+        let legacyPath = "\(root)/legacy-disk.qcow2"
+        try QemuTools.run(QemuTools.qemuImg, ["create", "-f", "qcow2", legacyPath, "\(Self.volumeBytes)"])
+        try QemuTools.io(legacyPath, format: "qcow2", "write -P 0xaa 0 64k")
+        let id = UUID().uuidString
+        let volume = try await backend.adoptVolume(volumeId: id, existingPath: legacyPath, format: .qcow2)
+        _ = try await backend.createSnapshot(volumeId: id, snapshotId: "snap-1", attachment: volume)
+        try QemuTools.io(legacyPath, format: "qcow2", "write -P 0xbb 0 64k")
+
+        try await backend.restoreSnapshot(
+            volumeId: id, snapshotId: "snap-1", attachment: volume, sizeBytes: Self.volumeBytes, generation: 1)
+
+        #expect(QemuTools.reads(legacyPath, pattern: 0xAA, at: "0"))
+        try await backend.deleteVolume(volumeId: id)
+        #expect(!FileManager.default.fileExists(atPath: legacyPath))
+    }
+
+    @Test("A restore that can't finish leaves the volume as it was")
+    func failedRestore() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let backend = makeBackend(root: root)
+        let volume = try await makeMarkedVolume(backend, format: .qcow2)
+        let snapshot = try await backend.createSnapshot(
+            volumeId: volume.id, snapshotId: "snap-1", attachment: volume.attachment)
+        try QemuTools.io(volume.path, format: "qcow2", "write -P 0xbb 0 64k")
+        try Data("not an image".utf8).write(to: URL(fileURLWithPath: snapshot))
+
+        for name in ["snap-1", "missing"] {
+            await #expect(throws: (any Error).self) {
+                try await backend.restoreSnapshot(
+                    volumeId: volume.id, snapshotId: name, attachment: volume.attachment,
+                    sizeBytes: Self.volumeBytes, generation: 1)
+            }
+        }
+        #expect(QemuTools.reads(volume.path, pattern: 0xBB, at: "0"))
+        #expect(try await backend.restoredGeneration(volumeId: volume.id) == 0)
+    }
+
     /// A capture whose inventory record was lost is re-driven. It must hand
     /// back the published artifact unchanged, even though the volume has
     /// been written in between.

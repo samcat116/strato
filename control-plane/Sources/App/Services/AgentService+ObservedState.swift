@@ -263,6 +263,27 @@ extension AgentService {
             }
         }
 
+        if let ceph = report.optionalCephCluster {
+            do {
+                if try await ManagedCephCluster.record(ceph, from: agent, at: instant, on: db) {
+                    await syncDesiredStateToFleet()
+                }
+            } catch {
+                app.logger.error(
+                    "Failed to record what an agent reported about its site's Ceph cluster: \(error)",
+                    metadata: ["strato.agent.id": .string(report.agentID)])
+            }
+        }
+        if let ceph = report.optionalCephObserver {
+            do {
+                try await ExternalCephObserver.record(ceph, from: agent, at: instant, on: db)
+            } catch {
+                app.logger.error(
+                    "Failed to record a look at an external Ceph cluster: \(error)",
+                    metadata: ["strato.agent.id": .string(report.agentID)])
+            }
+        }
+
         do {
             let outcome = try await app.observedStateApplier.apply(report, at: instant, on: db)
             if (!report.hasManifestStatus || report.manifestStatus.inventoryComplete),

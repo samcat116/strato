@@ -119,6 +119,22 @@ export const volumesApi = {
     }, signal);
   },
 
+  restoreSnapshot(
+    volumeId: string, snapshotId: string, idempotencyKey?: string
+  ): Promise<AcceptedMutation<Volume>> {
+    return api.post<AcceptedMutation<Volume>>(
+      `/api/volumes/${volumeId}/snapshots/${snapshotId}/restore`, undefined, undefined, idempotencyKey
+    );
+  },
+
+  exportSnapshot(
+    volumeId: string, snapshotId: string, idempotencyKey?: string
+  ): Promise<AcceptedMutation<VolumeSnapshot>> {
+    return api.post<AcceptedMutation<VolumeSnapshot>>(
+      `/api/volumes/${volumeId}/snapshots/${snapshotId}/export`, undefined, undefined, idempotencyKey
+    );
+  },
+
   deleteSnapshot(
     volumeId: string,
     snapshotId: string,

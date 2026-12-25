@@ -51,6 +51,7 @@ HARNESS="$WORK_DIR/harness.sh"
   extract_function version_ge
   extract_function render_spire_guest_identity_config
   extract_function apt_packages
+  extract_function install_deps
   extract_function check_uplink_flags
   extract_function write_host_uplink
   extract_function setup_frr
@@ -403,11 +404,28 @@ ARCH=x86_64
 NETWORK_MODE=user
 # shellcheck disable=SC2034  # read by apt_packages, sourced from install.sh
 INSTALL_TELEMETRY=0
+# shellcheck disable=SC2034  # read by apt_packages, sourced from install.sh
+CEPH_CLUSTER=0
 PACKAGES="$(apt_packages)"
 check "ceph-common is installed exactly once" 1 \
   "$(printf '%s\n' "$PACKAGES" | grep -cx ceph-common)"
 check "namespaced RBD keeps its separate libvirt 11.6 floor" 1 \
   "$(grep -c '^LIBVIRT_NAMESPACED_RBD_MIN_VERSION="11.6.0"$' "$INSTALL_SH")"
+
+check "a host runs no Ceph daemons unless asked to" 0 "$(printf '%s\n' "$PACKAGES" | grep -cx cephadm)"
+CEPH_CLUSTER=1
+check "a host for the site's cluster gets what cephadm needs" "cephadm podman lvm2 chrony openssh-server" \
+  "$(apt_packages | grep -xE 'cephadm|podman|lvm2|chrony|openssh-server' | xargs)"
+INSTALLED="$(
+  # shellcheck disable=SC2034  # read by install_deps, sourced from install.sh
+  INSTALL_DEPS=1
+  apt-get() { echo "$*"; }
+  install_deps
+)"
+check "cephadm doesn't bring Docker along" "-q install -y --no-install-recommends cephadm" \
+  "$(printf '%s\n' "$INSTALLED" | grep -w cephadm)"
+# shellcheck disable=SC2034  # read by apt_packages, sourced from install.sh
+CEPH_CLUSTER=0
 
 check "a node without SDN gets no FRR" 0 "$(printf '%s\n' "$PACKAGES" | grep -c frr)"
 # shellcheck disable=SC2034  # read by functions sourced from install.sh

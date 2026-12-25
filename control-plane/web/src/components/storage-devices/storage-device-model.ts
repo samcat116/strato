@@ -24,7 +24,7 @@ export interface StorageSiteGroup {
 }
 
 export const osdSelectionWarning =
-  "Future Ceph OSD provisioning may erase all data on this disk. This selection does not format or modify the disk now.";
+  "If Strato runs a Ceph cluster at this site, Ceph takes the disk right away and erases it. Otherwise it does so as soon as Strato creates one.";
 
 export function groupStorageDevices(
   devices: StorageDevice[],

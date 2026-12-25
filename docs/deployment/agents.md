@@ -223,6 +223,8 @@ Useful flags (`--help` lists them all):
   uses, and grants strato-agent access to every SVID in the node's SPIRE cache.
   [Certificates for VMs and sandboxes](/deployment/guest-identity) don't need it.
 - `--no-telemetry` — skip the host telemetry stack
+- `--ceph-cluster` — also install what the host needs to run a part of the site's
+  [Ceph cluster](/deployment/ceph): cephadm, Podman, LVM2, chrony and an SSH server
 - `--uplink-link`, `--uplink-loopback`, `--uplink-loopback6` and
   `--uplink-as-number` — set up a [host with only routed links](#hosts-with-only-routed-links)
 
@@ -801,7 +803,8 @@ are in a Ceph pool. The two agents talk to each other directly:
   It defaults to the OVN encapsulation IP and port 16510.
 - `live_migration = false` takes a host out of consideration. It is on by
   default.
-- Both hosts need the same CPU model, because VMs run with the host's own.
+- Both hosts need a CPU from the same vendor, and the target has to offer the
+  VM's [CPU type](/guide/cpu-types). A VM of type `host` needs the same CPU model.
 
 Move a VM from its page, or with `strato vm migrate <vm> [--to <agent>]`. The
 role `operator` allows it (`vm:migrate`); naming a target also takes
