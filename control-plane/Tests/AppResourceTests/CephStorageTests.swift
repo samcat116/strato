@@ -339,6 +339,7 @@ final class CephStorageTests {
             for volumeID in [first, second] {
                 let desired = try #require(await desiredVolume(fixture, volumeID, agentID: agentID))
                 #expect(desired.source.imageBaseVolumeID == baseID.uuidString)
+                #expect(!desired.source.imageBaseReady)
             }
 
             // Users see only the volumes they made.
@@ -349,11 +350,19 @@ final class CephStorageTests {
                 #expect(!response.body.string.contains(baseID.uuidString))
             }
 
+            // An unchanged payload answers an agent's poll with 304, so the
+            // finished import has to change it for the volumes that wait.
+            let assembler = fixture.app.desiredStateAssembler
+            let waiting = try DesiredStateDigest.digest(of: await assembler.assemble(agentId: agentID))
+            #expect(try DesiredStateDigest.digest(of: await assembler.assemble(agentId: agentID)) == waiting)
             _ = try await fixture.app.observedStateApplier.apply(
                 report(
                     agentId: agentID,
                     volumes: [ObservedVolumeState(volumeId: baseID, present: true, observedGeneration: 1)]))
             #expect(try await onlyImageBase(fixture).ready)
+            #expect(try DesiredStateDigest.digest(of: await assembler.assemble(agentId: agentID)) != waiting)
+            let desired = try #require(await desiredVolume(fixture, first, agentID: agentID))
+            #expect(desired.source.imageBaseReady)
         }
     }
 

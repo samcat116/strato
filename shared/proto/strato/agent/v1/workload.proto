@@ -1943,6 +1943,12 @@ message DesiredVolumeSource {
   // Optional:
   // Format: uuid.
   optional string image_base_volume_id = 7;
+  // Present with `image_base_volume_id`: whether the importing agent reported
+  // the base finished. Agents don't need to read it, since the pool itself shows
+  // whether the base is there. It makes the payload differ once the import
+  // ends, so that an agent whose volume waits receives it instead of `304`.
+  // Optional:
+  optional bool image_base_ready = 9;
 }
 
 // One volume's authoritative desired state (ADR 0001 stage 5, STR-148).
