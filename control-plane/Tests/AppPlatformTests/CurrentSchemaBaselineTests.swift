@@ -180,10 +180,10 @@ struct CurrentSchemaBaselineTests {
             // STR-457 changes the delete rule of one load_balancer_backends
             // foreign key and adds nothing.
             // The network ports of hosts add one agents column.
-            // STR-160 adds one table (nine columns, primary key, two foreign
+            // STR-160 adds one table (ten columns, primary key, two foreign
             // keys, a unique constraint, a check and an agent index).
             #expect(upgradedCounts.tables == 90)
-            #expect(upgradedCounts.columns == 1182)
+            #expect(upgradedCounts.columns == 1183)
             #expect(upgradedCounts.constraints == 420)
             #expect(upgradedCounts.indexes == 276)
             #expect(upgradedCounts.enums == baselineCounts.enums)

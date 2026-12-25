@@ -532,8 +532,10 @@ final class CephStorageTests {
         }
     }
 
-    @Test("A project leaves a Ceph pool only after its stored images are removed")
-    func accessDeletionRemovesImageBases() async throws {
+    @Test(
+        "A project leaves a Ceph pool only after its stored images are removed, or can't be",
+        arguments: [true, false])
+    func accessDeletionRemovesImageBases(agentReportsFailure: Bool) async throws {
         try await withFixture { fixture in
             let (poolID, image, agentID) = try await imageBaseFixture(fixture)
             let volumeID = try await createImageVolume(fixture, name: "first", image: image, poolID: poolID)
@@ -556,15 +558,23 @@ final class CephStorageTests {
             #expect(try await deleteAccess() == .conflict)
             #expect(try await onlyImageBase(fixture).desiredStatus == .absent)
 
-            // The key is already revoked, so the agent can't remove it.
-            _ = try await fixture.app.observedStateApplier.apply(
-                report(
-                    agentId: agentID,
-                    volumes: [
-                        ObservedVolumeState(
-                            volumeId: baseID, present: true, observedGeneration: 1,
-                            lastError: "Operation not permitted", failedGeneration: 2)
-                    ]))
+            // The key is already revoked, so the agent can't remove it. It may
+            // not even be able to look, and then it reports nothing.
+            if agentReportsFailure {
+                _ = try await fixture.app.observedStateApplier.apply(
+                    report(
+                        agentId: agentID,
+                        volumes: [
+                            ObservedVolumeState(
+                                volumeId: baseID, present: true, observedGeneration: 1,
+                                lastError: "Operation not permitted", failedGeneration: 2)
+                        ]))
+            } else {
+                let base = try await onlyImageBase(fixture)
+                let requestedAt = try #require(base.removalRequestedAt)
+                base.removalRequestedAt = requestedAt - CephImageBaseService.removalTimeLimit
+                try await base.save(on: fixture.app.db)
+            }
             #expect(try await deleteAccess() == .noContent)
             #expect(try await CephImageBase.query(on: fixture.app.db).count() == 0)
         }
