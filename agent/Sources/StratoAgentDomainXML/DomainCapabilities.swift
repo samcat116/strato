@@ -9,11 +9,11 @@ import FoundationXML
 ///
 /// Two questions are asked of it: which CPU models can a guest have (STR-413),
 /// and can this node back a guest vTPM (issue #565)? The second used to be
-/// answered by looking for an `swtpm` binary at a
-/// configured path, which was the right question while the agent supervised
-/// swtpm itself. It no longer does — libvirt starts and supervises one per
-/// domain from the `<tpm>` element (STR-136) — so the fact that matters is
-/// whether *libvirtd* can, which is exactly what it reports here:
+/// answered by looking for an `swtpm` binary at a configured path, which was
+/// the right question while the agent supervised swtpm itself. It no longer
+/// does — libvirt starts and supervises one per domain from the `<tpm>` element
+/// (STR-136) — so the fact that matters is whether *libvirtd* can, which is
+/// exactly what it reports here:
 ///
 /// ```xml
 /// <domainCapabilities>
