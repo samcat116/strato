@@ -70,8 +70,8 @@ coverage. The workflows below do not repeat them.
 Runs on pull requests, for what Dagger does not cover:
 - Shell scripts (`deploy/agent/**`, `deploy/compose/**/*.sh`): syntax, shellcheck
   and behavioral tests, including a real handshake with the Compose Envoy config
-- Homebrew formula: render the template, then install the last stable release's
-  formula on macOS
+- Homebrew formula: render the template, then install the formula of the last
+  stable release that has every CLI file, on macOS
 - `Package.resolved` macOS drift check (`macos-15`, ~90s, compiles nothing) —
   the one gating step of the deleted macOS agent job. The manifest gates
   Linux-only products with `.when(platforms:)` rather than `#if os(Linux)`, so
@@ -238,7 +238,8 @@ Used for:
 - Release ARM64 Swift binaries + Docker images (`ubuntu-24.04-arm`; the arm64
   Swift build runs inside the pinned `swift:6.4.0-noble` container so it links
   against the same runtime the Dockerfiles ship)
-- macOS binary builds (`macos-15`, with the Swift 6.4.0 release toolchain)
+- macOS binary builds (`macos-26`, whose default Xcode has the macOS 26 SDK that
+  swift-certificates needs, with the Swift 6.4.0 release toolchain)
 
 This hybrid approach:
 - Lets Swift jobs scale out on the ARC runner set instead of queueing on one machine

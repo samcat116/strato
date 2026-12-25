@@ -1993,10 +1993,12 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Attach a floating IP to a VM NIC
-         * @description Requires `update` on the floating IP and on the VM. Refused with `400` when the two belong to different projects — the status every cross-project refusal answers with.
+         * Attach a floating IP to a VM NIC or a load balancer
+         * @description Name exactly one target: `vmId`, or `loadBalancerId` to send traffic to the load balancer's virtual IP.
          *
-         *     A `vmId` this caller cannot reach is answered `404`, whether no such VM exists or the caller merely lacks `update` on it: the two are deliberately indistinguishable, so the endpoint cannot be used to probe which VM ids exist. `403` on this endpoint therefore refers to the floating IP, never to the VM.
+         *     Requires `update` on the floating IP and on the target. Refused with `400` when the two belong to different projects — the status every cross-project refusal answers with. Refused with `409` unless the target's network has external access and is at the pool's site.
+         *
+         *     A `vmId` this caller cannot reach is answered `404`, whether no such VM exists or the caller merely lacks `update` on it: the two are deliberately indistinguishable, so the endpoint cannot be used to probe which VM ids exist. `403` on this endpoint therefore refers to the floating IP or the load balancer, never to the VM.
          */
         post: operations["attachFloatingIP"];
         delete?: never;
@@ -2017,7 +2019,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Detach a floating IP from its VM NIC */
+        /** Detach a floating IP from its VM NIC or load balancer */
         post: operations["detachFloatingIP"];
         delete?: never;
         options?: never;
@@ -7859,11 +7861,17 @@ export interface components {
             /** Format: uuid */
             projectId: string;
         };
+        /** @description Exactly one of vmId / loadBalancerId must be present. */
         AttachFloatingIPRequest: {
             /** Format: uuid */
-            vmId: string;
-            /** Format: uuid */
+            vmId?: string;
+            /**
+             * Format: uuid
+             * @description The VM NIC to attach to, only valid with `vmId`. Defaults to the VM's first interface.
+             */
             interfaceId?: string;
+            /** Format: uuid */
+            loadBalancerId?: string;
         };
         FloatingIP: {
             /** Format: uuid */
@@ -7880,7 +7888,12 @@ export interface components {
             fixedIP?: string;
             /**
              * Format: uuid
-             * @description Network of the attached NIC.
+             * @description The load balancer that the address is attached to, if any.
+             */
+            loadBalancerId?: string;
+            /**
+             * Format: uuid
+             * @description Network of the attached NIC or load balancer.
              */
             networkId?: string;
             /** @description Display name of that network, present only when the response eager-loaded it. */
@@ -9491,6 +9504,12 @@ export interface components {
              */
             resourceTelemetryReceivedAt?: string;
             hostInfo?: components["schemas"]["AgentHostInfo"];
+            /** @description The network ports of the host's cards, by card and then by name. Absent until the agent has reported them. */
+            networkPorts?: components["schemas"]["HostNetworkPort"][];
+            /** @description The addresses of the host's own network devices with their prefixes, without loopback and link-local ones. */
+            hostAddresses?: string[];
+            /** @description Whether the host's connection to the site's outside network worked when the agent last checked. Absent until it has checked. */
+            uplinkReady?: boolean;
             /**
              * Format: uuid
              * @description The site (OVN deployment) this agent belongs to.
@@ -9801,6 +9820,49 @@ export interface components {
             machineModel?: string | null;
             /** Format: date-time */
             bootTime?: string | null;
+        };
+        /** @description One network port of a card in a hypervisor host. For operators to look at; placement does not use it. */
+        HostNetworkPort: {
+            /** @description The network device, such as `enp5s0f0np0`. */
+            name: string;
+            /** @description Whether the port has a link. */
+            linkUp: boolean;
+            /**
+             * Format: int64
+             * @description Speed of the link. Absent without a link, and where the driver does not report it.
+             */
+            speedMbps?: number;
+            /** @description What plugs into the port: `twisted_pair`, `fibre`, `direct_attach`, `wireless`, or `other`. More values can follow. */
+            connector?: string;
+            macAddress?: string;
+            /** Format: int64 */
+            mtu?: number;
+            driver?: string;
+            /** @description The card's PCI address without the function. Ports of one card have the same one. */
+            cardAddress?: string;
+            cardModel?: string;
+            /** @description The bridge or bond that the port belongs to. */
+            attachedTo?: string;
+            /** @description The port's own addresses with their prefixes. Absent when the agent could not read them. */
+            addresses?: string[];
+            /** @description Whether traffic between VMs and the site's outside network uses the port. */
+            carriesVmUplink: boolean;
+            /** @description Whether the tunnels to other hosts use the port. */
+            carriesTunnels: boolean;
+            /** @description Whether a default route of the host uses the port. */
+            carriesDefaultRoute: boolean;
+            /**
+             * Format: int64
+             * @description Average since the agent's previous sample.
+             */
+            receivedBitsPerSecond?: number;
+            /** Format: int64 */
+            sentBitsPerSecond?: number;
+            /**
+             * Format: int64
+             * @description Packets with errors in either direction since the host started.
+             */
+            errorCount?: number;
         };
         /** @description Mutable agent properties. */
         UpdateAgentRequest: {

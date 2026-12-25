@@ -18,6 +18,8 @@ extension Application {
         // slow maintenance sweeps must not delay lease renewal.
         lifecycle.use(GuestExecSessionMaintenanceLifecycleHandler())
 
+        lifecycle.use(SandboxStreamLifecycleHandler())
+
         // Workload telemetry must shed and cancel before database/HTTP teardown.
         lifecycle.use(WorkloadLogIngestorLifecycle())
 
