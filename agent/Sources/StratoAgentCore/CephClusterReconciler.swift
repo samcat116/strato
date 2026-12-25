@@ -290,9 +290,34 @@ public actor CephClusterReconciler {
             orchestratorKey: try? await host.authorizedOrchestratorKey())
     }
 
+    /// Notes that the control plane may take the cluster for the site's from here
+    /// on. An operator may then have Strato forget it without losing it. Returns
+    /// whether it is still wanted. If not, nobody has heard of it.
+    private func noteReport(of desired: DesiredCephCluster) async throws -> Bool {
+        if var record = try await host.bootstrapRecord(), record.fsid == desired.fsid, record.state == .created {
+            record.state = .reported
+            try await host.save(record)
+            guard self.desired?.clusterID == desired.clusterID else {
+                record.state = .created
+                try await host.save(record)
+                return false
+            }
+        }
+        return self.desired?.clusterID == desired.clusterID
+    }
+
     private func publish(_ report: ObservedCephCluster, for desired: DesiredCephCluster) async {
         // The site may have no cluster anymore, or another one.
         guard self.desired?.clusterID == desired.clusterID else { return }
+        var report = report
+        if report.hasController {
+            do {
+                guard try await noteReport(of: desired) else { return }
+            } catch {
+                report.clearController()
+                fail(&report, desired, error.localizedDescription)
+            }
+        }
         let isNews = observed.map(Self.withoutUsage) != Self.withoutUsage(report)
         observed = report
         if isNews { await onChange() }
@@ -336,12 +361,6 @@ public actor CephClusterReconciler {
             return CephClusterConfigurator.Outcome(look: look)
         }
         let outcome = try await configurator.run()
-        // From here on the control plane may take it for the site's cluster, and an
-        // operator may have Strato forget it without losing it.
-        if var record = try await host.bootstrapRecord(), record.fsid == desired.fsid, record.state == .created {
-            record.state = .reported
-            try await host.save(record)
-        }
         lastLook = (desired.clusterID, now())
         if outcome.problems.isEmpty, outcome.waitingFor == nil {
             lastConfiguration = (desired.clusterID, desired.generation, now())
