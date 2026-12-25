@@ -85,6 +85,9 @@ disks to Ceph by their serial numbers, so one that has none can't be used.
 The site's Ceph Storage dialog lists each host's disks and whether Ceph uses them.
 Once a disk holds data, it can't be unmarked.
 
+Every disk's daemon uses about 4 GiB of the host's memory. Strato doesn't count that when
+it places VMs, so leave room for it.
+
 When three hosts have a disk, Strato creates the pool `strato`, which holds the
 volumes of all projects.
 

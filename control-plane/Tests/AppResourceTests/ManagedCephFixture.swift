@@ -162,8 +162,12 @@ struct ManagedCephFixture {
     }
 }
 
-func withManagedCephFixture(_ test: (ManagedCephFixture) async throws -> Void) async throws {
-    try await withTestApp { app in
+/// One connection, as in production, so that a request that needs a second one while
+/// it holds a transaction fails here too.
+func withManagedCephFixture(
+    connections: Int = 1, _ test: (ManagedCephFixture) async throws -> Void
+) async throws {
+    try await withTestApp(maxConnectionsPerEventLoop: connections) { app in
         app.secretsEncryption = SecretsEncryptionService(key: SymmetricKey(size: .bits256))
         let builder = TestDataBuilder(db: app.db)
         let admin = try await builder.createUser(

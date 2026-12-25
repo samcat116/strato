@@ -209,6 +209,15 @@ struct StorageDeviceController: RouteCollection {
     func update(req: Request) async throws -> StorageDeviceResponse {
         let deviceID = try req.requireUUIDParameter("deviceId", reason: "Invalid storage device ID")
         let update = try req.content.decodeValidated(UpdateStorageDeviceRequest.self)
+        // Before the transaction: the check needs a connection of its own, and each
+        // event loop may have only one.
+        guard let known = try await StorageDevice.find(deviceID, on: req.db) else {
+            throw Abort(.notFound, reason: "Storage device not found")
+        }
+        guard let owner = try await Agent.find(known.$agent.id, on: req.db) else {
+            throw Abort(.notFound, reason: "Storage device agent not found")
+        }
+        try await req.requireAgentAction("agent:manage", on: owner)
         let response = try await req.db.transaction { transaction in
             guard let sql = transaction as? any SQLDatabase else {
                 throw Abort(.internalServerError, reason: "Storage device updates require SQL")
@@ -222,7 +231,6 @@ struct StorageDeviceController: RouteCollection {
             guard let agent = try await Agent.find(device.$agent.id, on: transaction) else {
                 throw Abort(.notFound, reason: "Storage device agent not found")
             }
-            try await req.requireAgentAction("agent:manage", on: agent)
             let instant = try await ClusterClock.read(on: transaction)
 
             if !update.osdEligible {
