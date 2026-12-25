@@ -370,6 +370,12 @@ The volume root is the agent's `volume_storage_dir` config key (default
 `/var/lib/strato/volumes` on Linux), so a non-root agent can point it at a
 directory it can write.
 
+`<volumeStoragePath>/.scratch` holds images while the agent downloads, checks and
+converts them, also for Ceph pools. It needs room for the image as downloaded
+and, for a Ceph pool, unpacked. The system's temporary directory isn't used,
+because many distributions, such as Ubuntu 26.04, keep `/tmp` in memory. The agent
+empties the directory when it starts.
+
 The control plane never derives storage layout. Since volumes became desired
 state (STR-148), a disk attachment originates in exactly one direction: the
 agent reports it on `ObservedVolumeState` and the control plane stores what it
