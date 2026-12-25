@@ -417,6 +417,7 @@ CEPH_CLUSTER=1
 check "a host for the site's cluster gets what cephadm needs" "cephadm podman lvm2 chrony openssh-server" \
   "$(apt_packages | grep -xE 'cephadm|podman|lvm2|chrony|openssh-server' | xargs)"
 INSTALLED="$(
+  # shellcheck disable=SC2034  # read by install_deps, sourced from install.sh
   INSTALL_DEPS=1
   apt-get() { echo "$*"; }
   install_deps
