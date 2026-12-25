@@ -353,6 +353,10 @@ is still copying an image out of the cache can briefly hold it over budget.
 The sandbox rootfs cache applies the same budget mechanism via
 `sandbox_image_cache_max_size_gb` (see `sandboxes.md`).
 
+On a Ceph pool only the first volume made from an image reads it from this
+cache. The others are clones of one copy in the pool, see
+[Images on RBD](distributed-storage.md#images-on-rbd).
+
 ### The agent owns path layout
 
 Volume placement is decided by the storage backend:
@@ -365,6 +369,12 @@ Volume placement is decided by the storage backend:
 The volume root is the agent's `volume_storage_dir` config key (default
 `/var/lib/strato/volumes` on Linux), so a non-root agent can point it at a
 directory it can write.
+
+`<volumeStoragePath>/.scratch` holds images while the agent downloads, checks and
+converts them, also for Ceph pools. It needs room for the image as downloaded
+and, for a Ceph pool, unpacked. The system's temporary directory isn't used,
+because many distributions, such as Ubuntu 26.04, keep `/tmp` in memory. The agent
+empties the directory when it starts.
 
 The control plane never derives storage layout. Since volumes became desired
 state (STR-148), a disk attachment originates in exactly one direction: the
@@ -909,7 +919,8 @@ they are the predictable number for a tenant, and charging actual COW
 consumption would make one tenant's bill depend on how other tenants' data
 diverges. A Ceph volume snapshot also keeps its parent-sized charge (Sam,
 2026-12-17), even though `rbd snap create` costs almost nothing at capture and
-the snapshot only grows toward that size as the volume diverges.
+the snapshot only grows toward that size as the volume diverges. The one copy of
+an image that a pool's volumes are cloned from is charged to nobody.
 
 Quota passing no longer implies the cluster has room. `CephCapacityAdmission`
 is a second, independent check on every new storage commitment in a Ceph pool:

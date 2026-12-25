@@ -70,6 +70,9 @@ private actor CephCommandRecorder {
     private(set) var invocations: [Invocation] = []
     private var images: Set<String> = []
     private var snapshots: Set<String> = []
+    private var protectedSnapshots: Set<String> = []
+    /// Each clone's parent snapshot.
+    private var parents: [String: String] = [:]
     private var imageMetadata: [String: [String: String]] = [:]
     private var replacement: (String, Data)?
     private(set) var probedBytes: Data?
@@ -157,7 +160,12 @@ private actor CephCommandRecorder {
                     guard coordinate.hasPrefix(prefix) else { return nil }
                     return String(coordinate.dropFirst(prefix.count))
                 }.sorted()
-                let payload = names.map { ["name": $0] }
+                guard allImagesExist || images.contains(image) || !names.isEmpty else {
+                    return failure("rbd: error opening image: No such file or directory", status: 2)
+                }
+                let payload = names.map {
+                    ["name": $0, "protected": protectedSnapshots.contains("\(image)@\($0)") ? "true" : "false"]
+                }
                 let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("[]".utf8)
                 return ProcessResult(
                     terminationStatus: 0, standardOutput: data, standardError: Data())
@@ -175,6 +183,18 @@ private actor CephCommandRecorder {
                 if let coordinate = value(after: "rm", in: arguments) {
                     snapshots.remove(coordinate)
                 }
+                return success()
+            case "protect":
+                if let coordinate = value(after: "protect", in: arguments) { protectedSnapshots.insert(coordinate) }
+                return success()
+            case "unprotect":
+                guard let coordinate = value(after: "unprotect", in: arguments) else {
+                    return failure("missing snapshot")
+                }
+                guard !parents.values.contains(coordinate) else {
+                    return failure("cannot unprotect: Device or resource busy", status: 16)
+                }
+                protectedSnapshots.remove(coordinate)
                 return success()
             case "purge":
                 guard let image = value(after: "purge", in: arguments) else {
@@ -208,6 +228,7 @@ private actor CephCommandRecorder {
             cloneIndex.advanced(by: 2) < arguments.endIndex
         {
             images.insert(arguments[cloneIndex.advanced(by: 2)])
+            parents[arguments[cloneIndex.advanced(by: 2)]] = arguments[cloneIndex.advanced(by: 1)]
             return success()
         }
         if let importIndex = arguments.firstIndex(of: "import"),
@@ -227,6 +248,13 @@ private actor CephCommandRecorder {
             let target = arguments[moveIndex.advanced(by: 2)]
             guard images.remove(source) != nil else { return failure("source does not exist") }
             images.insert(target)
+            parents[target] = parents.removeValue(forKey: source)
+            func renamed(_ snapshot: String) -> String {
+                snapshot.hasPrefix(source + "@") ? target + snapshot.dropFirst(source.count) : snapshot
+            }
+            snapshots = Set(snapshots.map(renamed))
+            protectedSnapshots = Set(protectedSnapshots.map(renamed))
+            parents = parents.mapValues(renamed)
             return success()
         }
         if arguments.contains("flatten") {
@@ -234,6 +262,7 @@ private actor CephCommandRecorder {
                 failNextFlatten = false
                 return failure("flatten interrupted")
             }
+            if let image = value(after: "flatten", in: arguments) { parents[image] = nil }
             return success()
         }
         if let removeIndex = arguments.firstIndex(of: "rm"),
@@ -241,11 +270,20 @@ private actor CephCommandRecorder {
         {
             let image = arguments[arguments.index(after: removeIndex)]
             images.remove(image)
+            parents[image] = nil
             imageMetadata.removeValue(forKey: image)
             return success()
         }
+        if arguments.contains("ls") {
+            let names = images.sorted().map { String($0.split(separator: "/").last ?? "") }
+            let data = (try? JSONEncoder().encode(names)) ?? Data("[]".utf8)
+            return ProcessResult(terminationStatus: 0, standardOutput: data, standardError: Data())
+        }
         return success()
     }
+
+    /// The names in the namespace, without the pool.
+    func imageNames() -> [String] { images.sorted().map { String($0.split(separator: "/").last ?? "") } }
 
     func failCreate(echoing value: String) { createFailureEcho = value }
     func failSnapshotCreateAfterMutation() { failNextSnapshotCreateAfterMutation = true }
@@ -266,9 +304,9 @@ private actor CephCommandRecorder {
             terminationStatus: 0, standardOutput: Data(output.utf8), standardError: Data())
     }
 
-    private func failure(_ output: String) -> ProcessResult {
+    private func failure(_ output: String, status: Int32 = 1) -> ProcessResult {
         ProcessResult(
-            terminationStatus: 1, standardOutput: Data(), standardError: Data(output.utf8))
+            terminationStatus: status, standardOutput: Data(), standardError: Data(output.utf8))
     }
 }
 
@@ -366,6 +404,7 @@ struct CephRBDStorageBackendTests {
             virshPath: "/fake/virsh",
             qemuImgPath: "/fake/qemu-img",
             clientRoot: root,
+            scratchDirectory: URL(fileURLWithPath: "\(root)/scratch"),
             runSubprocess: { executable, arguments, _ in
                 if arguments.first == "secret-set-value",
                     let index = arguments.firstIndex(of: "--file")
@@ -662,7 +701,8 @@ struct CephRBDStorageBackendTests {
         let calls = await recorder.invocations
         #expect(await recorder.probedBytes == Data(bytes))
         let inspected = try #require(calls.first { $0.executable.hasSuffix("qemu-img") }?.arguments.last)
-        #expect(inspected != source)
+        // The system's temporary directory may be in memory, too small for an image.
+        #expect(inspected.hasPrefix("\(root)/scratch/"))
         #expect(!FileManager.default.fileExists(atPath: inspected))
         let conversion = try #require(
             calls.first {
@@ -670,6 +710,7 @@ struct CephRBDStorageBackendTests {
             })
         #expect(conversion.arguments.prefix(5) == ["convert", "-f", "qcow2", "-O", "raw"])
         let stagedRaw = try #require(conversion.arguments.last)
+        #expect(stagedRaw.hasPrefix("\(root)/scratch/"))
         #expect(stagedRaw.hasSuffix("/image.raw"))
         let imported = try #require(calls.first { $0.arguments.contains("import") })
         #expect(imported.arguments.contains(stagedRaw))
@@ -880,8 +921,41 @@ struct CephRBDStorageBackendTests {
             })
     }
 
+    @Test("Volumes are cloned from an image base, which goes with its last clone")
+    func imageBaseClones() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ceph-image-base-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let recorder = CephCommandRecorder()
+        let backend = makeBackend(root: root, recorder: recorder)
+        let (base, first, second) = (UUID().uuidString, UUID().uuidString, UUID().uuidString)
+        #expect(try await backend.cloneImageBase(baseVolumeId: base, targetVolumeId: first) == nil)
+        _ = try await backend.createVolume(volumeId: base, sizeBytes: 1024, format: .raw)
+
+        async let firstClone = backend.cloneImageBase(baseVolumeId: base, targetVolumeId: first)
+        async let secondClone = backend.cloneImageBase(baseVolumeId: base, targetVolumeId: second)
+        #expect(try await firstClone != nil)
+        #expect(try await secondClone != nil)
+
+        let calls = await recorder.invocations.map(\.arguments)
+        let clones = calls.filter { $0.contains("clone") }
+        #expect(clones.count == 2)
+        // Format 2 clones have a feature that krbd and this backend refuse.
+        #expect(clones.allSatisfy { $0.suffix(2) == ["--rbd-default-clone-format", "1"] })
+        #expect(calls.filter { $0.contains("create") && $0.contains("snap") }.count == 1)
+
+        try await backend.deleteVolume(volumeId: base)
+        #expect(try await backend.inspectVolume(volumeId: base) == nil)
+        let retired = "strato-retired-\(base.lowercased())"
+        #expect(await recorder.imageNames().contains(retired))
+        try await backend.deleteVolume(volumeId: first)
+        #expect(await recorder.imageNames().contains(retired))
+        try await backend.deleteVolume(volumeId: second)
+        #expect(await recorder.imageNames().isEmpty)
+    }
+
     @Test("Deleting an interrupted clone removes staging and its protected source snapshot")
-    func deleteCleansInterruptedCloneWithoutNamespaceScan() async throws {
+    func deleteCleansInterruptedClone() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("ceph-clone-delete-\(UUID().uuidString)").path
         defer { try? FileManager.default.removeItem(atPath: root) }
@@ -911,7 +985,6 @@ struct CephRBDStorageBackendTests {
         #expect(calls.contains { $0.suffix(2) == ["rm", importStaging] })
         #expect(calls.contains { $0.suffix(3) == ["snap", "unprotect", sourceSnapshot] })
         #expect(calls.contains { $0.suffix(2) == ["rm", marker] })
-        #expect(!calls.contains { $0.contains("ls") && !$0.contains("snap") })
     }
 
     @Test("Snapshot replay succeeds when Ceph committed before its reply was lost")

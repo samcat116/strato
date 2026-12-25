@@ -168,6 +168,13 @@ public protocol StorageBackend: Actor {
 /// barrier: it rejects new operations immediately and returns only after work
 /// already inside the backend has stopped using the credential.
 public protocol CephStorageBackend: StorageBackend {
+    /// Creates a volume as a copy-on-write clone of `baseVolumeId`, which holds
+    /// an image's bytes in the same pool and namespace. Nil when that base is
+    /// not in the pool.
+    func cloneImageBase(
+        baseVolumeId: String, targetVolumeId: String
+    ) async throws -> DiskAttachment?
+
     func invalidateForCredentialRevocation() async
 }
 

@@ -2377,6 +2377,20 @@ extension Strato_Agent_V1_DesiredVolumeSource {
             if let newValue { sourceFormat = newValue } else { clearSourceFormat() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalImageBaseVolumeID: String? {
+        get { hasImageBaseVolumeID ? imageBaseVolumeID : nil }
+        set {
+            if let newValue { imageBaseVolumeID = newValue } else { clearImageBaseVolumeID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalImageBaseReady: Bool? {
+        get { hasImageBaseReady ? imageBaseReady : nil }
+        set {
+            if let newValue { imageBaseReady = newValue } else { clearImageBaseReady() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredVolumeState {

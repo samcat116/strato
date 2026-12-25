@@ -774,6 +774,7 @@ struct ImageController: RouteCollection {
         }
         await req.imageFetchService.cancelArtifactFetch(artifactId: artifactID)
         await ImageObjectCleanup.attempt(intent.map { [$0] } ?? [], app: req.application)
+        await CephImageBaseService(app: req.application).removeOrphansNow()
 
         try await image.recomputeStatus(on: req.db)
 
@@ -938,6 +939,7 @@ struct ImageController: RouteCollection {
             await req.imageFetchService.cancelArtifactFetch(artifactId: artifactID)
         }
         await ImageObjectCleanup.attempt([intent], app: req.application)
+        await CephImageBaseService(app: req.application).removeOrphansNow()
 
         req.logger.info("Image deleted", metadata: ["image_id": .string(imageID.uuidString)])
 

@@ -25,9 +25,16 @@ public enum ImportedDiskImageValidation {
     /// Copy to private scratch first, then validate the exact immutable bytes
     /// that every probe, copy, and conversion will consume. Keeping the basename
     /// and file mode preserves self-contained formats and copy semantics.
-    public static func prepare(filePath: String) throws -> PreparedImage {
-        let directory = FileManager.default.temporaryDirectory
+    ///
+    /// The scratch needs room for the whole image, which the system's temporary
+    /// directory may not have: many distributions keep it in memory.
+    public static func prepare(
+        filePath: String, scratchDirectory: URL = FileManager.default.temporaryDirectory
+    ) throws -> PreparedImage {
+        let directory =
+            scratchDirectory
             .appendingPathComponent("strato-image-import-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: scratchDirectory, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(
             at: directory, withIntermediateDirectories: false,
             attributes: [.posixPermissions: 0o700])

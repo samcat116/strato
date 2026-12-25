@@ -119,6 +119,10 @@ use in code, tests, docs, and review. Architecture-level maps live in
   a sandbox's `restoreFrom`, a volume's `source` (blank / image / clone). Read
   only while the resource is absent, which is what makes a replayed sync unable
   to overwrite live data with a fresh copy.
+- **Image base** — the one copy of an image artifact in a Ceph pool, which that
+  pool's image-sourced volumes are cloned from (`ceph_image_bases`). To an agent
+  it is a volume that is never attached; to a user it doesn't exist. Not the
+  *image cache*, which is per host.
 - **Desired attachment** — which VM a volume should be presented to, and in
   which slot. A *field* of the volume's desired entry, not a status: modelling
   it as a status would make "present, but the attach failed" unrepresentable.
