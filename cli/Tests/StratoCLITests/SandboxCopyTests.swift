@@ -176,6 +176,30 @@ struct SandboxCopyTests {
         #expect(try files.contentsOfDirectory(atPath: to).sorted() == ["new", "old"])
     }
 
+    @Test("A write-protected directory is refused before anything moves", .enabled(if: geteuid() != 0))
+    func writeProtected() throws {
+        try withTemporaryDirectory { directory in
+            let files = FileManager.default
+            let (from, to) = (directory.path + "/from", directory.path + "/to")
+            for path in [from + "/a", from + "/sealed", to + "/a", to + "/sealed"] {
+                try files.createDirectory(atPath: path, withIntermediateDirectories: true)
+            }
+            for path in [from + "/a/new", from + "/sealed/new"] {
+                #expect(files.createFile(atPath: path, contents: nil))
+            }
+            try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: to + "/sealed")
+            defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: to + "/sealed") }
+
+            #expect(throws: CLIError.self) { try DirectoryMerge(from: from, into: to) }
+            #expect(try files.contentsOfDirectory(atPath: to + "/a").isEmpty)
+
+            // Nothing goes into it now, so it isn't in the way.
+            try files.removeItem(atPath: from + "/sealed/new")
+            try DirectoryMerge(from: from, into: to).run()
+            #expect(files.fileExists(atPath: to + "/a/new"))
+        }
+    }
+
     @Test("A file follows a link that was named, and replaces one that only has its name")
     func fileOverLink() async throws {
         try await withServer { _, _ in

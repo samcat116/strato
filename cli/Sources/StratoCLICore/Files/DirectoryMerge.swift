@@ -16,6 +16,7 @@ struct DirectoryMerge {
         while let (from, to) = pending.popLast() {
             // Its contents move to a directory that exists, whose mode stays.
             _ = Self.makeWritable(from)
+            let earlierMoves = moves.count
             for name in try FileManager.default.contentsOfDirectory(atPath: from).sorted() {
                 let (new, old) = (from + "/" + name, to + "/" + name)
                 switch (Self.type(new), Self.type(old)) {
@@ -31,6 +32,12 @@ struct DirectoryMerge {
                             + "Nothing was changed.")
                 default: moves.append((new, old))
                 }
+            }
+            // Its owner may have protected it on purpose, so its mode is left alone.
+            guard moves.count == earlierMoves || access(to, W_OK | X_OK) == 0 else {
+                throw CLIError.config(
+                    "'\(to)' is write-protected. Make it writable or choose another destination. "
+                        + "Nothing was changed.")
             }
         }
         self.moves = moves
