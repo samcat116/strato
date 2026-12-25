@@ -359,6 +359,26 @@ struct CephClusterRemovalTests {
         #expect(ceph.upgrade == nil)
     }
 
+    @Test("An upgrade that a host's outage stopped goes on under a new manager, which looks at the host again")
+    func upgradeAfterOutage() async throws {
+        let hosts = try await start(3)
+        try await apply(2, hosts: hosts, upgrade: DesiredCephUpgrade(image: "ceph:v21", attempt: 2))
+        ceph.upgrade = ["progress": "", "message": "Error: UPGRADE_OFFLINE_HOST", "is_paused": true]
+        ceph.offline = ["node-2"]
+
+        let again = DesiredCephUpgrade(image: "ceph:v21", attempt: 3)
+        let observed = try await apply(3, hosts: hosts, upgrade: again)
+        #expect(ceph.changes == ["config-key set strato/upgrade 3+mgr ceph:v21", "mgr fail"])
+        #expect(observed.phase == "waiting for Ceph's manager")
+        #expect(observed.lastError.isEmpty)
+        // It may really be offline. Then Ceph says so.
+        try await apply(3, hosts: hosts, upgrade: again)
+        #expect(ceph.changes == ["config-key set strato/upgrade 3 ceph:v21", "orch upgrade start --image ceph:v21"])
+        ceph.upgrade = nil
+        try await apply(3, hosts: hosts, upgrade: again)
+        #expect(!ceph.changes.contains("mgr fail"))
+    }
+
     @Test(
         "An upgrade that somebody stopped is started again, also when no daemon had changed yet",
         arguments: [["20.2.6", "21.2.0"], ["20.2.6"]])

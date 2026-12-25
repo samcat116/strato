@@ -179,6 +179,17 @@ extension CephClusterConfigurator {
             }
             // Neither running nor done: somebody stopped it, or it never started.
             guard work.startedUpgrade == mark, work.upgrade != nil || isDone else {
+                // A host that was away stops an upgrade, and the orchestrator may
+                // go on calling it offline long after it is back, and refuse. A
+                // new manager looks again. Once per attempt, as it may be right.
+                let freshManager = "\(wanted.attempt)+mgr \(wanted.image)"
+                if ![mark, freshManager].contains(work.startedUpgrade), outcome.look.hosts.contains(where: \.isOffline)
+                {
+                    try await ceph("config-key", "set", CephClusterWork.upgradeKey, freshManager)
+                    try await ceph("mgr", "fail")
+                    outcome.look.hasManager = false
+                    return
+                }
                 if work.upgrade != nil, work.startedUpgrade?.hasSuffix(" " + wanted.image) != true {
                     try await ceph("orch", "upgrade", "stop")
                 }

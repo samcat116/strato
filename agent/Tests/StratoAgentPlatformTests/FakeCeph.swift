@@ -245,6 +245,8 @@ final class FakeCeph {
             crashes.removeAll { $0.timestamp + "_x" == words[2] }
         } else if words.starts(with: ["osd", "purge"]) {
             osds.removeAll { "\($0.id)" == words[2] }
+        } else if words == ["mgr", "fail"] {
+            // Another one takes over.
         } else if words.starts(with: ["orch", "upgrade", "start"]) {
             upgrade = ["progress": "0/9 daemons upgraded", "message": "", "is_paused": false]
         } else if words.starts(with: ["orch", "upgrade", "stop"]) {

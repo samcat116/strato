@@ -58,6 +58,7 @@ struct CephClusterConfigurator {
             let removed = await removeWhatIsToGo(settings, &outcome)
             await forgetSettledCrashes(settings.work, &outcome)
             await upgrade(settings.work, &outcome)
+            guard outcome.look.hasManager else { return outcome }
             if let pool = desired.optionalPool, try await ensurePool(pool, settings, outcome.look) {
                 poolIsReady = true
                 try await ensureClients(of: pool, settings, &outcome)

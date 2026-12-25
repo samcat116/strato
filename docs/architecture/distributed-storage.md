@@ -371,7 +371,9 @@ removes anything because it looks broken.
   [automatic updates](/architecture/agent-updates). An agent can go back to its last
   version when an update fails, and Ceph can't. A new Ceph version can also need newer
   clients on the hosts. `ceph orch upgrade` does the staging, and needs a second manager to
-  stand in. The image becomes the cluster's own once every daemon runs it.
+  stand in. The image becomes the cluster's own once every daemon runs it. A host that goes
+  away stops an upgrade, and Ceph may call it offline long after it is back. Trying again
+  therefore changes to another manager first, which looks at the hosts anew.
 
 ## Security boundaries
 
