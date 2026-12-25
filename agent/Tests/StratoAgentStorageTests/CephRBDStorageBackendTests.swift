@@ -990,6 +990,18 @@ struct CephRBDStorageBackendTests {
         try await backend.deleteVolume(volumeId: other)
         #expect(await recorder.snapshotNames().isEmpty)
         #expect(await recorder.imageNames() == [sourceImage])
+
+        // The same for a clone that never had clones of its own. Nobody deletes
+        // it again, because it is gone.
+        let last = UUID().uuidString
+        _ = try await backend.cloneVolume(
+            sourceVolumeId: source, sourceAttachment: sourceDisk, targetVolumeId: last)
+        await recorder.failUnprotectOnce("volumes/project-a/\(sourceImage)@strato-clone-\(last.lowercased())")
+        await #expect(throws: StorageBackendError.self) { try await backend.deleteVolume(volumeId: last) }
+        #expect(try await backend.inspectVolume(volumeId: last) == nil)
+        try await backend.deleteVolume(volumeId: UUID().uuidString)
+        #expect(await recorder.snapshotNames().isEmpty)
+        #expect(await recorder.imageNames() == [sourceImage])
     }
 
     @Test("Volumes are cloned from an image base, which goes with its last clone")
