@@ -22,6 +22,10 @@
 //! * `stream_logs` — the connection becomes a dedicated **log follow
 //!   stream**: the guest replays retained workload stdio records from
 //!   `since_seq` and then follows new output forever as `log` lines.
+//! * `connect_port` — the connection is joined to a TCP server on the guest's
+//!   loopback interface: after `port_connected` it carries bytes to and from
+//!   that server, framed as in [`crate::stream_framing`], with no more JSON
+//!   either way. Answered with `port_unavailable` when there is no such server.
 //!
 //! All stdio payloads (`data` fields) are standard base64 so arbitrary bytes
 //! survive the JSON framing.
@@ -74,6 +78,8 @@ pub const CONTROL_PROTOCOL_VERSION: u32 = 4;
 /// the version as "this guest may be handed credentials", which is what makes
 /// it hold back forks of its checkpoints.
 pub const IDENTITY_PROTOCOL_VERSION: u32 = 6;
+/// Listed in `pong` by a guest that serves [`Request::ConnectPort`].
+pub const CONNECT_PORT_CAPABILITY: &str = "connect_port";
 pub const GUEST_CONFIG_CAPABILITY: &str = "guest_config_convergence";
 
 /// Default for [`Request::Exec`]'s `tty` when the host omits it.
@@ -159,6 +165,16 @@ pub enum Request {
         /// evicted from the ring buffer are silently skipped (delivery starts
         /// at the oldest retained).
         since_seq: u64,
+    },
+    /// Join this connection to a TCP server listening inside the guest
+    /// (STR-318). Must be the first request on the connection, and the host
+    /// waits for [`Response::PortConnected`] before it sends anything else.
+    ConnectPort {
+        port: std::num::NonZeroU16,
+        /// Names the connection in the idle policy's ledger, like an exec
+        /// session.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
     },
     /// Set the guest's realtime clock (v3, issue #426). Sent by the host
     /// right after restoring the guest from a snapshot, whose wall clock
@@ -268,6 +284,18 @@ pub enum WorkloadState {
     Held,
 }
 
+/// Why [`Request::ConnectPort`] did not reach a server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PortFailure {
+    /// Nothing listens on the port.
+    Refused,
+    /// The guest already has as many connections open as it allows.
+    Busy,
+    /// Anything else; the message says what.
+    Failed,
+}
+
 /// A control response sent guest → host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -355,6 +383,16 @@ pub enum Response {
     /// Reply to [`Request::SetIdentityChannel`]. After a close, no identity
     /// connection is left in either direction.
     IdentityChannel { nonce: String, enabled: bool },
+    /// Reply to [`Request::ConnectPort`]: what follows on the connection,
+    /// in both directions, is framed as in [`crate::stream_framing`].
+    PortConnected { nonce: String },
+    /// Reply to [`Request::ConnectPort`]; the guest closes the connection
+    /// after sending it.
+    PortUnavailable {
+        nonce: String,
+        reason: PortFailure,
+        message: String,
+    },
     /// The request could not be decoded, is not valid for the connection's
     /// role, or the exec spawn failed.
     Error { nonce: String, message: String },
@@ -378,6 +416,8 @@ impl Response {
             | Response::Launched { nonce }
             | Response::Reidentified { nonce }
             | Response::IdentityChannel { nonce, .. }
+            | Response::PortConnected { nonce }
+            | Response::PortUnavailable { nonce, .. }
             | Response::IdleError { nonce, .. }
             | Response::IdleActivity { nonce, .. }
             | Response::IdleFence { nonce, .. }
@@ -486,6 +526,35 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn connect_port_matches_host_contract() {
+        let request = decode_request(r#"{"type":"connect_port","port":3000}"#).unwrap();
+        assert_eq!(
+            request,
+            Request::ConnectPort {
+                port: 3000.try_into().unwrap(),
+                session_id: None
+            }
+        );
+        for port in ["0", "65536", "-1"] {
+            assert!(
+                decode_request(&format!(r#"{{"type":"connect_port","port":{port}}}"#)).is_err()
+            );
+        }
+        assert_eq!(
+            encode_line(&Response::PortConnected { nonce: "n".into() }),
+            "{\"type\":\"port_connected\",\"nonce\":\"n\"}\n"
+        );
+        assert_eq!(
+            encode_line(&Response::PortUnavailable {
+                nonce: "n".into(),
+                reason: PortFailure::Refused,
+                message: "m".into()
+            }),
+            "{\"type\":\"port_unavailable\",\"nonce\":\"n\",\"reason\":\"refused\",\"message\":\"m\"}\n"
+        );
     }
 
     #[test]

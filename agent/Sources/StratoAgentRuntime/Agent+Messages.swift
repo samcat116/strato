@@ -230,6 +230,23 @@ extension Agent {
             case .guestExecRecordedAck:
                 let message = try envelope.decode(as: GuestExecRecordedAckMessage.self)
                 await handleGuestExecRecordedAck(message)
+            // Byte streams into sandboxes (STR-318).
+            case .sandboxStreamOpen:
+                let message = try decodeInboundMessage(
+                    envelope, as: SandboxStreamOpenMessage.self, wireByteCount: wireByteCount)
+                await handleSandboxStreamOpen(message, sourceGeneration: sourceGeneration)
+            case .sandboxStreamData:
+                let message = try decodeInboundMessage(
+                    envelope, as: SandboxStreamDataMessage.self, wireByteCount: wireByteCount)
+                await sandboxStreams.receive(message)
+            case .sandboxStreamWindow:
+                let message = try decodeInboundMessage(
+                    envelope, as: SandboxStreamWindowMessage.self, wireByteCount: wireByteCount)
+                await sandboxStreams.receive(message)
+            case .sandboxStreamClose:
+                let message = try decodeInboundMessage(
+                    envelope, as: SandboxStreamCloseMessage.self, wireByteCount: wireByteCount)
+                await sandboxStreams.close(message)
             // No sandbox lifecycle frames remain either: `sandbox_restore`
             // became `DesiredSandboxState.restore` at wire v34 (STR-151), and
             // capture/delete/export became desired artifacts at v33 (STR-150).
@@ -1292,6 +1309,26 @@ extension Agent {
                 await sendGuestExecClosed(sessionId: sessionId, reason: error.localizedDescription)
             }
         }
+    }
+
+    /// Open a byte stream into a sandbox (STR-318). Streams belong to the
+    /// connection that asked for them, so the same fence as for interactive
+    /// exec keeps one from outliving it.
+    func handleSandboxStreamOpen(
+        _ message: SandboxStreamOpenMessage,
+        sourceGeneration: ControlPlaneWebSocketState.Generation?
+    ) async {
+        guard let sourceGeneration else { return }
+        guard interactiveSessionFence.accepts(generation: sourceGeneration), let sandboxRuntime else {
+            guard await websocketClient?.isCurrentConnection(sourceGeneration) == true else { return }
+            try? await websocketClient?.sendMessage(
+                SandboxStreamCloseMessage(
+                    sessionID: message.sessionID, reason: .unavailable,
+                    detail: sandboxRuntime == nil
+                        ? "This host does not run sandboxes" : "The host is still connecting. Try again in a moment."))
+            return
+        }
+        await sandboxStreams.open(message, runtime: sandboxRuntime)
     }
 
     func isCurrentVMExecPlacement(vmId: String, vsockCID: UInt32) -> Bool {

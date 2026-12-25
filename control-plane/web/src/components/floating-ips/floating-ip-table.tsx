@@ -12,6 +12,7 @@ import {
   floatingIPsApi,
   type FloatingIP,
   type FloatingIPPool,
+  type LoadBalancer,
 } from "@/lib/api/platform-services";
 import { errorMessage } from "@/lib/errors";
 import { usePermissions } from "@/lib/hooks";
@@ -22,6 +23,7 @@ interface FloatingIPTableProps {
   floatingIPs: FloatingIP[];
   pools: FloatingIPPool[];
   vms: VM[];
+  loadBalancers: LoadBalancer[];
   isLoading: boolean;
   onAttach: (address: FloatingIP) => void;
   onChanged: () => void;
@@ -31,6 +33,7 @@ export function FloatingIPTable({
   floatingIPs,
   pools,
   vms,
+  loadBalancers,
   isLoading,
   onAttach,
   onChanged,
@@ -64,10 +67,10 @@ export function FloatingIPTable({
     }
   };
 
-  const detach = async (address: FloatingIP, vmName: string) => {
+  const detach = async (address: FloatingIP, targetName: string) => {
     const confirmed = await confirmAction({
       title: "Detach floating IP",
-      description: `Detach ${address.address} from ${vmName}? Connections through this address are dropped.`,
+      description: `Detach ${address.address} from ${targetName}? Connections through this address are dropped.`,
       confirmLabel: "Detach",
     });
     if (!confirmed) return;
@@ -102,8 +105,17 @@ export function FloatingIPTable({
       emptyMessage="No floating IPs found. Allocate one to get started."
     >
       {floatingIPs.map((address) => {
-        const vmName =
-          vms.find((vm) => vm.id === address.vmId)?.name ?? address.vmId;
+        const loadBalancer = loadBalancers.find(
+          (item) => item.id === address.loadBalancerId
+        );
+        const attached = !!address.vmId || !!address.loadBalancerId;
+        const targetName =
+          vms.find((vm) => vm.id === address.vmId)?.name ??
+          address.vmId ??
+          loadBalancer?.name ??
+          address.loadBalancerId ??
+          "";
+        const targetIP = address.fixedIP ?? loadBalancer?.vip;
         const busy = busyId === address.id;
         return (
           <TableRow key={address.id}>
@@ -111,17 +123,19 @@ export function FloatingIPTable({
               {address.address}
             </TableCell>
             <TableCell>
-              {address.vmId ? (
+              {attached ? (
                 <>
                   <Link
-                    href={`/vms/${address.vmId}`}
+                    href={
+                      address.vmId ? `/vms/${address.vmId}` : "/load-balancers"
+                    }
                     className="text-info hover:underline"
                   >
-                    {vmName}
+                    {targetName}
                   </Link>
-                  {address.fixedIP && (
+                  {targetIP && (
                     <span className="ml-2 font-mono text-xs text-muted-foreground">
-                      {address.fixedIP}
+                      {targetIP}
                     </span>
                   )}
                 </>
@@ -136,22 +150,22 @@ export function FloatingIPTable({
               {pools.find((pool) => pool.id === address.poolId)?.name ?? "—"}
             </TableCell>
             <TableCell className="text-right">
-              {!address.vmId && permissions[`attach:${address.id}`] && (
+              {!attached && permissions[`attach:${address.id}`] && (
                 <RowAction
                   icon={Link2}
                   label={`Attach ${address.address}`}
-                  title="Attach to a VM"
+                  title="Attach to a VM or load balancer"
                   busy={busy}
                   onClick={() => onAttach(address)}
                 />
               )}
-              {address.vmId && permissions[`detach:${address.id}`] && (
+              {attached && permissions[`detach:${address.id}`] && (
                 <RowAction
                   icon={Unlink}
                   label={`Detach ${address.address}`}
-                  title="Detach from VM"
+                  title={`Detach from ${targetName}`}
                   busy={busy}
-                  onClick={() => void detach(address, vmName ?? "its VM")}
+                  onClick={() => void detach(address, targetName)}
                 />
               )}
               {permissions[`release:${address.id}`] && (
@@ -160,9 +174,9 @@ export function FloatingIPTable({
                   destructive
                   label={`Release ${address.address}`}
                   title={
-                    address.vmId ? "Detach before releasing" : "Release address"
+                    attached ? "Detach before releasing" : "Release address"
                   }
-                  disabled={!!address.vmId}
+                  disabled={attached}
                   busy={busy}
                   onClick={() => void release(address)}
                 />

@@ -70,6 +70,29 @@ struct VsockConnectionTests {
         await conn.close()
     }
 
+    @Test("a connection that turns into raw bytes keeps every byte after its first line")
+    func lineThenBytes() async throws {
+        let dir = try makeSocketDir()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let udsPath = "\(dir)/vm.vsock"
+
+        // Newlines, zero bytes and invalid UTF-8, sent together with the line
+        // and closed right after, so the end arrives before the bytes are read.
+        let body = Data((0..<2_000_000).map { UInt8(truncatingIfNeeded: $0 &* 7) })
+        let server = try FakeVsockUDSServer(
+            socketPath: udsPath, behavior: .send(hostPort: 1, Data("ready\n".utf8) + body))
+        server.start()
+        defer { server.stop() }
+
+        let conn = try await VsockConnection.connect(
+            udsPath: udsPath, port: 1024, timeout: 5.0, framing: .lineThenBytes, logger: Logger(label: "test"))
+        #expect(try await conn.nextLine(timeout: 5) == "ready")
+        var received = Data()
+        while let bytes = try await conn.nextBytes() { received.append(bytes) }
+        #expect(received == body)
+        await conn.close()
+    }
+
     @Test("connect throws when the guest rejects the port")
     func connectRejectedPortThrows() async throws {
         let dir = try makeSocketDir()
@@ -158,6 +181,8 @@ private final class FakeVsockUDSServer: Sendable {
         case accept(hostPort: UInt32)
         /// Reply `OK <hostPort>` and echo back everything the client writes.
         case echo(hostPort: UInt32)
+        /// Reply `OK <hostPort>`, send the bytes and close.
+        case send(hostPort: UInt32, Data)
         /// Close the connection without replying (guest not listening).
         case reject
     }
@@ -265,6 +290,8 @@ private final class FakeVsockUDSServer: Sendable {
         switch behavior {
         case .reject:
             return  // close without replying
+        case .send(let hostPort, let bytes):
+            writeAll(fd, Data("OK \(hostPort)\n".utf8) + bytes)
         case .accept(let hostPort), .echo(let hostPort):
             writeAll(fd, Data("OK \(hostPort)\n".utf8))
             if case .echo = behavior {

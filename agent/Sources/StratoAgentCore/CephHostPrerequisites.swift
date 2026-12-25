@@ -84,6 +84,16 @@ public struct CephHostPrerequisites: Sendable {
         if settings["pubkeyauthentication"]?.first == "no" {
             problems.append("the SSH server doesn't accept keys (PubkeyAuthentication no)")
         }
+        // Where the agent puts the orchestrator's key.
+        if let files = settings["authorizedkeysfile"]?.first,
+            files.split(separator: " ").allSatisfy({
+                ![".ssh/authorized_keys", "%h/.ssh/authorized_keys", CephClusterHost.authorizedKeysPath]
+                    .contains(String($0))
+            })
+        {
+            problems.append(
+                "the SSH server doesn't read \(CephClusterHost.authorizedKeysPath) (AuthorizedKeysFile \(files))")
+        }
         if let ports = settings["port"], !ports.contains("22") {
             problems.append("the SSH server isn't on port 22, where Ceph's orchestrator looks for it")
         }

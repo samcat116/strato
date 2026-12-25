@@ -41,8 +41,9 @@ jobs:
       - name: Generate changelog
         id: changelog
         run: |
-          # Get the previous tag
-          PREVIOUS_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
+          # Get the previous release tag. Every main build also leaves a
+          # main-<sha> tag, which would cut the changelog to the last merge.
+          PREVIOUS_TAG=$(git describe --tags --match 'v[0-9]*' --abbrev=0 HEAD^ 2>/dev/null || echo "")
 
           # Generate changelog between tags
           if [ -n "$PREVIOUS_TAG" ]; then
@@ -535,7 +536,9 @@ jobs:
             container: swift:6.4.0-noble
           # The macOS asset is arm64 and uses the same pinned compiler.
           # It links the OS runtime rather than the Linux container runtime.
-          - os: macos-15
+          # The runner's default Xcode must ship the macOS 26 SDK or later:
+          # swift-certificates needs CryptoKit's ML-DSA types to compile.
+          - os: macos-26
             asset_name: strato-macos-arm64
     steps:
       - name: Checkout code

@@ -237,6 +237,8 @@ struct CephClusterHostTests {
         "An SSH server that would refuse the orchestrator is a problem",
         arguments: [
             ("permitrootlogin no\nport 22", 1), ("permitrootlogin without-password\nport 22", 0),
+            ("permitrootlogin yes\nport 22\nauthorizedkeysfile .ssh/authorized_keys .ssh/authorized_keys2", 0),
+            ("permitrootlogin yes\nport 22\nauthorizedkeysfile /etc/ssh/keys/%u", 1),
             ("pubkeyauthentication no\nport 2222", 2), ("port 22\nport 2222", 0), ("", 0),
         ])
     func sshSettings(settings: String, count: Int) async {

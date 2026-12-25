@@ -321,6 +321,31 @@ struct AgentMessageTests {
         #expect(decoded._jsonHostResourceTelemetry?._jsonZswapStoredBytes._jsonAvailability == .unavailable)
     }
 
+    @Test func agentHeartbeatCarriesNetworkPorts() throws {
+        var uplink = HostNetworkPort(name: "enp5s0f0", linkUp: true)
+        uplink.speedMbps = 10_000
+        uplink.connector = "fibre"
+        uplink.addresses.values = []
+        uplink.carriesVmUplink = true
+        uplink.sentBitsPerSecond = 0
+        let unused = HostNetworkPort(name: "enp3s0", linkUp: false)
+
+        func decode(_ ports: [HostNetworkPort]?) throws -> AgentHeartbeatMessage {
+            try throughEnvelope(
+                AgentHeartbeatMessage(
+                    requestId: Fixtures.requestId, timestamp: Fixtures.timestamp, agentId: "agent-1",
+                    resources: Fixtures.resources, networkPorts: ports))
+        }
+
+        #expect(try decode([unused, uplink]).networkPorts.values == [unused, uplink])
+        // An agent that can't read its ports differs from a host without any.
+        #expect(try !decode(nil).hasNetworkPorts)
+        #expect(try decode([]).hasNetworkPorts)
+
+        let json = try JSONEncoder().encode([unused, uplink])
+        #expect(try JSONDecoder().decode([HostNetworkPort].self, from: json) == [unused, uplink])
+    }
+
     @Test func agentUnregisterRoundTrip() throws {
         let message = AgentUnregisterMessage(
             requestId: Fixtures.requestId,
