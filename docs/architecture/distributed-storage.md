@@ -400,8 +400,9 @@ agent confirms the removal.
 
 **Leaving a pool** (deleting a project's access, or pointing it at another pool
 or namespace) first removes the bases, and answers `409` while an agent is at
-it. If no agent can, for example because the operator has already revoked the
-key, the images stay in the namespace and the control plane logs their names.
+it. If no agent has managed it after two minutes, for example because the
+operator has already revoked the key, the images stay in the namespace and the
+control plane logs their names.
 
 Bases are charged to no quota and appear in no list. An unused base stays for as
 long as its image does.
