@@ -83,7 +83,10 @@ public struct SandboxCopy: Sendable {
         }
 
         if Self.isDirectory(destination) {
-            destination = SandboxCopyEndpoint.destination(destination + "/", for: source)
+            // With a slash at the end, the name of the source is there already.
+            if destination == given {
+                destination = SandboxCopyEndpoint.destination(destination + "/", for: source)
+            }
             guard !Self.isDirectory(destination) else {
                 throw CLIError.config("'\(destination)' is a directory, and '\(source)' is a file.")
             }
@@ -92,18 +95,9 @@ public struct SandboxCopy: Sendable {
         // the name of the source: an earlier copy may have brought it.
         var target = URL(fileURLWithPath: destination)
         if destination == given { target = target.resolvingSymlinksInPath() }
-        let directory = target.deletingLastPathComponent()
-        try files.createDirectory(at: directory, withIntermediateDirectories: true)
-        // The temporary file may be on another disk. Copying to a neighbor first
-        // makes the last step a rename, so nobody sees half a file.
-        let neighbor = directory.appendingPathComponent(".strato-\(UUID().uuidString)")
-        defer { try? files.removeItem(at: neighbor) }
-        try files.copyItem(at: download.file, to: neighbor)
+        try files.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         // Never writable by others, whatever the sandbox says.
-        try files.setAttributes([.posixPermissions: download.mode & 0o755], ofItemAtPath: neighbor.path)
-        guard rename(neighbor.path, target.path) == 0 else {
-            throw CLIError.config("Could not write '\(destination)': \(String(cString: strerror(errno))).")
-        }
+        try DirectoryMerge.copy(download.file.path, to: target.path, mode: download.mode & 0o755)
         return try result(source, destination, .file, transferred: download.file)
     }
 

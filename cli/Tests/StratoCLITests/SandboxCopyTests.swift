@@ -221,6 +221,48 @@ struct SandboxCopyTests {
         }
     }
 
+    @Test("A file never replaces a directory, and doesn't go deeper than asked")
+    func fileOverDirectory() async throws {
+        try await withServer { _, _ in
+            FileServer.Answer(body: Data("new".utf8))
+        } _: { copy, _, directory in
+            let nested = directory.appendingPathComponent("f/f")
+            try FileManager.default.createDirectory(
+                at: nested.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("old".utf8).write(to: nested)
+            for destination in [directory.path, directory.path + "/"] {
+                await #expect(throws: CLIError.self) { try await copy.download("/work/f", to: destination) }
+            }
+            #expect(try String(contentsOf: nested, encoding: .utf8) == "old")
+        }
+    }
+
+    @Test("Others can't read a private file while it is being written")
+    func privateWhileWriting() async throws {
+        try await withServer { _, _ in
+            var answer = FileServer.Answer(body: Data(count: 64 << 20))
+            answer.headers["X-File-Mode"] = "0600"
+            return answer
+        } _: { copy, _, directory in
+            let watcher = Task.detached {
+                var seen: Set<Int> = []
+                while !Task.isCancelled {
+                    for name in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [] {
+                        let attributes = try? FileManager.default.attributesOfItem(
+                            atPath: directory.path + "/" + name)
+                        if let mode = attributes?[.posixPermissions] as? NSNumber { seen.insert(mode.intValue) }
+                    }
+                    try? await Task.sleep(for: .milliseconds(1))
+                }
+                return seen
+            }
+            _ = try await copy.download("/work/key", to: directory.path + "/")
+            watcher.cancel()
+            #expect(await watcher.value.allSatisfy { $0 & 0o077 == 0 })
+            #expect(try mode(directory.appendingPathComponent("key")) == 0o600)
+        }
+    }
+
     @Test("A download that breaks leaves the old file as it was", arguments: [true, false])
     func brokenDownload(hasLength: Bool) async throws {
         try await withServer { _, _ in

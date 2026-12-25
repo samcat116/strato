@@ -49,13 +49,20 @@ struct DirectoryMerge {
         }
     }
 
-    /// For a part of the destination that is on another disk. Hard links to files
-    /// outside `source` become files of their own.
-    private static func copy(_ source: String, to target: String) throws {
-        let neighbor = URL(fileURLWithPath: target).deletingLastPathComponent().path + "/.strato-\(UUID().uuidString)"
-        defer { if type(neighbor) != nil { remove(neighbor) } }
-        try FileManager.default.copyItem(atPath: source, toPath: neighbor)
-        guard rename(neighbor, target) == 0 else { throw failure(target) }
+    /// For a source that may be on another disk. The copy is made in a private
+    /// directory beside the target and then renamed, so nobody sees half of it or
+    /// can read it before it has its mode. Hard links to files outside `source`
+    /// become files of their own.
+    static func copy(_ source: String, to target: String, mode: Int? = nil) throws {
+        let files = FileManager.default
+        let nearby = URL(fileURLWithPath: target).deletingLastPathComponent().path + "/.strato-\(UUID().uuidString)"
+        try files.createDirectory(
+            atPath: nearby, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { remove(nearby) }
+        let copy = nearby + "/copy"
+        try files.copyItem(atPath: source, toPath: copy)
+        if let mode { try files.setAttributes([.posixPermissions: mode], ofItemAtPath: copy) }
+        guard rename(copy, target) == 0 else { throw failure(target) }
     }
 
     private static func failure(_ path: String) -> CLIError {
