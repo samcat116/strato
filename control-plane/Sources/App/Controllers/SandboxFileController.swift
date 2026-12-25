@@ -263,7 +263,7 @@ extension Application {
         get {
             storage[SandboxFileTransferLimitsKey.self]
                 ?? SandboxFileTransferLimits(
-                    maxBytes: controlPlaneConfiguration.int(.sandboxFileTransferMaxBytes) ?? .max)
+                    maxBytes: controlPlaneConfiguration.int(.sandboxFileTransferMaxBytes))
         }
         set { storage[SandboxFileTransferLimitsKey.self] = newValue }
     }
