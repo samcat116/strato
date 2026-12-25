@@ -1647,6 +1647,41 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+  /api/sandboxes/{sandboxID}/snapshots/{snapshotID}/fork:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+      - $ref: "#/components/parameters/SandboxSnapshotID"
+    post:
+      operationId: forkSandboxSnapshot
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      summary: Fork a sandbox snapshot into one or more new sandboxes
+      description: >-
+        Creates up to 32 running sandboxes from one checkpoint, each with its
+        own identity and addresses. All of them are accepted or none are: a
+        quota or address shortage refuses the whole request. They are placed and
+        restored separately after that, so read the `conditions` of each one.
+        Needs `sandbox:read` on the snapshot and `sandbox:create` on the project
+        the forks land in.
+      tags: [Sandbox Snapshots]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ForkSandboxSnapshotRequest"
+      responses:
+        "202":
+          description: Every fork was accepted. They are listed in request order.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AcceptedSandboxForks"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/sandboxes/{sandboxID}/snapshots/{snapshotID}/export:
     parameters:
       - $ref: "#/components/parameters/SandboxID"
@@ -1685,10 +1720,14 @@ paths:
       operationId: downloadSnapshotArtifact
       summary: Download a snapshot artifact
       description: >-
-        Streams the raw artifact bytes for an exported snapshot. Used by agents
-        importing a snapshot onto another host; authenticated by a forwarded
-        SPIFFE SVID client certificate over mTLS (the handler verifies the cert
-        before serving bytes).
+        Streams the raw bytes of one file of an exported snapshot. The files
+        hold everything the guest had in memory, so a user or API key needs
+        `sandbox:export` on the snapshot, not just `sandbox:read`, and each
+        download is audited. Answers `409` until the snapshot is fully exported,
+        and with `Retry-After` while its memory may hold an identity credential
+        that is still valid. Agents importing the snapshot onto another host use
+        the same path, authenticated by a forwarded SPIFFE SVID client
+        certificate over mTLS. Supports `Range`.
       tags: [Sandbox Snapshots]
       responses:
         "200":
@@ -1701,6 +1740,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
     put:
       operationId: uploadSnapshotArtifact
       summary: Upload a snapshot artifact
@@ -10683,6 +10723,15 @@ components:
           type: string
           format: uuid
 
+    AcceptedSandboxForks:
+      type: object
+      required: [forks]
+      properties:
+        forks:
+          type: array
+          items:
+            $ref: "#/components/schemas/AcceptedSandboxMutation"
+
     AcceptedVolumeMutation:
       type: object
       description: >-
@@ -11839,8 +11888,8 @@ components:
           type: string
           format: uuid
           description: >-
-            Snapshot id to fork from; mutually exclusive with
-            image/cpus/memory. A fork inherits the checkpoint's NIC shape: it
+            Snapshot id to fork from. Of the machine and process fields, only
+            `env` can be combined with it. A fork inherits the checkpoint's NIC shape: it
             takes the source sandbox's network unless `networkId`/`networkName`
             names one, and is refused if it names a network the checkpoint has
             no device for. A checkpoint whose guest held an identity credential
@@ -11869,6 +11918,9 @@ components:
             type: string
         env:
           type: object
+          description: >-
+            Environment variables. On a fork they are laid over the source's and
+            reach the commands run with `exec`; see `ForkSandboxSnapshotRequest`.
           additionalProperties:
             type: string
         workingDir:
@@ -11892,9 +11944,10 @@ components:
           type: array
           description: >-
             Security groups for the sandbox's NIC. Omitting them attaches the
-            project's default group — never "no groups"; supplying them without
-            a network is a 400, since there would be no NIC to attach them to.
-            See `securityGroupsEnforced` on the sandbox for whether they filter
+            project's default group — never "no groups" — except on a fork in
+            the source's project, which keeps the source's groups. Supplying
+            them without a network is a 400, since there would be no NIC to
+            attach them to. See `securityGroupsEnforced` on the sandbox for whether they filter
             anything yet.
           items:
             type: string
@@ -12195,6 +12248,84 @@ components:
             (`SNAPSHOT_DEFAULT_TTL_SECONDS`, unset by default); `0` keeps it
             until someone deletes it, overriding that default. Resolved to an
             absolute `expiresAt` at creation.
+    ForkSandboxSnapshotRequest:
+      type: object
+      description: >-
+        Give exactly one of `count` and `forks`. Every other field applies to
+        all the forks. The machine shape, image, command, and working directory
+        always come from the checkpoint.
+      properties:
+        count:
+          type: integer
+          minimum: 1
+          maximum: 32
+          description: How many forks to create when they all get the same settings.
+        forks:
+          type: array
+          minItems: 1
+          maxItems: 32
+          description: One entry per fork, with the settings that differ.
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+                maxLength: 128
+                description: Defaults to a numbered name built from the request's `name`.
+              env:
+                type: object
+                description: Variables for this fork alone. They win over the request's `env`.
+                additionalProperties:
+                  type: string
+        name:
+          type: string
+          maxLength: 128
+          description: >-
+            Base for generated names, as in `name-1`, `name-2`. A single fork
+            gets the name as it is. Defaults to the source sandbox's name with
+            `-fork` added.
+        env:
+          type: object
+          description: >-
+            Variables laid over the source sandbox's; one that isn't named keeps
+            its value. They reach the commands run in the fork with `exec`. A
+            process that was already running when the snapshot was taken keeps
+            the environment it started with, because nothing can change that
+            from outside.
+          additionalProperties:
+            type: string
+        ttlSeconds:
+          type: integer
+          minimum: 1
+          description: Idle budget of each fork, in seconds since its last admitted activity.
+        projectId:
+          type: string
+          format: uuid
+          description: Defaults to the source sandbox's project.
+        environment:
+          type: string
+          description: >-
+            Defaults to the source sandbox's environment, or to the project's
+            default when the forks land in another project.
+        resourceClass:
+          $ref: "#/components/schemas/WorkloadResourceClassReference"
+        networkId:
+          type: string
+          format: uuid
+          description: >-
+            Defaults to the source sandbox's network. Forks of a networked
+            sandbox that land in another project must name one of its networks.
+            Mutually exclusive with `networkName`.
+        networkName:
+          type: string
+        securityGroupIds:
+          type: array
+          description: >-
+            Defaults to the groups on the source sandbox's NIC. Forks in another
+            project get that project's default group.
+          items:
+            type: string
+            format: uuid
     SandboxSnapshot:
       type: object
       required: [name, status]
