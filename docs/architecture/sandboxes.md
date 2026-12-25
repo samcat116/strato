@@ -590,6 +590,10 @@ They need no program in the image, not even `tar` or a shell.
   uid, gid and groups, so the guest's kernel decides what it may touch.
 - **Archives stay in their directory.** An entry with an absolute path, `..`,
   or a way out through a symbolic link is refused.
+- **What a directory contains.** Modes, times, symbolic and hard links are kept.
+  Other mounted file systems are included, except the kernel's own, such as
+  `/proc` and `/sys`. Sockets, pipes and devices are left out, and so is a file
+  that disappears while its directory is being read.
 - **Failures are never silent.** A single file is written beside its target and
   renamed once it has arrived whole. An archive that fails partway leaves what it
   had unpacked, and the request fails. A download checks that it can open
@@ -602,7 +606,9 @@ They need no program in the image, not even `tar` or a shell.
 - **Limits.** 2 GiB per transfer (`SANDBOX_FILE_TRANSFER_MAX_BYTES`), 60 seconds
   without progress, 30 minutes in total, and 8 transfers at once per sandbox and
   control-plane replica. Nothing is buffered beyond a stream's window, so a
-  slow end slows the other one down.
+  slow end slows the other one down. A reverse proxy in front of the control
+  plane must not buffer these requests, or the limits start only once it has the
+  whole upload. The Compose deployment's nginx is set up for that.
 
 Between the control plane and the agent, the bytes travel in the same stream
 messages as connections to sandbox ports, with the targets `write_files` and

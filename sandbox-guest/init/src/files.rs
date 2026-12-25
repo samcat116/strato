@@ -10,6 +10,7 @@
 //! inside the directory it was sent to, because whoever made it need not be
 //! whoever is uploading it.
 
+use std::collections::HashMap;
 use std::fs::{self, File, Metadata, OpenOptions, Permissions};
 use std::io::{self, BufWriter, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -452,16 +453,20 @@ struct Entry<'a> {
     name: &'a Path,
     path: &'a Path,
     metadata: &'a Metadata,
-    /// Open, if it is a regular file.
+    /// Open, if it is a regular file that has not been visited yet.
     file: Option<File>,
+    /// The name under which this same file has been visited.
+    link_to: Option<&'a Path>,
 }
 
-/// Visit everything under `root`. Other filesystems, such as `/proc`, are not
-/// entered. Sockets, pipes and devices are left out, as is whatever disappears
-/// meanwhile.
+/// Visit everything under `root`, but not what the kernel shows in places such
+/// as `/proc`. Sockets, pipes and devices are left out, as is whatever
+/// disappears meanwhile: to refuse that would make a busy directory impossible
+/// to copy.
 fn walk(root: &Path, device: u64, mut visit: impl FnMut(Entry<'_>) -> Result<()>) -> Result<()> {
-    let mut pending = vec![PathBuf::new()];
-    while let Some(relative) = pending.pop() {
+    let mut pending = vec![(PathBuf::new(), device)];
+    let mut linked: HashMap<(u64, u64), PathBuf> = HashMap::new();
+    while let Some((relative, device)) = pending.pop() {
         let directory = root.join(&relative);
         let children = match fs::read_dir(&directory) {
             Err(e) if vanished(&e) && !relative.as_os_str().is_empty() => continue,
@@ -475,16 +480,21 @@ fn walk(root: &Path, device: u64, mut visit: impl FnMut(Entry<'_>) -> Result<()>
                 other => other.map_err(at(&path))?,
             };
             let mut file = None;
-            if metadata.is_file() {
+            let identity = (metadata.dev(), metadata.ino());
+            let link_to = linked.get(&identity).cloned();
+            if metadata.is_file() && link_to.is_none() {
                 file = match open_without_waiting(&path) {
                     Err(e) if vanished(&e) => continue,
                     other => Some(other.map_err(at(&path))?),
                 };
-            } else if metadata.is_dir() {
-                if metadata.dev() == device {
-                    pending.push(name.clone());
+                if metadata.nlink() > 1 {
+                    linked.insert(identity, name.clone());
                 }
-            } else if !metadata.is_symlink() {
+            } else if metadata.is_dir() {
+                if metadata.dev() == device || holds_files(&path) {
+                    pending.push((name.clone(), metadata.dev()));
+                }
+            } else if !metadata.is_symlink() && link_to.is_none() {
                 continue;
             }
             visit(Entry {
@@ -492,6 +502,7 @@ fn walk(root: &Path, device: u64, mut visit: impl FnMut(Entry<'_>) -> Result<()>
                 path: &path,
                 metadata: &metadata,
                 file,
+                link_to: link_to.as_deref(),
             })?;
         }
     }
@@ -504,7 +515,11 @@ fn pack(root: &Path, device: u64, output: &mut impl Write) -> Result<()> {
     walk(root, device, |entry| {
         let mut header = tar::Header::new_gnu();
         header.set_metadata(entry.metadata);
-        let added = if let Some(file) = entry.file {
+        let added = if let Some(first) = entry.link_to {
+            header.set_entry_type(tar::EntryType::Link);
+            header.set_size(0);
+            archive.append_link(&mut header, entry.name, first)
+        } else if let Some(file) = entry.file {
             // The header promises this many bytes, however many the file has
             // by the time they are read.
             let contents = Exactly::new(file, entry.metadata.len());
@@ -524,6 +539,29 @@ fn pack(root: &Path, device: u64, output: &mut impl Write) -> Result<()> {
 
 fn vanished(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::NotFound
+}
+
+/// Whether what is mounted here holds files, and not a view of the kernel.
+fn holds_files(mount: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use nix::sys::statfs;
+        statfs::statfs(mount).is_ok_and(|found| {
+            ![
+                statfs::PROC_SUPER_MAGIC,
+                statfs::SYSFS_MAGIC,
+                statfs::CGROUP_SUPER_MAGIC,
+                statfs::CGROUP2_SUPER_MAGIC,
+                statfs::DEVPTS_SUPER_MAGIC,
+            ]
+            .contains(&found.filesystem_type())
+        })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = mount;
+        true
+    }
 }
 
 /// `O_NONBLOCK`; the crate only links libc's bindings on Linux.
@@ -805,6 +843,35 @@ mod tests {
         }
         // Again over the result, as a second upload of a changed tree would be.
         expect_stored(&upload(&to.at("tree"), Format::Tar, None, &body), 7);
+    }
+
+    #[test]
+    fn hard_links_stay_links_and_are_sent_once() {
+        let (from, to) = (Scratch::new(), Scratch::new());
+        let long = "n".repeat(150);
+        fs::create_dir(from.at("sub")).unwrap();
+        fs::write(from.at("a"), [7; 5000]).unwrap();
+        fs::hard_link(from.at("a"), from.at(&format!("sub/{long}"))).unwrap();
+        fs::hard_link(from.at("a"), from.at("sub/b")).unwrap();
+        let (reply, body) = download(&from.0);
+        assert!(matches!(
+            reply,
+            TransferReply::Content {
+                size: Some(5000),
+                ..
+            }
+        ));
+        expect_stored(&upload(&to.0, Format::Tar, None, &body.unwrap()), 4);
+        let first = fs::metadata(to.at("a")).unwrap();
+        assert_eq!((first.len(), first.nlink()), (5000, 3));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn only_mounts_that_hold_files_are_entered() {
+        assert!(holds_files(&std::env::temp_dir()));
+        assert!(!holds_files(Path::new("/proc")));
+        assert!(!holds_files(Path::new("/missing")));
     }
 
     #[test]
