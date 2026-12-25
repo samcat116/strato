@@ -190,13 +190,13 @@ extension CephClusterConfigurator {
                     outcome.look.hasManager = false
                     return
                 }
-                if work.upgrade != nil, work.startedUpgrade?.hasSuffix(" " + wanted.image) != true {
-                    try await ceph("orch", "upgrade", "stop")
-                }
+                let isStopped = work.upgrade != nil && work.startedUpgrade?.hasSuffix(" " + wanted.image) == true
+                if work.upgrade != nil, !isStopped { try await ceph("orch", "upgrade", "stop") }
                 // First, because only an upgrade that has this mark can be stopped.
                 try await ceph("config-key", "set", CephClusterWork.upgradeKey, mark)
-                // Also makes Ceph go on with one that stopped at an error.
-                try await ceph("orch", "upgrade", "start", "--image", wanted.image)
+                // To start one that stopped at an error lets it go on too, but only
+                // when the orchestrator next wakes up, up to ten minutes later.
+                try await ceph(["orch", "upgrade"] + (isStopped ? ["resume"] : ["start", "--image", wanted.image]))
                 logger.notice("Ceph's daemons move to another image", metadata: ["image": "\(wanted.image)"])
                 outcome.upgrade = ObservedCephUpgrade(attempt: wanted.attempt, isDone: false)
                 outcome.waits.append("upgrading Ceph")

@@ -351,7 +351,7 @@ struct CephClusterRemovalTests {
         #expect(observed.controller.upgrade.error == "Error: UPGRADE_FAILED_PULL: no such image")
 
         try await apply(3, hosts: hosts, upgrade: DesiredCephUpgrade(image: "ceph:v21", attempt: 3))
-        #expect(ceph.changes == ["config-key set strato/upgrade 3 ceph:v21", "orch upgrade start --image ceph:v21"])
+        #expect(ceph.changes == ["config-key set strato/upgrade 3 ceph:v21", "orch upgrade resume"])
         try await apply(4, hosts: hosts, upgrade: DesiredCephUpgrade(image: "ceph:v22", attempt: 4))
         #expect(ceph.changes.first == "orch upgrade stop")
         try await apply(5, hosts: hosts)
@@ -373,7 +373,7 @@ struct CephClusterRemovalTests {
         #expect(observed.lastError.isEmpty)
         // It may really be offline. Then Ceph says so.
         try await apply(3, hosts: hosts, upgrade: again)
-        #expect(ceph.changes == ["config-key set strato/upgrade 3 ceph:v21", "orch upgrade start --image ceph:v21"])
+        #expect(ceph.changes == ["config-key set strato/upgrade 3 ceph:v21", "orch upgrade resume"])
         ceph.upgrade = nil
         try await apply(3, hosts: hosts, upgrade: again)
         #expect(!ceph.changes.contains("mgr fail"))

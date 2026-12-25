@@ -249,6 +249,10 @@ final class FakeCeph {
             // Another one takes over.
         } else if words.starts(with: ["orch", "upgrade", "start"]) {
             upgrade = ["progress": "0/9 daemons upgraded", "message": "", "is_paused": false]
+        } else if words == ["orch", "upgrade", "resume"] {
+            guard upgrade != nil else { throw CephClusterError.commandFailed("No upgrade in progress") }
+            upgrade?["message"] = ""
+            upgrade?["is_paused"] = false
         } else if words.starts(with: ["orch", "upgrade", "stop"]) {
             upgrade = nil
         } else if words.starts(with: ["config-key", "set"]) {

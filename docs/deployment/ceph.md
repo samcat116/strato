@@ -217,6 +217,8 @@ upgraded with it. Upgrade the cluster before them.
   monitor**, in `/etc/ceph/ceph.client.admin.keyring`, readable by root alone and not
   encrypted. Root on those hosts has full control of the cluster and all data in it.
   The keyring never reaches the control plane.
+- **cephadm's own logs contain keys** too, `/var/log/ceph/cephadm.log` even the
+  admin's. Only root and Ceph can read that directory. Don't send it to a log collector.
 - **The cluster can log in to every host as root.** Ceph's orchestrator works
   over SSH. Its private key is in the cluster's own key store, which root on any
   monitor host can read. Strato writes the public key to
