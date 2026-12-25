@@ -29,13 +29,13 @@ extension SandboxCommand {
 
         func run() async throws {
             try await runHandlingCLIErrors {
-                let temporary = try usePrivateTemporaryDirectory()
-                defer { try? FileManager.default.removeItem(at: temporary) }
                 let result: SandboxCopyResult
                 switch (try SandboxCopyEndpoint(source), try SandboxCopyEndpoint(destination)) {
                 case (.local(let from), .sandbox(let id, let to)):
                     result = try await copy(id).upload(from, to: to)
                 case (.sandbox(let id, let from), .local(let to)):
+                    let temporary = try usePrivateTemporaryDirectory()
+                    defer { try? FileManager.default.removeItem(at: temporary) }
                     result = try await copy(id).download(from, to: to)
                 case (.local, .local):
                     throw CLIError.config("One side must be in a sandbox, written as <sandbox-id>:/path.")
