@@ -25,8 +25,8 @@ struct GuestExecRequest: Content {
 struct GuestExecRunRequest: Content {
     static let timeoutRange = 1...600
     static let defaultTimeoutSeconds = 60
-    /// Combined stdout and stderr bytes, like a recorded VM command.
-    static let maxOutputBytes = VMCommandExecutionService.outputLimitBytes
+    /// Combined stdout and stderr bytes.
+    static let maxOutputBytes = 1024 * 1024
 
     let command: [String]
     let env: [String: String]?
@@ -41,8 +41,8 @@ struct GuestExecRunRequest: Content {
             outputMode: .multiplexed)
     }
 
+    /// Checks what a run adds. `session` is checked like any other exec session.
     func validate() throws {
-        try session.validate()
         if let timeoutSeconds, !Self.timeoutRange.contains(timeoutSeconds) {
             throw Abort(
                 .badRequest,
