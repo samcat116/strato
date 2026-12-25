@@ -49,7 +49,8 @@ struct DirectoryMerge {
         }
     }
 
-    /// For a part of the destination that is on another disk.
+    /// For a part of the destination that is on another disk. Hard links to files
+    /// outside `source` become files of their own.
     private static func copy(_ source: String, to target: String) throws {
         let neighbor = URL(fileURLWithPath: target).deletingLastPathComponent().path + "/.strato-\(UUID().uuidString)"
         defer { if type(neighbor) != nil { remove(neighbor) } }

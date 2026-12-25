@@ -40,7 +40,8 @@ public struct SandboxCopy: Sendable {
         case .typeDirectory:
             let archive = Self.temporaryFile()
             defer { try? FileManager.default.removeItem(at: archive) }
-            try await Self.tar(["-cf", archive.path, "-C", resolved.path, "."])
+            // Others can read the directory for temporary files.
+            try await Self.tar(["-cf", archive.path, "-C", resolved.path, "."], umask: "077")
             try await client.upload(archive, isArchive: true, to: destination)
             return try result(source, destination, .directory, transferred: archive)
         default:
@@ -56,6 +57,7 @@ public struct SandboxCopy: Sendable {
         var destination = SandboxCopyEndpoint.destination(destination, for: source)
         let files = FileManager.default
         if download.isArchive {
+            let isNew = !files.fileExists(atPath: destination)
             try files.createDirectory(atPath: destination, withIntermediateDirectories: true)
             // Usually on the same disk as everything below the destination, so
             // that moving is a rename.
@@ -63,8 +65,20 @@ public struct SandboxCopy: Sendable {
             try files.createDirectory(
                 atPath: unpacked, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
             defer { DirectoryMerge.remove(unpacked) }
-            try await Self.tar(["-xf", download.file.path, "--no-same-owner", "-C", unpacked])
-            try DirectoryMerge(from: unpacked, into: destination).run()
+            // Never writable by others, whatever the sandbox says.
+            try await Self.tar(
+                ["-xf", download.file.path, "--no-same-owner", "--no-same-permissions", "-C", unpacked],
+                umask: "go-w")
+            let merge = try DirectoryMerge(from: unpacked, into: destination)
+            if isNew {
+                // The archive has no entry for the directory itself. It must not
+                // be open to more people here, before there is anything in it.
+                let mode = try files.attributesOfItem(atPath: destination)[.posixPermissions] as? NSNumber
+                try files.setAttributes(
+                    [.posixPermissions: (mode?.intValue ?? 0o755) & download.mode & 0o755 | 0o700],
+                    ofItemAtPath: destination)
+            }
+            try merge.run()
             return try result(source, destination, .directory, transferred: download.file)
         }
 
@@ -114,10 +128,10 @@ public struct SandboxCopy: Sendable {
     /// GNU tar and bsdtar both keep an archive's own links from leading outside,
     /// but only bsdtar checks the links that are there already. So archives are
     /// unpacked into an empty directory.
-    private static func tar(_ arguments: [String]) async throws {
+    private static func tar(_ arguments: [String], umask: String) async throws {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["tar"] + arguments
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", #"umask "$0" && exec tar "$@""#, umask] + arguments
         // Otherwise macOS adds a `._` file for every file with attributes.
         process.environment = ProcessInfo.processInfo.environment.merging(["COPYFILE_DISABLE": "1"]) { $1 }
         // Standard output may be carrying JSON.

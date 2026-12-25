@@ -62,6 +62,39 @@ struct SandboxCopyTests {
         }
     }
 
+    @Test("What was private in the sandbox stays private, and nothing becomes writable by others")
+    func directoryModes() async throws {
+        try await withServer { requests, attempt in
+            var answer = FileStore.answer(requests, attempt)
+            answer.headers["X-File-Mode"] = "0700"
+            return answer
+        } _: { copy, _, directory in
+            let files = FileManager.default
+            let source = directory.appendingPathComponent("source")
+            try files.createDirectory(at: source.appendingPathComponent("sub"), withIntermediateDirectories: true)
+            for (path, contents) in [("open", "1"), ("sub/private", "2")] {
+                try Data(contents.utf8).write(to: source.appendingPathComponent(path))
+            }
+            for (path, mode) in [("open", 0o666), ("sub/private", 0o600), ("sub", 0o777)] {
+                try files.setAttributes(
+                    [.posixPermissions: mode], ofItemAtPath: source.appendingPathComponent(path).path)
+            }
+            _ = try await copy.upload(source.path, to: "/work")
+
+            let new = directory.appendingPathComponent("new")
+            _ = try await copy.download("/work", to: new.path)
+            #expect(try mode(new) == 0o700)
+            #expect(try mode(new.appendingPathComponent("open")) == 0o644)
+            #expect(try mode(new.appendingPathComponent("sub")) == 0o755)
+            #expect(try mode(new.appendingPathComponent("sub/private")) == 0o600)
+
+            // A directory that was here keeps its mode.
+            try files.setAttributes([.posixPermissions: 0o750], ofItemAtPath: new.path)
+            _ = try await copy.download("/work", to: new.path)
+            #expect(try mode(new) == 0o750)
+        }
+    }
+
     @Test("A directory joins what is there, but nothing is written through a link")
     func downloadOverLinks() async throws {
         try await withServer(FileStore.answer) { copy, _, directory in

@@ -29,6 +29,8 @@ extension SandboxCommand {
 
         func run() async throws {
             try await runHandlingCLIErrors {
+                let temporary = try usePrivateTemporaryDirectory()
+                defer { try? FileManager.default.removeItem(at: temporary) }
                 let result: SandboxCopyResult
                 switch (try SandboxCopyEndpoint(source), try SandboxCopyEndpoint(destination)) {
                 case (.local(let from), .sandbox(let id, let to)):
@@ -49,6 +51,18 @@ extension SandboxCommand {
                     return table
                 }
             }
+        }
+
+        /// On Linux, Foundation makes the file of a running download readable for
+        /// everyone, in a directory that everyone shares, and leaves it there
+        /// if the download breaks.
+        private func usePrivateTemporaryDirectory() throws -> URL {
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("strato-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(
+                at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            setenv("TMPDIR", directory.path, 1)
+            return directory
         }
 
         private func copy(_ sandboxID: String) throws -> SandboxCopy {
