@@ -902,7 +902,10 @@ shape must match the checkpoint's** — which makes the NIC part of what a fork
 source's (its own MAC and IPAM allocation, though: sharing those with a
 possibly-live source is what re-identification exists to prevent); naming one
 explicitly still works, and is the only option for a fork landing in a
-different project, since networks are project-scoped. What is refused with
+different project, since networks are project-scoped. The security groups on the
+source's NIC come along too, as they are at the time of the fork. Only a request
+that names groups, or a fork in a different project, gets others; there the
+default is that project's default group, which lets all traffic out. What is refused with
 `409` is a fork asking for a network the checkpoint has no device for. So is a
 networked fork of a snapshot whose guest is below control protocol **v4** — a
 v3 guest decodes `reidentify` but drops its `network` field, and would come up
@@ -931,6 +934,8 @@ one task from the same prepared checkout:
 - Send `forks` for forks that differ, or `count` for identical ones, never both.
 - `env`, `ttlSeconds`, `resourceClass`, and the network settings apply to every
   fork. An entry's own `env` wins over the shared one.
+- Forks are guaranteed unless `resourceClass` says otherwise, whatever class the
+  source has.
 - Forks without a name are numbered from `name`, or from `<source>-fork`. A
   base that is too long for the ending is shortened.
 - Project and environment default to the source's.

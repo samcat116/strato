@@ -77,4 +77,11 @@ describe("SandboxSnapshotsCard", () => {
     );
     expect(watch.mock.calls.map(([entry]) => entry.resourceName)).toEqual(["try-1", "try-2"]);
   });
+
+  it("keeps the default fork name whole and short enough", () => {
+    render(<SandboxSnapshotsCard sandbox={{ id: "sb-1", name: `${"a".repeat(122)}🧪b` } as Sandbox} />);
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Fork" })[0]);
+    expect(screen.getByLabelText("Sandbox name")).toHaveValue(`${"a".repeat(122)}🧪-fork`);
+  });
 });
