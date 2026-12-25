@@ -260,7 +260,7 @@ struct MTLSArtifactDownloaderTests {
         // retry loop rather than spin it.
         await #expect(throws: ImageCacheError.self) {
             try await makeDownloader(tlsConfiguration: { throw NoSVID() })
-                .fetchToTemporaryFile(url: URL(string: "https://cp.example/image")!)
+                .fetchToTemporaryFile(url: URL(string: "https://cp.example/image")!, in: FileManager.default.temporaryDirectory)
         }
     }
 
