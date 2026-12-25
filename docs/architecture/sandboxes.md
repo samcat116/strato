@@ -992,7 +992,9 @@ apply only here:
 - A snapshot whose memory may hold a live identity credential is refused with
   `409` and `Retry-After`, exactly like a fork (STR-382).
 - Each download, and each refused or failed one, leaves an `api.request` audit
-  event with its status, even with `AUDIT_INCLUDE_READS` off.
+  event with its status, even with `AUDIT_INCLUDE_READS` off. The web UI
+  asks for one byte before it starts a download, so that it can show a refusal.
+  Its downloads therefore leave two events, a `206` and a `200`.
 
 A request that carries a client certificate is only ever treated as an agent's.
 The web UI lists the four files under **Download** on an exported snapshot.
