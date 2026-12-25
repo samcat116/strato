@@ -22,7 +22,9 @@ that lets root in with a key. On Ubuntu 26.04, the installer adds them with
 install the packages yourself:
 
 ```bash
-apt-get install cephadm podman lvm2 chrony openssh-server
+apt-get install podman lvm2 chrony openssh-server
+# cephadm recommends Docker, which isn't needed next to Podman.
+apt-get install --no-install-recommends cephadm
 ```
 
 The agent must run directly on the host, not in a container. It reports what is
@@ -80,6 +82,9 @@ disks to Ceph by their serial numbers, so one that has none can't be used.
 The site's Ceph Storage dialog lists each host's disks and whether Ceph uses them.
 Once a disk holds data, it can't be unmarked, but it can be
 [taken out](#replace-or-remove-a-disk).
+
+Every disk's daemon uses about 4 GiB of the host's memory. Strato doesn't count that when
+it places VMs, so leave room for it.
 
 When three hosts have a disk, Strato creates the pool `strato`, which holds the
 volumes of all projects.

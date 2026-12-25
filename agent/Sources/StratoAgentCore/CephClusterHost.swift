@@ -142,7 +142,9 @@ public struct CephClusterHost: CephClusterHosting {
         try DurableFileWriter().write(Data(plan.initialConfig.utf8), to: config)
         var arguments = [
             "--image", plan.image, "bootstrap", "--fsid", plan.fsid, "--mon-addrv", plan.monAddress,
-            "--config", config, "--skip-pull", "--skip-prepare-host", "--skip-dashboard", "--skip-monitoring-stack",
+            // Not --skip-prepare-host: only that step looks up Podman's version, and
+            // cephadm fails without it. It installs nothing on a host that has it all.
+            "--config", config, "--skip-pull", "--skip-dashboard", "--skip-monitoring-stack",
             // The name is the operator's choice, and Ceph works with a full one.
             "--allow-fqdn-hostname",
         ]

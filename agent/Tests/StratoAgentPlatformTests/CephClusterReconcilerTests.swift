@@ -240,6 +240,7 @@ struct CephClusterReconcilerTests {
         #expect(plan.initialConfig.contains("ms_bind_msgr1 = false\n"))
         #expect(plan.initialConfig.contains("\nms_client_mode = secure\n"))
         #expect(plan.initialConfig.contains("\nms_mon_client_mode = secure\n"))
+        #expect(plan.initialConfig.hasSuffix("\n[osd]\nosd_memory_target_autotune = false\n"))
     }
 }
 
