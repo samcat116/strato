@@ -402,10 +402,10 @@ back) and `registrycredential:manage` (`admin`) on the project. None of these
 is implied by `org:read`, `org:update`, or `iam:setPolicy`, so a custom role or
 restricted credential that relied on those needs the new action added.
 
-**Every action in the vocabulary is one something checks (STR-410).** Ten that
+**Every action in the vocabulary is one something checks (STR-410).** Nine that
 nothing asked are **retired**: `vm:list`, `sandbox:list`, `volume:list`,
 `image:list`, `network:list`, `loadbalancer:list`, `securitygroup:list`,
-`dns:list`, `volume:restore`, and `serviceaccount:impersonate`. A guardrail on
+`dns:list`, and `serviceaccount:impersonate`. A guardrail on
 one looked like protection and did nothing. The lists were retired rather than
 enforced because each already decides `:read` on every row; also asking `:list`
 would refuse the list to a credential that may read everything on it (STR-203).
@@ -418,6 +418,10 @@ grants nothing and is left out of the role's action list. They stay declared in 
 `IAMRoleRegistry.retiredActions`, and **must not be deleted from it**: a stored
 row that names an undeclared action fails validation, and the policy-set cache
 drops the whole row, which for a guardrail means every ceiling in it.
+
+`volume:restore` was the tenth until restoring a volume existed (STR-12). It is
+live again, in `editor`. Roles whose action list shed it need it added; a
+guardrail or hand-written role text that still names it takes effect again.
 
 A few actions are deliberately in **no** seeded role: `project:create` (bare
 org membership grants it), the identity-plane `user:*` set,

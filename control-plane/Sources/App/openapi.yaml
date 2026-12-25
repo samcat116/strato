@@ -2391,6 +2391,31 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /api/volumes/{volumeId}/snapshots/{snapshotId}/restore:
+    parameters:
+      - $ref: "#/components/parameters/VolumeID"
+      - $ref: "#/components/parameters/VolumeSnapshotID"
+    post:
+      operationId: restoreVolumeSnapshot
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      summary: Restore a volume from a snapshot
+      description: >-
+        Replaces the volume's data with the snapshot's. Everything written since
+        the snapshot is lost, unless another snapshot holds it. The volume keeps
+        its current size, its attachment and its other snapshots. If a VM uses
+        the volume, it has to be shut down first, and it can't start again until
+        the restore is done. Asynchronous: refetch the volume and read its
+        `conditions`.
+      tags: [Volumes]
+      responses:
+        "202": { $ref: "#/components/responses/AcceptedVolumeMutation" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
   /api/networks:
     get:
       operationId: listNetworks

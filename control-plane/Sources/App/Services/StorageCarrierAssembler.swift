@@ -269,7 +269,10 @@ extension DesiredStateAssembler {
                     // and realized by the attach. `Volume.ioLimits` normalizes,
                     // so an uncapped volume omits the field entirely.
                     ioLimits: volume.ioLimits,
-                    blockMode: volume.blockMode))
+                    blockMode: volume.blockMode,
+                    restore: volume.restoreSnapshotID.map {
+                        DesiredRestore(generation: volume.restoreGeneration, snapshotId: $0)
+                    }))
         }
         return entries
     }

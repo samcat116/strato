@@ -54,7 +54,7 @@ extension StorageBackendError: ClassifiableError {
             return .permanent
         case .insufficientDiskSpace:
             return .blocked
-        case .createFailed, .deleteFailed, .resizeFailed, .snapshotFailed, .cloneFailed, .infoFailed,
+        case .createFailed, .deleteFailed, .resizeFailed, .snapshotFailed, .restoreFailed, .cloneFailed, .infoFailed,
             .volumeNotFound:
             return .transient
         }

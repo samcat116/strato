@@ -144,6 +144,10 @@ public actor FileSystemStorageBackend: StorageBackend {
         "\(volumeDirectory(volumeId: volumeId))/.rejected-by-admission"
     }
 
+    private func restoreRecord(volumeId: String) -> String {
+        "\(volumeDirectory(volumeId: volumeId))/.restored-generation"
+    }
+
     private func snapshotPath(volumeId: String, snapshotId: String) -> String {
         "\(volumeStoragePath)/\(volumeId)/snapshots/\(snapshotId).qcow2"
     }
@@ -611,6 +615,81 @@ public actor FileSystemStorageBackend: StorageBackend {
         } else {
             logger.warning("Snapshot not found", metadata: ["path": .string(snapshotPath)])
         }
+    }
+
+    // MARK: - Snapshot Restore
+
+    /// Writes the snapshot's data to a new file and renames it over the volume,
+    /// so a restore that is cut short leaves the volume as it was.
+    public func restoreSnapshot(
+        volumeId: String, snapshotId: String, attachment: DiskAttachment, sizeBytes: Int64, generation: Int64
+    ) async throws {
+        guard case .file(let volume) = attachment.value else {
+            throw StorageBackendError.restoreFailed(
+                "filesystem storage cannot restore non-file attachment \(attachment)")
+        }
+        guard try await restoredGeneration(volumeId: volumeId) < generation else { return }
+        let snapshotPath = snapshotPath(volumeId: volumeId, snapshotId: snapshotId)
+        guard FileManager.default.fileExists(atPath: snapshotPath) else {
+            throw StorageBackendError.restoreFailed("snapshot \(snapshotId) is not on this host")
+        }
+        logger.info(
+            "Restoring snapshot",
+            metadata: ["volumeId": .string(volumeId), "snapshotId": .string(snapshotId)])
+
+        let snapshot = try await queryImageInfo(path: snapshotPath)
+        // Until the rename there are two copies of the volume.
+        try requireCopyCapacity(
+            requiredBytes: snapshot.actualSize, destinationPath: volume.path,
+            destinationDirectory: volumeStoragePath, operation: "restore a snapshot")
+
+        // An adopted disk has a second name, which the rename would leave on the
+        // old data. It is removed first and made again after, so that a retry
+        // can tell a missing name from a file that an operator put there.
+        let legacyPath = try? String(contentsOfFile: legacyPathRecord(volumeId: volumeId), encoding: .utf8)
+        if let legacyPath,
+            let managed = try? FileManager.default.attributesOfItem(atPath: volume.path),
+            let legacy = try? FileManager.default.attributesOfItem(atPath: legacyPath),
+            Self.sameFile(managed, legacy)
+        {
+            try FileManager.default.removeItem(atPath: legacyPath)
+        }
+
+        try await publishAtomically(to: volume.path) { stagingPath in
+            let copy = try await self.runQemuImg(
+                [
+                    "convert", "-f", "qcow2", "-O", volume.format.protocolValue, snapshotPath, stagingPath,
+                ], budget: .imageWork(bytes: snapshot.virtualSize))
+            guard copy.terminationStatus == 0 else {
+                throw self.qemuImgFailure(
+                    output: copy.combinedOutput, context: "qemu-img convert restore",
+                    fallback: StorageBackendError.restoreFailed)
+            }
+            guard snapshot.virtualSize < sizeBytes else { return }
+            let resize = try await self.runQemuImg(
+                ["resize", "-f", volume.format.protocolValue, stagingPath, "\(sizeBytes)"])
+            guard resize.terminationStatus == 0 else {
+                throw self.qemuImgFailure(
+                    output: resize.combinedOutput, context: "qemu-img resize restore",
+                    fallback: StorageBackendError.restoreFailed)
+            }
+        }
+        if let legacyPath, !FileManager.default.fileExists(atPath: legacyPath) {
+            try FileManager.default.linkItem(atPath: volume.path, toPath: legacyPath)
+        }
+        try DurableFileWriter().write(Data("\(generation)".utf8), to: restoreRecord(volumeId: volumeId))
+        logger.info(
+            "Snapshot restored",
+            metadata: ["volumeId": .string(volumeId), "snapshotId": .string(snapshotId)])
+    }
+
+    public func restoredGeneration(volumeId: String) async throws -> Int64 {
+        let path = restoreRecord(volumeId: volumeId)
+        guard FileManager.default.fileExists(atPath: path) else { return 0 }
+        guard let generation = Int64(try String(contentsOfFile: path, encoding: .utf8)) else {
+            throw StorageBackendError.restoreFailed("the restore record \(path) is unreadable")
+        }
+        return generation
     }
 
     // MARK: - Volume Clone

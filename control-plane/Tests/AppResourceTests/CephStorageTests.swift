@@ -216,6 +216,7 @@ final class CephStorageTests {
                 $0.capabilities =
                     (imageBases ? [AgentProtocolCompatibility.cephImageBase] : [])
                     + (liveClones ? [AgentProtocolCompatibility.cephLiveClone] : [])
+                    + [AgentProtocolCompatibility.volumeRestore]
             },
             metadataServiceCapable: hypervisorType == .firecracker,
             dependencyObservations: (cephCapable
@@ -638,8 +639,32 @@ final class CephStorageTests {
             } afterResponse: { response in
                 #expect(response.status == (agentClonesLive ? .accepted : .conflict))
             }
-            let copies = try await Volume.query(on: fixture.app.db).filter(\.$name == "copy").count()
-            #expect(copies == (agentClonesLive ? 1 : 0))
+            let copies = try await Volume.query(on: fixture.app.db).filter(\.$name == "copy").all()
+            #expect(copies.count == (agentClonesLive ? 1 : 0))
+            for copy in copies {
+                copy.status = .available
+                try await copy.save(on: fixture.app.db)
+            }
+
+            // Unlike the copies, a restore replaces what the VM would be reading.
+            let taken = try #require(await VolumeSnapshot.query(on: fixture.app.db).first())
+            taken.status = .available
+            try await taken.save(on: fixture.app.db)
+            for status in [HTTPStatus.conflict, .accepted] {
+                try await fixture.app.test(
+                    .POST, "\(path)/snapshots/\(try taken.requireID())/restore"
+                ) { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+                } afterResponse: { response in
+                    #expect(response.status == status)
+                }
+                vm.status = .shutdown
+                vm.desiredStatus = .shutdown
+                try await vm.save(on: fixture.app.db)
+            }
+            let restored = try await fixture.app.desiredStateAssembler.assemble(agentId: agentID)
+                .volumes.values.first { $0.volumeID == (try? volume.requireID().uuidString) }
+            #expect(restored?.restore.snapshotID == (try taken.requireID().uuidString))
         }
     }
 

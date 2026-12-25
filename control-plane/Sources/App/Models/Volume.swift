@@ -139,6 +139,17 @@ final class Volume: Model, @unchecked Sendable {
     @OptionalField(key: "convergence_deadline")
     var convergenceDeadline: Date?
 
+    /// How many times this volume was asked to go back to a snapshot (STR-12).
+    /// The agent keeps the last number it finished with the volume's data, so
+    /// a restore happens once however often its desired entry is read.
+    @Field(key: "restore_generation")
+    var restoreGeneration: Int64
+
+    /// The snapshot that `restoreGeneration` asks for, from the request until
+    /// the agent reports that number. Nil means no restore is waiting.
+    @OptionalField(key: "restore_snapshot_id")
+    var restoreSnapshotID: UUID?
+
     /// Outstanding cleanup participants blocking this volume's removal.
     /// Empty for a live volume; stamped when a `DELETE` marks
     /// `desiredStatus = .absent`, and drained a token at a time until the row
@@ -269,6 +280,7 @@ final class Volume: Model, @unchecked Sendable {
         self.desiredStatus = .present
         self.generation = 0
         self.observedGeneration = 0
+        self.restoreGeneration = 0
         self.readonly = false
         self.finalizers = []
         self.$createdBy.id = createdByID
@@ -298,6 +310,13 @@ extension Volume {
     /// advances the generation in SQL before saving it.
     func setDesiredStatus(_ newDesired: DesiredVolumeStatus) {
         desiredStatus = newDesired
+    }
+
+    /// Asks the agent to put the volume's data back to this snapshot, once.
+    /// `ResourceMutation` advances `generation`.
+    func requestRestore(snapshotID: UUID) {
+        restoreGeneration += 1
+        restoreSnapshotID = snapshotID
     }
 
     /// The agent has confirmed the current generation and the volume is sitting
@@ -399,6 +418,13 @@ extension Volume {
     /// point-in-time copy.
     var canClone: Bool {
         return desiredStatus == .present && bytesAtRest
+    }
+
+    /// Whether the volume's data can be put back to a snapshot. Unlike a clone
+    /// this replaces the data, so a volume whose last change failed qualifies:
+    /// that includes a failed restore, which only another one can repair.
+    var canRestore: Bool {
+        return desiredStatus == .present && (status == .available || status == .attached)
     }
 
     /// A volume is deletable unless it is attached to a VM (detach it first).

@@ -712,6 +712,11 @@ extension Reconciler {
         if !desired.hasAttachment, observed.attachedVMId != nil {
             return [.detach]
         }
+        // Before a grow, because a restore can bring back a smaller size, and
+        // before an attach, which would hand the volume to a guest.
+        if observed.owesRestore(to: desired) {
+            return [.restore]
+        }
         // Once the disk is attached in the right slot, a limit change outranks
         // a grow. A live grow may remain blocked while the guest runs; that
         // must not starve an independently enforceable fairness policy.

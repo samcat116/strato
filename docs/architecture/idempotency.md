@@ -24,7 +24,7 @@ semantics; the route declaration adds no replay or resource abstraction.
 ## Audited supported inventory
 
 This inventory was audited against main `7cb24c7b` for STR-359 / #1429.
-Placement retry was added in #1478 and guest configuration in #1441. The 35 operations
+Placement retry was added in #1478 and guest configuration in #1441. The 36 operations
 below correspond to OpenAPI `IdempotencyKey` parameters.
 
 | Method | Route | Claim path |
@@ -64,6 +64,7 @@ below correspond to OpenAPI `IdempotencyKey` parameters.
 | POST | `/api/volumes/{volumeId}/snapshot` | Snapshot capture transaction |
 | POST | `/api/volumes/{volumeId}/clone` | Controller reservation / ResourceMutation |
 | DELETE | `/api/volumes/{volumeId}/snapshots/{snapshotId}` | SnapshotArtifactMutation → ResourceMutation |
+| POST | `/api/volumes/{volumeId}/snapshots/{snapshotId}/restore` | ResourceMutation.accept |
 
 ## Unsupported inventory and future routes
 

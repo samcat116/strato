@@ -33,10 +33,12 @@ extension Agent {
             try await volumeReconcileDetach(item)
         case .throttle:
             try await volumeReconcileThrottle(item)
-        case .adopt, .boot, .pause, .resume, .shutdown, .export, .reboot, .restore,
+        case .restore:
+            try await volumeReconcileRestore(item)
+        case .adopt, .boot, .pause, .resume, .shutdown, .export, .reboot,
             .reconfigureNetworks, .convergeGuestConfig:
-            // A volume has no run state, nowhere to be exported to, and no
-            // edges to apply; the planner never emits these.
+            // A volume has no run state and nowhere to be exported to; the
+            // planner never emits these.
             throw ConvergenceError.unsupported("step \(step) is not applicable to a volume")
         }
     }
@@ -667,6 +669,39 @@ extension Agent {
             }
         }
         volumeSizes[item.id] = desired.sizeBytes
+    }
+
+    /// Puts a volume back to one of its snapshots (STR-12). The work item holds
+    /// the lane of the VM that the volume is attached to, so that VM can't start
+    /// before this ends. If it fails, the VM's own boot check keeps it stopped.
+    func volumeReconcileRestore(_ item: ReconcileWorkItem) async throws {
+        guard let desired = item.desiredVolume, desired.hasRestore else {
+            throw ConvergenceError.unsupported("volume restore requires a snapshot")
+        }
+        let backend = try await requireStorageBackend(volumeId: item.id, desired: desired)
+        guard let disk = try await backend.inspectVolume(volumeId: item.id) else {
+            throw ConvergenceError.sourceNotReady("volume \(item.id) is not present on this agent")
+        }
+        if let holder = recordedVolumeAttachments()[item.id] {
+            guard let service = getHypervisorServiceForVM(vmId: holder.vmId),
+                let status = try? await service.getVMStatus(vmId: holder.vmId),
+                status == .shutdown || status == .created
+            else {
+                throw ConvergenceError.blocked(
+                    "refusing to restore volume \(item.id): it is attached to VM \(holder.vmId), "
+                        + "which is not confirmed shut down")
+            }
+        }
+        // Even a failed restore may have changed the size.
+        defer { volumeSizes.removeValue(forKey: item.id) }
+        try await backend.restoreSnapshot(
+            volumeId: item.id, snapshotId: desired.restore.snapshotID, attachment: disk,
+            sizeBytes: desired.sizeBytes, generation: desired.restore.generation)
+        logger.info(
+            "Volume restored from a snapshot",
+            metadata: [
+                "volumeId": .string(item.id), "snapshotId": .string(desired.restore.snapshotID),
+            ])
     }
 
     func volumeReconcileDelete(_ item: ReconcileWorkItem) async throws {

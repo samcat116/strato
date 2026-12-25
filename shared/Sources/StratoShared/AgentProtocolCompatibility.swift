@@ -12,7 +12,7 @@ public enum AgentProtocolCompatibility {
         offer.major = major
         offer.capabilities = [
             hostRuntimeDependencies, siteUplinkDependency, siteUplink, uplinkAddresses, uplinkSwitchMove, peeredSite,
-            bgpSite, vmGuestIdentity, sandboxStreams, cephImageBase, cephLiveClone,
+            bgpSite, vmGuestIdentity, sandboxStreams, cephImageBase, cephLiveClone, volumeRestore,
         ]
         return offer
     }
@@ -75,6 +75,10 @@ public enum AgentProtocolCompatibility {
     /// this it waits for the source's VM to stop, so the control plane must not
     /// accept such a clone.
     public static let cephLiveClone = "storage/ceph-live-clone-v1"
+
+    /// The agent applies `DesiredVolumeState.restore` and reports
+    /// `restore_generation` (STR-12). An agent without this ignores the field.
+    public static let volumeRestore = "storage/volume-restore-v1"
 
     /// Errors intentionally contain no remote values: callers can log them
     /// without leaking arbitrary peer-controlled contents.

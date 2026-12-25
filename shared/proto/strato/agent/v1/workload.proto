@@ -2009,6 +2009,13 @@ message DesiredVolumeState {
   // the conservative path so optimized caching never appears by upgrade.
   // Required:
   optional VolumeBlockMode block_mode = 10;
+  // The snapshot whose data this volume should be put back to, as a nonce
+  // (STR-12). The control plane sends it from the request until the agent
+  // reports the nonce, and only to agents that offer
+  // `storage/volume-restore-v1`. The agent keeps the nonce with the volume's
+  // data, so any agent that reaches the volume knows it.
+  // Optional:
+  DesiredRestore restore = 11;
 }
 
 // The state the control plane wants a volume's *data* to be in.
@@ -4366,6 +4373,11 @@ message ObservedVolumeState {
   // read has no honest rate to report.
   // Optional:
   VolumeIOObservedRate io_observed_rate = 13;
+  // The nonce of the last restore that this volume's data went through, sent
+  // while the desired entry carries a restore. Absence means the agent did not
+  // look, never "no restore was done".
+  // Optional:
+  optional int64 restore_generation = 14;
 }
 
 // Operating system of a hypervisor host.

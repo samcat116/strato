@@ -84,6 +84,7 @@ private actor CephCommandRecorder {
     var failNextSnapshotCreateAfterMutation = false
     var failNextImportAfterMutation = false
     var failNextMove = false
+    var failNextMetadataSet = false
     private var failNextUnprotect: String?
     func failUnprotectOnce(_ snapshot: String) { failNextUnprotect = snapshot }
     private var interruptNextSnapshotRemoval = false
@@ -143,6 +144,10 @@ private actor CephCommandRecorder {
                 guard metadataIndex.advanced(by: 4) < arguments.endIndex else {
                     return failure("missing image metadata value")
                 }
+                if failNextMetadataSet {
+                    failNextMetadataSet = false
+                    return failure("metadata refused")
+                }
                 imageMetadata[image, default: [:]][key] =
                     arguments[metadataIndex.advanced(by: 4)]
                 return success()
@@ -171,7 +176,7 @@ private actor CephCommandRecorder {
                 }
                 var payload: [[String: Any]] = names.enumerated().map { index, name in
                     [
-                        "id": index + 1, "name": name,
+                        "id": index + 1, "name": name, "size": 2_097_152,
                         "protected": protectedSnapshots.contains("\(image)@\(name)") ? "true" : "false",
                     ]
                 }
@@ -179,7 +184,7 @@ private actor CephCommandRecorder {
                     payload = payload.map { $0.merging(["namespace": ["type": "user"]]) { $1 } }
                     for (id, coordinate) in trashedSnapshots where coordinate.hasPrefix(image + "@") {
                         payload.append([
-                            "id": id, "name": UUID().uuidString, "protected": "false",
+                            "id": id, "name": UUID().uuidString, "size": 2_097_152, "protected": "false",
                             "namespace": [
                                 "type": "trash", "original_namespace_type": "user",
                                 "original_name": String(coordinate.dropFirst(image.count + 1)),
@@ -337,6 +342,7 @@ private actor CephCommandRecorder {
     func failSnapshotCreateAfterMutation() { failNextSnapshotCreateAfterMutation = true }
     func failImportAfterMutation() { failNextImportAfterMutation = true }
     func failMoveOnce() { failNextMove = true }
+    func refuseNextMetadata() { failNextMetadataSet = true }
     func failSecretSetOnce() { failNextSecretSet = true }
     func failSecretUndefineOnce() { failNextSecretUndefine = true }
 
@@ -943,6 +949,36 @@ struct CephRBDStorageBackendTests {
                 Array($0.arguments.dropFirst(scope.count)) == ["rm", coordinate]
             })
         #expect(sourcePurge < sourceRemove)
+    }
+
+    @Test("A restore whose record was not written is done again")
+    func restoreIsRepeatedUntilRecorded() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ceph-restore-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let recorder = CephCommandRecorder()
+        let backend = makeBackend(root: root, recorder: recorder)
+        let snapshotId = "22222222-3333-4444-8555-666666666666"
+        let attachment = try await backend.createVolume(
+            volumeId: Self.volumeId, sizeBytes: 2 * 1024 * 1024, format: .raw)
+        _ = try await backend.createSnapshot(
+            volumeId: Self.volumeId, snapshotId: snapshotId, attachment: attachment)
+        func restore() async throws {
+            try await backend.restoreSnapshot(
+                volumeId: Self.volumeId, snapshotId: snapshotId, attachment: attachment,
+                sizeBytes: 2 * 1024 * 1024, generation: 4)
+        }
+
+        await recorder.refuseNextMetadata()
+        await #expect(throws: StorageBackendError.self) { try await restore() }
+        #expect(try await backend.restoredGeneration(volumeId: Self.volumeId) == 0)
+        try await restore()
+        try await restore()
+
+        #expect(try await backend.restoredGeneration(volumeId: Self.volumeId) == 4)
+        let calls = await recorder.invocations.map(\.arguments)
+        #expect(calls.count { $0.contains("rollback") } == 2)
+        #expect(!calls.contains { $0.contains("resize") }, "the snapshot is as large as the volume")
     }
 
     @Test("Clone replay resumes deterministic staging before publishing the target")
