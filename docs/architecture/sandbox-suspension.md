@@ -25,8 +25,9 @@ compute under the shared quota locks before writing running intent. Concurrent
 wakes cannot exceed the same quota. Stale reports cannot undo a newer reservation.
 
 A wake that fails is not retried. As for any failed operation, the control plane
-records the failure as an event and sets the desired state back to what it
-observes, here suspended, at a new generation. The agent restores the runtime's
+sends an `operation.failed` webhook event and sets the desired state back to what
+it observes, here suspended, at a new generation. The error stays on the sandbox
+only until the agent has applied that generation. The agent restores the runtime's
 own record in its manifest, which frees the guest memory it had reserved for the
 wake, and reports the retained checkpoint's evidence for the new generation. The
 sandbox is then converged as suspended again, its compute is released, and the
