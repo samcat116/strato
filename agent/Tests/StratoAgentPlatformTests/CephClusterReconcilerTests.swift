@@ -120,6 +120,40 @@ struct CephClusterReconcilerTests {
         #expect(host.log[2] == "remove \(fsid.uuidString.lowercased())")
     }
 
+    @Test("A new cluster doesn't wait because an earlier one failed")
+    func failureOfAnotherCluster() async throws {
+        let reconciler = reconciler
+        host.bootstrapError = .commandFailed("no such image")
+        _ = await apply(desired(controls: true), to: reconciler)
+        host.bootstrapError = nil
+        _ = await apply(nil, to: reconciler)
+        let next = DesiredCephCluster(
+            clusterId: UUID(), fsid: UUID(), generation: 1,
+            controller: DesiredCephController(containerImage: "ceph:v21", needsBootstrap: true))
+        let observed = try #require(await apply(next, to: reconciler))
+        #expect(observed.optionalLastError == nil)
+        #expect(host.clusters == [next.fsid.lowercased()])
+    }
+
+    @Test("A cluster that is canceled while its image is pulled isn't created")
+    func canceled() async throws {
+        let reconciler = reconciler
+        host.whilePulling = { await reconciler.apply(nil) }
+        #expect(await apply(desired(controls: true), to: reconciler) == nil)
+        #expect(host.log == ["pull ceph:v20"])
+        #expect(host.record == nil)
+    }
+
+    @Test("One that was canceled just before it was done makes way for the next")
+    func canceledTooLate() async throws {
+        let old = UUID().uuidString.lowercased()
+        host.clusters = [old]
+        host.record = CephBootstrapRecord(clusterID: UUID().uuidString, fsid: old, state: .created)
+        let observed = try #require(await apply(desired(controls: true), to: reconciler))
+        #expect(observed.optionalLastError == nil)
+        #expect(host.clusters == [fsid.uuidString.lowercased()])
+    }
+
     @Test("Another cluster's daemons are never removed")
     func foreignCluster() async throws {
         let other = UUID().uuidString.lowercased()
@@ -205,6 +239,7 @@ final class FakeCephHost: CephClusterHosting, @unchecked Sendable {
     var record: CephBootstrapRecord?
     var clusters: Set<String> = []
     var bootstrapError: CephClusterError?
+    var whilePulling: () async -> Void = {}
     var cephError: CephClusterError?
     var cephCalls = 0
     let ceph = FakeCeph()
@@ -219,7 +254,10 @@ final class FakeCephHost: CephClusterHosting, @unchecked Sendable {
     func save(_ record: CephBootstrapRecord?) async throws { self.record = record }
     func localClusters() async throws -> Set<String> { clusters }
     func isBootstrapRunning(fsid: String) async throws -> Bool { false }
-    func pullImage(_ image: String) async throws { log.append("pull \(image)") }
+    func pullImage(_ image: String) async throws {
+        log.append("pull \(image)")
+        await whilePulling()
+    }
 
     func bootstrap(_ plan: CephBootstrapPlan) async throws {
         log.append("bootstrap \(plan.fsid) on \(plan.address)")

@@ -19,6 +19,7 @@ public actor CephObserver {
     private var desired: DesiredCephObserver?
     private var lastLook: ContinuousClock.Instant?
     private var work: Task<Void, Never>?
+    private var followUp: Task<Void, Never>?
     public private(set) var observed: ObservedCephObserver?
 
     public init(
@@ -32,8 +33,9 @@ public actor CephObserver {
         self.logger = logger
     }
 
-    /// Called on every sync. A cluster that doesn't answer takes a while to give
-    /// up on, so the look goes on in the background.
+    /// Called on every sync, and after every interval, because syncs come only when
+    /// something changed. A cluster that doesn't answer takes a while to give up
+    /// on, so the look goes on in the background.
     public func apply(_ desired: DesiredCephObserver?) {
         if self.desired != desired {
             self.desired = desired
@@ -70,6 +72,16 @@ public actor CephObserver {
         } else {
             apply(desired)
         }
+        guard followUp == nil, desired != nil else { return }
+        followUp = Task { [weak self] in
+            try? await Task.sleep(for: Self.interval)
+            await self?.followUpNow()
+        }
+    }
+
+    private func followUpNow() {
+        followUp = nil
+        apply(desired)
     }
 
     private func status(with settings: DesiredCephObserver) async throws -> ObservedCephStatus {
