@@ -972,10 +972,15 @@ install_deps() {
     return 0
   fi
   local pkgs
-  mapfile -t pkgs < <(apt_packages)
+  mapfile -t pkgs < <(apt_packages | grep -vx cephadm)
   log "Installing host packages: ${pkgs[*]}"
   DEBIAN_FRONTEND=noninteractive apt-get -q update
   DEBIAN_FRONTEND=noninteractive apt-get -q install -y "${pkgs[@]}"
+  if [ "$CEPH_CLUSTER" -eq 1 ]; then
+    # On its own, because it recommends Docker. That would come on top of Podman,
+    # and it stops the host from forwarding packets.
+    DEBIAN_FRONTEND=noninteractive apt-get -q install -y --no-install-recommends cephadm
+  fi
 }
 
 install_deps

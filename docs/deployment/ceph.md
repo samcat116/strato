@@ -25,7 +25,9 @@ that lets root in with a key. On Ubuntu 26.04, the installer adds them with
 install the packages yourself:
 
 ```bash
-apt-get install cephadm podman lvm2 chrony openssh-server
+apt-get install podman lvm2 chrony openssh-server
+# cephadm recommends Docker, which isn't needed next to Podman.
+apt-get install --no-install-recommends cephadm
 ```
 
 The agent must run directly on the host, not in a container. It reports what is
