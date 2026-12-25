@@ -590,7 +590,8 @@ They need no program in the image, not even `tar` or a shell.
   uid, gid and groups, so the guest's kernel decides what it may touch.
 - **Archives stay in their directory.** An entry with an absolute path, `..`,
   or a way out through a symbolic link is refused.
-- **What a directory contains.** Modes, times, symbolic and hard links are kept.
+- **What a directory contains.** Modes, times, symbolic and hard links are kept,
+  the latter up to a few ten thousand files, and as separate copies beyond that.
   Other mounted file systems are included, except the kernel's own, such as
   `/proc` and `/sys`. Sockets, pipes and devices are left out, and so is a file
   that disappears while its directory is being read.
