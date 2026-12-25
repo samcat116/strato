@@ -111,8 +111,9 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
 
   const beginFork = (snapshot: SandboxSnapshot) => {
     setSelected(snapshot);
-    // Names are limited to 128 characters.
-    setName(`${sandbox.name.slice(0, 123)}-fork`);
+    // Names are limited to 128 characters. Spreading the name keeps an emoji
+    // at the cut whole.
+    setName(`${[...sandbox.name].slice(0, 123).join("")}-fork`);
     setCopies("1");
     setForkEnv("");
   };
