@@ -1061,7 +1061,7 @@ struct CephRBDStorageBackendTests {
         let calls = await recorder.invocations.map(\.arguments)
         let staging = "volumes/project-a/strato-clone-\(targetId)"
         let importStaging = "volumes/project-a/strato-import-\(targetId)"
-        let marker = "volumes/project-a/strato-clone-marker-\(targetId)"
+        let marker = "volumes/project-a/strato-released-marker-\(targetId)"
         let sourceSnapshot =
             "volumes/project-a/strato-volume-\(Self.volumeId)@strato-clone-\(targetId)"
         #expect(calls.contains { $0.suffix(2) == ["rm", staging] })
