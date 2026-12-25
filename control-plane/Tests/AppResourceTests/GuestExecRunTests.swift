@@ -110,6 +110,58 @@ struct GuestExecRunTests {
         }
     }
 
+    @Test("Many small outputs of both streams come back whole when the other replica is slow to take them")
+    func joinsSmallOutput() async throws {
+        try await withExecReplicas { replicas in
+            replicas.holder.interactiveSessionAdmission = InteractiveSessionAdmission(
+                limits: InteractiveOutputLimits(
+                    sessionBytes: 1024 * 1024, sessionFrames: 4, replicaBytes: 1024 * 1024, replicaSessions: 8),
+                logger: replicas.holder.logger)
+            async let response = run(in: replicas)
+            let sessionID = try await start(in: replicas)
+            // Handed over without a pause, so nearly all of it has to wait.
+            let agentKey = replicas.fixture.agentKey
+            var expected = (stdout: "", stderr: "")
+            for index in 0..<2_000 {
+                let stream = index.isMultiple(of: 2) ? "stdout" : "stderr"
+                let output = GuestExecOutputMessage(
+                    sessionId: sessionID, stream: stream, rawData: Data("\(index) ".utf8))
+                try await replicas.holder.guestExecSessionManager.handleAgentMessage(
+                    MessageEnvelope(message: output), fromAgentKey: agentKey)
+                if stream == "stdout" { expected.stdout += "\(index) " } else { expected.stderr += "\(index) " }
+            }
+            try replicas.fixture.report(GuestExecExitMessage(sessionId: sessionID, exitCode: 0))
+
+            #expect(try await response.status == .ok)
+            let result = try await response.content.decode(GuestExecRunResponse.self)
+            #expect(result.stdout == expected.stdout)
+            #expect(result.stderr == expected.stderr)
+            #expect(result.exitCode == 0)
+        }
+    }
+
+    @Test("A replica that stops answering doesn't hold up the answer after a timeout")
+    func timesOutWithoutTheOtherReplica() async throws {
+        try await withExecReplicas { replicas in
+            let clock = ContinuousClock()
+            let began = clock.now
+            async let response = run(RunBody(timeoutSeconds: 2), in: replicas)
+            let sessionID = try await start(in: replicas)
+            try print("partial", to: "stdout", sessionID, in: replicas)
+            // From here on nothing sent to the holder is acknowledged.
+            await replicas.holder.replicaBridge.setPeerHandler(topic: AgentSessionRelay.topic) { _, _ in
+                try await Task.sleep(for: .seconds(60))
+                return nil
+            }
+            #expect(try await response.status == .ok)
+            // Two seconds for the command and five of grace. Delivery alone
+            // would wait ten for each acknowledgement.
+            #expect(began.duration(to: clock.now) < .seconds(12))
+            let result = try await response.content.decode(GuestExecRunResponse.self)
+            #expect(result.timedOut)
+        }
+    }
+
     @Test("A command that runs too long is stopped, and its output so far is returned")
     func timesOut() async throws {
         try await withExecReplicas { replicas in
