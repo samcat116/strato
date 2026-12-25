@@ -464,6 +464,19 @@ enum VolumeService {
         ).first() != nil
     }
 
+    /// Every agent that offers this protocol capability.
+    static func agents(offering capability: String, on db: any Database) async throws -> Set<UUID> {
+        guard let sql = db as? any SQLDatabase else { return [] }
+        struct Row: Decodable { let id: UUID }
+        return Set(
+            try await sql.raw(
+                """
+                SELECT id FROM agents
+                WHERE protocol_capabilities::jsonb @> to_jsonb(\(bind: capability)::text)
+                """
+            ).all(decoding: Row.self).map(\.id))
+    }
+
     static func pool(of volume: Volume, on db: any Database) async throws -> StoragePool? {
         guard let poolID = volume.$pool.id else { return nil }
         return try await StoragePool.find(poolID, on: db)

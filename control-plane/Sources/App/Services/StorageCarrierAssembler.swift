@@ -37,6 +37,8 @@ extension DesiredStateAssembler {
                 attachedVMIds[volumeID] = vmID
             }
         }
+        let exporting = volumeSnapshots.filter { $0.exportDesired && $0.exportedAt == nil }
+        let exportBases = try await VolumeSnapshotExportService.bases(for: exporting.compactMap(\.id), on: db)
         for snapshot in volumeSnapshots {
             guard let snapshotId = snapshot.id else { continue }
             guard let storage = snapshotVolumeStorage[snapshot.$volume.id] else {
@@ -62,7 +64,11 @@ extension DesiredStateAssembler {
                     // holder and older agents capture it too.
                     capture: DesiredSnapshotCapture(
                         attachedVMId: storage == .local ? attachedVMIds[snapshot.$volume.id] : nil),
-                    volumeStorage: storage))
+                    volumeStorage: storage,
+                    // Gone once the copy is complete, so that no agent uploads
+                    // it again.
+                    export: snapshot.exportDesired && snapshot.exportedAt == nil
+                        ? DesiredSnapshotExport(volumeSnapshotBasedOn: exportBases[snapshotId]) : nil))
         }
 
         for snapshot in try await VMSnapshot.placed(onAgent: agentId, on: db) {
@@ -173,7 +179,12 @@ extension DesiredStateAssembler {
             // both are set, because a clone's bytes come from the source volume
             // and its image lineage is only provenance.
             var source: DesiredVolumeSource?
-            if let sourceVolumeID = volume.$sourceVolume.id {
+            if volume.sourceSnapshotID != nil {
+                // Also without an export, which the volume no longer needs: an
+                // agent that lost the volume must report that, and not make an
+                // empty one.
+                source = .clone(fromExport: volume.sourceExportID)
+            } else if let sourceVolumeID = volume.$sourceVolume.id {
                 source = .clone(
                     from: sourceVolumeID,
                     sourceVMId: cloneSourceVMIDs[sourceVolumeID],

@@ -254,7 +254,7 @@ enum IAMRoleRegistry {
             "sandbox:snapshot", "sandbox:restore", "sandbox:export",
             "volume:create", "volume:update", "volume:delete",
             "volume:attach", "volume:detach",
-            "volume:snapshot", "volume:clone", "volume:restore",
+            "volume:snapshot", "volume:clone", "volume:restore", "volume:export",
             "image:create", "image:update", "image:delete",
             "network:create", "network:update", "network:delete",
             "floatingip:create", "floatingip:release",

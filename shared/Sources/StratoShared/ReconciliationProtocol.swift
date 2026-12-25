@@ -299,6 +299,12 @@ extension Strato_Agent_V1_DesiredVolumeSource {
             sourceFormat: format)
     }
 
+    /// The exported copy of a snapshot, or, with nil, one that is gone.
+    public static func clone(fromExport exportId: UUID?) -> DesiredVolumeSource {
+        var source = DesiredVolumeSource(kind: Self.clone)
+        source.optionalSnapshotExportID = exportId?.uuidString
+        return source
+    }
 }
 
 /// Absolute per-volume I/O ceilings (STR-19).

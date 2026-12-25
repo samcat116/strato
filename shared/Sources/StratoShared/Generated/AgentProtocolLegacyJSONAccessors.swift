@@ -1692,6 +1692,16 @@ extension Strato_Agent_V1_DesiredSnapshotExport {
             self.uploads = Strato_Agent_V1_DesiredSnapshotExportUploadsSection.with { $0.values = value }
         }
     }
+    var _jsonVolume: Strato_Agent_V1_DesiredVolumeSnapshotExport? {
+        get { hasVolume ? (volume) : nil }
+        set {
+            if let value = newValue {
+                self.volume = value
+            } else {
+                clearVolume()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredSnapshotState {
@@ -2109,6 +2119,16 @@ extension Strato_Agent_V1_DesiredVolumeSource {
                 self.imageBaseVolumeID = value.uuidString
             } else {
                 clearImageBaseVolumeID()
+            }
+        }
+    }
+    var _jsonSnapshotExportId: UUID? {
+        get { hasSnapshotExportID ? (legacyProtocolUUID(snapshotExportID)) : nil }
+        set {
+            if let value = newValue {
+                self.snapshotExportID = value.uuidString
+            } else {
+                clearSnapshotExportID()
             }
         }
     }

@@ -7007,11 +7007,54 @@ public nonisolated struct Strato_Agent_V1_DesiredSnapshotExport: Sendable {
   /// Clears the value of `uploads`. Subsequent reads from it will return its default value.
   public mutating func clearUploads() {self._uploads = nil}
 
+  /// Volume artifacts only, whose `uploads` are empty: they are many files, and
+  /// how many is not known before (STR-12). The agent uploads them to
+  /// `/agent/volume-snapshots/{snapshot_id}/exports/{attempt}/parts/{number}`.
+  /// Sent only to agents that offer `storage/volume-snapshot-export-v1`, and only
+  /// until the copy is complete.
+  /// Optional:
+  public var volume: Strato_Agent_V1_DesiredVolumeSnapshotExport {
+    get {_volume ?? Strato_Agent_V1_DesiredVolumeSnapshotExport()}
+    set {_volume = newValue}
+  }
+  /// Returns true if `volume` has been explicitly set.
+  public var hasVolume: Bool {self._volume != nil}
+  /// Clears the value of `volume`. Subsequent reads from it will return its default value.
+  public mutating func clearVolume() {self._volume = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _uploads: Strato_Agent_V1_DesiredSnapshotExportUploadsSection? = nil
+  fileprivate var _volume: Strato_Agent_V1_DesiredVolumeSnapshotExport? = nil
+}
+
+/// How to export a volume snapshot.
+public nonisolated struct Strato_Agent_V1_DesiredVolumeSnapshotExport: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// An earlier snapshot of the same volume whose exported copy is complete. The
+  /// agent uploads only the difference to it, or the whole snapshot when it can't
+  /// compare the two. Absence asks for the whole snapshot.
+  /// Optional:
+  /// Format: uuid.
+  public var baseSnapshotID: String {
+    get {_baseSnapshotID ?? String()}
+    set {_baseSnapshotID = newValue}
+  }
+  /// Returns true if `baseSnapshotID` has been explicitly set.
+  public var hasBaseSnapshotID: Bool {self._baseSnapshotID != nil}
+  /// Clears the value of `baseSnapshotID`. Subsequent reads from it will return its default value.
+  public mutating func clearBaseSnapshotID() {self._baseSnapshotID = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _baseSnapshotID: String? = nil
 }
 
 /// One snapshot artifact's authoritative desired state (ADR 0001 stage 8,
@@ -8431,6 +8474,23 @@ public nonisolated struct Strato_Agent_V1_DesiredVolumeSource: Sendable {
   /// Clears the value of `imageBaseVolumeID`. Subsequent reads from it will return its default value.
   public mutating func clearImageBaseVolumeID() {self._imageBaseVolumeID = nil}
 
+  /// For `clone`: the exported copy of a snapshot to create the volume from,
+  /// instead of a source volume (STR-12). The agent asks
+  /// `/agent/volumes/{volume_id}/source` for the files. A `clone` with neither a
+  /// source volume nor this field has lost its source and must fail: the volume
+  /// held data once, so an empty one would hide the loss. Agents without
+  /// `storage/volume-snapshot-export-v1` fail in both cases.
+  /// Optional:
+  /// Format: uuid.
+  public var snapshotExportID: String {
+    get {_snapshotExportID ?? String()}
+    set {_snapshotExportID = newValue}
+  }
+  /// Returns true if `snapshotExportID` has been explicitly set.
+  public var hasSnapshotExportID: Bool {self._snapshotExportID != nil}
+  /// Clears the value of `snapshotExportID`. Subsequent reads from it will return its default value.
+  public mutating func clearSnapshotExportID() {self._snapshotExportID = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -8442,6 +8502,7 @@ public nonisolated struct Strato_Agent_V1_DesiredVolumeSource: Sendable {
   fileprivate var _sourceVmID: String? = nil
   fileprivate var _sourceFormat: String? = nil
   fileprivate var _imageBaseVolumeID: String? = nil
+  fileprivate var _snapshotExportID: String? = nil
 }
 
 /// One volume's authoritative desired state (ADR 0001 stage 5, STR-148).
@@ -22795,7 +22856,7 @@ nonisolated extension Strato_Agent_V1_DesiredSnapshotCapture: SwiftProtobuf.Mess
 
 nonisolated extension Strato_Agent_V1_DesiredSnapshotExport: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DesiredSnapshotExport"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}uploads\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}uploads\0\u{1}volume\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -22804,6 +22865,7 @@ nonisolated extension Strato_Agent_V1_DesiredSnapshotExport: SwiftProtobuf.Messa
       // enabled. https://github.com/apple/swift-protobuf/issues/1034
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularMessageField(value: &self._uploads) }()
+      case 2: try { try decoder.decodeSingularMessageField(value: &self._volume) }()
       default: break
       }
     }
@@ -22817,11 +22879,49 @@ nonisolated extension Strato_Agent_V1_DesiredSnapshotExport: SwiftProtobuf.Messa
     try { if let v = self._uploads {
       try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
     } }()
+    try { if let v = self._volume {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Strato_Agent_V1_DesiredSnapshotExport, rhs: Strato_Agent_V1_DesiredSnapshotExport) -> Bool {
     if lhs._uploads != rhs._uploads {return false}
+    if lhs._volume != rhs._volume {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Strato_Agent_V1_DesiredVolumeSnapshotExport: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".DesiredVolumeSnapshotExport"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}base_snapshot_id\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self._baseSnapshotID) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._baseSnapshotID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Strato_Agent_V1_DesiredVolumeSnapshotExport, rhs: Strato_Agent_V1_DesiredVolumeSnapshotExport) -> Bool {
+    if lhs._baseSnapshotID != rhs._baseSnapshotID {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -23915,7 +24015,7 @@ nonisolated extension Strato_Agent_V1_DesiredVolumeAttachment: SwiftProtobuf.Mes
 
 nonisolated extension Strato_Agent_V1_DesiredVolumeSource: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DesiredVolumeSource"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}kind\0\u{3}image_info\0\u{3}artifact_kind\0\u{3}source_volume_id\0\u{3}source_vm_id\0\u{3}source_format\0\u{3}image_base_volume_id\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}kind\0\u{3}image_info\0\u{3}artifact_kind\0\u{3}source_volume_id\0\u{3}source_vm_id\0\u{3}source_format\0\u{3}image_base_volume_id\0\u{3}snapshot_export_id\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -23930,6 +24030,7 @@ nonisolated extension Strato_Agent_V1_DesiredVolumeSource: SwiftProtobuf.Message
       case 5: try { try decoder.decodeSingularStringField(value: &self._sourceVmID) }()
       case 6: try { try decoder.decodeSingularStringField(value: &self._sourceFormat) }()
       case 7: try { try decoder.decodeSingularStringField(value: &self._imageBaseVolumeID) }()
+      case 8: try { try decoder.decodeSingularStringField(value: &self._snapshotExportID) }()
       default: break
       }
     }
@@ -23961,6 +24062,9 @@ nonisolated extension Strato_Agent_V1_DesiredVolumeSource: SwiftProtobuf.Message
     try { if let v = self._imageBaseVolumeID {
       try visitor.visitSingularStringField(value: v, fieldNumber: 7)
     } }()
+    try { if let v = self._snapshotExportID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 8)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -23972,6 +24076,7 @@ nonisolated extension Strato_Agent_V1_DesiredVolumeSource: SwiftProtobuf.Message
     if lhs._sourceVmID != rhs._sourceVmID {return false}
     if lhs._sourceFormat != rhs._sourceFormat {return false}
     if lhs._imageBaseVolumeID != rhs._imageBaseVolumeID {return false}
+    if lhs._snapshotExportID != rhs._snapshotExportID {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

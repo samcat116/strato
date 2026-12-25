@@ -456,11 +456,12 @@ takes back the size that the volume had, so the agent grows it again afterwards.
 A rollback that is cut short leaves a mix of old and restored data. The agent
 does it again, and keeps the VM off until it has finished.
 
-Still to come:
-
-- **Off-node backup** — `rbd export-diff` / `import-diff` to S3-compatible
-  storage, incremental after the first full export. This closes the "the
-  agent dies and its snapshots die with it" gap for good.
+**Export** copies a snapshot to the control plane's object storage, with
+`rbd export-diff`. After a volume's first export, only what changed since the
+last exported snapshot is copied. A new volume in any pool, also in another
+site or in a `local` pool, can be made from the copy. The rules that both pool
+modes share are in
+[storage.md](storage.md#exporting-a-snapshot-to-object-storage).
 
 Full-VM **checkpoints** (`storage.md`, "Full-VM checkpoints") are a separate
 mechanism and stay QEMU-internal for now. They are pinned to the agent that
@@ -522,7 +523,7 @@ path is where all the value is.
    operations above.
 5. **RBD-native images and snapshots.** Base image + protected snapshot +
    COW clone boot disks; snapshots on attached volumes; restore; export to
-   object storage.
+   object storage. Done (STR-160, STR-12).
 6. **Live migration** (#353), then the Kubernetes CSI driver (#626).
 
 ## Non-goals and cost

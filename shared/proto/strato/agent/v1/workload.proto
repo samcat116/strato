@@ -1321,6 +1321,23 @@ message DesiredSnapshotExport {
   // in a sync indefinitely.
   // Required:
   DesiredSnapshotExportUploadsSection uploads = 1;
+  // Volume artifacts only, whose `uploads` are empty: they are many files, and
+  // how many is not known before (STR-12). The agent uploads them to
+  // `/agent/volume-snapshots/{snapshot_id}/exports/{attempt}/parts/{number}`.
+  // Sent only to agents that offer `storage/volume-snapshot-export-v1`, and only
+  // until the copy is complete.
+  // Optional:
+  DesiredVolumeSnapshotExport volume = 2;
+}
+
+// How to export a volume snapshot.
+message DesiredVolumeSnapshotExport {
+  // An earlier snapshot of the same volume whose exported copy is complete. The
+  // agent uploads only the difference to it, or the whole snapshot when it can't
+  // compare the two. Absence asks for the whole snapshot.
+  // Optional:
+  // Format: uuid.
+  optional string base_snapshot_id = 1;
 }
 
 // One snapshot artifact's authoritative desired state (ADR 0001 stage 8,
@@ -1943,6 +1960,15 @@ message DesiredVolumeSource {
   // Optional:
   // Format: uuid.
   optional string image_base_volume_id = 7;
+  // For `clone`: the exported copy of a snapshot to create the volume from,
+  // instead of a source volume (STR-12). The agent asks
+  // `/agent/volumes/{volume_id}/source` for the files. A `clone` with neither a
+  // source volume nor this field has lost its source and must fail: the volume
+  // held data once, so an empty one would hide the loss. Agents without
+  // `storage/volume-snapshot-export-v1` fail in both cases.
+  // Optional:
+  // Format: uuid.
+  optional string snapshot_export_id = 8;
 }
 
 // One volume's authoritative desired state (ADR 0001 stage 5, STR-148).

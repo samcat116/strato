@@ -627,6 +627,41 @@ reports the stored count. Only that report completes the request.
 - **The agent must offer** `storage/volume-restore-v1`. An older one would ignore
   the request, so the API refuses it.
 
+### Exporting a snapshot to object storage
+
+`POST /api/volumes/:id/snapshots/:snapshotId/export` asks for a copy of the
+snapshot in the control plane's object store (`ImageObjectStore`: S3 or a
+directory), in both pool modes (STR-12,
+[ADR 0021](../adr/0021-export-volume-snapshots-as-rbd-diffs.md)). It needs
+`volume:export` on the volume. The snapshot's `exportedAt` is set once the copy
+is complete, and `POST /api/volumes` with `sourceSnapshotId` then makes a volume
+from it in any pool of the project. That needs `volume:clone` on the snapshot's
+volume, and neither the old host nor the old cluster.
+
+- **Files.** The agent uploads the snapshot as files of about 256 MiB, each a
+  complete `rbd diff v1` stream. Empty ranges are left out.
+  `volume_snapshot_export_parts` records the size and SHA-256 that the control
+  plane computed, and an agent checks both after a download.
+- **Attempts.** Each try has its own ID, and the export counts only when a try
+  is closed with all its files. The first file of a new try removes the files of
+  the last one. Each file extends the deadline, so an export may take as long
+  as it needs while it makes progress.
+- **Incremental exports.** In a Ceph pool, an export holds the difference to the
+  volume's newest earlier snapshot with a complete export. Every fifteenth is a
+  whole one. An export that others build on outlives its snapshot
+  (`snapshot_id` is null then), and so does one that a volume is still being
+  made from. `VolumeSnapshotExportService.sweep` deletes it afterwards.
+- **Quota.** An export reserves the volume's size when it is asked for, and is
+  charged for its files once it is complete.
+- **Lifetime.** Deleting the snapshot or its volume deletes the export. It
+  protects from losing a host or a cluster, not from a mistaken deletion.
+- **The agent must offer** `storage/volume-snapshot-export-v1`, for the export and
+  for the volume made from it. The API refuses an older one.
+
+A volume made from an export has `source_export_id` until an agent reports it as
+present. Only an agent that this volume is placed on may read the files, and
+only until then.
+
 ### Full-VM checkpoints
 
 Volume snapshots above are disk-only. A **checkpoint** (issue #564) captures

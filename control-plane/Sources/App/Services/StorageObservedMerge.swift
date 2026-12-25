@@ -198,6 +198,12 @@ extension ObservedStateApplier {
                 normalizedDesiredSize = true
             }
         }
+        // A volume made from an exported snapshot has its data now, so the files
+        // may go (STR-12).
+        if volume.sourceExportID != nil, observed.present, !observed.hasConvergencePhase, !observed.hasLastError {
+            volume.sourceExportID = nil
+            changed = true
+        }
         // The applied I/O ceilings (STR-19) — an echo, not a derivation, and
         // recorded before the converging early-return for the same reason the
         // storage path is: it is a fact about the volume, not a verdict on the

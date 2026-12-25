@@ -135,6 +135,10 @@ export default defineConfig({
             text: 'ADR 0020: Ceph Volumes Are Cloned From One Stored Image',
             link: '/adr/0020-ceph-volumes-clone-one-image-base',
           },
+          {
+            text: 'ADR 0021: Volume Snapshots Are Exported as RBD Diffs',
+            link: '/adr/0021-export-volume-snapshots-as-rbd-diffs',
+          },
           { text: 'Authorization Edge Audit (July 2026)', link: '/architecture/authorization-edge-audit' }
         ]
       },

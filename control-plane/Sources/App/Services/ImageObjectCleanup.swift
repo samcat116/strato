@@ -119,17 +119,17 @@ enum ImageObjectCleanup {
         return intent
     }
 
-    /// Records the intent to delete a key no row names any more, no earlier
-    /// than `delaySeconds` from now.
+    /// Records the intent to delete a key no row names any more, or everything
+    /// under a prefix, no earlier than `delaySeconds` from now.
     static func recordKeyDeletion(
-        key: String, delaySeconds: Int, on db: any Database
+        key: String, isPrefix: Bool = false, delaySeconds: Int, on db: any Database
     ) async throws -> Intent {
         let sql = try requireSQL(db)
         guard
             let intent = try await sql.raw(
                 """
                 INSERT INTO image_object_deletions (id, object_key, is_prefix, next_attempt_at)
-                VALUES (\(bind: UUID()), \(bind: key), false,
+                VALUES (\(bind: UUID()), \(bind: key), \(bind: isPrefix),
                         now() + (\(bind: delaySeconds) * interval '1 second'))
                 RETURNING id, object_key AS "key", is_prefix AS "isPrefix", attempts
                 """

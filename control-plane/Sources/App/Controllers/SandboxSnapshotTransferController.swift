@@ -1,4 +1,3 @@
-import Crypto
 import Fluent
 import Foundation
 import StratoShared
@@ -132,34 +131,7 @@ extension SandboxController {
         let maxBytes = max((snapshot.size ?? 0) * 2, Int64(1) << 30)
 
         let store = req.application.imageObjectStore
-        let writer = try await store.openWriter(key: key)
-        var hasher = SHA256()
-        var size: Int64 = 0
-        do {
-            for try await chunk in req.body {
-                try Task.checkCancellation()
-                size += Int64(chunk.readableBytes)
-                guard size <= maxBytes else {
-                    throw Abort(
-                        .payloadTooLarge,
-                        reason: "Artifact exceeds the maximum allowed size of \(maxBytes) bytes")
-                }
-                let readable = chunk
-                if let bytes = readable.getBytes(at: readable.readerIndex, length: readable.readableBytes) {
-                    hasher.update(data: bytes)
-                }
-                try await writer.write(chunk)
-            }
-            guard size > 0 else {
-                throw Abort(.badRequest, reason: "Artifact upload carried no bytes")
-            }
-            try await writer.finish()
-        } catch {
-            await writer.abort()
-            throw error
-        }
-
-        let sha256 = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        let (size, sha256) = try await store.receive(req.body, key: key, maximumBytes: maxBytes)
 
         // Record the integrity entry. Agents upload sequentially, so this
         // read-modify-write never races itself; a lost entry only means the

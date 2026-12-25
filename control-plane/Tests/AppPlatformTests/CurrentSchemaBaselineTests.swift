@@ -88,7 +88,9 @@ struct CurrentSchemaBaselineTests {
             // network announcements, the STR-167 guest certificates, the STR-172
             // identity daemon, the STR-457 backend delete rule, the network ports
             // of hosts, the STR-160 Ceph image bases and the STR-12 volume
-            // restores.
+            // restores and snapshot exports.
+            let snapshotExports = CreateVolumeSnapshotExports()
+            try await snapshotExports.revert(on: app.db)
             let volumeRestores = AddVolumeRestores()
             try await volumeRestores.revert(on: app.db)
             let imageBases = CreateCephImageBases()
@@ -208,6 +210,7 @@ struct CurrentSchemaBaselineTests {
     @Test("The Apple backend constraint is the only change from the reviewed pre-Apple catalog")
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
+            try await CreateVolumeSnapshotExports().revert(on: app.db)
             try await AddVolumeRestores().revert(on: app.db)
             try await CreateCephImageBases().revert(on: app.db)
             try await AddAgentNetworkPorts().revert(on: app.db)
@@ -246,7 +249,8 @@ struct CurrentSchemaBaselineTests {
             // metadata, pool cleanup, and the Apple backend constraint; and the
             // STR-166 sandbox registration and STR-167 certificate columns, which it
             // never reads; and the STR-457 backend delete rule. It has no STR-160
-            // Ceph image bases or STR-12 volume restores either.
+            // Ceph image bases or STR-12 volume restores and exports either.
+            try await CreateVolumeSnapshotExports().revert(on: app.db)
             try await AddVolumeRestores().revert(on: app.db)
             try await CreateCephImageBases().revert(on: app.db)
             try await RemoveBackendsWithTheirInterface().revert(on: app.db)

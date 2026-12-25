@@ -279,11 +279,26 @@ extension Agent {
             throw ConvergenceError.unsupported("snapshot export requires an export target")
         }
         try requireWritableSnapshotInventory()
+        if desired.kind == .volumeSnapshot, desired.export.hasVolume {
+            let backend = try await requireStorageBackend(
+                volumeId: desired.parentID, volumeStorage: desired.optionalVolumeStorage)
+            let result = try await volumeSnapshotTransfer().export(
+                volumeId: desired.parentID, snapshotId: desired.snapshotID,
+                baseSnapshotId: desired.export.volume.optionalBaseSnapshotID, from: backend)
+            snapshotRecords[try UUID(protocolString: desired.snapshotID)]?.exported = true
+            persistSnapshotRecords()
+            logger.info(
+                "Volume snapshot exported",
+                metadata: [
+                    "snapshotId": .string(desired.snapshotID),
+                    "volumeId": .string(desired.parentID),
+                    "files": .stringConvertible(result.partCount),
+                    "incremental": .stringConvertible(result.incremental),
+                ])
+            return
+        }
         guard desired.kind == .sandboxSnapshot else {
-            // A VM checkpoint lives inside disks it does not own, and volume
-            // snapshots have no off-node upload path yet (a filesystem one is
-            // a standalone qcow2 since STR-375, an RBD one lives in the pool).
-            // Permanent, so
+            // A VM checkpoint lives inside disks it does not own. Permanent, so
             // the control plane degrades the artifact with the reason instead
             // of retrying an impossibility.
             throw ConvergenceError.unsupported(
@@ -306,6 +321,14 @@ extension Agent {
                 "parentId": .string(desired.parentID),
                 "artifacts": .stringConvertible(export.uploads.values.count),
             ])
+    }
+
+    func volumeSnapshotTransfer() -> VolumeSnapshotTransfer {
+        let transport = makeMTLSArtifactDownloader()
+        return VolumeSnapshotTransfer(
+            controlPlaneBaseURL: controlPlaneHTTPBase,
+            downloadFile: { url, path in try await transport.downloadSnapshotArtifact(url: url, to: path) },
+            uploadFile: { url, path in try await transport.uploadFile(url: url, fromFile: path) })
     }
 
     /// Refuse to converge snapshot work while the record file is unreadable.
@@ -440,8 +463,14 @@ extension Agent {
         let attachment: DiskAttachment
         switch desired.hasSource ? desired.source.kind : DesiredVolumeSource.blank {
         case DesiredVolumeSource.clone:
+            if desired.source.hasSnapshotExportID {
+                let source = try await volumeSnapshotTransfer().source(volumeId: item.id)
+                attachment = try await backend.createVolume(volumeId: item.id, format: format, from: source)
+                break
+            }
             guard desired.source.hasSourceVolumeID else {
-                throw ConvergenceError.unsupported("clone source volume id missing")
+                throw ConvergenceError.unsupported(
+                    "this volume's data is not on this host, and what it was created from is gone")
             }
             let sourceId = desired.source.sourceVolumeID
             // The control plane guarantees the source is on this agent, so the
@@ -500,9 +529,11 @@ extension Agent {
                     volumeId: item.id, imageInfo: desired.source.imageInfo, format: format,
                     artifactKind: desired.source.artifactKind)
             }
-        default:
+        case DesiredVolumeSource.blank:
             attachment = try await backend.createVolume(
                 volumeId: item.id, sizeBytes: desired.sizeBytes, format: format)
+        default:
+            throw ConvergenceError.unsupported("unknown volume source '\(desired.source.kind)'")
         }
 
         // A cloned or image-backed volume inherits the source's size. It may be

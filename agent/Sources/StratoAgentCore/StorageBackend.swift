@@ -61,6 +61,38 @@ public struct StorageBlockDeviceCapabilities: Equatable, Sendable {
         directIOUnavailableReason: "the storage backend did not advertise direct I/O")
 }
 
+public struct SnapshotExportResult: Equatable, Sendable {
+    public let partCount: Int
+    /// Whether the files hold only the difference to the base snapshot.
+    public let incremental: Bool
+
+    public init(partCount: Int, incremental: Bool) {
+        self.partCount = partCount
+        self.incremental = incremental
+    }
+}
+
+/// An exported snapshot, as a backend that builds a volume from it sees it.
+public struct ExportedSnapshotSource: Sendable {
+    /// The size of the volume when the snapshot was taken.
+    public let volumeSizeBytes: Int64
+    /// The size of all files together, an upper bound for the space they need.
+    public let storedBytes: Int64
+    public let partCount: Int
+    /// Puts one file, already verified, at the given path.
+    public let fetch: @Sendable (_ number: Int, _ path: String) async throws -> Void
+
+    public init(
+        volumeSizeBytes: Int64, storedBytes: Int64, partCount: Int,
+        fetch: @escaping @Sendable (_ number: Int, _ path: String) async throws -> Void
+    ) {
+        self.volumeSizeBytes = volumeSizeBytes
+        self.storedBytes = storedBytes
+        self.partCount = partCount
+        self.fetch = fetch
+    }
+}
+
 // MARK: - Storage Backend Protocol
 
 /// Storage driver interface: everything that turns images and empty space into
@@ -139,6 +171,22 @@ public protocol StorageBackend: Actor {
     /// The generation that the last finished `restoreSnapshot` recorded, or 0.
     func restoredGeneration(volumeId: String) async throws -> Int64
 
+    /// Writes a snapshot as numbered `RBDDiff` files, from 0, and passes each to
+    /// `deliver`, which must be done with the file when it returns.
+    ///
+    /// With `baseSnapshotId` a backend that can compare two snapshots writes only
+    /// the difference to that one. It writes the whole snapshot when it can't
+    /// compare them, or when the base is gone.
+    func exportSnapshot(
+        volumeId: String, snapshotId: String, baseSnapshotId: String?,
+        deliver: @escaping (_ path: String, _ number: Int) async throws -> Void
+    ) async throws -> SnapshotExportResult
+
+    /// Creates a volume from files that `exportSnapshot` wrote, in the order they
+    /// have to be applied: a whole snapshot first, then the differences to it.
+    func createVolume(volumeId: String, format: DiskFormat, from export: ExportedSnapshotSource) async throws
+        -> DiskAttachment
+
     /// Clones a volume into a new, independent volume (no shared backing chain)
     /// and returns the clone's attachment.
     func cloneVolume(
@@ -212,6 +260,19 @@ extension StorageBackend {
 
     public func restoredGeneration(volumeId _: String) async throws -> Int64 { 0 }
 
+    public func exportSnapshot(
+        volumeId _: String, snapshotId _: String, baseSnapshotId _: String?,
+        deliver _: @escaping (_ path: String, _ number: Int) async throws -> Void
+    ) async throws -> SnapshotExportResult {
+        throw StorageBackendError.exportFailed("this storage backend cannot export a snapshot")
+    }
+
+    public func createVolume(
+        volumeId _: String, format _: DiskFormat, from _: ExportedSnapshotSource
+    ) async throws -> DiskAttachment {
+        throw StorageBackendError.createFailed("this storage backend cannot use an exported snapshot")
+    }
+
     public func prepareAttachmentForQEMU(_: DiskAttachment) async throws {}
 
     public func qemuBlockCapabilities(for _: DiskAttachment) async -> StorageBlockDeviceCapabilities {
@@ -228,6 +289,7 @@ public enum StorageBackendError: Error, LocalizedError, Sendable {
     case resizeFailed(String)
     case snapshotFailed(String)
     case restoreFailed(String)
+    case exportFailed(String)
     case cloneFailed(String)
     case infoFailed(String)
     case volumeNotFound(String)
@@ -253,6 +315,8 @@ public enum StorageBackendError: Error, LocalizedError, Sendable {
             return "Snapshot creation failed: \(reason)"
         case .restoreFailed(let reason):
             return "Snapshot restore failed: \(reason)"
+        case .exportFailed(let reason):
+            return "Snapshot export failed: \(reason)"
         case .cloneFailed(let reason):
             return "Volume clone failed: \(reason)"
         case .infoFailed(let reason):

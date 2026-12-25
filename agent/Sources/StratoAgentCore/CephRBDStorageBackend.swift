@@ -31,6 +31,11 @@ public actor CephRBDStorageBackend: CephStorageBackend {
     /// lookup to reads of unchanged blocks, krbd stops at 16, and a chain of
     /// cloned and deleted volumes would keep every one of them in the pool.
     static let maximumAncestors = 5
+    /// How large one file of an exported snapshot becomes. A host needs this much
+    /// free space to export or import, and a failed transfer repeats this much.
+    public static let exportPartBytes = 256 << 20
+    /// How long `rbd export-diff` may look for changed blocks without finding one.
+    private static let exportStallTimeout: Duration = .seconds(1800)
     /// The protected snapshot that an image base's clones are made from.
     static let imageBaseSnapshot = "strato-base"
     /// Format 2 clones give the clone and its parent the `operations` feature,
@@ -45,6 +50,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
     private let virshPath: String
     private let qemuImgPath: String
     private let clientRoot: String
+    private let exportPartBytes: Int
     private let runSubprocess: SubprocessRunner
     private var isPrepared = false
     private var isLibvirtSecretPrepared = false
@@ -65,8 +71,10 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         virshPath: String = defaultVirshPath,
         qemuImgPath: String = FileSystemStorageBackend.defaultQemuImgPath,
         clientRoot: String = defaultClientRoot,
+        exportPartBytes: Int = CephRBDStorageBackend.exportPartBytes,
         runSubprocess: @escaping SubprocessRunner = SubprocessBudget.run
     ) {
+        self.exportPartBytes = exportPartBytes
         self.logger = logger
         self.configuration = configuration
         self.imageSource = imageSource
@@ -379,6 +387,114 @@ public actor CephRBDStorageBackend: CephStorageBackend {
             "image-meta", "set", coordinate, Self.restoreMetadataKey, "\(volumeId.lowercased()) \(generation)",
         ])
         try requireSuccess(record, operation: "rbd restore record", error: StorageBackendError.restoreFailed)
+    }
+
+    public func exportSnapshot(
+        volumeId: String, snapshotId: String, baseSnapshotId: String?,
+        deliver: @escaping (_ path: String, _ number: Int) async throws -> Void
+    ) async throws -> SnapshotExportResult {
+        try beginOperation()
+        defer { endOperation() }
+        try await prepareClient()
+        let disk = try attachment(volumeId: volumeId)
+        let name = try Self.snapshotName(snapshotId: snapshotId)
+        let snapshots = try await snapshots(of: disk) ?? []
+        guard let snapshot = snapshots.first(where: { $0.name == name }) else {
+            throw StorageBackendError.exportFailed("snapshot \(snapshotId) is not in the Ceph pool")
+        }
+        // `rbd` can only compare a snapshot with an earlier one, and two that
+        // were asked for at the same time may have been taken in either order.
+        let baseName = try baseSnapshotId.map(Self.snapshotName(snapshotId:))
+        let base = snapshots.first { candidate in
+            guard candidate.name == baseName, let taken = candidate.id, let until = snapshot.id else { return false }
+            return taken < until
+        }
+
+        let directory = try Self.emptyStagingDirectory("strato-rbd-export-\(snapshotId.lowercased())")
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let writer = RBDDiffPartWriter(directory: directory, partBytes: exportPartBytes, deliver: deliver)
+        var reader = RBDDiffReader()
+        let result = try await ProcessRunner.runReading(
+            executableURL: URL(fileURLWithPath: rbdPath),
+            arguments: clientArguments + ["export-diff", "--no-progress"]
+                + (base.map { ["--from-snap", $0.name] } ?? [])
+                + ["\(coordinate(for: disk))@\(name)", "-"],
+            stallTimeout: Self.exportStallTimeout, chunkBytes: RBDDiff.maximumRecordBytes
+        ) { chunk in
+            // An export can take hours; a revoked key must not wait for it.
+            try requireNotRevoked()
+            reader.append(chunk)
+            while let record = try reader.next() {
+                switch record {
+                case .size(let size): writer.setVolumeSize(size)
+                case .data(let offset, let bytes): try await writer.write(bytes, at: offset)
+                case .zero(let offset, let count): try await writer.zero(at: offset, count: count)
+                case .end: break
+                }
+            }
+        }
+        try requireSuccess(result, operation: "rbd export-diff", error: StorageBackendError.exportFailed)
+        guard reader.isComplete else {
+            throw StorageBackendError.exportFailed("rbd export-diff stopped before the end")
+        }
+        try await writer.finish()
+        return SnapshotExportResult(partCount: writer.partCount, incremental: base != nil)
+    }
+
+    public func createVolume(
+        volumeId: String, format: DiskFormat, from export: ExportedSnapshotSource
+    ) async throws -> DiskAttachment {
+        try beginOperation()
+        defer { endOperation() }
+        try requireRaw(format)
+        try await prepareClient()
+        let target = try attachment(volumeId: volumeId)
+        if try await inspectVolume(volumeId: volumeId) != nil { return target }
+        let staging = try attachment(
+            image: Self.temporaryImageName(prefix: Self.importImagePrefix, volumeId: volumeId))
+        try await removeImageIfPresent(staging, operation: "rbd import staging cleanup")
+        let created = try await runRBD([
+            "create", coordinate(for: staging),
+            "--size", Self.sizeArgument(bytes: export.volumeSizeBytes),
+            "--image-format", "2",
+            "--image-feature", "layering",
+            "--image-feature", "exclusive-lock",
+        ])
+        try requireSuccess(created, operation: "rbd create", error: StorageBackendError.createFailed)
+
+        let directory = try Self.emptyStagingDirectory("strato-rbd-import-\(volumeId.lowercased())")
+        var retainPart = false
+        defer { if !retainPart { try? FileManager.default.removeItem(atPath: directory) } }
+        do {
+            for number in 0..<export.partCount {
+                try requireNotRevoked()
+                let part = "\(directory)/part"
+                try await export.fetch(number, part)
+                let applied = try await runRBD(
+                    ["import-diff", "--no-progress", part, coordinate(for: staging)],
+                    budget: .imageWork(bytes: SubprocessBudget.fileBytes(part)))
+                try requireSuccess(applied, operation: "rbd import-diff", error: StorageBackendError.createFailed)
+                try FileManager.default.removeItem(atPath: part)
+            }
+        } catch {
+            retainPart = SubprocessBudget.preserveStaging(after: error)
+            if !retainPart { try? await removeImageIfPresent(staging, operation: "rbd import failure cleanup") }
+            throw error
+        }
+        try await publish(
+            staging: staging, as: target, operation: "rbd import publish", error: StorageBackendError.createFailed)
+        logger.info("Ceph RBD volume created from an exported snapshot", metadata: ["volumeId": .string(volumeId)])
+        return target
+    }
+
+    /// Starts from an empty directory, because an agent that stopped halfway
+    /// leaves its files behind.
+    private nonisolated static func emptyStagingDirectory(_ name: String) throws -> String {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(name, isDirectory: true).path
+        if FileManager.default.fileExists(atPath: directory) { try FileManager.default.removeItem(atPath: directory) }
+        try FileManager.default.createDirectory(
+            atPath: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        return directory
     }
 
     public func restoredGeneration(volumeId: String) async throws -> Int64 {
@@ -702,9 +818,8 @@ public actor CephRBDStorageBackend: CephStorageBackend {
             """
     }
 
-    private func runRBD(_ arguments: [String], budget: SubprocessBudget? = nil) async throws -> ProcessResult {
-        try requireNotRevoked()
-        let common = [
+    private var clientArguments: [String] {
+        [
             "--conf",
             Self.configPath(
                 root: clientRoot, clusterId: validatedProtocolUUID(configuration.clusterID),
@@ -715,6 +830,10 @@ public actor CephRBDStorageBackend: CephStorageBackend {
                 root: clientRoot, clusterId: validatedProtocolUUID(configuration.clusterID),
                 credentialId: validatedProtocolUUID(configuration.credentialID)),
         ]
+    }
+
+    private func runRBD(_ arguments: [String], budget: SubprocessBudget? = nil) async throws -> ProcessResult {
+        try requireNotRevoked()
         let directory = Self.clientDirectory(
             root: clientRoot, clusterId: validatedProtocolUUID(configuration.clusterID),
             credentialId: validatedProtocolUUID(configuration.credentialID))
@@ -749,7 +868,8 @@ public actor CephRBDStorageBackend: CephStorageBackend {
             for marker in ownedMarkers {
                 try DurableFileWriter().write(Data(), to: marker, permissions: 0o600)
             }
-            let result = try await runCommand(URL(fileURLWithPath: rbdPath), common + arguments, budget: budget)
+            let result = try await runCommand(
+                URL(fileURLWithPath: rbdPath), clientArguments + arguments, budget: budget)
             for marker in ownedMarkers { try FileManager.default.removeItem(atPath: marker) }
             try requireNotRevoked()
             return result
@@ -1157,6 +1277,8 @@ public actor CephRBDStorageBackend: CephStorageBackend {
     }
 
     private struct SnapshotListing: Decodable {
+        /// Counts up with every snapshot in the pool.
+        let id: Int64?
         let name: String
         let size: Int64
         /// `rbd` prints the string "true" or "false".

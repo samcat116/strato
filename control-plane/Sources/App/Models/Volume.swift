@@ -236,6 +236,16 @@ final class Volume: Model, @unchecked Sendable {
     @OptionalParent(key: "source_volume_id")
     var sourceVolume: Volume?
 
+    /// The exported snapshot that this volume was made from (STR-12). It says
+    /// where the data came from and stays when the snapshot is gone.
+    @OptionalField(key: "source_snapshot_id")
+    var sourceSnapshotID: UUID?
+
+    /// The files to make the volume from, until it has its data. They can't be
+    /// deleted before that.
+    @OptionalField(key: "source_export_id")
+    var sourceExportID: UUID?
+
     // Attribution, not ownership (STR-297): survives its creator, nulled when
     // the user row goes. Durable attribution lives in `resource_events`.
     @OptionalParent(key: "created_by_id")
@@ -482,6 +492,9 @@ struct CreateVolumeRequest: Content, ValidatedRequestBody {
     let format: String?  // "qcow2" or "raw", defaults to qcow2
     let volumeType: String?  // "boot" or "data", defaults to data
     let sourceImageId: UUID?  // Create volume from image
+    /// Create the volume from an exported snapshot of the same project, in any
+    /// pool.
+    let sourceSnapshotId: UUID?
     /// Absolute I/O ceilings (STR-19). Omit for uncapped.
     let iopsTotal: Int64?
     let bpsTotal: Int64?
@@ -491,11 +504,12 @@ struct CreateVolumeRequest: Content, ValidatedRequestBody {
         name: String, description: String?, projectId: UUID?, environment: String?,
         sizeGB: Int, format: String?, volumeType: String?, sourceImageId: UUID?,
         iopsTotal: Int64?, bpsTotal: Int64?, poolId: UUID? = nil,
-        blockMode: VolumeBlockMode? = nil
+        blockMode: VolumeBlockMode? = nil, sourceSnapshotId: UUID? = nil
     ) {
         self.name = name
         self.description = description
         self.projectId = projectId
+        self.sourceSnapshotId = sourceSnapshotId
         self.environment = environment
         self.poolId = poolId
         self.sizeGB = sizeGB
@@ -630,6 +644,8 @@ struct VolumeResponse: Content {
     let appliedBlockPolicy: AppliedBlockDevicePolicy?
     let sourceImageId: UUID?
     let sourceVolumeId: UUID?
+    /// The exported snapshot that the volume was made from. It may be gone.
+    let sourceSnapshotId: UUID?
     let createdById: UUID?
     let createdAt: Date?
     let updatedAt: Date?
@@ -663,6 +679,7 @@ struct VolumeResponse: Content {
         self.appliedBlockPolicy = volume.appliedBlockPolicy
         self.sourceImageId = volume.$sourceImage.id
         self.sourceVolumeId = volume.$sourceVolume.id
+        self.sourceSnapshotId = volume.sourceSnapshotID
         self.createdById = volume.$createdBy.id
         self.createdAt = volume.createdAt
         self.updatedAt = volume.updatedAt

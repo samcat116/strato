@@ -488,6 +488,9 @@ public struct ReconcileWorkItem: Sendable {
         case .volumeSnapshot, .vmCheckpoint, .sandboxSnapshot:
             let own = "snapshot/" + id
             guard let entry = desiredSnapshot else { return [own] }
+            // Exporting a volume snapshot can take hours, and only reads bytes
+            // that never change. The volume stays usable meanwhile.
+            if entry.kind == .volumeSnapshot, steps == [.export] { return [own] }
             return [own, Self.lane(kind: entry.kind.parentKind, id: entry.parentID)]
         case .unspecified, .UNRECOGNIZED:
             preconditionFailure("Reconciliation requires a validated workload kind")

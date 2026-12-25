@@ -3,13 +3,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { VolumeSnapshot } from "@/types/api";
 import { SnapshotTable } from "./snapshot-table";
 
-const { deleteSnapshot, restoreSnapshot, permissions } = vi.hoisted(() => ({
+const { deleteSnapshot, exportSnapshot, restoreSnapshot, permissions } = vi.hoisted(() => ({
   deleteSnapshot: vi.fn(),
+  exportSnapshot: vi.fn(),
   restoreSnapshot: vi.fn(),
   permissions: { "delete:s-1": true, "delete:s-2": true } as Record<string, boolean>,
 }));
 
-vi.mock("@/lib/api/volumes", () => ({ volumesApi: { deleteSnapshot, restoreSnapshot } }));
+vi.mock("@/lib/api/volumes", () => ({ volumesApi: { deleteSnapshot, exportSnapshot, restoreSnapshot } }));
 vi.mock("@/lib/hooks/use-permissions", () => ({
   usePermissions: () => ({ permissions }),
 }));
@@ -62,5 +63,30 @@ describe("SnapshotTable", () => {
     await waitFor(() =>
       expect(restoreSnapshot).toHaveBeenCalledWith("v-1", "s-1", expect.any(String))
     );
+  });
+
+  it("offers an export until the copy exists, and again after it failed", async () => {
+    exportSnapshot.mockReturnValue(new Promise(() => {}));
+    permissions["export:v-1"] = true;
+    const withExport = (fields: Partial<VolumeSnapshot>) =>
+      [{ ...snapshots[0], ...fields } as VolumeSnapshot];
+    const { rerender } = render(<SnapshotTable snapshots={withExport({})} volumes={[]} />);
+    const button = () => screen.queryByRole<HTMLButtonElement>("button", { name: "Export nightly-1" });
+    expect(button()?.disabled).toBe(false);
+
+    rerender(<SnapshotTable snapshots={withExport({ exportDesired: true })} volumes={[]} />);
+    expect(button()?.disabled).toBe(true);
+    expect(screen.getByText("Exporting…")).toBeTruthy();
+
+    const exportedAt = "2026-12-25T00:00:00Z";
+    rerender(<SnapshotTable snapshots={withExport({ exportDesired: true, exportedAt })} volumes={[]} />);
+    expect(button()).toBeNull();
+    expect(screen.getByText("In object storage")).toBeTruthy();
+
+    const conditions = { degraded: { reason: "disk full" } } as unknown as VolumeSnapshot["conditions"];
+    rerender(<SnapshotTable snapshots={withExport({ exportDesired: true, conditions })} volumes={[]} />);
+    expect(screen.getByText("Export failed")).toBeTruthy();
+    fireEvent.click(button()!);
+    await waitFor(() => expect(exportSnapshot).toHaveBeenCalledWith("v-1", "s-1", expect.any(String)));
   });
 });

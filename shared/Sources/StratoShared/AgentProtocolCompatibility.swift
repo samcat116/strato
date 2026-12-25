@@ -13,6 +13,7 @@ public enum AgentProtocolCompatibility {
         offer.capabilities = [
             hostRuntimeDependencies, siteUplinkDependency, siteUplink, uplinkAddresses, uplinkSwitchMove, peeredSite,
             bgpSite, vmGuestIdentity, sandboxStreams, cephImageBase, cephLiveClone, volumeRestore,
+            volumeSnapshotExport,
         ]
         return offer
     }
@@ -79,6 +80,10 @@ public enum AgentProtocolCompatibility {
     /// The agent applies `DesiredVolumeState.restore` and reports
     /// `restore_generation` (STR-12). An agent without this ignores the field.
     public static let volumeRestore = "storage/volume-restore-v1"
+
+    /// The agent exports volume snapshots to the control plane's object store and
+    /// creates volumes from such copies (STR-12).
+    public static let volumeSnapshotExport = "storage/volume-snapshot-export-v1"
 
     /// Errors intentionally contain no remote values: callers can log them
     /// without leaking arbitrary peer-controlled contents.

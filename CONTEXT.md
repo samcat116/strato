@@ -272,7 +272,8 @@ use in code, tests, docs, and review. Architecture-level maps live in
 
 - **Export** — that an artifact should *also* exist in the control plane's
   object store. A **placement fact**, not a verb: the desired entry carries the
-  upload slots, the agent converges by streaming to them, and the byte transfer
+  upload slots (for a volume snapshot, the snapshot to compare with), the agent
+  converges by streaming, and the byte transfer
   beneath stays a transport concern. Withdrawing one is the control plane's own
   bookkeeping, never a teardown the agent performs.
 

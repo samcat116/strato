@@ -32,6 +32,8 @@ struct VolumeController: RouteCollection {
         protected.delete(":volumeId", "snapshots", ":snapshotId", use: deleteSnapshot).supportsIdempotency()
         protected.post(":volumeId", "snapshots", ":snapshotId", "restore", use: restoreSnapshot)
             .supportsIdempotency()
+        protected.post(":volumeId", "snapshots", ":snapshotId", "export", use: exportSnapshot)
+            .supportsIdempotency()
         protectedSnapshots.get(use: listProjectSnapshots)
     }
 
@@ -171,6 +173,14 @@ struct VolumeController: RouteCollection {
             sourceImage = image
         }
 
+        var sourceSnapshot: VolumeSnapshot?
+        if let sourceSnapshotID = request.sourceSnapshotId {
+            guard request.sourceImageId == nil else {
+                throw Abort(.badRequest, reason: "A volume is created from an image or from a snapshot, not both")
+            }
+            sourceSnapshot = try await exportedSnapshot(sourceSnapshotID, in: projectId, req: req)
+        }
+
         // Validate the requested size before converting, mirroring the VM and
         // sandbox create paths: a non-positive or oversized value must return
         // 400, never reach the (now non-trapping) GiB→bytes conversion as an
@@ -204,13 +214,13 @@ struct VolumeController: RouteCollection {
             }
             sourceSizeBound = max(sourceImage.defaultDisk ?? 0, virtualSize)
         } else {
-            sourceSizeBound = 0
+            sourceSizeBound = sourceSnapshot?.size ?? 0
         }
         let admittedSizeBytes = max(sizeBytes, sourceSizeBound)
         guard admittedSizeBytes <= WorkloadSizeLimits.maxDiskBytes else {
             throw Abort(
                 .badRequest,
-                reason: "Source image exceeds the maximum supported volume size")
+                reason: "The source exceeds the maximum supported volume size")
         }
 
         try Self.validateIOLimits(iopsTotal: request.iopsTotal, bpsTotal: request.bpsTotal)
@@ -235,7 +245,26 @@ struct VolumeController: RouteCollection {
         }
 
         let requestsIOLimits = request.iopsTotal != nil || request.bpsTotal != nil
-        if requestsIOLimits {
+        if sourceSnapshot != nil {
+            // An older agent would not know what to make the volume from.
+            let agents = try await Self.eligibleAgents(fromExport: true, on: req.db, app: req.application)
+            let instant = try await ClusterClock.read(on: req.db)
+            let capable =
+                switch pool.mode {
+                case .local:
+                    VolumeService.selectVolumeAgent(
+                        from: agents, memberAgentIds: pool.memberAgentIds,
+                        requiresIOLimits: requestsIOLimits, at: instant)
+                case .ceph:
+                    VolumeService.selectCephReconciler(
+                        from: agents, pool: pool, requiresIOLimits: requestsIOLimits, at: instant)
+                }
+            guard capable != nil else {
+                throw Abort(
+                    .conflict,
+                    reason: "No online agent of this storage pool can create volumes from exported snapshots yet")
+            }
+        } else if requestsIOLimits {
             let agents = await req.application.agentService.getAgentList()
             let instant = try await ClusterClock.read(on: req.db)
             let capable: Agent?
@@ -278,6 +307,7 @@ struct VolumeController: RouteCollection {
         // volume never exists uncapped even briefly (STR-19).
         volume.iopsTotal = request.iopsTotal
         volume.bpsTotal = request.bpsTotal
+        volume.sourceSnapshotID = sourceSnapshot?.id
 
         let app = req.application
         let userID = try user.requireID()
@@ -285,8 +315,11 @@ struct VolumeController: RouteCollection {
         // immutable copy rather than the mutable `sourceImage` var.
         let poolID = try pool.requireID()
         let sourceImageID = request.sourceImageId
+        let sourceSnapshotID = request.sourceSnapshotId
+        let isFromExport = sourceSnapshotID != nil
         let localPlacementAgents =
-            pool.mode == .local ? await app.agentService.getAgentList() : []
+            pool.mode == .local
+            ? try await Self.eligibleAgents(fromExport: isFromExport, on: req.db, app: app) : []
 
         volume.setDesiredStatus(.present)
         volume.generation = 1
@@ -330,6 +363,13 @@ struct VolumeController: RouteCollection {
                     preselectedLocalAgentID = nil
                 }
 
+                if let sourceSnapshotID {
+                    // From here on the volume keeps the files, whatever happens
+                    // to the snapshot.
+                    volume.sourceExportID = try await VolumeSnapshotExportService.completedExport(
+                        ofSnapshot: sourceSnapshotID, on: db)
+                    guard volume.sourceExportID != nil else { throw Self.snapshotNotExported }
+                }
                 try await QuotaEnforcementService.reserveVolume(
                     for: project, environment: environment, size: admittedSizeBytes, on: db)
                 // Stamp from PostgreSQL in the accepting transaction so the
@@ -337,7 +377,8 @@ struct VolumeController: RouteCollection {
                 // after the admission locks so their wait cannot spend it.
                 let acceptedAt = try await ClusterClock.read(on: db)
                 volume.extendConvergenceDeadline(
-                    by: OperationResourceKind.volume.completionBudgetSeconds(for: .create),
+                    by: OperationResourceKind.volume.completionBudgetSeconds(
+                        for: isFromExport ? .restore : .create),
                     from: acceptedAt)
                 try await volume.save(on: db)
                 let volumeID = try volume.requireID()
@@ -399,7 +440,7 @@ struct VolumeController: RouteCollection {
             .create, resourceType: Volume.self, resourceID: volumeId,
             targetGeneration: accepted.targetGeneration, agentIDs: [],
             strategy: .placement { @Sendable db in
-                let agents = await app.agentService.getAgentList()
+                let agents = try await Self.eligibleAgents(fromExport: isFromExport, on: db, app: app)
                 let instant = try await ClusterClock.read(on: db)
                 guard let currentPool = try await StoragePool.find(poolID, on: db) else {
                     throw ResourceMutation.WorkError("The selected storage pool no longer exists")
@@ -1644,7 +1685,100 @@ struct VolumeController: RouteCollection {
         ).acceptedResponse()
     }
 
+    // MARK: - Export Snapshot
+
+    /// Copy a snapshot to object storage
+    /// POST /api/volumes/:volumeId/snapshots/:snapshotId/export
+    ///
+    /// The copy lets a volume be created from the snapshot in any pool and site,
+    /// also when its own storage is lost. In a Ceph pool it holds only what
+    /// changed since the volume's last exported snapshot. It is deleted with the
+    /// snapshot.
+    ///
+    /// The permission is asked on the volume, as for a restore: the copy is
+    /// charged to its project and leaves its host.
+    @Sendable
+    func exportSnapshot(req: Request) async throws -> Response {
+        let user = try req.auth.require(User.self)
+        let volume = try await fetchVolumeWithAction(req: req, action: "volume:export")
+        let snapshot = try await fetchSnapshot(req: req, of: volume)
+        let snapshotID = try snapshot.requireID()
+
+        let isCeph = try await VolumeService.pool(of: volume, on: req.db)?.mode == .ceph
+        let previousAgentID = snapshot.agentId
+        // Any client of the Ceph pool can read the snapshot. A local one is
+        // where it was taken.
+        let agentID = isCeph ? try await reachableAgentHolding(volume, req: req) : previousAgentID
+        guard let agentID,
+            await SnapshotArtifactMutation.agentConvergesSnapshots(agentID, app: req.application)
+        else {
+            throw Abort(.conflict, reason: "No agent that can read the snapshot is online")
+        }
+        guard
+            try await VolumeService.agent(
+                agentID, offers: AgentProtocolCompatibility.volumeSnapshotExport, on: req.db)
+        else {
+            throw Abort(
+                .conflict, reason: "The snapshot's agent cannot export snapshots yet; update the agent first")
+        }
+
+        let project = try await volume.project(on: req.db)
+        let accepted = try await req.resourceMutation.accept(
+            .snapshotExport, on: snapshot, actor: .user(try user.requireID()), dispatch: .stateSync,
+            on: req.db, app: req.application
+        ) { @Sendable db in
+            guard snapshot.desiredStatus == .present, snapshot.isPresentOnAgent else {
+                throw Abort(.conflict, reason: "Only an available snapshot can be exported")
+            }
+            snapshot.agentId = agentID
+            try await VolumeSnapshotExportService.request(snapshot, in: project, incremental: isCeph, on: db)
+        }
+        if let previousAgentID, previousAgentID != agentID {
+            await req.application.agentService.syncDesiredState(agentId: previousAgentID)
+        }
+
+        req.logger.info(
+            "Volume snapshot export accepted",
+            metadata: [
+                "snapshotId": .string(snapshotID.uuidString),
+                "agentId": .string(agentID),
+            ])
+        return try AcceptedMutation(SnapshotResponse(from: snapshot), accepted).acceptedResponse()
+    }
+
     // MARK: - Helper Methods
+
+    private static let snapshotNotExported = Abort(
+        .conflict, reason: "The snapshot has no complete export yet; export it first")
+
+    /// The exported snapshot that a new volume of this project is made from.
+    /// That copies the source volume's data, so it takes the same permission as
+    /// a clone.
+    private func exportedSnapshot(
+        _ snapshotID: UUID, in projectID: UUID, req: Request
+    ) async throws -> VolumeSnapshot {
+        guard let snapshot = try await VolumeSnapshot.find(snapshotID, on: req.db),
+            snapshot.$project.id == projectID
+        else {
+            throw Abort(.notFound, reason: "Source snapshot not found in this project")
+        }
+        guard try await req.can("volume:clone", on: IAMNode(type: .volume, id: snapshot.$volume.id)) else {
+            throw Abort(.forbidden, reason: "You don't have permission to clone the snapshot's volume")
+        }
+        guard snapshot.exportedAt != nil else { throw Self.snapshotNotExported }
+        return snapshot
+    }
+
+    /// The agents that a new volume may be placed on.
+    private static func eligibleAgents(
+        fromExport: Bool, on db: any Database, app: Application
+    ) async throws -> [Agent] {
+        let agents = await app.agentService.getAgentList()
+        guard fromExport else { return agents }
+        let capable = try await VolumeService.agents(
+            offering: AgentProtocolCompatibility.volumeSnapshotExport, on: db)
+        return agents.filter { $0.id.map(capable.contains) ?? false }
+    }
 
     /// The snapshot in the path, which must be one of this volume's.
     private func fetchSnapshot(req: Request, of volume: Volume) async throws -> VolumeSnapshot {
