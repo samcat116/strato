@@ -245,16 +245,19 @@ public actor CephClusterReconciler {
             }
             report.observedGeneration = desired.generation
         } catch {
-            let reason = (error as? CephClusterError)?.description ?? error.localizedDescription
-            report.lastError = reason
-            report.failedGeneration = desired.generation
             // What the cluster was like before says nothing about it now.
             if report.hasController { report.controller.clearStatus() }
-            if observed?.optionalLastError != reason {
-                logger.error("This host's part in the site's Ceph cluster failed: \(reason)")
-            }
+            fail(&report, desired, (error as? CephClusterError)?.description ?? error.localizedDescription)
         }
         await publish(report, for: desired)
+    }
+
+    private func fail(_ report: inout ObservedCephCluster, _ desired: DesiredCephCluster, _ reason: String) {
+        report.lastError = reason
+        report.failedGeneration = desired.generation
+        if observed?.optionalLastError != reason {
+            logger.error("This host's part in the site's Ceph cluster failed: \(reason)")
+        }
     }
 
     /// What is true of the host whatever comes of the rest.
@@ -267,9 +270,34 @@ public actor CephClusterReconciler {
             orchestratorKey: try? await host.authorizedOrchestratorKey())
     }
 
+    /// Notes that the control plane may take the cluster for the site's from here
+    /// on. An operator may then have Strato forget it without losing it. Returns
+    /// whether it is still wanted. If not, nobody has heard of it.
+    private func noteReport(of desired: DesiredCephCluster) async throws -> Bool {
+        if var record = try await host.bootstrapRecord(), record.fsid == desired.fsid, record.state == .created {
+            record.state = .reported
+            try await host.save(record)
+            guard self.desired?.clusterID == desired.clusterID else {
+                record.state = .created
+                try await host.save(record)
+                return false
+            }
+        }
+        return self.desired?.clusterID == desired.clusterID
+    }
+
     private func publish(_ report: ObservedCephCluster, for desired: DesiredCephCluster) async {
         // The site may have no cluster anymore, or another one.
         guard self.desired?.clusterID == desired.clusterID else { return }
+        var report = report
+        if report.hasController {
+            do {
+                guard try await noteReport(of: desired) else { return }
+            } catch {
+                report.clearController()
+                fail(&report, desired, error.localizedDescription)
+            }
+        }
         var (old, new) = (observed, report)
         // Numbers that change all the time can wait for the next report.
         old?.controller.clearStatus()
@@ -302,12 +330,6 @@ public actor CephClusterReconciler {
         let key = try CephOutput.orchestratorKey(await host.ceph(["cephadm", "get-pub-key"], fsid: fsid))
         let endpoints = try CephOutput.monEndpoints(await host.ceph(["mon", "dump", "--format", "json"], fsid: fsid))
         let status = try CephOutput.status(await host.ceph(["status", "--format", "json"], fsid: fsid))
-        // From here on the control plane may take it for the site's cluster, and an
-        // operator may have Strato forget it without losing it.
-        if var record = try await host.bootstrapRecord(), record.fsid == fsid, record.state == .created {
-            record.state = .reported
-            try await host.save(record)
-        }
         lastLook = (desired.clusterID, now())
         return ObservedCephController(
             fsid: fsid, orchestratorKey: key, monEndpoints: endpoints, status: status)

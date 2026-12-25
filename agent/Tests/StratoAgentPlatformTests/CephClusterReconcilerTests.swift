@@ -169,6 +169,21 @@ struct CephClusterReconcilerTests {
         #expect(host.clusters == [old])
     }
 
+    @Test("One that was given up before anybody heard of it makes way for the next")
+    func withdrawnWhileLooking() async throws {
+        let reconciler = reconciler
+        host.whileAsking = { await reconciler.apply(nil) }
+        _ = await apply(desired(controls: true), to: reconciler)
+        #expect(host.record?.state == .created)
+        host.whileAsking = {}
+        let next = DesiredCephCluster(
+            clusterId: UUID(), fsid: UUID(), generation: 1,
+            controller: DesiredCephController(containerImage: "ceph:v20", needsBootstrap: true))
+        let observed = try #require(await apply(next, to: reconciler))
+        #expect(observed.optionalLastError == nil)
+        #expect(host.clusters == [next.fsid.lowercased()])
+    }
+
     @Test("Another cluster's daemons are never removed")
     func foreignCluster() async throws {
         let other = UUID().uuidString.lowercased()
@@ -259,6 +274,7 @@ private final class FakeCephHost: CephClusterHosting, @unchecked Sendable {
     var whilePulling: () async -> Void = {}
     var cephError: CephClusterError?
     var cephCalls = 0
+    var whileAsking: () async -> Void = {}
     var log: [String] = []
 
     func missingPrerequisites() async -> [String] { missing }
@@ -289,6 +305,7 @@ private final class FakeCephHost: CephClusterHosting, @unchecked Sendable {
 
     func ceph(_ arguments: [String], fsid: String) async throws -> Data {
         cephCalls += 1
+        await whileAsking()
         if let cephError { throw cephError }
         return switch arguments[0] {
         case "cephadm": Data("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP ceph-cluster\n".utf8)

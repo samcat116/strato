@@ -317,7 +317,7 @@ struct ManagedCephClusterTests {
         }
     }
 
-    @Test("An agent that becomes the storage controller while it is being deregistered stays")
+    @Test("An agent that becomes the storage controller while it is being deregistered goes, and can be replaced")
     func controllerIsChosenDuringDeregistration() async throws {
         try await withFixture(connections: 3) { fixture in
             let controller = try await fixture.addAgent("a")
@@ -343,9 +343,16 @@ struct ManagedCephClusterTests {
                 #expect(isWaiting)
                 return deregistration
             }
-            #expect(try await deregistration.value == .conflict)
-            #expect(try await Agent.find(controller, on: fixture.app.db) != nil)
-            #expect(try await CephCluster.query(on: fixture.app.db).first()?.$storageControllerAgent.id == controller)
+            // Its credentials are gone by then, so it can't stay.
+            #expect(try await [.noContent, .accepted].contains(deregistration.value))
+            #expect(try await Agent.find(controller, on: fixture.app.db) == nil)
+            #expect(try await fixture.current().management?.storageControllerIssue != nil)
+            let next = try await fixture.addAgent("b")
+            let handover = try await fixture.send(
+                .PUT, fixture.path("/storage-controller"),
+                body: UpdateStorageControllerRequest(storageControllerAgentId: next))
+            #expect(handover.status == .ok)
+            #expect(try await fixture.desired(next)?.hasController == true)
         }
     }
 
