@@ -138,8 +138,8 @@ public enum LiveMigrationError: Error, LocalizedError, Sendable, Equatable {
     }
 }
 
-/// Compares what two hosts' processors offer. The guest was started with the
-/// source's own CPU, so it may be using anything the source has.
+/// Compares what two hosts' processors offer. A guest of CPU type `host` was
+/// started with the source's own CPU, so it may be using anything the source has.
 public enum HostCPUFeatures {
     public static func parse(cpuinfo: String) -> Set<String> {
         for line in cpuinfo.split(separator: "\n") {

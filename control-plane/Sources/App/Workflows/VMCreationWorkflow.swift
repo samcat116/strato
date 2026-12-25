@@ -63,6 +63,10 @@ enum VMCreationWorkflow {
             // Strato's identity daemon (STR-172). Default off, and also fixed at
             // create, because it needs the same vsock device.
             let guestIdentityEnabled: Bool?
+            // The CPU the guest sees (STR-413): `host`, a portable level such as
+            // `x86-64-v3`, or a QEMU model. Omission takes the deployment's
+            // default, where that applies.
+            let cpuType: String?
             // Graphics console (issue #566): whether the guest boots with a
             // display device whose framebuffer the web UI can attach to.
             // Defaults false — headless, today's behavior. Fixed at create,
@@ -292,6 +296,14 @@ enum VMCreationWorkflow {
                 .badRequest,
                 reason: "'maxMemory' must not exceed \(WorkloadSizeLimits.maxMemoryBytes) bytes")
         }
+        // The default depends on the hosts that the VM's networks allow, so it
+        // is resolved with them, inside the create transaction.
+        let requestedCPUType = try createRequest.cpuType.map(Validate.cpuType)
+        if let requestedCPUType {
+            try VMCPUTypePolicy.validate(
+                requestedCPUType, hypervisor: chosenHypervisor, architecture: image.architecture,
+                maxMemory: maxMemoryValue)
+        }
         let cmdlineValue = createRequest.cmdline ?? image.defaultCmdline
 
         // The kernel cmdline is passed through to the agent's hypervisor
@@ -344,6 +356,7 @@ enum VMCreationWorkflow {
             tpmEnabled: createRequest.tpm ?? false,
             guestAgentEnabled: createRequest.guestAgentEnabled ?? false,
             guestIdentityEnabled: createRequest.guestIdentityEnabled ?? false,
+            cpuType: requestedCPUType ?? .host,
             graphicsConsole: createRequest.graphicsConsole ?? false,
             metadataEnabled: metadataEnabled,
             metadataSource: metadataSource
@@ -490,6 +503,19 @@ enum VMCreationWorkflow {
                         }
                         resolvedInterfaces.append(
                             (interface, network, try network.requireID(), resolvedRequestedGroupsByIndex[index]))
+                    }
+
+                    if requestedCPUType == nil {
+                        let siteID = resolvedInterfaces.first?.network.$site.id
+                        let hosts = try await VMCPUTypePolicy.placementAgents(for: project, siteID: siteID, on: db)
+                        let poolMembers = bootPool.memberAgentIds
+                        vm.cpuType = try await VMCPUTypePolicy.defaultType(
+                            configured: req.application.controlPlaneConfiguration.defaultVMCPUType,
+                            for: SchedulerService.placementRequirements(
+                                for: vm, architecture: image.architecture, siteID: siteID),
+                            agents: hosts.filter { host in
+                                poolMembers.isEmpty || host.id.map { poolMembers.contains($0.uuidString) } == true
+                            }, on: db)
                     }
 
                     // Firecracker has no NoCloud disk or another user-data

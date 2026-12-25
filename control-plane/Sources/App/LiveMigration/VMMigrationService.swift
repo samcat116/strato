@@ -198,9 +198,22 @@ struct VMMigrationService {
         guard target.$site.id == subject.source.$site.id else { return "it is in another site" }
         guard target.isOnline(at: instant), !target.administrativelyOffline else { return "it is offline" }
         guard target.liveMigrationEndpoint != nil else { return "live migration is not enabled on it" }
-        // VMs run with the host's own CPU model, and the guest keeps using it.
-        guard let model = subject.source.hostInfo?.cpuModel, model == target.hostInfo?.cpuModel else {
-            return "its CPU model differs from that of the VM's current host"
+        // Emulated and hardware-accelerated guests have different CPUs, also of the same type.
+        guard subject.source.hypervisors.acceleratesQEMU == target.hypervisors.acceleratesQEMU else {
+            return "only one of the two hosts has hardware acceleration"
+        }
+        // The guest keeps the CPU it booted with.
+        if subject.vm.cpuType == .host {
+            guard let model = subject.source.hostInfo?.cpuModel, model == target.hostInfo?.cpuModel else {
+                return "its CPU model differs from that of the VM's current host, whose own CPU the VM uses"
+            }
+        } else {
+            guard let vendor = subject.source.hostInfo?.cpuVendor, vendor == target.hostInfo?.cpuVendor else {
+                return "its CPU is from another vendor than that of the VM's current host"
+            }
+            guard target.hypervisors.offers(subject.vm.cpuType) else {
+                return "it cannot run the VM's CPU type '\(subject.vm.cpuType.rawValue)'"
+            }
         }
         guard !subject.hasInterfaces || target.supportsInterVMNetworking(at: instant) else {
             return "it cannot provide the VM's network"

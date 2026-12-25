@@ -121,9 +121,11 @@ two agents of one site. Not yet: a VM with a checkpoint (its state is in local
 qcow2 files), a vTPM (its state directory is local), direct kernel boot (the
 kernel is a local file), or user-mode networking.
 
-VMs run with the host's own CPU model today, so the target must have the same
-model and every feature the source has. STR-413 introduces named CPU models and
-can relax this.
+A VM of CPU type `host` runs with the host's own CPU, so the target must have the
+same model. Since STR-413 a VM can have a portable level or a named QEMU model
+instead. It then moves to any host of the same vendor that offers the type. The
+vendor has to match because a guest picks its workarounds and mitigations for the
+vendor at boot.
 
 ## Consequences
 

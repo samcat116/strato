@@ -622,6 +622,37 @@ struct SchedulerServiceTests {
         }
     }
 
+    @Test("A VM only lands on a host that can run its CPU type")
+    func cpuTypeConstraint() throws {
+        func qemu(_ types: [String]?) -> HypervisorSupport {
+            HypervisorSupport(type: .qemu, available: true, accelerated: true, cpuTypes: types)
+        }
+        let scheduler = SchedulerService(logger: Logger(label: "test"))
+        let agents = [
+            createTestAgent(id: "outdated", name: "outdated", availableCPU: 8, hypervisors: [qemu(nil)]),
+            createTestAgent(id: "old", name: "old", availableCPU: 7, hypervisors: [qemu(["x86-64-v2"])]),
+            createTestAgent(
+                id: "milan", name: "milan", availableCPU: 2,
+                hypervisors: [qemu(["x86-64-v2", "x86-64-v3", "EPYC-Milan"])]),
+        ]
+        func place(_ type: VMCPUType) throws -> String {
+            try scheduler.selectAgent(
+                requirements: VMPlacementRequirements(cpu: 1, memory: 1 << 30, disk: 10000, cpuType: type),
+                from: agents)
+        }
+
+        #expect(try place(.host) == "outdated")
+        #expect(try place(.portable(.v2)) == "old")
+        #expect(try place(.portable(.v3)) == "milan")
+        #expect(try place(.model("EPYC-Milan")) == "milan")
+
+        let error = #expect(throws: SchedulerError.self) { try place(.portable(.v4)) }
+        let reason = try #require(error).description
+        #expect(reason.contains("'x86-64-v4' (3 checked)"))
+        #expect(reason.contains("They offer: host, EPYC-Milan, x86-64-v2, x86-64-v3"))
+        #expect(reason.contains("1 of them must update the agent"))
+    }
+
     @Test("Inter-VM networking requirement excludes user-mode-only agents")
     func testNetworkCapabilityConstraint() throws {
         let logger = Logger(label: "test")

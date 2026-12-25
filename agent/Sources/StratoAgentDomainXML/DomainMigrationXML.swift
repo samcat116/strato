@@ -58,6 +58,13 @@ public enum DomainMigrationXML {
         }
     }
 
+    /// Whether the guest runs on its host's own CPU. It may then be using
+    /// anything that CPU can do. Of any other CPU, libvirt knows every feature,
+    /// and it refuses the guest on a host that lacks one.
+    public static func usesHostCPU(_ xml: String) throws -> Bool {
+        try DomainXMLNode.parse(xml).child(named: "cpu")?.attribute("mode") != "custom"
+    }
+
     public static func retargeting(_ xml: String, to destination: Destination) throws -> String {
         var domain = try DomainXMLNode.parse(xml)
         guard domain.name == "domain" else { throw refusal("it is not a domain document") }
