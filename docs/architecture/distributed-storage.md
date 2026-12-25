@@ -441,7 +441,10 @@ frozen at two different moments.
 A clone reads unchanged blocks through its source. Deleting the source follows
 the rule for images: it is renamed to `strato-retired-<id>` and removed after its
 last clone. Deleting a clone removes the source's snapshot for it; a small object
-`strato-clone-marker-<target id>` remembers which source that is. A clone with
+`strato-clone-marker-<target id>` remembers which source that is. When a retired
+clone goes, its marker is first renamed to `strato-released-marker-<target id>`.
+If the agent stops before it has removed the source's snapshot, the next deletion
+in the namespace finds that name and finishes. A clone with
 more than five ancestors is flattened before it appears, because krbd follows at
 most 16 and every ancestor takes space until its last clone is gone.
 

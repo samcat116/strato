@@ -22,6 +22,9 @@ public actor CephRBDStorageBackend: CephStorageBackend {
     private static let importImagePrefix = "strato-import-"
     private static let cloneImagePrefix = "strato-clone-"
     private static let cloneMarkerImagePrefix = "strato-clone-marker-"
+    /// The marker of a retired clone that is being removed. Once the clone is
+    /// gone, only this name says that its source may still hold a snapshot for it.
+    private static let releasedMarkerImagePrefix = "strato-released-marker-"
     private static let cloneSourceMetadataKey = "strato.clone-source-volume"
     /// A deleted image whose clones still read from it. Nothing refers to it by
     /// name any more; the deletion of its last clone removes it.
@@ -285,7 +288,9 @@ public actor CephRBDStorageBackend: CephStorageBackend {
             final, retiredName: Self.temporaryImageName(prefix: Self.retiredImagePrefix, volumeId: volumeId))
         // A retired image still reads from its own source, so its marker stays
         // until it goes too.
-        if removed { try await releaseCloneSource(volumeId: volumeId) }
+        if removed {
+            try await releaseCloneSource(volumeId: volumeId, markerPrefix: Self.cloneMarkerImagePrefix)
+        }
         await removeUnusedRetiredImages()
         logger.info("Ceph RBD volume removed", metadata: ["volumeId": .string(volumeId)])
     }
@@ -894,6 +899,18 @@ public actor CephRBDStorageBackend: CephStorageBackend {
     /// calls this has already succeeded, so nothing here can fail it.
     private func removeUnusedRetiredImages() async {
         do {
+            // A client that stopped halfway left these.
+            for name in try await imageNames() where name.hasPrefix(Self.releasedMarkerImagePrefix) {
+                do {
+                    try await releaseCloneSource(
+                        volumeId: String(name.dropFirst(Self.releasedMarkerImagePrefix.count)),
+                        markerPrefix: Self.releasedMarkerImagePrefix)
+                } catch {
+                    logger.debug(
+                        "Could not remove a deleted clone's snapshot; the next deletion tries again",
+                        metadata: ["image": .string(name), "error": .string(error.localizedDescription)])
+                }
+            }
             // Removing one can free the image that it was cloned from.
             var removedAny = true
             while removedAny {
@@ -919,16 +936,25 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         let image = try attachment(image: name)
         guard try await removeUnusedSnapshots(of: image) else { return false }
         let volumeId = String(name.dropFirst(Self.retiredImagePrefix.count))
+        let marker = try attachment(
+            image: Self.temporaryImageName(prefix: Self.cloneMarkerImagePrefix, volumeId: volumeId))
+        let released = try attachment(
+            image: Self.temporaryImageName(prefix: Self.releasedMarkerImagePrefix, volumeId: volumeId))
+        let rename = try await runRBD(["mv", coordinate(for: marker), coordinate(for: released)])
+        // An image base has no marker.
+        guard rename.terminationStatus == 0 || Self.isNotFound(rename) else {
+            throw sanitizedFailure(
+                rename, operation: "rbd clone marker rename", error: StorageBackendError.deleteFailed)
+        }
         try await purgeAndRemoveImage(image, operation: "rbd retired image delete")
-        try await releaseCloneSource(volumeId: volumeId)
+        try await releaseCloneSource(volumeId: volumeId, markerPrefix: Self.releasedMarkerImagePrefix)
         logger.info("Retired Ceph RBD image removed", metadata: ["image": .string(name)])
         return true
     }
 
     /// Drops the snapshot that a deleted clone was made from.
-    private func releaseCloneSource(volumeId: String) async throws {
-        let marker = try attachment(
-            image: Self.temporaryImageName(prefix: Self.cloneMarkerImagePrefix, volumeId: volumeId))
+    private func releaseCloneSource(volumeId: String, markerPrefix: String) async throws {
+        let marker = try attachment(image: Self.temporaryImageName(prefix: markerPrefix, volumeId: volumeId))
         if let sourceId = try await cloneSourceVolumeId(from: marker) {
             // A source that was deleted has another name by now, and the sweep
             // of retired images takes its snapshots.
