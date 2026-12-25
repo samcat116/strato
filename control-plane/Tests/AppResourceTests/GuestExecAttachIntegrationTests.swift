@@ -318,6 +318,9 @@ struct GuestExecAttachIntegrationTests {
                 sandbox.hypervisorId = try registeredAgent.requireID().uuidString
                 sandbox.setStatus(.running)
                 sandbox.desiredStatus = .running
+                // A fork, so its own variables must travel with the command.
+                sandbox.restoredFromSnapshotId = UUID()
+                sandbox.env = ["FORK_TASK": "a", "STR84_SECRET": "replaced by the request"]
                 try await sandbox.save(on: app.db)
                 collection = "sandboxes"
                 resourceId = try sandbox.requireID().uuidString
@@ -444,7 +447,9 @@ struct GuestExecAttachIntegrationTests {
             #expect(start.resourceKind == resourceKind)
             #expect(start.resourceID == resourceId)
             #expect(start.command.values == ["/bin/echo", "hello"])
-            #expect(start.env.values == ["STR84_SECRET": environmentSentinel])
+            var expectedEnvironment = ["STR84_SECRET": environmentSentinel]
+            if resourceKind == .sandbox { expectedEnvironment["FORK_TASK"] = "a" }
+            #expect(start.env.values == expectedEnvironment)
             #expect(start.workingDir == workingDirectorySentinel)
             #expect(start.tty == true)
 

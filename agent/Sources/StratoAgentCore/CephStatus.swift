@@ -89,9 +89,11 @@ enum CephOutput {
         }
     }
 
-    /// `ceph auth ls`, by name.
+    /// `CephClusterSettings.identitiesCommand`, by name.
     static func identities(_ json: Data) throws -> [String: CephClusterSettings.Identity] {
-        Dictionary(try decode(AuthDump.self, from: json).auth_dump.map { ($0.entity, $0) }) { first, _ in first }
+        Dictionary(try decode([CephClusterSettings.Identity].self, from: json).map { ($0.entity, $0) }) { first, _ in
+            first
+        }
     }
 
     /// `rbd namespace ls`.
@@ -205,7 +207,6 @@ enum CephOutput {
         let pools: [Pool]
     }
 
-    private struct AuthDump: Decodable { let auth_dump: [CephClusterSettings.Identity] }
     private struct RBDNamespace: Decodable { let name: String }
 }
 

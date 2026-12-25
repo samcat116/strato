@@ -97,6 +97,27 @@ struct CephClusterHostTests {
         #expect(!arguments.contains("--skip-prepare-host"))
     }
 
+    @Test("What cephadm's containers print, which can be keys, stays out of the journal")
+    func quietContainers() async throws {
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        _ = try await host.read([["ceph", "status"]], fsid: "f")
+        let path = try #require(commands.environments.last?["CONTAINERS_CONF_OVERRIDE"])
+        #expect(try String(contentsOfFile: path, encoding: .utf8) == "[containers]\nlog_driver = \"none\"\n")
+        try await host.pullImage("ceph:v20")
+        #expect(commands.environments.last == ["CONTAINERS_CONF_OVERRIDE": path])
+        _ = try await host.isBootstrapRunning(fsid: "f")
+        #expect(commands.environments.last == [:])
+    }
+
+    @Test("A command's own variables join the ones that the agent has")
+    func environment() async throws {
+        let result = try await NodeDependencyCommandExecutor().execute(
+            BoundedHostCommand(
+                executable: "/bin/sh", arguments: ["-c", "printf %s \"$STRATO_TEST:${PATH:+inherited}\""],
+                environment: ["STRATO_TEST": "own"]))
+        #expect(String(decoding: result.standardOutput, as: UTF8.self) == "own:inherited")
+    }
+
     @Test("A failure keeps what went wrong and leaves out keys")
     func failure() async throws {
         commands.result = ProcessResult(
@@ -276,7 +297,7 @@ struct CephClusterHostTests {
 final class RecordingExecutor: NodeDependencyCommandExecuting {
     private let state = Mutex(
         (
-            calls: [[String]](),
+            calls: [[String]](), environments: [[String: String]](),
             result: ProcessResult(terminationStatus: 0, standardOutput: Data(), standardError: Data()),
             answer: Optional<@Sendable ([String]) -> Data>.none
         )
@@ -287,6 +308,7 @@ final class RecordingExecutor: NodeDependencyCommandExecuting {
         set { state.withLock { $0.answer = newValue } }
     }
     var calls: [[String]] { state.withLock { $0.calls } }
+    var environments: [[String: String]] { state.withLock { $0.environments } }
     var result: ProcessResult {
         get { state.withLock { $0.result } }
         set { state.withLock { $0.result = newValue } }
@@ -295,6 +317,7 @@ final class RecordingExecutor: NodeDependencyCommandExecuting {
     func execute(_ command: BoundedHostCommand) async throws -> ProcessResult {
         let (result, answer) = state.withLock {
             $0.calls.append(command.arguments)
+            $0.environments.append(command.environment)
             return ($0.result, $0.answer)
         }
         guard let answer else { return result }

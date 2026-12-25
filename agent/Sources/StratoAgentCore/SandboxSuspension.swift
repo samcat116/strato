@@ -175,6 +175,24 @@ public struct SandboxSuspensionRecord: Codable, Sendable {
             return overflow || artifact.sizeBytes < 0 ? Int64.max : sum
         } ?? 0
     }
+
+    /// What the control plane is told about this checkpoint, or nil while there
+    /// is no verified one.
+    ///
+    /// The control plane releases compute only on evidence for the generation
+    /// it wants now. That generation moves on without a new capture when a
+    /// failed wake puts the desired state back to suspended, so a sandbox that
+    /// is still suspended vouches for the newest generation this agent applied.
+    /// In every other phase the evidence keeps the generation it was captured at.
+    public func evidence(appliedGeneration: Int64) -> SandboxSuspensionEvidence? {
+        guard checkpoint?.hasValidShape == true else { return nil }
+        return SandboxSuspensionEvidence(
+            checkpointId: snapshotId,
+            generation: phase == .suspended ? max(generation, appliedGeneration) : generation,
+            storageBytes: max(checkpointBytes, storageReservationBytes ?? 0),
+            vmmDestroyed: phase == .suspended, verified: true,
+            restoreDurationMilliseconds: lastRestoreMillis)
+    }
 }
 
 /// One record per workload, written by its serialized runtime lane. Failure

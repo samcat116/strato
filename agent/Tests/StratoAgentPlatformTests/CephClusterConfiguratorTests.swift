@@ -162,7 +162,6 @@ struct CephClusterConfiguratorTests {
         // Until the pool is there, an identity that is to go stays, and is reported.
         ceph.pools = [:]
         ceph.slow = ["node-1", "node-2", "node-3"]
-        ceph.osds = []
         var observed = try await apply(generation: 3, hosts: hosts, to: reconciler)
         #expect(observed.controller.clients.values == ["client.strato-p1"])
         ceph.slow = []

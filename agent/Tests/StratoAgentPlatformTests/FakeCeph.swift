@@ -52,6 +52,12 @@ final class FakeCeph {
 
     func output(of command: [String]) throws -> Data {
         let json: Any
+        guard command != CephClusterSettings.identitiesCommand else {
+            return try JSONSerialization.data(
+                withJSONObject: identities.filter { $0.key.hasPrefix("client.strato-") }.map {
+                    ["entity": $0, "keyDigest": CephClusterConfigurator.digest($1.key), "caps": $1.caps]
+                })
+        }
         switch command.prefix(4).filter({ $0 != "--format" && $0 != "json" }).dropFirst().joined(separator: " ") {
         case "cephadm get-pub-key": return Data((Self.key + "\n").utf8)
         case "config get mon": return Data((networks + "\n").utf8)
@@ -85,8 +91,6 @@ final class FakeCeph {
                 }
         case "osd pool ls":
             json = pools.map { ["pool_name": $0, "application_metadata": $1 ? ["rbd": [:]] : [:]] }
-        case "auth ls":
-            json = ["auth_dump": identities.map { ["entity": $0, "key": $1.key, "caps": $1.caps] }]
         case "namespace ls --pool": json = namespaces.map { ["name": $0] }
         default: throw CephClusterError.commandFailed("no output for \(command)")
         }

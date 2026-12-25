@@ -1,3 +1,4 @@
+import Crypto
 import Foundation
 import Logging
 import StratoShared
@@ -168,7 +169,7 @@ struct CephClusterConfigurator {
     /// Whether Ceph knows the identity as it should be.
     private func isReady(_ client: DesiredCephClient, _ settings: CephClusterSettings) -> Bool {
         guard let pool = desired.optionalPool, let current = settings.identities[client.name] else { return false }
-        return current.key == client.key
+        return current.keyDigest == Self.digest(client.key)
             && current.caps == DesiredCephClient.capabilities(pool: pool.name, namespace: client.namespace)
     }
 
@@ -203,6 +204,10 @@ struct CephClusterConfigurator {
             outcome.clients?.append(client.name)
             logger.notice("Gave a project access to the Ceph cluster", metadata: ["client": "\(client.name)"])
         }
+    }
+
+    static func digest(_ key: String) -> String {
+        SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     /// Whether a cephx key is one for AES-128, which starts with its type.
