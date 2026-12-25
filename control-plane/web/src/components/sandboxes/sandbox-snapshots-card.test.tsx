@@ -15,7 +15,8 @@ vi.mock("@/lib/hooks", () => ({
   useSandboxSnapshots: () => ({
     data: [
       { id: "s-1", name: "before", status: "ready" },
-      { id: "s-2", name: "after", status: "ready", exportedAt: "2026-12-24T12:00:00Z" },
+      // Its host lost the local copy, but the exported one is still there.
+      { id: "s-2", name: "after", status: "error", exportedAt: "2026-12-24T12:00:00Z" },
     ],
   }),
 }));
@@ -116,8 +117,16 @@ describe("SandboxSnapshotsCard", () => {
 
     const buttons = screen.getAllByRole("button", { name: "Download" });
     expect(buttons).toHaveLength(1);
+    expect(buttons[0]).toBeEnabled();
     fireEvent.keyDown(buttons[0], { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Root filesystem" }));
     await waitFor(() => expect(download).toHaveBeenCalledWith("sb-1", "s-2", "rootfs"));
+  });
+
+  it("keeps the default fork name whole and short enough", () => {
+    render(<SandboxSnapshotsCard sandbox={{ id: "sb-1", name: `${"a".repeat(122)}🧪b` } as Sandbox} />);
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Fork" })[0]);
+    expect(screen.getByLabelText("Sandbox name")).toHaveValue(`${"a".repeat(122)}🧪-fork`);
   });
 });

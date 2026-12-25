@@ -148,8 +148,9 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
 
   const beginFork = (snapshot: SandboxSnapshot) => {
     setSelected(snapshot);
-    // Names are limited to 128 characters.
-    setName(`${sandbox.name.slice(0, 123)}-fork`);
+    // Names are limited to 128 characters. Spreading the name keeps an emoji
+    // at the cut whole.
+    setName(`${[...sandbox.name].slice(0, 123).join("")}-fork`);
     setCopies("1");
     setForkEnv("");
   };
@@ -384,7 +385,7 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
                           <Button
                             size="sm"
                             variant="outline"
-                            disabled={snapshot.status !== "ready"}
+                            disabled={snapshot.status === "deleting"}
                             title="Download the exported files, which include everything the sandbox had in memory"
                           >
                             <Download />
