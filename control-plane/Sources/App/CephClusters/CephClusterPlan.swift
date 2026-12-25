@@ -207,15 +207,19 @@ extension ManagedCephCluster {
         return true
     }
 
+    /// The managed cluster of a site, locked until the transaction ends.
+    static func locked(at siteID: UUID, on db: any Database) async throws -> CephCluster? {
+        let clusterID = try await CephCluster.query(on: db)
+            .filter(\.$site.$id == siteID).filter(\.$managed == true).first()?.requireID()
+        guard let clusterID else { return nil }
+        return try await locked(clusterID, on: db)
+    }
+
     /// Replans the managed cluster of a site after something it depends on
     /// changed. Returns whether agents have something new to do.
     static func replan(siteID: UUID, on db: any Database) async throws -> Bool {
-        guard
-            let clusterID = try await CephCluster.query(on: db)
-                .filter(\.$site.$id == siteID).filter(\.$managed == true).first()?.requireID()
-        else { return false }
-        return try await db.transaction { db in
-            guard let cluster = try await locked(clusterID, on: db),
+        try await db.transaction { db in
+            guard let cluster = try await locked(at: siteID, on: db),
                 try await replan(cluster, at: try await ClusterClock.read(on: db), on: db)
             else { return false }
             try await cluster.save(on: db)
@@ -223,9 +227,9 @@ extension ManagedCephCluster {
         }
     }
 
-    static func clientName(for projectID: UUID) -> String {
-        DesiredCephClient.namePrefix + projectID.uuidString.lowercased()
-    }
+    /// The name of an identity for a project. Each access gets another one, so that
+    /// a report about an earlier identity is never taken for the present one.
+    static func newClientName() -> String { DesiredCephClient.namePrefix + UUID().uuidString.lowercased() }
 
     static func namespace(of projectID: UUID) -> String { projectID.uuidString.lowercased() }
 }

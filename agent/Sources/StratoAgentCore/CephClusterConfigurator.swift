@@ -18,8 +18,8 @@ struct CephClusterConfigurator {
         var problems: [String] = []
         /// Why a host couldn't be added, by its name.
         var hostIssues: [String: String] = [:]
-        /// The project identities that work, by name. Nil when that wasn't looked
-        /// at.
+        /// The project identities that work, and those that are still to go, by
+        /// name. Nil when that wasn't looked at.
         var clients: [String]?
         /// Nil when that wasn't looked at.
         var work: CephClusterWork?
@@ -48,8 +48,12 @@ struct CephClusterConfigurator {
         var poolIsReady = false
         do {
             let settings = try await CephClusterSettings.read(on: host, fsid: fsid)
-            outcome.clients = desired.clients.values.filter { isReady($0, settings) }.map(\.name)
             outcome.work = settings.work
+            // Also those that are to go, until they have.
+            let retired = settings.identities.keys.filter { name in
+                name.hasPrefix(DesiredCephClient.namePrefix) && !desired.clients.values.contains { $0.name == name }
+            }
+            outcome.clients = desired.clients.values.filter { isReady($0, settings) }.map(\.name) + retired
             if try await enrollHosts(&outcome) { outcome.look = try await look() }
             let placed = try await placeDaemons(settings, on: outcome.look)
             let removed = await removeWhatIsToGo(settings, &outcome)
@@ -188,6 +192,7 @@ struct CephClusterConfigurator {
         for name in settings.identities.keys.sorted()
         where name.hasPrefix(DesiredCephClient.namePrefix) && !clients.contains(where: { $0.name == name }) {
             try await host.change(["ceph", "auth", "rm", name], input: nil, fsid: fsid)
+            outcome.clients?.removeAll { $0 == name }
             logger.notice("Took a project's access to the Ceph cluster away", metadata: ["client": "\(name)"])
         }
 

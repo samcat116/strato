@@ -1911,7 +1911,8 @@ message ObservedCephController {
   // Absent until the pool for volumes exists.
   // Optional:
   ObservedCephPool pool = 7;
-  // The names of the identities in `DesiredCephController.clients` that work.
+  // The names of the identities in `DesiredCephController.clients` that work, and
+  // of Strato's other ones that Ceph still knows.
   // Required:
   ObservedCephControllerClientsSection clients = 8;
   // The version of Ceph that the daemons run, or several with commas in between

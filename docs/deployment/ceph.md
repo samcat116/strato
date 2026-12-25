@@ -238,7 +238,7 @@ has the job can't be removed or moved to another site.
 
 ## Remove the cluster
 
-Strato never destroys a cluster. **Forget Cluster**, or `DELETE
+Remove the projects' access first. Strato never destroys a cluster. **Forget Cluster**, or `DELETE
 /api/sites/{id}/ceph-cluster?leaveRunning=true`, makes Strato stop looking after
 it. Its daemons, its data and the orchestrator's SSH key stay on the hosts. To
 remove them as well, run this on each host. **It deletes all data in the cluster:**

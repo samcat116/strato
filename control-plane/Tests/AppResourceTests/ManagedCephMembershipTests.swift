@@ -115,6 +115,33 @@ struct ManagedCephMembershipTests {
         }
     }
 
+    @Test("An OSD is matched to the disk with exactly its serial number, and keeps it when Ceph can't tell")
+    func matchingDisks() async throws {
+        try await withThreeHosts { fixture, hosts, controller in
+            let agent = try #require(hosts["b"])
+            for serial in ["123", "ABC_123"] { try await fixture.addDisk(serial, to: agent, path: "/dev/sd\(serial)") }
+            func disk(of osd: Int) async throws -> String? {
+                try await StorageDevice.query(on: fixture.app.db).filter(\.$osdId == osd).all()
+                    .map { $0.serial ?? "" }.joined(separator: ",")
+            }
+            var observed = ObservedCephOsd(
+                id: 7, hostname: "b", deviceId: "Model_ABC_123", isUp: true, isIn: true, capacityBytes: 1, usedBytes: 0)
+            try await fixture.reportController(controller, name: "a", osds: osds() + [observed])
+            #expect(try await disk(of: 7) == "ABC_123")
+
+            observed = ObservedCephOsd(id: 7, isUp: false, isIn: true, capacityBytes: 1, usedBytes: 0)
+            try await fixture.reportController(controller, name: "a", osds: osds() + [observed])
+            #expect(try await disk(of: 7) == "ABC_123")
+            try await fixture.reportController(controller, name: "a", osds: osds())
+            #expect(try await disk(of: 7) == "")
+
+            observed = ObservedCephOsd(
+                id: 7, hostname: "b", deviceId: "ModelX123", isUp: false, isIn: true, capacityBytes: 1, usedBytes: 0)
+            try await fixture.reportController(controller, name: "a", osds: osds() + [observed])
+            #expect(try await disk(of: 7) == "")
+        }
+    }
+
     @Test("A host stays in the cluster when it is offline, and one with a name that is taken can't join")
     func offlineAndDuplicate() async throws {
         try await withThreeHosts { fixture, hosts, controller in
@@ -175,7 +202,7 @@ struct ManagedCephMembershipTests {
             let project = try fixture.project.requireID()
             let namespace = project.uuidString.lowercased()
             let access = try await fixture.grant(project, name: "Shop").content.decode(CephProjectAccessResponse.self)
-            #expect(access.clientName == "client.strato-\(namespace)")
+            #expect(access.clientName.hasPrefix("client.strato-"))
             #expect(!access.isReady)
             #expect(access.storagePool.name == "Shop")
             #expect(access.storagePool.cephPoolName == "strato")
@@ -213,7 +240,38 @@ struct ManagedCephMembershipTests {
             #expect(try await fixture.send(.DELETE, path).status == .noContent)
             #expect(try await fixture.desired(controller)?.controller.clients.values.isEmpty == true)
             #expect(try await fixture.grant(project).content.decode(CephProjectAccessResponse.self).isReady == false)
-            #expect(try await fixture.desired(controller)?.controller.clients.values.first?.key != client.key)
+            let next = try #require(try await fixture.desired(controller)?.controller.clients.values.first)
+            #expect(next.key != client.key)
+
+            // A late report about the first identity doesn't open the second one's pool.
+            try await fixture.reportController(controller, name: "a", osds: osds(), clients: [client.name])
+            #expect(try await fixture.send(.GET, path).content.decode(CephProjectAccessResponse.self).isReady == false)
+            try await fixture.reportController(controller, name: "a", osds: osds(), clients: [next.name])
+            #expect(try await fixture.send(.GET, path).content.decode(CephProjectAccessResponse.self).isReady)
+        }
+    }
+
+    @Test("A cluster isn't forgotten while Ceph still knows an identity that is to go")
+    func forgettingAfterAccess() async throws {
+        try await withThreeHosts { fixture, _, controller in
+            let project = try fixture.project.requireID()
+            #expect(try await fixture.grant(project).status == .ok)
+            try await fixture.reportController(controller, name: "a", osds: osds())
+            #expect(try await fixture.send(.DELETE, fixture.path("/projects/\(project)")).status == .noContent)
+            let forget = try fixture.path("?leaveRunning=true")
+            #expect(try await fixture.send(.DELETE, forget).status == .conflict)
+
+            // Nobody could take it away without a controller.
+            let row = try #require(try await Agent.find(controller, on: fixture.app.db))
+            row.lastHeartbeat = Date().addingTimeInterval(-600)
+            try await row.save(on: fixture.app.db)
+            let cluster = try #require(try await CephCluster.query(on: fixture.app.db).first())
+            try await ManagedCephCluster.requireNoAccessRemoval(in: cluster, on: fixture.app.db)
+            row.lastHeartbeat = Date()
+            try await row.save(on: fixture.app.db)
+
+            try await fixture.reportController(controller, name: "a", osds: osds(), clients: [])
+            #expect(try await fixture.send(.DELETE, forget).status == .noContent)
         }
     }
 
