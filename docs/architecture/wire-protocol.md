@@ -58,6 +58,14 @@ observed status needs no capability. The first such capability is
 IDs and the `firecracker_placement` and `sandbox_placement` capabilities on
 heartbeats. Registration precedes the agreement, so it never carries them.
 `node-dependency/site-uplink-v1` (STR-434) does the same for `site_uplink`.
+`storage/ceph-image-base-v1` (STR-160) says the agent can import and remove the
+stored images that Ceph volumes are cloned from. An agent without it is given
+none, and ignores a volume source's `image_base_volume_id`: it imports the image.
+`storage/ceph-live-clone-v1` (STR-12) says the agent clones a Ceph volume while a
+VM writes it. An agent without it would wait for that VM to be shut down, so the
+control plane refuses the clone instead.
+`storage/volume-restore-v1` (STR-12) says the agent applies a volume's `restore`.
+An agent without it ignores the field, so the control plane refuses the restore.
 `network/uplink-addresses-v1` (STR-425) says the agent applies a network's
 `uplink_address` fields. An agent without it ignores them, so the control plane
 reports the shared address as such instead of the assigned one.
@@ -301,6 +309,12 @@ of one fact cannot disagree; the volume lane is authoritative for realizing an
 attachment, and `VMSpec.volumes` is the boot-time convenience that rebuilds the
 same disk set.
 
+`restore` (STR-12) is a volume's edge nonce: a `DesiredRestore` of a count and the
+snapshot to put the data back to. The agent restores when the count is higher
+than the one stored beside the data, and reports the stored one as
+`restore_generation`. A report without the wanted count doesn't satisfy the
+volume's generation. See [storage.md](storage.md#restoring-a-volume-from-a-snapshot).
+
 `ObservedVolumeState` reports presence, the agent-chosen `DiskAttachment`, the
 volume's actual `sizeBytes` (v38+), the VM attachment, and the usual convergence
 quartet. The control plane persists that disk attachment without interpreting
@@ -342,7 +356,12 @@ until the next level-triggered pass.
 `DesiredSnapshotExport` is the placement fact: "this artifact should also exist
 in the control plane's object store". The agent converges it by streaming each
 artifact to an upload slot; the byte transfer beneath stays a transport concern
-(`SnapshotArtifactTransfer`), exactly as console and exec streams do. Dropping
+(`SnapshotArtifactTransfer`), exactly as console and exec streams do. A volume
+snapshot's export has no slots, because the number of files is not known before:
+it names only the snapshot to compare with, and the agent uploads to
+`/agent/volume-snapshots/:id/exports/:attempt` (`VolumeSnapshotExportRoutes`).
+A volume to be made from an export carries the export's ID as its source, and
+the agent reads the files from `/agent/volumes/:id/source`. Dropping
 the field plans nothing — withdrawing an exported copy is the control plane's
 own object-store bookkeeping, not a teardown the agent can perform.
 

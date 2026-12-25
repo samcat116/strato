@@ -37,6 +37,8 @@ extension DesiredStateAssembler {
                 attachedVMIds[volumeID] = vmID
             }
         }
+        let exporting = volumeSnapshots.filter { $0.exportDesired && $0.exportedAt == nil }
+        let exportBases = try await VolumeSnapshotExportService.bases(for: exporting.compactMap(\.id), on: db)
         for snapshot in volumeSnapshots {
             guard let snapshotId = snapshot.id else { continue }
             guard let storage = snapshotVolumeStorage[snapshot.$volume.id] else {
@@ -57,10 +59,16 @@ extension DesiredStateAssembler {
                     // point-in-time (issue #747), even though the API refused
                     // the same thing at admission: a level-triggered entry
                     // outlives the request that made it, and the volume may have
-                    // been attached since.
+                    // been attached since. An RBD snapshot freezes one moment
+                    // even under a writing guest, so a Ceph entry names no
+                    // holder and older agents capture it too.
                     capture: DesiredSnapshotCapture(
-                        attachedVMId: attachedVMIds[snapshot.$volume.id]),
-                    volumeStorage: storage))
+                        attachedVMId: storage == .local ? attachedVMIds[snapshot.$volume.id] : nil),
+                    volumeStorage: storage,
+                    // Gone once the copy is complete, so that no agent uploads
+                    // it again.
+                    export: snapshot.exportDesired && snapshot.exportedAt == nil
+                        ? DesiredSnapshotExport(volumeSnapshotBasedOn: exportBases[snapshotId]) : nil))
         }
 
         for snapshot in try await VMSnapshot.placed(onAgent: agentId, on: db) {
@@ -132,6 +140,7 @@ extension DesiredStateAssembler {
             .with(\.$sourceImage) { $0.with(\.$artifacts) }
             .all()
         let volumeStorages = try await desiredVolumeStorages(for: volumes, on: db)
+        let imageBases = try await usableImageBases(for: volumes, on: db)
         let attachedVMIDs = Array(Set(volumes.compactMap(\.$vm.id)))
         let attachmentVMs: [UUID: (agentId: String, hypervisorType: HypervisorType)]
         if attachedVMIDs.isEmpty {
@@ -170,7 +179,12 @@ extension DesiredStateAssembler {
             // both are set, because a clone's bytes come from the source volume
             // and its image lineage is only provenance.
             var source: DesiredVolumeSource?
-            if let sourceVolumeID = volume.$sourceVolume.id {
+            if volume.sourceSnapshotID != nil {
+                // Also without an export, which the volume no longer needs: an
+                // agent that lost the volume must report that, and not make an
+                // empty one.
+                source = .clone(fromExport: volume.sourceExportID)
+            } else if let sourceVolumeID = volume.$sourceVolume.id {
                 source = .clone(
                     from: sourceVolumeID,
                     sourceVMId: cloneSourceVMIDs[sourceVolumeID],
@@ -181,9 +195,16 @@ extension DesiredStateAssembler {
                         volume.volumeType == .boot
                             && volume.$vm.id.flatMap { attachmentVMs[$0]?.hypervisorType } == .firecracker
                         ? .rootfs : .diskImage
+                    let imageBase = volume.$pool.id.flatMap { poolID in
+                        CephImageBaseService.artifact(of: image, kind: artifactKind)?.id.flatMap {
+                            imageBases[CephImageBaseKey(poolID: poolID, artifactID: $0)]
+                        }
+                    }
                     source = .image(
                         try VMSpecBuilder.buildImageInfo(from: image),
-                        artifactKind: artifactKind)
+                        artifactKind: artifactKind,
+                        imageBaseVolumeId: imageBase?.id,
+                        imageBaseReady: imageBase?.ready)
                     // Emitting the URLs is what authorizes the fetch, exactly as
                     // it does for a VM's boot image (issue #562). This grant
                     // moved here from the old create RPC's dispatch: with no
@@ -259,7 +280,10 @@ extension DesiredStateAssembler {
                     // and realized by the attach. `Volume.ioLimits` normalizes,
                     // so an uncapped volume omits the field entirely.
                     ioLimits: volume.ioLimits,
-                    blockMode: volume.blockMode))
+                    blockMode: volume.blockMode,
+                    restore: volume.restoreSnapshotID.map {
+                        DesiredRestore(generation: volume.restoreGeneration, snapshotId: $0)
+                    }))
         }
         return entries
     }
@@ -271,17 +295,32 @@ extension DesiredStateAssembler {
     func desiredVolumeStorages(
         for volumes: [Volume], on db: any Database
     ) async throws -> [UUID: DesiredVolumeStorage] {
-        let poolIDs = Array(Set(volumes.compactMap(\.$pool.id)))
-        let pools =
-            poolIDs.isEmpty
-            ? []
-            : try await StoragePool.query(on: db)
-                .filter(\.$id ~~ poolIDs).all()
-        let poolsByID = Dictionary(
-            uniqueKeysWithValues: pools.compactMap { pool in
-                pool.id.map { ($0, pool) }
-            })
-        let cephPools = pools.filter { $0.mode == .ceph }
+        let storages = try await desiredStorages(poolIDs: Set(volumes.compactMap(\.$pool.id)), on: db)
+        var result: [UUID: DesiredVolumeStorage] = [:]
+        for volume in volumes {
+            guard let volumeID = volume.id else { continue }
+            guard let poolID = volume.$pool.id, let pool = storages[poolID] else {
+                result[volumeID] = .local
+                continue
+            }
+            guard pool.projectID == volume.$project.id else {
+                throw Abort(
+                    .internalServerError,
+                    reason: "Ceph volume has an incomplete or inconsistent storage pool")
+            }
+            result[volumeID] = pool.storage
+        }
+        return result
+    }
+
+    /// The agent configuration of each Ceph pool, with the project that the
+    /// pool belongs to. Local pools are left out.
+    func desiredStorages(
+        poolIDs: Set<UUID>, on db: any Database
+    ) async throws -> [UUID: (storage: DesiredVolumeStorage, projectID: UUID)] {
+        guard !poolIDs.isEmpty else { return [:] }
+        let cephPools = try await StoragePool.query(on: db)
+            .filter(\.$id ~~ Array(poolIDs)).filter(\.$mode == .ceph).all()
         let clusterIDs = Array(Set(cephPools.compactMap(\.$cephCluster.id)))
         let accessIDs = Array(Set(cephPools.compactMap(\.$cephProjectAccess.id)))
         let clusters =
@@ -313,13 +352,8 @@ extension DesiredStateAssembler {
                 secret.id.map { ($0, secret) }
             })
 
-        var result: [UUID: DesiredVolumeStorage] = [:]
-        for volume in volumes {
-            guard let volumeID = volume.id else { continue }
-            guard let poolID = volume.$pool.id, let pool = poolsByID[poolID], pool.mode == .ceph else {
-                result[volumeID] = .local
-                continue
-            }
+        var result: [UUID: (storage: DesiredVolumeStorage, projectID: UUID)] = [:]
+        for pool in cephPools {
             guard let clusterID = pool.$cephCluster.id,
                 let accessID = pool.$cephProjectAccess.id,
                 let cephPoolName = pool.cephPoolName,
@@ -327,14 +361,13 @@ extension DesiredStateAssembler {
                 let cluster = clustersByID[clusterID],
                 let access = accessesByID[accessID],
                 access.$cluster.id == clusterID,
-                access.$project.id == volume.$project.id,
                 let secret = secretsByID[access.$keyringSecret.id]
             else {
                 throw Abort(
                     .internalServerError,
                     reason: "Ceph volume has an incomplete or inconsistent storage pool")
             }
-            result[volumeID] = .ceph(
+            let storage = DesiredVolumeStorage.ceph(
                 CephVolumeStorage(
                     clusterId: clusterID,
                     fsid: cluster.fsid,
@@ -349,6 +382,7 @@ extension DesiredStateAssembler {
                     credentialId: access.$keyringSecret.id,
                     keyring: try app.secretsEncryption.decrypt(secret.encryptedValue),
                     messengerMode: .secure))
+            result[try pool.requireID()] = (storage, access.$project.id)
         }
         return result
     }

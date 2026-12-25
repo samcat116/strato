@@ -400,25 +400,55 @@ two boundaries rather than adding imperative `volume_*` RPCs back.
 
 ## Images on RBD
 
-Ceph changes the image path for the better. Instead of every agent
-downloading and copying an image per VM:
+An image is written to a Ceph pool once, and every boot disk and
+image-sourced volume there is a copy-on-write clone of it (STR-160,
+[ADR 0020](../adr/0020-ceph-volumes-clone-one-image-base.md)). Create time no
+longer depends on the image's size, and a clone stores only its own writes.
+`ImageCacheService` still serves `local` pools, the one import into each Ceph
+pool, and Firecracker artifacts that are not disk images (kernel, initramfs).
 
-1. Import the image once into the site's RBD pool as a base image.
-2. Snapshot it and `rbd snap protect` the snapshot.
-3. Every VM boot disk is `rbd clone` of that snapshot — instant, COW,
-   consuming only its own writes.
+The stored copy is an **image base**: a row in `ceph_image_bases` for one
+storage pool and one image artifact. A Strato pool belongs to one project in
+one site, so a base in one site or project says nothing about another.
 
-That removes the per-agent `ImageCacheService` copy from VM create on Ceph
-pools, and makes create latency independent of image size. The existing
-cache stays for `local` pools and for Firecracker artifacts that are not
-disk images (kernel, initramfs).
+1. The first volume made from an artifact creates the row
+   (`CephImageBaseService`). It is placed on an online agent of the site that
+   reaches the pool and offers the `storage/ceph-image-base-v1` capability.
+2. That agent sees the base as an ordinary volume with an image source that is
+   never attached. It downloads the artifact through the same grant-scoped route
+   as any other import and writes `strato-volume-<base id>`.
+3. A volume's desired source names the base in `image_base_volume_id`. Its agent
+   protects the base's `strato-base` snapshot and clones it. Until the base is
+   there the volume waits, without using up an attempt. When the import
+   finishes, the control plane sets `image_base_ready` and wakes the volume's
+   agent. The flag exists to change the payload: without it, the agent's poll
+   would answer `304` and the volume would wait for the next full fetch.
 
-Two consequences to design for: a protected base snapshot cannot be deleted
-while clones exist (image deletion must either refuse or `rbd flatten` the
-children), and the import needs somewhere to run — the storage controller is
-the natural place, driven by the same grant-scoped download route agents
-already use (`storage.md`, "Why agents still fetch through the control
-plane").
+A base only makes creates faster, so nothing depends on having one. If its
+import fails, or no online agent can do it, the control plane stops naming it
+and each volume imports the image itself. The next new volume retries a failed
+base. An agent without the capability ignores the field and imports.
+
+**Deleting an image** never fails because of its clones and never copies data.
+The base's row turns `absent` once its artifact is gone. If the base still has
+clones, the agent renames it to `strato-retired-<base id>`, which librbd's
+clones follow, and removes it after the last clone is deleted. Until then it
+takes space in the pool although the image is gone. The row goes only when an
+agent confirms the removal.
+
+**Leaving a pool** (deleting a project's access, or pointing it at another pool
+or namespace) first removes the bases, and answers `409` while an agent is at
+it. If no agent has managed it after two minutes, for example because the
+operator has already revoked the key, the images stay in the namespace and the
+control plane logs their names.
+
+Bases are charged to no quota and appear in no list. An unused base stays for as
+long as its image does.
+
+To test against a real cluster, set `STRATO_TEST_CEPH_LAB` to a directory with
+`ceph.conf` and `p1.keyring`, whose user `client.p1` may use namespace `p1` of
+the pool `strato`, and run `swift test --package-path agent --filter
+CephRBDCluster`. The namespace must be empty.
 
 Separately, and independently of the block work: Ceph RGW speaks S3, so it
 can back `ImageObjectStore`'s existing `s3` mode with no code change. Offering
@@ -427,21 +457,54 @@ buckets to tenants through RGW is decided in
 
 ## Snapshots and backup
 
-RBD snapshots are instant, cheap, and — unlike qcow2 overlays — safe on an
-**attached** image. That lifts the detached-only restriction (#747) for Ceph
-pools; the restriction was never about snapshots being hard, it was about
-the overlay reading through to a base the guest kept writing.
+An RBD snapshot freezes one moment of an image in constant time, also while a
+guest writes it. The detached-only rule for snapshots (#747) and the
+stopped-VM rule for clones therefore apply only to `local` pools (STR-12).
 
-What follows:
+A copy of a volume in use is **crash-consistent**: it holds what a disk would
+after a power loss. Journaling filesystems and databases recover from that, but
+writes the guest had not flushed are missing. Strato does not freeze the guest's
+filesystems first. A snapshot covers one volume, so two volumes of one VM are
+frozen at two different moments.
 
-- **Snapshot** — `rbd snap create`, per volume, no overlay chain.
-- **Clone** — `rbd clone` from a protected snapshot, instant, replacing the
-  `qemu-img convert` that requires a quiesced source (`canClone`).
-- **Restore** — `rbd snap rollback`, which finally gives the modeled-but-
-  unimplemented `.restoring` status an agent operation behind it (#352).
-- **Off-node backup** — `rbd export-diff` / `import-diff` to S3-compatible
-  storage, incremental after the first full export. This closes the "the
-  agent dies and its snapshots die with it" gap for good.
+- **Snapshot**: `rbd snap create`. Whoever holds the image's exclusive lock takes
+  the snapshot between two writes, so it needs no help from the hypervisor
+  driver.
+- **Clone**: a protected snapshot `strato-clone-<target id>` of the source, and
+  an `rbd clone` of it. Nothing is copied, so the time does not depend on the
+  size, and the clone stores only its own writes. An agent says it does this with
+  the `storage/ceph-live-clone-v1` capability. With an older agent, the API still
+  asks for the source's VM to be shut down.
+
+A clone reads unchanged blocks through its source. Deleting the source follows
+the rule for images: it is renamed to `strato-retired-<id>` and removed after its
+last clone. Deleting a clone removes the source's snapshot for it; a small object
+`strato-clone-marker-<target id>` remembers which source that is. When a clone
+goes, its marker is first renamed to `strato-released-marker-<target id>`. If the
+agent stops before it has removed the source's snapshot, the next deletion in the
+namespace finds that name and finishes. A clone with more than five
+ancestors is flattened before it appears, because krbd follows at most 16 and
+every ancestor takes space until its last clone is gone. Such a full copy needs
+neither the source's snapshot nor the marker, so both are removed at once.
+
+During an upgrade, an agent from before STR-12 can't delete a volume that has
+clones. The deletion waits until the agent is upgraded or the clones are gone.
+
+**Restore** puts a volume's data back to one of its snapshots, with
+`rbd snap rollback`. Unlike a snapshot or a clone it copies data, so it takes
+longer the larger the volume is, and the VM must be shut down. `local` pools
+support it too; the rules that both share are in
+[storage.md](storage.md#restoring-a-volume-from-a-snapshot). A rollback also
+takes back the size that the volume had, so the agent grows it again afterwards.
+A rollback that is cut short leaves a mix of old and restored data. The agent
+does it again, and keeps the VM off until it has finished.
+
+**Export** copies a snapshot to the control plane's object storage, with
+`rbd export-diff`. After a volume's first export, only what changed since the
+last exported snapshot is copied. A new volume in any pool, also in another
+site or in a `local` pool, can be made from the copy. The rules that both pool
+modes share are in
+[storage.md](storage.md#exporting-a-snapshot-to-object-storage).
 
 Full-VM **checkpoints** (`storage.md`, "Full-VM checkpoints") are a separate
 mechanism and stay QEMU-internal for now. They are pinned to the agent that
@@ -503,7 +566,7 @@ path is where all the value is.
    operations above.
 5. **RBD-native images and snapshots.** Base image + protected snapshot +
    COW clone boot disks; snapshots on attached volumes; restore; export to
-   object storage.
+   object storage. Done (STR-160, STR-12).
 6. **Live migration** (#353), then the Kubernetes CSI driver (#626).
 
 ## Non-goals and cost

@@ -87,6 +87,8 @@ and prerequisite notes before treating it as enabled behavior. Code present in
 | [0017](./adr/0017-routed-site-uplinks.md) | One uplink layout per site, routed by the hosts |
 | [0018](./adr/0018-key-service-for-guest-certificates.md) | A key service signs guest certificates |
 | [0019](./adr/0019-share-snapshot-memory-through-one-file.md) | Sandboxes share snapshot memory through one file |
+| [0020](./adr/0020-ceph-volumes-clone-one-image-base.md) | Ceph volumes are cloned from one stored copy of their image |
+| [0021](./adr/0021-export-volume-snapshots-as-rbd-diffs.md) | Volume snapshots are exported as RBD diffs, through the control plane |
 
 Repository automation instructions under `docs/agents/` are intentionally
 excluded from the published site. Contributors should read the root `AGENTS.md`

@@ -1321,6 +1321,23 @@ message DesiredSnapshotExport {
   // in a sync indefinitely.
   // Required:
   DesiredSnapshotExportUploadsSection uploads = 1;
+  // Volume artifacts only, whose `uploads` are empty: they are many files, and
+  // how many is not known before (STR-12). The agent uploads them to
+  // `/agent/volume-snapshots/{snapshot_id}/exports/{attempt}/parts/{number}`.
+  // Sent only to agents that offer `storage/volume-snapshot-export-v1`, and only
+  // until the copy is complete.
+  // Optional:
+  DesiredVolumeSnapshotExport volume = 2;
+}
+
+// How to export a volume snapshot.
+message DesiredVolumeSnapshotExport {
+  // An earlier snapshot of the same volume whose exported copy is complete. The
+  // agent uploads only the difference to it, or the whole snapshot when it can't
+  // compare the two. Absence asks for the whole snapshot.
+  // Optional:
+  // Format: uuid.
+  optional string base_snapshot_id = 1;
 }
 
 // One snapshot artifact's authoritative desired state (ADR 0001 stage 8,
@@ -2087,6 +2104,28 @@ message DesiredVolumeSource {
   // assumes.
   // Optional:
   optional string source_format = 6;
+  // For `image` on a Ceph pool: the volume that holds this artifact's bytes in
+  // the same pool and namespace (STR-160). The agent clones it instead of
+  // importing the image, and waits while it is not there. An agent without
+  // `storage/ceph-image-base-v1` ignores the field and imports the image.
+  // Optional:
+  // Format: uuid.
+  optional string image_base_volume_id = 7;
+  // For `clone`: the exported copy of a snapshot to create the volume from,
+  // instead of a source volume (STR-12). The agent asks
+  // `/agent/volumes/{volume_id}/source` for the files. A `clone` with neither a
+  // source volume nor this field has lost its source and must fail: the volume
+  // held data once, so an empty one would hide the loss. Agents without
+  // `storage/volume-snapshot-export-v1` fail in both cases.
+  // Optional:
+  // Format: uuid.
+  optional string snapshot_export_id = 8;
+  // Present with `image_base_volume_id`: whether the importing agent reported
+  // the base finished. Agents don't need to read it, since the pool itself shows
+  // whether the base is there. It makes the payload differ once the import
+  // ends, so that an agent whose volume waits receives it instead of `304`.
+  // Optional:
+  optional bool image_base_ready = 9;
 }
 
 // One volume's authoritative desired state (ADR 0001 stage 5, STR-148).
@@ -2147,6 +2186,13 @@ message DesiredVolumeState {
   // the conservative path so optimized caching never appears by upgrade.
   // Required:
   optional VolumeBlockMode block_mode = 10;
+  // The snapshot whose data this volume should be put back to, as a nonce
+  // (STR-12). The control plane sends it from the request until the agent
+  // reports the nonce, and only to agents that offer
+  // `storage/volume-restore-v1`. The agent keeps the nonce with the volume's
+  // data, so any agent that reaches the volume knows it.
+  // Optional:
+  DesiredRestore restore = 11;
 }
 
 // The state the control plane wants a volume's *data* to be in.
@@ -4514,6 +4560,11 @@ message ObservedVolumeState {
   // read has no honest rate to report.
   // Optional:
   VolumeIOObservedRate io_observed_rate = 13;
+  // The nonce of the last restore that this volume's data went through, sent
+  // while the desired entry carries a restore. Absence means the agent did not
+  // look, never "no restore was done".
+  // Optional:
+  optional int64 restore_generation = 14;
 }
 
 // Operating system of a hypervisor host.

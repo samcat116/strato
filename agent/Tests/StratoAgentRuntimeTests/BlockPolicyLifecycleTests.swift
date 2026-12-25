@@ -40,6 +40,9 @@ private actor BlockPolicyTestStorage: CephStorageBackend {
             encrypted: false)
     }
     func inspectVolume(volumeId: String) async throws -> DiskAttachment? { attachment }
+    func cloneImageBase(
+        baseVolumeId: String, targetVolumeId: String
+    ) async throws -> DiskAttachment? { attachment }
     func qemuBlockCapabilities(
         for attachment: DiskAttachment
     ) async -> StorageBlockDeviceCapabilities {

@@ -87,9 +87,16 @@ struct CurrentSchemaBaselineTests {
             // the STR-439 uplink switch moves, the STR-447 peering, the STR-448
             // network announcements, the STR-167 guest certificates, the STR-172
             // identity daemon, the STR-457 backend delete rule, the network ports
-            // of hosts and the STR-157 managed Ceph clusters.
+            // of hosts, the STR-160 Ceph image bases, the STR-12 volume restores
+            // and snapshot exports, and the STR-157 managed Ceph clusters.
             let managedCeph = AddManagedCephClusters()
             try await managedCeph.revert(on: app.db)
+            let snapshotExports = CreateVolumeSnapshotExports()
+            try await snapshotExports.revert(on: app.db)
+            let volumeRestores = AddVolumeRestores()
+            try await volumeRestores.revert(on: app.db)
+            let imageBases = CreateCephImageBases()
+            try await imageBases.revert(on: app.db)
             let networkPorts = AddAgentNetworkPorts()
             try await networkPorts.revert(on: app.db)
             let backendCascade = RemoveBackendsWithTheirInterface()
@@ -151,6 +158,9 @@ struct CurrentSchemaBaselineTests {
             try await identityDaemon.prepare(on: app.db)
             try await backendCascade.prepare(on: app.db)
             try await networkPorts.prepare(on: app.db)
+            try await imageBases.prepare(on: app.db)
+            try await volumeRestores.prepare(on: app.db)
+            try await snapshotExports.prepare(on: app.db)
             try await managedCeph.prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
@@ -180,13 +190,20 @@ struct CurrentSchemaBaselineTests {
             // STR-457 changes the delete rule of one load_balancer_backends
             // foreign key and adds nothing.
             // The network ports of hosts add one agents column.
+            // STR-160 adds one table (ten columns, primary key, two foreign
+            // keys, a unique constraint, a check and an agent index).
+            // STR-12 adds two volumes columns with a foreign key and its index.
+            // Its exports add a table (eleven columns, primary key, unique, two
+            // foreign keys, a check and two indexes), one for their files (six
+            // columns, primary key, foreign key), two volume_snapshots columns
+            // and two volumes columns with a foreign key and its index.
             // STR-157 adds 13 ceph_clusters columns with a foreign key and a check,
             // and one table (nine columns, primary key, two foreign keys, one
             // unique constraint).
-            #expect(upgradedCounts.tables == 90)
-            #expect(upgradedCounts.columns == 1195)
-            #expect(upgradedCounts.constraints == 420)
-            #expect(upgradedCounts.indexes == 275)
+            #expect(upgradedCounts.tables == 93)
+            #expect(upgradedCounts.columns == 1228)
+            #expect(upgradedCounts.constraints == 434)
+            #expect(upgradedCounts.indexes == 285)
             #expect(upgradedCounts.enums == baselineCounts.enums)
             #expect(upgradedCounts.triggers == baselineCounts.triggers + 6)
             #expect(upgradedCounts.functions == baselineCounts.functions + 4)
@@ -205,6 +222,9 @@ struct CurrentSchemaBaselineTests {
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
             try await AddManagedCephClusters().revert(on: app.db)
+            try await CreateVolumeSnapshotExports().revert(on: app.db)
+            try await AddVolumeRestores().revert(on: app.db)
+            try await CreateCephImageBases().revert(on: app.db)
             try await AddAgentNetworkPorts().revert(on: app.db)
             try await RemoveBackendsWithTheirInterface().revert(on: app.db)
             try await AddVMGuestIdentityDaemon().revert(on: app.db)
@@ -240,7 +260,11 @@ struct CurrentSchemaBaselineTests {
             // This historical fixture predates image storage durability, protocol
             // metadata, pool cleanup, and the Apple backend constraint; and the
             // STR-166 sandbox registration and STR-167 certificate columns, which it
-            // never reads; and the STR-457 backend delete rule.
+            // never reads; and the STR-457 backend delete rule. It has no STR-160
+            // Ceph image bases or STR-12 volume restores and exports either.
+            try await CreateVolumeSnapshotExports().revert(on: app.db)
+            try await AddVolumeRestores().revert(on: app.db)
+            try await CreateCephImageBases().revert(on: app.db)
             try await RemoveBackendsWithTheirInterface().revert(on: app.db)
             try await AddGuestCertificateIssuance().revert(on: app.db)
             try await CreateDNSZoneSerials().revert(on: app.db)

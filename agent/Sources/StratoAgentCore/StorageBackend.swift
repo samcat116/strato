@@ -61,6 +61,48 @@ public struct StorageBlockDeviceCapabilities: Equatable, Sendable {
         directIOUnavailableReason: "the storage backend did not advertise direct I/O")
 }
 
+public struct SnapshotExportResult: Equatable, Sendable {
+    public let partCount: Int
+    /// Whether the files hold only the difference to the base snapshot.
+    public let incremental: Bool
+
+    public init(partCount: Int, incremental: Bool) {
+        self.partCount = partCount
+        self.incremental = incremental
+    }
+}
+
+/// An exported snapshot, as a backend that builds a volume from it sees it.
+public struct ExportedSnapshotSource: Sendable {
+    /// The size of the volume when the snapshot was taken.
+    public let volumeSizeBytes: Int64
+    /// The size of all files together. Later ones can overwrite earlier ones.
+    public let storedBytes: Int64
+    /// Only one file at a time is on the host.
+    public let largestPartBytes: Int64
+    public let partCount: Int
+    /// Puts one file, already verified, at the given path.
+    public let fetch: @Sendable (_ number: Int, _ path: String) async throws -> Void
+
+    public init(
+        volumeSizeBytes: Int64, partSizes: [Int64],
+        fetch: @escaping @Sendable (_ number: Int, _ path: String) async throws -> Void
+    ) {
+        self.volumeSizeBytes = volumeSizeBytes
+        storedBytes = partSizes.reduce(0, +)
+        largestPartBytes = partSizes.max() ?? 0
+        partCount = partSizes.count
+        self.fetch = fetch
+    }
+
+    /// The most space that a host needs while it writes the volume to a raw
+    /// file, and then converts that file unless the volume is raw itself.
+    public func peakBytes(converting: Bool) -> Int64 {
+        let data = min(storedBytes, volumeSizeBytes)
+        return max(data + largestPartBytes, converting ? data * 2 : 0)
+    }
+}
+
 // MARK: - Storage Backend Protocol
 
 /// Storage driver interface: everything that turns images and empty space into
@@ -125,6 +167,36 @@ public protocol StorageBackend: Actor {
     /// Deletes a snapshot, deriving its location from the IDs (idempotent).
     func deleteSnapshot(volumeId: String, snapshotId: String) async throws
 
+    /// Replaces a volume's data with that of one of its snapshots, at a size of
+    /// at least `sizeBytes`, and records `generation` with the data. No guest
+    /// may have the volume open.
+    ///
+    /// Does nothing when the volume already records this generation or a later
+    /// one. A call that failed or was cut short may leave a mix of old and
+    /// restored data, so the caller repeats it until the generation is recorded.
+    func restoreSnapshot(
+        volumeId: String, snapshotId: String, attachment: DiskAttachment, sizeBytes: Int64, generation: Int64
+    ) async throws
+
+    /// The generation that the last finished `restoreSnapshot` recorded, or 0.
+    func restoredGeneration(volumeId: String) async throws -> Int64
+
+    /// Writes a snapshot as numbered `RBDDiff` files, from 0, and passes each to
+    /// `deliver`, which must be done with the file when it returns.
+    ///
+    /// With `baseSnapshotId` a backend that can compare two snapshots writes only
+    /// the difference to that one. It writes the whole snapshot when it can't
+    /// compare them, or when the base is gone.
+    func exportSnapshot(
+        volumeId: String, snapshotId: String, baseSnapshotId: String?,
+        deliver: @escaping (_ path: String, _ number: Int) async throws -> Void
+    ) async throws -> SnapshotExportResult
+
+    /// Creates a volume from files that `exportSnapshot` wrote, in the order they
+    /// have to be applied: a whole snapshot first, then the differences to it.
+    func createVolume(volumeId: String, format: DiskFormat, from export: ExportedSnapshotSource) async throws
+        -> DiskAttachment
+
     /// Clones a volume into a new, independent volume (no shared backing chain)
     /// and returns the clone's attachment.
     func cloneVolume(
@@ -168,6 +240,13 @@ public protocol StorageBackend: Actor {
 /// barrier: it rejects new operations immediately and returns only after work
 /// already inside the backend has stopped using the credential.
 public protocol CephStorageBackend: StorageBackend {
+    /// Creates a volume as a copy-on-write clone of `baseVolumeId`, which holds
+    /// an image's bytes in the same pool and namespace. Nil when that base is
+    /// not in the pool.
+    func cloneImageBase(
+        baseVolumeId: String, targetVolumeId: String
+    ) async throws -> DiskAttachment?
+
     func invalidateForCredentialRevocation() async
 }
 
@@ -180,6 +259,28 @@ extension StorageBackend {
 
     public func inspectVolume(volumeId: String) async throws -> DiskAttachment? {
         try await listVolumes()[volumeId]
+    }
+
+    public func restoreSnapshot(
+        volumeId _: String, snapshotId _: String, attachment _: DiskAttachment, sizeBytes _: Int64,
+        generation _: Int64
+    ) async throws {
+        throw StorageBackendError.restoreFailed("this storage backend cannot restore a snapshot")
+    }
+
+    public func restoredGeneration(volumeId _: String) async throws -> Int64 { 0 }
+
+    public func exportSnapshot(
+        volumeId _: String, snapshotId _: String, baseSnapshotId _: String?,
+        deliver _: @escaping (_ path: String, _ number: Int) async throws -> Void
+    ) async throws -> SnapshotExportResult {
+        throw StorageBackendError.exportFailed("this storage backend cannot export a snapshot")
+    }
+
+    public func createVolume(
+        volumeId _: String, format _: DiskFormat, from _: ExportedSnapshotSource
+    ) async throws -> DiskAttachment {
+        throw StorageBackendError.createFailed("this storage backend cannot use an exported snapshot")
     }
 
     public func prepareAttachmentForQEMU(_: DiskAttachment) async throws {}
@@ -197,6 +298,8 @@ public enum StorageBackendError: Error, LocalizedError, Sendable {
     case deleteFailed(String)
     case resizeFailed(String)
     case snapshotFailed(String)
+    case restoreFailed(String)
+    case exportFailed(String)
     case cloneFailed(String)
     case infoFailed(String)
     case volumeNotFound(String)
@@ -220,6 +323,10 @@ public enum StorageBackendError: Error, LocalizedError, Sendable {
             return "Volume resize failed: \(reason)"
         case .snapshotFailed(let reason):
             return "Snapshot creation failed: \(reason)"
+        case .restoreFailed(let reason):
+            return "Snapshot restore failed: \(reason)"
+        case .exportFailed(let reason):
+            return "Snapshot export failed: \(reason)"
         case .cloneFailed(let reason):
             return "Volume clone failed: \(reason)"
         case .infoFailed(let reason):

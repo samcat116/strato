@@ -489,7 +489,9 @@ struct QuotaEnforcementService {
         try await resyncAndSaveReservations(quotas, on: db)
     }
 
-    private static func releaseWorkload(projectID: UUID, environment: String, on db: Database) async throws {
+    /// Recounts what a project uses in one environment, for resources without a
+    /// row to pass: call *after* the change.
+    static func releaseWorkload(projectID: UUID, environment: String, on db: Database) async throws {
         guard let project = try await Project.find(projectID, on: db) else { return }
         let quotas = try await applicableQuotas(for: project, environment: environment, on: db)
 

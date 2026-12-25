@@ -1692,6 +1692,16 @@ extension Strato_Agent_V1_DesiredSnapshotExport {
             self.uploads = Strato_Agent_V1_DesiredSnapshotExportUploadsSection.with { $0.values = value }
         }
     }
+    var _jsonVolume: Strato_Agent_V1_DesiredVolumeSnapshotExport? {
+        get { hasVolume ? (volume) : nil }
+        set {
+            if let value = newValue {
+                self.volume = value
+            } else {
+                clearVolume()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredSnapshotState {
@@ -2112,6 +2122,36 @@ extension Strato_Agent_V1_DesiredVolumeSource {
             }
         }
     }
+    var _jsonImageBaseVolumeId: UUID? {
+        get { hasImageBaseVolumeID ? (legacyProtocolUUID(imageBaseVolumeID)) : nil }
+        set {
+            if let value = newValue {
+                self.imageBaseVolumeID = value.uuidString
+            } else {
+                clearImageBaseVolumeID()
+            }
+        }
+    }
+    var _jsonSnapshotExportId: UUID? {
+        get { hasSnapshotExportID ? (legacyProtocolUUID(snapshotExportID)) : nil }
+        set {
+            if let value = newValue {
+                self.snapshotExportID = value.uuidString
+            } else {
+                clearSnapshotExportID()
+            }
+        }
+    }
+    var _jsonImageBaseReady: Bool? {
+        get { hasImageBaseReady ? (imageBaseReady) : nil }
+        set {
+            if let value = newValue {
+                self.imageBaseReady = value
+            } else {
+                clearImageBaseReady()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredVolumeState {
@@ -2192,6 +2232,16 @@ extension Strato_Agent_V1_DesiredVolumeState {
         set {
             let value = newValue
             self.blockMode = value
+        }
+    }
+    var _jsonRestore: Strato_Agent_V1_DesiredRestore? {
+        get { hasRestore ? (restore) : nil }
+        set {
+            if let value = newValue {
+                self.restore = value
+            } else {
+                clearRestore()
+            }
         }
     }
 }
@@ -5558,6 +5608,16 @@ extension Strato_Agent_V1_ObservedVolumeState {
                 self.ioObservedRate = value
             } else {
                 clearIoObservedRate()
+            }
+        }
+    }
+    var _jsonRestoreGeneration: Int64? {
+        get { hasRestoreGeneration ? (restoreGeneration) : nil }
+        set {
+            if let value = newValue {
+                self.restoreGeneration = value
+            } else {
+                clearRestoreGeneration()
             }
         }
     }
