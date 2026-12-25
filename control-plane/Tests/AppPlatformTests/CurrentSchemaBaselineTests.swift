@@ -158,6 +158,7 @@ struct CurrentSchemaBaselineTests {
             try await networkPorts.prepare(on: app.db)
             try await imageBases.prepare(on: app.db)
             try await volumeRestores.prepare(on: app.db)
+            try await snapshotExports.prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
             // due index) and three image_artifacts columns with a partial index.
@@ -189,10 +190,14 @@ struct CurrentSchemaBaselineTests {
             // STR-160 adds one table (ten columns, primary key, two foreign
             // keys, a unique constraint, a check and an agent index).
             // STR-12 adds two volumes columns with a foreign key and its index.
-            #expect(upgradedCounts.tables == 90)
-            #expect(upgradedCounts.columns == 1185)
-            #expect(upgradedCounts.constraints == 421)
-            #expect(upgradedCounts.indexes == 277)
+            // Its exports add a table (eleven columns, primary key, unique, two
+            // foreign keys, a check and two indexes), one for their files (six
+            // columns, primary key, foreign key), two volume_snapshots columns
+            // and two volumes columns with a foreign key and its index.
+            #expect(upgradedCounts.tables == 92)
+            #expect(upgradedCounts.columns == 1206)
+            #expect(upgradedCounts.constraints == 429)
+            #expect(upgradedCounts.indexes == 283)
             #expect(upgradedCounts.enums == baselineCounts.enums)
             #expect(upgradedCounts.triggers == baselineCounts.triggers + 6)
             #expect(upgradedCounts.functions == baselineCounts.functions + 4)
