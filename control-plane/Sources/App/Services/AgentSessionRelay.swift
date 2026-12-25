@@ -109,7 +109,8 @@ final class AgentSessionRelay: Sendable {
         case frame(Data)
         case output(Output)
 
-        /// What an output message needs besides its bytes, about.
+        /// Bytes that each output message counts against the queue's limit in
+        /// addition to its data, so that many tiny messages fill the queue too.
         static let overhead = 128
 
         var size: Int {
