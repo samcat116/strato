@@ -127,19 +127,33 @@ extension FirecrackerSandboxRuntime {
     }
 
     func closeExec(sessionId: String) async {
-        guard let session = execSessions.removeValue(forKey: sessionId) else { return }
-        noteIdleActivity(sandboxId: session.sandboxId)
+        guard let session = execSessions[sessionId] else { return }
         logger.info(
             "Closing sandbox exec session",
             metadata: [
                 "strato.sandbox.id": .string(session.sandboxId), "strato.session.kind": .string("guest_exec"),
                 "strato.session.id": .string(sessionId),
             ])
-        // Closing the connection kills the exec process group guest-side and
-        // unblocks the reader, whose end-of-session callback finds the session
-        // already deregistered and stays silent — the closer needs no event.
+        // The closer speaks for the ending, so it gets no event.
+        _ = await stopExec(sessionId: sessionId)
+    }
+
+    /// Kill a session's process group and wait until its reader has reported
+    /// everything it had received, so that whatever the caller says about the
+    /// ending comes after it.
+    ///
+    /// Returns nil when the session's own ending was reported instead: the
+    /// reader still found an exit code, or another caller was first.
+    private func stopExec(sessionId: String) async -> ExecSession? {
+        guard let session = execSessions[sessionId] else { return nil }
+        execSessions[sessionId]?.closing = true
+        // Kills the process group guest-side. The reader gets what had arrived
+        // before, then the end of the channel.
         await session.connection.close()
-        session.reader?.cancel()
+        await session.reader?.value
+        guard execSessions.removeValue(forKey: sessionId) != nil else { return nil }
+        noteIdleActivity(sandboxId: session.sandboxId)
+        return session
     }
 
     /// Terminal teardown of every live exec session of one sandbox (stop or
@@ -149,11 +163,7 @@ extension FirecrackerSandboxRuntime {
     func closeExecSessions(sandboxId: String, reason: String) async {
         sandboxes[sandboxId]?.execSweepEpoch += 1
         for (sessionId, session) in execSessions where session.sandboxId == sandboxId {
-            execSessions.removeValue(forKey: sessionId)
-            noteIdleActivity(sandboxId: sandboxId)
-            await session.connection.close()
-            session.reader?.cancel()
-            session.events(.closed(reason: reason))
+            await stopExec(sessionId: sessionId)?.events(.closed(reason: reason))
         }
         for (sessionId, entry) in guestStreams where entry.sandboxId == sandboxId {
             await closeStream(sessionId: sessionId)
@@ -239,11 +249,13 @@ extension FirecrackerSandboxRuntime {
         }
     }
 
-    /// The reader's end-of-session callback: emits the terminal event unless
-    /// the session was already deregistered (an explicit `closeExec` or a
-    /// sandbox teardown, which speak for themselves).
+    /// The reader's end-of-session callback. Emits the terminal event, except
+    /// for a channel that ended because `stopExec` closed it: its caller speaks
+    /// for that. An exit code that arrived before is reported either way.
     func execSessionEnded(sessionId: String, terminal: SandboxExecEvent) async {
-        guard let session = execSessions.removeValue(forKey: sessionId) else { return }
+        guard let session = execSessions[sessionId] else { return }
+        if session.closing, case .closed = terminal { return }
+        execSessions.removeValue(forKey: sessionId)
         noteIdleActivity(sandboxId: session.sandboxId)
         // Reported in the same step that removes the session, so that a close
         // which finds no session is always answered after this.

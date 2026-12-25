@@ -709,15 +709,19 @@ final class GuestExecSessionManager: @unchecked Sendable {
                 stopping = true
                 // An agent that is still starting the command handles this
                 // after the start, so only its answer proves that nothing runs.
-                await requestExecStop(sessionId: sessionId, stop)
+                requestExecStop(sessionId: sessionId, stop)
                 grace = Task {
                     try await Task.sleep(for: Self.runStopGrace)
                     capture.stopWaiting()
                 }
             }
         }
-        try? await sendExecClose(sessionId: sessionId, reason: stop.reason)
-        await endSession(sessionId: sessionId, outcome: stop.outcome, reason: stop.reason)
+        // The caller has waited long enough. Telling another replica can take
+        // as long as its acknowledgement does, and the first try may be lost.
+        Task { [stop] in
+            try? await sendExecClose(sessionId: sessionId, reason: stop.reason)
+            await endSession(sessionId: sessionId, outcome: stop.outcome, reason: stop.reason)
+        }
         if let inputFailure { throw RunError.interrupted(reason: inputFailure) }
         guard started else {
             throw RunError.interrupted(reason: "it had not started when its time was up, and may still start briefly")
@@ -726,15 +730,18 @@ final class GuestExecSessionManager: @unchecked Sendable {
     }
 
     /// Tell the agent to stop a command, and keep the session for its answer.
-    private func requestExecStop(sessionId: String, _ stop: Stop) async {
+    /// Doesn't wait for the delivery, which must not hold up the caller's grace.
+    private func requestExecStop(sessionId: String, _ stop: Stop) {
         let session = lock.withLock { () -> AttachedExecSession? in
             sessions[sessionId]?.stop = stop
             return sessions[sessionId]
         }
         // Without a session its ending is already among the events.
         guard let session else { return }
-        try? await sendMessageToAgent(
-            GuestExecCloseMessage(sessionId: sessionId, reason: stop.reason), session: session)
+        Task {
+            try? await sendMessageToAgent(
+                GuestExecCloseMessage(sessionId: sessionId, reason: stop.reason), session: session)
+        }
     }
 
     /// Relay browser stdin bytes (and/or EOF) to the agent.
@@ -794,9 +801,12 @@ final class GuestExecSessionManager: @unchecked Sendable {
         case .guestExecOutput:
             let message = try envelope.decode(as: GuestExecOutputMessage.self)
             guard message.hasData else { return }
-            if !relay.forward(
-                sessionID: message.sessionID, agentKey: agentKey, envelope, outputBytes: message.data.count)
-            {
+            let output = AgentSessionRelay.Output(stream: message.stream, data: message.data) {
+                [sessionID = message.sessionID] stream, data in
+                try MessageEnvelope(
+                    message: GuestExecOutputMessage(sessionId: sessionID, stream: stream, rawData: data))
+            }
+            if !relay.forward(sessionID: message.sessionID, agentKey: agentKey, envelope, output: output) {
                 handleOutput(
                     sessionId: message.sessionID, fromAgentKey: agentKey, stream: message.stream, data: message.data)
             }
