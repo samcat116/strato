@@ -168,6 +168,34 @@ struct SandboxCaptureRecoveryTests {
         #expect(recoveredPlan.items.allSatisfy { $0.steps.isEmpty })
         try await agent.eventLoopGroup.shutdownGracefully()
     }
+
+    @Test func failedWakeStaysSuspendedAndReleasesGuestMemory() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let id = UUID()
+        let spec = SandboxSpec(image: "test", cpus: 1, memoryBytes: 128 * 1024 * 1024)
+        var record = SandboxSuspensionRecord(
+            sandboxId: id, snapshotId: UUID(), generation: 3, activityEpoch: 0, jailUID: 100000, spec: spec)
+        record.phase = .suspended
+        let runtime = CaptureRecoveryRuntime(record: record)
+        let agent = Agent(
+            agentID: "failed-wake", webSocketURL: "ws://localhost/agent/ws",
+            configuration: runtimeTestConfiguration(
+                path: root.path, simulation: SimulationConfig(enabled: true, memoryMB: 4096)),
+            logger: Logger(label: "failed-wake"))
+        await agent.seedCaptureRecovery(runtime: runtime, record: record)
+        let suspendedMemory = await agent.rawHostCapacitySnapshot().reserved.memoryBytes
+        let desired = DesiredSandboxState(sandboxId: id, spec: spec, desiredStatus: .running, generation: 4)
+        let item = ReconcileWorkItem(
+            kind: .sandbox, id: id.uuidString, generation: 4, steps: [.boot], target: .sandbox(desired))
+        await #expect(throws: SandboxRuntimeError.self) {
+            try await agent.sandboxReconcileBoot(item)
+        }
+        #expect(await runtime.resumeCount == 1)
+        #expect(await agent.captureRecoveryRecord(id)?.phase == .suspended)
+        #expect(await agent.rawHostCapacitySnapshot().reserved.memoryBytes == suspendedMemory)
+        try await agent.eventLoopGroup.shutdownGracefully()
+    }
 }
 
 private extension Agent {

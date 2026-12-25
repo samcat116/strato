@@ -1,6 +1,6 @@
 // Sandbox API endpoints (backend issue #413).
 
-import { api } from "./client";
+import { api, apiClient } from "./client";
 import { listAllPages } from "./pagination";
 import { buildLogQueryString } from "./logs";
 import type {
@@ -15,6 +15,8 @@ import type {
   AcceptedMutation,
   SandboxSnapshot,
   CreateSandboxSnapshotRequest,
+  ForkSandboxSnapshotRequest,
+  SandboxSnapshotArtifactKind,
   UpdateSandboxRequest,
 } from "@/types/api";
 
@@ -112,6 +114,23 @@ export const sandboxesApi = {
     );
   },
 
+  // Creates several sandboxes from one snapshot, all of them or none (backend
+  // STR-321). Each comes back like a create's 202, to be watched on its own.
+  async forkSnapshot(
+    id: string,
+    snapshotId: string,
+    data: ForkSandboxSnapshotRequest,
+    idempotencyKey?: string
+  ): Promise<AcceptedMutation<Sandbox>[]> {
+    const { forks } = await api.post<{ forks: AcceptedMutation<Sandbox>[] }>(
+      `/api/sandboxes/${id}/snapshots/${snapshotId}/fork`,
+      data,
+      undefined,
+      idempotencyKey
+    );
+    return forks;
+  },
+
   // Records that a snapshot's artifacts should also exist in control-plane
   // object storage (issue #428), making it durable against agent loss and
   // eligible for cross-agent restore/fork. A placement fact rather than a
@@ -137,6 +156,28 @@ export const sandboxesApi = {
   // The returned `url` works for a minute, so follow it at once.
   openPreview(id: string, port: number, path: string): Promise<SandboxPreview> {
     return api.post<SandboxPreview>(`/api/sandboxes/${id}/ports/${port}/preview`, { path });
+  },
+
+  // Starts a browser download of one of an exported snapshot's files (backend
+  // STR-400). They run to gigabytes, so the browser streams the file itself.
+  // It can't show why a download was refused, so ask for one byte first and
+  // let a refusal surface like any other API error.
+  async downloadSnapshotArtifact(
+    id: string,
+    snapshotId: string,
+    kind: SandboxSnapshotArtifactKind
+  ): Promise<void> {
+    const url = `/api/sandboxes/${id}/snapshots/${snapshotId}/artifacts/${kind}`;
+    await apiClient<void>(url, {
+      headers: { Range: "bytes=0-0" },
+      discardBody: true,
+    });
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "";
+    document.body.append(link);
+    link.click();
+    link.remove();
   },
 
   // Creates a pending exec session (201). Attach to the returned

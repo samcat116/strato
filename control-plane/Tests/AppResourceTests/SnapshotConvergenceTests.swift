@@ -303,7 +303,9 @@ final class SnapshotConvergenceTests {
 
         // Waiting exactly as long as we said must be enough.
         let refusedAt = notAfter.addingTimeInterval(-90.5)
-        let refusal = #expect(throws: Abort.self) { try snapshot.requireForkCredentialFenceOpen(at: refusedAt) }
+        let refusal = #expect(throws: Abort.self) {
+            try snapshot.requireCredentialFenceOpen(at: refusedAt, toBe: .forked)
+        }
         #expect(refusal?.status == .conflict)
         let retryAfter = try #require(refusal?.headers.first(name: "Retry-After").flatMap(TimeInterval.init))
         #expect(snapshot.forkCredentialFence(at: refusedAt.addingTimeInterval(retryAfter)) == .open)
@@ -316,7 +318,7 @@ final class SnapshotConvergenceTests {
             snapshot.guestControlProtocolVersion = version
             #expect(snapshot.forkCredentialFence(at: notAfter) == .unrecorded)
             let unrecorded = #expect(throws: Abort.self) {
-                try snapshot.requireForkCredentialFenceOpen(at: notAfter)
+                try snapshot.requireCredentialFenceOpen(at: notAfter, toBe: .forked)
             }
             #expect(unrecorded?.status == .conflict)
             #expect(unrecorded?.headers.first(name: "Retry-After") == nil)
