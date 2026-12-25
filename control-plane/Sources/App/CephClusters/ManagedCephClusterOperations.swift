@@ -123,8 +123,10 @@ extension ManagedCephCluster {
         }
         if !isLost, let contents = cluster.contents {
             let own = Set(contents.osds.filter { $0.agentID == agentID }.map(\.id))
-            guard own.isEmpty || contents.hasRoom(
-                without: plan.leavingOSDs(in: contents).union(own), needsPool: plan.hasPool)
+            guard
+                own.isEmpty
+                    || contents.hasRoom(
+                        without: plan.leavingOSDs(in: contents).union(own), needsPool: plan.hasPool)
             else {
                 throw Abort(
                     .conflict,
@@ -160,20 +162,27 @@ extension ManagedCephCluster {
     private static func requireMember(
         _ agentID: UUID, of cluster: CephCluster, on db: any Database
     ) async throws -> CephClusterHostRecord {
-        guard let record = try await record(of: agentID, in: cluster, on: db),
-            record.isEnrolled || cluster.plan?.hosts.contains(where: { $0.agentID == agentID }) == true
+        guard let record = try await record(of: agentID, in: cluster, on: db), hasPart(record, in: cluster)
         else { throw Abort(.notFound, reason: "The host doesn't belong to the cluster") }
         return record
     }
 
+    /// Whether Ceph uses the host, is about to, or could still log in there.
+    private static func hasPart(_ record: CephClusterHostRecord, in cluster: CephCluster) -> Bool {
+        record.isEnrolled || cluster.plan?.hosts.contains { $0.agentID == record.$agent.id } == true
+            // Nothing can be taken away from a host that is lost.
+            || (record.orchestratorKey != nil && record.departure != .lost)
+    }
+
     /// Refuses to let go of an agent whose host still belongs to a cluster: Ceph
-    /// would keep looking for it, and its copies would be missing.
+    /// would keep looking for it, and its copies would be missing. The cluster's
+    /// orchestrator could also still log in there as root.
     static func requireNoPart(of agent: Agent, before action: String, on db: any Database) async throws {
         try await requireNotController(agent, before: action, on: db)
         let agentID = try agent.requireID()
         for record in try await CephClusterHostRecord.query(on: db).filter(\.$agent.$id == agentID)
             .with(\.$cluster).all()
-        where record.isEnrolled || record.cluster.plan?.hosts.contains(where: { $0.agentID == agentID }) == true {
+        where hasPart(record, in: record.cluster) {
             throw Abort(
                 .conflict,
                 reason: "The host of agent '\(agent.name)' belongs to its site's Ceph cluster. Take it out of the "

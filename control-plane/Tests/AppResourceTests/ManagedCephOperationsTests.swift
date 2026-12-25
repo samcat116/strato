@@ -194,6 +194,8 @@ struct ManagedCephOperationsTests {
             host = try await cluster.host("d")
             #expect(host.departure?.isDone == true)
             #expect(!host.isMember)
+            // The orchestrator can still log in there.
+            #expect(try await fixture.send(.DELETE, "/api/agents/\(d)").status == .conflict)
             #expect(try await cluster.disk("d").role == .unassigned)
             own = try await cluster.desired("d")
             #expect(own.isExcluded)
@@ -202,6 +204,8 @@ struct ManagedCephOperationsTests {
 
             // It doesn't come back by itself, but when it is let in.
             try await fixture.reportMember(d, name: "d")
+            let row = try #require(try await Agent.find(d, on: fixture.app.db))
+            try await ManagedCephCluster.requireNoPart(of: row, before: "leaving", on: fixture.app.db)
             #expect(try await cluster.desired().controller.hosts.values.count == 3)
             #expect(try await fixture.send(.PUT, fixture.path("/hosts/\(d)")).status == .accepted)
             #expect(try await !cluster.desired("d").isExcluded)
@@ -235,7 +239,8 @@ struct ManagedCephOperationsTests {
             #expect(
                 try reason(try await fixture.send(.DELETE, fixture.path("/hosts/\(cluster.controller)")))
                     .contains("storage controller"))
-            #expect(try reason(try await fixture.send(.DELETE, fixture.path("/hosts/\(d)?lost=true"))).contains("online"))
+            #expect(
+                try reason(try await fixture.send(.DELETE, fixture.path("/hosts/\(d)?lost=true"))).contains("online"))
 
             try await fixture.setOnline(false, agent: d)
             #expect(try reason(try await fixture.send(.DELETE, fixture.path("/hosts/\(d)"))).contains("offline"))
@@ -371,7 +376,8 @@ struct CephClusterRoomTests {
     func sameHost() {
         let cluster = contents([[1000, 1000], [1000, 1000], [1000, 1000]], used: 400)
         #expect(cluster.hasRoom(without: [0], needsPool: true))
-        #expect(!contents([[1000, 1000], [1000, 1000], [1000, 1000]], used: 430).hasRoom(without: [0], needsPool: true))
+        #expect(
+            !contents([[1000, 1000], [1000, 1000], [1000, 1000]], used: 430).hasRoom(without: [0], needsPool: true))
     }
 
     @Test("A large host can't hold two copies of the same data")

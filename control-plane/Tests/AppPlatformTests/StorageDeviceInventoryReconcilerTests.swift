@@ -111,7 +111,11 @@ struct StorageDeviceInventoryReconcilerTests {
                 (StorageDeviceState.inUse, StorageDeviceState.faulted), (.available, .available), (.inUse, .inUse),
             ] {
                 try await reconciler.apply(
-                    [observation(wwn: nil, serial: "SERIAL-1", path: "/dev/sdb", state: state, uses: state == .inUse ? [.partitionTable] : [])],
+                    [
+                        observation(
+                            wwn: nil, serial: "SERIAL-1", path: "/dev/sdb", state: state,
+                            uses: state == .inUse ? [.partitionTable] : [])
+                    ],
                     for: agent,
                     receivedAt: Date(timeIntervalSince1970: 100))
                 #expect(try await StorageDevice.find(disk.id, on: database)?.state == expected)

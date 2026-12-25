@@ -68,7 +68,7 @@ function hostActions(host: CephClusterHost): Action[] {
     // It may break while it is being emptied.
     return host.departure.isDone || host.departure.isLost || host.isOnline ? [keep] : [keep, giveUp(host)];
   }
-  if (!host.isMember || host.isStorageController) return [];
+  if (!(host.isMember || host.isAuthorized) || host.isStorageController) return [];
   if (!host.isOnline) return [giveUp(host)];
   return [
     {
