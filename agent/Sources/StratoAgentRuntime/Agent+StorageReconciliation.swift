@@ -715,9 +715,22 @@ extension Agent {
                 volumeId: item.id, vmId: attachment.vmId, deviceName: attachment.deviceName)
         }
         try await backend.deleteVolume(volumeId: item.id)
+        forgetSnapshots(ofVolume: item.id)
         volumeSizes.removeValue(forKey: item.id)
         volumeCommittedSizes.removeValue(forKey: item.id)
         logger.info("Volume removed from this host", metadata: ["volumeId": .string(item.id)])
+    }
+
+    /// Every backend deletes a volume's snapshots with it. Records left behind
+    /// would come back as tombstoned teardowns on every sync, and a few of them
+    /// are enough for `TeardownGuard` to refuse them all for good.
+    private func forgetSnapshots(ofVolume volumeId: String) {
+        let kept = snapshotRecords.filter { _, record in
+            record.kind != .volumeSnapshot || record.parentId != UUID(uuidString: volumeId)
+        }
+        guard kept.count != snapshotRecords.count else { return }
+        snapshotRecords = kept
+        persistSnapshotRecords()
     }
 
     func volumeReconcileAttach(_ item: ReconcileWorkItem) async throws {
