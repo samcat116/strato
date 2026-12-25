@@ -62,6 +62,14 @@ public actor FileSystemStorageBackend: StorageBackend {
         #endif
     }
 
+    /// Where the agent puts whole disk images for a while, such as downloads and
+    /// conversions. The system's temporary directory is often kept in memory
+    /// and too small for them. The agent empties this one when it starts.
+    public static func scratchDirectory(volumeStoragePath: String) -> URL {
+        URL(fileURLWithPath: volumeStoragePath, isDirectory: true)
+            .appendingPathComponent(".scratch", isDirectory: true)
+    }
+
     public init(
         logger: Logger,
         volumeStoragePath: String? = nil,
@@ -240,7 +248,8 @@ public actor FileSystemStorageBackend: StorageBackend {
         let cachedPath = try await imageSource.localImagePath(for: imageInfo, kind: artifactKind)
         let prepared: ImportedDiskImageValidation.PreparedImage
         do {
-            prepared = try ImportedDiskImageValidation.prepare(filePath: cachedPath)
+            prepared = try ImportedDiskImageValidation.prepare(
+                filePath: cachedPath, scratchDirectory: Self.scratchDirectory(volumeStoragePath: volumeStoragePath))
         } catch {
             throw StorageBackendError.createFailed("Image import validation failed: \(error.localizedDescription)")
         }
