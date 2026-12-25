@@ -164,7 +164,8 @@ public struct CephClusterDependencyModule: NodeDependencyModule {
             reason: problems.isEmpty
                 ? nil
                 : .init(
-                    code: installed == nil ? .missingBinary : .functionalProbeFailed,
+                    // Ubuntu's cephadm doesn't know its own version.
+                    code: problems.contains { $0.hasSuffix("not installed") } ? .missingBinary : .functionalProbeFailed,
                     message: problems.joined(separator: "; ")),
             isNeeded: await isNeeded())
     }

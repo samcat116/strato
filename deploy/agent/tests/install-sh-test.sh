@@ -51,6 +51,7 @@ HARNESS="$WORK_DIR/harness.sh"
   extract_function version_ge
   extract_function render_spire_guest_identity_config
   extract_function apt_packages
+  extract_function install_deps
   extract_function check_uplink_flags
   extract_function write_host_uplink
   extract_function setup_frr
@@ -415,6 +416,13 @@ check "a host runs no Ceph daemons unless asked to" 0 "$(printf '%s\n' "$PACKAGE
 CEPH_CLUSTER=1
 check "a host for the site's cluster gets what cephadm needs" "cephadm podman lvm2 chrony openssh-server" \
   "$(apt_packages | grep -xE 'cephadm|podman|lvm2|chrony|openssh-server' | xargs)"
+INSTALLED="$(
+  INSTALL_DEPS=1
+  apt-get() { echo "$*"; }
+  install_deps
+)"
+check "cephadm doesn't bring Docker along" "-q install -y --no-install-recommends cephadm" \
+  "$(printf '%s\n' "$INSTALLED" | grep -w cephadm)"
 # shellcheck disable=SC2034  # read by apt_packages, sourced from install.sh
 CEPH_CLUSTER=0
 

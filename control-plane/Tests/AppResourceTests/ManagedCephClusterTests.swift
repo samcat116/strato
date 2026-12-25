@@ -15,8 +15,10 @@ struct ManagedCephClusterTests {
 
     private struct ErrorBody: Content { let reason: String }
 
-    private func withFixture(_ test: (ManagedCephFixture) async throws -> Void) async throws {
-        try await withManagedCephFixture(test)
+    private func withFixture(
+        connections: Int = 1, _ test: (ManagedCephFixture) async throws -> Void
+    ) async throws {
+        try await withManagedCephFixture(connections: connections, test)
     }
 
     // MARK: Creating
@@ -222,7 +224,7 @@ struct ManagedCephClusterTests {
 
     @Test("An agent that becomes the storage controller while it is being deregistered stays")
     func controllerIsChosenDuringDeregistration() async throws {
-        try await withFixture { fixture in
+        try await withFixture(connections: 3) { fixture in
             let controller = try await fixture.addAgent("a")
             let siteID = try fixture.site.requireID()
             let deregistration = try await fixture.app.db.transaction { db in

@@ -93,7 +93,8 @@ struct CephClusterHostTests {
         #expect(arguments.starts(with: ["--image", "ceph:v20", "bootstrap", "--fsid", "f"]))
         #expect(arguments.contains("[v2:10.0.0.1:3300]"))
         #expect(arguments.suffix(2) == ["--cluster-network", "10.1.0.0/24"])
-        #expect(arguments.contains("--skip-prepare-host"))
+        // cephadm fails on a host with Podman when it is given that.
+        #expect(!arguments.contains("--skip-prepare-host"))
     }
 
     @Test("A failure keeps what went wrong and leaves out keys")

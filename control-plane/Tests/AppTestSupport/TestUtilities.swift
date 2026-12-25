@@ -388,10 +388,11 @@ package struct PermissiveGuardrailAnalyzer: GuardrailAnalyzer {
 
 package func withTestApp(
     analyzer: (any GuardrailAnalyzer)? = PermissiveGuardrailAnalyzer(),
+    maxConnectionsPerEventLoop: Int = 2,
     configureApp: (Application) async throws -> Void = { try await configure($0) },
     _ test: (Application) async throws -> Void
 ) async throws {
-    let app = try await Application.makeForTesting()
+    let app = try await Application.makeForTesting(maxConnectionsPerEventLoop: maxConnectionsPerEventLoop)
 
     do {
         TestFixtureDiagnostics.shared.configuring(app)
