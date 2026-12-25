@@ -232,6 +232,7 @@ export type CreateVMSnapshotRequest = OpenAPISchemas["CreateVMSnapshotRequest"];
 export type VMMigration = OpenAPISchemas["VMMigration"];
 export type SandboxSnapshotStatus = OpenAPISchemas["SandboxSnapshotStatus"];
 export type SandboxSnapshot = WithRequired<OpenAPISchemas["SandboxSnapshot"], "id">;
+export type SandboxSnapshotArtifactKind = OpenAPISchemas["SandboxSnapshotArtifactKind"];
 export type CreateSandboxSnapshotRequest = OpenAPISchemas["CreateSandboxSnapshotRequest"];
 export type ForkSandboxSnapshotRequest = OpenAPISchemas["ForkSandboxSnapshotRequest"];
 

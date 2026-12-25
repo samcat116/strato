@@ -10,6 +10,18 @@ extension Request {
         iamAuthState.adminPolicyUsed.withLockedValue { $0 }
     }
 
+    /// Set by a handler whose reads must leave an audit event whatever
+    /// `AUDIT_INCLUDE_READS` says. `AuditMiddleware` records it once the
+    /// outcome is known, so the event carries the real status.
+    var alwaysAudited: Bool {
+        get { storage[AlwaysAuditedKey.self] ?? false }
+        set { storage[AlwaysAuditedKey.self] = newValue }
+    }
+
+    private struct AlwaysAuditedKey: StorageKey {
+        typealias Value = Bool
+    }
+
     /// Append the generic request fact shared by ordinary HTTP middleware and
     /// handlers that discover a refusal only after a WebSocket upgrade.
     ///
@@ -74,7 +86,8 @@ extension Request {
 /// - every mutation (non-GET/HEAD/OPTIONS) under `/api/`,
 /// - every request served via the system-admin bypass (including reads, so
 ///   admin activity leaves a granular trail — absorbed issue #58),
-/// - reads too, when `AUDIT_INCLUDE_READS` is set.
+/// - reads too, when `AUDIT_INCLUDE_READS` is set or the handler marked the
+///   request `alwaysAudited`.
 ///
 /// Registered after the authenticators (so events carry the resolved user and
 /// API key) and before `AuthorizationMiddleware` (so denied requests are audited
@@ -97,6 +110,7 @@ struct AuditMiddleware: AsyncMiddleware {
             if !deferredAttach {
                 await request.recordAPIRequestAudit(
                     status: response.status,
+                    force: request.alwaysAudited,
                     failOpen: guestExecution,
                     redactErrorDetails: guestExecution || guestConfiguration)
             }
@@ -106,7 +120,8 @@ struct AuditMiddleware: AsyncMiddleware {
             await request.recordAPIRequestAudit(
                 status: status,
                 error: error,
-                force: guestExecution || status == .unauthorized || status == .forbidden,
+                force: guestExecution || request.alwaysAudited
+                    || status == .unauthorized || status == .forbidden,
                 failOpen: guestExecution,
                 redactErrorDetails: guestExecution || guestConfiguration)
             throw error

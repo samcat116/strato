@@ -1194,7 +1194,7 @@ export interface paths {
         };
         /**
          * Download a snapshot artifact
-         * @description Streams the raw artifact bytes for an exported snapshot. Used by agents importing a snapshot onto another host; authenticated by a forwarded SPIFFE SVID client certificate over mTLS (the handler verifies the cert before serving bytes).
+         * @description Streams the raw bytes of one file of an exported snapshot. The files hold everything the guest had in memory, so a user or API key needs `sandbox:export` on the snapshot, not just `sandbox:read`, and each download is audited. Answers `409` until the snapshot is fully exported, and with `Retry-After` while its memory may hold an identity credential that is still valid. Agents importing the snapshot onto another host use the same path, authenticated by a forwarded SPIFFE SVID client certificate over mTLS. Supports `Range`.
          */
         get: operations["downloadSnapshotArtifact"];
         /**
@@ -14010,6 +14010,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     uploadSnapshotArtifact: {

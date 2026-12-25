@@ -1,6 +1,6 @@
 // Sandbox API endpoints (backend issue #413).
 
-import { api } from "./client";
+import { api, apiClient } from "./client";
 import { listAllPages } from "./pagination";
 import { buildLogQueryString } from "./logs";
 import type {
@@ -14,6 +14,7 @@ import type {
   SandboxSnapshot,
   CreateSandboxSnapshotRequest,
   ForkSandboxSnapshotRequest,
+  SandboxSnapshotArtifactKind,
   UpdateSandboxRequest,
 } from "@/types/api";
 
@@ -144,6 +145,28 @@ export const sandboxesApi = {
       undefined,
       idempotencyKey
     );
+  },
+
+  // Starts a browser download of one of an exported snapshot's files (backend
+  // STR-400). They run to gigabytes, so the browser streams the file itself.
+  // It can't show why a download was refused, so ask for one byte first and
+  // let a refusal surface like any other API error.
+  async downloadSnapshotArtifact(
+    id: string,
+    snapshotId: string,
+    kind: SandboxSnapshotArtifactKind
+  ): Promise<void> {
+    const url = `/api/sandboxes/${id}/snapshots/${snapshotId}/artifacts/${kind}`;
+    await apiClient<void>(url, {
+      headers: { Range: "bytes=0-0" },
+      discardBody: true,
+    });
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "";
+    document.body.append(link);
+    link.click();
+    link.remove();
   },
 
   // Creates a pending exec session (201). Attach to the returned
