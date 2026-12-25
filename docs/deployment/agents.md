@@ -803,7 +803,8 @@ are in a Ceph pool. The two agents talk to each other directly:
   It defaults to the OVN encapsulation IP and port 16510.
 - `live_migration = false` takes a host out of consideration. It is on by
   default.
-- Both hosts need the same CPU model, because VMs run with the host's own.
+- Both hosts need a CPU from the same vendor, and the target has to offer the
+  VM's [CPU type](/guide/cpu-types). A VM of type `host` needs the same CPU model.
 
 Move a VM from its page, or with `strato vm migrate <vm> [--to <agent>]`. The
 role `operator` allows it (`vm:migrate`); naming a target also takes

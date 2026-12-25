@@ -542,7 +542,9 @@ The rest of the package is vocabulary used on both sides:
 - **`VMSpec`** (`VMSpec.swift`) — the hypervisor-neutral machine description:
   CPU/memory/disk sizing, `BootSource` (`.disk(firmware:)` vs
   `.directKernel(kernel:initramfs:cmdline:)`), the `MachineProfile`
-  (`secureBoot`/`tpm`; nil decodes to `.default`, both off), `VolumeSpec`, dual-stack
+  (`secureBoot`/`tpm`; nil decodes to `.default`, both off), `cpuType`
+  (`VMCPUType`: `host`, a portable level or a QEMU model. The control plane always
+  sends it; without it an agent leaves an existing VM's CPU alone), `VolumeSpec`, dual-stack
   `NetworkSpec`, `ConsoleSpec`, SSH keys, create-time `metadataSource`
   (`iso`/`imds`, with missing durable manifests decoded as `iso`), and verbatim
   caller-supplied cloud-init `userData` (tolerantly decoded to nil from older

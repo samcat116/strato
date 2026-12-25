@@ -273,6 +273,9 @@ struct VMPlacementRequirements: Sendable, Equatable {
     /// constraint: an older agent ignores the setting, and the VM would run
     /// without an identity for good.
     let requiresVMGuestIdentity: Bool
+    /// The CPU the guest must see (STR-413). Hard constraint: `host` is met by
+    /// every host, anything else only by one that reports the type.
+    let cpuType: VMCPUType
     init(
         cpu: Int,
         memory: Int64,
@@ -288,6 +291,7 @@ struct VMPlacementRequirements: Sendable, Equatable {
         requiresVTPM: Bool = false,
         requiresVsock: Bool = false,
         requiresVMGuestIdentity: Bool = false,
+        cpuType: VMCPUType = .host,
         resourceClass: WorkloadResourceClassSnapshot? = nil,
         admittedReservation: WorkloadAdmittedReservation? = nil
     ) {
@@ -307,6 +311,7 @@ struct VMPlacementRequirements: Sendable, Equatable {
         self.requiresVTPM = requiresVTPM
         self.requiresVsock = requiresVsock
         self.requiresVMGuestIdentity = requiresVMGuestIdentity
+        self.cpuType = cpuType
     }
 }
 
@@ -324,6 +329,7 @@ enum SchedulerError: Error, CustomStringConvertible, Sendable {
     case vtpmUnsatisfied(eligibleAgents: Int)
     case vsockUnsatisfied(eligibleAgents: Int)
     case vmGuestIdentityUnsatisfied(eligibleAgents: Int)
+    case cpuTypeUnsatisfied(required: VMCPUType, hosts: [SchedulableAgent])
     case siteUnsatisfied(requiredSiteID: UUID)
     case insufficientResources(required: VMPlacementRequirements, available: [SchedulableAgent])
 
@@ -376,6 +382,14 @@ enum SchedulerError: Error, CustomStringConvertible, Sendable {
             return
                 "No eligible agent can install the identity daemon in a VM (\(eligibleAgents) agent(s) checked) — "
                 + "update the agents, or create the VM without `guestIdentityEnabled`"
+        case .cpuTypeUnsatisfied(let required, let hosts):
+            let offers = hosts.map(\.hypervisors.offeredCPUTypes)
+            let outdated = offers.count { $0 == nil }
+            let types = Set(offers.compactMap(\.self).joined()).sorted()
+            return
+                "No eligible host can run the CPU type '\(required.rawValue)' (\(hosts.count) checked). "
+                + "They offer: \((["host"] + types).joined(separator: ", "))"
+                + (outdated > 0 ? ". \(outdated) of them must update the agent to offer more than 'host'" : "")
         case .siteUnsatisfied(let requiredSiteID):
             return
                 "No online agent belongs to site \(requiredSiteID) required by the VM's network pinning"
@@ -460,6 +474,7 @@ final class SchedulerService: Sendable {
             requiresVTPM: vm.tpmEnabled,
             requiresVsock: vm.guestAgentEnabled || vm.guestIdentityEnabled,
             requiresVMGuestIdentity: vm.guestIdentityEnabled,
+            cpuType: vm.cpuType,
             resourceClass: vm.resourceClass,
             admittedReservation: keepingAdmission ? vm.admittedReservation : nil
         )
@@ -755,10 +770,15 @@ final class SchedulerService: Sendable {
             architectureMatched = machineCapable
         }
 
+        let cpuCapable = architectureMatched.filter { $0.hypervisors.offers(requirements.cpuType) }
+        guard !cpuCapable.isEmpty else {
+            throw SchedulerError.cpuTypeUnsatisfied(required: requirements.cpuType, hosts: architectureMatched)
+        }
+
         let networkCapable =
             requirements.requiresInterVMNetworking
-            ? architectureMatched.filter { $0.supportsInterVMNetworking }
-            : architectureMatched
+            ? cpuCapable.filter { $0.supportsInterVMNetworking }
+            : cpuCapable
         guard !networkCapable.isEmpty else {
             throw SchedulerError.networkCapabilityUnsatisfied
         }

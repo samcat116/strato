@@ -1,4 +1,5 @@
 import Foundation
+import StratoShared
 import Vapor
 
 /// Ceilings for caller-supplied text and list fields, and the guards that apply
@@ -89,6 +90,18 @@ enum Validate {
             throw Abort(.badRequest, reason: "'\(field)' must be \(max) characters or fewer")
         }
         return value
+    }
+
+    /// The CPU type of a VM. Only its shape: which types exist is each host's to say.
+    static func cpuType(_ value: String) throws -> VMCPUType {
+        guard let type = VMCPUType(rawValue: value) else {
+            throw Abort(
+                .badRequest,
+                reason: "'cpuType' must be 'host', "
+                    + VMCPUType.PortableLevel.allCases.map { "'\($0.rawValue)'" }.joined(separator: ", ")
+                    + ", or the name of a QEMU CPU model")
+        }
+        return type
     }
 
     // MARK: - Collections

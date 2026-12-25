@@ -123,6 +123,7 @@ struct AuthorizationMiddleware: AsyncMiddleware {
         "/api/users",
         "/api/organizations",
         "/api/projects",
+        "/api/vm-cpu-types",
         "/api/volumes",
         "/api/volume-snapshots",
         "/api/networks",
