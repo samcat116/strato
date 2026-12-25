@@ -146,10 +146,11 @@ This is a detection boundary, not a restore protocol: an agent restart retains
 its manifest nonces and cannot make a lower reboot/restore request execute.
 Generation epochs, nonce adoption, and operator recovery remain separate work.
 
-Live frontend byte streams — console and interactive exec — do stay imperative
+Live frontend byte streams — console, interactive exec and connections to
+sandbox ports — do stay imperative
 by design (ADR 0001: session lifetime is a browser tab, not cluster intent),
 but they are **not** correlated request/response and never travelled this path:
-`ConsoleSessionManager` and `GuestExecSessionManager` write straight to the
+`ConsoleSessionManager`, `GuestExecSessionManager` and `SandboxStreamManager` write straight to the
 local socket and fail if this replica does not hold it, which is the
 single-replica limitation the interactive guest-exec and console surfaces
 record. Recorded VM commands are different: the browser does not own their

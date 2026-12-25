@@ -31,6 +31,11 @@ extension Strato_Agent_V1_AgentEnvelope {
         case let message as Strato_Agent_V1_SandboxLogMessage: body = .sandboxLogMessage(message)
         case let message as Strato_Agent_V1_DesiredStateMessage: body = .desiredStateMessage(message)
         case let message as Strato_Agent_V1_ObservedStateReport: body = .observedStateReport(message)
+        case let message as Strato_Agent_V1_SandboxStreamOpenMessage: body = .sandboxStreamOpenMessage(message)
+        case let message as Strato_Agent_V1_SandboxStreamOpenedMessage: body = .sandboxStreamOpenedMessage(message)
+        case let message as Strato_Agent_V1_SandboxStreamDataMessage: body = .sandboxStreamDataMessage(message)
+        case let message as Strato_Agent_V1_SandboxStreamWindowMessage: body = .sandboxStreamWindowMessage(message)
+        case let message as Strato_Agent_V1_SandboxStreamCloseMessage: body = .sandboxStreamCloseMessage(message)
         default: throw AgentProtocolDecodeError.unexpectedMessage
         }
     }
@@ -62,6 +67,11 @@ extension Strato_Agent_V1_AgentEnvelope {
         case .sandboxLogMessage: return .sandboxLog
         case .desiredStateMessage: return .desiredState
         case .observedStateReport: return .observedState
+        case .sandboxStreamOpenMessage: return .sandboxStreamOpen
+        case .sandboxStreamOpenedMessage: return .sandboxStreamOpened
+        case .sandboxStreamDataMessage: return .sandboxStreamData
+        case .sandboxStreamWindowMessage: return .sandboxStreamWindow
+        case .sandboxStreamCloseMessage: return .sandboxStreamClose
         case nil: return .error
         }
     }
@@ -94,6 +104,11 @@ extension Strato_Agent_V1_AgentEnvelope {
         case .sandboxLogMessage(let value): return value
         case .desiredStateMessage(let value): return value
         case .observedStateReport(let value): return value
+        case .sandboxStreamOpenMessage(let value): return value
+        case .sandboxStreamOpenedMessage(let value): return value
+        case .sandboxStreamDataMessage(let value): return value
+        case .sandboxStreamWindowMessage(let value): return value
+        case .sandboxStreamCloseMessage(let value): return value
         case nil: return nil
         }
     }

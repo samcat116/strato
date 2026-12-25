@@ -23,6 +23,15 @@ import NIOPosix
 /// demand-driven (`autoRead` is off), so a guest that floods the channel cannot
 /// grow an unbounded buffer in the host.
 public actor VsockConnection {
+    /// How the bytes the guest sends are divided up.
+    public enum Framing: Sendable {
+        /// Newline-delimited lines, read with ``nextLine(timeout:)``.
+        case lines
+        /// One line, read with ``nextLine(timeout:)``, then bytes that mean
+        /// nothing to this connection, read with ``nextBytes()``.
+        case lineThenBytes
+    }
+
     private let channel: Channel
     private let inbound: VsockInboundBridge
     private let logger: Logger
@@ -50,6 +59,7 @@ public actor VsockConnection {
     ///     Boot-time races (missing UDS, guest not yet listening) are retried
     ///     within this budget.
     ///   - retryInterval: Delay between attempts.
+    ///   - framing: How the guest's bytes are divided up.
     ///   - logger: Logger for diagnostics.
     ///   - group: Event loop group to run the connection on. Defaults to NIO's
     ///     process-wide singleton.
@@ -61,6 +71,7 @@ public actor VsockConnection {
         port: UInt32,
         timeout: TimeInterval = 10.0,
         retryInterval: TimeInterval = 0.1,
+        framing: Framing = .lines,
         logger: Logger = Logger(label: "SwiftFirecracker.Vsock"),
         group: EventLoopGroup? = nil
     ) async throws -> VsockConnection {
@@ -79,7 +90,7 @@ public actor VsockConnection {
                 // inside one attempt, which the overall deadline never sees.
                 let remaining = deadline - ContinuousClock.now
                 let (channel, bridge, hostPort) = try await attempt(
-                    udsPath: udsPath, port: port, group: group, attemptBudget: remaining)
+                    udsPath: udsPath, port: port, framing: framing, group: group, attemptBudget: remaining)
                 logger.debug(
                     "Connected to guest vsock port",
                     metadata: ["uds": "\(udsPath)", "port": "\(port)", "host_port": "\(hostPort)"])
@@ -122,7 +133,16 @@ public actor VsockConnection {
         try await inbound.next(
             on: channel.eventLoop,
             timeout: timeout.map { .clamping(seconds: $0) }
-        ).get()
+        ).get().map { String(decoding: $0.readableBytesView, as: UTF8.self) }
+    }
+
+    /// Returns the next bytes from the guest as they arrived, or `nil` once the
+    /// guest closes the connection. Only for ``Framing/lineThenBytes``, after
+    /// its line has been read.
+    ///
+    /// Nothing is read ahead of a call, so a slow caller slows the guest down.
+    public func nextBytes() async throws -> Data? {
+        try await inbound.next(on: channel.eventLoop, timeout: nil).get().map { Data($0.readableBytesView) }
     }
 
     /// Closes the underlying channel. Idempotent.
@@ -143,7 +163,7 @@ public actor VsockConnection {
     /// host port. Any failure closes the channel before throwing so a retry
     /// starts clean.
     private static func attempt(
-        udsPath: String, port: UInt32, group: EventLoopGroup, attemptBudget: Duration
+        udsPath: String, port: UInt32, framing: Framing, group: EventLoopGroup, attemptBudget: Duration
     ) async throws -> (Channel, VsockInboundBridge, UInt32) {
         // Pin the channel and its handshake promise to one loop (an EventLoop
         // is itself an EventLoopGroup), so completing the promise from the
@@ -170,7 +190,7 @@ public actor VsockConnection {
                     try channel.syncOptions?.setOption(.autoRead, value: false)
                     try channel.pipeline.syncOperations.addHandlers([
                         VsockHandshakeHandler(port: port, promise: handshakePromise),
-                        ByteToMessageHandler(LineFrameDecoder()),
+                        ByteToMessageHandler(LineFrameDecoder(maximumLines: framing == .lines ? nil : 1)),
                         bridge,
                     ])
                     return channel.eventLoop.makeSucceededVoidFuture()
@@ -307,7 +327,7 @@ private final class VsockHandshakeHandler: ChannelInboundHandler, RemovableChann
     }
 }
 
-/// Bridges decoded inbound lines to async consumers, with demand-driven reads.
+/// Bridges decoded inbound frames to async consumers, with demand-driven reads.
 ///
 /// All state is touched only on the channel's event loop: the handler callbacks
 /// run there by definition, and ``next(on:)`` hops onto it before inspecting
@@ -319,11 +339,11 @@ private final class VsockInboundBridge: ChannelInboundHandler, @unchecked Sendab
 
     private struct Waiter {
         let id: UInt64
-        let promise: EventLoopPromise<String?>
+        let promise: EventLoopPromise<ByteBuffer?>
         let timeoutTask: Scheduled<Void>?
     }
 
-    private var pending: [String] = []
+    private var pending: [ByteBuffer] = []
     private var waiters: [Waiter] = []
     private var nextWaiterID: UInt64 = 0
     private var failure: Error?
@@ -338,8 +358,8 @@ private final class VsockInboundBridge: ChannelInboundHandler, @unchecked Sendab
         self.context = nil
     }
 
-    /// The next line, `nil` once the peer has closed.
-    func next(on eventLoop: EventLoop, timeout: TimeAmount?) -> EventLoopFuture<String?> {
+    /// The next frame, `nil` once the peer has closed.
+    func next(on eventLoop: EventLoop, timeout: TimeAmount?) -> EventLoopFuture<ByteBuffer?> {
         eventLoop.flatSubmit {
             if !self.pending.isEmpty {
                 return eventLoop.makeSucceededFuture(self.pending.removeFirst())
@@ -353,7 +373,7 @@ private final class VsockInboundBridge: ChannelInboundHandler, @unchecked Sendab
 
             let id = self.nextWaiterID
             self.nextWaiterID += 1
-            let promise = eventLoop.makePromise(of: String?.self)
+            let promise = eventLoop.makePromise(of: ByteBuffer?.self)
 
             // Time out this one read rather than tearing down the whole
             // connection to escape a wedged guest.
@@ -375,13 +395,12 @@ private final class VsockInboundBridge: ChannelInboundHandler, @unchecked Sendab
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
         let buffer = self.unwrapInboundIn(data)
-        let line = String(decoding: buffer.readableBytesView, as: UTF8.self)
         if waiters.isEmpty {
-            pending.append(line)
+            pending.append(buffer)
         } else {
             let waiter = waiters.removeFirst()
             waiter.timeoutTask?.cancel()
-            waiter.promise.succeed(line)
+            waiter.promise.succeed(buffer)
         }
     }
 

@@ -1,17 +1,46 @@
 "use client";
 
 import { ResourceTable } from "@/components/ui/resource-table";
-import { formatDateTime } from "@/lib/format-time";
+import { formatDateTime, formatRelative } from "@/lib/format-time";
 
 import Link from "next/link";
 
 import { TableCell, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { AgentStatusBadge } from "./agent-status-badge";
+import { isPortInUse } from "./host-model";
+import { PortGlyph } from "./port-glyph";
 import { AgentUpdateAction } from "./agent-update-action";
 import { formatCapacity } from "@/lib/format-bytes";
 import { useOrganization } from "@/providers/organization-provider";
 import type { Agent } from "@/types/api";
+
+/** How many ports a row draws; the words count all of them. */
+const LISTED_PORTS = 6;
+
+/** The host's ports as small drawings, with the counts in words. */
+function AgentPorts({ agent }: { agent: Agent }) {
+  const ports = agent.networkPorts;
+  if (!ports) return <span className="text-muted-foreground">Not reported</span>;
+
+  const up = ports.filter((port) => port.linkUp).length;
+  const down = ports.filter((port) => !port.linkUp && isPortInUse(port)).length;
+  return (
+    <div className="space-y-1">
+      <div className="flex gap-1">
+        {ports.slice(0, LISTED_PORTS).map((port) => (
+          <PortGlyph key={port.name} port={port} className="h-4" />
+        ))}
+      </div>
+      <p className="text-xs text-muted-foreground">
+        {up} of {ports.length} up
+        {down > 0 && (
+          <span className="text-warning">, {down} in use without a link</span>
+        )}
+      </p>
+    </div>
+  );
+}
 
 interface AgentTableProps {
   agents: Agent[];
@@ -40,9 +69,9 @@ export function AgentTable({ agents, isLoading }: AgentTableProps) {
         "Name",
         "Status",
         "Organization",
-        "Hostname",
         "CPU",
         "Memory",
+        "Ports",
         "Last Heartbeat",
       ]}
       isLoading={isLoading}
@@ -53,6 +82,9 @@ export function AgentTable({ agents, isLoading }: AgentTableProps) {
         <TableRow key={agent.id}>
           <TableCell>
             <Link href={`/agents/${agent.id}`} className="font-medium text-foreground hover:text-info">{agent.name}</Link>
+            {agent.hostname !== agent.name && (
+              <p className="text-sm text-muted-foreground">{agent.hostname}</p>
+            )}
             <p className="text-sm text-muted-foreground flex items-center gap-1.5">
               {agent.version}
               {agent.updateAvailable && (
@@ -74,7 +106,6 @@ export function AgentTable({ agents, isLoading }: AgentTableProps) {
             <AgentStatusBadge status={agent.status} />
           </TableCell>
           <TableCell className="text-foreground/80">{ownerLabel(agent)}</TableCell>
-          <TableCell className="text-foreground/80">{agent.hostname}</TableCell>
           <TableCell className="text-foreground/80">
             {agent.resources.availableCPU} / {agent.resources.totalCPU} cores
           </TableCell>
@@ -82,10 +113,20 @@ export function AgentTable({ agents, isLoading }: AgentTableProps) {
             {formatCapacity(agent.resources.availableMemory)} /{" "}
             {formatCapacity(agent.resources.totalMemory)}
           </TableCell>
+          <TableCell>
+            <AgentPorts agent={agent} />
+          </TableCell>
           <TableCell className="text-muted-foreground text-sm">
-            {agent.lastHeartbeat
-              ? formatDateTime(agent.lastHeartbeat)
-              : "Never"}
+            {agent.lastHeartbeat ? (
+              <time
+                dateTime={agent.lastHeartbeat}
+                title={formatDateTime(agent.lastHeartbeat)}
+              >
+                {formatRelative(agent.lastHeartbeat)}
+              </time>
+            ) : (
+              "Never"
+            )}
           </TableCell>
           <TableCell className="text-right">
             <AgentUpdateAction agent={agent} size="sm" />
