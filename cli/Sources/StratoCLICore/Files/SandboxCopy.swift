@@ -57,7 +57,8 @@ public struct SandboxCopy: Sendable {
         let files = FileManager.default
         if download.isArchive {
             try files.createDirectory(atPath: destination, withIntermediateDirectories: true)
-            // On the same disk as the destination, so that moving is a rename.
+            // Usually on the same disk as everything below the destination, so
+            // that moving is a rename.
             let unpacked = destination + "/.strato-\(UUID().uuidString)"
             try files.createDirectory(
                 atPath: unpacked, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])

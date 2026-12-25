@@ -82,10 +82,16 @@ struct SandboxCopyTests {
             try make("source/sub/new", "new")
             try make("source/sub/both", "new")
             try make("source/locked/file", "new")
-            let locked = directory.appendingPathComponent("source/locked").path
-            try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked)
+            try make("source/sealed/file", "new")
+            let sealed = ["source/locked", "source/sealed", "here/sealed"].map {
+                directory.appendingPathComponent($0).path
+            }
+            for path in sealed.prefix(2) {
+                try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: path)
+            }
             try make("outside/both", "mine")
             try make("here/sub/kept", "kept")
+            try make("here/locked/kept", "kept")
             try link("here/sub/both", to: "outside/both")
             _ = try await copy.upload(directory.appendingPathComponent("source").path, to: "/work")
 
@@ -95,8 +101,10 @@ struct SandboxCopyTests {
             #expect(try read("here/sub/both") == "new")
             #expect(try read("here/sub/kept") == "kept")
             #expect(try read("outside/both") == "mine")
-            #expect(try mode(here.appendingPathComponent("locked")) == 0o555)
-            #expect(try files.contentsOfDirectory(atPath: here.path).sorted() == ["locked", "sub"])
+            #expect(try read("here/locked/file") == "new")
+            #expect(try mode(here.appendingPathComponent("locked")) == 0o755)
+            #expect(try mode(here.appendingPathComponent("sealed")) == 0o555)
+            #expect(try files.contentsOfDirectory(atPath: here.path).sorted() == ["locked", "sealed", "sub"])
 
             // A directory that is a link here is refused, and the rest stays.
             try files.removeItem(at: here.appendingPathComponent("sub"))
@@ -104,11 +112,35 @@ struct SandboxCopyTests {
             await #expect(throws: CLIError.self) { try await copy.download("/work", to: here.path) }
             #expect(try files.contentsOfDirectory(atPath: directory.appendingPathComponent("outside").path) == ["both"])
             #expect(try read("outside/both") == "mine")
-            #expect(try files.contentsOfDirectory(atPath: here.path).sorted() == ["locked", "sub"])
-            for path in [locked, here.appendingPathComponent("locked").path] {
+            #expect(try files.contentsOfDirectory(atPath: here.path).sorted() == ["locked", "sealed", "sub"])
+            for path in sealed {
                 try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
             }
         }
+    }
+
+    @Test(
+        "Part of the destination may be on another disk",
+        .enabled(if: FileManager.default.isWritableFile(atPath: "/dev/shm")))
+    func otherDisk() throws {
+        let files = FileManager.default
+        let name = "strato-\(UUID().uuidString)"
+        let (from, to) = ("/dev/shm/" + name, files.temporaryDirectory.path + "/" + name)
+        defer { for path in [from, to] { DirectoryMerge.remove(path) } }
+        try files.createDirectory(atPath: from + "/new/sub", withIntermediateDirectories: true)
+        try files.createDirectory(atPath: to, withIntermediateDirectories: true)
+        try Data("1".utf8).write(to: URL(fileURLWithPath: from + "/new/sub/f"))
+        try Data("2".utf8).write(to: URL(fileURLWithPath: from + "/old"))
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: from + "/old")
+        try Data("mine".utf8).write(to: URL(fileURLWithPath: to + "/old"))
+        try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: from + "/new")
+
+        try DirectoryMerge(from: from, into: to).run()
+        #expect(files.contents(atPath: to + "/new/sub/f") == Data("1".utf8))
+        #expect(files.contents(atPath: to + "/old") == Data("2".utf8))
+        #expect(try mode(URL(fileURLWithPath: to + "/old")) == 0o755)
+        #expect(try mode(URL(fileURLWithPath: to + "/new")) == 0o555)
+        #expect(try files.contentsOfDirectory(atPath: to).sorted() == ["new", "old"])
     }
 
     @Test("A file follows a link that was named, and replaces one that only has its name")

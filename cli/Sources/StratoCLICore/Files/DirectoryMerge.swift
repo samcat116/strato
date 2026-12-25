@@ -14,6 +14,8 @@ struct DirectoryMerge {
         var moves: [(from: String, to: String)] = []
         var pending = [(source, destination)]
         while let (from, to) = pending.popLast() {
+            // Its contents move to a directory that exists, whose mode stays.
+            _ = Self.makeWritable(from)
             for name in try FileManager.default.contentsOfDirectory(atPath: from).sorted() {
                 let (new, old) = (from + "/" + name, to + "/" + name)
                 switch (Self.type(new), Self.type(old)) {
@@ -39,11 +41,24 @@ struct DirectoryMerge {
             // Moving a directory changes its `..`, which takes write permission.
             let mode = Self.type(move.from) == .typeDirectory ? Self.makeWritable(move.from) : nil
             // Replaces a link instead of what it points to.
-            guard rename(move.from, move.to) == 0 else {
-                throw CLIError.config("Could not write '\(move.to)': \(String(cString: strerror(errno))).")
+            if rename(move.from, move.to) != 0 {
+                guard errno == EXDEV else { throw Self.failure(move.to) }
+                try Self.copy(move.from, to: move.to)
             }
             if let mode { chmod(move.to, mode) }
         }
+    }
+
+    /// For a part of the destination that is on another disk.
+    private static func copy(_ source: String, to target: String) throws {
+        let neighbor = URL(fileURLWithPath: target).deletingLastPathComponent().path + "/.strato-\(UUID().uuidString)"
+        defer { if type(neighbor) != nil { remove(neighbor) } }
+        try FileManager.default.copyItem(atPath: source, toPath: neighbor)
+        guard rename(neighbor, target) == 0 else { throw failure(target) }
+    }
+
+    private static func failure(_ path: String) -> CLIError {
+        .config("Could not write '\(path)': \(String(cString: strerror(errno))).")
     }
 
     /// Removes a directory, even if it has parts that are write-protected.
