@@ -178,6 +178,9 @@ first.
 When a host with a monitor joins or leaves, Ceph restarts the daemons of all disks, one
 after the other. VMs can wait a few seconds for their volumes then, so choose a quiet time.
 
+A host that was off for a while needs nothing. Ceph can take ten minutes to notice that it
+is back, and warns until then.
+
 **Give Up Lost Host** is for a host that is broken for good, and only offered while its
 agent is offline. Ceph then makes new copies of its data from the others. Should the host
 come back after all, run this there before it joins again. **It deletes the Ceph data on
@@ -205,8 +208,8 @@ way back to an older version, then enter the new image under **Upgrade Ceph**, s
 daemon after another, while volumes stay usable. The cluster needs two hosts for it.
 
 An upgrade stops at the first daemon that fails, and the dialog says why. **Try Again**
-makes it go on. **Stop Upgrade** leaves the cluster with two versions, which works, but
-isn't meant to last.
+makes it go on. If a host was away, wait until its agent is online again. **Stop Upgrade**
+leaves the cluster with two versions, which works, but isn't meant to last.
 
 The hosts' own Ceph libraries, which VMs use, come from the operating system and are
 upgraded with it. Upgrade the cluster before them.
@@ -242,8 +245,9 @@ has the job can't be removed or moved to another site.
 
 Remove the projects' access first. Strato never destroys a cluster. **Forget Cluster**, or `DELETE
 /api/sites/{id}/ceph-cluster?leaveRunning=true`, makes Strato stop looking after
-it. Its daemons, its data and the orchestrator's SSH key stay on the hosts. To
-remove them as well, run this on each host. **It deletes all data in the cluster:**
+it. Its daemons, its data and the orchestrator's SSH key stay on the hosts, and Ceph keeps
+its list of disks (`ceph orch ls osd`). To remove them as well, run this on each host.
+**It deletes all data in the cluster:**
 
 ```bash
 cephadm rm-cluster --fsid <FSID> --force --zap-osds
