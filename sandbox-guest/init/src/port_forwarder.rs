@@ -13,11 +13,11 @@ use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpStream};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use crate::protocol::{encode_line, PortFailure, Response};
-use crate::stream_framing::{probe, ChunkReader, ChunkWriter};
+use crate::stream_framing::{ChunkReader, ChunkWriter, PROBE};
 
 /// Connections served at once. Each one costs two threads and two buffers, and
 /// the guest may have very little memory.
@@ -68,7 +68,7 @@ impl PortConnections {
             }
         };
         to_host.write_all(encode_line(&Response::PortConnected { nonce }).as_bytes())?;
-        let to_host = HostWriter(Mutex::new(to_host));
+        let to_host = HostWriter::new(to_host);
         std::thread::scope(|scope| {
             std::thread::Builder::new()
                 .name("port-reply".to_string())
@@ -110,27 +110,77 @@ impl Drop for Admission<'_> {
     }
 }
 
-/// The connection to the host, for two threads: a `write_all` is never mixed
-/// with another one.
-struct HostWriter(Mutex<File>);
+/// The connection to the host. One thread writes the reply to it, and the
+/// other one probes it.
+struct HostWriter(Mutex<HostState>);
+
+struct HostState {
+    connection: File,
+    /// The rest of a probe that did not fit. It has to go first.
+    owed: &'static [u8],
+}
 
 impl HostWriter {
+    fn new(connection: File) -> Self {
+        Self(Mutex::new(HostState {
+            connection,
+            owed: &[],
+        }))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HostState> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn cut_off(&self) {
-        let file = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        // SAFETY: shutdown(2) on a descriptor that `file` keeps open.
-        unsafe { libc::shutdown(file.as_raw_fd(), libc::SHUT_RDWR) };
+        let host = self.lock();
+        // SAFETY: shutdown(2) on a descriptor that `host` keeps open.
+        unsafe { libc::shutdown(host.connection.as_raw_fd(), libc::SHUT_RDWR) };
+    }
+
+    /// Fails if the host is known to have left. Never waits: the host may be
+    /// reading nothing until everything it sends has been taken.
+    fn probe(&self) -> io::Result<()> {
+        let Ok(mut host) = self.0.try_lock() else {
+            // The other thread is writing, and that fails if the host left.
+            return Ok(());
+        };
+        if host.owed.is_empty() {
+            host.owed = &PROBE;
+        }
+        // SAFETY: send(2) from a live buffer to a descriptor that `host`
+        // keeps open.
+        let sent = unsafe {
+            libc::send(
+                host.connection.as_raw_fd(),
+                host.owed.as_ptr().cast(),
+                host.owed.len(),
+                libc::MSG_DONTWAIT,
+            )
+        };
+        if let Ok(sent) = usize::try_from(sent) {
+            host.owed = &host.owed[sent..];
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        match error.kind() {
+            io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted => Ok(()),
+            _ => Err(error),
+        }
     }
 }
 
 impl Write for &HostWriter {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let mut file = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        file.write(bytes)
+        self.write_all(bytes)?;
+        Ok(bytes.len())
     }
 
     fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
-        let mut file = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        file.write_all(bytes)
+        let mut host = self.lock();
+        let owed = std::mem::take(&mut host.owed);
+        host.connection.write_all(owed)?;
+        host.connection.write_all(bytes)
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -202,7 +252,7 @@ fn send(mut server: &TcpStream, mut bytes: &[u8], to_host: &HostWriter) -> io::R
             Ok(count) => bytes = &bytes[count..],
             Err(error) => match error.kind() {
                 io::ErrorKind::Interrupted => {}
-                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => probe(to_host)?,
+                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => to_host.probe()?,
                 _ => return Ok(false),
             },
         }
@@ -327,11 +377,25 @@ mod tests {
         host.close();
     }
 
-    /// Sends until neither the server nor anything on the way takes more.
-    fn fill(host: &Host) {
+    /// Sends until neither the server nor anything on the way takes more, and
+    /// returns how much was sent.
+    fn fill(host: &Host) -> usize {
         let stream = host.reader.get_ref();
         stream.set_write_timeout(Some(STALL * 5)).unwrap();
-        while host.writer().write_all(&[7; 16 * 1024]).is_ok() {}
+        let mut sent = 0;
+        while host.writer().write_all(&[7; 16 * 1024]).is_ok() {
+            sent += 16 * 1024;
+        }
+        sent
+    }
+
+    fn expect_sevens(mut client: &TcpStream, count: usize) {
+        client
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let mut taken = vec![0; count];
+        client.read_exact(&mut taken).unwrap();
+        assert!(taken.iter().all(|byte| *byte == 7));
     }
 
     #[test]
@@ -348,7 +412,7 @@ mod tests {
         let (listener, port) = listen();
         let mut host = Host::connect(port).expect_connected();
         let (mut client, _) = listener.accept().unwrap();
-        fill(&host);
+        let sent = fill(&host);
         client.write_all(b"answer").unwrap();
         client.shutdown(Shutdown::Write).unwrap();
         let mut answer = Vec::new();
@@ -356,11 +420,42 @@ mod tests {
             .read_to_end(&mut answer)
             .unwrap();
         assert_eq!(answer, b"answer");
-        // The server reads again, and gets more than was stuck in one write.
-        let mut taken = vec![0; 1 << 20];
-        client.read_exact(&mut taken).unwrap();
-        assert!(taken.iter().all(|byte| *byte == 7));
+        expect_sevens(&client, sent);
         host.close();
+    }
+
+    #[test]
+    fn a_stalled_server_can_go_on_reading_while_the_host_reads_nothing() {
+        let (listener, port) = listen();
+        let host = Host::connect(port).expect_connected();
+        let (client, _) = listener.accept().unwrap();
+        let mut answering = client.try_clone().unwrap();
+        // More than fits on the way, so this ends only when the host leaves.
+        let answer = thread::spawn(move || answering.write_all(&vec![1; 32 << 20]));
+        let sent = fill(&host);
+        expect_sevens(&client, sent);
+        host.close();
+        assert!(answer.join().unwrap().is_err());
+    }
+
+    #[test]
+    fn a_probe_never_waits_and_never_splits_a_chunk() {
+        let (host, guest) = UnixStream::pair().unwrap();
+        let writer = HostWriter::new(File::from(OwnedFd::from(guest)));
+        // Far more than fits.
+        for _ in 0..100_000 {
+            writer.probe().unwrap();
+        }
+        let reading = thread::spawn(move || {
+            let mut received = Vec::new();
+            ChunkReader::new(host).read_to_end(&mut received).unwrap();
+            received
+        });
+        let mut chunks = ChunkWriter::new(&writer);
+        chunks.write_all(b"answer").unwrap();
+        chunks.finish().unwrap();
+        assert_eq!(reading.join().unwrap(), b"answer");
+        assert!((0..2).any(|_| writer.probe().is_err()));
     }
 
     #[test]
