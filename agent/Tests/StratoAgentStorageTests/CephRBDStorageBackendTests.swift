@@ -427,6 +427,7 @@ struct CephRBDStorageBackendTests {
             virshPath: "/fake/virsh",
             qemuImgPath: "/fake/qemu-img",
             clientRoot: root,
+            scratchDirectory: URL(fileURLWithPath: "\(root)/scratch"),
             runSubprocess: { executable, arguments, _ in
                 if arguments.first == "secret-set-value",
                     let index = arguments.firstIndex(of: "--file")
@@ -723,7 +724,8 @@ struct CephRBDStorageBackendTests {
         let calls = await recorder.invocations
         #expect(await recorder.probedBytes == Data(bytes))
         let inspected = try #require(calls.first { $0.executable.hasSuffix("qemu-img") }?.arguments.last)
-        #expect(inspected != source)
+        // The system's temporary directory may be in memory, too small for an image.
+        #expect(inspected.hasPrefix("\(root)/scratch/"))
         #expect(!FileManager.default.fileExists(atPath: inspected))
         let conversion = try #require(
             calls.first {
@@ -731,6 +733,7 @@ struct CephRBDStorageBackendTests {
             })
         #expect(conversion.arguments.prefix(5) == ["convert", "-f", "qcow2", "-O", "raw"])
         let stagedRaw = try #require(conversion.arguments.last)
+        #expect(stagedRaw.hasPrefix("\(root)/scratch/"))
         #expect(stagedRaw.hasSuffix("/image.raw"))
         let imported = try #require(calls.first { $0.arguments.contains("import") })
         #expect(imported.arguments.contains(stagedRaw))

@@ -53,6 +53,8 @@ public actor CephRBDStorageBackend: CephStorageBackend {
     private let virshPath: String
     private let qemuImgPath: String
     private let clientRoot: String
+    /// Has room for whole disk images.
+    private let scratchDirectory: URL
     private let exportPartBytes: Int
     private let runSubprocess: SubprocessRunner
     private var isPrepared = false
@@ -74,6 +76,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         virshPath: String = defaultVirshPath,
         qemuImgPath: String = FileSystemStorageBackend.defaultQemuImgPath,
         clientRoot: String = defaultClientRoot,
+        scratchDirectory: URL = FileManager.default.temporaryDirectory,
         exportPartBytes: Int = CephRBDStorageBackend.exportPartBytes,
         runSubprocess: @escaping SubprocessRunner = SubprocessBudget.run
     ) {
@@ -85,6 +88,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         self.virshPath = virshPath
         self.qemuImgPath = qemuImgPath
         self.clientRoot = clientRoot
+        self.scratchDirectory = scratchDirectory
         self.runSubprocess = runSubprocess
     }
 
@@ -203,7 +207,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         let source = try await imageSource.localImagePath(for: imageInfo, kind: artifactKind)
         let imported: ImportedDiskImageValidation.PreparedImage
         do {
-            imported = try ImportedDiskImageValidation.prepare(filePath: source)
+            imported = try ImportedDiskImageValidation.prepare(filePath: source, scratchDirectory: scratchDirectory)
         } catch {
             throw StorageBackendError.createFailed("Image import validation failed: \(error.localizedDescription)")
         }
@@ -415,7 +419,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
             return taken < until
         }
 
-        let directory = try Self.emptyStagingDirectory("strato-rbd-export-\(snapshotId.lowercased())")
+        let directory = try emptyStagingDirectory("strato-rbd-export-\(snapshotId.lowercased())")
         defer { try? FileManager.default.removeItem(atPath: directory) }
         let writer = RBDDiffPartWriter(directory: directory, partBytes: exportPartBytes, deliver: deliver)
         var reader = RBDDiffReader()
@@ -467,7 +471,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         ])
         try requireSuccess(created, operation: "rbd create", error: StorageBackendError.createFailed)
 
-        let directory = try Self.emptyStagingDirectory("strato-rbd-import-\(volumeId.lowercased())")
+        let directory = try emptyStagingDirectory("strato-rbd-import-\(volumeId.lowercased())")
         var retainPart = false
         defer { if !retainPart { try? FileManager.default.removeItem(atPath: directory) } }
         do {
@@ -494,9 +498,10 @@ public actor CephRBDStorageBackend: CephStorageBackend {
 
     /// Starts from an empty directory, because an agent that stopped halfway
     /// leaves its files behind.
-    private nonisolated static func emptyStagingDirectory(_ name: String) throws -> String {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(name, isDirectory: true).path
+    private func emptyStagingDirectory(_ name: String) throws -> String {
+        let directory = scratchDirectory.appendingPathComponent(name, isDirectory: true).path
         if FileManager.default.fileExists(atPath: directory) { try FileManager.default.removeItem(atPath: directory) }
+        try FileManager.default.createDirectory(at: scratchDirectory, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(
             atPath: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         return directory
@@ -903,8 +908,10 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         }
         guard format != DiskFormat.raw.protocolValue else { return (source, nil) }
 
-        let directory = FileManager.default.temporaryDirectory
+        let directory =
+            scratchDirectory
             .appendingPathComponent("strato-rbd-import-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: scratchDirectory, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(
             at: directory, withIntermediateDirectories: false,
             attributes: [.posixPermissions: 0o700])
