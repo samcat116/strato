@@ -369,6 +369,15 @@ extension SandboxController {
         return try await SandboxController.acceptedResponse(for: sandbox, accepted, on: req)
     }
 
+    // MARK: - Fork
+
+    /// POST /api/sandboxes/:sandboxID/snapshots/:snapshotID/fork
+    func forkSnapshot(req: Request) async throws -> Response {
+        let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:read")
+        let snapshot = try await fetchSnapshot(req: req, sandbox: sandbox)
+        return try await SandboxCreationWorkflow.forkBatch(from: snapshot, req: req)
+    }
+
     // MARK: - Shared
 
     static func liveForkCount(from snapshotID: UUID, on db: any Database) async throws -> Int {
@@ -454,7 +463,8 @@ extension SandboxController {
         }
         try await requireNoRestoreInFlight(on: source, on: db)
         // Last, and on the cluster clock: the lineage lock above can wait.
-        try snapshot.requireForkCredentialFenceOpen(at: try await ClusterClock.read(on: db).date)
+        try snapshot.requireCredentialFenceOpen(
+            at: try await ClusterClock.read(on: db).date, toBe: .forked)
     }
 
     /// Refuses a fork while the source sandbox has an in-place restore the
