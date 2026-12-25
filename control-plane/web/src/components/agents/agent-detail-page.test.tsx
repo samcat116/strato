@@ -27,11 +27,11 @@ const agent: Agent = {
 vi.mock("@/lib/hooks", () => ({
   useAgent: () => ({ data: agent, isLoading: false, error: null, refetch: vi.fn() }),
   useVMs: () => ({ data: [] }),
+  useSandboxes: () => ({ data: [] }),
 }));
 vi.mock("@/components/agents/agent-update-action", () => ({ AgentUpdateAction: () => null }));
-vi.mock("@/components/agents/agent-auto-update", () => ({ AgentAutoUpdateCard: () => null }));
-vi.mock("@/components/agents/agent-workload-safety", () => ({ AgentWorkloadSafetyCard: () => null }));
-vi.mock("@/components/agents/agent-host-info-card", () => ({ AgentHostInfoCard: () => null }));
+vi.mock("@/components/agents/agent-auto-update", () => ({ AgentAutoUpdate: () => null }));
+vi.mock("@/components/agents/agent-workload-safety", () => ({ AgentWorkloadSafety: () => null }));
 vi.mock("@/components/agents/agent-force-offline-action", () => ({ AgentForceOfflineAction: () => null }));
 vi.mock("@/components/agents/agent-remove-action", () => ({ AgentRemoveAction: () => null }));
 vi.mock("@/components/agents/agent-renew-credentials-action", () => ({ AgentRenewCredentialsAction: () => null }));
