@@ -98,13 +98,14 @@ struct SandboxExecLogTests {
             try fixture.report(GuestExecExitMessage(sessionId: session.sessionId, exitCode: 0))
             #expect(try await client.nextControlFrame().type == "exit")
 
-            let expected = tty ? 0 : 4
-            for _ in 0..<100 where tty || loki.lines.withLockedValue({ $0.count }) < expected {
-                try await Task.sleep(for: .milliseconds(tty ? 5 : 20))
+            // A session's recording creates the queue to Loki when it attaches.
+            #expect((replicas.edge.sandboxExecLogIngestorIfCreated == nil) == tty)
+            guard !tty else { return }
+            for _ in 0..<100 where loki.lines.withLockedValue({ $0.count }) < 4 {
+                try await Task.sleep(for: .milliseconds(20))
             }
             let lines = loki.lines.withLockedValue { $0 }
-            #expect(lines.count == expected)
-            guard !tty else { return }
+            #expect(lines.count == 4)
             #expect(lines.allSatisfy { $0.session == session.sessionId })
             #expect(lines.filter { $0.stream == "stdin" }.map(\.text) == ["ls"])
             #expect(lines.filter { $0.stream == "stdout" }.map(\.text) == ["a", "b"])
