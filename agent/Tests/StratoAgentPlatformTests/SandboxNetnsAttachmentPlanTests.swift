@@ -84,6 +84,7 @@ struct SandboxNetnsAttachmentPlanTests {
                 "-n \(Self.netns) link set \(tap) up",
                 "netns exec \(Self.netns) \(Self.tcPath) qdisc replace dev \(peer) clsact",
                 "netns exec \(Self.netns) \(Self.tcPath) qdisc replace dev \(tap) clsact",
+                "netns exec \(Self.netns) \(Self.tcPath) filter del dev \(peer) ingress",
                 "netns exec \(Self.netns) \(Self.tcPath) filter add dev \(tap) ingress protocol all prio 1 "
                     + "matchall action mirred egress redirect dev \(peer)",
                 "netns exec \(Self.netns) \(Self.tcPath) filter add dev \(peer) ingress protocol all prio 1 "
@@ -124,7 +125,7 @@ struct SandboxNetnsAttachmentPlanTests {
     @Test("Both redirect filters sit on the ingress hook, cross-wired to each other")
     func filtersUseIngressHooksAndRedirectToEachOther() {
         let plan = makePlan()
-        let filters = plan.namespaceSetup.filter { $0.arguments.contains("filter") }
+        let filters = plan.namespaceSetup.filter { $0.arguments.contains("filter") && $0.arguments.contains("add") }
         #expect(filters.count == 2)
 
         // A TAP's ingress is where frames the VMM *writes* appear, and its
@@ -156,13 +157,26 @@ struct SandboxNetnsAttachmentPlanTests {
 
     @Test("Both clsact qdiscs are established before either filter is installed")
     func qdiscsPrecedeFilters() {
-        // `qdisc replace` clears the qdisc's filters, so interleaving the two
-        // would silently drop the first filter installed.
         let plan = makePlan()
         let lastQdisc = plan.namespaceSetup.lastIndex { $0.arguments.contains("qdisc") }
         let firstFilter = plan.namespaceSetup.firstIndex { $0.arguments.contains("filter") }
         #expect(lastQdisc != nil && firstFilter != nil)
         #expect(lastQdisc! < firstFilter!)
+    }
+
+    /// A suspended sandbox keeps its veth, and with it the last run's filter.
+    @Test("The peer's old filter is gone before the new one is installed")
+    func staleFilterIsCleared() throws {
+        let plan = makePlan()
+        let clear = try #require(
+            plan.namespaceSetup.firstIndex {
+                $0.arguments.suffix(5) == ["filter", "del", "dev", plan.vethPeerName, "ingress"]
+            })
+        let firstAdd = try #require(
+            plan.namespaceSetup.firstIndex {
+                $0.arguments.contains("filter") && $0.arguments.contains("add")
+            })
+        #expect(clear < firstAdd)
     }
 
     // MARK: - MTU
