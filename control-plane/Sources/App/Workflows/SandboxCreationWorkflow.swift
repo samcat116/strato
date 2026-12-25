@@ -294,9 +294,19 @@ enum SandboxCreationWorkflow {
                 .badRequest,
                 reason: "'securityGroupIds' needs a network: without one the sandbox has no interface to attach to")
         }
+        // A fork that names no groups keeps the source's. The project's default
+        // group lets all traffic out, so falling back to it would open up the
+        // copies of a sandbox that was locked down. Groups are project-scoped,
+        // so a fork in another project does get that project's default.
+        let securityGroupIDs: [UUID]
+        if requestedSecurityGroupIds.isEmpty, let forkSource, forkSource.sandbox.$project.id == projectID {
+            securityGroupIDs = forkSource.securityGroupIDs
+        } else {
+            securityGroupIDs = requestedSecurityGroupIds
+        }
         return ResolvedNetwork(
             id: networkID ?? inheritedNetworkID, name: networkName,
-            securityGroupIDs: requestedSecurityGroupIds)
+            securityGroupIDs: securityGroupIDs)
     }
 
     /// Commits `sandboxes` as one unit — all of them or none — and starts

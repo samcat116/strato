@@ -23,6 +23,7 @@ struct SandboxForkBatchTests {
         var env: [String: String]?
         var ttlSeconds: Int?
         var environment: String?
+        var securityGroupIds: [UUID]?
     }
 
     private struct Fixture {
@@ -162,6 +163,57 @@ struct SandboxForkBatchTests {
             #expect(interfaces.count == 3)
             #expect(Set(interfaces.map(\.macAddress)).count == 3)
             #expect(Set(interfaces.flatMap { $0.addresses.map(\.address) }).count >= 3)
+        }
+    }
+
+    @Test("Forks keep the source's security groups unless the request names others")
+    func forksKeepSecurityGroups() async throws {
+        try await withFixture(networked: true) { fixture in
+            let projectID = try fixture.project.requireID()
+            let locked = SecurityGroup(projectID: projectID, name: "locked-down")
+            let other = SecurityGroup(projectID: projectID, name: "other")
+            try await locked.save(on: fixture.app.db)
+            try await other.save(on: fixture.app.db)
+            let sourceNIC = try #require(
+                await SandboxNetworkInterface.query(on: fixture.app.db)
+                    .filter(\.$sandbox.$id == fixture.source.requireID()).first())
+            try await SandboxInterfaceSecurityGroup(
+                interfaceID: sourceNIC.requireID(), securityGroupID: locked.requireID()
+            ).save(on: fixture.app.db)
+
+            func groups(of ids: [UUID?]) async throws -> [[UUID]] {
+                try await SandboxNetworkInterface.query(on: fixture.app.db)
+                    .filter(\.$sandbox.$id ~~ ids.compactMap { $0 }).with(\.$securityGroupMemberships).all()
+                    .map { $0.securityGroupMemberships.map(\.$securityGroup.id) }
+            }
+
+            let batch = try await fixture.fork(Body(count: 2))
+            let inherited = try batch.content.decode(ForkSandboxSnapshotResponse.self).forks
+            #expect(try await groups(of: inherited.map(\.resource.id)) == [[locked.requireID()], [locked.requireID()]])
+
+            let named = try await fixture.fork(Body(count: 1, name: "named", securityGroupIds: [other.requireID()]))
+            let own = try named.content.decode(ForkSandboxSnapshotResponse.self).forks
+            #expect(try await groups(of: own.map(\.resource.id)) == [[other.requireID()]])
+
+            // A single fork made through sandbox creation follows the same rule.
+            struct Create: Content {
+                let name: String
+                let projectId: UUID
+                let environment: String
+                let restoreFrom: UUID
+            }
+            var single: UUID?
+            try await fixture.app.test(.POST, "/api/sandboxes") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+                try req.content.encode(
+                    Create(
+                        name: "single", projectId: projectID, environment: fixture.source.environment,
+                        restoreFrom: fixture.snapshot.requireID()))
+            } afterResponse: { response in
+                #expect(response.status == .accepted)
+                single = try response.content.decode(AcceptedMutation<SandboxDetailResponse>.self).resource.id
+            }
+            #expect(try await groups(of: [single]) == [[locked.requireID()]])
         }
     }
 
