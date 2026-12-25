@@ -231,7 +231,7 @@ fn prepare_directory(path: &Path) -> Result<bool> {
 /// the workload's, and so is its mode.
 fn create_directories(path: &Path) -> Result<bool> {
     let mut made = false;
-    let missing: Vec<&Path> = path.ancestors().take_while(|p| !p.exists()).collect();
+    let missing: Vec<&Path> = path.ancestors().take_while(|p| !p.is_dir()).collect();
     for directory in missing.into_iter().rev() {
         made = match fs::create_dir(directory) {
             Ok(()) => {
@@ -994,6 +994,21 @@ mod tests {
         // Its parent is missing no longer, and neither is it.
         assert!(!create_directories(&path).unwrap());
         assert!(!prepare_directory(&path).unwrap());
+    }
+
+    #[test]
+    fn a_directory_does_not_replace_a_file() {
+        let dir = Scratch::new();
+        fs::write(dir.at("f"), "kept").unwrap();
+        for name in ["f", "f/below"] {
+            let mut archive = tar::Builder::new(vec![]);
+            let mut sub = header(tar::EntryType::Directory, 0, 0o755);
+            archive.append_data(&mut sub, name, io::empty()).unwrap();
+            let body = archive.into_inner().unwrap();
+            let response = upload(&dir.0, Format::Tar, None, &body);
+            expect_error(&response, Code::Conflict);
+        }
+        assert_eq!(dir.text("f"), "kept");
     }
 
     #[test]
