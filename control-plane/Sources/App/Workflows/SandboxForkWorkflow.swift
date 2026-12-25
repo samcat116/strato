@@ -17,6 +17,9 @@ extension SandboxCreationWorkflow {
         /// The logical network the checkpointed sandbox's NIC sits on, when it
         /// had one. A fork inherits it (see the shape gate below).
         let networkID: UUID?
+        /// The groups that filter that NIC now. A fork inherits them with the
+        /// network, so it never has more access than its source by omission.
+        let securityGroupIDs: [UUID]
 
         /// A fork of this source. Only the environment may differ from the
         /// checkpoint: `env` is laid over the source's variables, and one that
@@ -130,8 +133,9 @@ extension SandboxCreationWorkflow {
         // exists to prevent. Naming one explicitly still works and is the
         // only option when the fork lands in a different project, since
         // networks are project-scoped.
-        let networkID = try await source.$networkInterfaces.get(on: req.db)
-            .first?.logicalNetworkID
+        let networkInterface = try await source.$networkInterfaces.query(on: req.db)
+            .with(\.$securityGroupMemberships).first()
+        let networkID = networkInterface?.logicalNetworkID
         if networkID == nil, namesNetwork {
             throw Abort(
                 .conflict,
@@ -151,7 +155,9 @@ extension SandboxCreationWorkflow {
         {
             throw Abort(.conflict, reason: blocker)
         }
-        return ForkSource(snapshot: snapshot, sandbox: source, networkID: networkID)
+        return ForkSource(
+            snapshot: snapshot, sandbox: source, networkID: networkID,
+            securityGroupIDs: networkInterface?.securityGroupMemberships.map(\.$securityGroup.id) ?? [])
     }
 
     // MARK: - Batch

@@ -6851,7 +6851,7 @@ export interface components {
              */
             networkId?: string;
             networkName?: string;
-            /** @description Security groups for the sandbox's NIC. Omitting them attaches the project's default group — never "no groups"; supplying them without a network is a 400, since there would be no NIC to attach them to. See `securityGroupsEnforced` on the sandbox for whether they filter anything yet. */
+            /** @description Security groups for the sandbox's NIC. Omitting them attaches the project's default group — never "no groups" — except on a fork in the source's project, which keeps the source's groups. Supplying them without a network is a 400, since there would be no NIC to attach them to. See `securityGroupsEnforced` on the sandbox for whether they filter anything yet. */
             securityGroupIds?: string[];
         };
         /**
@@ -7054,7 +7054,7 @@ export interface components {
              */
             networkId?: string;
             networkName?: string;
-            /** @description Defaults to the project's default group. */
+            /** @description Defaults to the groups on the source sandbox's NIC. Forks in another project get that project's default group. */
             securityGroupIds?: string[];
         };
         SandboxSnapshot: {
