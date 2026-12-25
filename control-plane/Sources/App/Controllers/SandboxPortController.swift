@@ -46,10 +46,21 @@ struct SandboxPortController: RouteCollection {
         return response
     }
 
+    /// How long the sandbox may take to accept what a client sent before it left.
+    private static let deliveryTimeAfterClose = Duration.seconds(2)
+
     private static func serve(_ client: WebSocketByteStream, target: SandboxPreviewTarget, on req: Request) async {
         do {
             let stream = try await req.application.sandboxStreams.open(
                 sandboxID: target.sandboxID, target: .port(target.port))
+            // A server that takes nothing holds up the relay, which then does
+            // not notice that the client left.
+            let departure = Task {
+                await client.closed()
+                try await Task.sleep(for: deliveryTimeAfterClose)
+                await stream.close()
+            }
+            defer { departure.cancel() }
             do {
                 try await client.start()
                 try await stream.relay(with: client)
@@ -178,6 +189,9 @@ private struct WebSocketByteStream: ByteDuplex {
             }
         }
     }
+
+    /// Returns once the client is gone.
+    func closed() async { try? await websocket.onClose.get() }
 
     /// Tells the client that the port has answered and lets it send.
     func start() async throws {

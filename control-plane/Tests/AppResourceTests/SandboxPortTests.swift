@@ -93,6 +93,19 @@ struct SandboxPortTests {
         }
     }
 
+    @Test("A client that leaves is noticed while the server takes nothing it sent")
+    func clientLeavesStalledServer() async throws {
+        let stalled: SimulatedServer = { _ in try await Task.sleep(for: .seconds(60)) }
+        try await SandboxStreamFixture.run(servers: [8080: stalled]) { fixture in
+            let client = try await PortClient.connect(fixture, port: 8080)
+            // More than the sandbox takes, so that the control plane has to wait.
+            try await client.bytes.write(Data(repeating: 1, count: 2 * SandboxStreamLimits.window))
+            #expect(await fixture.app.sandboxStreams.openStreams == 1)
+            try await client.websocket.close()
+            try await expectEventually { await fixture.app.sandboxStreams.openStreams == 0 }
+        }
+    }
+
     @Test("Losing the agent cuts the connection off instead of ending it normally")
     func agentLeaves() async throws {
         try await SandboxStreamFixture.run(servers: [8080: Self.echo]) { fixture in
