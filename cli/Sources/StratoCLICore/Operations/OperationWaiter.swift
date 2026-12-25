@@ -68,14 +68,14 @@ public struct OperationWaiter: Sendable {
             // The first pass reads immediately; the sleep only separates one
             // pending answer from the next.
             if current != nil {
-                try await sleeper(pollInterval)
+                try await sleeper(min(pollInterval, max(0, deadline.timeIntervalSinceNow)))
             }
             do {
                 current = try await client.getOperation(path: .init(operationID: accepted.id)).ok.body.json
             } catch {
                 // This says nothing about the mutation, which goes on.
                 guard case .api(status: 429, message: _) = CLIError.from(error) else { throw error }
-                try await sleeper(Self.rateLimitPause)
+                try await sleeper(min(Self.rateLimitPause, max(0, deadline.timeIntervalSinceNow)))
             }
         }
 

@@ -77,6 +77,33 @@ struct OperationWaiterTests {
         }
     }
 
+    @Test("No pause outlasts the timeout", arguments: [true, false])
+    func pausesEndAtTheTimeout(refused: Bool) async throws {
+        try await withTemporaryDirectoryAsync { directory in
+            let pending = Self.json(status: "pending")
+            let transport = MockTransport { _ in
+                refused
+                    ? .init(statusCode: 429, json: #"{"error":true,"reason":"Rate limit exceeded."}"#)
+                    : .init(statusCode: 200, json: pending)
+            }
+            let longest = Mutex(0.0)
+            let waiter = OperationWaiter(
+                pollInterval: 30, timeout: 0.5,
+                sleeper: { seconds in
+                    longest.withLock { $0 = max($0, seconds) }
+                    try await Task.sleep(for: .seconds(min(seconds, 1)))
+                })
+
+            await #expect(throws: CLIError.self) {
+                try await waiter.wait(
+                    for: AcceptedMutation(id: Self.operationID),
+                    client: try client(transport: transport, directory: directory))
+            }
+            #expect(longest.withLock { $0 } <= 0.5)
+            #expect(!transport.recordedRequests.isEmpty)
+        }
+    }
+
     @Test("A failed operation throws with its error message")
     func testFailure() async throws {
         try await withTemporaryDirectoryAsync { directory in
