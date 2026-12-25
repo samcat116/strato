@@ -1,6 +1,12 @@
 import Foundation
 import StratoShared
 
+#if canImport(Glibc)
+import Glibc
+#else
+import Darwin
+#endif
+
 /// What cephadm needs of a host before it can run Ceph's daemons there: systemd,
 /// a container engine, LVM2, Python, a synchronized clock, and an SSH server
 /// that lets the cluster's orchestrator in as root (STR-157).
@@ -23,17 +29,20 @@ public struct CephHostPrerequisites: Sendable {
     /// Whether the agent runs in a container, where the host's own programs and
     /// services are out of reach.
     private let isContainer: Bool
+    /// Prefix of the paths whose permissions matter, for tests.
+    private let root: String
 
     public init(
         systemd: any SystemdControlling = SystemdHostAdapter(),
         executor: any NodeDependencyCommandExecuting = NodeDependencyCommandExecutor(),
         isExecutable: @escaping @Sendable (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) },
-        installMode: AgentInstallMode
+        installMode: AgentInstallMode, root: String = ""
     ) {
         self.systemd = systemd
         self.executor = executor
         self.isExecutable = isExecutable
         self.isContainer = installMode.isContainer
+        self.root = root
     }
 
     /// What is missing, for the person who has to add it.
@@ -67,7 +76,32 @@ public struct CephHostPrerequisites: Sendable {
             let command = try? BoundedHostCommand(executable: Self.sshd, arguments: ["-T"], outputLimitBytes: 1 << 18),
             let result = try? await executor.execute(command), result.terminationStatus == 0
         else { return [] }
-        return Self.problems(inSSHSettings: String(decoding: result.standardOutput, as: UTF8.self))
+        let settings = String(decoding: result.standardOutput, as: UTF8.self)
+        var problems = Self.problems(inSSHSettings: settings)
+        if !settings.split(whereSeparator: \.isNewline).contains("strictmodes no"), let path = looseDirectory() {
+            problems.append("others than root can change \(path), so the SSH server ignores root's keys")
+        }
+        return problems
+    }
+
+    /// The directory for which sshd's `StrictModes` refuses root's keys: one between
+    /// the keys and root's home that somebody else owns or can write to. The file
+    /// itself doesn't count, because the agent replaces it.
+    private func looseDirectory() -> String? {
+        func resolved(_ path: String) -> URL { URL(fileURLWithPath: root + path).resolvingSymlinksInPath() }
+        let home = resolved("/root").path
+        var directory = resolved(CephClusterHost.authorizedKeysPath).deletingLastPathComponent()
+        while true {
+            // A missing one is created with the right permissions.
+            if let attributes = try? FileManager.default.attributesOfItem(atPath: directory.path),
+                let mode = attributes[.posixPermissions] as? Int, let owner = attributes[.ownerAccountID] as? Int,
+                mode & 0o022 != 0 || (owner != 0 && owner != Int(geteuid()))
+            {
+                return directory.path
+            }
+            guard directory.path != home, directory.path != "/" else { return nil }
+            directory.deleteLastPathComponent()
+        }
     }
 
     /// Judges `sshd -T`, which prints one setting per line in lower case.

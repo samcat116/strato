@@ -157,7 +157,7 @@ struct CephClusterHostTests {
         commands.result = ProcessResult(terminationStatus: 0, standardOutput: Data(ssh.utf8), standardError: Data())
         return await CephHostPrerequisites(
             systemd: FakeUnits(stopped: stopped), executor: commands, isExecutable: { !missing.contains($0) },
-            installMode: mode
+            installMode: mode, root: root
         ).problems()
     }
 
@@ -186,6 +186,21 @@ struct CephClusterHostTests {
         ])
     func sshSettings(settings: String, count: Int) async {
         #expect(await problems(ssh: settings).count == count)
+    }
+
+    @Test("Directories that others can write to are a problem while the SSH server looks at them")
+    func strictModes() async throws {
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let directory = root + "/root/.ssh"
+        try FileManager.default.createDirectory(
+            atPath: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        #expect(await problems() == [])
+        for path in [directory, root + "/root"] {
+            try FileManager.default.setAttributes([.posixPermissions: 0o775], ofItemAtPath: path)
+            #expect(await problems().count == 1)
+            #expect(await problems(ssh: "port 22\nstrictmodes no").isEmpty)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
+        }
     }
 
     @Test("A host without a cluster reports what it lacks without being unhealthy")

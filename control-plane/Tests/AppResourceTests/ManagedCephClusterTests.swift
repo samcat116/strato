@@ -1,4 +1,5 @@
 import Fluent
+import FluentSQL
 import Foundation
 import StratoShared
 import Testing
@@ -309,6 +310,38 @@ struct ManagedCephClusterTests {
             row.lastHeartbeat = Date().addingTimeInterval(-600)
             try await row.save(on: fixture.app.db)
             #expect(try await fixture.current().management?.storageControllerIssue?.contains("'a' is offline") == true)
+        }
+    }
+
+    @Test("An agent that becomes the storage controller while it is being deregistered stays")
+    func controllerIsChosenDuringDeregistration() async throws {
+        try await withFixture { fixture in
+            let controller = try await fixture.addAgent("a")
+            let siteID = try fixture.site.requireID()
+            let deregistration = try await fixture.app.db.transaction { db in
+                try await Site.lockMembership(siteID, for: .share, on: db)
+                _ = try await ManagedCephCluster.create(
+                    CreateManagedCephClusterRequest(storageControllerAgentId: controller), at: fixture.site, on: db)
+                let deregistration = Task { try await fixture.send(.DELETE, "/api/agents/\(controller)").status }
+                // It has seen no cluster, and now waits for this transaction.
+                let sql = try #require(fixture.app.db as? any SQLDatabase)
+                var isWaiting = false
+                for _ in 0..<200 where !isWaiting {
+                    try await Task.sleep(for: .milliseconds(50))
+                    isWaiting =
+                        try await sql.raw(
+                            """
+                            SELECT 1 FROM pg_stat_activity
+                            WHERE datname = current_database() AND wait_event_type = 'Lock'
+                            """
+                        ).first() != nil
+                }
+                #expect(isWaiting)
+                return deregistration
+            }
+            #expect(try await deregistration.value == .conflict)
+            #expect(try await Agent.find(controller, on: fixture.app.db) != nil)
+            #expect(try await CephCluster.query(on: fixture.app.db).first()?.$storageControllerAgent.id == controller)
         }
     }
 
