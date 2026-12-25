@@ -593,8 +593,11 @@ They need no program in the image, not even `tar` or a shell.
 - **What a directory contains.** Modes, times, symbolic and hard links are kept,
   the latter up to a few ten thousand files, and as separate copies beyond that.
   Other mounted file systems are included, except the kernel's own, such as
-  `/proc` and `/sys`. Sockets, pipes and devices are left out, and so is a file
-  that disappears while its directory is being read.
+  `/proc` and `/sys`. Sockets, pipes and devices are left out in both directions,
+  and so is a file that disappears while its directory is being read.
+- **Mode of the directory itself.** A new directory gets the mode of the
+  archive's `.` entry, which `tar -C directory -c .` writes, and one that was
+  there keeps its own. A download has the mode in `X-File-Mode`.
 - **Failures are never silent.** A single file is written beside its target and
   renamed once it has arrived whole. An archive that fails partway leaves what it
   had unpacked, and the request fails. A download checks that it can open

@@ -118,8 +118,8 @@ fn receive(path: &str, format: Format, mode: Option<u32>, mut body: impl Read) -
             Ok(1)
         }
         Format::Tar => {
-            prepare_directory(path)?;
-            unpack(path, &mut body)
+            let is_new = prepare_directory(path)?;
+            unpack(path, is_new, &mut body)
         }
     }
 }
@@ -213,14 +213,15 @@ impl Drop for FileUpload {
     }
 }
 
-fn prepare_directory(path: &Path) -> Result<()> {
+/// Returns whether the directory had to be made.
+fn prepare_directory(path: &Path) -> Result<bool> {
     match fs::metadata(path) {
-        Ok(found) if found.is_dir() => Ok(()),
+        Ok(found) if found.is_dir() => Ok(false),
         Ok(_) => fail(
             Code::Conflict,
             format!("{}: not a directory", path.display()),
         ),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => create_directories(path),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => create_directories(path).map(|_| true),
         Err(e) => Err(at(path)(e)),
     }
 }
@@ -243,8 +244,10 @@ fn create_directories(path: &Path) -> Result<()> {
 /// Unpack an archive into `root`, which exists. Returns the number of entries.
 ///
 /// Entries replace files of the same name. Directories already there keep
-/// their mode: unpacking a tree into `/tmp` must not change `/tmp`.
-fn unpack(root: &Path, body: &mut impl Read) -> Result<u64> {
+/// their mode: unpacking a tree into `/tmp` must not change `/tmp`. If `root`
+/// `is_new`, it gets the mode of the archive's entry for it, if there is one.
+/// Pipes and devices are left out, as they are from downloads.
+fn unpack(root: &Path, is_new: bool, body: &mut impl Read) -> Result<u64> {
     let mut first = [0];
     if body.read(&mut first).map_err(lost)? == 0 {
         return fail(Code::InvalidArchive, "the archive is empty");
@@ -252,6 +255,7 @@ fn unpack(root: &Path, body: &mut impl Read) -> Result<u64> {
     let mut body = first.chain(body);
     let mut count = 0;
     let mut new_directories = Vec::new();
+    let mut root_needs_mode = is_new;
     {
         let mut archive = tar::Archive::new(&mut body);
         let entries = archive.entries().map_err(unreadable)?;
@@ -260,6 +264,9 @@ fn unpack(root: &Path, body: &mut impl Read) -> Result<u64> {
             let kind = entry.header().entry_type();
             // `git archive` starts with one of these; it describes no file.
             if kind.is_pax_global_extensions() {
+                continue;
+            }
+            if kind.is_fifo() || kind.is_character_special() || kind.is_block_special() {
                 continue;
             }
             let name = entry.path().map_err(unreadable)?.into_owned();
@@ -277,13 +284,20 @@ fn unpack(root: &Path, body: &mut impl Read) -> Result<u64> {
             }
             let target = root.join(&name);
             if kind.is_dir() {
+                let mode = entry.header().mode().unwrap_or(NEW_DIRECTORY_MODE) & 0o777;
+                let modified = entry.header().mtime().ok();
+                if target == root && root_needs_mode {
+                    root_needs_mode = false;
+                    // Private while its contents arrive, and the last to change.
+                    fs::set_permissions(root, Permissions::from_mode(0o700)).map_err(at(root))?;
+                    new_directories.insert(0, (target, mode, modified));
+                    continue;
+                }
                 if target.is_dir() {
                     stay_inside(root, &target)?;
                     count += u64::from(target != root);
                     continue;
                 }
-                let mode = entry.header().mode().unwrap_or(NEW_DIRECTORY_MODE) & 0o777;
-                let modified = entry.header().mtime().ok();
                 entry.set_preserve_mtime(false);
                 new_directories.push((target.clone(), mode, modified));
             } else if kind.is_hard_link() {
@@ -303,10 +317,7 @@ fn unpack(root: &Path, body: &mut impl Read) -> Result<u64> {
             {
                 return fail(
                     Code::InvalidArchive,
-                    format!(
-                        "archive entry {} is a device or pipe, which cannot be uploaded",
-                        name.display()
-                    ),
+                    format!("archive entry {} is of an unknown kind", name.display()),
                 );
             }
             entry.unpack_in(root).map_err(|e| TransferError {
@@ -965,6 +976,56 @@ mod tests {
     }
 
     #[test]
+    fn a_new_directory_gets_the_mode_it_had() {
+        let dir = Scratch::new();
+        // Not writable, which must not get in the way of its contents.
+        for mode in [0o700, 0o555] {
+            let mut archive = tar::Builder::new(vec![]);
+            let mut root = header(tar::EntryType::Directory, 0, mode);
+            archive.append_data(&mut root, "./", io::empty()).unwrap();
+            let mut sub = header(tar::EntryType::Directory, 0, 0o750);
+            archive.append_data(&mut sub, "./sub", io::empty()).unwrap();
+            let mut file = header(tar::EntryType::Regular, 2, 0o644);
+            archive
+                .append_data(&mut file, "./sub/f", &b"ok"[..])
+                .unwrap();
+            let body = archive.into_inner().unwrap();
+            let new = dir.at(&format!("parent/{mode:o}"));
+            expect_stored(&upload(&new, Format::Tar, None, &body), 2);
+            assert_eq!(fs::read_to_string(new.join("sub/f")).unwrap(), "ok");
+            for (path, mode) in [
+                (new.clone(), mode),
+                (new.join("sub"), 0o750),
+                (dir.at("parent"), NEW_DIRECTORY_MODE),
+            ] {
+                assert_eq!(fs::metadata(path).unwrap().mode() & 0o777, mode);
+            }
+            fs::set_permissions(&new, Permissions::from_mode(0o700)).unwrap();
+        }
+    }
+
+    #[test]
+    fn pipes_and_devices_are_left_out() {
+        let dir = Scratch::new();
+        let mut archive = tar::Builder::new(vec![]);
+        for (name, kind) in [
+            ("pipe", tar::EntryType::Fifo),
+            ("tty", tar::EntryType::Char),
+            ("disk", tar::EntryType::Block),
+        ] {
+            let mut special = header(kind, 0, 0o644);
+            archive
+                .append_data(&mut special, name, io::empty())
+                .unwrap();
+        }
+        let mut file = header(tar::EntryType::Regular, 2, 0o644);
+        archive.append_data(&mut file, "f", &b"ok"[..]).unwrap();
+        let body = archive.into_inner().unwrap();
+        expect_stored(&upload(&dir.0, Format::Tar, None, &body), 1);
+        assert_eq!(dir.names(), ["f"]);
+    }
+
+    #[test]
     fn hard_links_can_be_unpacked_twice() {
         let dir = Scratch::new();
         let mut archive = tar::Builder::new(vec![]);
@@ -1014,19 +1075,25 @@ mod tests {
     }
 
     #[test]
-    fn damaged_archives_and_devices_are_refused() {
+    fn damaged_archives_are_refused() {
         let dir = Scratch::new();
         let mut archive = tar::Builder::new(vec![]);
-        let mut pipe = header(tar::EntryType::Fifo, 0, 0o644);
-        archive.append_data(&mut pipe, "p", io::empty()).unwrap();
-        let pipe = archive.into_inner().unwrap();
+        let mut unknown = header(tar::EntryType::new(b'Z'), 0, 0o644);
+        archive.append_data(&mut unknown, "u", io::empty()).unwrap();
+        let unknown = archive.into_inner().unwrap();
         let mut archive = tar::Builder::new(vec![]);
         let mut file = header(tar::EntryType::Regular, 2000, 0o644);
         archive
             .append_data(&mut file, "f", &[7u8; 2000][..])
             .unwrap();
         let short = archive.into_inner().unwrap()[..1500].to_vec();
-        for body in [&b""[..], b"\x1f\x8b not a tar", &[9; 4096], &pipe, &short] {
+        for body in [
+            &b""[..],
+            b"\x1f\x8b not a tar",
+            &[9; 4096],
+            &unknown,
+            &short,
+        ] {
             let response = upload(&dir.0, Format::Tar, None, body);
             expect_error(&response, Code::InvalidArchive);
         }
