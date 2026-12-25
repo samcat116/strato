@@ -221,24 +221,30 @@ fn prepare_directory(path: &Path) -> Result<bool> {
             Code::Conflict,
             format!("{}: not a directory", path.display()),
         ),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => create_directories(path).map(|_| true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => create_directories(path),
         Err(e) => Err(at(path)(e)),
     }
 }
 
-/// `mkdir -p`, without the init's umask deciding the mode.
-fn create_directories(path: &Path) -> Result<()> {
+/// `mkdir -p`, without the init's umask deciding the mode. Returns whether
+/// `path` itself was made here: one that the workload made in the meantime is
+/// the workload's, and so is its mode.
+fn create_directories(path: &Path) -> Result<bool> {
+    let mut made = false;
     let missing: Vec<&Path> = path.ancestors().take_while(|p| !p.exists()).collect();
     for directory in missing.into_iter().rev() {
-        match fs::create_dir(directory) {
-            Ok(()) => fs::set_permissions(directory, Permissions::from_mode(NEW_DIRECTORY_MODE))
-                .map_err(at(directory))?,
+        made = match fs::create_dir(directory) {
+            Ok(()) => {
+                fs::set_permissions(directory, Permissions::from_mode(NEW_DIRECTORY_MODE))
+                    .map_err(at(directory))?;
+                true
+            }
             // Someone in the guest made it first.
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && directory.is_dir() => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && directory.is_dir() => false,
             Err(e) => return Err(at(directory)(e)),
-        }
+        };
     }
-    Ok(())
+    Ok(made)
 }
 
 /// Unpack an archive into `root`, which exists. Returns the number of entries.
@@ -298,9 +304,18 @@ fn unpack(root: &Path, is_new: bool, body: &mut impl Read) -> Result<u64> {
                     count += u64::from(target != root);
                     continue;
                 }
-                entry.set_preserve_mtime(false);
-                new_directories.push((target.clone(), mode, modified));
-            } else if kind.is_hard_link() {
+                let nearest = target.ancestors().find(|p| p.exists()).unwrap_or(root);
+                stay_inside(root, nearest)?;
+                if create_directories(&target)? {
+                    // Usable while its contents arrive, whatever its final mode.
+                    fs::set_permissions(&target, Permissions::from_mode(0o700))
+                        .map_err(at(&target))?;
+                    new_directories.push((target, mode, modified));
+                }
+                count += 1;
+                continue;
+            }
+            if kind.is_hard_link() {
                 // Linking does not replace, unlike every other kind.
                 match fs::symlink_metadata(&target) {
                     Ok(found) if !found.is_dir() => {
@@ -328,10 +343,6 @@ fn unpack(root: &Path, is_new: bool, body: &mut impl Read) -> Result<u64> {
                 },
                 message: describe(&e),
             })?;
-            if kind.is_dir() {
-                // Usable while its contents arrive, whatever its final mode.
-                fs::set_permissions(&target, Permissions::from_mode(0o700)).map_err(at(&target))?;
-            }
             count += 1;
         }
     }
@@ -976,6 +987,16 @@ mod tests {
     }
 
     #[test]
+    fn only_a_directory_made_here_counts_as_new() {
+        let scratch = Scratch::new();
+        let path = scratch.at("a/b");
+        assert!(create_directories(&path).unwrap());
+        // Its parent is missing no longer, and neither is it.
+        assert!(!create_directories(&path).unwrap());
+        assert!(!prepare_directory(&path).unwrap());
+    }
+
+    #[test]
     fn a_new_directory_gets_the_mode_it_had() {
         let dir = Scratch::new();
         // Not writable, which must not get in the way of its contents.
@@ -1052,8 +1073,12 @@ mod tests {
             let response = upload(&dir.at("in"), Format::Tar, None, &body);
             expect_error(&response, Code::InvalidArchive);
         }
-        // Through a link the same archive made, by a file and by a hard link.
-        for kind in [tar::EntryType::Regular, tar::EntryType::Link] {
+        // Through a link the same archive made, by a file, a hard link and a directory.
+        for kind in [
+            tar::EntryType::Regular,
+            tar::EntryType::Link,
+            tar::EntryType::Directory,
+        ] {
             fs::write(outside.join("victim"), "safe").unwrap();
             let mut archive = tar::Builder::new(vec![]);
             append_raw(&mut archive, "door", Some(outside.to_str().unwrap()));
@@ -1062,6 +1087,8 @@ mod tests {
             let mut through = header(kind, 0, 0o644);
             if kind == tar::EntryType::Link {
                 archive.append_link(&mut through, "door/victim", "own")
+            } else if kind == tar::EntryType::Directory {
+                archive.append_data(&mut through, "door/new/deep", io::empty())
             } else {
                 archive.append_data(&mut through, "door/victim", io::empty())
             }
@@ -1070,6 +1097,7 @@ mod tests {
             let response = upload(&dir.at("in"), Format::Tar, None, &body);
             expect_error(&response, Code::InvalidArchive);
             assert_eq!(fs::read_to_string(outside.join("victim")).unwrap(), "safe");
+            assert_eq!(fs::read_dir(&outside).unwrap().count(), 1);
         }
         assert_eq!(dir.names(), ["in", "outside"]);
     }
