@@ -450,6 +450,17 @@ it had. A widening that fails
 outright is logged and the boot proceeds: a VM that comes up with its old ceiling
 is the status quo, while a VM that does not come up is a regression.
 
+The guest's CPU gets the same treatment (STR-413). When a stopped VM's CPU type
+differs from what its domain has, `convergeCPUType` replaces the `<cpu>` element
+before the boot and keeps only its `<numa>` cell. Unlike a widening that fails, a
+CPU type that can't be applied fails the boot: a guest with another CPU than its
+record says could not be moved safely. The document forbids libvirt to substitute
+a model, so a host that can't provide a feature refuses to start the VM.
+
+`PortableCPU` holds the definitions of the levels, which never change once
+released. For each one the agent asks libvirt whether the host has all of its
+features (`virConnectCompareHypervisorCPU`), and reports the levels that pass.
+
 Reading a document back is `DomainXMLNode.parse`, the inverse of the renderer and
 nothing more general — it is for documents libvirt produced. Attribute order is
 not preserved (there is none to preserve in `XMLParser`'s dictionary) and

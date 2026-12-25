@@ -43,6 +43,21 @@ describe("describeCephCapacity", () => {
     expect(text).toContain("at or above the 85% limit, new volumes refused");
   });
 
+  it("says when a single disk is what refuses new volumes", () => {
+    const capacity = {
+      capacityBytes: 100 * GIB,
+      usedBytes: 60 * GIB,
+      usedRatio: 0.6,
+      observedAt,
+      admissionCeilingRatio: 0.85,
+      acceptsNewStorage: false,
+    };
+    expect(describeCephCapacity({ ...capacity, state: "near_full" })).toContain(
+      "a disk is nearly full, new volumes refused"
+    );
+    expect(describeCephCapacity({ ...capacity, state: "full" })).toContain("Ceph takes no writes");
+  });
+
   it("flags a stale observation", () => {
     expect(
       describeCephCapacity({

@@ -65,7 +65,7 @@ enum HostInfoProbe {
         firstCPUInfoValue(key: "model name")
     }
 
-    private static func cpuVendor() -> String? {
+    static func cpuVendor() -> String? {
         firstCPUInfoValue(key: "vendor_id")
     }
 
@@ -175,7 +175,7 @@ enum HostInfoProbe {
         sysctlString("machdep.cpu.brand_string")
     }
 
-    private static func cpuVendor() -> String? {
+    static func cpuVendor() -> String? {
         // Populated on Intel; empty on Apple Silicon, where the vendor is Apple.
         if let vendor = sysctlString("machdep.cpu.vendor"), !vendor.isEmpty {
             return vendor
@@ -223,7 +223,7 @@ enum HostInfoProbe {
 
     private static func osName() -> String? { nil }
     private static func cpuModel() -> String? { nil }
-    private static func cpuVendor() -> String? { nil }
+    static func cpuVendor() -> String? { nil }
     private static func physicalCoreCount() -> Int? { nil }
     private static func machineModel() -> String? { nil }
     private static func bootTime() -> Date? { nil }

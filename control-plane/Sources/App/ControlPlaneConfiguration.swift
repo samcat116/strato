@@ -1,5 +1,6 @@
 import Configuration
 import Foundation
+import StratoShared
 import Vapor
 
 enum ControlPlaneBoolKey: String, CaseIterable, Sendable {
@@ -224,6 +225,7 @@ enum ControlPlaneStringKey: String, CaseIterable, Sendable {
     case sessionValkeyHost = "SESSION_VALKEY_HOST"
     case sessionValkeyPassword = "SESSION_VALKEY_PASSWORD"
     case schedulingStrategy = "SCHEDULING_STRATEGY"
+    case defaultVMCPUType = "DEFAULT_VM_CPU_TYPE"
     case auditBackends = "AUDIT_BACKENDS"
     case auditWebhookURL = "AUDIT_WEBHOOK_URL"
     case lokiEndpoint = "LOKI_ENDPOINT"
@@ -276,6 +278,7 @@ enum ControlPlaneStringKey: String, CaseIterable, Sendable {
         case .databaseName: "vapor_database"
         case .databaseTLS: environment == .development ? "disable" : "require"
         case .schedulingStrategy: SchedulingStrategy.leastLoaded.rawValue
+        case .defaultVMCPUType: VMCPUType.portable(.v3).rawValue
         case .auditBackends: "database"
         case .otelServiceName: "strato-control-plane"
         case .imageStorageBackend: ImageObjectStoreFactory.Backend.filesystem.rawValue
@@ -310,6 +313,9 @@ enum ControlPlaneStringKey: String, CaseIterable, Sendable {
                 SchedulingStrategy.roundRobin.rawValue,
                 SchedulingStrategy.random.rawValue,
             ])
+        // A named model would tie the whole deployment to one CPU vendor.
+        case .defaultVMCPUType:
+            Set([VMCPUType.host.rawValue] + VMCPUType.PortableLevel.allCases.map(\.rawValue))
         case .imageStorageBackend: ["filesystem", "s3"]
         case .auditBackends: ["database", "log", "loki", "webhook"]
         default: nil
@@ -522,6 +528,14 @@ struct ControlPlaneConfiguration: Sendable {
     var schedulingStrategy: SchedulingStrategy {
         guard let value = SchedulingStrategy(rawValue: requiredString(.schedulingStrategy)) else {
             preconditionFailure("SCHEDULING_STRATEGY escaped startup validation")
+        }
+        return value
+    }
+
+    /// The CPU type of a new VM that names none (STR-413).
+    var defaultVMCPUType: VMCPUType {
+        guard let value = VMCPUType(rawValue: requiredString(.defaultVMCPUType)) else {
+            preconditionFailure("DEFAULT_VM_CPU_TYPE escaped startup validation")
         }
         return value
     }

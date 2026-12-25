@@ -1446,7 +1446,7 @@ establish those properties.
 
 A preview is a port shown at a web address. Setup is in
 [Sandbox previews](../deployment/sandbox-previews.md), and the reasons for the
-design are in [ADR 0020](../adr/0020-sandbox-previews-on-their-own-origin.md).
+design are in [ADR 0022](../adr/0022-sandbox-previews-on-their-own-origin.md).
 
 `SandboxPreviewListener` is an HTTP server beside the API's, on
 `SANDBOX_PREVIEW_PORT`. It takes one request per connection:

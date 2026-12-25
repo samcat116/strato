@@ -81,6 +81,12 @@ async function fixture(page: Page) {
       await route.fulfill({ json: organization });
       return;
     }
+    if (url.pathname === "/api/vm-cpu-types") {
+      await route.fulfill({
+        json: { default: "x86-64-v3", types: ["host", "x86-64-v2", "x86-64-v3", "x86-64-v4", "EPYC-Milan", "EPYC-Rome"] },
+      });
+      return;
+    }
     let items: unknown[] = [];
     if (url.pathname === "/api/organizations") items = [organization];
     else if (url.pathname.endsWith("/projects")) {
@@ -209,6 +215,26 @@ test("a VM is created in the chosen environment", async ({ page }) => {
   const body = (await request).postDataJSON();
   expect(body).toMatchObject({ environment: "production" });
   expect(body).not.toHaveProperty("cmdline");
+});
+
+test("a VM names a CPU type only when one is chosen", async ({ page }) => {
+  await fixture(page);
+  const dialog = await openDialog(page, "/vms", "Create VM");
+  await dialog.getByLabel("Name", { exact: true }).fill("web-1");
+  await dialog.getByLabel("Disk Image").selectOption("image-1");
+  await dialog.getByLabel("Network", { exact: true }).selectOption("net-1");
+  await dialog.getByRole("tab", { name: "Compute & Storage" }).click();
+  const cpuType = dialog.getByLabel("CPU type");
+  await expect(cpuType.getByRole("option", { name: "Default (x86-64-v3)" })).toBeAttached();
+
+  const create = async () => {
+    const request = page.waitForRequest((candidate) => candidate.method() === "POST" && candidate.url().endsWith("/api/vms"));
+    await dialog.getByRole("button", { name: "Create VM" }).click();
+    return (await request).postDataJSON();
+  };
+  expect(await create()).not.toHaveProperty("cpuType");
+  await cpuType.selectOption("EPYC-Milan");
+  expect(await create()).toMatchObject({ cpuType: "EPYC-Milan" });
 });
 
 test("a VM is created with the identity daemon only when asked", async ({ page }) => {

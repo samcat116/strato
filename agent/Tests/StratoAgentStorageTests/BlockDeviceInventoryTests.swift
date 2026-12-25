@@ -431,6 +431,40 @@ struct BlockDeviceInventoryTests {
         #expect(await cache.snapshot()?.map(\.devicePath) == ["/dev/sdb"])
     }
 
+    @Test("A disk is named by its own identifiers, and never by what is on it")
+    func stablePaths() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("by-id-\(UUID())").path
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        for (name, target) in [
+            ("nvme-Samsung_970_S5H9", "/dev/nvme0n1"), ("nvme-eui.0025385b", "/dev/nvme0n1"),
+            ("lvm-pv-uuid-abc", "/dev/vdb"), ("virtio-disk-1", "/dev/vdb"), ("dm-name-vg-root", "/dev/dm-0"),
+        ] {
+            try FileManager.default.createSymbolicLink(atPath: "\(directory)/\(name)", withDestinationPath: target)
+        }
+        #expect(
+            StableDevicePaths.read(directory: directory) == [
+                "/dev/nvme0n1": "\(directory)/nvme-eui.0025385b", "/dev/vdb": "\(directory)/virtio-disk-1",
+            ])
+    }
+
+    @Test("An observed disk carries its stable name when udev made one")
+    func stablePathInInventory() async throws {
+        let probe = BlockDeviceInventoryProbe(
+            executableCandidates: [URL(fileURLWithPath: "/usr/bin/lsblk")], fileExists: { _ in true },
+            run: { _, _, _, _, _ in
+                let disks = ["sda", "sdb"].map {
+                    #"{"path":"/dev/\#($0)","type":"disk","size":1,"rota":false,"serial":"\#($0)"}"#
+                }
+                return ProcessResult(
+                    terminationStatus: 0,
+                    standardOutput: Data(#"{"blockdevices":[\#(disks.joined(separator: ","))]}"#.utf8),
+                    standardError: Data())
+            }, stablePaths: { ["/dev/sdb": "/dev/disk/by-id/wwn-0x5"] })
+        let devices = try #require(await probe.observeUsingCandidates())
+        #expect(devices.map(\.optionalStablePath) == [nil, "/dev/disk/by-id/wwn-0x5"])
+    }
+
     private func decode(_ json: String) throws -> [ObservedStorageDevice] {
         try BlockDeviceInventoryProbe.decode(Data(json.utf8))
     }

@@ -1,6 +1,6 @@
-# ADR 0020: Sandbox previews have their own origin and always need sign-in
+# ADR 0022: Sandbox previews have their own origin and always need sign-in
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-24
 - **Scope**: STR-318 (issue #1336), reaching a port inside a running sandbox over HTTPS
 - **Affects**: the control plane's listeners, `SANDBOX_PREVIEW_ORIGIN`, the bundled proxy, the Helm chart

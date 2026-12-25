@@ -199,6 +199,37 @@ struct ReconciliationProtocolTests {
         }
     }
 
+    @Test("A host's part in the site's Ceph cluster survives the envelope, in both directions")
+    func cephClusterRoundTrip() throws {
+        let desired = DesiredCephCluster(
+            clusterId: UUID(), fsid: UUID(), generation: 3, orchestratorKey: "ssh-ed25519 AAAA",
+            controller: DesiredCephController(containerImage: "ceph:v20", needsBootstrap: true))
+        let decoded = try throughEnvelope(DesiredStateMessage(syncId: "s", vms: [], cephCluster: desired))
+        #expect(decoded.optionalCephCluster == desired)
+        #expect(decoded.cephCluster.controller.optionalClusterNetwork == nil)
+        #expect(try throughEnvelope(DesiredStateMessage(syncId: "s", vms: [])).optionalCephCluster == nil)
+
+        // An agent must not guess whether it is to create a cluster.
+        for change: (inout DesiredCephCluster) -> Void in [
+            { $0.clearFsid() }, { $0.fsid = "../etc" }, { $0.controller.clearNeedsBootstrap() },
+        ] {
+            var malformed = desired
+            change(&malformed)
+            #expect(throws: AgentProtocolDecodeError.self) {
+                try throughEnvelope(DesiredStateMessage(syncId: "s", vms: [], cephCluster: malformed))
+            }
+        }
+
+        var report = ObservedStateReport(agentId: UUID().uuidString, vms: [], resources: Fixtures.resources)
+        report.cephCluster = ObservedCephCluster(
+            clusterId: desired.clusterID, observedGeneration: 3, hostname: "node-1",
+            controller: ObservedCephController(
+                fsid: desired.fsid, orchestratorKey: "ssh-ed25519 AAAA", monEndpoints: ["v2:10.0.0.1:3300"]))
+        let observed = try MessageEnvelope(message: report).decode(as: ObservedStateReport.self)
+        #expect(observed.optionalCephCluster == report.cephCluster)
+        #expect(observed.cephCluster.controller.optionalStatus == nil)
+    }
+
     @Test("The current desired schema requires every authoritative collection")
     func desiredStateRequiresCurrentCollections() throws {
         for clear: (inout DesiredStateMessage) -> Void in [

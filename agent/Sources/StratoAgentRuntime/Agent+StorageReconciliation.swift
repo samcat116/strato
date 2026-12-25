@@ -33,10 +33,12 @@ extension Agent {
             try await volumeReconcileDetach(item)
         case .throttle:
             try await volumeReconcileThrottle(item)
-        case .adopt, .boot, .pause, .resume, .shutdown, .export, .reboot, .restore,
+        case .restore:
+            try await volumeReconcileRestore(item)
+        case .adopt, .boot, .pause, .resume, .shutdown, .export, .reboot,
             .reconfigureNetworks, .convergeGuestConfig:
-            // A volume has no run state, nowhere to be exported to, and no
-            // edges to apply; the planner never emits these.
+            // A volume has no run state and nowhere to be exported to; the
+            // planner never emits these.
             throw ConvergenceError.unsupported("step \(step) is not applicable to a volume")
         }
     }
@@ -89,7 +91,8 @@ extension Agent {
             // The control plane refuses this at admission; the agent refuses it
             // again because a level-triggered entry outlives the request that
             // made it, and the volume may have been attached since.
-            if desired.hasCapture, desired.capture.hasAttachedVmID {
+            // An RBD snapshot freezes one moment under a writing guest.
+            if desired.optionalVolumeStorage ?? .local == .local, desired.hasCapture, desired.capture.hasAttachedVmID {
                 let holderID = desired.capture.attachedVmID
                 guard let service = getHypervisorServiceForVM(vmId: holderID),
                     let status = try? await service.getVMStatus(vmId: holderID),
@@ -276,11 +279,26 @@ extension Agent {
             throw ConvergenceError.unsupported("snapshot export requires an export target")
         }
         try requireWritableSnapshotInventory()
+        if desired.kind == .volumeSnapshot, desired.export.hasVolume {
+            let backend = try await requireStorageBackend(
+                volumeId: desired.parentID, volumeStorage: desired.optionalVolumeStorage)
+            let result = try await volumeSnapshotTransfer().export(
+                volumeId: desired.parentID, snapshotId: desired.snapshotID,
+                baseSnapshotId: desired.export.volume.optionalBaseSnapshotID, from: backend)
+            snapshotRecords[try UUID(protocolString: desired.snapshotID)]?.exported = true
+            persistSnapshotRecords()
+            logger.info(
+                "Volume snapshot exported",
+                metadata: [
+                    "snapshotId": .string(desired.snapshotID),
+                    "volumeId": .string(desired.parentID),
+                    "files": .stringConvertible(result.partCount),
+                    "incremental": .stringConvertible(result.incremental),
+                ])
+            return
+        }
         guard desired.kind == .sandboxSnapshot else {
-            // A VM checkpoint lives inside disks it does not own, and volume
-            // snapshots have no off-node upload path yet (a filesystem one is
-            // a standalone qcow2 since STR-375, an RBD one lives in the pool).
-            // Permanent, so
+            // A VM checkpoint lives inside disks it does not own. Permanent, so
             // the control plane degrades the artifact with the reason instead
             // of retrying an impossibility.
             throw ConvergenceError.unsupported(
@@ -303,6 +321,14 @@ extension Agent {
                 "parentId": .string(desired.parentID),
                 "artifacts": .stringConvertible(export.uploads.values.count),
             ])
+    }
+
+    func volumeSnapshotTransfer() -> VolumeSnapshotTransfer {
+        let transport = makeMTLSArtifactDownloader()
+        return VolumeSnapshotTransfer(
+            controlPlaneBaseURL: controlPlaneHTTPBase,
+            downloadFile: { url, path in try await transport.downloadSnapshotArtifact(url: url, to: path) },
+            uploadFile: { url, path in try await transport.uploadFile(url: url, fromFile: path) })
     }
 
     /// Refuse to converge snapshot work while the record file is unreadable.
@@ -437,8 +463,14 @@ extension Agent {
         let attachment: DiskAttachment
         switch desired.hasSource ? desired.source.kind : DesiredVolumeSource.blank {
         case DesiredVolumeSource.clone:
+            if desired.source.hasSnapshotExportID {
+                let source = try await volumeSnapshotTransfer().source(volumeId: item.id)
+                attachment = try await backend.createVolume(volumeId: item.id, format: format, from: source)
+                break
+            }
             guard desired.source.hasSourceVolumeID else {
-                throw ConvergenceError.unsupported("clone source volume id missing")
+                throw ConvergenceError.unsupported(
+                    "this volume's data is not on this host, and what it was created from is gone")
             }
             let sourceId = desired.source.sourceVolumeID
             // The control plane guarantees the source is on this agent, so the
@@ -457,7 +489,9 @@ extension Agent {
                 throw ConvergenceError.sourceNotReady(
                     "source volume \(sourceId) is not present on this agent yet")
             }
-            if let holder = recordedVolumeAttachments()[sourceId] {
+            // Copying a file needs its writer stopped. A Ceph clone starts from
+            // an RBD snapshot, which doesn't.
+            if desired.storage == .local, let holder = recordedVolumeAttachments()[sourceId] {
                 guard desired.source.hasSourceVmID && desired.source.sourceVmID == holder.vmId else {
                     throw ConvergenceError.sourceNotReady(
                         "source volume \(sourceId) is attached to VM \(holder.vmId), but its declared source VM lane has not converged"
@@ -479,12 +513,27 @@ extension Agent {
                 throw ConvergenceError.unsupported(
                     "image create strategy requires image info and an artifact kind")
             }
-            attachment = try await backend.createVolumeFromImage(
-                volumeId: item.id, imageInfo: desired.source.imageInfo, format: format,
-                artifactKind: desired.source.artifactKind)
-        default:
+            if desired.source.hasImageBaseVolumeID, let ceph = backend as? any CephStorageBackend {
+                let baseID = desired.source.imageBaseVolumeID
+                guard let clone = try await ceph.cloneImageBase(baseVolumeId: baseID, targetVolumeId: item.id)
+                else {
+                    // Another agent may be importing it. The control plane stops
+                    // naming the base when its import fails, and this volume
+                    // then imports the image itself.
+                    throw ConvergenceError.sourceNotReady(
+                        "the image's base \(baseID) is not in the Ceph pool yet")
+                }
+                attachment = clone
+            } else {
+                attachment = try await backend.createVolumeFromImage(
+                    volumeId: item.id, imageInfo: desired.source.imageInfo, format: format,
+                    artifactKind: desired.source.artifactKind)
+            }
+        case DesiredVolumeSource.blank:
             attachment = try await backend.createVolume(
                 volumeId: item.id, sizeBytes: desired.sizeBytes, format: format)
+        default:
+            throw ConvergenceError.unsupported("unknown volume source '\(desired.source.kind)'")
         }
 
         // A cloned or image-backed volume inherits the source's size. It may be
@@ -653,6 +702,39 @@ extension Agent {
         volumeSizes[item.id] = desired.sizeBytes
     }
 
+    /// Puts a volume back to one of its snapshots (STR-12). The work item holds
+    /// the lane of the VM that the volume is attached to, so that VM can't start
+    /// before this ends. If it fails, the VM's own boot check keeps it stopped.
+    func volumeReconcileRestore(_ item: ReconcileWorkItem) async throws {
+        guard let desired = item.desiredVolume, desired.hasRestore else {
+            throw ConvergenceError.unsupported("volume restore requires a snapshot")
+        }
+        let backend = try await requireStorageBackend(volumeId: item.id, desired: desired)
+        guard let disk = try await backend.inspectVolume(volumeId: item.id) else {
+            throw ConvergenceError.sourceNotReady("volume \(item.id) is not present on this agent")
+        }
+        if let holder = recordedVolumeAttachments()[item.id] {
+            guard let service = getHypervisorServiceForVM(vmId: holder.vmId),
+                let status = try? await service.getVMStatus(vmId: holder.vmId),
+                status == .shutdown || status == .created
+            else {
+                throw ConvergenceError.blocked(
+                    "refusing to restore volume \(item.id): it is attached to VM \(holder.vmId), "
+                        + "which is not confirmed shut down")
+            }
+        }
+        // Even a failed restore may have changed the size.
+        defer { volumeSizes.removeValue(forKey: item.id) }
+        try await backend.restoreSnapshot(
+            volumeId: item.id, snapshotId: desired.restore.snapshotID, attachment: disk,
+            sizeBytes: desired.sizeBytes, generation: desired.restore.generation)
+        logger.info(
+            "Volume restored from a snapshot",
+            metadata: [
+                "volumeId": .string(item.id), "snapshotId": .string(desired.restore.snapshotID),
+            ])
+    }
+
     func volumeReconcileDelete(_ item: ReconcileWorkItem) async throws {
         let backend = try await requireStorageBackend(
             volumeId: item.id, desired: item.desiredVolume)
@@ -664,9 +746,22 @@ extension Agent {
                 volumeId: item.id, vmId: attachment.vmId, deviceName: attachment.deviceName)
         }
         try await backend.deleteVolume(volumeId: item.id)
+        forgetSnapshots(ofVolume: item.id)
         volumeSizes.removeValue(forKey: item.id)
         volumeCommittedSizes.removeValue(forKey: item.id)
         logger.info("Volume removed from this host", metadata: ["volumeId": .string(item.id)])
+    }
+
+    /// Every backend deletes a volume's snapshots with it. Records left behind
+    /// would come back as tombstoned teardowns on every sync, and a few of them
+    /// are enough for `TeardownGuard` to refuse them all for good.
+    private func forgetSnapshots(ofVolume volumeId: String) {
+        let kept = snapshotRecords.filter { _, record in
+            record.kind != .volumeSnapshot || record.parentId != UUID(uuidString: volumeId)
+        }
+        guard kept.count != snapshotRecords.count else { return }
+        snapshotRecords = kept
+        persistSnapshotRecords()
     }
 
     func volumeReconcileAttach(_ item: ReconcileWorkItem) async throws {

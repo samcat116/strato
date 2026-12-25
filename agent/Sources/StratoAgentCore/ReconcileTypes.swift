@@ -107,6 +107,9 @@ public struct ObservedVolumeFacts: Equatable, Sendable {
     public let ioLimits: VolumeIOLimits?
     /// Measured live rate used only for operator telemetry.
     public let ioObservedRate: VolumeIOObservedRate?
+    /// The restore that the volume's data last went through. Nil when nothing
+    /// asked for a restore, or the record could not be read.
+    public let restoredGeneration: Int64?
 
     public init(
         attachment: DiskAttachment,
@@ -114,7 +117,8 @@ public struct ObservedVolumeFacts: Equatable, Sendable {
         attachedVMId: String? = nil,
         deviceName: String? = nil,
         ioLimits: VolumeIOLimits? = nil,
-        ioObservedRate: VolumeIOObservedRate? = nil
+        ioObservedRate: VolumeIOObservedRate? = nil,
+        restoredGeneration: Int64? = nil
     ) {
         self.attachment = attachment
         self.sizeBytes = sizeBytes
@@ -122,6 +126,12 @@ public struct ObservedVolumeFacts: Equatable, Sendable {
         self.deviceName = deviceName
         self.ioLimits = ioLimits
         self.ioObservedRate = ioObservedRate
+        self.restoredGeneration = restoredGeneration
+    }
+
+    /// Whether `desired` asks for a restore that this volume has not finished.
+    public func owesRestore(to desired: DesiredVolumeState) -> Bool {
+        desired.hasRestore && (restoredGeneration ?? 0) < desired.restore.generation
     }
 }
 
@@ -136,9 +146,9 @@ public struct ObservedVolumeFacts: Equatable, Sendable {
 /// level-triggered sync retries the boot after volume convergence changes, with
 /// no new VM mutation and no attempt burned.
 public enum VMBootVolumeDependency {
-    /// Returns why `spec` is not safe to boot, or nil once its one canonical
-    /// boot volume is present, attached to `vmId`, and at the admitted desired
-    /// virtual size. The control plane normalizes a larger source image and
+    /// Returns why `spec` is not safe to boot, or nil once none of its volumes
+    /// waits for a restore and its one canonical boot volume is present,
+    /// attached to `vmId`, and at the admitted desired virtual size. The control plane normalizes a larger source image and
     /// reserves its excess before sending the new desired size, so equality is
     /// also the proof that materialized-size admission completed.
     public static func pendingReason(
@@ -170,6 +180,13 @@ public enum VMBootVolumeDependency {
         guard observed.attachedVMId == vmId, observed.deviceName == bootVolume.deviceName else {
             return
                 "managed boot volume \(volumeId) is not yet attached to VM \(vmId) as \(bootVolume.deviceName)"
+        }
+        // A guest that starts on a half restored volume would corrupt it.
+        for volume in spec.volumes.values {
+            guard let desired = desiredVolumes[volume.volumeID],
+                observedVolumes[volume.volumeID]?.owesRestore(to: desired) == true
+            else { continue }
+            return "volume \(volume.volumeID) of VM \(vmId) is still being restored from a snapshot"
         }
         return nil
     }
@@ -471,6 +488,9 @@ public struct ReconcileWorkItem: Sendable {
         case .volumeSnapshot, .vmCheckpoint, .sandboxSnapshot:
             let own = "snapshot/" + id
             guard let entry = desiredSnapshot else { return [own] }
+            // Exporting a volume snapshot can take hours, and only reads bytes
+            // that never change. The volume stays usable meanwhile.
+            if entry.kind == .volumeSnapshot, steps == [.export] { return [own] }
             return [own, Self.lane(kind: entry.kind.parentKind, id: entry.parentID)]
         case .unspecified, .UNRECOGNIZED:
             preconditionFailure("Reconciliation requires a validated workload kind")

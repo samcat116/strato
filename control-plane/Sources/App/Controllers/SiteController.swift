@@ -316,6 +316,8 @@ struct SiteController: RouteCollection {
             }
             try await site.save(on: db)
         }
+        // Ceph gets new hosts and disks only while the site is active.
+        _ = try await ManagedCephCluster.replan(siteID: site.requireID(), on: req.db)
 
         // Topology authority may have moved. The save above advanced the
         // site's network-controller epoch if it did (a database trigger,
@@ -486,6 +488,7 @@ struct SiteController: RouteCollection {
                             "Agent hosts \(hostedSandboxes) sandbox(es); delete them before changing its site")
                 }
                 try await VMMigration.requireNoneActive(on: agent, before: "changing its site", db: db)
+                try await ManagedCephCluster.requireNoPart(of: agent, before: "changing its site", on: db)
                 try await SiteUplinkService.assertCanJoin(site, agentID: agentId, on: db)
             }
 
