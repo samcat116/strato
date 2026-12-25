@@ -55,7 +55,7 @@ export function OpenPortDialog({
         label="Port"
         hint={
           settings.data?.sharedAddress
-            ? "Your browser shows one preview at a time. Opening another port replaces the one you have open."
+            ? "Your browser shows one preview at a time. Close the pages of the last one first, because they could reach this one."
             : "The port the server listens on inside the sandbox."
         }
       >

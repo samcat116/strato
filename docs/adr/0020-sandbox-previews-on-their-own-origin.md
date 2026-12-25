@@ -57,8 +57,11 @@ change something or open a WebSocket must come from Strato's own pages.
 - A preview needs setup: DNS, a certificate and a route, or a spare port. Until
   then `strato sandbox forward` covers the same need from a terminal.
 - With one address for all, previews can read what an earlier one stored after
-  it was opened, and only one is visible at a time. The documentation recommends
-  the wildcard.
+  it was opened, and only one is visible at a time. A page that stays open while
+  its visitor opens another sandbox can use that sandbox's preview as the
+  visitor: both have one origin, so nothing in a request tells them apart, and
+  clearing storage does not stop a page that runs. The documentation warns of
+  this and recommends the wildcard.
 - A page on a sibling host name can still *set* cookies for the shared parent
   domain, and so sign a visitor out of Strato or into another account. A
   separate domain for previews prevents it.

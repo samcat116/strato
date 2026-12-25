@@ -182,15 +182,21 @@ struct SandboxPreviewTests {
         ]
         try await PreviewFixture.run(origin: "https://*.previews.test", servers: servers) { fixture in
             let id = try fixture.streams.sandboxID()
-            func request(_ port: Int) async throws -> String {
-                "GET / HTTP/1.1\nHost: \(port)-\(id).previews.test\n"
-                    + "X-Strato-Preview-Token: \(try await fixture.open(port: port).token)\n\n"
+            func request(_ port: Int, body: String = "") async throws -> String {
+                "POST / HTTP/1.1\nHost: \(port)-\(id).previews.test\nContent-Length: \(body.utf8.count)\n"
+                    + "X-Strato-Preview-Token: \(try await fixture.open(port: port).token)\n\n\(body)"
             }
             let response = try await fixture.send(request(3000))
             #expect(response.body.utf8.count == 5_000_000)
 
             let partial = try await fixture.send(request(3001), until: "event")
             #expect(partial.body == "event")
+            try await expectEventually { await fixture.streams.app.sandboxStreams.openStreams == 0 }
+
+            // Also in the middle of an upload that the server does not take.
+            let upload = String(repeating: "u", count: 4 * SandboxStreamLimits.window)
+            let stuck = try await fixture.send(request(3001, body: upload), until: "event")
+            #expect(stuck.body == "event")
             try await expectEventually { await fixture.streams.app.sandboxStreams.openStreams == 0 }
         }
     }
@@ -395,6 +401,17 @@ struct SandboxPreviewPartsTests {
             ("https://example.com/", "https://example.com/"),
         ] {
             #expect(rewritten(["Location": location])["location"] == [expected])
+        }
+
+        // A server on its scheme's own port leaves the port out.
+        let web = SandboxPreviewRewriting(
+            target: SandboxPreviewTarget(sandboxID: id, port: 80), origin: "https://p.test")
+        for (location, expected) in [
+            ("http://localhost/login", "https://p.test/login"), ("http://localhost:80/", "https://p.test/"),
+            ("https://localhost/", "https://localhost/"),
+        ] {
+            let head = HTTPMessageHead(startLine: "HTTP/1.1 302 Found", headers: ["Location": location])
+            #expect(web.response(head).headers["location"] == [expected])
         }
     }
 

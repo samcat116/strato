@@ -91,9 +91,9 @@ struct SandboxPreviewRewriting: Sendable {
     /// the browser can follow.
     private func publicLocation(_ location: String) -> String {
         guard let url = URLComponents(string: location), let host = url.host?.lowercased(),
-            ["localhost", "127.0.0.1", "0.0.0.0", "[::1]"].contains(host), url.port == Int(target.port),
-            let scheme = url.scheme, let end = location.range(of: "://")?.upperBound,
-            ["http", "https"].contains(scheme.lowercased())
+            ["localhost", "127.0.0.1", "0.0.0.0", "[::1]"].contains(host),
+            let defaultPort = ["http": 80, "https": 443][url.scheme?.lowercased()],
+            url.port ?? defaultPort == Int(target.port), let end = location.range(of: "://")?.upperBound
         else { return location }
         return origin + location[end...].drop { $0 != "/" && $0 != "?" && $0 != "#" }
     }

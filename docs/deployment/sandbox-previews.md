@@ -23,6 +23,14 @@ two forms:
 Use the first form when you can. The second is for places where only one host
 name has a certificate, such as Tailscale Serve.
 
+::: warning One address does not separate sandboxes
+To the browser, all previews at one address are the same site. A page of one
+sandbox that is still open when you open a preview of another can send requests
+to the second one, and read the answers, with your access. Strato itself stays
+out of its reach. Close a preview's pages before you open the next, and use this
+form only if you trust what runs in all the sandboxes you open.
+:::
+
 ::: tip Use a domain that Strato is not under
 What runs in a sandbox is not trusted, and browsers relax some rules between
 host names under one domain. Strato refuses requests that pages at other

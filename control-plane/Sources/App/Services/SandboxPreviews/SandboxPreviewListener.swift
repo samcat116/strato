@@ -170,6 +170,9 @@ private struct SandboxPreviewExchange: Sendable {
         _ head: HTTPMessageHead, rest: ByteBuffer, of fromClient: ClientBytes, to stream: SandboxStream,
         _ rewriting: SandboxPreviewRewriting
     ) async {
+        // A client that leaves is noticed even while a server that takes
+        // nothing holds up `send`.
+        channel.closeFuture.whenComplete { _ in Task { await stream.close() } }
         let response = Task { await self.respond(from: stream, to: head, rewriting) }
         var isListening = true
         func send(_ bytes: ByteBuffer) async {
