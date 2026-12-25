@@ -53,10 +53,12 @@ public actor MockStorageBackend: StorageBackend {
     private struct Metadata: Codable {
         var volumes: [String: MockVolume]
         var snapshots: [String]
+        var restores: [String: Int64]?
     }
 
     private var volumes: [String: MockVolume] = [:]
     private var snapshots: Set<String> = []
+    private var restores: [String: Int64] = [:]
 
     public init(logger: Logger, volumeStoragePath: String? = nil, metadataPath: String? = nil) {
         self.logger = logger
@@ -72,6 +74,7 @@ public actor MockStorageBackend: StorageBackend {
             let loaded = try JSONDecoder().decode(Metadata.self, from: data)
             volumes = loaded.volumes
             snapshots = Set(loaded.snapshots)
+            restores = loaded.restores ?? [:]
             // Bind the count first: the logger's metadata is an autoclosure, and
             // actor-isolated state cannot be read from one during init.
             let recovered = loaded.volumes.count
@@ -97,7 +100,8 @@ public actor MockStorageBackend: StorageBackend {
             if !directory.isEmpty {
                 try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
             }
-            let data = try JSONEncoder().encode(Metadata(volumes: volumes, snapshots: Array(snapshots)))
+            let data = try JSONEncoder().encode(
+                Metadata(volumes: volumes, snapshots: Array(snapshots), restores: restores))
             // Atomic, so a crash mid-write cannot leave a truncated file.
             try data.write(to: URL(fileURLWithPath: metadataPath), options: .atomic)
         } catch {
@@ -204,6 +208,51 @@ public actor MockStorageBackend: StorageBackend {
             metadata: ["volumeId": .string(volumeId), "snapshotId": .string(snapshotId)])
         snapshots.remove(snapshotPath(volumeId: volumeId, snapshotId: snapshotId))  // idempotent
         persist()
+    }
+
+    public func restoreSnapshot(
+        volumeId: String, snapshotId: String, attachment _: DiskAttachment, sizeBytes _: Int64, generation: Int64
+    ) async throws {
+        guard snapshots.contains(snapshotPath(volumeId: volumeId, snapshotId: snapshotId)) else {
+            throw StorageBackendError.restoreFailed("snapshot \(snapshotId) is not on this host")
+        }
+        logger.info(
+            "Restoring mock snapshot (mock mode)",
+            metadata: ["volumeId": .string(volumeId), "snapshotId": .string(snapshotId)])
+        restores[volumeId] = max(generation, restores[volumeId] ?? 0)
+        persist()
+    }
+
+    public func restoredGeneration(volumeId: String) async throws -> Int64 { restores[volumeId] ?? 0 }
+
+    /// Exports what the snapshot of an empty volume would be: one file that holds
+    /// only the volume's size.
+    public func exportSnapshot(
+        volumeId: String, snapshotId: String, baseSnapshotId _: String?,
+        deliver: @escaping (_ path: String, _ number: Int) async throws -> Void
+    ) async throws -> SnapshotExportResult {
+        guard let volume = volumes[volumeId],
+            snapshots.contains(snapshotPath(volumeId: volumeId, snapshotId: snapshotId))
+        else {
+            throw StorageBackendError.exportFailed("snapshot \(snapshotId) is not on this host")
+        }
+        logger.info(
+            "Exporting mock snapshot (mock mode)",
+            metadata: ["volumeId": .string(volumeId), "snapshotId": .string(snapshotId)])
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("strato-mock-export-\(UUID().uuidString)").path
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let writer = RBDDiffPartWriter(directory: directory, partBytes: .max, deliver: deliver)
+        writer.setVolumeSize(UInt64(volume.sizeBytes))
+        try await writer.finish()
+        return SnapshotExportResult(partCount: writer.partCount, incremental: false)
+    }
+
+    public func createVolume(
+        volumeId: String, format: DiskFormat, from export: ExportedSnapshotSource
+    ) async throws -> DiskAttachment {
+        try await createVolume(volumeId: volumeId, sizeBytes: export.volumeSizeBytes, format: format)
     }
 
     // MARK: - Clone / info

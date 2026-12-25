@@ -119,17 +119,17 @@ enum ImageObjectCleanup {
         return intent
     }
 
-    /// Records the intent to delete a key no row names any more, no earlier
-    /// than `delaySeconds` from now.
+    /// Records the intent to delete a key no row names any more, or everything
+    /// under a prefix, no earlier than `delaySeconds` from now.
     static func recordKeyDeletion(
-        key: String, delaySeconds: Int, on db: any Database
+        key: String, isPrefix: Bool = false, delaySeconds: Int, on db: any Database
     ) async throws -> Intent {
         let sql = try requireSQL(db)
         guard
             let intent = try await sql.raw(
                 """
                 INSERT INTO image_object_deletions (id, object_key, is_prefix, next_attempt_at)
-                VALUES (\(bind: UUID()), \(bind: key), false,
+                VALUES (\(bind: UUID()), \(bind: key), \(bind: isPrefix),
                         now() + (\(bind: delaySeconds) * interval '1 second'))
                 RETURNING id, object_key AS "key", is_prefix AS "isPrefix", attempts
                 """
@@ -138,6 +138,33 @@ enum ImageObjectCleanup {
             throw ImageError.storageFailed("Could not record image byte cleanup for \(key)")
         }
         return intent
+    }
+
+    /// Settles an intent that was recorded before its key was written, because
+    /// a row names the key now. Run in the transaction that writes that row.
+    /// False when the intent is due: the bytes may already be gone.
+    static func keepObject(of intent: Intent, on db: any Database) async throws -> Bool {
+        try await requireSQL(db).raw(
+            """
+            DELETE FROM image_object_deletions
+            WHERE id = \(bind: intent.id) AND next_attempt_at > now() AND claimed_until IS NULL
+            RETURNING id
+            """
+        ).first() != nil
+    }
+
+    /// Carries out such an intent early, once nothing writes its key any more.
+    static func discardObject(of intent: Intent, app: Application) async {
+        do {
+            try await requireSQL(app.db).raw(
+                "UPDATE image_object_deletions SET next_attempt_at = now() WHERE id = \(bind: intent.id)"
+            ).run()
+        } catch {
+            app.logger.warning(
+                "Image byte cleanup could not be brought forward; it runs when it is due: \(error)",
+                metadata: ["object_key": .string(intent.key)])
+        }
+        await attempt([intent], app: app)
     }
 
     // MARK: - Attempting cleanup

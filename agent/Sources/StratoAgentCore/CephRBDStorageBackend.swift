@@ -22,7 +22,29 @@ public actor CephRBDStorageBackend: CephStorageBackend {
     private static let importImagePrefix = "strato-import-"
     private static let cloneImagePrefix = "strato-clone-"
     private static let cloneMarkerImagePrefix = "strato-clone-marker-"
+    /// The marker of a clone that is being removed. Once the clone is gone, only
+    /// this name says that its source may still hold a snapshot for it.
+    private static let releasedMarkerImagePrefix = "strato-released-marker-"
     private static let cloneSourceMetadataKey = "strato.clone-source-volume"
+    private static let restoreMetadataKey = "strato.restored-generation"
+    /// A deleted image whose clones still read from it. Nothing refers to it by
+    /// name any more; the deletion of its last clone removes it.
+    static let retiredImagePrefix = "strato-retired-"
+    /// A clone with more ancestors than this becomes a full copy. Each one adds a
+    /// lookup to reads of unchanged blocks, krbd stops at 16, and a chain of
+    /// cloned and deleted volumes would keep every one of them in the pool.
+    static let maximumAncestors = 5
+    /// How large one file of an exported snapshot becomes. A host needs this much
+    /// free space to export or import, and a failed transfer repeats this much.
+    public static let exportPartBytes = 256 << 20
+    /// How long `rbd export-diff` may look for changed blocks without finding one.
+    private static let exportStallTimeout: Duration = .seconds(1800)
+    /// The protected snapshot that an image base's clones are made from.
+    static let imageBaseSnapshot = "strato-base"
+    /// Format 2 clones give the clone and its parent `operations` features,
+    /// which `validatedImageSize` refuses. A cluster chooses them by itself once
+    /// `require-min-compat-client` is mimic or later.
+    private static let cloneFormatArguments = ["--rbd-default-clone-format", "1"]
 
     private let logger: Logger
     private var configuration: CephVolumeStorage
@@ -31,12 +53,20 @@ public actor CephRBDStorageBackend: CephStorageBackend {
     private let virshPath: String
     private let qemuImgPath: String
     private let clientRoot: String
+    /// Has room for whole disk images.
+    private let scratchDirectory: URL
+    private let exportPartBytes: Int
     private let runSubprocess: SubprocessRunner
     private var isPrepared = false
     private var isLibvirtSecretPrepared = false
     private var isRevoked = false
     private var activeOperations = 0
+    /// The markers of the commands that are changing an image right now.
+    private var runningMutations: Set<String> = []
     private var revocationWaiters: [CheckedContinuation<Void, Never>] = []
+    /// Shared by the volumes that clone one image base at the same time, so
+    /// that only one of them makes its snapshot.
+    private var imageBasePreparations: [String: Task<Bool, any Error>] = [:]
 
     public init(
         logger: Logger,
@@ -46,8 +76,11 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         virshPath: String = defaultVirshPath,
         qemuImgPath: String = FileSystemStorageBackend.defaultQemuImgPath,
         clientRoot: String = defaultClientRoot,
+        scratchDirectory: URL = FileManager.default.temporaryDirectory,
+        exportPartBytes: Int = CephRBDStorageBackend.exportPartBytes,
         runSubprocess: @escaping SubprocessRunner = SubprocessBudget.run
     ) {
+        self.exportPartBytes = exportPartBytes
         self.logger = logger
         self.configuration = configuration
         self.imageSource = imageSource
@@ -55,6 +88,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         self.virshPath = virshPath
         self.qemuImgPath = qemuImgPath
         self.clientRoot = clientRoot
+        self.scratchDirectory = scratchDirectory
         self.runSubprocess = runSubprocess
     }
 
@@ -173,7 +207,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         let source = try await imageSource.localImagePath(for: imageInfo, kind: artifactKind)
         let imported: ImportedDiskImageValidation.PreparedImage
         do {
-            imported = try ImportedDiskImageValidation.prepare(filePath: source)
+            imported = try ImportedDiskImageValidation.prepare(filePath: source, scratchDirectory: scratchDirectory)
         } catch {
             throw StorageBackendError.createFailed("Image import validation failed: \(error.localizedDescription)")
         }
@@ -213,6 +247,41 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         return finalAttachment
     }
 
+    public func cloneImageBase(
+        baseVolumeId: String, targetVolumeId: String
+    ) async throws -> DiskAttachment? {
+        try beginOperation()
+        defer { endOperation() }
+        try await prepareClient()
+        let target = try attachment(volumeId: targetVolumeId)
+        if try await imageExists(target) { return target }
+        let base = try attachment(volumeId: baseVolumeId)
+        guard try await prepareImageBase(base) else { return nil }
+
+        // Cloned under a staging name for the same reason an import is: a
+        // client that dies halfway must not leave a partial image that
+        // inventory reports as the volume.
+        let staging = try attachment(
+            image: Self.temporaryImageName(prefix: Self.importImagePrefix, volumeId: targetVolumeId))
+        try await removeImageIfPresent(staging, operation: "rbd clone staging cleanup")
+        let clone = try await runRBD(
+            [
+                "clone", "\(coordinate(for: base))@\(Self.imageBaseSnapshot)", coordinate(for: staging),
+                "--image-feature", "layering",
+                "--image-feature", "exclusive-lock",
+            ] + Self.cloneFormatArguments)
+        // The base can be retired between the check above and the clone.
+        if clone.terminationStatus != 0, Self.isNotFound(clone) { return nil }
+        try requireSuccess(clone, operation: "rbd clone", error: StorageBackendError.createFailed)
+        try await publish(
+            staging: staging, as: target, operation: "rbd clone publish",
+            error: StorageBackendError.createFailed)
+        logger.info(
+            "Ceph RBD volume cloned from its image",
+            metadata: ["volumeId": .string(targetVolumeId), "imageBaseId": .string(baseVolumeId)])
+        return target
+    }
+
     public func deleteVolume(volumeId: String) async throws {
         try beginOperation()
         defer { endOperation() }
@@ -222,24 +291,16 @@ public actor CephRBDStorageBackend: CephStorageBackend {
             image: Self.temporaryImageName(prefix: Self.importImagePrefix, volumeId: volumeId))
         let cloneStaging = try attachment(
             image: Self.temporaryImageName(prefix: Self.cloneImagePrefix, volumeId: volumeId))
-        let cloneMarker = try attachment(
-            image: Self.temporaryImageName(prefix: Self.cloneMarkerImagePrefix, volumeId: volumeId))
-        let cloneSource = try await cloneSourceVolumeId(from: cloneMarker)
 
         // A delete authorizes every deterministic image created on behalf of
         // this target, including work that crashed before the final `rbd mv`.
         // Remove the child first so its protected parent snapshot can then be
         // unprotected without a dependency.
-        for image in [cloneStaging, importStaging, final] {
+        for image in [cloneStaging, importStaging] {
             try await purgeAndRemoveImage(image, operation: "rbd delete")
         }
-        if let cloneSource {
-            let source = try attachment(volumeId: cloneSource.uuidString)
-            let snapshot = try Self.temporaryImageName(
-                prefix: Self.cloneImagePrefix, volumeId: volumeId)
-            try await removeCloneSnapshot("\(coordinate(for: source))@\(snapshot)")
-        }
-        try await purgeAndRemoveImage(cloneMarker, operation: "rbd clone marker delete")
+        try await removeOrRetire(final, volumeId: volumeId)
+        await removeUnusedRetiredImages()
         logger.info("Ceph RBD volume removed", metadata: ["volumeId": .string(volumeId)])
     }
 
@@ -294,10 +355,187 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         let disk = try attachment(volumeId: volumeId)
         let snapshot = try Self.snapshotName(snapshotId: snapshotId)
         let result = try await runRBD(["snap", "rm", "\(coordinate(for: disk))@\(snapshot)"])
-        if result.terminationStatus != 0, !Self.isNotFound(result) {
+        guard result.terminationStatus != 0 else { return }
+        guard Self.isNotFound(result) else {
             throw sanitizedFailure(
-                result, operation: "rbd snap rm", error: StorageBackendError.snapshotFailed)
+                result, operation: "rbd snap rm", error: StorageBackendError.deleteFailed)
         }
+        try await finishSnapshotRemoval(snapshot, of: disk)
+    }
+
+    /// Frees what a stopped `rbd snap rm` left.
+    ///
+    /// `rbd` first moves the snapshot to the image's trash and then frees its
+    /// objects. If it stops in between, the name is gone but the space is not.
+    private func finishSnapshotRemoval(_ snapshot: String, of image: DiskAttachment) async throws {
+        for leftover in try await snapshots(of: image, includingTrash: true) ?? []
+        where leftover.trashedName == snapshot {
+            let remove = try await runRBD([
+                "snap", "rm", "--snap-id", String(leftover.id), coordinate(for: image),
+            ])
+            guard remove.terminationStatus == 0 || Self.isNotFound(remove) else {
+                throw sanitizedFailure(
+                    remove, operation: "rbd snap rm", error: StorageBackendError.deleteFailed)
+            }
+        }
+    }
+
+    public func restoreSnapshot(
+        volumeId: String, snapshotId: String, attachment: DiskAttachment, sizeBytes: Int64, generation: Int64
+    ) async throws {
+        try beginOperation()
+        defer { endOperation() }
+        try validate(attachment: attachment)
+        guard image(of: attachment) == (try Self.imageName(volumeId: volumeId)) else {
+            throw StorageBackendError.restoreFailed("the attachment does not match the requested volume")
+        }
+        try await prepareClient()
+        guard try await recordedRestore(volumeId: volumeId, on: attachment) < generation else { return }
+        let snapshot = try Self.snapshotName(snapshotId: snapshotId)
+        guard let found = try await snapshots(of: attachment)?.first(where: { $0.name == snapshot }) else {
+            throw StorageBackendError.restoreFailed("snapshot \(snapshotId) is not in the Ceph pool")
+        }
+        let coordinate = coordinate(for: attachment)
+        // A rollback also takes back the size that the volume had.
+        let rollback = try await runRBD(
+            ["snap", "rollback", "--no-progress", "\(coordinate)@\(snapshot)"], budget: .imageWork(bytes: found.size))
+        try requireSuccess(
+            rollback, operation: "rbd snap rollback", error: StorageBackendError.restoreFailed)
+        if found.size < sizeBytes {
+            let resize = try await runRBD(["resize", coordinate, "--size", Self.sizeArgument(bytes: sizeBytes)])
+            try requireSuccess(resize, operation: "rbd resize", error: StorageBackendError.restoreFailed)
+        }
+        let record = try await runRBD([
+            "image-meta", "set", coordinate, Self.restoreMetadataKey, "\(volumeId.lowercased()) \(generation)",
+        ])
+        try requireSuccess(record, operation: "rbd restore record", error: StorageBackendError.restoreFailed)
+    }
+
+    public func exportSnapshot(
+        volumeId: String, snapshotId: String, baseSnapshotId: String?,
+        deliver: @escaping (_ path: String, _ number: Int) async throws -> Void
+    ) async throws -> SnapshotExportResult {
+        try beginOperation()
+        defer { endOperation() }
+        try await prepareClient()
+        let disk = try attachment(volumeId: volumeId)
+        let name = try Self.snapshotName(snapshotId: snapshotId)
+        let snapshots = try await snapshots(of: disk) ?? []
+        guard let snapshot = snapshots.first(where: { $0.name == name }) else {
+            throw StorageBackendError.exportFailed("snapshot \(snapshotId) is not in the Ceph pool")
+        }
+        // `rbd` can only compare a snapshot with an earlier one, and two that
+        // were asked for at the same time may have been taken in either order.
+        let baseName = try baseSnapshotId.map(Self.snapshotName(snapshotId:))
+        let base = snapshots.first { $0.name == baseName && $0.id < snapshot.id }
+
+        let directory = try emptyStagingDirectory("strato-rbd-export-\(snapshotId.lowercased())")
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let writer = RBDDiffPartWriter(directory: directory, partBytes: exportPartBytes, deliver: deliver)
+        var reader = RBDDiffReader()
+        let result = try await ProcessRunner.runReading(
+            executableURL: URL(fileURLWithPath: rbdPath),
+            arguments: clientArguments + ["export-diff", "--no-progress"]
+                + (base.map { ["--from-snap", $0.name] } ?? [])
+                + ["\(coordinate(for: disk))@\(name)", "-"],
+            stallTimeout: Self.exportStallTimeout, chunkBytes: RBDDiff.maximumRecordBytes
+        ) { chunk in
+            // An export can take hours; a revoked key must not wait for it.
+            try requireNotRevoked()
+            reader.append(chunk)
+            while let record = try reader.next() {
+                switch record {
+                case .size(let size): writer.setVolumeSize(size)
+                case .data(let offset, let bytes): try await writer.write(bytes, at: offset)
+                case .zero(let offset, let count): try await writer.zero(at: offset, count: count)
+                case .end: break
+                }
+            }
+        }
+        try requireSuccess(result, operation: "rbd export-diff", error: StorageBackendError.exportFailed)
+        guard reader.isComplete else {
+            throw StorageBackendError.exportFailed("rbd export-diff stopped before the end")
+        }
+        try await writer.finish()
+        return SnapshotExportResult(partCount: writer.partCount, incremental: base != nil)
+    }
+
+    public func createVolume(
+        volumeId: String, format: DiskFormat, from export: ExportedSnapshotSource
+    ) async throws -> DiskAttachment {
+        try beginOperation()
+        defer { endOperation() }
+        try requireRaw(format)
+        try await prepareClient()
+        let target = try attachment(volumeId: volumeId)
+        if try await inspectVolume(volumeId: volumeId) != nil { return target }
+        let staging = try attachment(
+            image: Self.temporaryImageName(prefix: Self.importImagePrefix, volumeId: volumeId))
+        try await removeImageIfPresent(staging, operation: "rbd import staging cleanup")
+        let created = try await runRBD([
+            "create", coordinate(for: staging),
+            "--size", Self.sizeArgument(bytes: export.volumeSizeBytes),
+            "--image-format", "2",
+            "--image-feature", "layering",
+            "--image-feature", "exclusive-lock",
+        ])
+        try requireSuccess(created, operation: "rbd create", error: StorageBackendError.createFailed)
+
+        let directory = try emptyStagingDirectory("strato-rbd-import-\(volumeId.lowercased())")
+        var retainPart = false
+        defer { if !retainPart { try? FileManager.default.removeItem(atPath: directory) } }
+        do {
+            for number in 0..<export.partCount {
+                try requireNotRevoked()
+                let part = "\(directory)/part"
+                try await export.fetch(number, part)
+                let applied = try await runRBD(
+                    ["import-diff", "--no-progress", part, coordinate(for: staging)],
+                    budget: .imageWork(bytes: SubprocessBudget.fileBytes(part)))
+                try requireSuccess(applied, operation: "rbd import-diff", error: StorageBackendError.createFailed)
+                try FileManager.default.removeItem(atPath: part)
+            }
+        } catch {
+            retainPart = SubprocessBudget.preserveStaging(after: error)
+            if !retainPart { try? await removeImageIfPresent(staging, operation: "rbd import failure cleanup") }
+            throw error
+        }
+        try await publish(
+            staging: staging, as: target, operation: "rbd import publish", error: StorageBackendError.createFailed)
+        logger.info("Ceph RBD volume created from an exported snapshot", metadata: ["volumeId": .string(volumeId)])
+        return target
+    }
+
+    /// Starts from an empty directory, because an agent that stopped halfway
+    /// leaves its files behind.
+    private func emptyStagingDirectory(_ name: String) throws -> String {
+        let directory = scratchDirectory.appendingPathComponent(name, isDirectory: true).path
+        if FileManager.default.fileExists(atPath: directory) { try FileManager.default.removeItem(atPath: directory) }
+        try FileManager.default.createDirectory(at: scratchDirectory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            atPath: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        return directory
+    }
+
+    public func restoredGeneration(volumeId: String) async throws -> Int64 {
+        try beginOperation()
+        defer { endOperation() }
+        try await prepareClient()
+        return try await recordedRestore(volumeId: volumeId, on: try attachment(volumeId: volumeId))
+    }
+
+    /// The record names its volume, because `rbd clone` copies an image's
+    /// metadata: without the name, a clone would take over its source's record.
+    private func recordedRestore(volumeId: String, on image: DiskAttachment) async throws -> Int64 {
+        let result = try await runRBD(["image-meta", "get", coordinate(for: image), Self.restoreMetadataKey])
+        if result.terminationStatus != 0, Self.isMetadataMissing(result) { return 0 }
+        try requireSuccess(result, operation: "rbd restore record", error: StorageBackendError.restoreFailed)
+        let fields = (String(data: result.standardOutput, encoding: .utf8) ?? "")
+            .split(whereSeparator: \.isWhitespace)
+        guard fields.count == 2, let generation = Int64(fields[1]) else {
+            throw StorageBackendError.restoreFailed("the volume's restore record is unreadable")
+        }
+        return fields[0] == volumeId.lowercased() ? generation : 0
     }
 
     public func cloneVolume(
@@ -321,24 +559,17 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         let marker = try attachment(
             image: Self.temporaryImageName(
                 prefix: Self.cloneMarkerImagePrefix, volumeId: targetVolumeId))
-        if try await imageExists(target) {
-            try await flatten(target, allowingAlreadyFlat: true)
-            try await removeCloneSnapshot(sourceSnapshot)
-            try await purgeAndRemoveImage(marker, operation: "rbd clone marker cleanup")
-            return target
-        }
+        if try await imageExists(target) { return target }
         try await ensureCloneMarker(marker, sourceVolumeId: sourceVolumeId)
         if try await imageExists(staging) {
-            try await finishClone(
-                staging: staging, target: target, sourceSnapshot: sourceSnapshot,
-                marker: marker)
+            try await finishClone(staging: staging, target: target, marker: marker, volumeId: targetVolumeId)
             return target
         }
 
-        // A short-lived protected snapshot gives `rbd clone` its required COW
-        // parent. Everything remains under deterministic staging identities
-        // until flatten and cleanup finish; only `rbd mv` publishes the final
-        // image name that targeted inventory can report as present.
+        // A protected snapshot is the clone's parent for as long as the clone
+        // exists. It freezes one moment even while a guest writes the source.
+        // Only `rbd mv` publishes the final image name that targeted inventory
+        // can report as present.
         if !(try await snapshotExists(temporarySnapshot, on: sourceAttachment)) {
             let create = try await runRBD(["snap", "create", sourceSnapshot])
             if create.terminationStatus != 0,
@@ -354,18 +585,17 @@ public actor CephRBDStorageBackend: CephStorageBackend {
             throw sanitizedFailure(
                 protect, operation: "rbd snap protect", error: StorageBackendError.cloneFailed)
         }
-        let clone = try await runRBD([
-            "clone", sourceSnapshot, coordinate(for: staging),
-            "--image-feature", "layering",
-            "--image-feature", "exclusive-lock",
-        ])
+        let clone = try await runRBD(
+            [
+                "clone", sourceSnapshot, coordinate(for: staging),
+                "--image-feature", "layering",
+                "--image-feature", "exclusive-lock",
+            ] + Self.cloneFormatArguments)
         if clone.terminationStatus != 0, !(try await imageExists(staging)) {
             throw sanitizedFailure(
                 clone, operation: "rbd clone", error: StorageBackendError.cloneFailed)
         }
-        try await finishClone(
-            staging: staging, target: target, sourceSnapshot: sourceSnapshot,
-            marker: marker)
+        try await finishClone(staging: staging, target: target, marker: marker, volumeId: targetVolumeId)
         return target
     }
 
@@ -394,13 +624,8 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         try beginOperation()
         defer { endOperation() }
         try await prepareClient()
-        let result = try await runRBD(["ls", "--format", "json", "\(configuration.pool)/\(configuration.namespace)"])
-        try requireSuccess(result, operation: "rbd ls", error: StorageBackendError.infoFailed)
-        guard let names = try? JSONDecoder().decode([String].self, from: result.standardOutput) else {
-            throw StorageBackendError.infoFailed("rbd ls returned malformed JSON")
-        }
         var volumes: [String: DiskAttachment] = [:]
-        for name in names where name.hasPrefix(Self.imagePrefix) {
+        for name in try await imageNames() where name.hasPrefix(Self.imagePrefix) {
             let suffix = String(name.dropFirst(Self.imagePrefix.count))
             guard let id = UUID(uuidString: suffix) else { continue }
             volumes[id.uuidString] = try attachment(image: name)
@@ -613,9 +838,8 @@ public actor CephRBDStorageBackend: CephStorageBackend {
             """
     }
 
-    private func runRBD(_ arguments: [String]) async throws -> ProcessResult {
-        try requireNotRevoked()
-        let common = [
+    private var clientArguments: [String] {
+        [
             "--conf",
             Self.configPath(
                 root: clientRoot, clusterId: validatedProtocolUUID(configuration.clusterID),
@@ -626,34 +850,46 @@ public actor CephRBDStorageBackend: CephStorageBackend {
                 root: clientRoot, clusterId: validatedProtocolUUID(configuration.clusterID),
                 credentialId: validatedProtocolUUID(configuration.credentialID)),
         ]
+    }
+
+    private func runRBD(_ arguments: [String], budget: SubprocessBudget? = nil) async throws -> ProcessResult {
+        try requireNotRevoked()
         let directory = Self.clientDirectory(
             root: clientRoot, clusterId: validatedProtocolUUID(configuration.clusterID),
             credentialId: validatedProtocolUUID(configuration.credentialID))
         // Scope retry refusals to the images this command touches, including
         // both coordinates of clone/move. A hung image must not block other
         // volumes or add synchronized staging writes to read-only inventory.
+        // A clone only reads its source snapshot, so volumes can be cloned
+        // from one image at the same time.
         let coordinates = Set(
-            arguments.filter { $0.hasPrefix(configuration.pool + "/") }.map {
-                String($0.split(separator: "@", maxSplits: 1)[0])
-            })
+            arguments.filter { $0.hasPrefix(configuration.pool + "/") }
+                .filter { arguments.first != "clone" || !$0.contains("@") }
+                .map { String($0.split(separator: "@", maxSplits: 1)[0]) })
         let markers = coordinates.map { coordinate in
             let digest = SHA256.hash(data: Data(coordinate.utf8)).map { String(format: "%02x", $0) }.joined()
             return directory + "/.rbd-building-" + digest
         }
-        for marker in markers where FileManager.default.fileExists(atPath: marker) {
-            throw SubprocessStagingBlockedError(path: marker)
-        }
         let mutates =
             arguments.first != "info" && arguments.first != "ls"
-            && Array(arguments.prefix(2)) != ["snap", "ls"]
+            && ![["snap", "ls"], ["image-meta", "get"]].contains(Array(arguments.prefix(2)))
+        for marker in markers where FileManager.default.fileExists(atPath: marker) {
+            // A rollback can take minutes. Until it ends, this host still has
+            // to read the volume to report its inventory.
+            if !mutates, runningMutations.contains(marker) { continue }
+            throw SubprocessStagingBlockedError(path: marker)
+        }
         let ownedMarkers = mutates ? markers : []
+        runningMutations.formUnion(ownedMarkers)
+        defer { runningMutations.subtract(ownedMarkers) }
         do {
             // Remote mutation can outlive the local child. Persist before
             // spawn so neither a crash nor a timeout authorizes staging reuse.
             for marker in ownedMarkers {
                 try DurableFileWriter().write(Data(), to: marker, permissions: 0o600)
             }
-            let result = try await runCommand(URL(fileURLWithPath: rbdPath), common + arguments)
+            let result = try await runCommand(
+                URL(fileURLWithPath: rbdPath), clientArguments + arguments, budget: budget)
             for marker in ownedMarkers { try FileManager.default.removeItem(atPath: marker) }
             try requireNotRevoked()
             return result
@@ -682,8 +918,10 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         }
         guard format != DiskFormat.raw.protocolValue else { return (source, nil) }
 
-        let directory = FileManager.default.temporaryDirectory
+        let directory =
+            scratchDirectory
             .appendingPathComponent("strato-rbd-import-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: scratchDirectory, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(
             at: directory, withIntermediateDirectories: false,
             attributes: [.posixPermissions: 0o700])
@@ -767,6 +1005,182 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         }
     }
 
+    // MARK: - Image bases and retired images
+
+    /// Makes sure that the base has its protected snapshot. False when the base
+    /// itself is not in the pool. A base's bytes never change after `rbd mv`
+    /// publishes it, so the first client that needs the snapshot can make it.
+    private func prepareImageBase(_ base: DiskAttachment) async throws -> Bool {
+        let coordinate = coordinate(for: base)
+        if let running = imageBasePreparations[coordinate] { return try await running.value }
+        let preparation = Task { try await makeImageBaseSnapshot(base) }
+        imageBasePreparations[coordinate] = preparation
+        defer { imageBasePreparations[coordinate] = nil }
+        return try await preparation.value
+    }
+
+    private func makeImageBaseSnapshot(_ base: DiskAttachment) async throws -> Bool {
+        let snapshot = "\(coordinate(for: base))@\(Self.imageBaseSnapshot)"
+        guard let existing = try await snapshots(of: base) else { return false }
+        let recorded = existing.first { $0.name == Self.imageBaseSnapshot }
+        if recorded?.isProtected == true { return true }
+        if recorded == nil {
+            let create = try await runRBD(["snap", "create", snapshot])
+            // Another host may have made it since the listing.
+            if create.terminationStatus != 0,
+                try await snapshots(of: base)?.contains(where: { $0.name == Self.imageBaseSnapshot }) != true
+            {
+                throw sanitizedFailure(
+                    create, operation: "rbd image base snapshot", error: StorageBackendError.createFailed)
+            }
+        }
+        let protect = try await runRBD(["snap", "protect", snapshot])
+        guard protect.terminationStatus == 0 || Self.isAlreadyProtected(protect) else {
+            throw sanitizedFailure(
+                protect, operation: "rbd snap protect", error: StorageBackendError.createFailed)
+        }
+        return true
+    }
+
+    /// Deletes a volume's image, or renames it when clones still read from it.
+    ///
+    /// RBD refuses to delete a clone's parent. Refusing here too would tie an
+    /// image's lifetime to that of every volume made from it, and `rbd flatten`
+    /// would copy the whole image into each of them. Clones refer to their
+    /// parent by id, so they keep working after the rename.
+    private func removeOrRetire(_ image: DiskAttachment, volumeId: String) async throws {
+        guard try await removeUnusedSnapshots(of: image) else {
+            let retiredName = try Self.temporaryImageName(prefix: Self.retiredImagePrefix, volumeId: volumeId)
+            let retired = try attachment(image: retiredName)
+            let rename = try await runRBD(["mv", coordinate(for: image), coordinate(for: retired)])
+            try requireSuccess(rename, operation: "rbd retire", error: StorageBackendError.deleteFailed)
+            logger.info(
+                "Ceph RBD image still has clones; it is removed with the last one",
+                metadata: ["image": .string(retiredName)])
+            return
+        }
+        try await removeCloneAndReleaseSource(image, volumeId: volumeId, operation: "rbd delete")
+    }
+
+    /// Removes an image that nothing reads from, and then the snapshot that it
+    /// was cloned from, if any.
+    ///
+    /// RBD can't do both at once. The marker gets its other name first, so that
+    /// any later deletion finds and finishes what this one leaves.
+    private func removeCloneAndReleaseSource(
+        _ image: DiskAttachment, volumeId: String, operation: String
+    ) async throws {
+        let marker = try attachment(
+            image: Self.temporaryImageName(prefix: Self.cloneMarkerImagePrefix, volumeId: volumeId))
+        let released = try attachment(
+            image: Self.temporaryImageName(prefix: Self.releasedMarkerImagePrefix, volumeId: volumeId))
+        let rename = try await runRBD(["mv", coordinate(for: marker), coordinate(for: released)])
+        // Only volumes that were cloned from a volume have a marker.
+        guard rename.terminationStatus == 0 || Self.isNotFound(rename) else {
+            throw sanitizedFailure(
+                rename, operation: "rbd clone marker rename", error: StorageBackendError.deleteFailed)
+        }
+        try await purgeAndRemoveImage(image, operation: operation)
+        try await releaseCloneSource(marker: released, volumeId: volumeId)
+    }
+
+    /// Removes the snapshots that no clone reads from, so that a retired image
+    /// keeps no more than its clones need. False when any snapshot is left.
+    private func removeUnusedSnapshots(of image: DiskAttachment) async throws -> Bool {
+        var isEmpty = true
+        for snapshot in try await snapshots(of: image) ?? [] {
+            let coordinate = "\(coordinate(for: image))@\(snapshot.name)"
+            if snapshot.isProtected {
+                let unprotect = try await runRBD(["snap", "unprotect", coordinate])
+                if Self.isBusy(unprotect) {
+                    isEmpty = false
+                    continue
+                }
+                guard unprotect.terminationStatus == 0 || Self.isNotProtected(unprotect) || Self.isNotFound(unprotect)
+                else {
+                    throw sanitizedFailure(
+                        unprotect, operation: "rbd snap unprotect", error: StorageBackendError.deleteFailed)
+                }
+            }
+            let remove = try await runRBD(["snap", "rm", coordinate])
+            guard remove.terminationStatus == 0 || Self.isNotFound(remove) else {
+                throw sanitizedFailure(remove, operation: "rbd snap rm", error: StorageBackendError.deleteFailed)
+            }
+        }
+        return isEmpty
+    }
+
+    /// Removes the retired images whose last clone is gone.
+    ///
+    /// Every deletion checks all of them, so an image that a crashed or
+    /// concurrent client left behind goes with the next one. The deletion that
+    /// calls this has already succeeded, so nothing here can fail it.
+    private func removeUnusedRetiredImages() async {
+        do {
+            // A client that stopped halfway left these.
+            for name in try await imageNames() where name.hasPrefix(Self.releasedMarkerImagePrefix) {
+                do {
+                    try await releaseCloneSource(
+                        marker: attachment(image: name),
+                        volumeId: String(name.dropFirst(Self.releasedMarkerImagePrefix.count)))
+                } catch {
+                    logger.debug(
+                        "Could not remove a deleted clone's snapshot; the next deletion tries again",
+                        metadata: ["image": .string(name), "error": .string(error.localizedDescription)])
+                }
+            }
+            // Removing one can free the image that it was cloned from.
+            var removedAny = true
+            while removedAny {
+                removedAny = false
+                for name in try await imageNames() where name.hasPrefix(Self.retiredImagePrefix) {
+                    do {
+                        if try await removeRetiredImage(name) { removedAny = true }
+                    } catch {
+                        logger.debug(
+                            "Could not remove a retired Ceph RBD image; the next deletion tries again",
+                            metadata: ["image": .string(name), "error": .string(error.localizedDescription)])
+                    }
+                }
+            }
+        } catch {
+            logger.debug(
+                "Could not list retired Ceph RBD images; the next deletion tries again",
+                metadata: ["error": .string(error.localizedDescription)])
+        }
+    }
+
+    private func removeRetiredImage(_ name: String) async throws -> Bool {
+        let image = try attachment(image: name)
+        guard try await removeUnusedSnapshots(of: image) else { return false }
+        let volumeId = String(name.dropFirst(Self.retiredImagePrefix.count))
+        try await removeCloneAndReleaseSource(image, volumeId: volumeId, operation: "rbd retired image delete")
+        logger.info("Retired Ceph RBD image removed", metadata: ["image": .string(name)])
+        return true
+    }
+
+    /// Drops the snapshot that a clone was made from and no longer needs, and
+    /// then the marker that names its source.
+    private func releaseCloneSource(marker: DiskAttachment, volumeId: String) async throws {
+        if let sourceId = try await cloneSourceVolumeId(from: marker) {
+            // A source that was deleted has another name by now, and the sweep
+            // of retired images takes its snapshots.
+            let source = try attachment(volumeId: sourceId.uuidString)
+            let snapshot = try Self.temporaryImageName(prefix: Self.cloneImagePrefix, volumeId: volumeId)
+            try await removeCloneSnapshot("\(coordinate(for: source))@\(snapshot)")
+        }
+        try await purgeAndRemoveImage(marker, operation: "rbd clone marker delete")
+    }
+
+    private func imageNames() async throws -> [String] {
+        let result = try await runRBD(["ls", "--format", "json", "\(configuration.pool)/\(configuration.namespace)"])
+        try requireSuccess(result, operation: "rbd ls", error: StorageBackendError.infoFailed)
+        guard let names = try? JSONDecoder().decode([String].self, from: result.standardOutput) else {
+            throw StorageBackendError.infoFailed("rbd ls returned malformed JSON")
+        }
+        return names
+    }
+
     private func publish(
         staging: DiskAttachment, as target: DiskAttachment, operation: String,
         error: (String) -> StorageBackendError
@@ -780,21 +1194,51 @@ public actor CephRBDStorageBackend: CephStorageBackend {
     }
 
     private func finishClone(
-        staging: DiskAttachment, target: DiskAttachment, sourceSnapshot: String,
-        marker: DiskAttachment
+        staging: DiskAttachment, target: DiskAttachment, marker: DiskAttachment, volumeId: String
     ) async throws {
-        try await flatten(staging, allowingAlreadyFlat: true)
-        try await removeCloneSnapshot(sourceSnapshot)
+        let ancestors = try await ancestorCount(of: staging)
+        let needsFlattening = ancestors > Self.maximumAncestors
+        if needsFlattening {
+            try await flatten(staging, allowingAlreadyFlat: true)
+        }
+        if needsFlattening || ancestors == 0 {
+            // A full copy doesn't read through the source's snapshot, which would
+            // only keep old data. This comes before the volume appears, because
+            // a clone that is cut short here is tried again. Then it has no
+            // ancestors any more.
+            try await releaseCloneSource(marker: marker, volumeId: volumeId)
+        }
         try await publish(
             staging: staging, as: target, operation: "rbd clone publish",
             error: StorageBackendError.cloneFailed)
-        try await purgeAndRemoveImage(marker, operation: "rbd clone marker cleanup")
+    }
+
+    /// How many images this one reads through, counted up to one past the limit.
+    private func ancestorCount(of image: DiskAttachment) async throws -> Int {
+        struct Info: Decodable {
+            struct Parent: Decodable { let image: String }
+            let parent: Parent?
+        }
+        var (count, current) = (0, image)
+        while count <= Self.maximumAncestors {
+            let result = try await runRBD(["info", "--format", "json", coordinate(for: current)])
+            try requireSuccess(result, operation: "rbd info", error: StorageBackendError.cloneFailed)
+            guard let info = try? JSONDecoder().decode(Info.self, from: result.standardOutput) else {
+                throw StorageBackendError.cloneFailed("rbd info returned malformed JSON")
+            }
+            guard let parent = info.parent else { break }
+            // Clones never leave their namespace, so the name is enough.
+            current = try attachment(image: parent.image)
+            count += 1
+        }
+        return count
     }
 
     /// Writes the source identity into a target-derived RBD marker before
     /// creating the protected source snapshot. A later delete knows only the
     /// target id; this marker lets it clean that exact source snapshot without
-    /// a namespace-wide scan, even after an agent crash or host move.
+    /// a namespace-wide scan, even after an agent crash or host move. It stays
+    /// for as long as the clone reads through that snapshot.
     private func ensureCloneMarker(
         _ marker: DiskAttachment, sourceVolumeId: String
     ) async throws {
@@ -897,22 +1341,47 @@ public actor CephRBDStorageBackend: CephStorageBackend {
     }
 
     private struct SnapshotListing: Decodable {
+        struct Namespace: Decodable {
+            let type: String
+            let original_name: String?
+        }
+
+        /// Counts up with every snapshot in the pool.
+        let id: Int64
         let name: String
+        let size: Int64
+        /// `rbd` prints the string "true" or "false".
+        let protected: String?
+
+        /// Listed only together with the trash.
+        let namespace: Namespace?
+
+        var isProtected: Bool { protected == "true" }
+        /// The name that a snapshot in the trash had before.
+        var trashedName: String? { namespace?.type == "trash" ? namespace?.original_name : nil }
+    }
+
+    /// Nil when the image does not exist.
+    private func snapshots(
+        of image: DiskAttachment, includingTrash: Bool = false
+    ) async throws -> [SnapshotListing]? {
+        let result = try await runRBD(
+            ["snap", "ls", coordinate(for: image), "--format", "json"] + (includingTrash ? ["--all"] : []))
+        if result.terminationStatus != 0, Self.isNotFound(result) { return nil }
+        try requireSuccess(
+            result, operation: "rbd snap ls", error: StorageBackendError.snapshotFailed)
+        guard let snapshots = try? JSONDecoder().decode([SnapshotListing].self, from: result.standardOutput)
+        else {
+            throw StorageBackendError.snapshotFailed("rbd snap ls returned malformed JSON")
+        }
+        return snapshots
     }
 
     private func snapshotExists(
         _ snapshot: String, on attachment: DiskAttachment
     ) async throws -> Bool {
-        let result = try await runRBD([
-            "snap", "ls", coordinate(for: attachment), "--format", "json",
-        ])
-        try requireSuccess(
-            result, operation: "rbd snap ls", error: StorageBackendError.snapshotFailed)
-        guard
-            let snapshots = try? JSONDecoder().decode(
-                [SnapshotListing].self, from: result.standardOutput)
-        else {
-            throw StorageBackendError.snapshotFailed("rbd snap ls returned malformed JSON")
+        guard let snapshots = try await snapshots(of: attachment) else {
+            throw StorageBackendError.snapshotFailed("rbd snap ls found no image")
         }
         return snapshots.contains { $0.name == snapshot }
     }
@@ -933,6 +1402,10 @@ public actor CephRBDStorageBackend: CephStorageBackend {
     /// the format and exact feature set before any idempotent path adopts it.
     /// This is especially important for krbd, which refuses unsupported image
     /// features at map time rather than degrading them.
+    ///
+    /// Ceph itself adds one more feature, `operations`, while a snapshot is
+    /// being removed, and leaves it there if the removal is interrupted. The
+    /// volume works as before, so it must not disappear from the inventory.
     private func validatedImageSize(_ data: Data) throws -> Int64 {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
             let size = (object["size"] as? NSNumber)?.int64Value,
@@ -945,8 +1418,9 @@ public actor CephRBDStorageBackend: CephStorageBackend {
             if let value = value as? String { return value }
             return (value as? [String: Any])?["feature"] as? String
         }
-        let required = Set(["layering", "exclusive-lock"])
-        guard format == 2, features.count == rawFeatures.count, Set(features) == required else {
+        var expected: Set = ["layering", "exclusive-lock"]
+        if object["op_features"] as? [String] == ["snap-trash"] { expected.insert("operations") }
+        guard format == 2, features.count == rawFeatures.count, Set(features) == expected else {
             throw StorageBackendError.infoFailed(
                 "RBD image format or feature set is incompatible; expected format 2 with exactly layering and exclusive-lock"
             )
@@ -1018,11 +1492,17 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         error("\(operation) exited with status \(result.terminationStatus)")
     }
 
+    /// EBUSY: for `snap unprotect`, the snapshot still has clones.
+    private nonisolated static func isBusy(_ result: ProcessResult) -> Bool {
+        result.terminationStatus == 16
+    }
+
+    /// `rbd` prints "error opening image" for a refused credential too, so only
+    /// the errno text says that something is absent.
     private nonisolated static func isNotFound(_ result: ProcessResult) -> Bool {
         let output = result.combinedOutput.lowercased()
         return output.contains("no such file or directory")
             || output.contains("no such file")
-            || output.contains("error opening image")
             || output.contains("does not exist")
     }
 
@@ -1044,7 +1524,9 @@ public actor CephRBDStorageBackend: CephStorageBackend {
 
     private nonisolated static func isMetadataMissing(_ result: ProcessResult) -> Bool {
         let output = result.combinedOutput.lowercased()
-        return output.contains("metadata not found")
+        // The caller has just read the image, so ENOENT is about the key.
+        return output.contains("no such file or directory")
+            || output.contains("metadata not found")
             || output.contains("no such key")
             || output.contains("does not exist")
     }

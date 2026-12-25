@@ -562,6 +562,15 @@ struct CephStorageController: RouteCollection {
         let clusterID = try cluster.requireID()
         let projectID = try project.requireID()
         let encryptedKeyring = try input.keyring.map { try req.secretsEncryption.encrypt($0) }
+        if encryptedKeyring != nil,
+            let access = try await CephProjectAccess.query(on: req.db)
+                .filter(\.$cluster.$id == clusterID).filter(\.$project.$id == projectID).first()
+        {
+            let pool = try await requirePool(for: access, on: req.db)
+            if pool.cephPoolName != input.cephPoolName || pool.cephNamespace != input.namespace {
+                try await requireNoImageBases(in: pool, req: req)
+            }
+        }
 
         let result: (response: CephProjectAccessResponse, nudgeSiteID: UUID?)
         do {
@@ -706,6 +715,8 @@ struct CephStorageController: RouteCollection {
         let clusterID = try cluster.requireID()
         let projectID = try project.requireID()
         let siteID: UUID
+        let configured = try await requireAccess(cluster: cluster, project: project, on: req.db)
+        try await requireNoImageBases(in: requirePool(for: configured, on: req.db), req: req)
         do {
             siteID = try await req.db.transaction { db in
                 let currentCluster = try await lockCluster(clusterID, on: db)
@@ -844,6 +855,14 @@ struct CephStorageController: RouteCollection {
                 .filter(\.$cephProjectAccess.$id == access.requireID()).first()
         else { throw Abort(.internalServerError, reason: "Ceph project access has no storage pool") }
         return pool
+    }
+
+    /// Image bases are Strato's own, so an operator can't delete them first as
+    /// they do volumes. While there are volumes, the caller refuses anyway.
+    private func requireNoImageBases(in pool: StoragePool, req: Request) async throws {
+        let poolID = try pool.requireID()
+        guard try await Volume.query(on: req.db).filter(\.$pool.$id == poolID).count() == 0 else { return }
+        try await CephImageBaseService(app: req.application).requireNoBases(in: pool)
     }
 
     private func requirePoolCoordinatesAvailable(

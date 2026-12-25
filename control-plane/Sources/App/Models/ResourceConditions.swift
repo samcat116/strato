@@ -232,7 +232,7 @@ extension VM: DesiredStateAssemblyFailureObservable {}
 /// three snapshot families' `conditions` omitted the `desiredStatus == .present`
 /// their `isConverged` required, and `SandboxSnapshot`'s omitted
 /// `exportSatisfied` as well — the one family where that omission was live,
-/// since the other two report `wantsExport == false` and inherit a constant
+/// since the other two then reported `wantsExport == false` and inherited a constant
 /// `true`. Each family now supplies only the term that genuinely differs, and
 /// everything derived from it is written once.
 protocol ConvergenceDerived: ConvergenceObservable {
@@ -560,6 +560,9 @@ extension Volume: ConvergingResource {
         // or move the reconciler back to an unavailable host.
         diskAttachment = committed.diskAttachment
         reconcilerAgentId = committed.reconcilerAgentId
+        restoreGeneration = committed.restoreGeneration
+        restoreSnapshotID = committed.restoreSnapshotID
+        sourceExportID = committed.sourceExportID
         // The desired size, for the same read-modify-write reason as the
         // attachment below: `accept` saves the whole model, so an attach or a
         // throttle accepted while a resize commits would write its pre-request
