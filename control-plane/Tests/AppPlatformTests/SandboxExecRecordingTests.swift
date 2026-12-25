@@ -15,7 +15,7 @@ struct SandboxExecRecordingTests {
         return lines.withLockedValue { $0 }
     }
 
-    @Test("Chunks become lines per stream, and the unfinished ones are written at the end")
+    @Test("Chunks become whole lines per stream, and the unfinished ones are written at the end")
     func joinsChunksIntoLines() {
         let lines = record { recording in
             recording.append(Data("one\ntw".utf8), stream: "stdout")
@@ -24,7 +24,7 @@ struct SandboxExecRecordingTests {
             recording.finish()
             recording.append(Data("late\n".utf8), stream: "stdout")
         }
-        #expect(lines.filter { $0.stream == "stdout" }.map(\.text) == ["one", "two", "", "three"])
+        #expect(lines.filter { $0.stream == "stdout" }.map(\.text) == ["one", "two\n", "three"])
         #expect(lines.filter { $0.stream == "stderr" }.map(\.text) == ["oops"])
         #expect(lines.allSatisfy { $0.sandboxID == "sandbox" && $0.sessionID == "session" })
     }
@@ -40,10 +40,24 @@ struct SandboxExecRecordingTests {
         #expect(lines.map(\.text) == ["Name? ", "strato", "Hello"])
     }
 
-    @Test("Lines written at one instant keep their order")
+    @Test("Lines that arrive together are one entry, also when they are empty")
+    func joinsLines() {
+        let lines = record { recording in
+            recording.append(Data("a\r\nb\nc\n".utf8), stream: "stdout")
+            recording.append(
+                Data(repeating: UInt8(ascii: "\n"), count: SandboxExecRecording.outputLimit / 2), stream: "stdout")
+        }
+        #expect(lines.first?.text == "a\nb\nc")
+        #expect(lines.count < 100)
+        #expect(lines.dropFirst().allSatisfy { $0.text.allSatisfy(\.isNewline) })
+    }
+
+    @Test("Entries written at one instant keep their order")
     func timestampsIncrease() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let lines = record { $0.append(Data("a\nb\nc\n".utf8), stream: "stdout", now: now) }
+        let lines = record { recording in
+            for text in ["a\n", "b\n", "c\n"] { recording.append(Data(text.utf8), stream: "stdout", now: now) }
+        }
         let nanos = lines.map { Int64($0.timestamp.timeIntervalSince1970 * 1_000_000_000) }
         #expect(nanos.count == 3)
         #expect(zip(nanos, nanos.dropFirst()).allSatisfy { $0 < $1 })
@@ -51,13 +65,13 @@ struct SandboxExecRecordingTests {
 
     @Test("A long line is cut between characters")
     func cutsLongLines() {
-        let text = "x" + String(repeating: "é", count: SandboxExecRecording.lineLimit)
+        let text = "x" + String(repeating: "é", count: SandboxExecRecording.entryLimit)
         let lines = record { recording in
             recording.append(Data(text.utf8), stream: "stdout")
             recording.finish()
         }
         #expect(lines.count == 3)
-        #expect(lines.allSatisfy { $0.text.utf8.count <= SandboxExecRecording.lineLimit })
+        #expect(lines.allSatisfy { $0.text.utf8.count <= SandboxExecRecording.entryLimit })
         #expect(lines.map(\.text).joined() == text)
     }
 

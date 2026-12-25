@@ -2,7 +2,8 @@ import Foundation
 import NIOConcurrencyHelpers
 import Vapor
 
-/// One recorded line of a sandbox command's input or output (STR-320).
+/// One recorded piece of a sandbox command's input or output (STR-320): the
+/// complete lines that arrived together, or part of a line that is too long.
 struct SandboxExecLogLine: AgentLoggedResourceMessage {
     static var resourceKind: String { "sandbox_exec" }
 
@@ -17,8 +18,12 @@ struct SandboxExecLogLine: AgentLoggedResourceMessage {
     var retainedLogBytes: Int { sandboxID.utf8.count + sessionID.utf8.count + stream.utf8.count + text.utf8.count }
 }
 
-/// Copies what a sandbox command reads and prints to Loki, line by line, so it
-/// can be reviewed after the session ends.
+/// Copies what a sandbox command reads and prints to Loki, so it can be
+/// reviewed after the session ends.
+///
+/// Lines that arrive together become one entry. They share an arrival time
+/// anyway, and an entry for each would let a command that prints nothing but
+/// line breaks keep the agent's connection busy.
 ///
 /// Sessions with a terminal are not recorded: a terminal echoes what a person
 /// types, passwords included. Who ran which command is in the audit log either
@@ -29,7 +34,7 @@ final class SandboxExecRecording: Sendable {
     static let outputLimit = GuestExecRunRequest.maxOutputBytes
     /// Enough for commands piped into a shell, without keeping uploaded files.
     static let inputLimit = 64 * 1024
-    static let lineLimit = 8 * 1024
+    static let entryLimit = 8 * 1024
 
     private struct State {
         /// Bytes after the last line break, by stream.
@@ -65,9 +70,9 @@ final class SandboxExecRecording: Sendable {
 
             var buffer = state.partial.removeValue(forKey: stream) ?? Data()
             buffer.append(accepted)
-            // A slice, so that many short lines don't each copy the rest.
+            // A slice, so that the entries don't each copy the rest.
             var rest = buffer[...]
-            while let end = Self.lineEnd(in: rest) {
+            while let end = Self.entryEnd(in: rest) {
                 emit(rest.prefix(end.length), stream: stream, now: now, &state)
                 rest = rest.dropFirst(end.length + end.separator)
             }
@@ -100,26 +105,29 @@ final class SandboxExecRecording: Sendable {
         }
     }
 
-    /// Where the first line ends, and how many separator bytes follow. A line
-    /// that reaches the limit is cut between two characters.
-    private static func lineEnd(in buffer: Data) -> (length: Int, separator: Int)? {
-        let head = buffer.prefix(lineLimit + 1)
-        if let newline = head.firstIndex(of: UInt8(ascii: "\n")) {
+    /// Where the lines that fit in one entry end, and how many separator bytes
+    /// follow. A line that is longer is cut between two characters.
+    private static func entryEnd(in buffer: Data) -> (length: Int, separator: Int)? {
+        let head = buffer.prefix(entryLimit + 1)
+        if let newline = head.lastIndex(of: UInt8(ascii: "\n")) {
             return (newline - buffer.startIndex, 1)
         }
-        guard buffer.count > lineLimit else { return nil }
-        var length = lineLimit
+        guard buffer.count > entryLimit else { return nil }
+        var length = entryLimit
         // A UTF-8 character has at most three continuation bytes (10xxxxxx).
-        while length > lineLimit - 3, buffer[buffer.startIndex + length] & 0xC0 == 0x80 { length -= 1 }
+        while length > entryLimit - 3, buffer[buffer.startIndex + length] & 0xC0 == 0x80 { length -= 1 }
         return (length, 0)
     }
 
     private func emit(_ bytes: Data, stream: String, now: Date, _ state: inout State) {
-        // Loki orders lines by time, so no two share one.
+        // Loki orders entries by time, so no two share one.
         let timestamp = max(now, state.lastTimestamp.addingTimeInterval(0.000_002))
         state.lastTimestamp = timestamp
         var text = String(decoding: bytes, as: UTF8.self)
-        if text.hasSuffix("\r") { text.removeLast() }
+        if bytes.contains(UInt8(ascii: "\r")) {
+            text = text.replacingOccurrences(of: "\r\n", with: "\n")
+            if text.hasSuffix("\r") { text.removeLast() }
+        }
         sink(
             SandboxExecLogLine(
                 sandboxID: sandboxID, sessionID: sessionID, stream: stream, timestamp: timestamp, text: text))
