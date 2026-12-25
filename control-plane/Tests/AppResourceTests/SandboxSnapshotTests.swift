@@ -821,8 +821,7 @@ final class SandboxSnapshotTests {
                 let body = downloadResponse.body.map { String(buffer: $0) } ?? ""
                 #expect(body == payload)
 
-                // No forwarded certificate at all: refused, with no session
-                // fallback — these routes exist only for agents.
+                // Nothing to identify the caller by at all.
                 let anonymous = try await app.client.get(uri)
                 #expect(anonymous.status == .unauthorized)
 
@@ -838,6 +837,94 @@ final class SandboxSnapshotTests {
             }
             await app.server.shutdown()
             try outcome.get()
+        }
+    }
+
+    /// STR-400. The files hold the guest's memory, so a download takes the
+    /// permission that makes the copy, and waits like a fork does for a
+    /// credential in that memory to expire.
+    @Test("People who may export a snapshot can download its files")
+    func artifactDownloadForPeople() async throws {
+        try await withSnapshotTestApp { app, user, project, sandbox, token in
+            let storeRoot = NSTemporaryDirectory() + "snapshot-download-\(UUID().uuidString)"
+            app.imageObjectStore = FilesystemImageObjectStore(rootPath: storeRoot)
+            defer { try? FileManager.default.removeItem(atPath: storeRoot) }
+
+            let snapshot = try await seedExportedSnapshot(app: app, user: user, sandbox: sandbox, agentId: nil)
+            snapshot.name = "before \"v2\""
+            snapshot.guestCredentialNotAfter = Date(timeIntervalSince1970: 0)
+            try await snapshot.save(on: app.db)
+            let snapshotID = try snapshot.requireID()
+            let writer = try await app.imageObjectStore.openWriter(
+                key: SandboxSnapshotObjectKey.artifact(
+                    projectId: sandbox.$project.id, snapshotId: snapshotID, kind: .rootfs))
+            try await writer.write(ByteBuffer(string: "root filesystem"))
+            try await writer.finish()
+
+            let path = SandboxSnapshot.artifactTransferPath(
+                sandboxId: try sandbox.requireID(), snapshotId: snapshotID, kind: .rootfs)
+            func download(
+                _ method: HTTPMethod = .GET, token: String?, range: String? = nil,
+                _ check: (TestingHTTPResponse) throws -> Void
+            ) async throws {
+                try await app.test(method, path) { req in
+                    if let token { req.headers.bearerAuthorization = BearerAuthorization(token: token) }
+                    if let range { req.headers.replaceOrAdd(name: .range, value: range) }
+                } afterResponse: { res in
+                    try check(res)
+                }
+            }
+
+            try await download(token: token) { res in
+                #expect(res.status == .ok)
+                #expect(res.body.string == "root filesystem")
+                #expect(
+                    res.headers.first(name: .contentDisposition)
+                        == "attachment; filename=\"before__v2_-rootfs.ext4\"")
+            }
+            try await download(token: token, range: "bytes=0-3") { res in
+                #expect(res.status == .partialContent)
+                #expect(res.body.string == "root")
+            }
+
+            try await download(token: nil) { #expect($0.status == .unauthorized) }
+            // Uploading stays with agents, whoever asks.
+            try await download(.PUT, token: token) { #expect($0.status == .unauthorized) }
+
+            let viewer = try await TestDataBuilder(db: app.db).createUser(
+                username: "snapshot-viewer", email: "snapshot-viewer@example.com")
+            try await RoleBindingService.grant(
+                principalType: .user, principalID: viewer.requireID(), role: .viewer,
+                nodeType: .project, nodeID: project.requireID(), createdBy: nil, on: app.db)
+            let viewerToken = try await viewer.generateAPIKey(on: app.db)
+            try await download(token: viewerToken) { #expect($0.status == .forbidden) }
+
+            snapshot.guestCredentialNotAfter = Date().addingTimeInterval(600)
+            try await snapshot.save(on: app.db)
+            try await download(token: token) { res in
+                #expect(res.status == .conflict)
+                #expect(res.headers.first(name: "Retry-After") != nil)
+                #expect(res.body.string.contains("cannot be downloaded"))
+            }
+
+            snapshot.guestCredentialNotAfter = Date(timeIntervalSince1970: 0)
+            snapshot.exportedAt = nil
+            try await snapshot.save(on: app.db)
+            try await download(token: token) { #expect($0.status == .conflict) }
+
+            snapshot.exportedAt = Date()
+            try await snapshot.save(on: app.db)
+            try await app.imageObjectStore.delete(
+                key: SandboxSnapshotObjectKey.artifact(
+                    projectId: sandbox.$project.id, snapshotId: snapshotID, kind: .rootfs))
+            try await download(token: token) { #expect($0.status == .notFound) }
+
+            // A copy of a guest's memory leaves a trace, though it is a read,
+            // and the trace says how each attempt ended.
+            await app.audit.flush()
+            let audited = try await AuditEvent.query(on: app.db)
+                .filter(\.$method == "GET").filter(\.$path == path).all().compactMap(\.status)
+            #expect(audited.sorted() == [200, 206, 401, 403, 404, 409, 409])
         }
     }
 

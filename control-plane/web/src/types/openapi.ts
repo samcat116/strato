@@ -1121,6 +1121,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sandboxes/{sandboxID}/snapshots/{snapshotID}/fork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The sandbox's id. */
+                sandboxID: components["parameters"]["SandboxID"];
+                /** @description The sandbox snapshot's id. */
+                snapshotID: components["parameters"]["SandboxSnapshotID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fork a sandbox snapshot into one or more new sandboxes
+         * @description Creates up to 32 running sandboxes from one checkpoint, each with its own identity and addresses. All of them are accepted or none are: a quota or address shortage refuses the whole request. They are placed and restored separately after that, so read the `conditions` of each one. Needs `sandbox:read` on the snapshot and `sandbox:create` on the project the forks land in.
+         */
+        post: operations["forkSandboxSnapshot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sandboxes/{sandboxID}/snapshots/{snapshotID}/export": {
         parameters: {
             query?: never;
@@ -1162,7 +1187,7 @@ export interface paths {
         };
         /**
          * Download a snapshot artifact
-         * @description Streams the raw artifact bytes for an exported snapshot. Used by agents importing a snapshot onto another host; authenticated by a forwarded SPIFFE SVID client certificate over mTLS (the handler verifies the cert before serving bytes).
+         * @description Streams the raw bytes of one file of an exported snapshot. The files hold everything the guest had in memory, so a user or API key needs `sandbox:export` on the snapshot, not just `sandbox:read`, and each download is audited. Answers `409` until the snapshot is fully exported, and with `Retry-After` while its memory may hold an identity credential that is still valid. Agents importing the snapshot onto another host use the same path, authenticated by a forwarded SPIFFE SVID client certificate over mTLS. Supports `Range`.
          */
         get: operations["downloadSnapshotArtifact"];
         /**
@@ -6261,6 +6286,9 @@ export interface components {
             /** Format: uuid */
             mutationId: string;
         };
+        AcceptedSandboxForks: {
+            forks: components["schemas"]["AcceptedSandboxMutation"][];
+        };
         /** @description The body of a `202` from a volume lifecycle mutation — the volume counterpart of `AcceptedVMMutation`, with the same contract. Volumes joined the reconciliation loop in ADR 0001 stage 5. */
         AcceptedVolumeMutation: {
             resource: components["schemas"]["Volume"];
@@ -6819,7 +6847,7 @@ export interface components {
             image?: string;
             /**
              * Format: uuid
-             * @description Snapshot id to fork from; mutually exclusive with image/cpus/memory. A fork inherits the checkpoint's NIC shape: it takes the source sandbox's network unless `networkId`/`networkName` names one, and is refused if it names a network the checkpoint has no device for. A checkpoint whose guest held an identity credential is refused with `409` and a `Retry-After` header until that credential has expired.
+             * @description Snapshot id to fork from. Of the machine and process fields, only `env` can be combined with it. A fork inherits the checkpoint's NIC shape: it takes the source sandbox's network unless `networkId`/`networkName` names one, and is refused if it names a network the checkpoint has no device for. A checkpoint whose guest held an identity credential is refused with `409` and a `Retry-After` header until that credential has expired.
              */
             restoreFrom?: string;
             /** Format: uuid */
@@ -6833,6 +6861,7 @@ export interface components {
             memory?: number;
             entrypoint?: string[];
             cmd?: string[];
+            /** @description Environment variables. On a fork they are laid over the source's and reach the commands run with `exec`; see `ForkSandboxSnapshotRequest`. */
             env?: {
                 [key: string]: string;
             };
@@ -6845,7 +6874,7 @@ export interface components {
              */
             networkId?: string;
             networkName?: string;
-            /** @description Security groups for the sandbox's NIC. Omitting them attaches the project's default group — never "no groups"; supplying them without a network is a 400, since there would be no NIC to attach them to. See `securityGroupsEnforced` on the sandbox for whether they filter anything yet. */
+            /** @description Security groups for the sandbox's NIC. Omitting them attaches the project's default group — never "no groups" — except on a fork in the source's project, which keeps the source's groups. Supplying them without a network is a 400, since there would be no NIC to attach them to. See `securityGroupsEnforced` on the sandbox for whether they filter anything yet. */
             securityGroupIds?: string[];
         };
         /**
@@ -7040,6 +7069,44 @@ export interface components {
             suspend?: boolean;
             /** @description How long to keep the snapshot. Omitted uses the fleet default (`SNAPSHOT_DEFAULT_TTL_SECONDS`, unset by default); `0` keeps it until someone deletes it, overriding that default. Resolved to an absolute `expiresAt` at creation. */
             ttlSeconds?: number;
+        };
+        /** @description Give exactly one of `count` and `forks`. Every other field applies to all the forks. The machine shape, image, command, and working directory always come from the checkpoint. */
+        ForkSandboxSnapshotRequest: {
+            /** @description How many forks to create when they all get the same settings. */
+            count?: number;
+            /** @description One entry per fork, with the settings that differ. */
+            forks?: {
+                /** @description Defaults to a numbered name built from the request's `name`. */
+                name?: string;
+                /** @description Variables for this fork alone. They win over the request's `env`. */
+                env?: {
+                    [key: string]: string;
+                };
+            }[];
+            /** @description Base for generated names, as in `name-1`, `name-2`. A single fork gets the name as it is. Defaults to the source sandbox's name with `-fork` added. */
+            name?: string;
+            /** @description Variables laid over the source sandbox's; one that isn't named keeps its value. They reach the commands run in the fork with `exec`. A process that was already running when the snapshot was taken keeps the environment it started with, because nothing can change that from outside. */
+            env?: {
+                [key: string]: string;
+            };
+            /** @description Idle budget of each fork, in seconds since its last admitted activity. */
+            ttlSeconds?: number;
+            /**
+             * Format: uuid
+             * @description Defaults to the source sandbox's project.
+             */
+            projectId?: string;
+            /** @description Defaults to the source sandbox's environment, or to the project's default when the forks land in another project. */
+            environment?: string;
+            resourceClass?: components["schemas"]["WorkloadResourceClassReference"];
+            /**
+             * Format: uuid
+             * @description Defaults to the source sandbox's network. Forks of a networked sandbox that land in another project must name one of its networks. Mutually exclusive with `networkName`.
+             */
+            networkId?: string;
+            networkName?: string;
+            /** @description Defaults to the groups on the source sandbox's NIC. Forks in another project get that project's default group. */
+            securityGroupIds?: string[];
         };
         SandboxSnapshot: {
             /** Format: uuid */
@@ -9488,6 +9555,12 @@ export interface components {
              */
             resourceTelemetryReceivedAt?: string;
             hostInfo?: components["schemas"]["AgentHostInfo"];
+            /** @description The network ports of the host's cards, by card and then by name. Absent until the agent has reported them. */
+            networkPorts?: components["schemas"]["HostNetworkPort"][];
+            /** @description The addresses of the host's own network devices with their prefixes, without loopback and link-local ones. */
+            hostAddresses?: string[];
+            /** @description Whether the host's connection to the site's outside network worked when the agent last checked. Absent until it has checked. */
+            uplinkReady?: boolean;
             /**
              * Format: uuid
              * @description The site (OVN deployment) this agent belongs to.
@@ -9798,6 +9871,49 @@ export interface components {
             machineModel?: string | null;
             /** Format: date-time */
             bootTime?: string | null;
+        };
+        /** @description One network port of a card in a hypervisor host. For operators to look at; placement does not use it. */
+        HostNetworkPort: {
+            /** @description The network device, such as `enp5s0f0np0`. */
+            name: string;
+            /** @description Whether the port has a link. */
+            linkUp: boolean;
+            /**
+             * Format: int64
+             * @description Speed of the link. Absent without a link, and where the driver does not report it.
+             */
+            speedMbps?: number;
+            /** @description What plugs into the port: `twisted_pair`, `fibre`, `direct_attach`, `wireless`, or `other`. More values can follow. */
+            connector?: string;
+            macAddress?: string;
+            /** Format: int64 */
+            mtu?: number;
+            driver?: string;
+            /** @description The card's PCI address without the function. Ports of one card have the same one. */
+            cardAddress?: string;
+            cardModel?: string;
+            /** @description The bridge or bond that the port belongs to. */
+            attachedTo?: string;
+            /** @description The port's own addresses with their prefixes. Absent when the agent could not read them. */
+            addresses?: string[];
+            /** @description Whether traffic between VMs and the site's outside network uses the port. */
+            carriesVmUplink: boolean;
+            /** @description Whether the tunnels to other hosts use the port. */
+            carriesTunnels: boolean;
+            /** @description Whether a default route of the host uses the port. */
+            carriesDefaultRoute: boolean;
+            /**
+             * Format: int64
+             * @description Average since the agent's previous sample.
+             */
+            receivedBitsPerSecond?: number;
+            /** Format: int64 */
+            sentBitsPerSecond?: number;
+            /**
+             * Format: int64
+             * @description Packets with errors in either direction since the host started.
+             */
+            errorCount?: number;
         };
         /** @description Mutable agent properties. */
         UpdateAgentRequest: {
@@ -13616,6 +13732,43 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    forkSandboxSnapshot: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Opaque caller-generated token for replay-safe mutation retries on this explicitly participating operation only. Unsupported mutation routes reject this header with `400` before handler side effects. Scoped to the authenticated principal and retained for 24 hours. Reuse with a different method, path, or JSON body is rejected with `422`. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The sandbox's id. */
+                sandboxID: components["parameters"]["SandboxID"];
+                /** @description The sandbox snapshot's id. */
+                snapshotID: components["parameters"]["SandboxSnapshotID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForkSandboxSnapshotRequest"];
+            };
+        };
+        responses: {
+            /** @description Every fork was accepted. They are listed in request order. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcceptedSandboxForks"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
     exportSandboxSnapshot: {
         parameters: {
             query?: never;
@@ -13669,6 +13822,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     uploadSnapshotArtifact: {

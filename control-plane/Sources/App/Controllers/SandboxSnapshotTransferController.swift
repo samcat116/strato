@@ -8,16 +8,18 @@ import Vapor
 /// `SandboxController.boot`: the user-facing export endpoint, and the
 /// artifact-transfer routes agents stream through.
 ///
-/// Transfer routes are agent routes, not user routes: like image downloads
-/// (issue #493) they authenticate the SPIFFE SVID forwarded by the Envoy
-/// mTLS sidecar (`AgentMTLSAuthenticator`; see the `AuthorizationMiddleware`
-/// carve-out), and there is deliberately no user-session fallback — a
-/// browser has no business streaming raw snapshot artifacts. Authorization
-/// is the same coarse model as image downloads: any enrolled agent identity
-/// may transfer any snapshot's artifacts, on the accepted premise that an
-/// enrolled agent is a trusted hypervisor node (narrowing to assignment-
-/// scoped access is issue #562's territory). Bytes flow through the control
-/// plane into `imageObjectStore` — agents never talk to the store directly.
+/// Transfer routes are agent routes first: like image downloads (issue #493)
+/// they authenticate the SPIFFE SVID forwarded by the Envoy mTLS sidecar
+/// (`AgentMTLSAuthenticator`; see the `AuthorizationMiddleware` carve-out).
+/// Authorization is the same coarse model as image downloads: any enrolled
+/// agent identity may transfer any snapshot's artifacts, on the accepted
+/// premise that an enrolled agent is a trusted hypervisor node (narrowing to
+/// assignment-scoped access is issue #562's territory). Bytes flow through the
+/// control plane into `imageObjectStore` — agents never talk to the store
+/// directly.
+///
+/// The download also serves people (STR-400), under `sandbox:export` and the
+/// credential fence. Uploads stay agent-only.
 extension SandboxController {
 
     // MARK: - Export
@@ -204,26 +206,56 @@ extension SandboxController {
 
     /// GET /api/sandboxes/:sandboxID/snapshots/:snapshotID/artifacts/:artifactKind
     ///
-    /// Streams one exported artifact back to an importing agent, range-aware
-    /// via the object store.
+    /// Streams one exported artifact back, range-aware via the object store, to
+    /// an importing agent or to a person who may export the snapshot.
+    ///
+    /// A request with a client certificate that doesn't verify is refused and
+    /// never tried as a person's: it is a spoofing attempt, not a browser.
     func downloadSnapshotArtifact(req: Request) async throws -> Response {
-        let (snapshot, kind) = try await authenticatedSnapshotArtifactRequest(req: req)
-        let snapshotID = try snapshot.requireID()
+        if AgentMTLSAuthenticator.hasClientCertificate(req) {
+            let (snapshot, kind) = try await authenticatedSnapshotArtifactRequest(req: req)
+            return try await streamArtifact(kind, of: snapshot, filename: kind.filename, req: req)
+        }
+
+        // These files hold everything the guest had in memory, so reading a
+        // snapshot isn't enough: it takes the action that makes the copy.
+        _ = try req.requireActingUser("Downloading a sandbox snapshot")
+        // Reads usually leave no audit event. Taking a copy of a guest's
+        // memory should, and so should trying to.
+        req.alwaysAudited = true
+        let (snapshot, kind) = try await requestedSnapshotArtifact(req: req)
+        try await req.authorize(
+            "sandbox:export", on: IAMNode(type: .sandboxSnapshot, id: snapshot.requireID()))
+        guard snapshot.isExported else {
+            throw Abort(.conflict, reason: "Export the snapshot before downloading its files")
+        }
+        // The same rule as a fork: a private key in that memory must not
+        // reach anyone else while its certificate is still valid (STR-382).
+        try snapshot.requireCredentialFenceOpen(
+            at: try await ClusterClock.read(on: req.db).date, toBe: .downloaded)
+
+        // Quotes and separators in a name can't be allowed into the header.
+        let allowed = CharacterSet(
+            charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.")
+        let name = String(snapshot.name.unicodeScalars.map { allowed.contains($0) ? Character($0) : "_" })
+        return try await streamArtifact(kind, of: snapshot, filename: "\(name)-\(kind.filename)", req: req)
+    }
+
+    private func streamArtifact(
+        _ kind: SandboxSnapshotArtifactKind, of snapshot: SandboxSnapshot, filename: String, req: Request
+    ) async throws -> Response {
         guard snapshot.exportedArtifact(for: kind) != nil else {
             throw Abort(.notFound, reason: "Artifact '\(kind.protocolValue)' has not been exported")
         }
         let key = SandboxSnapshotObjectKey.artifact(
-            projectId: snapshot.$project.id, snapshotId: snapshotID, kind: kind)
-        return try await req.application.imageObjectStore.stream(
-            key: key, filename: kind.filename, on: req)
+            projectId: snapshot.$project.id, snapshotId: try snapshot.requireID(), kind: kind)
+        return try await req.application.imageObjectStore.stream(key: key, filename: filename, on: req)
     }
 
-    /// Shared preflight for both transfer directions: authenticate the
-    /// caller's SVID from the forwarded client certificate, then parse the
-    /// path and load the snapshot row. Authentication first — an
-    /// unauthenticated caller learns nothing about which snapshot IDs exist.
-    /// There is deliberately no session fallback, unlike image downloads:
-    /// these routes exist only for agents.
+    /// Shared preflight for an agent's transfers in both directions:
+    /// authenticate the caller's SVID from the forwarded client certificate,
+    /// then load the snapshot. Authentication first — an unauthenticated
+    /// caller learns nothing about which snapshot IDs exist.
     private func authenticatedSnapshotArtifactRequest(
         req: Request
     ) async throws -> (SandboxSnapshot, SandboxSnapshotArtifactKind) {
@@ -233,7 +265,23 @@ extension SandboxController {
                 reason: "Snapshot artifact transfer requires agent mTLS authentication")
         }
         let agent = try await AgentMTLSAuthenticator.authenticateAgent(req: req)
+        let (snapshot, kind) = try await requestedSnapshotArtifact(req: req)
+        let snapshotID = try snapshot.requireID()
+        req.logger.info(
+            "Agent snapshot artifact transfer authenticated",
+            metadata: [
+                "strato.agent.identity": .string(agent.identity.key),
+                "snapshot_id": .string(snapshotID.uuidString),
+                "kind": .string(kind.protocolValue),
+                "method": .string(req.method.rawValue),
+            ])
+        return (snapshot, kind)
+    }
 
+    /// The snapshot and artifact kind the path names.
+    private func requestedSnapshotArtifact(
+        req: Request
+    ) async throws -> (SandboxSnapshot, SandboxSnapshotArtifactKind) {
         let sandboxID = try req.requireUUIDParameter("sandboxID", reason: "Invalid snapshot artifact path")
         let snapshotID = try req.requireUUIDParameter("snapshotID", reason: "Invalid snapshot artifact path")
         guard let kindRaw = req.parameters.get("artifactKind"),
@@ -246,14 +294,6 @@ extension SandboxController {
         else {
             throw Abort(.notFound, reason: "Snapshot not found")
         }
-        req.logger.info(
-            "Agent snapshot artifact transfer authenticated",
-            metadata: [
-                "strato.agent.identity": .string(agent.identity.key),
-                "snapshot_id": .string(snapshotID.uuidString),
-                "kind": .string(kind.protocolValue),
-                "method": .string(req.method.rawValue),
-            ])
         return (snapshot, kind)
     }
 }
