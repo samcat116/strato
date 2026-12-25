@@ -294,6 +294,27 @@ struct SandboxForkBatchTests {
         }
     }
 
+    @Test("A repeated batch shows its forks as they are now, and keeps a deleted one")
+    func replayReflectsCurrentState() async throws {
+        try await withFixture { fixture in
+            let key = UUID().uuidString
+            let first = try await fixture.fork(Body(count: 2), idempotencyKey: key)
+                .content.decode(ForkSandboxSnapshotResponse.self).forks
+            let forks = try await fixture.storedForks()
+            forks[0].name = "renamed"
+            try await forks[0].save(on: fixture.app.db)
+            try await forks[1].delete(on: fixture.app.db)
+
+            let response = try await fixture.fork(Body(count: 2), idempotencyKey: key)
+            #expect(response.status == .accepted)
+            let second = try response.content.decode(ForkSandboxSnapshotResponse.self).forks
+            #expect(second.map(\.resource.id) == first.map(\.resource.id))
+            #expect(second.map(\.mutationId) == first.map(\.mutationId))
+            #expect(second.map(\.targetGeneration) == first.map(\.targetGeneration))
+            #expect(second.map(\.resource.name) == ["renamed", first[1].resource.name])
+        }
+    }
+
     /// Reading the checkpoint is not enough: the forks land in a project.
     @Test("Someone who can only read the source cannot fork it")
     func viewerIsRefused() async throws {
