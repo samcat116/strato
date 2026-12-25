@@ -35,6 +35,9 @@ struct CrossOriginRequestMiddleware: AsyncMiddleware {
             return request.headers.first(name: "Sec-Fetch-Site") == nil
         }
         if trustedOrigins.contains(origin) { return true }
+        // A proxy may have dropped the port from `Host`, and a preview can be
+        // on another port of the same name.
+        if request.application.sandboxPreviews?.address.serves(origin: origin) == true { return false }
         guard let host = request.headers.first(name: .host)?.lowercased() else { return false }
         return origin == "https://\(host)" || origin == "http://\(host)"
     }

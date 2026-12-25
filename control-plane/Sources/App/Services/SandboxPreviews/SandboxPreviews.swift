@@ -19,15 +19,18 @@ final class SandboxPreviews: Sendable {
     /// Where people use Strato itself.
     let stratoOrigin: String
     private let signer: SandboxPreviewSigner
-    private let access: SandboxPreviewAccess
+    let access: SandboxPreviewAccess
     private let slots = SandboxPreviewSlots()
     private let app: Application
 
-    init(address: SandboxPreviewAddress, stratoOrigin: String, signer: SandboxPreviewSigner, app: Application) {
+    init(
+        address: SandboxPreviewAddress, stratoOrigin: String, signer: SandboxPreviewSigner,
+        access: SandboxPreviewAccess, app: Application
+    ) {
         self.address = address
         self.stratoOrigin = stratoOrigin.hasSuffix("/") ? String(stratoOrigin.dropLast()) : stratoOrigin
         self.signer = signer
-        self.access = SandboxPreviewAccess(app: app)
+        self.access = access
         self.app = app
     }
 
@@ -35,8 +38,8 @@ final class SandboxPreviews: Sendable {
 
     // MARK: - Opening
 
-    /// The address that opens a preview in a browser at `path`. It works once
-    /// it is followed within a minute.
+    /// The address that opens a preview in a browser at `path`. It works once,
+    /// within a minute.
     func url(opening pass: SandboxPreviewPass, path: String) throws -> String {
         let ticket = try signer.sign(pass.issued(as: .ticket, path: path))
         return "\(address.origin(of: pass.target))\(Self.reservedPath)open?ticket=\(ticket)"
@@ -52,7 +55,7 @@ final class SandboxPreviews: Sendable {
 
     enum Answer {
         case reply(HTTPMessageHead.WithBody)
-        case forward(SandboxPreviewRewriting)
+        case forward(SandboxPreviewRewriting, allowedBy: SandboxPreviewPass)
     }
 
     /// Decides what to do with a request from its head alone.
@@ -68,7 +71,7 @@ final class SandboxPreviews: Sendable {
                     status: .misdirectedRequest, title: "Not a preview address",
                     message: "Open a port from a sandbox's page in Strato.", link: stratoLink))
         }
-        if path.hasPrefix(Self.reservedPath) { return open(path, host: host, head: head) }
+        if path.hasPrefix(Self.reservedPath) { return await open(path, host: host, head: head) }
 
         let headerToken = head.headers.first(name: SandboxPreviewRewriting.tokenHeader)
         guard let pass = pass(in: head, headerToken: headerToken, host: host) else {
@@ -100,7 +103,7 @@ final class SandboxPreviews: Sendable {
                     status: .serviceUnavailable, title: "Try again in a moment",
                     message: "Strato could not check your access to this sandbox.", refresh: 5))
         }
-        return .forward(SandboxPreviewRewriting(target: pass.target, origin: origin))
+        return .forward(SandboxPreviewRewriting(target: pass.target, origin: origin), allowedBy: pass)
     }
 
     private var stratoLink: (title: String, url: String) { ("Open Strato", stratoOrigin) }
@@ -122,7 +125,7 @@ final class SandboxPreviews: Sendable {
     }
 
     /// Exchanges a ticket for a cookie.
-    private func open(_ path: String, host: SandboxPreviewAddress.Host, head: HTTPMessageHead) -> Answer {
+    private func open(_ path: String, host: SandboxPreviewAddress.Host, head: HTTPMessageHead) async -> Answer {
         let prefix = Self.reservedPath + "open?ticket="
         guard path.hasPrefix(prefix), head.request?.method == "GET" else {
             return .reply(
@@ -131,14 +134,18 @@ final class SandboxPreviews: Sendable {
                     message: "Addresses under \(Self.reservedPath) are Strato's own."
                 ).response(to: head))
         }
-        guard let ticket = signer.verify(String(path.dropFirst(prefix.count)), as: .ticket),
+        let signedTicket = String(path.dropFirst(prefix.count))
+        // Addresses end up in the logs of proxies, so a ticket works only once.
+        guard let ticket = signer.verify(signedTicket, as: .ticket),
             Self.matches(ticket, host), let destination = ticket.path,
-            let token = try? token(for: ticket).token
+            let (token, expiresAt) = try? token(for: ticket),
+            await app.coordination.claimPreviewTicket(
+                signedTicket, ttlSeconds: Int(SandboxPreviewPass.ticketLifetime) + 1)
         else { return signIn(head, host: host, returningTo: "/") }
 
         var headers: HTTPHeaders = [
             "Set-Cookie": "\(cookieName)=\(token); Path=/; HttpOnly; SameSite=Lax; "
-                + "Max-Age=\(Int(SandboxPreviewPass.accessLifetime))" + (address.isSecure ? "; Secure" : "")
+                + "Max-Age=\(Int(expiresAt.timeIntervalSinceNow))" + (address.isSecure ? "; Secure" : "")
         ]
         if address.isShared, pass(in: head, headerToken: nil, host: host)?.target != ticket.target {
             // What the last preview left behind is not this one's business.

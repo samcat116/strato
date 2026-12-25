@@ -86,6 +86,15 @@ struct SandboxPreviewAddress: Equatable, Sendable {
         return .preview(SandboxPreviewTarget(sandboxID: sandboxID, port: port))
     }
 
+    /// Whether a page with this `Origin` header is a preview.
+    func serves(origin: String) -> Bool {
+        guard let url = URLComponents(string: origin), let host = url.host, url.scheme?.lowercased() == scheme else {
+            return false
+        }
+        let defaultPort = isSecure ? 443 : 80
+        return url.port ?? defaultPort == port ?? defaultPort && resolve(host: host) != nil
+    }
+
     private static func normalized(_ origin: String) -> String {
         guard let url = URLComponents(string: origin.lowercased()), let scheme = url.scheme, let host = url.host else {
             return origin.lowercased()

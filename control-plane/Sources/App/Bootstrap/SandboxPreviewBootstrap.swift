@@ -16,7 +16,10 @@ extension Application {
     }
 
     /// Reads `SANDBOX_PREVIEW_ORIGIN`. A wrong value stops the boot.
-    func configureSandboxPreviews(origin: String?, stratoOrigin: String) async throws {
+    func configureSandboxPreviews(
+        origin: String?, stratoOrigin: String,
+        accessAnswerLifetime: Duration = SandboxPreviewAccess.defaultAnswerLifetime
+    ) async throws {
         guard let origin = origin?.trimmingCharacters(in: .whitespaces), !origin.isEmpty else { return }
         let address: SandboxPreviewAddress
         do {
@@ -30,7 +33,7 @@ extension Application {
             address: address, stratoOrigin: stratoOrigin,
             signer: SandboxPreviewSigner(
                 key: secretsEncryption.signingKey(from: secret, purpose: "strato sandbox previews")),
-            app: self)
+            access: SandboxPreviewAccess(app: self, answerLifetime: accessAnswerLifetime), app: self)
         lifecycle.use(SandboxPreviewLifecycleHandler())
     }
 

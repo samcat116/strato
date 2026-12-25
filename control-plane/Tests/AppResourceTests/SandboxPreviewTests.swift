@@ -24,6 +24,9 @@ struct SandboxPreviewTests {
             let opened = try await fixture.get(preview.url.dropping(preview.origin), host: "3000-\(id).previews.test")
             #expect(opened.status == 303)
             #expect(opened.headers["location"] == ["/app?x=1"])
+            let again = try await fixture.get(preview.url.dropping(preview.origin), host: "3000-\(id).previews.test")
+            #expect(again.status == 401)
+            #expect(again.headers["set-cookie"].isEmpty)
             let cookie = try #require(opened.headers.first(name: "set-cookie"))
             #expect(cookie.hasPrefix("__Host-strato-preview="))
             for attribute in ["; Path=/", "; HttpOnly", "; SameSite=Lax", "; Secure"] {
@@ -140,6 +143,44 @@ struct SandboxPreviewTests {
             member.disabledAt = Date()
             try await member.save(on: app.db)
             #expect(try await !allows(pass(member)))
+        }
+    }
+
+    @Test("A connection that stays open ends when its visitor loses access or the pass expires")
+    func lostAccessWhileOpen() async throws {
+        let events: SimulatedServer = { stream in
+            _ = try await SimulatedHTTP.readHead(stream)
+            try await stream.write(Data("HTTP/1.1 200 OK\r\n\r\nevent".utf8))
+            try await Task.sleep(for: .seconds(60))
+        }
+        try await PreviewFixture.run(
+            origin: "https://*.previews.test", servers: [3000: events], accessAnswerLifetime: .milliseconds(100)
+        ) { fixture in
+            let app = fixture.streams.app
+            let previews = try #require(app.sandboxPreviews)
+            let host = "3000-\(try fixture.streams.sandboxID()).previews.test"
+            let admin = fixture.streams.admin
+            func request(credentialExpiresAt: Date?) throws -> String {
+                let pass = SandboxPreviewPass(
+                    kind: .access,
+                    target: SandboxPreviewTarget(sandboxID: try fixture.streams.sandbox.requireID(), port: 3000),
+                    principalType: .user, principalID: try admin.requireID(), sessionEpoch: admin.sessionEpoch,
+                    credentialKind: nil, credentialID: nil, credentialExpiresAt: credentialExpiresAt,
+                    expiresAt: Date())
+                let token = try previews.token(for: pass).token
+                return "GET / HTTP/1.1\nHost: \(host)\nX-Strato-Preview-Token: \(token)\n\n"
+            }
+            // Each of these reads until Strato closes the connection.
+            #expect(try await fixture.send(request(credentialExpiresAt: Date() + 1)).body == "event")
+
+            async let open = fixture.send(request(credentialExpiresAt: nil))
+            try await expectEventually { await app.sandboxStreams.openStreams == 1 }
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(await app.sandboxStreams.openStreams == 1)
+            admin.disabledAt = Date()
+            try await admin.save(on: app.db)
+            #expect(try await open.body == "event")
+            try await expectEventually { await app.sandboxStreams.openStreams == 0 }
         }
     }
 
@@ -285,10 +326,14 @@ struct SandboxPreviewTests {
             ("Origin: http://localhost:8080\nSec-Fetch-Site: same-origin", 401),
             ("Origin: http://localhost:8080", 401),
             ("Origin: http://strato.test", 401),
+            // The preview address of this test, whose port `Host` does not tell apart.
+            ("Origin: https://strato.test", 403),
             ("X-Other: 1", 401),
         ])
     func crossOrigin(headers: String, status: Int) async throws {
         try await withTestApp { app in
+            try await app.configureSandboxPreviews(
+                origin: "https://strato.test", stratoOrigin: "https://strato.test:8443")
             for (request, isGuarded) in [("POST", true), ("GET", false)] {
                 try await app.test(
                     HTTPMethod(rawValue: request), "/api/sandboxes",
@@ -322,6 +367,10 @@ struct SandboxPreviewPartsTests {
         #expect(address.origin(of: target) == "https://\(host):8444")
         #expect(address.resolve(host: "\(host):8444") == .preview(target))
         #expect(address.resolve(host: host.uppercased()) == .preview(target))
+        #expect(address.serves(origin: "https://\(host):8444"))
+        for other in ["https://\(host)", "http://\(host):8444", "https://strato.example.com:8444", "null", ""] {
+            #expect(!address.serves(origin: other), "\(other)")
+        }
         for wrong in [
             "previews.example.com", "0-\(id).previews.example.com", "05173-\(id).previews.example.com",
             "a.\(host)", "\(host).evil.test", "5173-\(id).other.example.com", "", ":",
@@ -421,6 +470,12 @@ struct SandboxPreviewPartsTests {
         let pass = SandboxPreviewPass(
             kind: .access, target: SandboxPreviewTarget(sandboxID: id, port: 1), principalType: .user,
             principalID: id, sessionEpoch: 3, credentialKind: .apiKey, credentialID: id, expiresAt: Date() + 60)
+        #expect(pass.issued(as: .access).expiresAt > Date() + 3600)
+        var brief = pass
+        brief.credentialExpiresAt = Date(timeIntervalSinceNow: 600)
+        #expect(brief.issued(as: .access).expiresAt == brief.credentialExpiresAt)
+        #expect(brief.issued(as: .ticket).expiresAt < Date() + 61)
+
         let token = try signer.sign(pass)
         #expect(signer.verify(token, as: .access)?.principalID == id)
         #expect(signer.verify(token, as: .ticket) == nil)
@@ -439,11 +494,14 @@ private struct PreviewFixture {
     let port: Int
 
     static func run(
-        origin: String, servers: [UInt16: SimulatedServer], _ test: (PreviewFixture) async throws -> Void
+        origin: String, servers: [UInt16: SimulatedServer],
+        accessAnswerLifetime: Duration = SandboxPreviewAccess.defaultAnswerLifetime,
+        _ test: (PreviewFixture) async throws -> Void
     ) async throws {
         try await SandboxStreamFixture.run(servers: servers) { streams in
             let app = streams.app
-            try await app.configureSandboxPreviews(origin: origin, stratoOrigin: "http://localhost:8080")
+            try await app.configureSandboxPreviews(
+                origin: origin, stratoOrigin: "http://localhost:8080", accessAnswerLifetime: accessAnswerLifetime)
             try await app.startSandboxPreviews(host: "127.0.0.1", port: 0)
             let listener = try #require(app.sandboxPreviewListener)
             do {

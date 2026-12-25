@@ -26,6 +26,8 @@ struct SandboxPreviewPass: Codable, Equatable, Sendable {
     /// The API key or CLI session that asked, when it was one of those.
     let credentialKind: CredentialReference.Kind?
     let credentialID: UUID?
+    /// When the access token that asked runs out, if it does so by itself.
+    var credentialExpiresAt: Date?
     /// Where a ticket leads.
     var path: String?
     var expiresAt: Date
@@ -35,7 +37,8 @@ struct SandboxPreviewPass: Codable, Equatable, Sendable {
         var pass = self
         pass.kind = kind
         pass.path = path
-        pass.expiresAt = now.addingTimeInterval(kind == .ticket ? Self.ticketLifetime : Self.accessLifetime)
+        let expiresAt = now.addingTimeInterval(kind == .ticket ? Self.ticketLifetime : Self.accessLifetime)
+        pass.expiresAt = min(expiresAt, credentialExpiresAt ?? expiresAt)
         return pass
     }
 }
@@ -83,7 +86,7 @@ struct SandboxPreviewSigner: Sendable {
 /// A page load is dozens of requests, so an answer is kept for a few seconds.
 /// Losing access therefore takes that long to reach open previews.
 actor SandboxPreviewAccess {
-    static let answerLifetime: Duration = .seconds(15)
+    static let defaultAnswerLifetime: Duration = .seconds(15)
 
     private struct Question: Hashable {
         let sandboxID: UUID
@@ -92,14 +95,29 @@ actor SandboxPreviewAccess {
         let credentialID: UUID?
     }
 
+    nonisolated let answerLifetime: Duration
     private let app: Application
     private var answers: [Question: (asked: ContinuousClock.Instant, answer: Task<Bool, any Error>)] = [:]
 
-    init(app: Application) { self.app = app }
+    init(app: Application, answerLifetime: Duration = SandboxPreviewAccess.defaultAnswerLifetime) {
+        self.app = app
+        self.answerLifetime = answerLifetime
+    }
+
+    /// Returns once `pass` has expired or its holder has lost access.
+    ///
+    /// Not being able to find out is no reason to cut a connection; requests
+    /// that arrive meanwhile are refused.
+    nonisolated func lapse(of pass: SandboxPreviewPass) async throws {
+        while pass.expiresAt > Date() {
+            try await Task.sleep(for: min(answerLifetime, .seconds(pass.expiresAt.timeIntervalSinceNow)))
+            if let isAllowed = try? await allows(pass), !isAllowed { return }
+        }
+    }
 
     func allows(_ pass: SandboxPreviewPass) async throws -> Bool {
         let now = ContinuousClock.now
-        answers = answers.filter { now - $0.value.asked < Self.answerLifetime }
+        answers = answers.filter { now - $0.value.asked < answerLifetime }
         let question = Question(
             sandboxID: pass.target.sandboxID, principalID: pass.principalID, sessionEpoch: pass.sessionEpoch,
             credentialID: pass.credentialID)

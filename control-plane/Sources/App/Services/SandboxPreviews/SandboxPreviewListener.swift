@@ -154,8 +154,13 @@ private struct SandboxPreviewExchange: Sendable {
         case .reply(let response):
             await reply(response)
             await fromClient.drain()
-        case .forward(let rewriting):
+        case .forward(let rewriting, let pass):
             do {
+                let expiry = Task {
+                    try await previews.access.lapse(of: pass)
+                    channel.close(promise: nil)
+                }
+                defer { expiry.cancel() }
                 try await previews.withStream(to: rewriting.target) { stream in
                     await forward(head, rest: buffer, of: fromClient, to: stream, rewriting)
                 }
