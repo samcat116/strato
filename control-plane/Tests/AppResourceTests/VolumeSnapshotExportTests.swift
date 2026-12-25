@@ -1,6 +1,7 @@
 import AppTestSupport
 import Crypto
 import Fluent
+import SQLKit
 import StratoShared
 import Testing
 import Vapor
@@ -458,6 +459,40 @@ struct VolumeSnapshotExportTests {
             #expect(try await fixture.upload(snapshot, attempt: attempt, 1, bytes) == .serviceUnavailable)
             fixture.app.volumeSnapshotUploads.end(id)
             #expect(try await fixture.upload(snapshot, attempt: attempt, 1, bytes) == .noContent)
+        }
+    }
+
+    @Test("A file that was stored but never recorded is deleted later")
+    func unrecordedFileIsDeleted() async throws {
+        try await withFixture { fixture in
+            let snapshot = try await fixture.snapshot("first")
+            #expect(try await fixture.export(snapshot) == .accepted)
+            let (id, attempt) = (try snapshot.requireID(), UUID())
+            // The control plane stops after it has stored the file.
+            let admitted = try #require(
+                await VolumeSnapshotExportService.admitPart(
+                    0, attemptID: attempt, snapshotID: id, agentID: fixture.exporterID, on: fixture.app.db))
+            let writer = try await fixture.app.imageObjectStore.openWriter(key: admitted.cleanup.key)
+            try await writer.write(ByteBuffer(string: "lost"))
+            try await writer.finish()
+
+            #expect(try await fixture.upload(snapshot, attempt: attempt, 0, Data("kept".utf8)) == .noContent)
+            #expect(await ImageObjectCleanup.sweep(app: fixture.app) == 0)
+            #expect(try fixture.storedFiles() == 2)
+            let sql = try #require(fixture.app.db as? any SQLDatabase)
+            try await sql.raw("UPDATE image_object_deletions SET next_attempt_at = now()").run()
+            // Too late to record it: it may be gone already.
+            await #expect(throws: Abort.self) {
+                _ = try await VolumeSnapshotExportService.record(
+                    .init(
+                        attemptID: attempt, number: 0, objectID: admitted.objectID, cleanup: admitted.cleanup,
+                        sizeBytes: 4, sha256: ""),
+                    snapshotID: id, agentID: fixture.exporterID, on: fixture.app.db)
+            }
+            #expect(await ImageObjectCleanup.sweep(app: fixture.app) == 1)
+            #expect(try fixture.storedFiles() == 1)
+            #expect(
+                try await fixture.complete(snapshot, attempt: attempt, partCount: 1, incremental: false) == .noContent)
         }
     }
 

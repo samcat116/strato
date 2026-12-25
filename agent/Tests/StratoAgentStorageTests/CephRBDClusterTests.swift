@@ -277,7 +277,7 @@ struct CephRBDClusterTests {
         let lab = try CephLab()
         defer { lab.cleanUp() }
         let source = ExportedSnapshotSource(
-            volumeSizeBytes: CephLab.imageBytes, storedBytes: 1, partCount: 1
+            volumeSizeBytes: CephLab.imageBytes, partSizes: [1]
         ) { _, _ in throw StorageBackendError.createFailed("away") }
         await #expect(throws: StorageBackendError.self) {
             try await lab.makeBackend().createVolume(volumeId: UUID().uuidString, format: .raw, from: source)

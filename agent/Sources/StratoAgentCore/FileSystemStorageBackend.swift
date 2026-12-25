@@ -728,10 +728,8 @@ public actor FileSystemStorageBackend: StorageBackend {
 
         let staging = "\(volumeDirectory(volumeId: volumeId))/.import"
         return try await withStagingDirectory(staging) { directory in
-            // Only a qcow2 volume exists twice, once in each format.
-            let copies: Int64 = format == .raw ? 1 : 2
             try self.requireCopyCapacity(
-                requiredBytes: export.storedBytes * copies, destinationPath: path,
+                requiredBytes: export.peakBytes(converting: format != .raw), destinationPath: path,
                 destinationDirectory: self.volumeStoragePath, operation: "create a volume from an exported snapshot")
             let raw = "\(directory)/volume.raw"
             for number in 0..<export.partCount {

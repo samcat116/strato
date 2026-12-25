@@ -157,6 +157,31 @@ struct VolumeSnapshotExportTests {
 
     // MARK: The transfer
 
+    @Test("A chain that rewrites a volume needs room for the volume and one file, not for every layer")
+    func importCapacity() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let size = 2 << 20
+        let layers = (1...4).map { layer in
+            diff(size: UInt64(size), [.data(offset: 0, bytes: Data(repeating: UInt8(layer), count: size))])
+        }
+        let source = ExportedSnapshotSource(volumeSizeBytes: Int64(size), partSizes: layers.map { Int64($0.count) }) {
+            number, path in
+            try layers[number].write(to: URL(fileURLWithPath: path))
+        }
+        #expect(source.peakBytes(converting: false) < 5 << 20)
+        #expect(source.peakBytes(converting: true) < 5 << 20)
+        func create(free: Int64) async throws -> DiskAttachment {
+            try await FileSystemStorageBackend(
+                logger: Logger(label: "export-tests"), volumeStoragePath: "\(root)/\(free)",
+                freeDiskSpace: { _ in free }
+            ).createVolume(volumeId: UUID().uuidString, format: .raw, from: source)
+        }
+        guard case .file(let file) = try await create(free: 5 << 20).value else { return }
+        #expect(try Data(contentsOf: URL(fileURLWithPath: file.path)) == Data(repeating: 4, count: size))
+        await #expect(throws: StorageBackendError.self) { _ = try await create(free: 3 << 20) }
+    }
+
     @Test("A transfer survives a control plane that is away for a moment")
     func transferRetries() async throws {
         let controlPlane = ExportStore()

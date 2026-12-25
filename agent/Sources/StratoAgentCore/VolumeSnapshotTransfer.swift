@@ -74,8 +74,7 @@ public struct VolumeSnapshotTransfer: Sendable {
         }
         return ExportedSnapshotSource(
             volumeSizeBytes: manifest.volumeSizeBytes,
-            storedBytes: manifest.parts.reduce(0) { $0 + $1.sizeBytes },
-            partCount: manifest.parts.count
+            partSizes: manifest.parts.map(\.sizeBytes)
         ) { number, path in
             let part = manifest.parts[number]
             try await download(VolumeSnapshotExportRoutes.sourcePart(volumeID: volumeId, number: number), to: path)

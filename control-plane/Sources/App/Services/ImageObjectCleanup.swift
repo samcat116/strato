@@ -140,6 +140,33 @@ enum ImageObjectCleanup {
         return intent
     }
 
+    /// Settles an intent that was recorded before its key was written, because
+    /// a row names the key now. Run in the transaction that writes that row.
+    /// False when the intent is due: the bytes may already be gone.
+    static func keepObject(of intent: Intent, on db: any Database) async throws -> Bool {
+        try await requireSQL(db).raw(
+            """
+            DELETE FROM image_object_deletions
+            WHERE id = \(bind: intent.id) AND next_attempt_at > now() AND claimed_until IS NULL
+            RETURNING id
+            """
+        ).first() != nil
+    }
+
+    /// Carries out such an intent early, once nothing writes its key any more.
+    static func discardObject(of intent: Intent, app: Application) async {
+        do {
+            try await requireSQL(app.db).raw(
+                "UPDATE image_object_deletions SET next_attempt_at = now() WHERE id = \(bind: intent.id)"
+            ).run()
+        } catch {
+            app.logger.warning(
+                "Image byte cleanup could not be brought forward; it runs when it is due: \(error)",
+                metadata: ["object_key": .string(intent.key)])
+        }
+        await attempt([intent], app: app)
+    }
+
     // MARK: - Attempting cleanup
 
     /// One best-effort attempt for each intent, right after the request that

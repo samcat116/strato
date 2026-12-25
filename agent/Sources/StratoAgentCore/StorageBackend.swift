@@ -76,20 +76,30 @@ public struct SnapshotExportResult: Equatable, Sendable {
 public struct ExportedSnapshotSource: Sendable {
     /// The size of the volume when the snapshot was taken.
     public let volumeSizeBytes: Int64
-    /// The size of all files together, an upper bound for the space they need.
+    /// The size of all files together. Later ones can overwrite earlier ones.
     public let storedBytes: Int64
+    /// Only one file at a time is on the host.
+    public let largestPartBytes: Int64
     public let partCount: Int
     /// Puts one file, already verified, at the given path.
     public let fetch: @Sendable (_ number: Int, _ path: String) async throws -> Void
 
     public init(
-        volumeSizeBytes: Int64, storedBytes: Int64, partCount: Int,
+        volumeSizeBytes: Int64, partSizes: [Int64],
         fetch: @escaping @Sendable (_ number: Int, _ path: String) async throws -> Void
     ) {
         self.volumeSizeBytes = volumeSizeBytes
-        self.storedBytes = storedBytes
-        self.partCount = partCount
+        storedBytes = partSizes.reduce(0, +)
+        largestPartBytes = partSizes.max() ?? 0
+        partCount = partSizes.count
         self.fetch = fetch
+    }
+
+    /// The most space that a host needs while it writes the volume to a raw
+    /// file, and then converts that file unless the volume is raw itself.
+    public func peakBytes(converting: Bool) -> Int64 {
+        let data = min(storedBytes, volumeSizeBytes)
+        return max(data + largestPartBytes, converting ? data * 2 : 0)
     }
 }
 
