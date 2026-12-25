@@ -434,6 +434,12 @@ struct AuthorizationMiddleware: AsyncMiddleware {
         case .POST:
             // Special handling for lifecycle actions
             if isSnapshotSubresource {
+                // A fork leaves its source alone and creates sandboxes, which
+                // the handler checks on the project they land in, exactly as
+                // `POST /api/sandboxes` does for a single one (STR-321).
+                if resource.nodeType == .sandbox, pathComponents.count == 6, pathComponents[5] == "fork" {
+                    return resource.readAction
+                }
                 return resource.snapshotAction
             } else if pathComponents.count >= 4 {
                 return subpathVerb ?? resource.updateAction
