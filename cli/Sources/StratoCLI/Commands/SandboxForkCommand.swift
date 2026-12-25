@@ -16,8 +16,8 @@ extension SandboxCommand {
                 with 'sandbox exec' or 'sandbox attach' see it. A process that was running when the \
                 snapshot was taken keeps the environment it had.
 
-                A fork takes over the source's network, but not its security groups or resource class. \
-                Name them if the forks must not get the project's default group and a guaranteed share.
+                Forks take over the source's network and security groups, but not its resource class. \
+                In another project they get that project's default group.
                 """)
 
         @OptionGroup var global: GlobalOptions
@@ -49,7 +49,7 @@ extension SandboxCommand {
         @Option(name: .long, help: "Network name. Needed for a networked sandbox that is forked into another project.")
         var network: String?
 
-        @Option(name: .long, help: "Security group id; repeatable. Defaults to the project's default group.")
+        @Option(name: .long, help: "Security group id; repeatable. Replaces the groups the forks would get.")
         var securityGroup: [String] = []
 
         @Option(
