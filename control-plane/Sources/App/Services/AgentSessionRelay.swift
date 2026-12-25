@@ -109,8 +109,8 @@ final class AgentSessionRelay: Sendable {
         case frame(Data)
         case output(Output)
 
-        /// What an output message needs besides its bytes, generously.
-        static let overhead = 256
+        /// What an output message needs besides its bytes, about.
+        static let overhead = 128
 
         var size: Int {
             switch self {
@@ -151,18 +151,11 @@ final class AgentSessionRelay: Sendable {
         var finishing = false
         var draining = false
 
-        /// Where output can be joined to what waits. A client that streams
-        /// needs its two streams in order. One that collects output (it set a
-        /// limit) doesn't, so there only the order within a stream counts.
-        func joinIndex(for output: Output) -> Int? {
-            for index in queue.indices.reversed() {
-                guard case .output(let waiting) = queue[index] else { return nil }
-                if waiting.stream == output.stream {
-                    return waiting.data.count + output.data.count <= AgentSessionRelay.joinedBytes ? index : nil
-                }
-                if outputLimit == nil { return nil }
-            }
-            return nil
+        /// Whether output can go into the message that waits last. Joining it
+        /// to an earlier one would swap the order of the two streams.
+        func canJoin(_ output: Output?) -> Bool {
+            guard let output, case .output(let last) = queue.last, last.stream == output.stream else { return false }
+            return last.data.count + output.data.count <= AgentSessionRelay.joinedBytes
         }
     }
 
@@ -309,7 +302,8 @@ final class AgentSessionRelay: Sendable {
         let admission = app.interactiveSessionAdmission
 
         let outcome = state.withLockedValue { state -> Outcome in
-            guard var session = state.held[sessionID] else { return .notHeld }
+            // Taken out, so that changing its queue doesn't copy it.
+            guard var session = state.held.removeValue(forKey: sessionID) else { return .notHeld }
             defer { state.held[sessionID] = session }
             // Only the agent the session was opened on may speak for it.
             guard session.agentKey == agentKey else { return .wrongAgent }
@@ -318,12 +312,12 @@ final class AgentSessionRelay: Sendable {
                 guard session.forwardedOutput <= limit else { return .taken }
                 session.forwardedOutput += output.data.count
             }
-            let joinIndex = output.flatMap { session.joinIndex(for: $0) }
-            let size = joinIndex == nil ? message.size : message.size - Queued.overhead
-            guard joinIndex != nil || session.queue.count < admission.limits.sessionFrames,
-                size <= admission.limits.sessionBytes - session.queuedBytes,
-                admission.reserveBytes(size)
-            else {
+            let joins = session.canJoin(output)
+            let size = joins ? message.size - Queued.overhead : message.size
+            // Bytes are the only limit. A message without any has its overhead
+            // counted, and a limit on their number would end commands that
+            // print many small pieces.
+            guard size <= admission.limits.sessionBytes - session.queuedBytes, admission.reserveBytes(size) else {
                 // Skipping output would corrupt the stream, so this ends it.
                 session.finishing = true
                 session.lost = "Session closed: output arrived faster than it could be relayed"
@@ -331,9 +325,9 @@ final class AgentSessionRelay: Sendable {
                 session.draining = true
                 return .overflow(agentKey: session.agentKey, abandon: session.abandon, draining: draining)
             }
-            if let joinIndex, let output, case .output(var waiting) = session.queue[joinIndex] {
-                waiting.data.append(output.data)
-                session.queue[joinIndex] = .output(waiting)
+            if joins, let output, case .output(var last) = session.queue.popLast() {
+                last.data.append(output.data)
+                session.queue.append(.output(last))
             } else {
                 session.queue.append(message)
             }
