@@ -29,6 +29,17 @@ struct SandboxExecRecordingTests {
         #expect(lines.allSatisfy { $0.sandboxID == "sandbox" && $0.sessionID == "session" })
     }
 
+    @Test("A prompt without a line break is written before its answer")
+    func promptComesBeforeAnswer() {
+        let lines = record { recording in
+            recording.append(Data("Name? ".utf8), stream: "stdout")
+            recording.append(Data("st".utf8), stream: "stdin")
+            recording.append(Data("rato\n".utf8), stream: "stdin")
+            recording.append(Data("Hello\n".utf8), stream: "stdout")
+        }
+        #expect(lines.map(\.text) == ["Name? ", "strato", "Hello"])
+    }
+
     @Test("Lines written at one instant keep their order")
     func timestampsIncrease() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)

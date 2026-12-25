@@ -171,7 +171,8 @@ enum GuestExecutionAudit {
             action: execAction(context),
             method: "POST",
             path: "/api/\(context.resource.rawValue)/\(context.resourceID.uuidString)/\(route)",
-            status: route == "exec" ? 201 : 200,
+            // A run is answered when it ends, so its status isn't known yet.
+            status: route == "exec" ? 201 : nil,
             metadata: metadata(context: context, outcome: "accepted", phase: "requested"))
     }
 

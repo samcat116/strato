@@ -642,6 +642,11 @@ final class GuestExecSessionManager: @unchecked Sendable {
         } catch {
             // Nobody can retry this session, so it must not keep the sandbox busy.
             try? await SandboxActivityService.end(id: sandboxID, sessionID: leaseID, on: app.db)
+            if let context = pending.auditContext {
+                await app.audit.recordFailOpen(
+                    GuestExecutionAudit.makeExecEndedRecord(
+                        context, outcome: .refused, reason: error.localizedDescription))
+            }
             throw error
         }
 

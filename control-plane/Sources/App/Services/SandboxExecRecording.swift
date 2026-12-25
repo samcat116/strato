@@ -56,6 +56,9 @@ final class SandboxExecRecording: Sendable {
         state.withLockedValue { state in
             guard !state.finished, !data.isEmpty, !state.stopped.contains(stream) else { return }
             let isInput = stream == "stdin"
+            // Input often answers what was printed last, such as a prompt
+            // without a line break, so that has to come first.
+            if isInput { emitPartials(now: now, &state) }
             let remaining = isInput ? state.remainingInput : state.remainingOutput
             let accepted = data.prefix(remaining)
             if isInput { state.remainingInput -= accepted.count } else { state.remainingOutput -= accepted.count }
@@ -85,10 +88,15 @@ final class SandboxExecRecording: Sendable {
         state.withLockedValue { state in
             guard !state.finished else { return }
             state.finished = true
-            for (stream, buffer) in state.partial.sorted(by: { $0.key < $1.key }) {
-                emit(buffer, stream: stream, now: now, &state)
-            }
-            state.partial = [:]
+            emitPartials(includingInput: true, now: now, &state)
+        }
+    }
+
+    private func emitPartials(includingInput: Bool = false, now: Date, _ state: inout State) {
+        for (stream, buffer) in state.partial.sorted(by: { $0.key < $1.key })
+        where includingInput || stream != "stdin" {
+            emit(buffer, stream: stream, now: now, &state)
+            state.partial[stream] = nil
         }
     }
 

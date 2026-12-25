@@ -221,6 +221,13 @@ struct GuestExecRunTests {
             let refused = try await run(in: replicas)
             #expect(refused.status == .serviceUnavailable)
             #expect(try await activityLeases(on: replicas.edge.db) == 0)
+            await replicas.edge.audit.flush()
+            let events = try await AuditEvent.query(on: replicas.edge.db)
+                .filter(\.$eventType ~~ "sandbox.exec.").all()
+            let requested = try #require(events.first { $0.eventType == "sandbox.exec.requested" })
+            #expect(requested.status == nil)
+            let ended = try #require(events.first { $0.eventType == "sandbox.exec.ended" })
+            #expect(ended.metadata?["outcome"] == "refused")
         }
     }
 
