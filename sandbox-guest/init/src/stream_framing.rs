@@ -8,7 +8,7 @@
 //! goes on. A connection that closes without it was cut off.
 //!
 //! A length of `u32::MAX` is a probe: it has no bytes, means nothing to the
-//! reader, and may come between chunks or after the end. See [`probe`].
+//! reader, and may come between chunks or after the end. See [`PROBE`].
 
 use std::io::{self, Read, Write};
 
@@ -16,17 +16,14 @@ use std::io::{self, Read, Write};
 pub const MAX_CHUNK_BYTES: usize = 32 * 1024;
 
 const HEADER_BYTES: usize = 4;
-const PROBE: u32 = u32::MAX;
 
-/// Fails, now or on one of the next calls, if the other side has closed the
-/// connection.
+/// Sending this fails, now or on one of the next tries, if the other side has
+/// closed the connection.
 ///
 /// Reading can't tell the guest that while its receive buffer is full:
 /// Firecracker finds out that the host closed only once it has passed on
 /// everything the host sent before.
-pub fn probe(mut inner: impl Write) -> io::Result<()> {
-    inner.write_all(&PROBE.to_be_bytes())
-}
+pub const PROBE: [u8; HEADER_BYTES] = [0xff; HEADER_BYTES];
 
 /// Sends one direction of a framed stream.
 pub struct ChunkWriter<W> {
@@ -42,7 +39,7 @@ impl<W: Write> ChunkWriter<W> {
         }
     }
 
-    /// Send the end of this direction. Only a [`probe`] may follow it.
+    /// Send the end of this direction. Only a [`PROBE`] may follow it.
     pub fn finish(mut self) -> io::Result<()> {
         self.inner.write_all(&[0; HEADER_BYTES])?;
         self.inner.flush()
@@ -103,13 +100,13 @@ impl<R: Read> Read for ChunkReader<R> {
         while self.remaining == 0 {
             let mut header = [0; HEADER_BYTES];
             self.inner.read_exact(&mut header)?;
-            match u32::from_be_bytes(header) {
-                0 => {
-                    self.ended = true;
-                    return Ok(0);
-                }
-                PROBE => {}
-                length => self.remaining = length as usize,
+            if header == PROBE {
+                continue;
+            }
+            self.remaining = u32::from_be_bytes(header) as usize;
+            if self.remaining == 0 {
+                self.ended = true;
+                return Ok(0);
             }
         }
         let wanted = buffer.len().min(self.remaining);
@@ -150,8 +147,8 @@ mod tests {
         writer.write_all(b"hi").unwrap();
         writer.write_all(b"").unwrap();
         writer.finish().unwrap();
-        probe(&mut wire).unwrap();
-        assert_eq!(wire, b"\0\0\0\x02hi\0\0\0\0\xff\xff\xff\xff");
+        assert_eq!(wire, b"\0\0\0\x02hi\0\0\0\0");
+        assert_eq!(PROBE, *b"\xff\xff\xff\xff");
     }
 
     #[test]
