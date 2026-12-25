@@ -77,6 +77,25 @@ extension CephClusterConfigurator {
         return true
     }
 
+    /// Ceph warns about a crash for two weeks. A disk that is pulled or dies makes
+    /// its daemon crash, so without this a cluster would stay unhealthy long after
+    /// the disk was replaced. Crashes of daemons that are still the same stay.
+    func forgetSettledCrashes(_ work: CephClusterWork, _ outcome: inout Outcome) async {
+        let settled = work.crashes.filter { crash in
+            guard crash.mgr_module == nil, let name = crash.entity_name else { return false }
+            if let daemon = work.daemons.first(where: { $0.name == name }) {
+                // Both are in UTC and the same ISO 8601 format.
+                return name.hasPrefix("osd.") && daemon.created.map { $0 > crash.timestamp } == true
+            }
+            return ["osd.", "mon.", "mgr."].contains { name.hasPrefix($0) }
+        }
+        for crash in settled {
+            await attempt("A crash that is over couldn't be archived", &outcome) { _ in
+                try await ceph("crash", "archive", crash.crash_id)
+            }
+        }
+    }
+
     // MARK: Hosts
 
     /// Returns whether anything changed.

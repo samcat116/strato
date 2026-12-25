@@ -74,14 +74,23 @@ enum CephOutput {
         try decode([CephClusterLook.Host].self, from: json)
     }
 
+    /// The OSDs in `ceph osd dump` that never started. One that got the number of a
+    /// destroyed one counts as new again.
+    static func startingOsds(_ json: Data) throws -> Set<Int64> {
+        Set(
+            try decode(OSDMap.self, from: json).osds.filter { $0.state.contains("new") && !$0.state.contains("up") }
+                .map(\.osd))
+    }
+
     /// `ceph osd df` and `ceph osd metadata`.
-    static func osds(usage: Data, metadata: Data) throws -> [ObservedCephOsd] {
+    static func osds(usage: Data, metadata: Data, starting: Set<Int64>) throws -> [ObservedCephOsd] {
         let details = Dictionary(
             try decode([OSDMetadata].self, from: metadata).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return try decode(OSDUsage.self, from: usage).nodes.map { osd in
             let detail = details[osd.id]
-            // One OSD uses one disk here. Ceph lists more for a separate journal.
-            let device = detail?.devices?.split(separator: ",").first.map(String.init)
+            // One OSD uses one disk here. Ceph lists more for a separate journal. Until
+            // it starts, the details are of the disk that had its number before.
+            let device = starting.contains(osd.id) ? nil : detail?.devices?.split(separator: ",").first.map(String.init)
             // "vdb=QEMU_HARDDISK_1234,vdc=…"
             let deviceID = device.flatMap { device in
                 detail?.device_ids?.split(separator: ",").first { $0.hasPrefix(device + "=") }
@@ -128,7 +137,7 @@ enum CephOutput {
     /// still has.
     static func removalQueue(_ json: Data) throws -> [Int64: Int64] {
         // It says so in words when the queue is empty.
-        guard json.first == UInt8(ascii: "[") else { return [:] }
+        guard starts(json, with: "[") else { return [:] }
         return Dictionary(
             try decode([Removal].self, from: json).map { ($0.osd_id, Int64($0.pg_count) ?? 0) }
         ) { first, _ in first }
@@ -141,14 +150,14 @@ enum CephOutput {
 
     /// `ceph orch upgrade status`. Nil when there is none.
     static func upgrade(_ json: Data) throws -> CephClusterWork.Upgrade? {
-        guard json.first == UInt8(ascii: "{") else { return nil }
+        guard starts(json, with: "{") else { return nil }
         return try decode(CephClusterWork.Upgrade.self, from: json)
     }
 
     /// `ceph orch upgrade check`: the daemons that don't run the image yet.
     static func outdatedDaemons(_ json: Data) throws -> [String] {
         // It says in words why an image won't do.
-        guard json.first == UInt8(ascii: "{") else {
+        guard starts(json, with: "{") else {
             throw CephClusterError.commandFailed(
                 String(decoding: json, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
         }
@@ -167,6 +176,11 @@ enum CephOutput {
     /// `ceph config-key dump`.
     static func configKeys(_ json: Data) throws -> [String: String] { try decode([String: String].self, from: json) }
 
+    /// `ceph crash ls-new`.
+    static func crashes(_ json: Data) throws -> [CephClusterWork.Crash] {
+        try decode([CephClusterWork.Crash].self, from: json)
+    }
+
     /// `ceph cephadm get-pub-key`, as one line of an `authorized_keys` file.
     static func orchestratorKey(_ text: Data) throws -> String {
         let key = String(decoding: text, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -174,6 +188,12 @@ enum CephOutput {
             throw CephClusterError.unexpectedOutput("Ceph didn't print the orchestrator's SSH key")
         }
         return key
+    }
+
+    /// Whether it is a JSON value of the kind that starts like this, and not words.
+    private static func starts(_ output: Data, with character: Unicode.Scalar) -> Bool {
+        // Ceph prints an empty line first.
+        output.first { !" \t\r\n".utf8.contains($0) } == UInt8(ascii: character)
     }
 
     private static func decode<Value: Decodable>(_ type: Value.Type, from json: Data) throws -> Value {
@@ -261,6 +281,14 @@ enum CephOutput {
             let kb_used: Int64
         }
         let nodes: [OSD]
+    }
+
+    private struct OSDMap: Decodable {
+        struct OSD: Decodable {
+            let osd: Int64
+            let state: [String]
+        }
+        let osds: [OSD]
     }
 
     private struct OSDMetadata: Decodable {

@@ -44,6 +44,9 @@ final class FakeCeph {
         /// Set while the orchestrator takes it away.
         var isQueued = false
         var keepsID = false
+        /// Set until its daemon runs for the first time.
+        var isNew = false
+        var created = "2026-12-25T01:00:00.000000Z"
     }
 
     static let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP ceph-cluster"
@@ -60,6 +63,10 @@ final class FakeCeph {
     var mutes: [String] = []
     var hasManager = true
     var slow: Set<String> = []
+    /// Whether the daemons of new OSDs take a while to start.
+    var startsLater = false
+    /// The time of each crash that nobody archived, and the daemon.
+    var crashes: [(timestamp: String, daemon: String)] = []
     var unreachable: Set<String> = []
     var offline: Set<String> = []
     var osds: [OSD] = []
@@ -109,17 +116,25 @@ final class FakeCeph {
                 }
             ]
         case "osd metadata": json = osds.map { ["id": $0.id, "hostname": $0.host, "devices": "vdb"] }
+        case "osd dump":
+            json = [
+                "osds": osds.map { ["osd": $0.id, "state": ["exists", $0.isNew ? "new" : $0.isUp ? "up" : "down"]] }
+            ]
+        case "crash ls-new":
+            json = crashes.map {
+                ["crash_id": $0.timestamp + "_x", "timestamp": $0.timestamp, "entity_name": $0.daemon]
+            }
         case "orch osd rm":
             let queue = osds.filter(\.isQueued)
-            guard !queue.isEmpty else { return Data("No OSD remove/replace operations reported".utf8) }
+            guard !queue.isEmpty else { return Data("\nNo OSD remove/replace operations reported".utf8) }
             json = queue.map { ["osd_id": $0.id, "pg_count": "12"] }
         case "orch ps":
             json =
                 osds.filter { !$0.isDestroyed }.map {
-                    ["daemon_type": "osd", "daemon_id": "\($0.id)", "hostname": $0.host]
+                    ["daemon_type": "osd", "daemon_id": "\($0.id)", "hostname": $0.host, "created": $0.created]
                 } + busy.map { ["daemon_type": "crash", "daemon_id": $0, "hostname": $0] }
         case "orch upgrade status":
-            guard let upgrade else { return Data("There are no upgrades in progress currently.".utf8) }
+            guard let upgrade else { return Data("\nThere are no upgrades in progress currently.".utf8) }
             json = upgrade
         case "orch upgrade check":
             json = ["needs_update": Dictionary(uniqueKeysWithValues: outdatedDaemons.map { ($0, ["current_id": "1"]) })]
@@ -146,7 +161,8 @@ final class FakeCeph {
         case "namespace ls --pool": json = namespaces.map { ["name": $0] }
         default: throw CephClusterError.commandFailed("no output for \(command)")
         }
-        return try JSONSerialization.data(withJSONObject: json)
+        // It really prints an empty line first.
+        return try Data("\n".utf8) + JSONSerialization.data(withJSONObject: json) + Data("\n".utf8)
     }
 
     /// Gives every disk in a service an OSD, with the number of a destroyed one of
@@ -157,7 +173,10 @@ final class FakeCeph {
             for path in paths where !osds.contains(where: { $0.path == path && $0.host == host && !$0.isDestroyed }) {
                 let reused = osds.firstIndex { $0.host == host && $0.isDestroyed }
                 let id = reused.map { osds.remove(at: $0).id } ?? (osds.map(\.id).max() ?? -1) + 1
-                osds.append(OSD(id: id, host: host, path: path))
+                osds.append(
+                    OSD(
+                        id: id, host: host, path: path, isUp: !startsLater, isNew: startsLater,
+                        created: "2026-12-25T0\(reused == nil ? 1 : 3):00:00.000000Z"))
             }
         }
         osds.sort { $0.id < $1.id }
@@ -200,6 +219,8 @@ final class FakeCeph {
             // The daemon goes, and what it kept stays.
         } else if words.starts(with: ["osd", "destroy"]) {
             try change(words[2]) { $0.isDestroyed = true }
+        } else if words.starts(with: ["crash", "archive"]) {
+            crashes.removeAll { $0.timestamp + "_x" == words[2] }
         } else if words.starts(with: ["osd", "purge"]) {
             osds.removeAll { "\($0.id)" == words[2] }
         } else if words.starts(with: ["orch", "upgrade", "start"]) {

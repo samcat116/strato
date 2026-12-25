@@ -29,6 +29,8 @@ struct CephClusterLook {
     var isDataAvailable = false
     var hosts: [Host] = []
     var osds: [ObservedCephOsd] = []
+    /// The OSDs that were made and have not started yet.
+    var startingOsds: Set<Int64> = []
     var pools: [ObservedCephPool] = []
 
     /// The hosts where Ceph can put data.
@@ -50,11 +52,12 @@ struct CephClusterLook {
             [
                 ["ceph", "cephadm", "get-pub-key"], ["ceph", "orch", "host", "ls", "--format", "json"],
                 ["ceph", "osd", "df", "--format", "json"], ["ceph", "osd", "metadata", "--format", "json"],
-                ["ceph", "df", "--format", "json"],
+                ["ceph", "df", "--format", "json"], ["ceph", "osd", "dump", "--format", "json"],
             ], fsid: fsid)
         look.orchestratorKey = try CephOutput.orchestratorKey(details[0])
         look.hosts = try CephOutput.hosts(details[1])
-        look.osds = try CephOutput.osds(usage: details[2], metadata: details[3])
+        look.startingOsds = try CephOutput.startingOsds(details[5])
+        look.osds = try CephOutput.osds(usage: details[2], metadata: details[3], starting: look.startingOsds)
         look.pools = try CephOutput.pools(details[4])
         return look
     }
@@ -105,7 +108,17 @@ struct CephClusterWork {
         let daemon_type: String
         let daemon_id: String
         let hostname: String?
+        /// When it was last put on its host. A new disk and a new version do that.
+        let created: String?
         var name: String { "\(daemon_type).\(daemon_id)" }
+    }
+    /// A crash that Ceph's health still warns about.
+    struct Crash: Decodable {
+        let crash_id: String
+        let timestamp: String
+        let entity_name: String?
+        /// Set when only a part of a manager crashed.
+        let mgr_module: String?
     }
     struct Upgrade: Decodable {
         let progress: String?
@@ -120,6 +133,7 @@ struct CephClusterWork {
         ["ceph", "orch", "osd", "rm", "status", "--format", "json"], ["ceph", "orch", "ps", "--format", "json"],
         ["ceph", "orch", "upgrade", "status", "--format", "json"], ["ceph", "versions", "--format", "json"],
         ["ceph", "config-key", "dump", "strato/", "--format", "json"],
+        ["ceph", "crash", "ls-new", "--format", "json"],
     ]
 
     /// The OSDs that Ceph takes away, with the placement groups they still have.
@@ -130,6 +144,7 @@ struct CephClusterWork {
     /// More than one during an upgrade.
     let versions: [String]
     let startedUpgrade: String?
+    let crashes: [Crash]
 
     /// - Parameter output: What `commands` printed.
     init(output: [Data]) throws {
@@ -138,6 +153,7 @@ struct CephClusterWork {
         upgrade = try CephOutput.upgrade(output[2])
         versions = try CephOutput.versions(output[3])
         startedUpgrade = try CephOutput.configKeys(output[4])[Self.upgradeKey]
+        crashes = try CephOutput.crashes(output[5])
     }
 }
 

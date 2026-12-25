@@ -164,7 +164,7 @@ struct CephClusterHostTests {
 
     @Test("A disk's daemon is reported with its host and disk, also one that never started")
     func osds() throws {
-        let osds = try CephOutput.osds(usage: CephSamples.osdUsage, metadata: CephSamples.osdMetadata)
+        let osds = try CephOutput.osds(usage: CephSamples.osdUsage, metadata: CephSamples.osdMetadata, starting: [])
         #expect(
             osds == [
                 ObservedCephOsd(
@@ -172,6 +172,17 @@ struct CephClusterHostTests {
                     isIn: true, capacityBytes: 12_884_901_888, usedBytes: 27_660_288),
                 ObservedCephOsd(id: 1, isUp: false, isIn: false, capacityBytes: 0, usedBytes: 0),
             ])
+    }
+
+    @Test("An OSD is starting until it has been up, also one with the number of a destroyed one")
+    func startingOSDs() throws {
+        let map = Data(
+            """
+            {"epoch":9,"osds":[{"osd":0,"uuid":"a","up":1,"in":1,"state":["exists","up"]},
+            {"osd":1,"up":0,"in":1,"state":["exists","new"]},{"osd":2,"up":0,"in":0,"state":["destroyed","exists"]},
+            {"osd":3,"up":1,"in":0,"state":["exists","new","up"]}]}
+            """.utf8)
+        #expect(try CephOutput.startingOsds(map) == [1])
     }
 
     // MARK: Commands

@@ -80,6 +80,53 @@ struct CephClusterRemovalTests {
         #expect(observed.observedGeneration == 3)
     }
 
+    @Test("A new disk isn't mistaken for the one that had its number while its daemon starts")
+    func replacedDiskStarting() async throws {
+        let hosts = try await start(3)
+        ceph.osds[1].isDestroyed = true
+        ceph.disks["node-2"] = ["/dev/disk/by-id/new"]
+        ceph.startsLater = true
+        let replaced = [hosts[0], node(2, disks: ["/dev/disk/by-id/new"]), hosts[2]]
+        var observed = ObservedCephCluster()
+        for _ in 1...2 { observed = try await apply(2, hosts: replaced) }
+        #expect(ceph.osds[1].path == "/dev/disk/by-id/new")
+        #expect(osd(1, in: observed)?.optionalDevicePath == nil)
+        #expect(osd(1, in: observed)?.hostname == "node-2")
+        #expect(observed.phase == "preparing disks on node-2")
+        #expect(observed.observedGeneration == 1)
+
+        (ceph.osds[1].isUp, ceph.osds[1].isNew) = (true, false)
+        observed = try await apply(2, hosts: replaced)
+        #expect(osd(1, in: observed)?.optionalDevicePath == "/dev/vdb")
+        #expect(observed.observedGeneration == 2)
+    }
+
+    @Test("The warning about a dead disk's crash ends once the disk is replaced, and others stay")
+    func settledCrashes() async throws {
+        let hosts = try await start(3)
+        ceph.busy = ["node-1"]
+        ceph.crashes = [
+            ("2026-12-25T02:00:00.000000Z", "osd.1"), ("2026-12-25T02:00:01.000000Z", "osd.2"),
+            ("2026-12-25T02:00:02.000000Z", "mon.gone"), ("2026-12-25T02:00:03.000000Z", "client.other"),
+        ]
+        ceph.osds[1].isUp = false
+        try await apply(2, hosts: hosts)
+        #expect(ceph.changes == ["crash archive 2026-12-25T02:00:02.000000Z_x"])
+
+        ceph.osds[1].isDestroyed = true
+        ceph.disks["node-2"] = ["/dev/disk/by-id/new"]
+        let replaced = [hosts[0], node(2, disks: ["/dev/disk/by-id/new"]), hosts[2]]
+        for _ in 1...2 { try await apply(3, hosts: replaced) }
+        #expect(ceph.crashes.map(\.daemon) == ["osd.2", "client.other"])
+
+        // Ceph can also hear of a crash only after the new disk is in.
+        ceph.crashes.append(("2026-12-25T02:00:00.000000Z", "osd.1"))
+        ceph.crashes.append(("2026-12-25T04:00:00.000000Z", "osd.1"))
+        try await apply(4, hosts: replaced)
+        #expect(ceph.crashes.map(\.timestamp).last == "2026-12-25T04:00:00.000000Z")
+        #expect(ceph.crashes.map(\.daemon) == ["osd.2", "client.other", "osd.1"])
+    }
+
     @Test("A dead disk stays while some data can't be read without it")
     func lastCopy() async throws {
         let hosts = try await start(3)

@@ -53,6 +53,7 @@ struct CephClusterConfigurator {
             if try await enrollHosts(&outcome) { outcome.look = try await look() }
             let placed = try await placeDaemons(settings, on: outcome.look)
             let removed = await removeWhatIsToGo(settings, &outcome)
+            await forgetSettledCrashes(settings.work, &outcome)
             await upgrade(settings.work, &outcome)
             if let pool = desired.optionalPool, try await ensurePool(pool, settings, outcome.look) {
                 poolIsReady = true
@@ -241,7 +242,9 @@ struct CephClusterConfigurator {
         let monitors = desired.hosts.values.count(where: \.runsMonitor)
         if look.status.monQuorumCount < monitors { return "starting monitors" }
         for wanted in desired.hosts.values {
-            let present = look.osds.count { !$0.isDestroyed && $0.optionalHostname == wanted.hostname }
+            let present = look.osds.count {
+                !$0.isDestroyed && !look.startingOsds.contains($0.id) && $0.optionalHostname == wanted.hostname
+            }
             if present < wanted.devicePaths.values.count { return "preparing disks on \(wanted.hostname)" }
         }
         guard let pool = desired.optionalPool, !poolIsReady else { return nil }

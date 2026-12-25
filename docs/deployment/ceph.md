@@ -148,6 +148,11 @@ needs a host of its own, so with three hosts that have one disk each, none of th
 disks can be emptied. In that case swap the disk while its host is off, and replace it
 once Ceph shows it as down.
 
+A disk that is pulled or breaks makes its daemon crash, which Ceph warns about with
+`RECENT_CRASH`. Strato ends that warning when the disk has been replaced or removed.
+For any other crash it stays for two weeks. `ceph crash ls` in a `cephadm shell` on the
+storage controller lists them.
+
 A disk that was given up while it was down keeps its old contents. Strato shows it as
 faulted and won't give it to Ceph again until it is erased, with
 `wipefs --all` and `sgdisk --zap-all`, for example.
@@ -169,6 +174,9 @@ affected, and they keep access to their volumes. **Keep Host** calls it off.
 At least three other hosts need disks with enough room, once there is a pool. If the
 host is the storage controller, [give that job to another one](#when-the-storage-controller-is-gone)
 first.
+
+When a host with a monitor joins or leaves, Ceph restarts the daemons of all disks, one
+after the other. VMs can wait a few seconds for their volumes then, so choose a quiet time.
 
 **Give Up Lost Host** is for a host that is broken for good, and only offered while its
 agent is offline. Ceph then makes new copies of its data from the others. Should the host
