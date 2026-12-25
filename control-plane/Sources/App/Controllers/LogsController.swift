@@ -103,7 +103,7 @@ struct LogsController: RouteCollection {
             return []
         }
 
-        let limit = try req.intQuery("limit", default: 100, in: 1...1000)
+        let limit = try req.intQuery("limit", default: 100, in: 1...LokiService.maxQueryEntries)
         let directionStr = req.query[String.self, at: "direction"] ?? "backward"
         let direction = QueryDirection(rawValue: directionStr) ?? .backward
         let start = req.query[Double.self, at: "start"].map(Date.init(timeIntervalSince1970:))

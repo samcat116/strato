@@ -34,7 +34,9 @@ final class SandboxExecRecording: Sendable {
     static let outputLimit = GuestExecRunRequest.maxOutputBytes
     /// Enough for commands piped into a shell, without keeping uploaded files.
     static let inputLimit = 64 * 1024
-    static let entryLimit = 8 * 1024
+    /// Small enough that the most entries one query returns fit in
+    /// `LokiService.maxQueryResponseBytes`, also when each byte is escaped.
+    static let entryLimit = 1024
 
     private struct State {
         /// Bytes after the last line break, by stream.

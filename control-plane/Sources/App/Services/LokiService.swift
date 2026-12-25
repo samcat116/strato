@@ -7,6 +7,9 @@ import StratoShared
 /// Service for pushing and querying VM logs from Loki
 actor LokiService {
     private let app: Application
+    static let maxQueryResponseBytes = 10 * 1024 * 1024
+    /// Most entries a caller can ask for at once.
+    static let maxQueryEntries = 1000
     /// Loki push/query endpoint, or `nil` when `LOKI_ENDPOINT` is unset (Loki not deployed).
     let lokiEndpoint: String?
     private let httpClient: HTTPClient
@@ -231,7 +234,7 @@ actor LokiService {
             throw LokiError.queryFailed("HTTP \(response.status.code)")
         }
 
-        let body = try await response.body.collect(upTo: 10 * 1024 * 1024)  // 10MB max
+        let body = try await response.body.collect(upTo: Self.maxQueryResponseBytes)
         let decoder = JSONDecoder()
         let lokiResponse = try decoder.decode(LokiQueryResponse.self, from: body)
 

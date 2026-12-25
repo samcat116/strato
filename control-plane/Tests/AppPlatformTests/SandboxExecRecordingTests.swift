@@ -48,8 +48,16 @@ struct SandboxExecRecordingTests {
                 Data(repeating: UInt8(ascii: "\n"), count: SandboxExecRecording.outputLimit / 2), stream: "stdout")
         }
         #expect(lines.first?.text == "a\nb\nc")
-        #expect(lines.count < 100)
+        #expect(lines.count < 1_000)
         #expect(lines.dropFirst().allSatisfy { $0.text.allSatisfy(\.isNewline) })
+    }
+
+    @Test("The largest query fits in a response, whatever was printed")
+    func largestQueryFits() {
+        // JSON spells a control character, and Loki also `<`, in six bytes.
+        // The rest is the timestamp and punctuation.
+        let largestEntry = SandboxExecRecording.entryLimit * 6 + 100
+        #expect(LokiService.maxQueryEntries * largestEntry < LokiService.maxQueryResponseBytes)
     }
 
     @Test("Entries written at one instant keep their order")
