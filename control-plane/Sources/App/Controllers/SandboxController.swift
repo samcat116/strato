@@ -31,6 +31,7 @@ struct SandboxController: RouteCollection {
             sandbox.group("snapshots", ":snapshotID") { snapshot in
                 snapshot.delete(use: deleteSnapshot).supportsIdempotency()
                 snapshot.post("restore", use: restoreSnapshot).supportsIdempotency()
+                snapshot.post("fork", use: forkSnapshot).supportsIdempotency()
                 // Snapshot mobility (issue #428); handlers live in
                 // SandboxSnapshotTransferController.swift. The artifact
                 // routes are signed agent routes (streamed bodies, no
@@ -453,6 +454,10 @@ struct SandboxController: RouteCollection {
 
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:exec")
         let sandboxID = try sandbox.requireID()
+        let env = sandbox.execEnvironment(overlaying: execRequest.env)
+        try Validate.guestExecFrame(
+            command: execRequest.command, env: env, workingDir: execRequest.workingDir,
+            tty: execRequest.tty ?? false, rows: execRequest.rows, cols: execRequest.cols)
 
         if sandbox.status == .suspended || sandbox.desiredStatus == .suspended {
             let accepted = try await req.resourceMutation.accept(
@@ -499,7 +504,7 @@ struct SandboxController: RouteCollection {
             agentKey: agent.identity.key,
             userId: try user.requireID().uuidString,
             command: execRequest.command,
-            env: execRequest.env,
+            env: env,
             workingDir: execRequest.workingDir,
             tty: execRequest.tty ?? false,
             rows: execRequest.rows,

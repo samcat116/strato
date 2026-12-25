@@ -853,8 +853,10 @@ longer shares.
 image (#427). The caller needs `read` on the source `sandbox_snapshot` and
 `create_resources` on the target project. Machine and process overrides are
 rejected: the fork preserves the checkpointed image, vCPU/memory shape,
-process configuration, and — since STR-104 — NIC shape, while the target
-supplies its own name, project, environment, and TTL. `sandboxes.restored_from_snapshot_id` records lineage;
+entrypoint, command, working directory, and — since STR-104 — NIC shape, while
+the target supplies its own name, project, environment, TTL, and
+[environment variables](#environment-variables-of-a-fork).
+`sandboxes.restored_from_snapshot_id` records lineage;
 the API and web detail page expose it, and the snapshot list offers the fork
 action.
 
@@ -901,7 +903,10 @@ shape must match the checkpoint's** — which makes the NIC part of what a fork
 source's (its own MAC and IPAM allocation, though: sharing those with a
 possibly-live source is what re-identification exists to prevent); naming one
 explicitly still works, and is the only option for a fork landing in a
-different project, since networks are project-scoped. What is refused with
+different project, since networks are project-scoped. The security groups on the
+source's NIC come along too, as they are at the time of the fork. Only a request
+that names groups, or a fork in a different project, gets others; there the
+default is that project's default group, which lets all traffic out. What is refused with
 `409` is a fork asking for a network the checkpoint has no device for. So is a
 networked fork of a snapshot whose guest is below control protocol **v4** — a
 v3 guest decodes `reidentify` but drops its `network` field, and would come up
@@ -909,6 +914,68 @@ holding an address that generally still belongs to a live sandbox. The agent
 re-checks the shape against the archived config drive, which is the exact
 witness (the runtime writes a `network` block precisely when it configures a
 Firecracker NIC), and refuses permanently.
+
+### Fork many at once
+
+`POST /api/sandboxes/:id/snapshots/:snapshotId/fork` makes up to 32 forks of one
+snapshot in a single call (STR-321), for example to try several approaches to
+one task from the same prepared checkout:
+
+```json
+{
+  "forks": [
+    { "name": "attempt-a", "env": { "TASK": "rewrite the parser" } },
+    { "name": "attempt-b", "env": { "TASK": "patch the parser" } }
+  ],
+  "env": { "MODEL": "large" },
+  "ttlSeconds": 3600
+}
+```
+
+- Send `forks` for forks that differ, or `count` for identical ones, never both.
+- `env`, `ttlSeconds`, `resourceClass`, and the network settings apply to every
+  fork. An entry's own `env` wins over the shared one.
+- Forks don't inherit the source's resource class. They are guaranteed unless
+  the request names another `resourceClass`.
+- Forks without a name are numbered from `name`, or from `<source>-fork`. A
+  base that is too long for the ending is shortened.
+- Project and environment default to the source's.
+
+The `202` answer lists the created sandboxes in request order, each with the
+generation it is converging on. Names, addresses, quota, and rows are taken in
+one transaction, so the call creates **all of the forks or none**. Placement
+happens afterwards and separately for each fork, as for any other sandbox, so
+one may still fail to start. The caller needs `sandbox:read` on the source and
+its snapshot, and `sandbox:create` on the target project. An `Idempotency-Key`
+covers the whole batch.
+
+### Environment variables of a fork
+
+`env` is laid over the source's variables: a name that isn't sent keeps its
+value, and a variable can't be removed. It works the same for a single
+`restoreFrom` fork.
+
+A process keeps the environment it started with, and the processes in a
+checkpoint are already running. So **the workload that was running when the
+snapshot was taken does not see a fork's variables**. The control plane adds
+them to every command run in the fork instead, and variables sent with the
+command win over them. Start the work that differs with
+`POST /api/sandboxes/:id/exec`.
+
+### A safe point to fork a coding agent
+
+1. Create a sandbox whose main process only waits, such as `sleep infinity`.
+2. Run commands that clone the repository, install dependencies, and warm the
+   build. Let each one finish.
+3. Take the snapshot now: **before** starting an agent, a language server, a
+   dev server, or anything else that signs in or holds a connection open.
+4. Fork it once per attempt, with the task in `env`.
+5. Start the agent in each fork with a command. It opens its own connections
+   and reads its own variables.
+
+Connections that are open in a checkpoint do not survive a fork. Tokens and
+session IDs that are in memory or on disk are copied into **every** fork, so
+pass credentials in step 4 or 5 and not in step 2.
 
 ### Clone-safety policy
 
@@ -964,8 +1031,8 @@ Bytes flow through the control plane into the image object store
 store directly, mirroring image downloads. The transfer routes authenticate
 the agent's SPIFFE SVID forwarded by the Envoy mTLS sidecar
 (`AgentMTLSAuthenticator`, the v13 image-download model; both Envoy configs
-add an agents-only RBAC route for them), with deliberately no user-session
-fallback. The upload route hashes and sizes each stream as it lands
+add an agents-only RBAC route for them). Uploads accept nothing else. The
+upload route hashes and sizes each stream as it lands
 (integrity material is never agent-supplied), records per-artifact entries on
 the snapshot row, and stamps `exported_at` on the PUT that completes the set.
 The agent saying "I finished uploading" is deliberately never what stamps it:
@@ -973,6 +1040,22 @@ only a copy this route hashed itself may authorize a cross-agent restore. An
 existing `exported_at` is left alone by a re-upload, so a re-export that dies
 partway cannot demote a snapshot whose stored copy is still complete and valid.
 Deleting the snapshot (or cascading its sandbox) deletes the exported prefix.
+
+**Downloads by people (STR-400).** The download route also serves a signed-in
+user or an API key that holds `sandbox:export` on the snapshot. `sandbox:read`
+is not enough: the files contain everything the guest had in memory. Three rules
+apply only here:
+
+- The snapshot must be exported in full, otherwise the answer is `409`.
+- A snapshot whose memory may hold a live identity credential is refused with
+  `409` and `Retry-After`, exactly like a fork (STR-382).
+- Each download, and each refused or failed one, leaves an `api.request` audit
+  event with its status, even with `AUDIT_INCLUDE_READS` off. The web UI
+  asks for one byte before it starts a download, so that it can show a refusal.
+  Its downloads therefore leave two events, a `206` and a `200`.
+
+A request that carries a client certificate is only ever treated as an agent's.
+The web UI lists the four files under **Download** on an exported snapshot.
 
 An exported snapshot unlocks:
 
