@@ -24,6 +24,14 @@ remain reserved. Start, explicit restore and exec wake transactionally readmit
 compute under the shared quota locks before writing running intent. Concurrent
 wakes cannot exceed the same quota. Stale reports cannot undo a newer reservation.
 
+A wake that fails is not retried. As for any failed operation, the control plane
+records the failure as an event and sets the desired state back to what it
+observes, here suspended, at a new generation. The agent restores the runtime's
+own record in its manifest, which frees the guest memory it had reserved for the
+wake, and reports the retained checkpoint's evidence for the new generation. The
+sandbox is then converged as suspended again, its compute is released, and the
+next start or exec tries another wake.
+
 Exec on a suspended sandbox returns the existing `202` accepted wake mutation;
 no exec session is minted during restore. Retry after convergence. The frontend
 waits at most 30 seconds, refusing superseded/degraded generations before making
