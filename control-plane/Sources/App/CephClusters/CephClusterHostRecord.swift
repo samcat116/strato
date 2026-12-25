@@ -6,6 +6,14 @@ import Foundation
 final class CephClusterHostRecord: Model, @unchecked Sendable {
     static let schema = "ceph_cluster_hosts"
 
+    /// How an operator had the host leave.
+    enum Departure: String, Codable, Sendable {
+        /// Ceph moves its data to the other hosts first.
+        case moving
+        /// It is broken for good, so its copies are written off.
+        case lost
+    }
+
     @ID(key: .id)
     var id: UUID?
 
@@ -41,6 +49,10 @@ final class CephClusterHostRecord: Model, @unchecked Sendable {
     /// What the orchestrator says is wrong with the host.
     @OptionalField(key: "orchestrator_issue")
     var orchestratorIssue: String?
+
+    /// Set until an operator lets the host in again, also after it is out.
+    @OptionalEnum(key: "departure")
+    var departure: Departure?
 
     @Field(key: "observed_at")
     var observedAt: Date

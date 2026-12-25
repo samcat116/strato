@@ -16,6 +16,7 @@ enum StorageControllerAuthority {
     struct Candidate: Sendable {
         let agentID: UUID
         let name: String
+        let isOnline: Bool
         /// Why the host can't run the cluster's daemons. Nil when it can.
         let problem: String?
     }
@@ -31,7 +32,7 @@ enum StorageControllerAuthority {
         return try agents.map { agent in
             let id = try agent.requireID()
             return Candidate(
-                agentID: id, name: agent.name,
+                agentID: id, name: agent.name, isOnline: agent.isOnline(at: instant),
                 problem: problem(with: agent, isSupported: supported.contains(id), at: instant))
         }.sorted {
             let left = ($0.problem == nil ? 0 : 1, $0.agentID == networkControllerID ? 1 : 0, $0.name)

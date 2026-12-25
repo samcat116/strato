@@ -283,6 +283,7 @@ final class ManualClock: Sendable {
 final class FakeCephHost: CephClusterHosting, @unchecked Sendable {
     var missing: [String] = []
     var key: String?
+    var keyError: CephClusterError?
     var record: CephBootstrapRecord?
     var clusters: Set<String> = []
     var bootstrapError: CephClusterError?
@@ -297,8 +298,12 @@ final class FakeCephHost: CephClusterHosting, @unchecked Sendable {
     func missingPrerequisites() async -> [String] { missing }
     func hostname() async -> String { "node-1" }
     func address() async -> CephHostAddress? { CephHostAddress(ip: "10.0.0.1", network: "10.0.0.0/24") }
-    func authorizedOrchestratorKey() async throws -> String? { key }
+    func authorizedOrchestratorKey() async throws -> String? {
+        if let keyError { throw keyError }
+        return key
+    }
     func authorizeOrchestrator(key: String) async throws { self.key = key }
+    func revokeOrchestrator() async throws { key = nil }
     func bootstrapRecord() async throws -> CephBootstrapRecord? { record }
     func save(_ record: CephBootstrapRecord?) async throws { self.record = record }
     func localClusters() async throws -> Set<String> { clusters }

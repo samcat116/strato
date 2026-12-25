@@ -1006,7 +1006,8 @@ struct AgentController: RouteCollection {
         }
 
         try await VMMigration.requireNoneActive(on: agent, before: "deregistering it", db: req.db)
-        try await ManagedCephCluster.requireNotController(agent, before: "deregistering it", on: req.db)
+        try await ManagedCephCluster.requireNoPart(
+            of: agent, before: "deregistering it", mayBeLost: true, on: req.db)
 
         // Under the node's enrollment lock, so a credential renewal or a
         // redemption in progress can't add a SPIRE identity after this
@@ -1016,7 +1017,8 @@ struct AgentController: RouteCollection {
         ) { database in
             // Again, after waiting for the lock, while a refusal still has no side
             // effects.
-            try await ManagedCephCluster.requireNotController(agent, before: "deregistering it", on: database)
+            try await ManagedCephCluster.requireNoPart(
+                of: agent, before: "deregistering it", mayBeLost: true, on: database)
 
             // Remove the SPIRE workload entry before anything else, and fail
             // closed if that doesn't succeed: deregistering is the operator's

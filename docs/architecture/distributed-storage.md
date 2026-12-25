@@ -3,9 +3,9 @@
 > **Status: partially implemented.** Phases 1 to 3 below, volumes in an existing
 > Ceph cluster and live migration have shipped; [`storage.md`](./storage.md)
 > describes how they behave. Of phase 4, Strato can create a cluster (STR-157),
-> add the site's hosts and disks to it, and give projects access (STR-158). The
-> day-two operations are still to be built. [Ceph Storage](/deployment/ceph) is the
-> operator's page.
+> add the site's hosts and disks to it, give projects access (STR-158), replace
+> disks, take hosts out, and upgrade Ceph (STR-159). [Ceph Storage](/deployment/ceph)
+> is the operator's page.
 >
 > The choice of Ceph, and the reversal of the earlier ZFS + DRBD design, is
 > recorded in [ADR 0002](../adr/0002-ceph-for-distributed-block-storage.md).
@@ -335,21 +335,45 @@ follows `/dev/sdb` onto a different physical disk is a data-loss bug.
 
 ### Day two
 
-The parts that are easy to leave out of a design and impossible to leave out
-of an operable system:
+What leaves the cluster is part of the plan like what is in it: `departures`
+(hosts), `removals` (disks) and `upgrade`. The storage controller carries them out and
+the control plane takes them off the plan once Ceph no longer knows the host or disk.
+Until then all of it can be called off. An operator starts each of them. Strato never
+removes anything because it looks broken.
 
-- **Disk replacement** — `ceph orch osd rm <id> --replace` keeps the OSD ID
-  reserved for the new disk; the `StorageDevice` row moves to `faulted` and
-  its replacement to `osd`.
-- **Node decommission** — `ceph orch host drain <host>` before a site
-  removes an agent, and `Site.status = draining` should stop OSD growth.
-- **Near-full** — Ceph stops accepting writes at `full_ratio`. The control
-  plane surfaces observed usage and refuses new volume placement at the
-  nearfull ratio (`CephCapacityAdmission`, STR-163), rather than letting a
-  create fail at the agent.
-- **Upgrades** — `ceph orch upgrade start --image <version>` is staged and
-  resumable; cluster version belongs alongside the existing agent
-  auto-update story (`agent-updates.md`).
+- **A disk that works** goes with `ceph orch osd rm <id> --zap`, and `--replace` when it
+  gets a successor. Its path leaves the OSD spec at the same moment, or cephadm would
+  take the erased disk right back.
+- **A disk whose OSD is down** can't go that way. The orchestrator waits for `ceph osd
+  safe-to-destroy`, which is false until all copies are back, and with three hosts and
+  three copies there is no place for them without this disk. So the storage controller
+  uses `ceph osd destroy` (or `purge` without a successor), as soon as every placement
+  group is available without the disk. A destroyed OSD keeps its number, which cephadm
+  gives to the next disk of the same host. The `StorageDevice` row becomes `faulted` and
+  stays so until its agent sees the disk empty.
+- **Room.** Strato refuses to empty disks when the rest can't hold the data. That isn't a
+  question of the sum: a host holds one copy of anything at most, so each of the
+  remaining hosts counts with a third of the data or with 85% of its disks, whichever is
+  less. A disk that is down needs no room, as its copies are missing anyway.
+- **Hosts** go with `ceph orch host drain` and `host rm`. One that is lost goes with
+  `host rm --offline --force`, only while its agent and Ceph both see it offline and all
+  data is available without it. Its agent keeps the orchestrator's key until the host is
+  out, and removes it then (`is_excluded`). An agent whose host is in the cluster can't
+  be removed or change its site.
+- **`Site.status`** other than `active` freezes growth: hosts and disks that are in the
+  plan stay, and no others join.
+- **Near-full.** New storage is refused from 85% on, of the whole cluster or of any one
+  disk (`OSD_NEARFULL`, `OSD_BACKFILLFULL`, `OSD_FULL`). See `CephCapacityAdmission`.
+- **Recovery.** `ceph status` says how many copies are missing or in the wrong place.
+  The control plane passes that on. A change that moves data has no fixed time limit: its
+  deadline moves for as long as the storage controller reports that it works on it.
+- **Upgrades** are the operator's decision, and not part of the agents'
+  [automatic updates](/architecture/agent-updates). An agent can go back to its last
+  version when an update fails, and Ceph can't. A new Ceph version can also need newer
+  clients on the hosts. `ceph orch upgrade` does the staging, and needs a second manager to
+  stand in. The image becomes the cluster's own once every daemon runs it. A host that goes
+  away stops an upgrade, and Ceph may call it offline long after it is back. Trying again
+  therefore changes to another manager first, which looks at the hosts anew.
 
 ## Security boundaries
 

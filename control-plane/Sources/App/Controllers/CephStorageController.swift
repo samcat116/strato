@@ -283,6 +283,12 @@ struct CephStorageController: RouteCollection {
         cluster.delete(use: deleteCluster)
         cluster.post("managed", use: createManagedCluster)
         cluster.put("storage-controller", use: updateStorageController)
+        cluster.put("hosts", ":agentId", use: keepHost)
+        cluster.delete("hosts", ":agentId", use: removeHost)
+        cluster.put("osds", ":osdId", use: keepOSD)
+        cluster.delete("osds", ":osdId", use: removeOSD)
+        cluster.put("upgrade", use: startUpgrade)
+        cluster.delete("upgrade", use: stopUpgrade)
 
         let access = cluster.grouped("projects", ":projectID")
         access.get(use: getProjectAccess)
@@ -338,6 +344,76 @@ struct CephStorageController: RouteCollection {
         await req.agentService.syncDesiredStateToFleet()
         return try await ManagedCephCluster.response(for: cluster, on: req.db)
     }
+
+    // MARK: Operating a managed cluster
+
+    func removeHost(req: Request) async throws -> Response {
+        let agentID = try req.requireUUIDParameter("agentId", reason: "Invalid agent ID")
+        let isLost = (try? req.query.get(Bool.self, at: "lost")) == true
+        return try await operate(req) { cluster, db in
+            try await ManagedCephCluster.removeHost(agentID, isLost: isLost, from: cluster, on: db)
+        }
+    }
+
+    func keepHost(req: Request) async throws -> Response {
+        let agentID = try req.requireUUIDParameter("agentId", reason: "Invalid agent ID")
+        return try await operate(req) { cluster, db in
+            try await ManagedCephCluster.keepHost(agentID, in: cluster, on: db)
+        }
+    }
+
+    func removeOSD(req: Request) async throws -> Response {
+        let id = try osdID(req)
+        let isReplaced = (try? req.query.get(Bool.self, at: "replace")) == true
+        return try await operate(req) { cluster, db in
+            try await ManagedCephCluster.removeOSD(id, isReplaced: isReplaced, from: cluster, on: db)
+        }
+    }
+
+    func keepOSD(req: Request) async throws -> Response {
+        let id = try osdID(req)
+        return try await operate(req) { cluster, db in
+            try await ManagedCephCluster.keepOSD(id, in: cluster, on: db)
+        }
+    }
+
+    func startUpgrade(req: Request) async throws -> Response {
+        let input = try req.content.decodeValidated(UpgradeCephClusterRequest.self)
+        return try await operate(req) { cluster, db in
+            try await ManagedCephCluster.upgrade(cluster, to: input.containerImage, on: db)
+        }
+    }
+
+    func stopUpgrade(req: Request) async throws -> Response {
+        try await operate(req) { cluster, db in try await ManagedCephCluster.stopUpgrade(of: cluster, on: db) }
+    }
+
+    private func osdID(_ req: Request) throws -> Int {
+        guard let id = req.parameters.get("osdId", as: Int.self), id >= 0 else {
+            throw Abort(.badRequest, reason: "Invalid OSD number")
+        }
+        return id
+    }
+
+    /// Accepted, not done: the storage controller only starts with it.
+    private func operate(
+        _ req: Request, _ change: @escaping @Sendable (CephCluster, any Database) async throws -> Void
+    ) async throws -> Response {
+        let site = try await req.authorizedSite(action: "site:manage")
+        let clusterID = try await requireCluster(in: site, on: req.db).requireID()
+        let cluster = try await req.db.transaction { db in
+            let cluster = try await lockCluster(clusterID, on: db)
+            guard cluster.managed else { throw Abort(.conflict, reason: "This cluster isn't run by Strato") }
+            try await change(cluster, db)
+            return cluster
+        }
+        await req.agentService.syncDesiredStateToFleet()
+        let response = Response(status: .accepted)
+        try response.content.encode(try await ManagedCephCluster.response(for: cluster, on: req.db))
+        return response
+    }
+
+    // MARK: External clusters
 
     func createCluster(req: Request) async throws -> Response {
         let site = try await req.authorizedSite(action: "site:manage")

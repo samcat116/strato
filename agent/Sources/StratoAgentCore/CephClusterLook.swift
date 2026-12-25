@@ -10,6 +10,10 @@ struct CephClusterLook {
         let labels: [String]
         /// Empty while nothing is wrong.
         let status: String
+
+        /// Whether Ceph takes its daemons away, and starts no more there.
+        var isLeaving: Bool { labels.contains("_no_schedule") }
+        var isOffline: Bool { status.lowercased() == "offline" }
     }
 
     var orchestratorKey = ""
@@ -21,8 +25,12 @@ struct CephClusterLook {
     var mutedChecks: Set<String> = []
     /// Without one Ceph answers nothing about hosts, disks and usage.
     var hasManager = false
+    /// Whether everything in it can be read and written.
+    var isDataAvailable = false
     var hosts: [Host] = []
     var osds: [ObservedCephOsd] = []
+    /// The OSDs that were made and have not started yet.
+    var startingOsds: Set<Int64> = []
     var pools: [ObservedCephPool] = []
 
     /// The hosts where Ceph can put data.
@@ -38,16 +46,18 @@ struct CephClusterLook {
         look.status = try CephOutput.status(basics[1])
         look.mutedChecks = try CephOutput.mutedChecks(basics[1])
         look.hasManager = try CephOutput.hasManager(basics[1])
+        look.isDataAvailable = try CephOutput.isDataAvailable(basics[1])
         guard look.hasManager else { return look }
         let details = try await host.read(
             [
                 ["ceph", "cephadm", "get-pub-key"], ["ceph", "orch", "host", "ls", "--format", "json"],
                 ["ceph", "osd", "df", "--format", "json"], ["ceph", "osd", "metadata", "--format", "json"],
-                ["ceph", "df", "--format", "json"],
+                ["ceph", "df", "--format", "json"], ["ceph", "osd", "dump", "--format", "json"],
             ], fsid: fsid)
         look.orchestratorKey = try CephOutput.orchestratorKey(details[0])
         look.hosts = try CephOutput.hosts(details[1])
-        look.osds = try CephOutput.osds(usage: details[2], metadata: details[3])
+        look.startingOsds = try CephOutput.startingOsds(details[5])
+        look.osds = try CephOutput.osds(usage: details[2], metadata: details[3], starting: look.startingOsds)
         look.pools = try CephOutput.pools(details[4])
         return look
     }
@@ -87,6 +97,7 @@ struct CephClusterSettings {
     var monitorNetworks: Set<String>
     var pools: [String: Pool]
     var identities: [String: Identity]
+    var work: CephClusterWork
 
     static func read(on host: any CephClusterHosting, fsid: String) async throws -> CephClusterSettings {
         let output = try await host.read(
@@ -95,11 +106,75 @@ struct CephClusterSettings {
                 ["ceph", "config", "get", "mon", "public_network"],
                 ["ceph", "osd", "pool", "ls", "detail", "--format", "json"],
                 Self.identitiesCommand,
-            ], fsid: fsid)
+            ] + CephClusterWork.commands, fsid: fsid)
         let networks = String(decoding: output[1], as: UTF8.self).split { $0 == "," || $0.isWhitespace }
         return CephClusterSettings(
             services: try CephOutput.services(output[0]), monitorNetworks: Set(networks.map(String.init)),
-            pools: try CephOutput.poolSettings(output[2]), identities: try CephOutput.identities(output[3]))
+            pools: try CephOutput.poolSettings(output[2]), identities: try CephOutput.identities(output[3]),
+            work: try CephClusterWork(output: Array(output[4...])))
+    }
+}
+
+/// What a cluster's orchestrator runs, and what it is busy with (STR-159).
+struct CephClusterWork {
+    /// The names are Ceph's.
+    struct Daemon: Decodable {
+        let daemon_type: String
+        let daemon_id: String
+        let hostname: String?
+        /// When it was last put on its host. A new disk and a new version do that.
+        let created: String?
+        var name: String { "\(daemon_type).\(daemon_id)" }
+    }
+    /// An OSD that the orchestrator empties, stops, removes and erases.
+    struct QueuedRemoval: Equatable {
+        /// The placement groups that are still on it.
+        let groups: Int64
+        /// Whether everything has moved. The orchestrator does the rest by itself.
+        let isEmptied: Bool
+    }
+    /// A crash that Ceph's health still warns about.
+    struct Crash: Decodable {
+        let crash_id: String
+        let timestamp: String
+        let entity_name: String?
+        /// Set when only a part of a manager crashed.
+        let mgr_module: String?
+    }
+    struct Upgrade: Decodable {
+        let progress: String?
+        let message: String?
+        let is_paused: Bool?
+    }
+
+    /// Where the storage controller notes which upgrade it started. The cluster
+    /// keeps it, so that another controller finds it too.
+    static let upgradeKey = "strato/upgrade"
+    static let commands = [
+        ["ceph", "orch", "osd", "rm", "status", "--format", "json"], ["ceph", "orch", "ps", "--format", "json"],
+        ["ceph", "orch", "upgrade", "status", "--format", "json"], ["ceph", "versions", "--format", "json"],
+        ["ceph", "config-key", "dump", "strato/", "--format", "json"],
+        ["ceph", "crash", "ls-new", "--format", "json"],
+    ]
+
+    /// The OSDs that Ceph takes away.
+    var removalQueue: [Int64: QueuedRemoval]
+    let daemons: [Daemon]
+    /// Nil when Ceph isn't changing its version.
+    let upgrade: Upgrade?
+    /// More than one during an upgrade.
+    let versions: [String]
+    let startedUpgrade: String?
+    let crashes: [Crash]
+
+    /// - Parameter output: What `commands` printed.
+    init(output: [Data]) throws {
+        removalQueue = try CephOutput.removalQueue(output[0])
+        daemons = try CephOutput.daemons(output[1])
+        upgrade = try CephOutput.upgrade(output[2])
+        versions = try CephOutput.versions(output[3])
+        startedUpgrade = try CephOutput.configKeys(output[4])[Self.upgradeKey]
+        crashes = try CephOutput.crashes(output[5])
     }
 }
 

@@ -15,6 +15,7 @@ export {
   useRegisterCephCluster,
   useUpdateCephCluster,
   useCreateManagedCephCluster,
+  useCephClusterOperation,
   useDeleteCephCluster,
   useUpdateStorageController,
   useCephProjectAccess,

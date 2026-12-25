@@ -405,9 +405,9 @@ export function CreateVolumeDialog({
           </div>
           {selectedPool?.clusterCapacity?.acceptsNewStorage === false && (
             <p role="alert" className="text-xs text-destructive">
-              This pool&apos;s Ceph cluster is nearly full and is not accepting
-              new volumes, whatever your quota allows. Ask an operator to add
-              capacity.
+              {selectedPool.clusterCapacity.state === "preparing"
+                ? "This pool's Ceph cluster is still being told about the project. Try again in a minute."
+                : "This pool's Ceph cluster is nearly full and is not accepting new volumes, whatever your quota allows. Ask an operator to add capacity."}
             </p>
           )}
         </DialogForm>

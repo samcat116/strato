@@ -2165,6 +2165,13 @@ extension Strato_Agent_V1_DesiredCephCluster {
             if let newValue { controller = newValue } else { clearController() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalIsExcluded: Bool? {
+        get { hasIsExcluded ? isExcluded : nil }
+        set {
+            if let newValue { isExcluded = newValue } else { clearIsExcluded() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredCephController {
@@ -2208,6 +2215,78 @@ extension Strato_Agent_V1_DesiredCephController {
         get { hasClients ? clients : nil }
         set {
             if let newValue { clients = newValue } else { clearClients() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalDepartures: Strato_Agent_V1_DesiredCephControllerDeparturesSection? {
+        get { hasDepartures ? departures : nil }
+        set {
+            if let newValue { departures = newValue } else { clearDepartures() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalOsdRemovals: Strato_Agent_V1_DesiredCephControllerOsdRemovalsSection? {
+        get { hasOsdRemovals ? osdRemovals : nil }
+        set {
+            if let newValue { osdRemovals = newValue } else { clearOsdRemovals() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalUpgrade: Strato_Agent_V1_DesiredCephUpgrade? {
+        get { hasUpgrade ? upgrade : nil }
+        set {
+            if let newValue { upgrade = newValue } else { clearUpgrade() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_DesiredCephDeparture {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalHostname: String? {
+        get { hasHostname ? hostname : nil }
+        set {
+            if let newValue { hostname = newValue } else { clearHostname() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalIsLost: Bool? {
+        get { hasIsLost ? isLost : nil }
+        set {
+            if let newValue { isLost = newValue } else { clearIsLost() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_DesiredCephOsdRemoval {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalOsdID: Int64? {
+        get { hasOsdID ? osdID : nil }
+        set {
+            if let newValue { osdID = newValue } else { clearOsdID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalKeepsID: Bool? {
+        get { hasKeepsID ? keepsID : nil }
+        set {
+            if let newValue { keepsID = newValue } else { clearKeepsID() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_DesiredCephUpgrade {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalImage: String? {
+        get { hasImage ? image : nil }
+        set {
+            if let newValue { image = newValue } else { clearImage() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalAttempt: Int64? {
+        get { hasAttempt ? attempt : nil }
+        set {
+            if let newValue { attempt = newValue } else { clearAttempt() }
         }
     }
 }
@@ -2421,6 +2500,58 @@ extension Strato_Agent_V1_ObservedCephController {
             if let newValue { clients = newValue } else { clearClients() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalVersion: String? {
+        get { hasVersion ? version : nil }
+        set {
+            if let newValue { version = newValue } else { clearVersion() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalUpgrade: Strato_Agent_V1_ObservedCephUpgrade? {
+        get { hasUpgrade ? upgrade : nil }
+        set {
+            if let newValue { upgrade = newValue } else { clearUpgrade() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_ObservedCephUpgrade {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalAttempt: Int64? {
+        get { hasAttempt ? attempt : nil }
+        set {
+            if let newValue { attempt = newValue } else { clearAttempt() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalIsDone: Bool? {
+        get { hasIsDone ? isDone : nil }
+        set {
+            if let newValue { isDone = newValue } else { clearIsDone() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalProgress: String? {
+        get { hasProgress ? progress : nil }
+        set {
+            if let newValue { progress = newValue } else { clearProgress() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalMessage: String? {
+        get { hasMessage ? message : nil }
+        set {
+            if let newValue { message = newValue } else { clearMessage() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalError: String? {
+        get { hasError ? error : nil }
+        set {
+            if let newValue { error = newValue } else { clearError() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_ObservedCephHost {
@@ -2443,6 +2574,13 @@ extension Strato_Agent_V1_ObservedCephHost {
         get { hasIssue ? issue : nil }
         set {
             if let newValue { issue = newValue } else { clearIssue() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalRemainingDaemons: Int64? {
+        get { hasRemainingDaemons ? remainingDaemons : nil }
+        set {
+            if let newValue { remainingDaemons = newValue } else { clearRemainingDaemons() }
         }
     }
 }
@@ -2502,6 +2640,20 @@ extension Strato_Agent_V1_ObservedCephOsd {
         get { hasUsedBytes ? usedBytes : nil }
         set {
             if let newValue { usedBytes = newValue } else { clearUsedBytes() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalIsDestroyed: Bool? {
+        get { hasIsDestroyed ? isDestroyed : nil }
+        set {
+            if let newValue { isDestroyed = newValue } else { clearIsDestroyed() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalRemainingGroups: Int64? {
+        get { hasRemainingGroups ? remainingGroups : nil }
+        set {
+            if let newValue { remainingGroups = newValue } else { clearRemainingGroups() }
         }
     }
 }
@@ -2654,6 +2806,44 @@ extension Strato_Agent_V1_ObservedCephStatus {
         get { hasUsedBytes ? usedBytes : nil }
         set {
             if let newValue { usedBytes = newValue } else { clearUsedBytes() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalRecovery: Strato_Agent_V1_ObservedCephRecovery? {
+        get { hasRecovery ? recovery : nil }
+        set {
+            if let newValue { recovery = newValue } else { clearRecovery() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_ObservedCephRecovery {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalTotalCopies: Int64? {
+        get { hasTotalCopies ? totalCopies : nil }
+        set {
+            if let newValue { totalCopies = newValue } else { clearTotalCopies() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalMissingCopies: Int64? {
+        get { hasMissingCopies ? missingCopies : nil }
+        set {
+            if let newValue { missingCopies = newValue } else { clearMissingCopies() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalMisplacedCopies: Int64? {
+        get { hasMisplacedCopies ? misplacedCopies : nil }
+        set {
+            if let newValue { misplacedCopies = newValue } else { clearMisplacedCopies() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalBytesPerSecond: Int64? {
+        get { hasBytesPerSecond ? bytesPerSecond : nil }
+        set {
+            if let newValue { bytesPerSecond = newValue } else { clearBytesPerSecond() }
         }
     }
 }

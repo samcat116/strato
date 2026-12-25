@@ -4791,6 +4791,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sites/{siteId}/ceph-cluster/hosts/{agentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+                /** @description The agent's id. */
+                agentId: components["parameters"]["AgentID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Keep a host in a site's Ceph cluster, or let it in again
+         * @description Calls the removal of a host off. One that is already out may join again; its disks have to be marked for Ceph anew. Requires `manage` on the site.
+         */
+        put: operations["keepSiteCephClusterHost"];
+        post?: never;
+        /**
+         * Take a host out of a site's Ceph cluster
+         * @description Has a managed cluster move everything off the host, remove its daemons and forget it. That can take hours; `management.hosts[].departure` shows how far it is. The host's agent can only be deregistered or moved to another site afterwards. Refused with 409 for the storage controller, and when the other hosts have no room for the data. Requires `manage` on the site.
+         */
+        delete: operations["removeSiteCephClusterHost"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sites/{siteId}/ceph-cluster/osds/{osdId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+                /** @description The number of the disk's daemon in Ceph. */
+                osdId: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Keep a disk in a site's Ceph cluster
+         * @description Calls the removal of a disk off, as long as the disk isn't out yet. Requires `manage` on the site.
+         */
+        put: operations["keepSiteCephClusterDisk"];
+        post?: never;
+        /**
+         * Take a disk out of a site's Ceph cluster
+         * @description Has a managed cluster move everything off a disk and erase it. A disk whose daemon is down is written off instead, and isn't erased. Refused with 409 when the other disks have no room for the data, and when the daemon is down because its host is offline. Requires `manage` on the site.
+         */
+        delete: operations["removeSiteCephClusterDisk"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sites/{siteId}/ceph-cluster/upgrade": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Upgrade a site's Ceph cluster
+         * @description Has a managed cluster restart its daemons one after another with another image, while volumes stay usable. `management.upgrade` shows how far it is. Asking for the same image again makes an upgrade go on that stopped at an error. Refused with 409 while disks or hosts are leaving, and for a cluster with one host. Requires `manage` on the site.
+         */
+        put: operations["upgradeSiteCephCluster"];
+        post?: never;
+        /**
+         * Stop the upgrade of a site's Ceph cluster
+         * @description Leaves the daemons that already restarted on their new version. Requires `manage` on the site.
+         */
+        delete: operations["stopSiteCephClusterUpgrade"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sites/{siteId}/ceph-cluster/projects/{projectID}/managed": {
         parameters: {
             query?: never;
@@ -10227,6 +10312,10 @@ export interface components {
             /** Format: uuid */
             storageControllerAgentId: string;
         };
+        UpgradeCephClusterRequest: {
+            /** @description The image to move Ceph's daemons to, with a tag or digest. */
+            containerImage: string;
+        };
         CephHealthCheck: {
             /** @description Ceph's name for the check, such as `OSD_DOWN`. */
             code: string;
@@ -10241,11 +10330,32 @@ export interface components {
             osdCount: number;
             osdUpCount: number;
             osdInCount: number;
+            recovery?: components["schemas"]["CephRecovery"];
+        };
+        /** @description Data that Ceph is copying or moving to other disks. Counts are of objects, once for each of their copies. Absent while everything is where it belongs. */
+        CephRecovery: {
+            /** Format: int64 */
+            totalCopies: number;
+            /**
+             * Format: int64
+             * @description Copies that a disk or host took with it.
+             */
+            missingCopies: number;
+            /**
+             * Format: int64
+             * @description Copies that are to move to another disk.
+             */
+            misplacedCopies: number;
+            /** Format: int64 */
+            bytesPerSecond: number;
         };
         /** @description How Strato runs a cluster. Present for managed clusters only. */
         ManagedCephCluster: {
             conditions: components["schemas"]["ResourceConditions"];
             containerImage: string;
+            /** @description What the daemons run, such as `20.2.6`. Several versions while an upgrade goes on. */
+            version?: string;
+            upgrade?: components["schemas"]["CephClusterUpgrade"];
             clusterNetwork?: string;
             /**
              * Format: date-time
@@ -10260,6 +10370,15 @@ export interface components {
             /** @description Every agent of the site. */
             hosts: components["schemas"]["CephClusterHost"][];
             pool?: components["schemas"]["ManagedCephPool"];
+        };
+        /** @description A change of Ceph's version. Absent when none is wanted. */
+        CephClusterUpgrade: {
+            containerImage: string;
+            /** @description In Ceph's words, such as `3/9 daemons upgraded`. */
+            progress?: string;
+            message?: string;
+            /** @description Why the upgrade stopped. Asking for the same image again makes it go on. */
+            error?: string;
         };
         /** @description The pool that holds the volumes of all projects. Absent until three hosts have a disk in the cluster; projects can't use it before that. */
         ManagedCephPool: {
@@ -10287,6 +10406,7 @@ export interface components {
             /** Format: uuid */
             agentId: string;
             name: string;
+            isOnline: boolean;
             isStorageController: boolean;
             /** @description Whether the host belongs to the cluster. */
             isMember: boolean;
@@ -10300,10 +10420,20 @@ export interface components {
             address?: string;
             /** @description Whether the cluster's orchestrator can log in on the host. */
             isAuthorized: boolean;
+            departure?: components["schemas"]["CephHostDeparture"];
             /** @description Why the host can't do its part. Absent when nothing is wrong. */
             issue?: string;
             /** Format: date-time */
             observedAt?: string;
+        };
+        /** @description How the host leaves the cluster. Present from the request until the host is let in again. */
+        CephHostDeparture: {
+            /** @description Whether the host was given up instead of emptied. */
+            isLost: boolean;
+            /** @description Whether Ceph no longer uses the host. */
+            isDone: boolean;
+            /** @description How many of Ceph's daemons are still there, disks included. */
+            remainingDaemons?: number;
         };
         CephClusterDisk: {
             /**
@@ -10318,20 +10448,22 @@ export interface components {
             /** @description The number of the disk's daemon in Ceph. */
             osdId?: number;
             /**
-             * @description `waiting` until Ceph has taken the disk. Ceph keeps no data on one that is `out`.
+             * @description `waiting` until Ceph has taken the disk. Ceph keeps no data on one that is `out`. It moves the data off one that is `leaving`. A `replaceable` one is gone, and the next disk of the host takes over its number.
              * @enum {string}
              */
-            state: "waiting" | "up" | "down" | "out";
+            state: "waiting" | "up" | "down" | "out" | "leaving" | "replaceable";
             /** Format: int64 */
             usedBytes?: number;
+            /** @description How many placement groups Ceph still has to move off a disk that is leaving. */
+            remainingGroups?: number;
             /** @description Why Ceph can't take the disk. */
             issue?: string;
         };
         /**
-         * @description Whether the cluster's last observed usage leaves room for new storage. `unobserved` and `stale` (older than 15 minutes) admit new storage without a capacity check; `near_full` refuses it. A storage pool can also be `preparing`, which refuses it until the cluster, one that Strato runs, knows the project.
+         * @description Whether the cluster's last observed usage leaves room for new storage. `unobserved` and `stale` (older than 15 minutes) admit new storage without a capacity check. `near_full` refuses it, also when a single disk is nearly full, and so does `full`, when a disk is so full that Ceph takes no writes at all. A storage pool can also be `preparing`, which refuses it until the cluster, one that Strato runs, knows the project.
          * @enum {string}
          */
-        CephCapacityState: "unobserved" | "stale" | "available" | "near_full" | "preparing";
+        CephCapacityState: "unobserved" | "stale" | "available" | "near_full" | "full" | "preparing";
         /** @description Observed raw usage of the Ceph cluster, judged against the admission ceiling. This is actual cluster consumption and is separate from every quota, which charges provisioned bytes. Once usage reaches the ceiling, new volumes, boot volumes, clones, resizes and snapshots in the cluster's pools are refused with 409 whatever the project's quota says. */
         CephCapacityAssessment: {
             state: components["schemas"]["CephCapacityState"];
@@ -20526,6 +20658,192 @@ export interface operations {
         responses: {
             /** @description The cluster with its new storage controller. */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CephClusterResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    keepSiteCephClusterHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+                /** @description The agent's id. */
+                agentId: components["parameters"]["AgentID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cluster, which the host stays in or joins. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CephClusterResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    removeSiteCephClusterHost: {
+        parameters: {
+            query?: {
+                /** @description Says that the host is broken for good. Its copies are written off instead of moved, and Ceph makes new ones from the others. Only for a host that is offline, which without this is refused with 409. */
+                lost?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+                /** @description The agent's id. */
+                agentId: components["parameters"]["AgentID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cluster, which the host is leaving. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CephClusterResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    keepSiteCephClusterDisk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+                /** @description The number of the disk's daemon in Ceph. */
+                osdId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cluster, which the disk stays in. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CephClusterResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    removeSiteCephClusterDisk: {
+        parameters: {
+            query?: {
+                /** @description Whether the host gets a new disk for it. The next one that is marked for Ceph there then takes over the number, so that less data moves. */
+                replace?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+                /** @description The number of the disk's daemon in Ceph. */
+                osdId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cluster, which the disk is leaving. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CephClusterResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    upgradeSiteCephCluster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpgradeCephClusterRequest"];
+            };
+        };
+        responses: {
+            /** @description The cluster, whose upgrade is about to start. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CephClusterResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    stopSiteCephClusterUpgrade: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cluster without the upgrade. */
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };

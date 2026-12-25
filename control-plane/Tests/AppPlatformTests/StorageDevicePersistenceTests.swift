@@ -188,6 +188,7 @@ struct StorageDevicePersistenceTests {
                 try await sql.raw("CREATE TABLE agents (id uuid PRIMARY KEY)").run()
                 try await CreateStorageDevices().prepare(on: database)
                 try await sql.raw("ALTER TABLE storage_devices ADD COLUMN stable_path text").run()
+                try await sql.raw("ALTER TABLE storage_devices ADD COLUMN failed_at timestamptz").run()
                 try await test(database, sql)
             }
             try await rootSQL.raw("DROP SCHEMA \(ident: schemaName) CASCADE").run()

@@ -23,6 +23,26 @@ struct CephClusterPlan: Codable, Equatable, Sendable {
         let secretID: UUID
     }
 
+    /// A host that is leaving.
+    struct Departure: Codable, Equatable, Sendable {
+        let agentID: UUID
+        let hostname: String
+        let isLost: Bool
+    }
+
+    /// An OSD that is leaving, while its host stays.
+    struct Removal: Codable, Equatable, Sendable {
+        let osdID: Int
+        /// Whether the next disk of the host gets its number.
+        let keepsID: Bool
+    }
+
+    struct Upgrade: Codable, Equatable, Sendable {
+        let image: String
+        /// Tells one request from the next.
+        let attempt: Int64
+    }
+
     /// The one pool that holds the volumes of every project, each in a namespace
     /// of its own.
     static let poolName = "strato"
@@ -34,6 +54,9 @@ struct CephClusterPlan: Codable, Equatable, Sendable {
     var hosts: [Host] = []
     var hasPool = false
     var clients: [Client] = []
+    var departures: [Departure] = []
+    var removals: [Removal] = []
+    var upgrade: Upgrade?
 
     /// A host that could belong to the cluster.
     struct Member {
@@ -44,16 +67,27 @@ struct CephClusterPlan: Codable, Equatable, Sendable {
         let network: String
         /// Whether it can take a new role right now.
         let isReady: Bool
+        /// Whether Ceph already knows it, such as one that was leaving and is to
+        /// stay after all.
+        var isEnrolled = false
         let devicePaths: [String]
+        /// Those of them that Ceph already uses.
+        var usedPaths: Set<String> = []
     }
 
     /// The plan that follows from the hosts and projects there are now.
     ///
     /// A host is in it once root there accepts the orchestrator's key, and stays
     /// when it is offline: whatever runs on it is still part of the cluster.
-    func updated(with members: [Member], controllerID: UUID?, clients: [Client]) -> CephClusterPlan {
+    ///
+    /// - Parameter canGrow: Whether new hosts and disks may join.
+    func updated(
+        with members: [Member], controllerID: UUID?, clients: [Client], canGrow: Bool = true
+    ) -> CephClusterPlan {
         let known = Dictionary(uniqueKeysWithValues: hosts.map { ($0.agentID, $0) })
-        var next = CephClusterPlan(hasPool: hasPool, clients: clients.sorted { $0.name < $1.name })
+        var next = self
+        next.hosts = []
+        next.clients = clients.sorted { $0.name < $1.name }
 
         // Ceph knows hosts by their names, so of two with one name only the first
         // can join.
@@ -61,12 +95,15 @@ struct CephClusterPlan: Codable, Equatable, Sendable {
         let ordered = members.sorted {
             (known[$0.agentID] == nil ? 1 : 0, $0.name) < (known[$1.agentID] == nil ? 1 : 0, $1.name)
         }
-        for member in ordered where known[member.agentID] != nil || member.isReady {
+        for member in ordered
+        where known[member.agentID] != nil || member.isEnrolled || (member.isReady && canGrow) {
+            let current = member.usedPaths.union(known[member.agentID]?.devicePaths ?? [])
             guard names.insert(member.hostname).inserted else { continue }
             next.hosts.append(
                 Host(
                     agentID: member.agentID, hostname: member.hostname, address: member.address,
-                    network: member.network, runsMonitor: false, devicePaths: member.devicePaths.sorted()))
+                    network: member.network, runsMonitor: false,
+                    devicePaths: member.devicePaths.filter { canGrow || current.contains($0) }.sorted()))
         }
 
         // Monitors stay where they are. The controller has the first one.
@@ -84,6 +121,26 @@ struct CephClusterPlan: Codable, Equatable, Sendable {
 
         if next.hosts.count(where: { !$0.devicePaths.isEmpty }) >= Self.replicaCount { next.hasPool = true }
         return next
+    }
+
+    /// The OSDs that go, on their own or with their hosts.
+    func leavingOSDs(in contents: CephClusterContents) -> Set<Int> {
+        let agents = Set(departures.map(\.agentID))
+        return Set(removals.map(\.osdID))
+            .union(contents.osds.filter { osd in osd.agentID.map(agents.contains) == true }.map(\.id))
+    }
+}
+
+extension CephClusterPlan {
+    /// Also reads a plan from before hosts and disks could leave.
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        hosts = try container.decode([Host].self, forKey: .hosts)
+        hasPool = try container.decode(Bool.self, forKey: .hasPool)
+        clients = try container.decode([Client].self, forKey: .clients)
+        departures = try container.decodeIfPresent([Departure].self, forKey: .departures) ?? []
+        removals = try container.decodeIfPresent([Removal].self, forKey: .removals) ?? []
+        upgrade = try container.decodeIfPresent(Upgrade.self, forKey: .upgrade)
     }
 }
 
@@ -105,23 +162,45 @@ extension ManagedCephCluster {
             grouping: try await StorageDevice.query(on: db)
                 .filter(\.$agent.$id ~~ Array(agents.keys)).filter(\.$role == .osd).filter(\.$present == true).all(),
             by: \.$agent.id)
-        let members = records.compactMap { record -> CephClusterPlan.Member? in
+        let members = records.filter { $0.departure == nil }.compactMap { record -> CephClusterPlan.Member? in
             guard let agent = agents[record.$agent.id], let address = record.address, let network = record.network,
-                record.orchestratorKey == key || known.contains(record.$agent.id)
+                record.orchestratorKey == key || record.isEnrolled || known.contains(record.$agent.id)
             else { return nil }
+            let disks = devices[record.$agent.id] ?? []
             return CephClusterPlan.Member(
                 agentID: record.$agent.id, name: agent.name, hostname: record.hostname, address: address,
                 network: network,
                 isReady: record.orchestratorKey == key && record.lastError == nil
                     && StorageControllerAuthority.problem(with: agent, isSupported: true, at: instant) == nil,
-                devicePaths: (devices[record.$agent.id] ?? []).compactMap(\.stablePath))
+                isEnrolled: record.isEnrolled, devicePaths: disks.compactMap(\.stablePath),
+                usedPaths: Set(disks.filter { $0.osdId != nil }.compactMap(\.stablePath)))
         }
         let clients = try await CephProjectAccess.query(on: db).filter(\.$cluster.$id == clusterID).all().map {
             CephClusterPlan.Client(
                 name: $0.clientName, namespace: Self.namespace(of: $0.$project.id), secretID: $0.$keyringSecret.id)
         }
-        let next = current.updated(
-            with: members, controllerID: cluster.$storageControllerAgent.id, clients: clients)
+        let site = try await cluster.$site.get(on: db)
+        var next = current.updated(
+            with: members, controllerID: cluster.$storageControllerAgent.id, clients: clients,
+            canGrow: site.status == .active)
+        next.departures = records.compactMap { record -> CephClusterPlan.Departure? in
+            guard let departure = record.departure, record.isEnrolled else { return nil }
+            return CephClusterPlan.Departure(
+                agentID: record.$agent.id, hostname: record.hostname, isLost: departure == .lost)
+        }.sorted { $0.hostname < $1.hostname }
+        if let contents = cluster.contents {
+            let leaving = Set(next.departures.map(\.agentID))
+            next.removals.removeAll { removal in
+                guard let osd = contents.osds.first(where: { $0.id == removal.osdID }) else { return true }
+                return (removal.keepsID && osd.isDestroyed == true) || osd.agentID.map(leaving.contains) == true
+            }
+            if let upgrade = next.upgrade, let observed = contents.upgrade, observed.isDone,
+                observed.attempt == upgrade.attempt
+            {
+                cluster.containerImage = upgrade.image
+                next.upgrade = nil
+            }
+        }
         guard next != current else { return false }
         cluster.plan = next
         advance(cluster, at: instant)

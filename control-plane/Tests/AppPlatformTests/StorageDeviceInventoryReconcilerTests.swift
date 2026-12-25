@@ -98,6 +98,31 @@ struct StorageDeviceInventoryReconcilerTests {
         }
     }
 
+    @Test("a disk that was given up stays faulted until somebody wiped it")
+    func failedDisk() async throws {
+        try await withStorageSchema { database, agent in
+            let reconciler = StorageDeviceInventoryReconciler(database: database)
+            let disk = device(agentID: try agent.requireID(), identityKind: .serial, identityValue: "SERIAL-1")
+            disk.failedAt = Date(timeIntervalSince1970: 50)
+            disk.state = .faulted
+            try await disk.save(on: database)
+
+            for (state, expected) in [
+                (StorageDeviceState.inUse, StorageDeviceState.faulted), (.available, .available), (.inUse, .inUse),
+            ] {
+                try await reconciler.apply(
+                    [
+                        observation(
+                            wwn: nil, serial: "SERIAL-1", path: "/dev/sdb", state: state,
+                            uses: state == .inUse ? [.partitionTable] : [])
+                    ],
+                    for: agent,
+                    receivedAt: Date(timeIntervalSince1970: 100))
+                #expect(try await StorageDevice.find(disk.id, on: database)?.state == expected)
+            }
+        }
+    }
+
     @Test("anonymous disks correlate only at the same path while continuously present")
     func anonymousIdentityNeverCarriesIntent() async throws {
         try await withStorageSchema { database, agent in
@@ -220,6 +245,7 @@ struct StorageDeviceInventoryReconcilerTests {
                 try await sql.raw("CREATE TABLE agents (id uuid PRIMARY KEY)").run()
                 try await CreateStorageDevices().prepare(on: database)
                 try await sql.raw("ALTER TABLE storage_devices ADD COLUMN stable_path text").run()
+                try await sql.raw("ALTER TABLE storage_devices ADD COLUMN failed_at timestamptz").run()
                 let agentID = UUID()
                 try await sql.raw("INSERT INTO agents (id) VALUES (\(bind: agentID))").run()
                 try await test(database, agent(id: agentID))

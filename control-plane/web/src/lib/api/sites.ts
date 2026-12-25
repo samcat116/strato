@@ -104,6 +104,36 @@ export const sitesApi = {
     });
   },
 
+  /** @param isLost The host is broken for good, so nothing can be moved off it. */
+  removeCephHost(id: string, agentId: string, isLost: boolean): Promise<CephCluster> {
+    return api.delete<CephCluster>(
+      `/api/sites/${id}/ceph-cluster/hosts/${agentId}${isLost ? "?lost=true" : ""}`
+    );
+  },
+
+  keepCephHost(id: string, agentId: string): Promise<CephCluster> {
+    return api.put<CephCluster>(`/api/sites/${id}/ceph-cluster/hosts/${agentId}`);
+  },
+
+  /** @param isReplaced The next disk of the host takes over the OSD's number. */
+  removeCephDisk(id: string, osdId: number, isReplaced: boolean): Promise<CephCluster> {
+    return api.delete<CephCluster>(
+      `/api/sites/${id}/ceph-cluster/osds/${osdId}${isReplaced ? "?replace=true" : ""}`
+    );
+  },
+
+  keepCephDisk(id: string, osdId: number): Promise<CephCluster> {
+    return api.put<CephCluster>(`/api/sites/${id}/ceph-cluster/osds/${osdId}`);
+  },
+
+  upgradeCephCluster(id: string, containerImage: string): Promise<CephCluster> {
+    return api.put<CephCluster>(`/api/sites/${id}/ceph-cluster/upgrade`, { containerImage });
+  },
+
+  stopCephUpgrade(id: string): Promise<CephCluster> {
+    return api.delete<CephCluster>(`/api/sites/${id}/ceph-cluster/upgrade`);
+  },
+
   /** @param leaveRunning Confirms that a cluster Strato runs is only forgotten. */
   deleteCephCluster(id: string, leaveRunning = false): Promise<void> {
     return api.delete(

@@ -162,6 +162,7 @@ struct CephClusterConfiguratorTests {
         // Until the pool is there, an identity that is to go stays, and is reported.
         ceph.pools = [:]
         ceph.slow = ["node-1", "node-2", "node-3"]
+        ceph.osds = []
         var observed = try await apply(generation: 3, hosts: hosts, to: reconciler)
         #expect(observed.controller.clients.values == ["client.strato-p1"])
         ceph.slow = []
@@ -187,11 +188,44 @@ struct CephClusterConfiguratorTests {
         _ = try await apply(hosts: [node(1)], pool: false, to: reconciler)
         ceph.hasManager = false
         ceph.changes = []
-        let observed = try await apply(generation: 2, hosts: [node(1), node(2)], pool: false, to: reconciler)
+        // In an upgrade another one takes over within seconds.
+        var observed = try await apply(generation: 2, hosts: [node(1), node(2)], pool: false, to: reconciler)
+        #expect(observed.phase == "waiting for Ceph's manager")
+        #expect(observed.lastError.isEmpty)
+        clock.advance(by: CephClusterReconciler.managerGrace)
+        observed = try await apply(generation: 2, hosts: [node(1), node(2)], pool: false, to: reconciler)
         #expect(observed.lastError.contains("no active manager"))
         #expect(observed.controller.orchestratorKey == FakeCeph.key)
         #expect(observed.controller.osds.values.count == 1)
         #expect(ceph.changes.isEmpty)
+
+        ceph.hasManager = true
+        observed = try await apply(generation: 2, hosts: [node(1), node(2)], pool: false, to: reconciler)
+        #expect(observed.lastError.isEmpty)
+        #expect(!ceph.changes.isEmpty)
+    }
+
+    @Test("Without a manager long after the last change, the cluster is reported too")
+    func losingManager() async throws {
+        let reconciler = reconciler
+        _ = try await apply(hosts: [node(1)], pool: false, to: reconciler)
+        ceph.hasManager = false
+        for _ in 1...3 {
+            clock.advance(by: CephClusterReconciler.statusInterval)
+            _ = try await apply(hosts: [node(1)], pool: false, to: reconciler)
+        }
+        #expect(await reconciler.observed?.lastError.contains("no active manager") == true)
+    }
+
+    @Test("Warnings that an upgrade brought back are silenced at the next look")
+    func silencingAgain() async throws {
+        let reconciler = reconciler
+        let hosts = (1...3).map { node($0) }
+        _ = try await apply(hosts: hosts, clients: [project], to: reconciler)
+        (ceph.changes, ceph.mutes, ceph.warnings) = ([], [], ["AUTH_INSECURE_KEYS_ALLOWED"])
+        clock.advance(by: CephClusterReconciler.statusInterval)
+        _ = try await apply(hosts: hosts, clients: [project], to: reconciler)
+        #expect(ceph.changes.first == "health mute AUTH_INSECURE_KEYS_ALLOWED --sticky")
     }
 
     @Test("Monitors may be in the networks of all hosts")

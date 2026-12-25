@@ -7,14 +7,14 @@ import StratoShared
 /// that the control plane wants (STR-158).
 ///
 /// Ceph keeps all of this itself, so each pass reads what is there and changes
-/// only what differs. Nothing here takes anything away that holds data: a host
-/// or a disk that isn't wanted anymore stays.
+/// only what differs. A host or a disk that the control plane merely doesn't
+/// mention stays. One goes only when it is told to (STR-159).
 struct CephClusterConfigurator {
     /// What a pass came to.
     struct Outcome {
         var look: CephClusterLook
-        /// What Ceph is still busy with. Nil when everything is in place.
-        var waitingFor: String?
+        /// What Ceph is still busy with. Empty when everything is in place.
+        var waits: [String] = []
         /// What couldn't be done, without keeping the rest from being done.
         var problems: [String] = []
         /// Why a host couldn't be added, by its name.
@@ -22,6 +22,9 @@ struct CephClusterConfigurator {
         /// The project identities that work, and those that are still to go, by
         /// name. Nil when that wasn't looked at.
         var clients: [String]?
+        /// Nil when that wasn't looked at.
+        var work: CephClusterWork?
+        var upgrade: ObservedCephUpgrade?
     }
 
     /// Health warnings about the older kind of key that project identities use.
@@ -39,13 +42,12 @@ struct CephClusterConfigurator {
     /// the outcome.
     func run() async throws -> Outcome {
         var outcome = Outcome(look: try await look())
-        guard outcome.look.hasManager else {
-            outcome.problems.append("The cluster has no active manager, which Ceph needs to change anything")
-            return outcome
-        }
+        // Nothing can be changed without one.
+        guard outcome.look.hasManager else { return outcome }
         var poolIsReady = false
         do {
             let settings = try await CephClusterSettings.read(on: host, fsid: fsid)
+            outcome.work = settings.work
             // Also those that are to go, until they have.
             let retired = settings.identities.keys.filter { name in
                 name.hasPrefix(DesiredCephClient.namePrefix) && !desired.clients.values.contains { $0.name == name }
@@ -53,15 +55,19 @@ struct CephClusterConfigurator {
             outcome.clients = desired.clients.values.filter { isReady($0, settings) }.map(\.name) + retired
             if try await enrollHosts(&outcome) { outcome.look = try await look() }
             let placed = try await placeDaemons(settings, on: outcome.look)
+            let removed = await removeWhatIsToGo(settings, &outcome)
+            await forgetSettledCrashes(settings.work, &outcome)
+            await upgrade(settings.work, &outcome)
+            guard outcome.look.hasManager else { return outcome }
             if let pool = desired.optionalPool, try await ensurePool(pool, settings, outcome.look) {
                 poolIsReady = true
                 try await ensureClients(of: pool, settings, &outcome)
             }
-            if placed || poolIsReady { outcome.look = try await look() }
+            if placed || removed || poolIsReady { outcome.look = try await look() }
         } catch {
             outcome.problems.append(Self.describe(error))
         }
-        outcome.waitingFor = waiting(outcome.look, poolIsReady: poolIsReady)
+        if let wait = waiting(outcome.look, poolIsReady: poolIsReady) { outcome.waits.append(wait) }
         return outcome
     }
 
@@ -78,8 +84,14 @@ struct CephClusterConfigurator {
             // Its monitor's key opens the whole cluster anyway. With the admin
             // keyring, the host can also take over as storage controller.
             let lacksLabel = wanted.runsMonitor && current?.labels.contains("_admin") != true
-            guard current?.addr != wanted.address || lacksLabel else { continue }
+            let isLeaving = current?.isLeaving == true
+            guard current?.addr != wanted.address || lacksLabel || isLeaving else { continue }
             do {
+                // It was to leave, and then not anymore.
+                if isLeaving {
+                    try await host.change(
+                        ["ceph", "orch", "host", "drain", "stop", wanted.hostname], input: nil, fsid: fsid)
+                }
                 try await host.change(
                     ["ceph", "orch", "host", "add", wanted.hostname, wanted.address]
                         + (wanted.runsMonitor ? ["--labels", "_admin"] : []), input: nil, fsid: fsid)
@@ -215,6 +227,12 @@ struct CephClusterConfigurator {
         Data(base64Encoded: key)?.prefix(2) == Data([1, 0])
     }
 
+    /// Whether Ceph warns about the project identities' keys again.
+    func shouldSilence(_ look: CephClusterLook) -> Bool {
+        desired.clients.values.contains { Self.usesOlderCipher($0.key) }
+            && look.status.checks.values.contains { Self.expectedWarnings.contains($0.code) }
+    }
+
     /// Since 20.2.6 a new cluster refuses AES-128 keys (CVE-2025-30156). The
     /// Ceph libraries of the hosts' distribution can't read any other kind yet.
     /// Ceph's own daemons keep their newer keys.
@@ -239,15 +257,17 @@ struct CephClusterConfigurator {
         let monitors = desired.hosts.values.count(where: \.runsMonitor)
         if look.status.monQuorumCount < monitors { return "starting monitors" }
         for wanted in desired.hosts.values {
-            let running = look.osds.count { $0.isUp && $0.optionalHostname == wanted.hostname }
-            if running < wanted.devicePaths.values.count { return "preparing disks on \(wanted.hostname)" }
+            let present = look.osds.count {
+                !$0.isDestroyed && !look.startingOsds.contains($0.id) && $0.optionalHostname == wanted.hostname
+            }
+            if present < wanted.devicePaths.values.count { return "preparing disks on \(wanted.hostname)" }
         }
         guard let pool = desired.optionalPool, !poolIsReady else { return nil }
         return look.hostsWithDisks.count < pool.replicaCount
             ? "waiting for disks on \(pool.replicaCount) hosts" : "creating the pool"
     }
 
-    private static func describe(_ error: any Error) -> String {
+    static func describe(_ error: any Error) -> String {
         (error as? CephClusterError)?.description ?? error.localizedDescription
     }
 }

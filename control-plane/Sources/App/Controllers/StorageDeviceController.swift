@@ -252,6 +252,11 @@ struct StorageDeviceController: RouteCollection {
                 if let blocker = eligibility.blockedReason {
                     throw Abort(.conflict, reason: blocker.message)
                 }
+                let site = try await agent.$site.get(on: transaction)
+                guard site.status == .active else {
+                    throw Abort(
+                        .conflict, reason: "Site '\(site.name)' isn't active, so Ceph gets no new disks there")
+                }
                 device.role = .osd
             }
             try await device.save(on: transaction)

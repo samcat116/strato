@@ -86,10 +86,11 @@ public enum AgentProtocolCompatibility {
     public static let volumeSnapshotExport = "storage/volume-snapshot-export-v1"
 
     /// The agent takes part in the Ceph cluster in `DesiredStateMessage.ceph_cluster`
-    /// and reports the `ceph_cluster` dependency (STR-157, STR-158). An agent
-    /// without this capability ignores the cluster, or creates it without adding
-    /// hosts and disks, so its host can't be one of the cluster's.
-    public static let cephCluster = "storage/ceph-cluster-v2"
+    /// and reports the `ceph_cluster` dependency (STR-157, STR-158, STR-159). An
+    /// agent without this capability ignores the cluster, or a part of what is
+    /// asked of it, such as taking hosts and disks out, so its host can't be one
+    /// of the cluster's.
+    public static let cephCluster = "storage/ceph-cluster-v3"
 
     /// The agent looks at the cluster in `DesiredStateMessage.ceph_observer` and
     /// reports how it is (STR-158).

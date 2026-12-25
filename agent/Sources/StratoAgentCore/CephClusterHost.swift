@@ -94,6 +94,13 @@ public struct CephClusterHost: CephClusterHosting {
             Data(OrchestratorKeyFile.setting(key, in: text).utf8), to: target, permissions: 0o600)
     }
 
+    public func revokeOrchestrator() async throws {
+        guard let text = try contents(of: Self.authorizedKeysPath) else { return }
+        let target = URL(fileURLWithPath: root + Self.authorizedKeysPath).resolvingSymlinksInPath().path
+        try DurableFileWriter().write(
+            Data(OrchestratorKeyFile.removingKey(from: text).utf8), to: target, permissions: 0o600)
+    }
+
     // MARK: Bootstrap
 
     private var recordPath: String { root + Self.stateDirectory + "/bootstrap.json" }

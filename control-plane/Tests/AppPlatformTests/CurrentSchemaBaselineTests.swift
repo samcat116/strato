@@ -89,7 +89,9 @@ struct CurrentSchemaBaselineTests {
             // identity daemon, the STR-457 backend delete rule, the network ports
             // of hosts, the STR-160 Ceph image bases, the STR-12 volume restores
             // and snapshot exports, the STR-413 CPU type, the STR-157 managed Ceph
-            // clusters and the STR-158 members of theirs.
+            // clusters, the STR-158 members of theirs and the STR-159 operations.
+            let cephOperations = AddCephClusterOperations()
+            try await cephOperations.revert(on: app.db)
             let cephMembership = AddCephClusterMembership()
             try await cephMembership.revert(on: app.db)
             let managedCeph = AddManagedCephClusters()
@@ -169,6 +171,7 @@ struct CurrentSchemaBaselineTests {
             try await cpuType.prepare(on: app.db)
             try await managedCeph.prepare(on: app.db)
             try await cephMembership.prepare(on: app.db)
+            try await cephOperations.prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
             // due index) and three image_artifacts columns with a partial index.
@@ -210,8 +213,9 @@ struct CurrentSchemaBaselineTests {
             // unique constraint).
             // STR-158 adds three ceph_clusters columns, two ceph_cluster_hosts
             // columns and one storage_devices column.
+            // STR-159 adds one ceph_cluster_hosts and one storage_devices column.
             #expect(upgradedCounts.tables == 93)
-            #expect(upgradedCounts.columns == 1235)
+            #expect(upgradedCounts.columns == 1237)
             #expect(upgradedCounts.constraints == 434)
             #expect(upgradedCounts.indexes == 285)
             #expect(upgradedCounts.enums == baselineCounts.enums)
@@ -231,6 +235,7 @@ struct CurrentSchemaBaselineTests {
     @Test("The Apple backend constraint is the only change from the reviewed pre-Apple catalog")
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
+            try await AddCephClusterOperations().revert(on: app.db)
             try await AddCephClusterMembership().revert(on: app.db)
             try await AddManagedCephClusters().revert(on: app.db)
             try await AddVMCPUType().revert(on: app.db)
@@ -304,6 +309,7 @@ struct CurrentSchemaBaselineTests {
             // STR-439 uplink switch moves, the STR-447 peering, the STR-448
             // announcements and the hosts' network ports, reverted only once the fixture rows exist: the Site and
             // Agent models read those columns.
+            try await AddCephClusterOperations().revert(on: app.db)
             try await AddCephClusterMembership().revert(on: app.db)
             try await AddManagedCephClusters().revert(on: app.db)
             try await AddAgentNetworkPorts().revert(on: app.db)
