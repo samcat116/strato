@@ -329,6 +329,10 @@ public enum LibvirtDomain {
     /// current value, and is only legal alongside `CONFIG`.
     public static let affectMaximum: UInt32 = 1 << 2
 
+    /// VIR_CONNECT_COMPARE_CPU_FAIL_INCOMPATIBLE: answer an incompatible CPU
+    /// with an error that names the missing features.
+    public static let compareCPUFailIncompatible: UInt32 = 1 << 0
+
     /// `virDomainSnapshotRevertFlags.VIR_DOMAIN_SNAPSHOT_REVERT_RUNNING` — leave
     /// the domain running after the revert.
     ///

@@ -2993,6 +2993,12 @@ message HypervisorSupport {
   // host in brackets. The port is only open while a migration is expected.
   // Optional:
   optional string live_migration_endpoint = 13;
+  // The CPU types this host can give a VM (STR-413), spelled as in
+  // `VMSpec.cpu_type`. Never lists `host`, which every host can do. Absence
+  // comes from an agent that predates CPU types and would ignore
+  // `VMSpec.cpu_type`, so it must be treated as `host` only.
+  // Optional:
+  HypervisorSupportCpuTypesSection cpu_types = 14;
 }
 
 // Identity of a VM backend *driver*, not of the accelerator behind it.
@@ -5221,6 +5227,12 @@ message VMSpec {
   // off.
   // Optional:
   optional bool guest_identity_enabled = 20;
+  // The CPU the guest sees (STR-413): `host` for the host's own, `x86-64-v2`,
+  // `x86-64-v3`, `x86-64-v4`, or the name of a QEMU model. Absence comes from
+  // a control plane that predates the setting: a new VM gets the host's CPU,
+  // and an existing one keeps the CPU it has.
+  // Optional:
+  optional string cpu_type = 21;
 }
 
 // Observed VM lifecycle state. Legacy JSON decoding retains its historical
@@ -6100,6 +6112,13 @@ message VMSpecNetworksSection {
 // Collection presence is separate from its contents; the enclosing field
 // defines whether absence is permitted.
 message VMSpecSshAuthorizedKeysSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated string values = 1;
+}
+
+// Collection presence is separate from its contents; the enclosing field
+// defines whether absence is permitted.
+message HypervisorSupportCpuTypesSection {
   // Collection contents; the enclosing field carries presence.
   repeated string values = 1;
 }

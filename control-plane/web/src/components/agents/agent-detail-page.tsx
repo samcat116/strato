@@ -22,6 +22,7 @@ import {
   DetailRows,
   PageSection,
 } from "@/components/agents/detail-rows";
+import { isPortableCPUType } from "@/components/vms/vm-cpu-type-select";
 import { HostDrawing, HostNetworking } from "@/components/agents/host-drawing";
 import {
   formatDateTime,
@@ -164,6 +165,12 @@ export function AgentDetailPage({ agentId: id }: { agentId: string }) {
             </DetailRow>
             <DetailRow label="Machine">{agent.hostInfo?.machineModel}</DetailRow>
             <DetailRow label="Processor">{processor(agent)}</DetailRow>
+            <DetailRow label="CPU types">
+              {agent.hypervisors
+                .flatMap((hypervisor) => hypervisor.cpuTypes ?? [])
+                .filter(isPortableCPUType)
+                .join(", ")}
+            </DetailRow>
             <DetailRow label="System">
               {[
                 agent.hostInfo?.osName ?? agent.operatingSystem,

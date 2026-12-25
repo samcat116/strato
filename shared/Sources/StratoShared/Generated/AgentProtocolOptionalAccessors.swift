@@ -4039,6 +4039,13 @@ extension Strato_Agent_V1_HypervisorSupport {
             if let newValue { liveMigrationEndpoint = newValue } else { clearLiveMigrationEndpoint() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalCpuTypes: Strato_Agent_V1_HypervisorSupportCpuTypesSection? {
+        get { hasCpuTypes ? cpuTypes : nil }
+        set {
+            if let newValue { cpuTypes = newValue } else { clearCpuTypes() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_IdentityPolicy {
@@ -6759,6 +6766,13 @@ extension Strato_Agent_V1_VMSpec {
         get { hasGuestIdentityEnabled ? guestIdentityEnabled : nil }
         set {
             if let newValue { guestIdentityEnabled = newValue } else { clearGuestIdentityEnabled() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalCpuType: String? {
+        get { hasCpuType ? cpuType : nil }
+        set {
+            if let newValue { cpuType = newValue } else { clearCpuType() }
         }
     }
 }

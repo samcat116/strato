@@ -9,7 +9,8 @@ extension VMCommand {
             abstract: "Move a running virtual machine to another host.",
             discussion: """
                 The guest keeps running and pauses only for the final hand-over. Every volume of the VM must be in a \
-                Ceph pool, and both hosts must support live migration and have the same CPU model.
+                Ceph pool, and both hosts must support live migration. A VM of CPU type 'host' only moves to a host \
+                with the same CPU model; any other type moves to every host of the same vendor that offers it.
                 """)
 
         @OptionGroup var global: GlobalOptions

@@ -128,7 +128,8 @@ extension Strato_Agent_V1_HypervisorSupport: Codable {
         minimumMemoryBytes: Int64? = nil,
         maximumMemoryBytes: Int64? = nil,
         supportsLiveMigration: Bool? = nil,
-        liveMigrationEndpoint: String? = nil
+        liveMigrationEndpoint: String? = nil,
+        cpuTypes: [String]? = nil
     ) {
         self.init()
         self._jsonType = type
@@ -144,11 +145,12 @@ extension Strato_Agent_V1_HypervisorSupport: Codable {
         self._jsonMaximumMemoryBytes = maximumMemoryBytes
         self._jsonSupportsLiveMigration = supportsLiveMigration
         self._jsonLiveMigrationEndpoint = liveMigrationEndpoint
+        self._jsonCpuTypes = cpuTypes
     }
     private enum CodingKeys: String, CodingKey {
         case type, available, accelerated, unavailabilityReason, supportsSnapshots
         case supportsVsock, supportsGuestExec, supportsVolumeIOLimits, version, minimumMemoryBytes, maximumMemoryBytes
-        case supportsLiveMigration, liveMigrationEndpoint
+        case supportsLiveMigration, liveMigrationEndpoint, cpuTypes
     }
 
     public init(from decoder: Swift.Decoder) throws {
@@ -169,6 +171,7 @@ extension Strato_Agent_V1_HypervisorSupport: Codable {
         _jsonMaximumMemoryBytes = try container.decodeIfPresent(Int64.self, forKey: .maximumMemoryBytes)
         _jsonSupportsLiveMigration = try container.decodeIfPresent(Bool.self, forKey: .supportsLiveMigration)
         _jsonLiveMigrationEndpoint = try container.decodeIfPresent(String.self, forKey: .liveMigrationEndpoint)
+        _jsonCpuTypes = try container.decodeIfPresent([String].self, forKey: .cpuTypes)
     }
 
     public func encode(to encoder: any Swift.Encoder) throws {
@@ -187,6 +190,7 @@ extension Strato_Agent_V1_HypervisorSupport: Codable {
         try container.encodeIfPresent(_jsonMaximumMemoryBytes, forKey: .maximumMemoryBytes)
         try container.encodeIfPresent(_jsonSupportsLiveMigration, forKey: .supportsLiveMigration)
         try container.encodeIfPresent(_jsonLiveMigrationEndpoint, forKey: .liveMigrationEndpoint)
+        try container.encodeIfPresent(_jsonCpuTypes, forKey: .cpuTypes)
     }
 
 }

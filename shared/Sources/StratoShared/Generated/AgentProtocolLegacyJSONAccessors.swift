@@ -3704,6 +3704,16 @@ extension Strato_Agent_V1_HypervisorSupport {
             }
         }
     }
+    var _jsonCpuTypes: [String]? {
+        get { hasCpuTypes ? (cpuTypes.values) : nil }
+        set {
+            if let value = newValue {
+                self.cpuTypes = Strato_Agent_V1_HypervisorSupportCpuTypesSection.with { $0.values = value }
+            } else {
+                clearCpuTypes()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_IdentityPolicy {
@@ -6782,6 +6792,16 @@ extension Strato_Agent_V1_VMSpec {
                 self.guestIdentityEnabled = value
             } else {
                 clearGuestIdentityEnabled()
+            }
+        }
+    }
+    var _jsonCpuType: String? {
+        get { hasCpuType ? (cpuType) : nil }
+        set {
+            if let value = newValue {
+                self.cpuType = value
+            } else {
+                clearCpuType()
             }
         }
     }

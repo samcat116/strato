@@ -192,6 +192,7 @@ export type CreateWebhookRequest = OpenAPISchemas["CreateWebhookRequest"];
 export type UpdateWebhookRequest = OpenAPISchemas["UpdateWebhookRequest"];
 export type WebhookWithSecret = OpenAPISchemas["WebhookWithSecret"];
 export type CreateVMRequest = OpenAPISchemas["CreateVMRequest"];
+export type VMCPUTypes = OpenAPISchemas["VMCPUTypes"];
 export type PatchVMMetadataRequest = OpenAPISchemas["PatchVMMetadataRequest"];
 export type OperationKind = OpenAPISchemas["OperationKind"];
 export type OperationStatus = OpenAPISchemas["OperationStatus"];
