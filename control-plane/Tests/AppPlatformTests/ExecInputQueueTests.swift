@@ -22,11 +22,39 @@ struct ExecInputQueueTests {
         let queue = ExecInputQueue(admission: admission)
         #expect(queue.append(Data("one ".utf8)) == .wake)
         #expect(queue.append(Data("two".utf8)) == .queued)
+        #expect(queue.appendEOF() == .queued)
+        #expect(drain(queue) == [.data(Data("one two".utf8)), .eof])
+        #expect(queue.append(Data("three".utf8)) == .wake)
+    }
+
+    @Test("Input and resizes keep their order, and only resizes in a row replace each other")
+    func keepsOrder() {
+        let queue = ExecInputQueue(admission: admission)
+        #expect(queue.append(Data("before".utf8)) == .wake)
         #expect(queue.resize(rows: 1, cols: 1) == .queued)
         #expect(queue.resize(rows: 24, cols: 80) == .queued)
-        #expect(queue.appendEOF() == .queued)
-        #expect(drain(queue) == [.resize(rows: 24, cols: 80), .data(Data("one two".utf8)), .eof])
-        #expect(queue.append(Data("three".utf8)) == .wake)
+        #expect(queue.append(Data("after".utf8)) == .queued)
+        #expect(queue.resize(rows: 50, cols: 132) == .queued)
+        #expect(
+            drain(queue) == [
+                .data(Data("before".utf8)), .resize(rows: 24, cols: 80), .data(Data("after".utf8)),
+                .resize(rows: 50, cols: 132),
+            ])
+        #expect(admission.snapshot.queuedBytes == 0)
+    }
+
+    @Test("Resizes between input count toward the limit")
+    func boundsResizes() {
+        let queue = ExecInputQueue(admission: admission)
+        var admissions: [ExecInputQueue.Admission] = []
+        for _ in 0..<5_000 where admissions.last != .overflow {
+            admissions.append(queue.append(Data("x".utf8)))
+            admissions.append(queue.resize(rows: 24, cols: 80))
+        }
+        #expect(admissions.last == .overflow)
+        #expect(admission.snapshot.queuedBytes <= 200_000)
+        queue.close()
+        #expect(admission.snapshot.queuedBytes == 0)
     }
 
     @Test("No message is larger than a guest accepts")
