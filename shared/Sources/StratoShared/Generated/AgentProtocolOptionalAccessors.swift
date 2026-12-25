@@ -101,6 +101,13 @@ extension Strato_Agent_V1_AgentHeartbeatMessage {
             if let newValue { guestIdentityHealth = newValue } else { clearGuestIdentityHealth() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalNetworkPorts: Strato_Agent_V1_AgentHeartbeatMessageNetworkPortsSection? {
+        get { hasNetworkPorts ? networkPorts : nil }
+        set {
+            if let newValue { networkPorts = newValue } else { clearNetworkPorts() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_GuestIdentityHealth {
@@ -7216,6 +7223,128 @@ extension Strato_Agent_V1_WorkloadRuntimeLimits {
         get { hasCpuWeight ? cpuWeight : nil }
         set {
             if let newValue { cpuWeight = newValue } else { clearCpuWeight() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_HostNetworkPort {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalName: String? {
+        get { hasName ? name : nil }
+        set {
+            if let newValue { name = newValue } else { clearName() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalLinkUp: Bool? {
+        get { hasLinkUp ? linkUp : nil }
+        set {
+            if let newValue { linkUp = newValue } else { clearLinkUp() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalSpeedMbps: Int64? {
+        get { hasSpeedMbps ? speedMbps : nil }
+        set {
+            if let newValue { speedMbps = newValue } else { clearSpeedMbps() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalConnector: String? {
+        get { hasConnector ? connector : nil }
+        set {
+            if let newValue { connector = newValue } else { clearConnector() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalMacAddress: String? {
+        get { hasMacAddress ? macAddress : nil }
+        set {
+            if let newValue { macAddress = newValue } else { clearMacAddress() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalMtu: Int64? {
+        get { hasMtu ? mtu : nil }
+        set {
+            if let newValue { mtu = newValue } else { clearMtu() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalDriver: String? {
+        get { hasDriver ? driver : nil }
+        set {
+            if let newValue { driver = newValue } else { clearDriver() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalCardAddress: String? {
+        get { hasCardAddress ? cardAddress : nil }
+        set {
+            if let newValue { cardAddress = newValue } else { clearCardAddress() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalCardModel: String? {
+        get { hasCardModel ? cardModel : nil }
+        set {
+            if let newValue { cardModel = newValue } else { clearCardModel() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalAttachedTo: String? {
+        get { hasAttachedTo ? attachedTo : nil }
+        set {
+            if let newValue { attachedTo = newValue } else { clearAttachedTo() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalAddresses: Strato_Agent_V1_HostNetworkPortAddressesSection? {
+        get { hasAddresses ? addresses : nil }
+        set {
+            if let newValue { addresses = newValue } else { clearAddresses() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalCarriesVmUplink: Bool? {
+        get { hasCarriesVmUplink ? carriesVmUplink : nil }
+        set {
+            if let newValue { carriesVmUplink = newValue } else { clearCarriesVmUplink() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalCarriesTunnels: Bool? {
+        get { hasCarriesTunnels ? carriesTunnels : nil }
+        set {
+            if let newValue { carriesTunnels = newValue } else { clearCarriesTunnels() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalCarriesDefaultRoute: Bool? {
+        get { hasCarriesDefaultRoute ? carriesDefaultRoute : nil }
+        set {
+            if let newValue { carriesDefaultRoute = newValue } else { clearCarriesDefaultRoute() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalReceivedBitsPerSecond: Int64? {
+        get { hasReceivedBitsPerSecond ? receivedBitsPerSecond : nil }
+        set {
+            if let newValue { receivedBitsPerSecond = newValue } else { clearReceivedBitsPerSecond() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalSentBitsPerSecond: Int64? {
+        get { hasSentBitsPerSecond ? sentBitsPerSecond : nil }
+        set {
+            if let newValue { sentBitsPerSecond = newValue } else { clearSentBitsPerSecond() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalErrorCount: Int64? {
+        get { hasErrorCount ? errorCount : nil }
+        set {
+            if let newValue { errorCount = newValue } else { clearErrorCount() }
         }
     }
 }

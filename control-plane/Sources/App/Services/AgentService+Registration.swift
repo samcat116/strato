@@ -489,7 +489,9 @@ extension AgentService {
             guestIdentityReportedAt[agentID] = health == nil ? nil : .now
         }
         let changesUplink = applyUplinkFacts(message, to: agent)
-        if stateChanged || changesUplink { try await saveActiveAgent(agent, on: db) }
+        let changesPorts = message.hasNetworkPorts && message.networkPorts.values != agent.networkPorts
+        if changesPorts { agent.networkPorts = message.networkPorts.values }
+        if stateChanged || changesUplink || changesPorts { try await saveActiveAgent(agent, on: db) }
 
         // Refresh the agent's presence key so its liveness stays visible
         // cluster-wide, not just to the process holding this socket.
