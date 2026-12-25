@@ -70,8 +70,9 @@ final class GuestExecSessionManager: @unchecked Sendable {
         let auditContext: GuestExecutionAuditContext?
         let createdAt: Date
         let expiresAt: Date
-        /// Whether the coordination store holds this session too. It is then
-        /// the arbiter of who attaches: see `claimPendingSession`.
+        /// Whether the coordination store holds this session too, so that any
+        /// replica can attach it. PostgreSQL decides which one does: see
+        /// `GuestExecWebSocketController`.
         var isShared = false
 
         init(
