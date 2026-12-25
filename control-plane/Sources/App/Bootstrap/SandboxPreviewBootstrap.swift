@@ -23,7 +23,7 @@ extension Application {
         guard let origin = origin?.trimmingCharacters(in: .whitespaces), !origin.isEmpty else { return }
         let address: SandboxPreviewAddress
         do {
-            address = try SandboxPreviewAddress(origin, stratoOrigin: stratoOrigin)
+            address = try SandboxPreviewAddress(origin)
         } catch {
             throw ControlPlaneConfigurationError.invalidValue(
                 key: ControlPlaneStringKey.sandboxPreviewOrigin.rawValue, raw: origin, expected: "\(error)")

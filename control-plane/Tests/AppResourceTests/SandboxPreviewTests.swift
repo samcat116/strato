@@ -270,30 +270,6 @@ struct SandboxPreviewTests {
         }
     }
 
-    @Test("With one address for all previews, the cookie says which one it shows")
-    func sharedAddress() async throws {
-        try await PreviewFixture.run(
-            origin: "https://strato.test:8444",
-            servers: [3000: SimulatedHTTP.echoingRequest(), 3001: SimulatedHTTP.echoingRequest()]
-        ) { fixture in
-            let host = "strato.test:8444"
-            #expect(try await fixture.get("/", host: host, headers: "Accept: text/html").status == 401)
-
-            var cookie = ""
-            for port in [3000, 3001] {
-                let preview = try await fixture.open(port: port)
-                #expect(preview.origin == "https://strato.test:8444")
-                let opened = try await fixture.get(
-                    preview.url.dropping(preview.origin), host: host,
-                    headers: cookie.isEmpty ? nil : "Cookie: \(cookie)")
-                #expect(opened.headers["clear-site-data"] == ["\"cache\", \"storage\""])
-                cookie = String(try #require(opened.headers.first(name: "set-cookie")).prefix { $0 != ";" })
-                let page = try await fixture.get("/", host: host, headers: "Cookie: \(cookie)")
-                #expect(page.body.contains("Host: localhost:\(port)"))
-            }
-        }
-    }
-
     @Test("Opening a preview needs the permission to run commands, and a path inside it")
     func opening() async throws {
         try await PreviewFixture.run(origin: "https://*.previews.test", servers: [:]) { fixture in
@@ -326,14 +302,10 @@ struct SandboxPreviewTests {
             ("Origin: http://localhost:8080\nSec-Fetch-Site: same-origin", 401),
             ("Origin: http://localhost:8080", 401),
             ("Origin: http://strato.test", 401),
-            // The preview address of this test, whose port `Host` does not tell apart.
-            ("Origin: https://strato.test", 403),
             ("X-Other: 1", 401),
         ])
     func crossOrigin(headers: String, status: Int) async throws {
         try await withTestApp { app in
-            try await app.configureSandboxPreviews(
-                origin: "https://strato.test", stratoOrigin: "https://strato.test:8443")
             for (request, isGuarded) in [("POST", true), ("GET", false)] {
                 try await app.test(
                     HTTPMethod(rawValue: request), "/api/sandboxes",
@@ -360,17 +332,12 @@ struct SandboxPreviewPartsTests {
 
     @Test("Host names lead to a port of a sandbox")
     func wildcard() throws {
-        let address = try SandboxPreviewAddress(
-            "https://*.Previews.example.com:8444", stratoOrigin: "https://strato.example.com")
+        let address = try SandboxPreviewAddress("https://*.Previews.example.com:8444")
         let target = SandboxPreviewTarget(sandboxID: id, port: 5173)
         let host = "5173-\(id.uuidString.lowercased()).previews.example.com"
         #expect(address.origin(of: target) == "https://\(host):8444")
-        #expect(address.resolve(host: "\(host):8444") == .preview(target))
-        #expect(address.resolve(host: host.uppercased()) == .preview(target))
-        #expect(address.serves(origin: "https://\(host):8444"))
-        for other in ["https://\(host)", "http://\(host):8444", "https://strato.example.com:8444", "null", ""] {
-            #expect(!address.serves(origin: other), "\(other)")
-        }
+        #expect(address.resolve(host: "\(host):8444") == target)
+        #expect(address.resolve(host: host.uppercased()) == target)
         for wrong in [
             "previews.example.com", "0-\(id).previews.example.com", "05173-\(id).previews.example.com",
             "a.\(host)", "\(host).evil.test", "5173-\(id).other.example.com", "", ":",
@@ -379,15 +346,14 @@ struct SandboxPreviewPartsTests {
         }
     }
 
-    @Test("An address that is no origin, or is Strato's own, is refused")
+    @Test("An address that is no wildcard origin is refused")
     func invalid() {
         for origin in [
             "previews.example.com", "ftp://*.example.com", "https://*.example.com/", "https://*", "https://*.",
-            "https://a.*.example.com", "https://example.com:0", "https://strato.example.com",
-            "https://STRATO.example.com:443",
+            "https://a.*.example.com", "https://*.example.com:0", "https://strato.example.com:8444",
         ] {
             #expect(throws: SandboxPreviewAddress.Invalid.self, "\(origin)") {
-                try SandboxPreviewAddress(origin, stratoOrigin: "https://strato.example.com/")
+                try SandboxPreviewAddress(origin)
             }
         }
     }

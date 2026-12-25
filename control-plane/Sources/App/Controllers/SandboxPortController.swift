@@ -84,9 +84,6 @@ struct SandboxPortController: RouteCollection {
 extension SandboxPortController {
     struct PreviewSettings: Content {
         let enabled: Bool
-        /// All previews are served at one address, so a browser shows one at a
-        /// time.
-        let sharedAddress: Bool
     }
 
     struct PreviewRequest: Content {
@@ -102,8 +99,7 @@ extension SandboxPortController {
     }
 
     func previewSettings(req: Request) async throws -> PreviewSettings {
-        let address = req.application.sandboxPreviews?.address
-        return PreviewSettings(enabled: address != nil, sharedAddress: address?.isShared ?? false)
+        PreviewSettings(enabled: req.application.sandboxPreviews != nil)
     }
 
     /// `POST /api/sandboxes/:id/ports/:port/preview`: what it takes to see the

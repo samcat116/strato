@@ -387,9 +387,9 @@ strato:
 
   # Where browsers see what listens on ports inside sandboxes, for example
   # https://*.previews.example.com. Off when empty. Use a domain that Strato
-  # itself is not under. With gateway.enabled the chart routes the wildcard; an
-  # origin with one host name needs a listener of your own that leads to `port`
-  # of the control-plane Service. See docs/deployment/sandbox-previews.md.
+  # itself is not under. With gateway.enabled the chart routes the wildcard;
+  # otherwise route it to `port` of the control-plane Service. See
+  # docs/deployment/sandbox-previews.md.
   sandboxPreviews:
     origin: ""
     port: 8090

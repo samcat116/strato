@@ -384,8 +384,8 @@ services:
       # plaintext http:// deploy doesn't set a Secure cookie the browser drops.
       HTTP_TLS_ENABLED: ${HTTP_TLS_ENABLED:-false}
       # Where browsers see what listens on ports inside sandboxes. Off when
-      # empty. The proxy passes on https://*.<domain>; an address with one host
-      # name needs its own port (docs/deployment/sandbox-previews.md).
+      # empty. It has to be a wildcard, https://*.<domain>, which the proxy
+      # passes on (docs/deployment/sandbox-previews.md).
       SANDBOX_PREVIEW_ORIGIN: ${SANDBOX_PREVIEW_ORIGIN:-}
       # Trusted proxy hops in front of the control plane, used to read the real
       # client IP for rate limiting. 1 = nginx alone; 2 = an upstream TLS

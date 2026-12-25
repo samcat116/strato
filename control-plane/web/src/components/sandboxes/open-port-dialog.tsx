@@ -53,11 +53,7 @@ export function OpenPortDialog({
       <Field
         id="open-port"
         label="Port"
-        hint={
-          settings.data?.sharedAddress
-            ? "Your browser shows one preview at a time. Close the pages of the last one first, because they could reach this one."
-            : "The port the server listens on inside the sandbox."
-        }
+        hint="The port the server listens on inside the sandbox."
       >
         <Input
           id="open-port"

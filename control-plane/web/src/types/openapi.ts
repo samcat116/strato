@@ -1013,7 +1013,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Whether and how this deployment serves sandbox previews */
+        /** Whether this deployment serves sandbox previews */
         get: operations["getSandboxPreviewSettings"];
         put?: never;
         post?: never;
@@ -7029,8 +7029,6 @@ export interface components {
         };
         SandboxPreviewSettings: {
             enabled: boolean;
-            /** @description All previews are served at one address, so that a browser shows one of them at a time. */
-            sharedAddress: boolean;
         };
         /** @description A sandbox's NIC. The sandbox analogue of `NetworkInterface`, without `orderIndex` (sandboxes are single-NIC) or `observedAddresses` (which need a guest agent). */
         SandboxNetworkInterface: {

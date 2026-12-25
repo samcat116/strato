@@ -246,8 +246,7 @@ namespace when gateway.namespace is unset.
 
 {{/*
 The wildcard host name of sandbox previews that the Gateway routes, without the
-port. Empty when previews are off or share one address, which needs a listener
-of its own.
+port. Empty when previews are off or have no HTTPS.
 */}}
 {{- define "strato-control-plane.gateway.previewsHost" -}}
 {{- $origin := .Values.strato.sandboxPreviews.origin }}

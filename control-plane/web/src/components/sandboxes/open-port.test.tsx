@@ -15,7 +15,7 @@ afterEach(() => {
 
 describe("OpenPortDialog", () => {
   function show(enabled: boolean) {
-    vi.spyOn(sandboxesApi, "previewSettings").mockResolvedValue({ enabled, sharedAddress: false });
+    vi.spyOn(sandboxesApi, "previewSettings").mockResolvedValue({ enabled });
     const open = vi.spyOn(window, "open").mockReturnValue(null);
     render(
       <QueryClientProvider client={new QueryClient()}>

@@ -1563,7 +1563,7 @@ paths:
   /api/sandbox-previews:
     get:
       operationId: getSandboxPreviewSettings
-      summary: Whether and how this deployment serves sandbox previews
+      summary: Whether this deployment serves sandbox previews
       tags: [Sandboxes]
       responses:
         "200":
@@ -12239,14 +12239,9 @@ components:
           format: date-time
     SandboxPreviewSettings:
       type: object
-      required: [enabled, sharedAddress]
+      required: [enabled]
       properties:
         enabled: { type: boolean }
-        sharedAddress:
-          type: boolean
-          description: >-
-            All previews are served at one address, so that a browser shows one
-            of them at a time.
     SandboxNetworkInterface:
       type: object
       required: [networkId, macAddress, addresses, deviceName]

@@ -10,26 +10,13 @@ Without the setup on this page, ports are still within reach through
 
 ## Choose an address
 
-Set `SANDBOX_PREVIEW_ORIGIN` (Helm: `strato.sandboxPreviews.origin`) to one of
-two forms:
+Set `SANDBOX_PREVIEW_ORIGIN` (Helm: `strato.sandboxPreviews.origin`) to a
+wildcard such as `https://*.previews.example.com`. It needs a wildcard DNS
+record and a wildcard certificate. Every port of every sandbox then has a host
+name of its own, which is what keeps previews apart in a browser.
 
-| | A host name for each preview | One address for all |
-| --- | --- | --- |
-| Example | `https://*.previews.example.com` | `https://strato.example.com:8444` |
-| Needs | A wildcard DNS record and certificate | A free port on a host name you have |
-| Several previews at once | Yes | One at a time in each browser |
-| Previews are kept apart | By the browser, as different sites' pages are | No: they share cookies and storage |
-
-Use the first form when you can. The second is for places where only one host
-name has a certificate, such as Tailscale Serve.
-
-::: warning One address does not separate sandboxes
-To the browser, all previews at one address are the same site. A page of one
-sandbox that is still open when you open a preview of another can send requests
-to the second one, and read the answers, with your access. Strato itself stays
-out of its reach. Close a preview's pages before you open the next, and use this
-form only if you trust what runs in all the sandboxes you open.
-:::
+Where only one host name has a certificate, as with Tailscale Serve, there are
+no previews in the browser. Use `strato sandbox forward` there.
 
 ::: tip Use a domain that Strato is not under
 What runs in a sandbox is not trusted, and browsers relax some rules between
@@ -49,41 +36,14 @@ TLS and pass on the `Host` header unchanged.
 nothing else, in browsers that send every name under `localhost` to your own
 machine, as Chrome and Firefox do.
 
-**With a wildcard.** The bundled proxy recognizes preview host names, so send
-them where you send Strato's own:
+With a domain, send preview host names where you send Strato's own. The bundled
+proxy recognizes them:
 
 1. Point `*.previews.example.com` at the host.
 2. Let whatever terminates TLS for Strato do so for `*.previews.example.com`
    too, and pass both to the proxy's `HTTP_PORT`.
 3. Set `SANDBOX_PREVIEW_ORIGIN=https://*.previews.example.com` in `.env`, then
    run `docker compose up -d`.
-
-**With one address.** Publish the preview port on the host in
-`docker-compose.override.yml`. It belongs to `control-plane-netns`, which owns
-the control plane's network:
-
-```yaml
-services:
-  control-plane-netns:
-    ports:
-      - "127.0.0.1:8090:8090"
-```
-
-Then set `SANDBOX_PREVIEW_ORIGIN=https://strato.example.com:8444`, run
-`docker compose up -d`, and terminate TLS on port 8444 in front of
-`127.0.0.1:8090`.
-
-### Tailscale Serve
-
-Tailscale gives each machine a certificate for its one name, and none for names
-under it, so use one address:
-
-```bash
-tailscale serve --bg --https=8444 http://127.0.0.1:8090
-```
-
-with `SANDBOX_PREVIEW_ORIGIN=https://<machine>.<tailnet>.ts.net:8444`. Any free
-port will do except 8443, which agents connect to.
 
 ## Kubernetes
 
@@ -126,8 +86,8 @@ and so is the `Origin` of the preview's own pages. Development servers are
 configured for that, and many refuse other names. Redirects to
 `localhost:<port>` lead back to the preview.
 
-It never sees Strato's cookies, the visitor's address, or the identity headers
-that Tailscale adds.
+It never sees Strato's cookies, the visitor's address, or identity headers that
+a proxy such as Tailscale adds.
 
 A page that calls a server on another port of the sandbox has to do so through
 its own server, for example with Vite's `server.proxy`. With
@@ -137,7 +97,9 @@ work as they would without a sandbox.
 ## How long access lasts
 
 A browser stays signed in to a preview for 12 hours, and a token works as long.
-Previews opened with a CLI access token end when that token expires. Strato checks the permission again as requests come in, so a preview closes
+Previews opened with a CLI access token end when that token expires.
+
+Strato checks the permission again as requests come in, so a preview closes
 within 15 seconds when its visitor loses the permission, is disabled or has
 their sessions revoked, or when the API key that asked for it is revoked.
 Connections that are already open, such as WebSockets, are cut within 30 seconds.
@@ -152,4 +114,4 @@ There are no public previews: everyone needs an account and the permission.
 | "Not a preview address" | The proxy changed the `Host` header, or `SANDBOX_PREVIEW_ORIGIN` is not the address in the browser |
 | "Your browser came straight back from the preview" | The browser refuses the cookie. The address in the browser and `SANDBOX_PREVIEW_ORIGIN` differ in `http` and `https`, or the browser blocks all cookies |
 | "needs an update before it can connect to sandbox ports" | The agent is older than previews |
-| The control plane doesn't start and names `SANDBOX_PREVIEW_ORIGIN` | The value is no origin, or it is Strato's own |
+| The control plane doesn't start and names `SANDBOX_PREVIEW_ORIGIN` | The value does not look like `https://*.previews.example.com` |

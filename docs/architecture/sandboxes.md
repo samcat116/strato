@@ -1451,8 +1451,8 @@ design are in [ADR 0020](../adr/0020-sandbox-previews-on-their-own-origin.md).
 `SandboxPreviewListener` is an HTTP server beside the API's, on
 `SANDBOX_PREVIEW_PORT`. It takes one request per connection:
 
-1. It reads the head and finds the sandbox and port in the `Host`, or in the
-   cookie when all previews share one address (`SandboxPreviewAddress`).
+1. It reads the head and finds the sandbox and port in the `Host`
+   (`SandboxPreviewAddress`).
 2. It checks the pass in the cookie or the `X-Strato-Preview-Token` header
    (`SandboxPreviewPass`: port, principal, credential, expiry, signed), then the
    permission `sandbox:exec` for that principal and credential. That answer is
