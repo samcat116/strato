@@ -36,6 +36,13 @@ public enum MessageType: String, Codable, Sendable {
     case guestExecRecordedAck = "guest_exec_recorded_ack"
 
     case sandboxLog = "sandbox_log"
+
+    // Byte streams into a sandbox, keyed by sessionId.
+    case sandboxStreamOpen = "sandbox_stream_open"
+    case sandboxStreamOpened = "sandbox_stream_opened"
+    case sandboxStreamData = "sandbox_stream_data"
+    case sandboxStreamWindow = "sandbox_stream_window"
+    case sandboxStreamClose = "sandbox_stream_close"
 }
 
 // MARK: - Base Message Protocol
@@ -111,7 +118,8 @@ extension Strato_Agent_V1_AgentHeartbeatMessage: WebSocketMessage {
         chassisName: String? = nil,
         uplinkReady: Bool? = nil,
         hostAddresses: [String]? = nil,
-        guestIdentityHealth: GuestIdentityHealth? = nil
+        guestIdentityHealth: GuestIdentityHealth? = nil,
+        networkPorts: [HostNetworkPort]? = nil
     ) {
         self.init()
         self._jsonRequestId = requestId
@@ -124,6 +132,7 @@ extension Strato_Agent_V1_AgentHeartbeatMessage: WebSocketMessage {
         self.optionalUplinkReady = uplinkReady
         if let hostAddresses { self.hostAddresses.values = hostAddresses }
         if let guestIdentityHealth { self.guestIdentityHealth = guestIdentityHealth }
+        if let networkPorts { self.networkPorts.values = networkPorts }
     }
 
 }

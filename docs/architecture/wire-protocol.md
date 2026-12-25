@@ -151,6 +151,7 @@ application-facing names. By direction:
 | `desired_state` | The authoritative `DesiredStateMessage` sync (see below) |
 | `console_connect`, `console_disconnect`, `console_data` | Console session control and input. `console_connect.stream` picks the serial console (default) or the VNC framebuffer (v23+) |
 | `guest_exec_start`, `guest_exec_input`, `guest_exec_resize`, `guest_exec_close` | Exec into a VM or sandbox; start carries `resourceKind` and `resourceId` (v44+) plus required `sessionKind` (`interactive` or `recorded`, v56+) |
+| `sandbox_stream_open`, `sandbox_stream_data`, `sandbox_stream_window`, `sandbox_stream_close` | A byte stream to something inside a sandbox, such as a TCP port ([below](#sandbox-streams-str-318)) |
 | `guest_exec_recorded_ack` | Retires one terminal recorded-session snapshot after the control plane durably commits or deliberately discards its outcome |
 
 Everything the control plane sends is now the sync, live byte-stream control,
@@ -166,18 +167,41 @@ v34 no `vm_reboot`, `vm_restore` or `sandbox_restore` either.
 | Message | Purpose |
 |---|---|
 | `agent_register` | Handshake: hostname, version, capabilities, resources, hypervisor support, architecture/OS, `sandboxCapable`, `sandboxNetworkingCapable`, `metadataServiceCapable`, protocol offer |
-| `agent_heartbeat` | Periodic resource usage, host telemetry, and counts of how the guests' certificates are doing |
+| `agent_heartbeat` | Periodic resource usage, host telemetry, counts of how the guests' certificates are doing, and the host's network ports |
 | `agent_unregister` | Graceful disconnect with a reason |
 | `observed_state` | Level-triggered `ObservedStateReport`: VM/sandbox observed state, resources, agent-update status, optional per-VM `guestInfo` from qga (issue #563), and optional per-VM balloon `memoryStats` (issue #567, incl. `balloonActualBytes` at v19) |
 | `vm_log`, `sandbox_log` | Log lines destined for Loki |
 | `console_connected`, `console_disconnected`, `console_data` | Console session lifecycle and output |
 | `guest_exec_started`, `guest_exec_output`, `guest_exec_exit`, `guest_exec_closed` | Guest exec stream events |
+| `sandbox_stream_opened`, `sandbox_stream_data`, `sandbox_stream_window`, `sandbox_stream_close` | The agent's side of a sandbox stream |
 | `guest_exec_recorded_state` | Full bounded stdout/stderr and running, exited, or closed state for a recorded session; running inventory and terminal outcomes are re-offered after registration |
 
 Nothing in the agent → control plane direction is a generic *reply*.
 `success` and `error` travel control plane → agent only, unsolicited and
 uncorrelated (STR-152); the agent stopped sending them entirely at the same
 change.
+
+### Sandbox streams (STR-318)
+
+An agent that offers `sandbox/streams-v1` can carry byte streams to targets
+inside its running sandboxes. The control plane picks a `sessionID` and sends
+`sandbox_stream_open` with the sandbox, the target (a oneof; `port` is a TCP
+port on the sandbox's loopback) and its receive window. The agent answers
+`sandbox_stream_opened` with its own window once the target is connected, or
+`sandbox_stream_close`.
+
+Then either side sends `sandbox_stream_data`, never more bytes than the other
+has allowed. A receiver allows more with `sandbox_stream_window` as its reader
+takes bytes. `end` on a data message ends that direction only.
+
+`sandbox_stream_close` ends the stream. Only the reason `finished` means that
+everything was delivered; every other one (`refused`, `unavailable`,
+`unsupported`, `failed`, `cancelled`) is an error, and so is losing the
+socket. Streams do not survive a reconnect. `FlowControlledStream` in
+StratoShared implements the windows for both ends.
+
+A new kind of target needs a capability of its own, because an agent that does
+not know it refuses the message.
 
 ### Recorded exec reconnect state (STR-260, wire v56)
 

@@ -305,6 +305,9 @@ extension Application {
         migrations.add(AddGuestCertificateIssuance())
         // STR-172: VMs with Strato's identity daemon.
         migrations.add(AddVMGuestIdentityDaemon())
+        // STR-457: a load balancer backend goes away with its VM interface.
+        migrations.add(RemoveBackendsWithTheirInterface())
+        migrations.add(AddAgentNetworkPorts())
         // STR-157: Ceph clusters that Strato creates and runs.
         migrations.add(AddManagedCephClusters())
         migrations.add(AddCephClusterMembership())

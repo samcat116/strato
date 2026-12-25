@@ -29,6 +29,8 @@ actor NetworkServiceLinux: NetworkServiceProtocol {
     var hostUplinkStatus: HostUplinkStatus?
     /// The bridge that connects this host to the outside. Nil without an uplink.
     var hostUplinkBridge: String?
+    /// The links that the kernel routes VM traffic to. Empty at a LAN site.
+    var hostUplinkLinks: [String] = []
     var hostUplinkFailedAt: ContinuousClock.Instant?
     /// The announced networks that this host doesn't route, with the reasons.
     var refusedAnnouncements: [UUID: String] = [:]

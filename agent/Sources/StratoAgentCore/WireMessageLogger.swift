@@ -148,6 +148,11 @@ extension GuestExecResizeMessage: SessionCorrelatedWireMessage {}
 extension GuestExecExitMessage: SessionCorrelatedWireMessage {}
 extension GuestExecCloseMessage: SessionCorrelatedWireMessage {}
 extension GuestExecClosedMessage: SessionCorrelatedWireMessage {}
+extension SandboxStreamOpenMessage: SessionCorrelatedWireMessage {}
+extension SandboxStreamOpenedMessage: SessionCorrelatedWireMessage {}
+extension SandboxStreamDataMessage: SessionCorrelatedWireMessage {}
+extension SandboxStreamWindowMessage: SessionCorrelatedWireMessage {}
+extension SandboxStreamCloseMessage: SessionCorrelatedWireMessage {}
 
 private protocol SyncCorrelatedWireMessage {
     var syncID: String { get }
