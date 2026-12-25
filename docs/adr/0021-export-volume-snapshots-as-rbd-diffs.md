@@ -1,6 +1,6 @@
 # ADR 0021: Volume snapshots are exported as RBD diffs, through the control plane
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-25
 - **Scope**: STR-12, copies of volume snapshots outside their storage pool
 - **Affects**: `volume_snapshot_exports`, snapshot and volume desired state, both storage backends, `ImageObjectStore`

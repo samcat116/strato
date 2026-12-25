@@ -1,6 +1,6 @@
 # ADR 0020: Ceph volumes are cloned from one stored copy of their image
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-24
 - **Scope**: STR-160, boot disks and image-sourced volumes in Ceph pools
 - **Affects**: `ceph_image_bases`, the volume part of desired state, the agent's RBD backend, image deletion

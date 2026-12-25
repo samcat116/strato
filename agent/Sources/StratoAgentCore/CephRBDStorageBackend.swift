@@ -1197,10 +1197,11 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         staging: DiskAttachment, target: DiskAttachment, marker: DiskAttachment, volumeId: String
     ) async throws {
         let ancestors = try await ancestorCount(of: staging)
-        if ancestors > Self.maximumAncestors {
+        let needsFlattening = ancestors > Self.maximumAncestors
+        if needsFlattening {
             try await flatten(staging, allowingAlreadyFlat: true)
         }
-        if ancestors == 0 || ancestors > Self.maximumAncestors {
+        if needsFlattening || ancestors == 0 {
             // A full copy doesn't read through the source's snapshot, which would
             // only keep old data. This comes before the volume appears, because
             // a clone that is cut short here is tried again. Then it has no

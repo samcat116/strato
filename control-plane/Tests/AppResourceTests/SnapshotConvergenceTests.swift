@@ -458,9 +458,6 @@ final class SnapshotConvergenceTests {
         }
     }
 
-    /// An artifact that some agent confirmed and has now lost is an error, not
-    /// a deletion — but one that has never been confirmed is simply mid-capture,
-    /// and must not be escalated for being absent.
     @Test("Snapshots that went with their deleted volume are not a lost inventory")
     func snapshotsGoWithTheirVolume() async throws {
         try await withSnapshotApp { app, builder, user, project in
@@ -498,6 +495,9 @@ final class SnapshotConvergenceTests {
         }
     }
 
+    /// An artifact that some agent confirmed and has now lost is an error, not
+    /// a deletion — but one that has never been confirmed is simply mid-capture,
+    /// and must not be escalated for being absent.
     @Test("A never-confirmed artifact is not escalated for being absent")
     func midCaptureAbsenceIsNotAnError() async throws {
         try await withSnapshotApp { app, builder, user, project in
