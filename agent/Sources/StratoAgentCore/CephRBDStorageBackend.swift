@@ -22,8 +22,8 @@ public actor CephRBDStorageBackend: CephStorageBackend {
     private static let importImagePrefix = "strato-import-"
     private static let cloneImagePrefix = "strato-clone-"
     private static let cloneMarkerImagePrefix = "strato-clone-marker-"
-    /// The marker of a retired clone that is being removed. Once the clone is
-    /// gone, only this name says that its source may still hold a snapshot for it.
+    /// The marker of a clone that is being removed. Once the clone is gone, only
+    /// this name says that its source may still hold a snapshot for it.
     private static let releasedMarkerImagePrefix = "strato-released-marker-"
     private static let cloneSourceMetadataKey = "strato.clone-source-volume"
     private static let restoreMetadataKey = "strato.restored-generation"
@@ -299,13 +299,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         for image in [cloneStaging, importStaging] {
             try await purgeAndRemoveImage(image, operation: "rbd delete")
         }
-        let removed = try await removeOrRetire(
-            final, retiredName: Self.temporaryImageName(prefix: Self.retiredImagePrefix, volumeId: volumeId))
-        // A retired image still reads from its own source, so its marker stays
-        // until it goes too.
-        if removed {
-            try await releaseCloneSource(volumeId: volumeId, markerPrefix: Self.cloneMarkerImagePrefix)
-        }
+        try await removeOrRetire(final, volumeId: volumeId)
         await removeUnusedRetiredImages()
         logger.info("Ceph RBD volume removed", metadata: ["volumeId": .string(volumeId)])
     }
@@ -1032,25 +1026,46 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         return true
     }
 
-    /// Deletes an image, or renames it when clones still read from it. True
-    /// when the image is gone.
+    /// Deletes a volume's image, or renames it when clones still read from it.
     ///
     /// RBD refuses to delete a clone's parent. Refusing here too would tie an
     /// image's lifetime to that of every volume made from it, and `rbd flatten`
     /// would copy the whole image into each of them. Clones refer to their
     /// parent by id, so they keep working after the rename.
-    private func removeOrRetire(_ image: DiskAttachment, retiredName: String) async throws -> Bool {
+    private func removeOrRetire(_ image: DiskAttachment, volumeId: String) async throws {
         guard try await removeUnusedSnapshots(of: image) else {
+            let retiredName = try Self.temporaryImageName(prefix: Self.retiredImagePrefix, volumeId: volumeId)
             let retired = try attachment(image: retiredName)
             let rename = try await runRBD(["mv", coordinate(for: image), coordinate(for: retired)])
             try requireSuccess(rename, operation: "rbd retire", error: StorageBackendError.deleteFailed)
             logger.info(
                 "Ceph RBD image still has clones; it is removed with the last one",
                 metadata: ["image": .string(retiredName)])
-            return false
+            return
         }
-        try await purgeAndRemoveImage(image, operation: "rbd delete")
-        return true
+        try await removeCloneAndReleaseSource(image, volumeId: volumeId, operation: "rbd delete")
+    }
+
+    /// Removes an image that nothing reads from, and then the snapshot that it
+    /// was cloned from, if any.
+    ///
+    /// RBD can't do both at once. The marker gets its other name first, so that
+    /// any later deletion finds and finishes what this one leaves.
+    private func removeCloneAndReleaseSource(
+        _ image: DiskAttachment, volumeId: String, operation: String
+    ) async throws {
+        let marker = try attachment(
+            image: Self.temporaryImageName(prefix: Self.cloneMarkerImagePrefix, volumeId: volumeId))
+        let released = try attachment(
+            image: Self.temporaryImageName(prefix: Self.releasedMarkerImagePrefix, volumeId: volumeId))
+        let rename = try await runRBD(["mv", coordinate(for: marker), coordinate(for: released)])
+        // Only volumes that were cloned from a volume have a marker.
+        guard rename.terminationStatus == 0 || Self.isNotFound(rename) else {
+            throw sanitizedFailure(
+                rename, operation: "rbd clone marker rename", error: StorageBackendError.deleteFailed)
+        }
+        try await purgeAndRemoveImage(image, operation: operation)
+        try await releaseCloneSource(volumeId: volumeId)
     }
 
     /// Removes the snapshots that no clone reads from, so that a retired image
@@ -1090,8 +1105,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
             for name in try await imageNames() where name.hasPrefix(Self.releasedMarkerImagePrefix) {
                 do {
                     try await releaseCloneSource(
-                        volumeId: String(name.dropFirst(Self.releasedMarkerImagePrefix.count)),
-                        markerPrefix: Self.releasedMarkerImagePrefix)
+                        volumeId: String(name.dropFirst(Self.releasedMarkerImagePrefix.count)))
                 } catch {
                     logger.debug(
                         "Could not remove a deleted clone's snapshot; the next deletion tries again",
@@ -1123,25 +1137,15 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         let image = try attachment(image: name)
         guard try await removeUnusedSnapshots(of: image) else { return false }
         let volumeId = String(name.dropFirst(Self.retiredImagePrefix.count))
-        let marker = try attachment(
-            image: Self.temporaryImageName(prefix: Self.cloneMarkerImagePrefix, volumeId: volumeId))
-        let released = try attachment(
-            image: Self.temporaryImageName(prefix: Self.releasedMarkerImagePrefix, volumeId: volumeId))
-        let rename = try await runRBD(["mv", coordinate(for: marker), coordinate(for: released)])
-        // An image base has no marker.
-        guard rename.terminationStatus == 0 || Self.isNotFound(rename) else {
-            throw sanitizedFailure(
-                rename, operation: "rbd clone marker rename", error: StorageBackendError.deleteFailed)
-        }
-        try await purgeAndRemoveImage(image, operation: "rbd retired image delete")
-        try await releaseCloneSource(volumeId: volumeId, markerPrefix: Self.releasedMarkerImagePrefix)
+        try await removeCloneAndReleaseSource(image, volumeId: volumeId, operation: "rbd retired image delete")
         logger.info("Retired Ceph RBD image removed", metadata: ["image": .string(name)])
         return true
     }
 
     /// Drops the snapshot that a deleted clone was made from.
-    private func releaseCloneSource(volumeId: String, markerPrefix: String) async throws {
-        let marker = try attachment(image: Self.temporaryImageName(prefix: markerPrefix, volumeId: volumeId))
+    private func releaseCloneSource(volumeId: String) async throws {
+        let marker = try attachment(
+            image: Self.temporaryImageName(prefix: Self.releasedMarkerImagePrefix, volumeId: volumeId))
         if let sourceId = try await cloneSourceVolumeId(from: marker) {
             // A source that was deleted has another name by now, and the sweep
             // of retired images takes its snapshots.
