@@ -101,6 +101,7 @@ public enum CephClusterError: Error, Equatable, CustomStringConvertible, Localiz
     case otherCluster(String)
     case lostCluster(String)
     case notAdministrator
+    case withdrawn
     case invalidKey
     case commandFailed(String)
     case unexpectedOutput(String)
@@ -118,6 +119,7 @@ public enum CephClusterError: Error, Equatable, CustomStringConvertible, Localiz
         case .lostCluster(let fsid):
             "This host created the Ceph cluster \(fsid), but its files are gone from /var/lib/ceph"
         case .notAdministrator: "This host has no admin keyring for the site's Ceph cluster"
+        case .withdrawn: "The site's Ceph cluster was given up before this host created it"
         case .invalidKey: "The control plane sent something that isn't an SSH public key"
         case .commandFailed(let reason): reason
         case .unexpectedOutput(let reason): reason
@@ -147,8 +149,10 @@ public actor CephClusterReconciler {
     private var desired: DesiredCephCluster?
     private var work: Task<Void, Never>?
     private var hasPendingWork = false
-    private var bootstrapFailure: (generation: Int64, error: CephClusterError, at: ContinuousClock.Instant)?
+    private var bootstrapFailure:
+        (fsid: String, generation: Int64, error: CephClusterError, at: ContinuousClock.Instant)?
     private var lastLook: (clusterID: String, at: ContinuousClock.Instant)?
+    private var followUp: Task<Void, Never>?
     public private(set) var observed: ObservedCephCluster?
 
     public init(
@@ -180,6 +184,10 @@ public actor CephClusterReconciler {
         }
         // Ceph writes FSIDs, which name directories, in lower case.
         self.desired?.fsid = desired.fsid.lowercased()
+        start()
+    }
+
+    private func start() {
         hasPendingWork = true
         guard work == nil else { return }
         work = Task { await self.run() }
@@ -194,6 +202,22 @@ public actor CephClusterReconciler {
             await reconcile(desired)
         }
         work = nil
+        guard followUp == nil, let interval = followUpInterval else { return }
+        followUp = Task { [weak self] in
+            try? await Task.sleep(for: interval)
+            await self?.followUpNow()
+        }
+    }
+
+    /// When to look again without being asked. Syncs come only when something
+    /// changed, which says nothing about the cluster's health.
+    private var followUpInterval: Duration? {
+        desired?.hasController == true ? Self.statusInterval : nil
+    }
+
+    private func followUpNow() {
+        followUp = nil
+        start()
     }
 
     private func reconcile(_ desired: DesiredCephCluster) async {
@@ -295,7 +319,7 @@ public actor CephClusterReconciler {
             guard local.contains(fsid) else { throw CephClusterError.notAdministrator }
             return
         }
-        if let bootstrapFailure, bootstrapFailure.generation == desired.generation,
+        if let bootstrapFailure, bootstrapFailure.fsid == fsid, bootstrapFailure.generation == desired.generation,
             now() < bootstrapFailure.at + Self.bootstrapRetryDelay
         {
             throw bootstrapFailure.error
@@ -305,7 +329,7 @@ public actor CephClusterReconciler {
             bootstrapFailure = nil
         } catch {
             let failure = error as? CephClusterError ?? .commandFailed(error.localizedDescription)
-            bootstrapFailure = (desired.generation, failure, now())
+            bootstrapFailure = (fsid, desired.generation, failure, now())
             throw failure
         }
     }
@@ -317,10 +341,11 @@ public actor CephClusterReconciler {
         let fsid = desired.fsid
         guard let address = report.optionalAddress else { throw CephClusterError.noAddress }
         var remains: String?
-        if let record, record.state == .creating {
+        if let record, record.state != .inUse {
             try await waitForBootstrap(of: record.fsid, report: report)
-            // Its outcome is unknown, and it can't hold any data yet: disks are
-            // added only to a cluster that the control plane knows.
+            // It can't hold any data: disks are added only to a cluster that the
+            // control plane knows. This may also be one that was canceled just
+            // before it was done.
             if try await host.localClusters().contains(record.fsid) { remains = record.fsid }
         }
         if let other = local.first(where: { $0 != remains }) { throw CephClusterError.otherCluster(other) }
@@ -333,6 +358,9 @@ public actor CephClusterReconciler {
 
         await announce("pulling Ceph's container image", report)
         try await host.pullImage(controller.containerImage)
+        // That takes minutes, in which the cluster may have been canceled.
+        guard let current = self.desired, current.fsid == fsid, current.optionalController?.needsBootstrap == true
+        else { throw CephClusterError.withdrawn }
 
         await announce("creating the cluster", report)
         logger.notice("Creating the site's Ceph cluster", metadata: ["fsid": "\(fsid)", "monitor": "\(address)"])

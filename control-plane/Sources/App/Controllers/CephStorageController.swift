@@ -292,7 +292,11 @@ struct CephStorageController: RouteCollection {
         let input = try req.content.decodeValidated(CreateManagedCephClusterRequest.self)
         let cluster: CephCluster
         do {
-            cluster = try await ManagedCephCluster.create(input, at: site, on: req.db)
+            cluster = try await req.db.transaction { db in
+                // The host that is chosen mustn't leave the site meanwhile.
+                try await Site.lockMembership(site.requireID(), for: .share, on: db)
+                return try await ManagedCephCluster.create(input, at: site, on: db)
+            }
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(.conflict, reason: "This site already has a Ceph cluster")
         }
@@ -312,6 +316,7 @@ struct CephStorageController: RouteCollection {
             guard cluster.managed else {
                 throw Abort(.conflict, reason: "This cluster isn't run by Strato, so it has no storage controller")
             }
+            try await Site.lockMembership(cluster.$site.id, for: .share, on: db)
             try await ManagedCephCluster.setController(input.storageControllerAgentId, of: cluster, on: db)
             return cluster
         }
