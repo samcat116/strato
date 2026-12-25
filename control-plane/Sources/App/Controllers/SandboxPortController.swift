@@ -125,7 +125,7 @@ extension SandboxPortController {
             kind: .access, target: target, principalType: principal.type, principalID: principal.id,
             sessionEpoch: principal.type == .user ? req.auth.get(User.self)?.sessionEpoch : nil,
             credentialKind: req.credential?.kind, credentialID: req.credential?.id,
-            credentialExpiresAt: req.cliSession?.accessTokenExpiresAt, expiresAt: Date())
+            credentialExpiresAt: req.tokenExpiresAt, expiresAt: Date())
         let (token, expiresAt) = try previews.token(for: pass)
         return PreviewResponse(
             url: try previews.url(opening: pass, path: path), origin: previews.address.origin(of: target),

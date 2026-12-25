@@ -285,6 +285,31 @@ struct SandboxPreviewTests {
         }
     }
 
+    @Test("A preview ends with the CLI or workload token that asked for it")
+    func tokenExpiry() async throws {
+        try await PreviewFixture.run(origin: "https://*.previews.test", servers: [:]) { fixture in
+            let app = fixture.streams.app
+            let expiry = Date(timeIntervalSinceNow: 600)
+            let token = CLISession.generateAccessToken()
+            try await CLISession(
+                userID: try fixture.streams.admin.requireID(), clientName: "cli",
+                accessTokenHash: CLISession.hashToken(token), accessTokenPrefix: "st_",
+                accessTokenExpiresAt: expiry, refreshTokenHash: "unused", refreshTokenExpiresAt: expiry
+            ).save(on: app.db)
+            let response = try await fixture.post(port: 3000, key: token)
+            let preview = try response.content.decode(SandboxPortController.PreviewResponse.self)
+            #expect(abs(preview.expiresAt.timeIntervalSince(expiry)) < 2)
+
+            let request = Request(application: app, on: app.eventLoopGroup.any())
+            #expect(request.tokenExpiresAt == nil)
+            let id = UUID()
+            request.authenticatedWorkload = AuthenticatedWorkload(
+                spiffeID: SPIFFEIdentity(trustDomain: "strato.local", path: "/workload/test"),
+                resolved: .serviceAccount(id: id), principal: .serviceAccount(id), expiresAt: expiry)
+            #expect(request.tokenExpiresAt == expiry)
+        }
+    }
+
     @Test("Without an address there are no previews")
     func disabled() async throws {
         try await SandboxStreamFixture.run(servers: [:]) { streams in
