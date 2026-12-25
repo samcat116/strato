@@ -86,6 +86,10 @@ private actor CephCommandRecorder {
     var failNextMove = false
     private var failNextUnprotect: String?
     func failUnprotectOnce(_ snapshot: String) { failNextUnprotect = snapshot }
+    private var interruptNextSnapshotRemoval = false
+    func interruptSnapshotRemoval() { interruptNextSnapshotRemoval = true }
+    /// Snapshots whose removal stopped halfway, by ID.
+    private(set) var trashedSnapshots: [Int: String] = [:]
     var failNextSecretUndefine = false
     var failNextSecretSet = false
 
@@ -165,8 +169,23 @@ private actor CephCommandRecorder {
                 guard allImagesExist || images.contains(image) || !names.isEmpty else {
                     return failure("rbd: error opening image: No such file or directory", status: 2)
                 }
-                let payload = names.map {
-                    ["name": $0, "protected": protectedSnapshots.contains("\(image)@\($0)") ? "true" : "false"]
+                var payload: [[String: Any]] = names.enumerated().map { index, name in
+                    [
+                        "id": index + 1, "name": name,
+                        "protected": protectedSnapshots.contains("\(image)@\(name)") ? "true" : "false",
+                    ]
+                }
+                if arguments.contains("--all") {
+                    payload = payload.map { $0.merging(["namespace": ["type": "user"]]) { $1 } }
+                    for (id, coordinate) in trashedSnapshots where coordinate.hasPrefix(image + "@") {
+                        payload.append([
+                            "id": id, "name": UUID().uuidString, "protected": "false",
+                            "namespace": [
+                                "type": "trash", "original_namespace_type": "user",
+                                "original_name": String(coordinate.dropFirst(image.count + 1)),
+                            ],
+                        ])
+                    }
                 }
                 let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("[]".utf8)
                 return ProcessResult(
@@ -182,8 +201,19 @@ private actor CephCommandRecorder {
                 }
                 return success()
             case "rm":
+                if let id = value(after: "--snap-id", in: arguments).flatMap({ Int($0) }) {
+                    trashedSnapshots[id] = nil
+                    return success()
+                }
                 if let coordinate = value(after: "rm", in: arguments) {
-                    snapshots.remove(coordinate)
+                    guard snapshots.remove(coordinate) != nil else {
+                        return failure("failed to remove snapshot: No such file or directory", status: 2)
+                    }
+                    if interruptNextSnapshotRemoval {
+                        interruptNextSnapshotRemoval = false
+                        trashedSnapshots[227] = coordinate
+                        return failure("killed", status: 9)
+                    }
                 }
                 return success()
             case "protect":
@@ -219,6 +249,10 @@ private actor CephCommandRecorder {
                     "format": 2,
                     "features": features,
                 ]
+                if trashedSnapshots.values.contains(where: { $0.hasPrefix(coordinate + "@") }) {
+                    payload["features"] = features + ["operations"]
+                    payload["op_features"] = ["snap-trash"]
+                }
                 if let parent = parents[coordinate]?.split(separator: "/").last?.split(separator: "@") {
                     payload["parent"] = ["image": String(parent[0]), "snapshot": String(parent[1])]
                 }
@@ -537,6 +571,34 @@ struct CephRBDStorageBackendTests {
         }
         let calls = await recorder.invocations
         #expect(!calls.contains { $0.arguments.contains("create") })
+    }
+
+    @Test("An interrupted snapshot removal neither hides the volume nor leaks its space")
+    func interruptedSnapshotRemovalIsFinished() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ceph-snapshot-trash-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let recorder = CephCommandRecorder()
+        let backend = makeBackend(root: root, recorder: recorder)
+        let volume = try await backend.createVolume(
+            volumeId: Self.volumeId, sizeBytes: 2 * 1024 * 1024, format: .raw)
+        let (interrupted, kept) = (UUID().uuidString, UUID().uuidString)
+        for snapshot in [interrupted, kept] {
+            _ = try await backend.createSnapshot(
+                volumeId: Self.volumeId, snapshotId: snapshot, attachment: volume)
+        }
+
+        await recorder.interruptSnapshotRemoval()
+        await #expect(throws: StorageBackendError.self) {
+            try await backend.deleteSnapshot(volumeId: Self.volumeId, snapshotId: interrupted)
+        }
+        #expect(await recorder.trashedSnapshots.count == 1)
+        #expect(try await backend.inspectVolume(volumeId: Self.volumeId) != nil)
+
+        try await backend.deleteSnapshot(volumeId: Self.volumeId, snapshotId: interrupted)
+        #expect(await recorder.trashedSnapshots.isEmpty)
+        try await backend.deleteSnapshot(volumeId: Self.volumeId, snapshotId: interrupted)
+        try await backend.deleteSnapshot(volumeId: Self.volumeId, snapshotId: kept)
     }
 
     @Test("QEMU preparation installs a libvirt secret through a file, never argv")
