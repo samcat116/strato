@@ -62,6 +62,74 @@ struct SandboxCopyTests {
         }
     }
 
+    @Test("A directory joins what is there, but nothing is written through a link")
+    func downloadOverLinks() async throws {
+        try await withServer(FileStore.answer) { copy, _, directory in
+            let files = FileManager.default
+            func make(_ path: String, _ contents: String) throws {
+                let file = directory.appendingPathComponent(path)
+                try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data(contents.utf8).write(to: file)
+            }
+            func read(_ path: String) throws -> String {
+                try String(contentsOf: directory.appendingPathComponent(path), encoding: .utf8)
+            }
+            func link(_ path: String, to target: String) throws {
+                try files.createSymbolicLink(
+                    atPath: directory.appendingPathComponent(path).path,
+                    withDestinationPath: directory.appendingPathComponent(target).path)
+            }
+            try make("source/sub/new", "new")
+            try make("source/sub/both", "new")
+            try make("source/locked/file", "new")
+            let locked = directory.appendingPathComponent("source/locked").path
+            try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked)
+            try make("outside/both", "mine")
+            try make("here/sub/kept", "kept")
+            try link("here/sub/both", to: "outside/both")
+            _ = try await copy.upload(directory.appendingPathComponent("source").path, to: "/work")
+
+            let here = directory.appendingPathComponent("here")
+            _ = try await copy.download("/work", to: here.path)
+            #expect(try read("here/sub/new") == "new")
+            #expect(try read("here/sub/both") == "new")
+            #expect(try read("here/sub/kept") == "kept")
+            #expect(try read("outside/both") == "mine")
+            #expect(try mode(here.appendingPathComponent("locked")) == 0o555)
+            #expect(try files.contentsOfDirectory(atPath: here.path).sorted() == ["locked", "sub"])
+
+            // A directory that is a link here is refused, and the rest stays.
+            try files.removeItem(at: here.appendingPathComponent("sub"))
+            try link("here/sub", to: "outside")
+            await #expect(throws: CLIError.self) { try await copy.download("/work", to: here.path) }
+            #expect(try files.contentsOfDirectory(atPath: directory.appendingPathComponent("outside").path) == ["both"])
+            #expect(try read("outside/both") == "mine")
+            #expect(try files.contentsOfDirectory(atPath: here.path).sorted() == ["locked", "sub"])
+            for path in [locked, here.appendingPathComponent("locked").path] {
+                try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
+            }
+        }
+    }
+
+    @Test("A file follows a link that was named, and replaces one that only has its name")
+    func fileOverLink() async throws {
+        try await withServer { _, _ in
+            FileServer.Answer(body: Data("new".utf8))
+        } _: { copy, _, directory in
+            let (mine, link) = (directory.appendingPathComponent("mine"), directory.appendingPathComponent("f"))
+            try Data("old".utf8).write(to: mine)
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: mine)
+            _ = try await copy.download("/work/f", to: directory.path)
+            #expect(try String(contentsOf: mine, encoding: .utf8) == "old")
+            #expect(try String(contentsOf: link, encoding: .utf8) == "new")
+
+            try FileManager.default.removeItem(at: link)
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: mine)
+            _ = try await copy.download("/work/f", to: link.path)
+            #expect(try String(contentsOf: mine, encoding: .utf8) == "new")
+        }
+    }
+
     @Test("A file goes up with its mode, and comes down into a directory without being writable by others")
     func fileRoundTrip() async throws {
         try await withServer(FileStore.answer) { copy, server, directory in

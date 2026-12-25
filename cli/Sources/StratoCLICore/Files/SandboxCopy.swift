@@ -52,11 +52,18 @@ public struct SandboxCopy: Sendable {
         let download = try await client.download(source)
         defer { try? FileManager.default.removeItem(at: download.file) }
 
+        let given = destination
         var destination = SandboxCopyEndpoint.destination(destination, for: source)
         let files = FileManager.default
         if download.isArchive {
             try files.createDirectory(atPath: destination, withIntermediateDirectories: true)
-            try await Self.tar(["-xf", download.file.path, "--no-same-owner", "-C", destination])
+            // On the same disk as the destination, so that moving is a rename.
+            let unpacked = destination + "/.strato-\(UUID().uuidString)"
+            try files.createDirectory(
+                atPath: unpacked, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            defer { DirectoryMerge.remove(unpacked) }
+            try await Self.tar(["-xf", download.file.path, "--no-same-owner", "-C", unpacked])
+            try DirectoryMerge(from: unpacked, into: destination).run()
             return try result(source, destination, .directory, transferred: download.file)
         }
 
@@ -66,7 +73,10 @@ public struct SandboxCopy: Sendable {
                 throw CLIError.config("'\(destination)' is a directory, and '\(source)' is a file.")
             }
         }
-        let target = URL(fileURLWithPath: destination).resolvingSymlinksInPath()
+        // Follows a link that was given by name, but not one that happens to have
+        // the name of the source: an earlier copy may have brought it.
+        var target = URL(fileURLWithPath: destination)
+        if destination == given { target = target.resolvingSymlinksInPath() }
         let directory = target.deletingLastPathComponent()
         try files.createDirectory(at: directory, withIntermediateDirectories: true)
         // The temporary file may be on another disk. Copying to a neighbor first
@@ -100,7 +110,9 @@ public struct SandboxCopy: Sendable {
         FileManager.default.temporaryDirectory.appendingPathComponent("strato-\(UUID().uuidString).tar")
     }
 
-    /// Both GNU tar and bsdtar refuse to unpack outside the directory.
+    /// GNU tar and bsdtar both keep an archive's own links from leading outside,
+    /// but only bsdtar checks the links that are there already. So archives are
+    /// unpacked into an empty directory.
     private static func tar(_ arguments: [String]) async throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")

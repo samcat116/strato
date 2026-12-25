@@ -1,0 +1,74 @@
+import Foundation
+
+/// Moves an unpacked archive into a directory that may already have contents.
+///
+/// `tar` can't do that safely with an archive from a sandbox: it may follow
+/// links that are already there, and an earlier copy may have brought those.
+/// Here, no link below the destination is followed.
+struct DirectoryMerge {
+    private let moves: [(from: String, to: String)]
+
+    /// Finds out what has to move. Throws, before anything has changed, if
+    /// something is in the way.
+    init(from source: String, into destination: String) throws {
+        var moves: [(from: String, to: String)] = []
+        var pending = [(source, destination)]
+        while let (from, to) = pending.popLast() {
+            for name in try FileManager.default.contentsOfDirectory(atPath: from).sorted() {
+                let (new, old) = (from + "/" + name, to + "/" + name)
+                switch (Self.type(new), Self.type(old)) {
+                case (_, nil): moves.append((new, old))
+                case (.typeDirectory, .typeDirectory): pending.append((new, old))
+                case (.typeDirectory, .typeSymbolicLink):
+                    throw CLIError.config(
+                        "'\(old)' is a link here and a directory in the sandbox. Links are not followed, "
+                            + "so remove it or choose another destination. Nothing was changed.")
+                case (.typeDirectory, _), (_, .typeDirectory):
+                    throw CLIError.config(
+                        "'\(old)' is a directory on only one side. Remove it or choose another destination. "
+                            + "Nothing was changed.")
+                default: moves.append((new, old))
+                }
+            }
+        }
+        self.moves = moves
+    }
+
+    func run() throws {
+        for move in moves {
+            // Moving a directory changes its `..`, which takes write permission.
+            let mode = Self.type(move.from) == .typeDirectory ? Self.makeWritable(move.from) : nil
+            // Replaces a link instead of what it points to.
+            guard rename(move.from, move.to) == 0 else {
+                throw CLIError.config("Could not write '\(move.to)': \(String(cString: strerror(errno))).")
+            }
+            if let mode { chmod(move.to, mode) }
+        }
+    }
+
+    /// Removes a directory, even if it has parts that are write-protected.
+    static func remove(_ directory: String) {
+        var pending = [directory]
+        while let next = pending.popLast() {
+            _ = makeWritable(next)
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: next)) ?? []
+            pending += names.map { next + "/" + $0 }.filter { type($0) == .typeDirectory }
+        }
+        try? FileManager.default.removeItem(atPath: directory)
+    }
+
+    /// Returns the old mode if it had to change.
+    private static func makeWritable(_ directory: String) -> mode_t? {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: directory)
+        guard let mode = (attributes?[.posixPermissions] as? NSNumber)?.uint16Value, mode & 0o700 != 0o700 else {
+            return nil
+        }
+        chmod(directory, mode_t(mode) | 0o700)
+        return mode_t(mode)
+    }
+
+    /// Doesn't follow links.
+    private static func type(_ path: String) -> FileAttributeType? {
+        (try? FileManager.default.attributesOfItem(atPath: path))?[.type] as? FileAttributeType
+    }
+}
