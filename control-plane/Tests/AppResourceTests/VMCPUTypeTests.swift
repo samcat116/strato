@@ -338,6 +338,25 @@ final class VMCPUTypeTests {
         }
     }
 
+    @Test("An agent that would ignore the change can't have a VM go back to `host`")
+    func changeToHostNeedsACurrentAgent() async throws {
+        try await withLab { lab in
+            let vm = try await lab.stoppedVM()
+            vm.cpuType = .portable(.v3)
+            try await vm.save(on: lab.app.db)
+            try await lab.offer(nil)
+            let refused = try await lab.change(vm, to: "host") { res in
+                #expect(res.status == .conflict)
+                #expect(res.body.string.contains("Update its agent"), "\(res.body.string)")
+            }
+            #expect(refused.cpuType == .portable(.v3))
+            // An empty list comes from a current agent on a host without any level.
+            try await lab.offer([])
+            let changed = try await lab.change(vm, to: "host") { #expect($0.status == .ok) }
+            #expect(changed.cpuType == .host)
+        }
+    }
+
     @Test("A portable VM can't be given more memory than its CPU can address")
     func resizeBeyondAddressing() async throws {
         try await withLab { lab in

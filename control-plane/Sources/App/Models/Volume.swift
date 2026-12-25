@@ -139,6 +139,17 @@ final class Volume: Model, @unchecked Sendable {
     @OptionalField(key: "convergence_deadline")
     var convergenceDeadline: Date?
 
+    /// How many times this volume was asked to go back to a snapshot (STR-12).
+    /// The agent keeps the last number it finished with the volume's data, so
+    /// a restore happens once however often its desired entry is read.
+    @Field(key: "restore_generation")
+    var restoreGeneration: Int64
+
+    /// The snapshot that `restoreGeneration` asks for, from the request until
+    /// the agent reports that number. Nil means no restore is waiting.
+    @OptionalField(key: "restore_snapshot_id")
+    var restoreSnapshotID: UUID?
+
     /// Outstanding cleanup participants blocking this volume's removal.
     /// Empty for a live volume; stamped when a `DELETE` marks
     /// `desiredStatus = .absent`, and drained a token at a time until the row
@@ -269,6 +280,7 @@ final class Volume: Model, @unchecked Sendable {
         self.desiredStatus = .present
         self.generation = 0
         self.observedGeneration = 0
+        self.restoreGeneration = 0
         self.readonly = false
         self.finalizers = []
         self.$createdBy.id = createdByID
@@ -298,6 +310,13 @@ extension Volume {
     /// advances the generation in SQL before saving it.
     func setDesiredStatus(_ newDesired: DesiredVolumeStatus) {
         desiredStatus = newDesired
+    }
+
+    /// Asks the agent to put the volume's data back to this snapshot, once.
+    /// `ResourceMutation` advances `generation`.
+    func requestRestore(snapshotID: UUID) {
+        restoreGeneration += 1
+        restoreSnapshotID = snapshotID
     }
 
     /// The agent has confirmed the current generation and the volume is sitting
@@ -368,21 +387,21 @@ extension Volume {
         return desiredStatus == .present
     }
 
-    /// Snapshots require stable, detached bytes. The filesystem backend's
-    /// snapshot is a full, independent copy of the volume (STR-375), so writes
-    /// after capture no longer reach it, but a copy read while a guest writes
-    /// the volume is torn. Unlike a clone, capture does not hold the VM's
-    /// lane, so nothing would stop the VM starting mid-copy: an attached
-    /// volume stays refused.
-    var canSnapshot: Bool {
-        return $vm.id == nil && desiredStatus == .present && bytesAtRest
+    /// Whether a snapshot can be taken, which depends on the volume's pool.
+    ///
+    /// In a Ceph pool, `rbd snap create` freezes one moment even while a guest
+    /// writes the volume (STR-12). In a local pool a snapshot is a full,
+    /// independent copy (STR-375), and a copy read while a guest writes the
+    /// volume is torn. Unlike a clone, capture does not hold the VM's lane, so
+    /// nothing would stop the VM starting mid-copy: an attached local volume
+    /// stays refused.
+    func canSnapshot(in mode: StoragePoolMode) -> Bool {
+        desiredStatus == .present && bytesAtRest && (mode == .ceph || $vm.id == nil)
     }
 
-    /// Cloning is `qemu-img convert` of the volume's file, so it has the same
-    /// requirement as a snapshot: a guest writing the source mid-copy yields a
-    /// torn image. Its own property rather than a reuse of `canSnapshot`, so
-    /// the two rules can move independently — a live-snapshot path (issue #747)
-    /// would relax one without relaxing the other.
+    /// Whether a clone can be made. A local clone also needs the source's VM
+    /// stopped, which `VolumeController.requireReadableCloneSource` checks.
+    ///
     /// Cloning and snapshotting both read the source's bytes, so both keep a
     /// `bytesAtRest` requirement even though the other guards dropped theirs.
     /// This is the one place a mutex is genuinely load-bearing rather than
@@ -399,6 +418,13 @@ extension Volume {
     /// point-in-time copy.
     var canClone: Bool {
         return desiredStatus == .present && bytesAtRest
+    }
+
+    /// Whether the volume's data can be put back to a snapshot. Unlike a clone
+    /// this replaces the data, so a volume whose last change failed qualifies:
+    /// that includes a failed restore, which only another one can repair.
+    var canRestore: Bool {
+        return desiredStatus == .present && (status == .available || status == .attached)
     }
 
     /// A volume is deletable unless it is attached to a VM (detach it first).
@@ -576,6 +602,9 @@ struct VolumeResponse: Content {
     let status: VolumeStatus
     let errorMessage: String?
     let poolId: UUID?
+    /// The pool's mode. In a `ceph` pool, a volume can be snapshotted and cloned
+    /// while a guest uses it. Null when the volume has no pool.
+    let poolMode: StoragePoolMode?
     let attachedAgentId: String?
     /// Physical copies and their agent-owned paths. Placement/path is no longer
     /// flattened onto the logical volume row.
@@ -605,7 +634,7 @@ struct VolumeResponse: Content {
     let createdAt: Date?
     let updatedAt: Date?
 
-    init(from volume: Volume, replicas: [VolumeReplica] = []) {
+    init(from volume: Volume, replicas: [VolumeReplica] = [], poolMode: StoragePoolMode? = nil) {
         self.id = volume.id
         self.name = volume.name
         self.description = volume.description
@@ -620,6 +649,7 @@ struct VolumeResponse: Content {
         self.status = volume.status
         self.errorMessage = volume.errorMessage
         self.poolId = volume.$pool.id
+        self.poolMode = poolMode
         self.attachedAgentId = volume.attachedAgentId
         self.replicas = replicas.map(VolumeReplicaResponse.init(from:))
         self.vmId = volume.$vm.id

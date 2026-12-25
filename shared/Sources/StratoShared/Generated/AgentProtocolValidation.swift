@@ -1669,12 +1669,14 @@ extension Strato_Agent_V1_DesiredVolumeSource {
         if hasArtifactKind { try artifactKind.validateProtocol() }
         if hasSourceVolumeID { try requireProtocolField(UUID(uuidString: sourceVolumeID) != nil) }
         if hasSourceVmID { try requireProtocolField(UUID(uuidString: sourceVmID) != nil) }
+        if hasImageBaseVolumeID { try requireProtocolField(UUID(uuidString: imageBaseVolumeID) != nil) }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
         if hasImageInfo { try imageInfo.normalizeProtocolValues() }
         if hasSourceVolumeID { sourceVolumeID = try UUID(protocolString: sourceVolumeID).uuidString }
         if hasSourceVmID { sourceVmID = try UUID(protocolString: sourceVmID).uuidString }
+        if hasImageBaseVolumeID { imageBaseVolumeID = try UUID(protocolString: imageBaseVolumeID).uuidString }
     }
 }
 
@@ -1694,6 +1696,7 @@ extension Strato_Agent_V1_DesiredVolumeState {
         if hasIoLimits { try ioLimits.validateProtocol() }
         try requireProtocolField(hasBlockMode)
         try blockMode.validateProtocol()
+        if hasRestore { try restore.validateProtocol() }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
@@ -1702,6 +1705,7 @@ extension Strato_Agent_V1_DesiredVolumeState {
         if hasSource { try source.normalizeProtocolValues() }
         if hasAttachment { try attachment.normalizeProtocolValues() }
         if hasIoLimits { try ioLimits.normalizeProtocolValues() }
+        if hasRestore { try restore.normalizeProtocolValues() }
     }
 }
 

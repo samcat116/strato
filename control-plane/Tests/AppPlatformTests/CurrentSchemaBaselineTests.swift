@@ -86,10 +86,15 @@ struct CurrentSchemaBaselineTests {
             // addresses, the STR-433 uplink settings, the STR-438 gateway state,
             // the STR-439 uplink switch moves, the STR-447 peering, the STR-448
             // network announcements, the STR-167 guest certificates, the STR-172
-            // identity daemon, the STR-457 backend delete rule, the network
-            // ports of hosts and the STR-413 CPU type.
+            // identity daemon, the STR-457 backend delete rule, the network ports
+            // of hosts, the STR-160 Ceph image bases, the STR-12 volume restores
+            // and the STR-413 CPU type.
             let cpuType = AddVMCPUType()
             try await cpuType.revert(on: app.db)
+            let volumeRestores = AddVolumeRestores()
+            try await volumeRestores.revert(on: app.db)
+            let imageBases = CreateCephImageBases()
+            try await imageBases.revert(on: app.db)
             let networkPorts = AddAgentNetworkPorts()
             try await networkPorts.revert(on: app.db)
             let backendCascade = RemoveBackendsWithTheirInterface()
@@ -151,6 +156,8 @@ struct CurrentSchemaBaselineTests {
             try await identityDaemon.prepare(on: app.db)
             try await backendCascade.prepare(on: app.db)
             try await networkPorts.prepare(on: app.db)
+            try await imageBases.prepare(on: app.db)
+            try await volumeRestores.prepare(on: app.db)
             try await cpuType.prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
@@ -180,11 +187,14 @@ struct CurrentSchemaBaselineTests {
             // STR-457 changes the delete rule of one load_balancer_backends
             // foreign key and adds nothing.
             // The network ports of hosts add one agents column.
+            // STR-160 adds one table (ten columns, primary key, two foreign
+            // keys, a unique constraint, a check and an agent index).
+            // STR-12 adds two volumes columns with a foreign key and its index.
             // STR-413 adds one vms column.
-            #expect(upgradedCounts.tables == 89)
-            #expect(upgradedCounts.columns == 1174)
-            #expect(upgradedCounts.constraints == 415)
-            #expect(upgradedCounts.indexes == 273)
+            #expect(upgradedCounts.tables == 90)
+            #expect(upgradedCounts.columns == 1186)
+            #expect(upgradedCounts.constraints == 421)
+            #expect(upgradedCounts.indexes == 277)
             #expect(upgradedCounts.enums == baselineCounts.enums)
             #expect(upgradedCounts.triggers == baselineCounts.triggers + 6)
             #expect(upgradedCounts.functions == baselineCounts.functions + 4)
@@ -203,6 +213,8 @@ struct CurrentSchemaBaselineTests {
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
             try await AddVMCPUType().revert(on: app.db)
+            try await AddVolumeRestores().revert(on: app.db)
+            try await CreateCephImageBases().revert(on: app.db)
             try await AddAgentNetworkPorts().revert(on: app.db)
             try await RemoveBackendsWithTheirInterface().revert(on: app.db)
             try await AddVMGuestIdentityDaemon().revert(on: app.db)
@@ -238,8 +250,11 @@ struct CurrentSchemaBaselineTests {
             // This historical fixture predates image storage durability, protocol
             // metadata, pool cleanup, and the Apple backend constraint; and the
             // STR-166 sandbox registration, STR-167 certificate and STR-413 CPU type
-            // columns, which it never reads; and the STR-457 backend delete rule.
+            // columns, which it never reads; and the STR-457 backend delete rule. It
+            // has no STR-160 Ceph image bases or STR-12 volume restores either.
             try await AddVMCPUType().revert(on: app.db)
+            try await AddVolumeRestores().revert(on: app.db)
+            try await CreateCephImageBases().revert(on: app.db)
             try await RemoveBackendsWithTheirInterface().revert(on: app.db)
             try await AddGuestCertificateIssuance().revert(on: app.db)
             try await CreateDNSZoneSerials().revert(on: app.db)

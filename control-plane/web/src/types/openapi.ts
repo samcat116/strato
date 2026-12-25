@@ -1579,7 +1579,7 @@ export interface paths {
         put?: never;
         /**
          * Snapshot a volume
-         * @description Captures a point-in-time copy of the volume's data as a qcow2 overlay. The volume must be detached — a snapshot of a volume a guest is writing would not be point-in-time. Asynchronous — refetch the snapshot until its `conditions` converge.
+         * @description Captures the volume's data at one moment. In a Ceph pool the volume can be attached to a running VM. The snapshot then holds what a disk would after a power loss: writes the guest had not flushed yet are missing. In a local pool the volume must be detached. Asynchronous — refetch the snapshot until its `conditions` converge.
          */
         post: operations["createVolumeSnapshot"];
         delete?: never;
@@ -1600,7 +1600,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Clone a volume */
+        /**
+         * Clone a volume
+         * @description Creates a volume with the same data. In a Ceph pool the clone is available at once whatever the size, and the source can be attached to a running VM; the clone then holds what a disk would after a power loss. In a local pool the data is copied, and a VM that uses the source must be shut down. Asynchronous — refetch the new volume until its `conditions` converge.
+         */
         post: operations["cloneVolume"];
         delete?: never;
         options?: never;
@@ -1648,6 +1651,31 @@ export interface paths {
          * @description Asynchronous. The record survives until the owning agent confirms the overlay is gone, so poll `GET /api/operations/{mutationId}`.
          */
         delete: operations["deleteVolumeSnapshot"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/volumes/{volumeId}/snapshots/{snapshotId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The volume's id. */
+                volumeId: components["parameters"]["VolumeID"];
+                /** @description The volume snapshot's id. */
+                snapshotId: components["parameters"]["VolumeSnapshotID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore a volume from a snapshot
+         * @description Replaces the volume's data with the snapshot's. Everything written since the snapshot is lost, unless another snapshot holds it. The volume keeps its current size, its attachment and its other snapshots. If a VM uses the volume, it has to be shut down first, and it can't start again until the restore is done. Asynchronous: refetch the volume and read its `conditions`.
+         */
+        post: operations["restoreVolumeSnapshot"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -7458,6 +7486,8 @@ export interface components {
             errorMessage?: string;
             /** Format: uuid */
             poolId?: string;
+            /** @description The mode of the volume's pool. A volume in a `ceph` pool can be snapshotted and cloned while it is attached to a running VM. */
+            poolMode?: components["schemas"]["StoragePoolMode"];
             attachedAgentId?: string;
             /** @description Every physical copy of the volume. Healthy and provisioning copies authoritatively define placement and agent-owned disk attachments; other states remain visible for repair and observability. */
             replicas: components["schemas"]["VolumeReplica"][];
@@ -14526,6 +14556,31 @@ export interface operations {
         requestBody?: never;
         responses: {
             202: components["responses"]["AcceptedVolumeSnapshotMutation"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    restoreVolumeSnapshot: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Opaque caller-generated token for replay-safe mutation retries on this explicitly participating operation only. Unsupported mutation routes reject this header with `400` before handler side effects. Scoped to the authenticated principal and retained for 24 hours. Reuse with a different method, path, or JSON body is rejected with `422`. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The volume's id. */
+                volumeId: components["parameters"]["VolumeID"];
+                /** @description The volume snapshot's id. */
+                snapshotId: components["parameters"]["VolumeSnapshotID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: components["responses"]["AcceptedVolumeMutation"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];

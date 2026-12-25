@@ -3,13 +3,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { VolumeSnapshot } from "@/types/api";
 import { SnapshotTable } from "./snapshot-table";
 
-const { deleteSnapshot } = vi.hoisted(() => ({ deleteSnapshot: vi.fn() }));
+const { deleteSnapshot, restoreSnapshot, permissions } = vi.hoisted(() => ({
+  deleteSnapshot: vi.fn(),
+  restoreSnapshot: vi.fn(),
+  permissions: { "delete:s-1": true, "delete:s-2": true } as Record<string, boolean>,
+}));
 
-vi.mock("@/lib/api/volumes", () => ({ volumesApi: { deleteSnapshot } }));
+vi.mock("@/lib/api/volumes", () => ({ volumesApi: { deleteSnapshot, restoreSnapshot } }));
 vi.mock("@/lib/hooks/use-permissions", () => ({
-  usePermissions: () => ({
-    permissions: { "delete:s-1": true, "delete:s-2": true },
-  }),
+  usePermissions: () => ({ permissions }),
 }));
 vi.mock("@/providers/confirmation-provider", () => ({
   confirmAction: async () => true,
@@ -45,5 +47,20 @@ describe("SnapshotTable", () => {
 
     refuse(new Error("Refused"));
     await waitFor(() => expect(second.disabled).toBe(false));
+  });
+
+  it("restores the volume from an available snapshot for people who may overwrite the volume", async () => {
+    restoreSnapshot.mockReturnValue(new Promise(() => {}));
+    const rows = [snapshots[0], { ...snapshots[1], status: "creating" } as VolumeSnapshot];
+    const { rerender } = render(<SnapshotTable snapshots={rows} volumes={[]} />);
+    expect(screen.queryByRole("button", { name: "Restore nightly-1" })).toBeNull();
+
+    permissions["restore:v-1"] = true;
+    rerender(<SnapshotTable snapshots={[...rows]} volumes={[]} />);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Restore nightly-2" }).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Restore nightly-1" }));
+    await waitFor(() =>
+      expect(restoreSnapshot).toHaveBeenCalledWith("v-1", "s-1", expect.any(String))
+    );
   });
 });

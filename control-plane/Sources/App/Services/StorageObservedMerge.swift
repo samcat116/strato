@@ -244,8 +244,18 @@ extension ObservedStateApplier {
         // visibility, but do not let that stale fact satisfy the current
         // generation. A later libvirt read-back advances it normally.
         let requiresAppliedIOLimitsEcho = observed.hasAttachedVmID || volume.ioLimits != nil
+        // The same goes for a restore: until the agent reports its number, the
+        // volume may still hold the data from before it, or a mix of both.
+        if volume.restoreSnapshotID != nil,
+            observed.hasRestoreGeneration, observed.restoreGeneration >= volume.restoreGeneration
+        {
+            volume.restoreSnapshotID = nil
+            changed = true
+        }
+        let isEchoMissing =
+            (requiresAppliedIOLimitsEcho && !observed.hasIoLimits) || volume.restoreSnapshotID != nil
         let verifiedObservedGeneration =
-            requiresAppliedIOLimitsEcho && !observed.hasIoLimits
+            isEchoMissing
             ? min(aggregateObservedGeneration, generationBeforeTarget)
             : aggregateObservedGeneration
         if verifiedObservedGeneration > volume.observedGeneration {

@@ -12,7 +12,7 @@ public enum AgentProtocolCompatibility {
         offer.major = major
         offer.capabilities = [
             hostRuntimeDependencies, siteUplinkDependency, siteUplink, uplinkAddresses, uplinkSwitchMove, peeredSite,
-            bgpSite, vmGuestIdentity, sandboxStreams,
+            bgpSite, vmGuestIdentity, sandboxStreams, cephImageBase, cephLiveClone, volumeRestore,
         ]
         return offer
     }
@@ -65,6 +65,20 @@ public enum AgentProtocolCompatibility {
     /// to a port there (STR-318). An agent without this capability would reject
     /// the message.
     public static let sandboxStreams = "sandbox/streams-v1"
+
+    /// The agent clones a Ceph volume from `DesiredVolumeSource.image_base_volume_id`,
+    /// and can delete a volume that has such clones (STR-160). The control plane
+    /// must give image bases only to agents with this capability.
+    public static let cephImageBase = "storage/ceph-image-base-v1"
+
+    /// The agent clones a Ceph volume while a guest writes it (STR-12). Without
+    /// this it waits for the source's VM to stop, so the control plane must not
+    /// accept such a clone.
+    public static let cephLiveClone = "storage/ceph-live-clone-v1"
+
+    /// The agent applies `DesiredVolumeState.restore` and reports
+    /// `restore_generation` (STR-12). An agent without this ignores the field.
+    public static let volumeRestore = "storage/volume-restore-v1"
 
     /// Errors intentionally contain no remote values: callers can log them
     /// without leaking arbitrary peer-controlled contents.

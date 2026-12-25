@@ -495,7 +495,9 @@ struct DesiredStateAssembler {
 
         // The agent's authoritative volume set (STR-148) and snapshot-artifact
         // set (STR-150).
-        let volumes = try await desiredVolumes(agentId: agentId, on: db, imageGrants: &imageGrants)
+        let volumes =
+            try await desiredVolumes(agentId: agentId, on: db, imageGrants: &imageGrants)
+            + desiredImageBases(agentId: agentId, on: db, imageGrants: &imageGrants)
         let snapshots = try await desiredSnapshots(agentId: agentId, on: db)
         let liveMigrations = try await desiredMigrations(
             migrations, agentID: agentUUID, incoming: incomingEntries, imageGrants: &imageGrants, on: db)

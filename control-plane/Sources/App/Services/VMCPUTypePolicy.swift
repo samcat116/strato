@@ -161,11 +161,13 @@ extension VMController {
                 .conflict,
                 reason: "This VM has checkpoints, which only resume on the CPU they were taken with. Delete them first")
         }
-        guard type != .host, let agentID = vm.hypervisorId.flatMap(UUID.init(uuidString:)),
+        guard let agentID = vm.hypervisorId.flatMap(UUID.init(uuidString:)),
             let agent = try await Agent.find(agentID, on: db)
         else { return }
-        guard agent.hypervisors.offers(type) else {
-            let offered = agent.hypervisors.offeredCPUTypes
+        // An agent that predates CPU types would keep the CPU that the VM has,
+        // even when the new type is `host`.
+        let offered = agent.hypervisors.offeredCPUTypes
+        guard offered != nil, agent.hypervisors.offers(type) else {
             throw Abort(
                 .conflict,
                 reason: "Host '\(agent.name)', which has this VM, can't run CPU type '\(type.rawValue)'. "

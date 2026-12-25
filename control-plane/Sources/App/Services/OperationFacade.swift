@@ -69,6 +69,7 @@ enum OperationResourceKind: String, Codable, CaseIterable, Sendable, Hashable {
         case (.volume, .create): return 900
         case (.volume, .delete): return 300
         case (.volume, .resize), (.volume, .throttle): return 180
+        case (.volume, .restore): return 3600
 
         case (.volumeSnapshot, .create): return 300
         case (.vmCheckpoint, .create): return 1800

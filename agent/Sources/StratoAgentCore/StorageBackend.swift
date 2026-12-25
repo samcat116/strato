@@ -125,6 +125,20 @@ public protocol StorageBackend: Actor {
     /// Deletes a snapshot, deriving its location from the IDs (idempotent).
     func deleteSnapshot(volumeId: String, snapshotId: String) async throws
 
+    /// Replaces a volume's data with that of one of its snapshots, at a size of
+    /// at least `sizeBytes`, and records `generation` with the data. No guest
+    /// may have the volume open.
+    ///
+    /// Does nothing when the volume already records this generation or a later
+    /// one. A call that failed or was cut short may leave a mix of old and
+    /// restored data, so the caller repeats it until the generation is recorded.
+    func restoreSnapshot(
+        volumeId: String, snapshotId: String, attachment: DiskAttachment, sizeBytes: Int64, generation: Int64
+    ) async throws
+
+    /// The generation that the last finished `restoreSnapshot` recorded, or 0.
+    func restoredGeneration(volumeId: String) async throws -> Int64
+
     /// Clones a volume into a new, independent volume (no shared backing chain)
     /// and returns the clone's attachment.
     func cloneVolume(
@@ -168,6 +182,13 @@ public protocol StorageBackend: Actor {
 /// barrier: it rejects new operations immediately and returns only after work
 /// already inside the backend has stopped using the credential.
 public protocol CephStorageBackend: StorageBackend {
+    /// Creates a volume as a copy-on-write clone of `baseVolumeId`, which holds
+    /// an image's bytes in the same pool and namespace. Nil when that base is
+    /// not in the pool.
+    func cloneImageBase(
+        baseVolumeId: String, targetVolumeId: String
+    ) async throws -> DiskAttachment?
+
     func invalidateForCredentialRevocation() async
 }
 
@@ -181,6 +202,15 @@ extension StorageBackend {
     public func inspectVolume(volumeId: String) async throws -> DiskAttachment? {
         try await listVolumes()[volumeId]
     }
+
+    public func restoreSnapshot(
+        volumeId _: String, snapshotId _: String, attachment _: DiskAttachment, sizeBytes _: Int64,
+        generation _: Int64
+    ) async throws {
+        throw StorageBackendError.restoreFailed("this storage backend cannot restore a snapshot")
+    }
+
+    public func restoredGeneration(volumeId _: String) async throws -> Int64 { 0 }
 
     public func prepareAttachmentForQEMU(_: DiskAttachment) async throws {}
 
@@ -197,6 +227,7 @@ public enum StorageBackendError: Error, LocalizedError, Sendable {
     case deleteFailed(String)
     case resizeFailed(String)
     case snapshotFailed(String)
+    case restoreFailed(String)
     case cloneFailed(String)
     case infoFailed(String)
     case volumeNotFound(String)
@@ -220,6 +251,8 @@ public enum StorageBackendError: Error, LocalizedError, Sendable {
             return "Volume resize failed: \(reason)"
         case .snapshotFailed(let reason):
             return "Snapshot creation failed: \(reason)"
+        case .restoreFailed(let reason):
+            return "Snapshot restore failed: \(reason)"
         case .cloneFailed(let reason):
             return "Volume clone failed: \(reason)"
         case .infoFailed(let reason):
