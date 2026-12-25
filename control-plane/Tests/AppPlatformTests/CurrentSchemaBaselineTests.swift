@@ -88,7 +88,9 @@ struct CurrentSchemaBaselineTests {
             // network announcements, the STR-167 guest certificates, the STR-172
             // identity daemon, the STR-457 backend delete rule, the network ports
             // of hosts, the STR-160 Ceph image bases and the STR-12 volume
-            // restores.
+            // restores and snapshot exports.
+            let snapshotExports = CreateVolumeSnapshotExports()
+            try await snapshotExports.revert(on: app.db)
             let volumeRestores = AddVolumeRestores()
             try await volumeRestores.revert(on: app.db)
             let imageBases = CreateCephImageBases()
@@ -156,6 +158,7 @@ struct CurrentSchemaBaselineTests {
             try await networkPorts.prepare(on: app.db)
             try await imageBases.prepare(on: app.db)
             try await volumeRestores.prepare(on: app.db)
+            try await snapshotExports.prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
             // due index) and three image_artifacts columns with a partial index.
@@ -187,10 +190,14 @@ struct CurrentSchemaBaselineTests {
             // STR-160 adds one table (ten columns, primary key, two foreign
             // keys, a unique constraint, a check and an agent index).
             // STR-12 adds two volumes columns with a foreign key and its index.
-            #expect(upgradedCounts.tables == 90)
-            #expect(upgradedCounts.columns == 1185)
-            #expect(upgradedCounts.constraints == 421)
-            #expect(upgradedCounts.indexes == 277)
+            // Its exports add a table (eleven columns, primary key, unique, two
+            // foreign keys, a check and two indexes), one for their files (six
+            // columns, primary key, foreign key), two volume_snapshots columns
+            // and two volumes columns with a foreign key and its index.
+            #expect(upgradedCounts.tables == 92)
+            #expect(upgradedCounts.columns == 1206)
+            #expect(upgradedCounts.constraints == 429)
+            #expect(upgradedCounts.indexes == 283)
             #expect(upgradedCounts.enums == baselineCounts.enums)
             #expect(upgradedCounts.triggers == baselineCounts.triggers + 6)
             #expect(upgradedCounts.functions == baselineCounts.functions + 4)
@@ -208,6 +215,7 @@ struct CurrentSchemaBaselineTests {
     @Test("The Apple backend constraint is the only change from the reviewed pre-Apple catalog")
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
+            try await CreateVolumeSnapshotExports().revert(on: app.db)
             try await AddVolumeRestores().revert(on: app.db)
             try await CreateCephImageBases().revert(on: app.db)
             try await AddAgentNetworkPorts().revert(on: app.db)
@@ -246,7 +254,8 @@ struct CurrentSchemaBaselineTests {
             // metadata, pool cleanup, and the Apple backend constraint; and the
             // STR-166 sandbox registration and STR-167 certificate columns, which it
             // never reads; and the STR-457 backend delete rule. It has no STR-160
-            // Ceph image bases or STR-12 volume restores either.
+            // Ceph image bases or STR-12 volume restores and exports either.
+            try await CreateVolumeSnapshotExports().revert(on: app.db)
             try await AddVolumeRestores().revert(on: app.db)
             try await CreateCephImageBases().revert(on: app.db)
             try await RemoveBackendsWithTheirInterface().revert(on: app.db)

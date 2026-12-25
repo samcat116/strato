@@ -327,6 +327,157 @@ public enum ProcessRunner {
         )
     }
 
+    /// Runs `executableURL` and passes its output to `consume` while it is being
+    /// written, in pieces of up to `chunkBytes`, so that an output of any size
+    /// takes no more memory than one piece. The child waits while `consume`
+    /// works.
+    ///
+    /// There is no limit on the whole run, whose length depends on `consume`.
+    /// Instead the child is stopped when it writes nothing for `stallTimeout`
+    /// while its output is awaited. It is also stopped when `consume` throws or
+    /// this task is cancelled.
+    ///
+    /// - Returns: the exit status and the end of what was written to stderr.
+    public static func runReading(
+        executableURL: URL,
+        arguments: [String],
+        stallTimeout: Duration,
+        chunkBytes: Int,
+        consume: (Data) async throws -> Void
+    ) async throws -> ProcessResult {
+        let process = Process()
+        process.executableURL = executableURL
+        process.arguments = arguments
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        process.standardOutput = stdoutPipe
+        process.standardError = stderrPipe
+        let output = stdoutPipe.fileHandleForReading
+        let errors = stderrPipe.fileHandleForReading
+        defer {
+            try? output.close()
+            try? errors.close()
+        }
+        let exited = exitSignal(for: process)
+        try process.run()
+        try? stdoutPipe.fileHandleForWriting.close()
+        try? stderrPipe.fileHandleForWriting.close()
+
+        let pid = process.processIdentifier
+        // Drained separately, or a child with much to say on stderr would stop.
+        let errorTail = OutputTail(limit: 64 << 10)
+        let errorsFD = errors.fileDescriptor
+        let errorsDrained = ExitLatch()
+        DispatchQueue(label: "strato.process-runner.stderr").async {
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while true {
+                let count = read(errorsFD, &buffer, buffer.count)
+                if count < 0, errno == EINTR { continue }
+                guard count > 0 else { break }
+                errorTail.append(buffer.prefix(count))
+            }
+            errorsDrained.signal()
+        }
+
+        do {
+            let queue = DispatchQueue(label: "strato.process-runner.stdout")
+            let outputFD = output.fileDescriptor
+            while true {
+                try Task.checkCancellation()
+                let chunk = try await readChunk(
+                    fd: outputFD, upTo: chunkBytes, stallTimeout: stallTimeout, queue: queue,
+                    executable: executableURL.lastPathComponent)
+                guard !chunk.isEmpty else { break }
+                try await consume(chunk)
+            }
+            // The output has ended, so the child is about to exit.
+            let deadline = ContinuousClock.now + stallTimeout
+            while !exited.isSignaled {
+                guard ContinuousClock.now < deadline else {
+                    throw ProcessTimedOutError(executable: executableURL.lastPathComponent, timeout: stallTimeout)
+                }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        } catch {
+            // In a task of its own, because in a cancelled one every wait ends
+            // at once and the child would get no time to stop by itself.
+            await Task {
+                await terminateProcess(pid: pid) { !exited.isSignaled }
+                _ = await exited.wait(upTo: exitObservationGrace)
+                _ = await errorsDrained.wait(upTo: exitObservationGrace)
+            }.value
+            throw error
+        }
+        _ = await errorsDrained.wait(upTo: exitObservationGrace)
+        return ProcessResult(
+            terminationStatus: process.terminationStatus, standardOutput: Data(), standardError: errorTail.data)
+    }
+
+    /// Reads until `count` bytes or the end of the output, which returns less.
+    /// Cancelling the task ends the wait within a moment.
+    private static func readChunk(
+        fd: Int32, upTo count: Int, stallTimeout: Duration, queue: DispatchQueue, executable: String
+    ) async throws -> Data {
+        let isCancelled = Mutex(false)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                queue.async {
+                    var data = Data(count: count)
+                    var received = 0
+                    let failure = data.withUnsafeMutableBytes { buffer -> (any Error)? in
+                        var deadline = ContinuousClock.now + stallTimeout
+                        while received < count {
+                            if isCancelled.withLock({ $0 }) { return CancellationError() }
+                            guard ContinuousClock.now < deadline else {
+                                return ProcessTimedOutError(executable: executable, timeout: stallTimeout)
+                            }
+                            var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+                            let ready = poll(&descriptor, 1, 200)
+                            if ready == 0 { continue }
+                            if ready < 0 {
+                                if errno == EINTR { continue }
+                                return POSIXError(.init(rawValue: errno) ?? .EIO)
+                            }
+                            let result = read(fd, buffer.baseAddress?.advanced(by: received), count - received)
+                            if result < 0 {
+                                if errno == EINTR { continue }
+                                return POSIXError(.init(rawValue: errno) ?? .EIO)
+                            }
+                            if result == 0 { break }
+                            received += result
+                            deadline = ContinuousClock.now + stallTimeout
+                        }
+                        return nil
+                    }
+                    if let failure {
+                        continuation.resume(throwing: failure)
+                    } else {
+                        continuation.resume(returning: received == count ? data : Data(data.prefix(received)))
+                    }
+                }
+            }
+        } onCancel: {
+            isCancelled.withLock { $0 = true }
+        }
+    }
+
+    /// The last bytes of a stream, for error messages.
+    private final class OutputTail: Sendable {
+        private let limit: Int
+        private let bytes = Mutex(Data())
+
+        init(limit: Int) { self.limit = limit }
+
+        func append(_ more: ArraySlice<UInt8>) {
+            bytes.withLock {
+                $0.append(contentsOf: more)
+                if $0.count > limit { $0 = Data($0.suffix(limit)) }
+            }
+        }
+
+        var data: Data { bytes.withLock { $0 } }
+    }
+
     /// A long-lived child the caller supervises itself.
     ///
     /// `run` and `runStreaming` both wait for exit, which is the right shape for

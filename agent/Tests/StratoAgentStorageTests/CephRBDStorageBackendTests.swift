@@ -333,9 +333,9 @@ private actor CephCommandRecorder {
         return success()
     }
 
-    /// The names in the namespace, without the pool.
     func snapshotNames() -> Set<String> { snapshots }
 
+    /// The names in the namespace, without the pool.
     func imageNames() -> [String] { images.sorted().map { String($0.split(separator: "/").last ?? "") } }
 
     func failCreate(echoing value: String) { createFailureEcho = value }

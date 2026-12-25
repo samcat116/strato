@@ -312,5 +312,6 @@ extension Application {
         migrations.add(CreateCephImageBases())
         // STR-12: putting a volume back to one of its snapshots.
         migrations.add(AddVolumeRestores())
+        migrations.add(CreateVolumeSnapshotExports())
     }
 }

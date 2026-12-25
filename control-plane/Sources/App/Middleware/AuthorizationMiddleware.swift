@@ -201,6 +201,7 @@ struct AuthorizationMiddleware: AsyncMiddleware {
         let isAgentSnapshotArtifact =
             path.hasPrefix("/api/sandboxes/") && path.contains("/snapshots/")
             && path.contains("/artifacts/")
+        // The files of exported volume snapshots (STR-12) likewise.
         // Routes whose path has a dynamic segment before the public part, so a
         // flat prefix can't express them: exempt when the path starts with
         // `prefix` AND contains `infix`. The SCIM data plane
@@ -216,7 +217,7 @@ struct AuthorizationMiddleware: AsyncMiddleware {
         }
         if exactPublic.contains(path) || publicPrefixes.contains(where: { path.hasPrefix($0) })
             || isAgentDownload || isAgentGuestIdentityMint || isAgentSnapshotArtifact || isAgentIdleAdmission
-            || isPublicPrefixInfix
+            || isPublicPrefixInfix || AgentVolumeSnapshotExportController.serves(path: path)
         {
             return .isPublic
         }

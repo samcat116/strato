@@ -127,6 +127,14 @@ export const volumesApi = {
     );
   },
 
+  exportSnapshot(
+    volumeId: string, snapshotId: string, idempotencyKey?: string
+  ): Promise<AcceptedMutation<VolumeSnapshot>> {
+    return api.post<AcceptedMutation<VolumeSnapshot>>(
+      `/api/volumes/${volumeId}/snapshots/${snapshotId}/export`, undefined, undefined, idempotencyKey
+    );
+  },
+
   deleteSnapshot(
     volumeId: string,
     snapshotId: string,

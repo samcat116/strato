@@ -46,6 +46,33 @@ struct ProcessRunnerTests {
         #expect(result.terminationStatus == 7)
     }
 
+    @Test("Cancelling the reader of a quiet child stops the child", .timeLimit(.minutes(1)))
+    func cancelledReaderStopsAQuietChild() async throws {
+        let marker = FileManager.default.temporaryDirectory
+            .appendingPathComponent("process-runner-reader-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: marker) }
+        // The second child has closed its output, but is still running.
+        for script in ["echo $$ > \(marker); exec sleep 600", "echo $$ > \(marker); exec sleep 600 >&- 2>&-"] {
+            let reader = Task {
+                try await ProcessRunner.runReading(
+                    executableURL: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", script],
+                    stallTimeout: .seconds(600), chunkBytes: 1024
+                ) { _ in }
+            }
+            var pid: Int32?
+            while pid == nil {
+                try await Task.sleep(for: .milliseconds(20))
+                pid = (try? String(contentsOfFile: marker, encoding: .utf8)).flatMap {
+                    Int32($0.trimmingCharacters(in: .whitespacesAndNewlines))
+                }
+            }
+            reader.cancel()
+            await #expect(throws: CancellationError.self) { try await reader.value }
+            #expect(kill(try #require(pid), 0) != 0)
+            try FileManager.default.removeItem(atPath: marker)
+        }
+    }
+
     @Test("A child that outlives its timeout is terminated and reported")
     func timeoutTerminatesAndThrows() async throws {
         // `waitForExit` deliberately ignores cancellation, so without the

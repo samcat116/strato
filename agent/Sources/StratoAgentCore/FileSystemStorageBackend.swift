@@ -29,6 +29,7 @@ public actor FileSystemStorageBackend: StorageBackend {
     private let qemuImgPath: String
     private let fallocatePath: String
     private let imageSource: (any ImageSource)?
+    private let exportPartBytes: Int
     private let runSubprocess: SubprocessRunner
     private let enumerateVolumeStore: @Sendable (String) throws -> [String]
     private let copyItem: @Sendable (String, String) throws -> Void
@@ -89,6 +90,7 @@ public actor FileSystemStorageBackend: StorageBackend {
             HostPreflight.freeDiskSpace(atPath: $0)
         },
         publishItem: (@Sendable (String, String) throws -> Void)? = nil,
+        exportPartBytes: Int = CephRBDStorageBackend.exportPartBytes,
         runSubprocess: @escaping SubprocessRunner = SubprocessBudget.run
     ) {
         self.logger = logger
@@ -96,6 +98,7 @@ public actor FileSystemStorageBackend: StorageBackend {
         self.qemuImgPath = qemuImgPath ?? Self.defaultQemuImgPath
         self.fallocatePath = fallocatePath
         self.imageSource = imageSource
+        self.exportPartBytes = exportPartBytes
         self.runSubprocess = runSubprocess
         self.enumerateVolumeStore = enumerateVolumeStore
         self.copyItem = copyItem
@@ -681,6 +684,99 @@ public actor FileSystemStorageBackend: StorageBackend {
         logger.info(
             "Snapshot restored",
             metadata: ["volumeId": .string(volumeId), "snapshotId": .string(snapshotId)])
+    }
+
+    // MARK: - Snapshot Export
+
+    /// A local snapshot is one whole qcow2 file, so there is nothing to compare
+    /// it with: every export is a full one.
+    public func exportSnapshot(
+        volumeId: String, snapshotId: String, baseSnapshotId _: String?,
+        deliver: @escaping (_ path: String, _ number: Int) async throws -> Void
+    ) async throws -> SnapshotExportResult {
+        let snapshotPath = snapshotPath(volumeId: volumeId, snapshotId: snapshotId)
+        guard FileManager.default.fileExists(atPath: snapshotPath) else {
+            throw StorageBackendError.exportFailed("snapshot \(snapshotId) is not on this host")
+        }
+        let staging = "\(volumeDirectory(volumeId: volumeId))/.export-\(snapshotId)"
+        return try await withStagingDirectory(staging) { directory in
+            let snapshot = try await self.queryImageInfo(path: snapshotPath)
+            try self.requireCopyCapacity(
+                requiredBytes: snapshot.actualSize + Int64(self.exportPartBytes), destinationPath: directory,
+                destinationDirectory: self.volumeStoragePath, operation: "export a snapshot")
+            let raw = "\(directory)/snapshot.raw"
+            let copy = try await self.runQemuImg(
+                ["convert", "-f", "qcow2", "-O", "raw", snapshotPath, raw],
+                budget: .imageWork(bytes: snapshot.virtualSize))
+            guard copy.terminationStatus == 0 else {
+                throw self.qemuImgFailure(
+                    output: copy.combinedOutput, context: "qemu-img convert export",
+                    fallback: StorageBackendError.exportFailed)
+            }
+            let writer = RBDDiffPartWriter(
+                directory: directory, partBytes: self.exportPartBytes, deliver: deliver)
+            try await RBDDiffFile.write(raw, to: writer)
+            return SnapshotExportResult(partCount: writer.partCount, incremental: false)
+        }
+    }
+
+    public func createVolume(
+        volumeId: String, format: DiskFormat, from export: ExportedSnapshotSource
+    ) async throws -> DiskAttachment {
+        let path = volumePath(volumeId: volumeId, format: format)
+        if FileManager.default.fileExists(atPath: path) { return .file(path: path, format: format) }
+
+        let staging = "\(volumeDirectory(volumeId: volumeId))/.import"
+        return try await withStagingDirectory(staging) { directory in
+            try self.requireCopyCapacity(
+                requiredBytes: export.peakBytes(converting: format != .raw), destinationPath: path,
+                destinationDirectory: self.volumeStoragePath, operation: "create a volume from an exported snapshot")
+            let raw = "\(directory)/volume.raw"
+            for number in 0..<export.partCount {
+                let part = "\(directory)/part"
+                try await export.fetch(number, part)
+                try RBDDiffFile.apply(part, to: raw, maximumSize: UInt64(export.volumeSizeBytes))
+                try FileManager.default.removeItem(atPath: part)
+            }
+            guard ProcessRunner.fileSize(atPath: raw) == export.volumeSizeBytes else {
+                throw StorageBackendError.createFailed("the exported snapshot is not complete")
+            }
+            if format == .raw {
+                try DurableFileWriter().publish(stagingPath: raw, to: path)
+            } else {
+                try await self.publishAtomically(to: path) { stagingPath in
+                    let copy = try await self.runQemuImg(
+                        ["convert", "-f", "raw", "-O", format.protocolValue, raw, stagingPath],
+                        budget: .imageWork(bytes: export.volumeSizeBytes))
+                    guard copy.terminationStatus == 0 else {
+                        throw self.qemuImgFailure(
+                            output: copy.combinedOutput, context: "qemu-img convert import",
+                            fallback: StorageBackendError.createFailed)
+                    }
+                }
+            }
+            self.logger.info("Volume created from an exported snapshot", metadata: ["volumeId": .string(volumeId)])
+            return .file(path: path, format: format)
+        }
+    }
+
+    /// Starts from an empty directory, because an agent that stopped halfway
+    /// leaves its files behind.
+    private func withStagingDirectory<Result>(
+        _ directory: String, _ body: (String) async throws -> Result
+    ) async throws -> Result {
+        if FileManager.default.fileExists(atPath: directory) { try FileManager.default.removeItem(atPath: directory) }
+        try DurableFileWriter().createDirectory(at: directory)
+        do {
+            let result = try await body(directory)
+            try? FileManager.default.removeItem(atPath: directory)
+            return result
+        } catch {
+            if !SubprocessBudget.preserveStaging(after: error) {
+                try? FileManager.default.removeItem(atPath: directory)
+            }
+            throw error
+        }
     }
 
     public func restoredGeneration(volumeId: String) async throws -> Int64 {

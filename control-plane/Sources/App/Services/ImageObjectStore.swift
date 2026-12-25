@@ -1,3 +1,4 @@
+import Crypto
 import Foundation
 import NIOCore
 import Vapor
@@ -54,6 +55,40 @@ protocol ImageObjectWriter: Sendable {
     /// are idempotent and must not remove an object already published by
     /// `finish()`.
     func abort() async
+}
+
+extension ImageObjectStore {
+    /// Writes a request body to `key` as it arrives. The size and the lowercase
+    /// hex SHA-256 are those of the bytes stored, whatever the sender says. A
+    /// body that is empty, too long or cut short leaves no object.
+    func receive(
+        _ body: Request.Body, key: String, maximumBytes: Int64
+    ) async throws -> (size: Int64, sha256: String) {
+        let writer = try await openWriter(key: key)
+        var hasher = SHA256()
+        var size: Int64 = 0
+        do {
+            for try await chunk in body {
+                try Task.checkCancellation()
+                size += Int64(chunk.readableBytes)
+                guard size <= maximumBytes else {
+                    throw Abort(
+                        .payloadTooLarge,
+                        reason: "Artifact exceeds the maximum allowed size of \(maximumBytes) bytes")
+                }
+                hasher.update(data: chunk.readableBytesView)
+                try await writer.write(chunk)
+            }
+            guard size > 0 else {
+                throw Abort(.badRequest, reason: "Artifact upload carried no bytes")
+            }
+            try await writer.finish()
+        } catch {
+            await writer.abort()
+            throw error
+        }
+        return (size, hasher.finalize().map { String(format: "%02x", $0) }.joined())
+    }
 }
 
 // MARK: - Key construction
