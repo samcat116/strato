@@ -213,7 +213,7 @@ export function VMMovesCard({ vm }: { vm: VM }) {
         <Field
           id="vm-move-target"
           label="New host"
-          hint="It needs the same CPU model as the current host."
+          hint="It must be able to run this VM's CPU type."
         >
           <NativeSelect
             id="vm-move-target"

@@ -26,6 +26,7 @@ actor WorkloadPlacementService {
         image: Image? = nil,
         attemptDeadline: Date? = nil
     ) async throws {
+        let imageBaseImporter = NIOLockedValueBox<String?>(nil)
         let agentID = try await AdvisoryLock.withSessionLock(
             .object(.vmPlacement, id: vm.requireID()), on: db,
             timeout: .seconds(30), pollInterval: .milliseconds(25), logger: app.logger,
@@ -34,16 +35,21 @@ actor WorkloadPlacementService {
             let database = try PinnedTransactionConnection(connection)
             return try await placeVM(
                 vm: vm, db: database, strategy: strategy, image: image,
-                attemptDeadline: attemptDeadline, attemptsRemaining: 3)
+                attemptDeadline: attemptDeadline, attemptsRemaining: 3,
+                imageBaseImporter: imageBaseImporter)
         }
         // Doorbell delivery queries app.db. Release the pinned placement lease
         // first, including on deployments with one connection per event loop.
+        if let importer = imageBaseImporter.withLockedValue({ $0 }), importer != agentID {
+            await app.agentService.syncDesiredState(agentId: importer)
+        }
         if let agentID { await app.agentService.syncDesiredState(agentId: agentID) }
     }
 
     private func placeVM(
         vm: VM, db: Database, strategy: SchedulingStrategy?, image: Image?,
-        attemptDeadline: Date?, attemptsRemaining: Int
+        attemptDeadline: Date?, attemptsRemaining: Int,
+        imageBaseImporter: NIOLockedValueBox<String?>
     ) async throws -> String? {
         let schedulableAgents = await schedulableAgentsFromDatabase(on: db)
         let vmId = try vm.requireID().uuidString
@@ -102,6 +108,10 @@ actor WorkloadPlacementService {
                     reason:
                         "VM \(vmId)'s network and Ceph boot pool belong to different sites")
             }
+            let importer = await CephImageBaseService(app: app).prepare(
+                imageID: bootVolume.$sourceImage.id,
+                kind: currentVM.hypervisorType == .firecracker ? .rootfs : .diskImage, pool: bootPool, on: tx)
+            if let importer { imageBaseImporter.withLockedValue { $0 = importer } }
 
             let storageEligibleAgents: [SchedulableAgent]
             switch bootPool.mode {
@@ -273,7 +283,8 @@ actor WorkloadPlacementService {
                 // abort or an ambiguous commit; generic DB retries are separate.
                 return try await placeVM(
                     vm: vm, db: db, strategy: strategy, image: image,
-                    attemptDeadline: attemptDeadline, attemptsRemaining: attemptsRemaining - 1)
+                    attemptDeadline: attemptDeadline, attemptsRemaining: attemptsRemaining - 1,
+                    imageBaseImporter: imageBaseImporter)
             }
             throw error
         }
@@ -514,7 +525,7 @@ actor WorkloadPlacementService {
                 .all()
             async let groupedCounts = runningVMCountsFromDatabase(on: db)
             async let clusterInstant = ClusterClock.read(on: db)
-            async let identityCapable = vmGuestIdentityAgents(on: db)
+            async let identityCapable = Self.vmGuestIdentityAgents(on: db)
             let (agents, runningVMCounts, instant, identityAgentIDs) = try await (
                 onlineAgents, groupedCounts, clusterInstant, identityCapable
             )
@@ -579,7 +590,7 @@ actor WorkloadPlacementService {
     }
 
     /// The agents that offer to install the identity daemon in a VM.
-    private func vmGuestIdentityAgents(on db: any Database) async throws -> Set<UUID> {
+    static func vmGuestIdentityAgents(on db: any Database) async throws -> Set<UUID> {
         guard let sql = db as? SQLDatabase else {
             throw Abort(.internalServerError, reason: "Scheduler placement requires an SQL database")
         }

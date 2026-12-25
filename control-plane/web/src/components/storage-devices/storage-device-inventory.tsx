@@ -168,7 +168,12 @@ export function StorageDeviceInventory({
                 >
                   {agent.devices.map((device) => {
                     const canManage = permissions[`manage:${device.agentId}`] ?? false;
-                    const disabled = mutationPending || !canManage || (!device.osdEligible && !device.canMarkOsdEligible);
+                    const isInCluster = device.osdId != null;
+                    const disabled =
+                      mutationPending ||
+                      !canManage ||
+                      isInCluster ||
+                      (!device.osdEligible && !device.canMarkOsdEligible);
                     const blocker = device.osdEligibilityBlockedReason
                       ? blockedMessages[device.osdEligibilityBlockedReason]
                       : null;
@@ -201,7 +206,9 @@ export function StorageDeviceInventory({
                             />
                             {!canManage ? (
                               <span className="text-xs text-muted-foreground">Read-only access</span>
-                            ) : blocker ? (
+                            ) : isInCluster ? (
+                              <span className="text-xs text-muted-foreground">Used by Ceph as OSD {device.osdId}</span>
+                            ) : blocker && !device.osdEligible ? (
                               <span className="max-w-64 whitespace-normal text-xs text-muted-foreground">{blocker}</span>
                             ) : (
                               <span className="text-xs text-muted-foreground">{device.osdEligible ? "Selected" : "Available for selection"}</span>

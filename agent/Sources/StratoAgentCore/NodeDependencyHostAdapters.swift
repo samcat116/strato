@@ -6,12 +6,15 @@ public struct BoundedHostCommand: Sendable, Equatable {
     public let arguments: [String]
     public let timeout: Duration
     public let outputLimitBytes: Int
+    /// What is set besides the environment that the command inherits.
+    public let environment: [String: String]
 
     public init(
         executable: String,
         arguments: [String],
         timeout: Duration = .seconds(5),
-        outputLimitBytes: Int = 64 * 1024
+        outputLimitBytes: Int = 64 * 1024,
+        environment: [String: String] = [:]
     ) throws {
         guard executable.hasPrefix("/") else {
             throw BoundedHostCommandError.executableMustBeAbsolute(executable)
@@ -20,6 +23,7 @@ public struct BoundedHostCommand: Sendable, Equatable {
         self.arguments = arguments
         self.timeout = timeout
         self.outputLimitBytes = max(1, outputLimitBytes)
+        self.environment = environment
     }
 }
 
@@ -50,6 +54,9 @@ public struct NodeDependencyCommandExecutor: NodeDependencyCommandExecuting {
                 executableURL: URL(fileURLWithPath: command.executable),
                 arguments: command.arguments,
                 timeout: command.timeout,
+                environment: command.environment.isEmpty
+                    ? nil
+                    : ProcessInfo.processInfo.environment.merging(command.environment) { _, new in new },
                 maxOutputBytes: command.outputLimitBytes)
         } catch ProcessRunnerError.outputLimitExceeded {
             throw BoundedHostCommandError.outputLimitExceeded(command.outputLimitBytes)

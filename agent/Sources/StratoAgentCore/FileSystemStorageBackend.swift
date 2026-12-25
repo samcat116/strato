@@ -29,6 +29,7 @@ public actor FileSystemStorageBackend: StorageBackend {
     private let qemuImgPath: String
     private let fallocatePath: String
     private let imageSource: (any ImageSource)?
+    private let exportPartBytes: Int
     private let runSubprocess: SubprocessRunner
     private let enumerateVolumeStore: @Sendable (String) throws -> [String]
     private let copyItem: @Sendable (String, String) throws -> Void
@@ -62,6 +63,14 @@ public actor FileSystemStorageBackend: StorageBackend {
         #endif
     }
 
+    /// Where the agent puts whole disk images for a while, such as downloads and
+    /// conversions. The system's temporary directory is often kept in memory
+    /// and too small for them. The agent empties this one when it starts.
+    public static func scratchDirectory(volumeStoragePath: String) -> URL {
+        URL(fileURLWithPath: volumeStoragePath, isDirectory: true)
+            .appendingPathComponent(".scratch", isDirectory: true)
+    }
+
     public init(
         logger: Logger,
         volumeStoragePath: String? = nil,
@@ -81,6 +90,7 @@ public actor FileSystemStorageBackend: StorageBackend {
             HostPreflight.freeDiskSpace(atPath: $0)
         },
         publishItem: (@Sendable (String, String) throws -> Void)? = nil,
+        exportPartBytes: Int = CephRBDStorageBackend.exportPartBytes,
         runSubprocess: @escaping SubprocessRunner = SubprocessBudget.run
     ) {
         self.logger = logger
@@ -88,6 +98,7 @@ public actor FileSystemStorageBackend: StorageBackend {
         self.qemuImgPath = qemuImgPath ?? Self.defaultQemuImgPath
         self.fallocatePath = fallocatePath
         self.imageSource = imageSource
+        self.exportPartBytes = exportPartBytes
         self.runSubprocess = runSubprocess
         self.enumerateVolumeStore = enumerateVolumeStore
         self.copyItem = copyItem
@@ -134,6 +145,10 @@ public actor FileSystemStorageBackend: StorageBackend {
 
     private func rejectedVolumeMarker(volumeId: String) -> String {
         "\(volumeDirectory(volumeId: volumeId))/.rejected-by-admission"
+    }
+
+    private func restoreRecord(volumeId: String) -> String {
+        "\(volumeDirectory(volumeId: volumeId))/.restored-generation"
     }
 
     private func snapshotPath(volumeId: String, snapshotId: String) -> String {
@@ -236,7 +251,8 @@ public actor FileSystemStorageBackend: StorageBackend {
         let cachedPath = try await imageSource.localImagePath(for: imageInfo, kind: artifactKind)
         let prepared: ImportedDiskImageValidation.PreparedImage
         do {
-            prepared = try ImportedDiskImageValidation.prepare(filePath: cachedPath)
+            prepared = try ImportedDiskImageValidation.prepare(
+                filePath: cachedPath, scratchDirectory: Self.scratchDirectory(volumeStoragePath: volumeStoragePath))
         } catch {
             throw StorageBackendError.createFailed("Image import validation failed: \(error.localizedDescription)")
         }
@@ -602,6 +618,174 @@ public actor FileSystemStorageBackend: StorageBackend {
         } else {
             logger.warning("Snapshot not found", metadata: ["path": .string(snapshotPath)])
         }
+    }
+
+    // MARK: - Snapshot Restore
+
+    /// Writes the snapshot's data to a new file and renames it over the volume,
+    /// so a restore that is cut short leaves the volume as it was.
+    public func restoreSnapshot(
+        volumeId: String, snapshotId: String, attachment: DiskAttachment, sizeBytes: Int64, generation: Int64
+    ) async throws {
+        guard case .file(let volume) = attachment.value else {
+            throw StorageBackendError.restoreFailed(
+                "filesystem storage cannot restore non-file attachment \(attachment)")
+        }
+        guard try await restoredGeneration(volumeId: volumeId) < generation else { return }
+        let snapshotPath = snapshotPath(volumeId: volumeId, snapshotId: snapshotId)
+        guard FileManager.default.fileExists(atPath: snapshotPath) else {
+            throw StorageBackendError.restoreFailed("snapshot \(snapshotId) is not on this host")
+        }
+        logger.info(
+            "Restoring snapshot",
+            metadata: ["volumeId": .string(volumeId), "snapshotId": .string(snapshotId)])
+
+        let snapshot = try await queryImageInfo(path: snapshotPath)
+        // Until the rename there are two copies of the volume.
+        try requireCopyCapacity(
+            requiredBytes: snapshot.actualSize, destinationPath: volume.path,
+            destinationDirectory: volumeStoragePath, operation: "restore a snapshot")
+
+        // An adopted disk has a second name, which the rename would leave on the
+        // old data. It is removed first and made again after, so that a retry
+        // can tell a missing name from a file that an operator put there.
+        let legacyPath = try? String(contentsOfFile: legacyPathRecord(volumeId: volumeId), encoding: .utf8)
+        if let legacyPath,
+            let managed = try? FileManager.default.attributesOfItem(atPath: volume.path),
+            let legacy = try? FileManager.default.attributesOfItem(atPath: legacyPath),
+            Self.sameFile(managed, legacy)
+        {
+            try FileManager.default.removeItem(atPath: legacyPath)
+        }
+
+        try await publishAtomically(to: volume.path) { stagingPath in
+            let copy = try await self.runQemuImg(
+                [
+                    "convert", "-f", "qcow2", "-O", volume.format.protocolValue, snapshotPath, stagingPath,
+                ], budget: .imageWork(bytes: snapshot.virtualSize))
+            guard copy.terminationStatus == 0 else {
+                throw self.qemuImgFailure(
+                    output: copy.combinedOutput, context: "qemu-img convert restore",
+                    fallback: StorageBackendError.restoreFailed)
+            }
+            guard snapshot.virtualSize < sizeBytes else { return }
+            let resize = try await self.runQemuImg(
+                ["resize", "-f", volume.format.protocolValue, stagingPath, "\(sizeBytes)"])
+            guard resize.terminationStatus == 0 else {
+                throw self.qemuImgFailure(
+                    output: resize.combinedOutput, context: "qemu-img resize restore",
+                    fallback: StorageBackendError.restoreFailed)
+            }
+        }
+        if let legacyPath, !FileManager.default.fileExists(atPath: legacyPath) {
+            try FileManager.default.linkItem(atPath: volume.path, toPath: legacyPath)
+        }
+        try DurableFileWriter().write(Data("\(generation)".utf8), to: restoreRecord(volumeId: volumeId))
+        logger.info(
+            "Snapshot restored",
+            metadata: ["volumeId": .string(volumeId), "snapshotId": .string(snapshotId)])
+    }
+
+    // MARK: - Snapshot Export
+
+    /// A local snapshot is one whole qcow2 file, so there is nothing to compare
+    /// it with: every export is a full one.
+    public func exportSnapshot(
+        volumeId: String, snapshotId: String, baseSnapshotId _: String?,
+        deliver: @escaping (_ path: String, _ number: Int) async throws -> Void
+    ) async throws -> SnapshotExportResult {
+        let snapshotPath = snapshotPath(volumeId: volumeId, snapshotId: snapshotId)
+        guard FileManager.default.fileExists(atPath: snapshotPath) else {
+            throw StorageBackendError.exportFailed("snapshot \(snapshotId) is not on this host")
+        }
+        let staging = "\(volumeDirectory(volumeId: volumeId))/.export-\(snapshotId)"
+        return try await withStagingDirectory(staging) { directory in
+            let snapshot = try await self.queryImageInfo(path: snapshotPath)
+            try self.requireCopyCapacity(
+                requiredBytes: snapshot.actualSize + Int64(self.exportPartBytes), destinationPath: directory,
+                destinationDirectory: self.volumeStoragePath, operation: "export a snapshot")
+            let raw = "\(directory)/snapshot.raw"
+            let copy = try await self.runQemuImg(
+                ["convert", "-f", "qcow2", "-O", "raw", snapshotPath, raw],
+                budget: .imageWork(bytes: snapshot.virtualSize))
+            guard copy.terminationStatus == 0 else {
+                throw self.qemuImgFailure(
+                    output: copy.combinedOutput, context: "qemu-img convert export",
+                    fallback: StorageBackendError.exportFailed)
+            }
+            let writer = RBDDiffPartWriter(
+                directory: directory, partBytes: self.exportPartBytes, deliver: deliver)
+            try await RBDDiffFile.write(raw, to: writer)
+            return SnapshotExportResult(partCount: writer.partCount, incremental: false)
+        }
+    }
+
+    public func createVolume(
+        volumeId: String, format: DiskFormat, from export: ExportedSnapshotSource
+    ) async throws -> DiskAttachment {
+        let path = volumePath(volumeId: volumeId, format: format)
+        if FileManager.default.fileExists(atPath: path) { return .file(path: path, format: format) }
+
+        let staging = "\(volumeDirectory(volumeId: volumeId))/.import"
+        return try await withStagingDirectory(staging) { directory in
+            try self.requireCopyCapacity(
+                requiredBytes: export.peakBytes(converting: format != .raw), destinationPath: path,
+                destinationDirectory: self.volumeStoragePath, operation: "create a volume from an exported snapshot")
+            let raw = "\(directory)/volume.raw"
+            for number in 0..<export.partCount {
+                let part = "\(directory)/part"
+                try await export.fetch(number, part)
+                try RBDDiffFile.apply(part, to: raw, maximumSize: UInt64(export.volumeSizeBytes))
+                try FileManager.default.removeItem(atPath: part)
+            }
+            guard ProcessRunner.fileSize(atPath: raw) == export.volumeSizeBytes else {
+                throw StorageBackendError.createFailed("the exported snapshot is not complete")
+            }
+            if format == .raw {
+                try DurableFileWriter().publish(stagingPath: raw, to: path)
+            } else {
+                try await self.publishAtomically(to: path) { stagingPath in
+                    let copy = try await self.runQemuImg(
+                        ["convert", "-f", "raw", "-O", format.protocolValue, raw, stagingPath],
+                        budget: .imageWork(bytes: export.volumeSizeBytes))
+                    guard copy.terminationStatus == 0 else {
+                        throw self.qemuImgFailure(
+                            output: copy.combinedOutput, context: "qemu-img convert import",
+                            fallback: StorageBackendError.createFailed)
+                    }
+                }
+            }
+            self.logger.info("Volume created from an exported snapshot", metadata: ["volumeId": .string(volumeId)])
+            return .file(path: path, format: format)
+        }
+    }
+
+    /// Starts from an empty directory, because an agent that stopped halfway
+    /// leaves its files behind.
+    private func withStagingDirectory<Result>(
+        _ directory: String, _ body: (String) async throws -> Result
+    ) async throws -> Result {
+        if FileManager.default.fileExists(atPath: directory) { try FileManager.default.removeItem(atPath: directory) }
+        try DurableFileWriter().createDirectory(at: directory)
+        do {
+            let result = try await body(directory)
+            try? FileManager.default.removeItem(atPath: directory)
+            return result
+        } catch {
+            if !SubprocessBudget.preserveStaging(after: error) {
+                try? FileManager.default.removeItem(atPath: directory)
+            }
+            throw error
+        }
+    }
+
+    public func restoredGeneration(volumeId: String) async throws -> Int64 {
+        let path = restoreRecord(volumeId: volumeId)
+        guard FileManager.default.fileExists(atPath: path) else { return 0 }
+        guard let generation = Int64(try String(contentsOfFile: path, encoding: .utf8)) else {
+            throw StorageBackendError.restoreFailed("the restore record \(path) is unreadable")
+        }
+        return generation
     }
 
     // MARK: - Volume Clone

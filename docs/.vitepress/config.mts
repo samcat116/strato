@@ -41,6 +41,7 @@ export default defineConfig({
           { text: 'User Guide', link: '/guide/user-guide' },
           { text: 'Instance Metadata', link: '/guide/instance-metadata' },
           { text: 'Graphics Console', link: '/guide/graphics-console' },
+          { text: 'CPU Types', link: '/guide/cpu-types' },
           { text: 'Windows Guests', link: '/guide/windows-guests' }
         ]
       },
@@ -131,6 +132,14 @@ export default defineConfig({
             text: 'ADR 0019: Sandboxes Share Snapshot Memory Through One File',
             link: '/adr/0019-share-snapshot-memory-through-one-file',
           },
+          {
+            text: 'ADR 0020: Ceph Volumes Are Cloned From One Stored Image',
+            link: '/adr/0020-ceph-volumes-clone-one-image-base',
+          },
+          {
+            text: 'ADR 0021: Volume Snapshots Are Exported as RBD Diffs',
+            link: '/adr/0021-export-volume-snapshots-as-rbd-diffs',
+          },
           { text: 'Authorization Edge Audit (July 2026)', link: '/architecture/authorization-edge-audit' }
         ]
       },
@@ -157,6 +166,7 @@ export default defineConfig({
           { text: 'Docker Compose', link: '/deployment/docker-compose' },
           { text: 'Kubernetes (Helm)', link: '/deployment/kubernetes' },
           { text: 'Agents', link: '/deployment/agents' },
+          { text: 'Ceph Storage', link: '/deployment/ceph' },
           { text: 'Key Service', link: '/deployment/key-service' },
           { text: 'Guest Identity', link: '/deployment/guest-identity' },
           { text: 'Hosts With One Network Card', link: '/deployment/single-nic-ovn' },

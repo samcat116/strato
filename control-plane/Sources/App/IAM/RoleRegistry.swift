@@ -254,7 +254,7 @@ enum IAMRoleRegistry {
             "sandbox:snapshot", "sandbox:restore", "sandbox:export",
             "volume:create", "volume:update", "volume:delete",
             "volume:attach", "volume:detach",
-            "volume:snapshot", "volume:clone",
+            "volume:snapshot", "volume:clone", "volume:restore", "volume:export",
             "image:create", "image:update", "image:delete",
             "network:create", "network:update", "network:delete",
             "floatingip:create", "floatingip:release",
@@ -457,8 +457,6 @@ enum IAMRoleRegistry {
     /// - The `:list` actions: every one of these lists decides `:read` per row,
     ///   which is the stronger question. Asking `:list` as well would refuse a
     ///   list to a credential that may read everything on it.
-    /// - `volume:restore`: there is no volume restore. A snapshot is turned
-    ///   back into a volume with `volume:clone`.
     /// - `serviceaccount:impersonate`: the flow it was meant to gate does not
     ///   exist. Whoever builds it adds the action back as a reviewed change,
     ///   which is better than waking a grant that old roles already carry.
@@ -471,7 +469,6 @@ enum IAMRoleRegistry {
     static let retiredActions: Set<String> = [
         "vm:list", "sandbox:list", "volume:list", "image:list", "network:list",
         "loadbalancer:list", "securitygroup:list", "dns:list",
-        "volume:restore",
         "serviceaccount:impersonate",
     ]
 

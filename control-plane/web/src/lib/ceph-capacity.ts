@@ -20,8 +20,12 @@ export function describeCephCapacity(capacity: CephCapacityAssessment): string {
   )} used (${Math.floor((capacity.usedRatio ?? 0) * 100)}%)`;
   const observed = formatRelative(capacity.observedAt);
   switch (capacity.state) {
+    case "full":
+      return `${used} · a disk is full, so Ceph takes no writes · observed ${observed}`;
     case "near_full":
-      return `${used} · at or above the ${ceiling} limit, new volumes refused · observed ${observed}`;
+      return (capacity.usedRatio ?? 1) < capacity.admissionCeilingRatio
+        ? `${used} · a disk is nearly full, new volumes refused · observed ${observed}`
+        : `${used} · at or above the ${ceiling} limit, new volumes refused · observed ${observed}`;
     case "stale":
       return `${used} · observation is stale (${observed}), new volumes are not capacity-checked`;
     default:

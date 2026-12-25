@@ -29,6 +29,7 @@ public struct BlockDeviceInventoryProbe: Sendable {
     private let executableCandidates: [URL]
     private let fileExists: @Sendable (String) -> Bool
     private let run: Runner
+    private let stablePaths: @Sendable () -> [String: String]
 
     public init() {
         executableCandidates = Self.defaultExecutableCandidates
@@ -41,13 +42,16 @@ public struct BlockDeviceInventoryProbe: Sendable {
                 environment: environment,
                 maxOutputBytes: maxOutputBytes)
         }
+        stablePaths = { StableDevicePaths.read() }
     }
 
     init(
         executableCandidates: [URL],
         fileExists: @escaping @Sendable (String) -> Bool,
-        run: @escaping Runner
+        run: @escaping Runner,
+        stablePaths: @escaping @Sendable () -> [String: String] = { [:] }
     ) {
+        self.stablePaths = stablePaths
         self.executableCandidates = executableCandidates
         self.fileExists = fileExists
         self.run = run
@@ -86,7 +90,12 @@ public struct BlockDeviceInventoryProbe: Sendable {
                     ])
                 return nil
             }
-            return try Self.decode(result.standardOutput)
+            let paths = stablePaths()
+            return try Self.decode(result.standardOutput).map { device in
+                var device = device
+                device.optionalStablePath = paths[device.devicePath]
+                return device
+            }
         } catch {
             logger.warning(
                 "lsblk observation failed; storage inventory is unknown",
@@ -207,6 +216,37 @@ public struct BlockDeviceInventoryProbe: Sendable {
             !trimmed.isEmpty
         else { return nil }
         return trimmed
+    }
+}
+
+/// The names under `/dev/disk/by-id`, which udev makes of what a disk says about
+/// itself.
+enum StableDevicePaths {
+    static let directory = "/dev/disk/by-id"
+    /// Names of partitions' contents, volumes and arrays, which move with the data.
+    private static let foreignPrefixes = ["dm-", "lvm-", "md-"]
+    /// Worldwide unique ones first.
+    private static let preferredPrefixes = ["wwn-", "nvme-eui.", "nvme-nguid.", "nvme-uuid."]
+
+    /// The best name of each device, by the device's path.
+    static func read(directory: String = directory) -> [String: String] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? []
+        var best: [String: String] = [:]
+        for name in names.sorted(by: isBetter) where !foreignPrefixes.contains(where: name.hasPrefix) {
+            let path = directory + "/" + name
+            guard let target = try? FileManager.default.destinationOfSymbolicLink(atPath: path) else { continue }
+            let device = URL(fileURLWithPath: target, relativeTo: URL(fileURLWithPath: directory + "/"))
+                .standardizedFileURL.path
+            if best[device] == nil { best[device] = path }
+        }
+        return best
+    }
+
+    private static func isBetter(_ left: String, _ right: String) -> Bool {
+        func rank(_ name: String) -> Int {
+            preferredPrefixes.firstIndex(where: name.hasPrefix) ?? preferredPrefixes.count
+        }
+        return (rank(left), left) < (rank(right), right)
     }
 }
 
