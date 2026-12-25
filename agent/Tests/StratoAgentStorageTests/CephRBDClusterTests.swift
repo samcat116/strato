@@ -146,17 +146,17 @@ struct CephRBDClusterTests {
         let (volume, clone) = (UUID().uuidString, UUID().uuidString)
         let (first, second) = (UUID().uuidString, UUID().uuidString)
         let source = try await agent.createVolume(volumeId: volume, sizeBytes: CephLab.imageBytes, format: .raw)
-        func write() async throws -> UInt64 {
-            let writer = try lab.startWriter(volume)
-            try await Task.sleep(for: .milliseconds(200))
+        func write(_ count: UInt64) throws -> UInt64 {
+            let writer = try lab.startWriter(volume, count: count)
+            writer.process.waitUntilExit()
             writer.stop()
             return try lab.lastWrite(volume)
         }
-        let atFirst = try await write()
+        let atFirst = try write(100)
         _ = try await agent.createSnapshot(volumeId: volume, snapshotId: first, attachment: source)
         try await agent.resizeVolume(attachment: source, newSizeBytes: 2 * CephLab.imageBytes)
-        let atSecond = try await write()
-        try #require(atSecond != atFirst)
+        let atSecond = try write(200)
+        try #require(atFirst == 100 && atSecond == 200)
         _ = try await agent.createSnapshot(volumeId: volume, snapshotId: second, attachment: source)
         func restore(_ snapshot: String, generation: Int64) async throws {
             try await agent.restoreSnapshot(
@@ -172,7 +172,7 @@ struct CephRBDClusterTests {
         #expect(try await lab.makeBackend().restoredGeneration(volumeId: volume) == 1)
 
         // Its VM wrote the volume again. A repeat of the same request keeps that.
-        let afterRestore = try await write()
+        let afterRestore = try write(300)
         try await restore(first, generation: 1)
         #expect(try lab.lastWrite(volume) == afterRestore)
 
@@ -404,7 +404,7 @@ private struct CephLab: Sendable {
 
     /// Starts a client that owns the volume's lock, as QEMU does, and writes
     /// numbered 4 KiB blocks round and round, each after the one before is safe.
-    func startWriter(_ volume: String) throws -> Writer {
+    func startWriter(_ volume: String, count: UInt64 = .max) throws -> Writer {
         let directory = try #require(Self.directory)
         let script = """
             import rados, rbd, select, struct, sys
@@ -415,7 +415,7 @@ private struct CephLab: Sendable {
             context.set_namespace("p1")
             image = rbd.Image(context, "strato-volume-\(volume.lowercased())")
             number = 0
-            while not select.select([sys.stdin], [], [], 0)[0]:
+            while number < \(count) and not select.select([sys.stdin], [], [], 0)[0]:
                 number += 1
                 image.write(struct.pack("<Q", number) * 512, (number - 1) % \(Self.imageBytes / 4096) * 4096)
                 image.flush()
