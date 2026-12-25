@@ -324,7 +324,7 @@ struct HealthControllerTests {
 private struct UnreachableSessionStore: SessionStore {
     struct Unreachable: Error {}
 
-    func read(_ key: String, refreshingTTL ttl: Int) async throws -> ByteBuffer? { throw Unreachable() }
+    func read(_ key: String, refreshingTTL ttl: Int?) async throws -> ByteBuffer? { throw Unreachable() }
     func write(_ key: String, value: ByteBuffer, ttl: Int) async throws { throw Unreachable() }
     func delete(_ key: String) async throws { throw Unreachable() }
 }
@@ -332,7 +332,7 @@ private struct UnreachableSessionStore: SessionStore {
 /// A healthy store. Returns nil for the probe key, which is the expected miss —
 /// readiness cares only that the round trip completed.
 private struct ReachableSessionStore: SessionStore {
-    func read(_ key: String, refreshingTTL ttl: Int) async throws -> ByteBuffer? { nil }
+    func read(_ key: String, refreshingTTL ttl: Int?) async throws -> ByteBuffer? { nil }
     func write(_ key: String, value: ByteBuffer, ttl: Int) async throws {}
     func delete(_ key: String) async throws {}
 }

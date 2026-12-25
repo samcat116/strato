@@ -168,9 +168,10 @@ actor SandboxPreviewAccess {
         var credential: CredentialReference?
         switch pass.source {
         case .session(let id):
-            let request = Request(application: app, on: app.eventLoopGroup.any())
+            // An open preview asks this all the time, which must not keep an
+            // idle session from expiring.
             let sessionID = SessionID(string: id)
-            guard let data = try await app.sessions.driver.readSession(sessionID, for: request).get(),
+            guard let data = try await app.peekSession(sessionID),
                 Session(id: sessionID, data: data).authenticated(User.self) == principal.id
             else { return false }
         case .workload(let spiffeID):
