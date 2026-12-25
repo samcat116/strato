@@ -144,7 +144,19 @@ struct ObservedInventoryGuard {
                 snapshots.add(
                     established, kind: A.artifactKind.workloadKind, reported: ids, confirmed: confirmed)
             }
-            include(try await VolumeSnapshot.placed(onAgent: report.agentID, on: db))
+            // An agent deletes a volume's snapshots with it, which the volume's
+            // own deletion asked for. Their rows stay present until the
+            // volume's goes, so they would look like a loss here.
+            let volumeSnapshots = try await VolumeSnapshot.placed(onAgent: report.agentID, on: db)
+            let missingVolumes = Set(
+                volumeSnapshots.filter { $0.id.map { !ids.contains($0) } ?? false }.map(\.$volume.id))
+            let deletedVolumes = Set(
+                try await Volume.query(on: db).filter(\.$id ~~ Array(missingVolumes)).all()
+                    .filter(\.isTerminating).compactMap(\.id))
+            include(
+                volumeSnapshots.filter {
+                    $0.id.map(ids.contains) == true || !deletedVolumes.contains($0.$volume.id)
+                })
             include(try await VMSnapshot.placed(onAgent: report.agentID, on: db))
             include(try await SandboxSnapshot.placed(onAgent: report.agentID, on: db))
             counts[.snapshots] = snapshots

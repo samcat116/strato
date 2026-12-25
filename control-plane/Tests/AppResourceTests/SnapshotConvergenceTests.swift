@@ -461,6 +461,43 @@ final class SnapshotConvergenceTests {
     /// An artifact that some agent confirmed and has now lost is an error, not
     /// a deletion — but one that has never been confirmed is simply mid-capture,
     /// and must not be escalated for being absent.
+    @Test("Snapshots that went with their deleted volume are not a lost inventory")
+    func snapshotsGoWithTheirVolume() async throws {
+        try await withSnapshotApp { app, builder, user, project in
+            let agentId = try await registerAgent(app: app, named: "volume-agent")
+            var volumes: [Volume] = []
+            for (name, count) in [("deleted", 5), ("kept", 4)] {
+                let volume = Volume(
+                    name: name, description: "", projectID: try project.requireID(), environment: "development",
+                    size: 1 << 30, status: .available, createdByID: try user.requireID())
+                volume.generation = 1
+                volume.observedGeneration = 1
+                try await volume.save(on: app.db)
+                try await placeVolume(volume, on: agentId, using: app.db)
+                for index in 0..<count {
+                    let snapshot = VolumeSnapshot(
+                        name: "\(name)-\(index)", description: "", volumeID: try volume.requireID(),
+                        projectID: try project.requireID(), environment: "development", size: 1 << 30,
+                        agentId: agentId, createdByID: try user.requireID())
+                    snapshot.status = .available
+                    snapshot.observedGeneration = 1
+                    try await snapshot.save(on: app.db)
+                }
+                volumes.append(volume)
+            }
+            func missing() async throws -> Int? {
+                try await ObservedInventoryGuard.counts(for: report(agentId: agentId, snapshots: []), on: app.db)[
+                    .snapshots]?.destructiveAbsences
+            }
+            #expect(try await missing() == 9)
+
+            volumes[0].desiredStatus = .absent
+            volumes[0].generation = 2
+            try await volumes[0].save(on: app.db)
+            #expect(try await missing() == 4, "the other volume's snapshots are still a loss")
+        }
+    }
+
     @Test("A never-confirmed artifact is not escalated for being absent")
     func midCaptureAbsenceIsNotAnError() async throws {
         try await withSnapshotApp { app, builder, user, project in
