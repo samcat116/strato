@@ -47,6 +47,10 @@ final class CephImageBase: Model, @unchecked Sendable {
     @OptionalField(key: "agent_id")
     var agentId: String?
 
+    /// When its removal was asked for.
+    @OptionalField(key: "removal_requested_at")
+    var removalRequestedAt: Date?
+
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
 
@@ -67,6 +71,7 @@ struct CreateCephImageBases: AsyncMigration {
                 ready boolean NOT NULL,
                 last_error text,
                 agent_id text,
+                removal_requested_at timestamptz,
                 created_at timestamptz NOT NULL DEFAULT now(),
                 CONSTRAINT uq_ceph_image_bases_artifact UNIQUE (storage_pool_id, image_artifact_id)
             )

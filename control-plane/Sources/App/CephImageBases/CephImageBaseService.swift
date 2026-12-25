@@ -9,6 +9,9 @@ import Vapor
 /// A base only makes volume creation faster. Whenever one can't be had, the
 /// volume's own agent imports the image, as every agent did before.
 struct CephImageBaseService: Sendable {
+    /// How long a pool that is being left waits for its images to be removed.
+    static let removalTimeLimit: TimeInterval = 120
+
     let app: Application
 
     /// Makes sure that the pool gets a base for a new volume's image. Call it
@@ -146,7 +149,7 @@ struct CephImageBaseService: Sendable {
             """
             UPDATE ceph_image_bases
             SET desired_status = 'Absent', image_artifact_id = NULL, generation = generation + 1,
-                ready = false, last_error = NULL
+                ready = false, last_error = NULL, removal_requested_at = now()
             WHERE desired_status = 'Present' AND \(condition)
             RETURNING agent_id
             """
@@ -192,22 +195,27 @@ struct CephImageBaseService: Sendable {
     ///
     /// Throws while an agent is still removing them. When none can, for example
     /// because the operator has already revoked the key, the images stay behind
-    /// in the namespace: nothing here could ever remove them.
+    /// in the namespace: nothing here could ever remove them. An agent whose key
+    /// was revoked can't even list its volumes, so it reports neither success nor
+    /// failure. That is why it gets a limited time.
     func requireNoBases(in pool: StoragePool) async throws {
         let poolID = try pool.requireID()
         try await requestRemoval(where: "storage_pool_id = \(bind: poolID)")
         let bases = try await CephImageBase.query(on: app.db).filter(\.$pool.$id == poolID).all()
         guard !bases.isEmpty else { return }
         let agents = try await capableAgents(for: pool, on: app.db)
+        let now = try await ClusterClock.read(on: app.db).date
         let removing = bases.filter { base in
-            base.lastError == nil && base.agentId.map(agents.contains) == true
+            guard base.lastError == nil, let agentID = base.agentId, agents.contains(agentID) else { return false }
+            return base.removalRequestedAt.map { now.timeIntervalSince($0) < Self.removalTimeLimit } == true
         }
         guard removing.isEmpty else {
             throw Abort(
                 .conflict,
                 reason:
                     "Strato is removing its \(removing.count) stored image(s) from the Ceph pool first. "
-                    + "Try again in a few seconds.")
+                    + "Try again in a few seconds. If the key is already revoked, it leaves them behind "
+                    + "after \(Int(Self.removalTimeLimit)) seconds.")
         }
         app.logger.warning(
             "Leaving stored images behind in a Ceph namespace, because no agent can remove them",

@@ -85,6 +85,8 @@ private actor CephCommandRecorder {
     var failNextImportAfterMutation = false
     var failNextMove = false
     var failNextMetadataSet = false
+    private var failNextUnprotect: String?
+    func failUnprotectOnce(_ snapshot: String) { failNextUnprotect = snapshot }
     var failNextSecretUndefine = false
     var failNextSecretSet = false
 
@@ -199,6 +201,10 @@ private actor CephCommandRecorder {
                 guard let coordinate = value(after: "unprotect", in: arguments) else {
                     return failure("missing snapshot")
                 }
+                if coordinate == failNextUnprotect {
+                    failNextUnprotect = nil
+                    return failure("connection lost")
+                }
                 guard !parents.values.contains(coordinate) else {
                     return failure("cannot unprotect: Device or resource busy", status: 16)
                 }
@@ -261,8 +267,11 @@ private actor CephCommandRecorder {
             }
             let source = arguments[arguments.index(after: moveIndex)]
             let target = arguments[moveIndex.advanced(by: 2)]
-            guard images.remove(source) != nil else { return failure("source does not exist") }
+            guard images.remove(source) != nil else {
+                return failure("rbd: rename error: (2) No such file or directory", status: 2)
+            }
             images.insert(target)
+            imageMetadata[target] = imageMetadata.removeValue(forKey: source)
             parents[target] = parents.removeValue(forKey: source)
             func renamed(_ snapshot: String) -> String {
                 snapshot.hasPrefix(source + "@") ? target + snapshot.dropFirst(source.count) : snapshot
@@ -294,6 +303,8 @@ private actor CephCommandRecorder {
     }
 
     /// The names in the namespace, without the pool.
+    func snapshotNames() -> Set<String> { snapshots }
+
     func imageNames() -> [String] { images.sorted().map { String($0.split(separator: "/").last ?? "") } }
 
     func failCreate(echoing value: String) { createFailureEcho = value }
@@ -985,6 +996,36 @@ struct CephRBDStorageBackendTests {
         #expect(await !recorder.imageNames().contains { $0.hasPrefix("strato-retired-") })
         try await backend.deleteVolume(volumeId: volumes.last!)
         #expect(await recorder.imageNames().isEmpty)
+    }
+
+    @Test("A deleted clone's snapshot goes with a later deletion when its own removal is cut short")
+    func cutShortCloneCleanupIsFinished() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ceph-clone-released-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let recorder = CephCommandRecorder()
+        let backend = makeBackend(root: root, recorder: recorder)
+        let (source, clone, second, other) = (
+            UUID().uuidString, UUID().uuidString, UUID().uuidString, UUID().uuidString
+        )
+        let sourceDisk = try await backend.createVolume(volumeId: source, sizeBytes: 1024, format: .raw)
+        let cloneDisk = try await backend.cloneVolume(
+            sourceVolumeId: source, sourceAttachment: sourceDisk, targetVolumeId: clone)
+        _ = try await backend.cloneVolume(
+            sourceVolumeId: clone, sourceAttachment: cloneDisk, targetVolumeId: second)
+        _ = try await backend.createVolume(volumeId: other, sizeBytes: 1024, format: .raw)
+        try await backend.deleteVolume(volumeId: clone)
+
+        // The retired clone goes with its own clone, but the source keeps the snapshot.
+        let sourceImage = "strato-volume-\(source.lowercased())"
+        let snapshot = "volumes/project-a/\(sourceImage)@strato-clone-\(clone.lowercased())"
+        await recorder.failUnprotectOnce(snapshot)
+        try await backend.deleteVolume(volumeId: second)
+        #expect(await recorder.snapshotNames() == [snapshot])
+
+        try await backend.deleteVolume(volumeId: other)
+        #expect(await recorder.snapshotNames().isEmpty)
+        #expect(await recorder.imageNames() == [sourceImage])
     }
 
     @Test("Volumes are cloned from an image base, which goes with its last clone")
