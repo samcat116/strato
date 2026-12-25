@@ -197,6 +197,16 @@ optional `idle-policy-v5` build; v6 (STR-170) added `set_identity_channel`. The
   follows new output forever as
   `{"type":"log","seq":…,"stream":"stdout|stderr","data":"<base64>"}` lines.
 
+- **Port connection** (STR-318) — `{"type":"connect_port","port":3000}` connects
+  to that TCP port on `127.0.0.1`, then `::1`. The guest answers
+  `{"type":"port_connected","nonce":…}`, or
+  `{"type":"port_unavailable","nonce":…,"reason":"refused|busy|failed","message":…}`
+  and closes. After `port_connected` both directions carry chunks instead of
+  lines: a big-endian `u32` length and that many bytes. A length of 0 ends the
+  direction, because Firecracker's vsock cannot half-close; a connection that
+  closes without it was cut off. Offered as `connect_port` in the `pong`'s
+  `capabilities`, at most 128 at once.
+
 ### VM guest agent (STR-77)
 
 `strato-guest-agent` attaches this protocol to an already-booted Linux VM. It

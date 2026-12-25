@@ -12,7 +12,7 @@ public enum AgentProtocolCompatibility {
         offer.major = major
         offer.capabilities = [
             hostRuntimeDependencies, siteUplinkDependency, siteUplink, uplinkAddresses, uplinkSwitchMove, peeredSite,
-            bgpSite, vmGuestIdentity, cephCluster,
+            bgpSite, vmGuestIdentity, sandboxStreams, cephCluster,
         ]
         return offer
     }
@@ -60,6 +60,11 @@ public enum AgentProtocolCompatibility {
     /// capability ignores the field and starts the VM without either, so the
     /// control plane must not place such a VM there.
     public static let vmGuestIdentity = "workload/vm-guest-identity-v1"
+
+    /// The agent opens byte streams into sandboxes (`SandboxStreamOpenMessage`)
+    /// to a port there (STR-318). An agent without this capability would reject
+    /// the message.
+    public static let sandboxStreams = "sandbox/streams-v1"
 
     /// The agent takes part in the Ceph cluster in `DesiredStateMessage.ceph_cluster`
     /// and reports the `ceph_cluster` dependency (STR-157). An agent without this

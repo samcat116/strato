@@ -242,7 +242,9 @@ extension FirecrackerSandboxRuntime {
             throw SandboxRuntimeError.checkpointInProgress(sandboxId)
         }
         defer { suspending.remove(sandboxId) }
-        guard !execSessions.values.contains(where: { $0.sandboxId == sandboxId }) else {
+        guard !execSessions.values.contains(where: { $0.sandboxId == sandboxId }),
+            !guestStreams.values.contains(where: { $0.sandboxId == sandboxId })
+        else {
             throw SandboxSuspensionGuard.GateError.active
         }
         let ticket = try suspensionGuards[sandboxId, default: SandboxSuspensionGuard()].beginSuspension(

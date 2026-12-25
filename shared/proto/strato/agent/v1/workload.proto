@@ -48,6 +48,11 @@ message AgentEnvelope {
     SandboxLogMessage sandbox_log_message = 32;
     DesiredStateMessage desired_state_message = 33;
     ObservedStateReport observed_state_report = 34;
+    SandboxStreamOpenMessage sandbox_stream_open_message = 35;
+    SandboxStreamOpenedMessage sandbox_stream_opened_message = 36;
+    SandboxStreamDataMessage sandbox_stream_data_message = 37;
+    SandboxStreamWindowMessage sandbox_stream_window_message = 38;
+    SandboxStreamCloseMessage sandbox_stream_close_message = 39;
   }
 }
 
@@ -88,6 +93,11 @@ message AgentHeartbeatMessage {
   // the agent started.
   // Optional:
   GuestIdentityHealth guest_identity_health = 10;
+  // The network ports of this host's cards, for operators to look at. Nothing
+  // decides anything by them. Absent until the agent has read them, and on
+  // hosts where it can't, which leaves the last known ones in place.
+  // Optional:
+  AgentHeartbeatMessageNetworkPortsSection network_ports = 11;
 }
 
 // Certificates of the guests on one host (STR-175). Numbers only: which guest
@@ -2413,6 +2423,134 @@ message GuestExecCloseMessage {
   optional string session_id = 3;
   // Optional:
   optional string reason = 4;
+}
+
+// What a sandbox stream is connected to.
+message SandboxStreamTarget {
+  oneof kind {
+    SandboxStreamPortTarget port = 1;
+  }
+}
+
+// A TCP server inside the sandbox (STR-318).
+message SandboxStreamPortTarget {
+  // The port on the sandbox's loopback interface, 1 to 65535.
+  // Required:
+  optional uint32 port = 1;
+}
+
+// Control plane → agent: open a stream of raw bytes to something inside a
+// running sandbox. Sent only to an agent with `sandbox/streams-v1`. The agent
+// answers with ``SandboxStreamOpenedMessage`` or ``SandboxStreamCloseMessage``.
+//
+// Each side may send only as many data bytes as the other has allowed: the
+// `window` it gave when the stream opened, plus every later
+// ``SandboxStreamWindowMessage``. That bounds what either side has to hold for
+// a reader that is slower than the writer.
+message SandboxStreamOpenMessage {
+  // Message identifier for tracing and logs.
+  // Required:
+  optional string request_id = 1;
+  // Sender timestamp for this message.
+  // Required:
+  google.protobuf.Timestamp timestamp = 2;
+  // Names the stream in every later message.
+  // Required:
+  optional string session_id = 3;
+  // Required:
+  optional string sandbox_id = 4;
+  // Required:
+  SandboxStreamTarget target = 5;
+  // Bytes the agent may send before it is allowed more.
+  // Required:
+  optional uint32 window = 6;
+}
+
+// Agent → control plane: the stream is connected to its target.
+message SandboxStreamOpenedMessage {
+  // Message identifier for tracing and logs.
+  // Required:
+  optional string request_id = 1;
+  // Sender timestamp for this message.
+  // Required:
+  google.protobuf.Timestamp timestamp = 2;
+  // Names the stream in every later message.
+  // Required:
+  optional string session_id = 3;
+  // Bytes the control plane may send before it is allowed more.
+  // Required:
+  optional uint32 window = 4;
+}
+
+// Both directions: the next bytes of the stream.
+message SandboxStreamDataMessage {
+  // Message identifier for tracing and logs.
+  // Required:
+  optional string request_id = 1;
+  // Sender timestamp for this message.
+  // Required:
+  google.protobuf.Timestamp timestamp = 2;
+  // Names the stream in every later message.
+  // Required:
+  optional string session_id = 3;
+  // May be empty in a message that only ends the direction.
+  // Required:
+  optional bytes data = 4;
+  // The sender has nothing more to send. The other direction stays open.
+  // Required:
+  optional bool end = 5;
+}
+
+// Both directions: the receiver took bytes, so the sender may send as many more.
+message SandboxStreamWindowMessage {
+  // Message identifier for tracing and logs.
+  // Required:
+  optional string request_id = 1;
+  // Sender timestamp for this message.
+  // Required:
+  google.protobuf.Timestamp timestamp = 2;
+  // Names the stream in every later message.
+  // Required:
+  optional string session_id = 3;
+  // Required:
+  optional uint32 bytes = 4;
+}
+
+// Why a sandbox stream is over.
+enum SandboxStreamCloseReason {
+  SANDBOX_STREAM_CLOSE_REASON_UNSPECIFIED = 0;
+  // Everything both sides had to say was sent. Any other reason means the
+  // bytes received so far may be incomplete.
+  SANDBOX_STREAM_CLOSE_REASON_FINISHED = 1;
+  // The target turned the stream down, such as a port nobody listens on.
+  SANDBOX_STREAM_CLOSE_REASON_REFUSED = 2;
+  // The sandbox is not running on this agent, or is about to stop.
+  SANDBOX_STREAM_CLOSE_REASON_UNAVAILABLE = 3;
+  // The sandbox was started by a version that cannot serve this target.
+  SANDBOX_STREAM_CLOSE_REASON_UNSUPPORTED = 4;
+  // The stream broke.
+  SANDBOX_STREAM_CLOSE_REASON_FAILED = 5;
+  // The control plane or its client has no more use for the stream.
+  SANDBOX_STREAM_CLOSE_REASON_CANCELLED = 6;
+}
+
+// Both directions: the stream is over. The receiver still delivers the data
+// that came before this message. Nothing follows it in either direction.
+message SandboxStreamCloseMessage {
+  // Message identifier for tracing and logs.
+  // Required:
+  optional string request_id = 1;
+  // Sender timestamp for this message.
+  // Required:
+  google.protobuf.Timestamp timestamp = 2;
+  // Names the stream in every later message.
+  // Required:
+  optional string session_id = 3;
+  // Required:
+  optional SandboxStreamCloseReason reason = 4;
+  // What went wrong, for a person to read.
+  // Optional:
+  optional string detail = 5;
 }
 
 // Agent → control plane: the exec session ended without an exit code — the
@@ -6072,6 +6210,78 @@ message VMSpecNetworksSection {
 // Collection presence is separate from its contents; the enclosing field
 // defines whether absence is permitted.
 message VMSpecSshAuthorizedKeysSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated string values = 1;
+}
+
+// Collection presence is separate from its contents; the enclosing field
+// defines whether absence is permitted.
+message AgentHeartbeatMessageNetworkPortsSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated HostNetworkPort values = 1;
+}
+
+// One network port of a card in a host. Ports of one card have the same
+// `card_address`, and they come in the order of their names on each card.
+message HostNetworkPort {
+  // The network device, such as `enp5s0f0np0`.
+  // Required:
+  optional string name = 1;
+  // Whether the port has a link: a cable with a working other end.
+  // Required:
+  optional bool link_up = 2;
+  // The speed of the link. Absent without a link, and where the driver doesn't
+  // say, as in most virtual machines.
+  // Optional:
+  optional int64 speed_mbps = 3;
+  // What plugs into the port: `twisted_pair`, `fibre`, `direct_attach`,
+  // `wireless`, or `other`. More values can follow.
+  // Optional:
+  optional string connector = 4;
+  // Optional:
+  optional string mac_address = 5;
+  // Optional:
+  optional int64 mtu = 6;
+  // The kernel driver, such as `i40e`.
+  // Optional:
+  optional string driver = 7;
+  // Where the card is on the host's PCI bus, without the function, such as
+  // `0000:05:00`.
+  // Optional:
+  optional string card_address = 8;
+  // What the host's PCI ID database calls the card.
+  // Optional:
+  optional string card_model = 9;
+  // The bridge or bond that the port belongs to.
+  // Optional:
+  optional string attached_to = 10;
+  // The port's own addresses with their prefixes, without link-local ones.
+  // Absent when the agent can't read them.
+  // Optional:
+  HostNetworkPortAddressesSection addresses = 11;
+  // Whether the traffic between VMs and the site's outside network uses the
+  // port.
+  // Required:
+  optional bool carries_vm_uplink = 12;
+  // Whether the tunnels to other hosts use the port.
+  // Required:
+  optional bool carries_tunnels = 13;
+  // Whether a default route of the host uses the port.
+  // Required:
+  optional bool carries_default_route = 14;
+  // Average traffic since the agent's previous sample.
+  // Optional:
+  optional int64 received_bits_per_second = 15;
+  // Optional:
+  optional int64 sent_bits_per_second = 16;
+  // Packets with errors in either direction since the host started.
+  // Optional:
+  optional int64 error_count = 17;
+}
+
+// Collection presence is separate from its contents; the enclosing field
+// defines whether absence is permitted.
+message HostNetworkPortAddressesSection {
   // Collection contents; the enclosing field carries presence.
   repeated string values = 1;
 }

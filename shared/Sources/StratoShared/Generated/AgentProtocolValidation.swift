@@ -205,6 +205,15 @@ extension Strato_Agent_V1_GuestIdentityDaemonState {
     }
 }
 
+extension Strato_Agent_V1_SandboxStreamCloseReason {
+    func validateProtocol() throws {
+        switch self {
+        case .unspecified, .UNRECOGNIZED: throw AgentProtocolDecodeError.invalidField
+        default: break
+        }
+    }
+}
+
 extension Strato_Agent_V1_GuestExecRecordedStatus {
     func validateProtocol() throws {
         switch self {
@@ -639,6 +648,11 @@ extension Strato_Agent_V1_AgentEnvelope {
         case .sandboxLogMessage(let value): try value.validateProtocol()
         case .desiredStateMessage(let value): try value.validateProtocol()
         case .observedStateReport(let value): try value.validateProtocol()
+        case .sandboxStreamOpenMessage(let value): try value.validateProtocol()
+        case .sandboxStreamOpenedMessage(let value): try value.validateProtocol()
+        case .sandboxStreamDataMessage(let value): try value.validateProtocol()
+        case .sandboxStreamWindowMessage(let value): try value.validateProtocol()
+        case .sandboxStreamCloseMessage(let value): try value.validateProtocol()
         case nil: throw AgentProtocolDecodeError.missingBody
         }
     }
@@ -720,6 +734,21 @@ extension Strato_Agent_V1_AgentEnvelope {
         case .observedStateReport(var value):
             try value.normalizeProtocolValues()
             self.body = .observedStateReport(value)
+        case .sandboxStreamOpenMessage(var value):
+            try value.normalizeProtocolValues()
+            self.body = .sandboxStreamOpenMessage(value)
+        case .sandboxStreamOpenedMessage(var value):
+            try value.normalizeProtocolValues()
+            self.body = .sandboxStreamOpenedMessage(value)
+        case .sandboxStreamDataMessage(var value):
+            try value.normalizeProtocolValues()
+            self.body = .sandboxStreamDataMessage(value)
+        case .sandboxStreamWindowMessage(var value):
+            try value.normalizeProtocolValues()
+            self.body = .sandboxStreamWindowMessage(value)
+        case .sandboxStreamCloseMessage(var value):
+            try value.normalizeProtocolValues()
+            self.body = .sandboxStreamCloseMessage(value)
         case nil: break
         }
     }
@@ -738,6 +767,7 @@ extension Strato_Agent_V1_AgentHeartbeatMessage {
         if hasHostResourceTelemetry { try hostResourceTelemetry.validateProtocol() }
         if hasHostAddresses { try hostAddresses.validateProtocol() }
         if hasGuestIdentityHealth { try guestIdentityHealth.validateProtocol() }
+        if hasNetworkPorts { try networkPorts.validateProtocol() }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
@@ -746,6 +776,7 @@ extension Strato_Agent_V1_AgentHeartbeatMessage {
         if hasHostResourceTelemetry { try hostResourceTelemetry.normalizeProtocolValues() }
         if hasHostAddresses { try hostAddresses.normalizeProtocolValues() }
         if hasGuestIdentityHealth { try guestIdentityHealth.normalizeProtocolValues() }
+        if hasNetworkPorts { try networkPorts.normalizeProtocolValues() }
     }
 }
 
@@ -2024,6 +2055,104 @@ extension Strato_Agent_V1_GuestExecCloseMessage {
         try requireProtocolField(hasTimestamp)
         try timestamp.validateProtocol()
         try requireProtocolField(hasSessionID)
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+    }
+}
+
+extension Strato_Agent_V1_SandboxStreamTarget {
+    public func validateProtocol() throws {
+        switch kind {
+        case .port(let value): try value.validateProtocol()
+        case nil: throw AgentProtocolDecodeError.missingBody
+        }
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+        switch kind {
+        case .port(var value):
+            try value.normalizeProtocolValues()
+            self.kind = .port(value)
+        case nil: break
+        }
+    }
+}
+
+extension Strato_Agent_V1_SandboxStreamPortTarget {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasPort)
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+    }
+}
+
+extension Strato_Agent_V1_SandboxStreamOpenMessage {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasRequestID)
+        try requireProtocolField(hasTimestamp)
+        try timestamp.validateProtocol()
+        try requireProtocolField(hasSessionID)
+        try requireProtocolField(hasSandboxID)
+        try requireProtocolField(hasTarget)
+        try target.validateProtocol()
+        try requireProtocolField(hasWindow)
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+        if hasTarget { try target.normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_SandboxStreamOpenedMessage {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasRequestID)
+        try requireProtocolField(hasTimestamp)
+        try timestamp.validateProtocol()
+        try requireProtocolField(hasSessionID)
+        try requireProtocolField(hasWindow)
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+    }
+}
+
+extension Strato_Agent_V1_SandboxStreamDataMessage {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasRequestID)
+        try requireProtocolField(hasTimestamp)
+        try timestamp.validateProtocol()
+        try requireProtocolField(hasSessionID)
+        try requireProtocolField(hasData)
+        try requireProtocolField(hasEnd)
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+    }
+}
+
+extension Strato_Agent_V1_SandboxStreamWindowMessage {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasRequestID)
+        try requireProtocolField(hasTimestamp)
+        try timestamp.validateProtocol()
+        try requireProtocolField(hasSessionID)
+        try requireProtocolField(hasBytes)
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+    }
+}
+
+extension Strato_Agent_V1_SandboxStreamCloseMessage {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasRequestID)
+        try requireProtocolField(hasTimestamp)
+        try timestamp.validateProtocol()
+        try requireProtocolField(hasSessionID)
+        try requireProtocolField(hasReason)
+        try reason.validateProtocol()
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
@@ -4179,6 +4308,39 @@ extension Strato_Agent_V1_VMSpecNetworksSection {
 }
 
 extension Strato_Agent_V1_VMSpecSshAuthorizedKeysSection {
+    public func validateProtocol() throws {
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+    }
+}
+
+extension Strato_Agent_V1_AgentHeartbeatMessageNetworkPortsSection {
+    public func validateProtocol() throws {
+        for item in values { try item.validateProtocol() }
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+        for index in values.indices { try values[index].normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_HostNetworkPort {
+    public func validateProtocol() throws {
+        try requireProtocolField(hasName)
+        try requireProtocolField(hasLinkUp)
+        if hasAddresses { try addresses.validateProtocol() }
+        try requireProtocolField(hasCarriesVmUplink)
+        try requireProtocolField(hasCarriesTunnels)
+        try requireProtocolField(hasCarriesDefaultRoute)
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+        if hasAddresses { try addresses.normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_HostNetworkPortAddressesSection {
     public func validateProtocol() throws {
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.

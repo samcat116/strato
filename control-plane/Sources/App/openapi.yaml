@@ -151,6 +151,12 @@ info:
       opted into the Strato guest agent and its assigned hypervisor explicitly
       advertises a node-agent guest-exec bridge.
 
+    - `GET /api/sandboxes/{sandboxID}/ports/{port}/connect` — one TCP
+      connection to a port inside a running sandbox (WebSocket), for callers
+      with `sandbox:exec`. Bytes travel in binary frames; `connected`, `window`,
+      `end` and `error` are JSON text frames. See
+      `docs/architecture/sandboxes.md`.
+
     Everything else the control plane serves is described here. A route-drift
     test (`AppPlatformTests/OpenAPISpecDriftTests`) boots the app and enforces
     both directions — no registered route may go undocumented, and no operation
@@ -2938,18 +2944,23 @@ paths:
       - $ref: "#/components/parameters/FloatingIPID"
     post:
       operationId: attachFloatingIP
-      summary: Attach a floating IP to a VM NIC
+      summary: Attach a floating IP to a VM NIC or a load balancer
       description: >-
-        Requires `update` on the floating IP and on the VM. Refused with `400`
-        when the two belong to different projects — the status every
-        cross-project refusal answers with.
+        Name exactly one target: `vmId`, or `loadBalancerId` to send traffic to
+        the load balancer's virtual IP.
+
+
+        Requires `update` on the floating IP and on the target. Refused with
+        `400` when the two belong to different projects — the status every
+        cross-project refusal answers with. Refused with `409` unless the
+        target's network has external access and is at the pool's site.
 
 
         A `vmId` this caller cannot reach is answered `404`, whether no such VM
         exists or the caller merely lacks `update` on it: the two are
         deliberately indistinguishable, so the endpoint cannot be used to probe
         which VM ids exist. `403` on this endpoint therefore refers to the
-        floating IP, never to the VM.
+        floating IP or the load balancer, never to the VM.
       tags: [Floating IPs]
       requestBody:
         required: true
@@ -2974,7 +2985,7 @@ paths:
       - $ref: "#/components/parameters/FloatingIPID"
     post:
       operationId: detachFloatingIP
-      summary: Detach a floating IP from its VM NIC
+      summary: Detach a floating IP from its VM NIC or load balancer
       tags: [Floating IPs]
       responses:
         "200":
@@ -13794,12 +13805,18 @@ components:
           format: uuid
     AttachFloatingIPRequest:
       type: object
-      required: [vmId]
+      description: Exactly one of vmId / loadBalancerId must be present.
       properties:
         vmId:
           type: string
           format: uuid
         interfaceId:
+          type: string
+          format: uuid
+          description: >-
+            The VM NIC to attach to, only valid with `vmId`. Defaults to the
+            VM's first interface.
+        loadBalancerId:
           type: string
           format: uuid
     FloatingIP:
@@ -13825,10 +13842,14 @@ components:
           format: uuid
         fixedIP:
           type: string
+        loadBalancerId:
+          type: string
+          format: uuid
+          description: The load balancer that the address is attached to, if any.
         networkId:
           type: string
           format: uuid
-          description: Network of the attached NIC.
+          description: Network of the attached NIC or load balancer.
         networkName:
           type: string
           description: >-
@@ -16969,6 +16990,25 @@ components:
             Placement freshness must use this value instead of the agent clock.
         hostInfo:
           $ref: "#/components/schemas/AgentHostInfo"
+        networkPorts:
+          type: array
+          description: >-
+            The network ports of the host's cards, by card and then by name.
+            Absent until the agent has reported them.
+          items:
+            $ref: "#/components/schemas/HostNetworkPort"
+        hostAddresses:
+          type: array
+          description: >-
+            The addresses of the host's own network devices with their
+            prefixes, without loopback and link-local ones.
+          items:
+            type: string
+        uplinkReady:
+          type: boolean
+          description: >-
+            Whether the host's connection to the site's outside network worked
+            when the agent last checked. Absent until it has checked.
         siteId:
           type: string
           format: uuid
@@ -17542,6 +17582,77 @@ components:
           type: string
           format: date-time
           nullable: true
+
+    HostNetworkPort:
+      type: object
+      description: >-
+        One network port of a card in a hypervisor host. For operators to look
+        at; placement does not use it.
+      required: [name, linkUp, carriesVmUplink, carriesTunnels, carriesDefaultRoute]
+      properties:
+        name:
+          type: string
+          description: The network device, such as `enp5s0f0np0`.
+        linkUp:
+          type: boolean
+          description: Whether the port has a link.
+        speedMbps:
+          type: integer
+          format: int64
+          description: >-
+            Speed of the link. Absent without a link, and where the driver
+            does not report it.
+        connector:
+          type: string
+          description: >-
+            What plugs into the port: `twisted_pair`, `fibre`, `direct_attach`,
+            `wireless`, or `other`. More values can follow.
+        macAddress:
+          type: string
+        mtu:
+          type: integer
+          format: int64
+        driver:
+          type: string
+        cardAddress:
+          type: string
+          description: >-
+            The card's PCI address without the function. Ports of one card have
+            the same one.
+        cardModel:
+          type: string
+        attachedTo:
+          type: string
+          description: The bridge or bond that the port belongs to.
+        addresses:
+          type: array
+          description: >-
+            The port's own addresses with their prefixes. Absent when the agent
+            could not read them.
+          items:
+            type: string
+        carriesVmUplink:
+          type: boolean
+          description: >-
+            Whether traffic between VMs and the site's outside network uses the
+            port.
+        carriesTunnels:
+          type: boolean
+          description: Whether the tunnels to other hosts use the port.
+        carriesDefaultRoute:
+          type: boolean
+          description: Whether a default route of the host uses the port.
+        receivedBitsPerSecond:
+          type: integer
+          format: int64
+          description: Average since the agent's previous sample.
+        sentBitsPerSecond:
+          type: integer
+          format: int64
+        errorCount:
+          type: integer
+          format: int64
+          description: Packets with errors in either direction since the host started.
 
     UpdateAgentRequest:
       type: object

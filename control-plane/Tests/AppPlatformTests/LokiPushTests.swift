@@ -94,4 +94,19 @@ struct LokiPushTests {
             }
         }
     }
+
+    @Test("Lines of different streams are put in the order of their times, to the nanosecond")
+    func queryOrder() throws {
+        let response = try JSONDecoder().decode(
+            LokiQueryResponse.self,
+            from: Data(
+                """
+                {"status":"success","data":{"resultType":"streams","result":[
+                {"stream":{"stream":"stdout"},"values":[["1798150000000000001","a"],["1798150000000000004","d"]]},
+                {"stream":{"stream":"stderr"},"values":[["1798150000000000002","b"],["1798150000000000003","c"]]}]}}
+                """.utf8))
+        #expect(response.entries(.forward).map(\.message) == ["a", "b", "c", "d"])
+        #expect(response.entries(.backward).map(\.message) == ["d", "c", "b", "a"])
+        #expect(response.entries(.forward).map(\.labels["stream"]) == ["stdout", "stderr", "stderr", "stdout"])
+    }
 }

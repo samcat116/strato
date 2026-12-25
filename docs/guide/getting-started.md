@@ -167,12 +167,28 @@ interactive shell:
 ```bash
 strato sandbox exec --env MODE=check --workdir /workspace <sandbox-id> -- make test
 strato sandbox attach --shell /bin/bash <sandbox-id>
+strato sandbox logs --follow <sandbox-id>
 ```
 
 `exec` keeps stdout and stderr separate, forwards redirected stdin, and exits
 with the command's status. `attach` requires a local terminal and starts a new
 PTY shell; it does not reconnect to the sandbox's main process or an earlier
-session.
+session. `logs` prints what the main process wrote.
+
+Snapshots keep a sandbox's memory and disk as they are now:
+
+```bash
+strato sandbox snapshot create --name warm <sandbox-id>
+strato sandbox snapshot list <sandbox-id>
+strato sandbox snapshot delete <sandbox-id> <snapshot-id>
+```
+
+To open a server that runs in the sandbox, forward its port to your computer
+and use `http://localhost:3000` there:
+
+```bash
+strato sandbox forward <sandbox-id> 3000
+```
 
 ## Add a hypervisor
 
