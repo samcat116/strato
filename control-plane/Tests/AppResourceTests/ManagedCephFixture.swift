@@ -101,7 +101,10 @@ struct ManagedCephFixture {
         let controller = try #require(agents.min { $0.key < $1.key })
         _ = try await create(controller: controller.value)
         try await reportController(controller.value, name: controller.key)
-        for (name, agent) in agents where agent != controller.value { try await reportMember(agent, name: name) }
+        // In a fixed order, because the first three get the monitors.
+        for (name, agent) in agents.sorted(by: { $0.key < $1.key }) where agent != controller.value {
+            try await reportMember(agent, name: name)
+        }
         return controller.value
     }
 
