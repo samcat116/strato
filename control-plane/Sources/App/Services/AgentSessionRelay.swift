@@ -268,6 +268,15 @@ final class AgentSessionRelay: Sendable {
             .end(sessionID: sessionID, envelope: WireProtocol.encodeEnvelope(envelope)), to: session.holder)
     }
 
+    /// Like `end`, for a caller that can't wait for the acknowledgement. If the
+    /// message is lost, the holder stops the session when its lease runs out.
+    func endWithoutWaiting(sessionID: String, _ message: some WebSocketMessage) {
+        guard let session = state.withLockedValue({ $0.edge.removeValue(forKey: sessionID) }),
+            let frame = try? WireProtocol.encodeEnvelope(MessageEnvelope(message: message))
+        else { return }
+        Task { _ = try? await call(.end(sessionID: sessionID, envelope: frame), to: session.holder) }
+    }
+
     /// Forget a session that ended by itself. Safe for any session.
     func finish(sessionID: String) {
         state.withLockedValue { _ = $0.edge.removeValue(forKey: sessionID) }
