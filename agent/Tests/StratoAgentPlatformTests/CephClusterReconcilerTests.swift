@@ -154,6 +154,22 @@ struct CephClusterReconcilerTests {
         #expect(host.clusters == [fsid.uuidString.lowercased()])
     }
 
+    @Test("One that the control plane may have heard of stays when it is forgotten")
+    func forgotten() async throws {
+        let reconciler = reconciler
+        _ = await apply(desired(controls: true), to: reconciler)
+        #expect(host.record?.state == .reported)
+        // The control plane's answer that it knows the cluster never got here.
+        _ = await apply(nil, to: reconciler)
+        let next = DesiredCephCluster(
+            clusterId: UUID(), fsid: UUID(), generation: 1,
+            controller: DesiredCephController(containerImage: "ceph:v20", needsBootstrap: true))
+        let observed = try #require(await apply(next, to: reconciler))
+        let old = fsid.uuidString.lowercased()
+        #expect(observed.lastError == CephClusterError.otherCluster(old).description)
+        #expect(host.clusters == [old])
+    }
+
     @Test("Another cluster's daemons are never removed")
     func foreignCluster() async throws {
         let other = UUID().uuidString.lowercased()
@@ -164,11 +180,12 @@ struct CephClusterReconcilerTests {
     }
 
     @Test(
-        "What was created under a given-up identity is removed, by whichever host holds it", arguments: [true, false])
-    func abandonedAttempt(controls: Bool) async throws {
+        "What was created under a given-up identity is removed, by whichever host holds it", arguments: [true, false],
+        [CephBootstrapRecord.State.created, .reported])
+    func abandonedAttempt(controls: Bool, state: CephBootstrapRecord.State) async throws {
         let old = UUID().uuidString.lowercased()
         host.clusters = [old]
-        host.record = CephBootstrapRecord(clusterID: clusterID.uuidString, fsid: old, state: .created)
+        host.record = CephBootstrapRecord(clusterID: clusterID.uuidString, fsid: old, state: state)
         let observed = try #require(await apply(desired(generation: 2, controls: controls), to: reconciler))
         #expect(observed.optionalLastError == nil)
         #expect(host.log.first == "remove \(old)")

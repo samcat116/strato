@@ -1054,6 +1054,11 @@ struct AgentController: RouteCollection {
             // A failed statement must not leave only some of the site designation,
             // agent, workload-registry, and enrollment rows behind.
             try await database.transaction { db in
+                // A cluster that was created since the check above may have named this
+                // agent its storage controller.
+                try await Site.lockMembership(agent.$site.id, for: .update, on: db)
+                try await ManagedCephCluster.requireNotController(agent, before: "deregistering it", on: db)
+
                 // Give up the designations the guard above allowed — only sites this
                 // agent was the last member of get here — so none is left pointing at
                 // the row that is about to vanish.

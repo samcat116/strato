@@ -9,6 +9,9 @@ public struct CephBootstrapRecord: Codable, Sendable, Equatable {
     public enum State: String, Codable, Sendable {
         case creating
         case created
+        /// It was reported, so the control plane may know it. Its answer is still
+        /// out, and may get lost.
+        case reported
         /// The control plane knows the cluster, so it may hold data by now.
         case inUse
     }
@@ -329,6 +332,12 @@ public actor CephClusterReconciler {
             return CephClusterConfigurator.Outcome(look: look)
         }
         let outcome = try await configurator.run()
+        // From here on the control plane may take it for the site's cluster, and an
+        // operator may have Strato forget it without losing it.
+        if var record = try await host.bootstrapRecord(), record.fsid == desired.fsid, record.state == .created {
+            record.state = .reported
+            try await host.save(record)
+        }
         lastLook = (desired.clusterID, now())
         if outcome.problems.isEmpty, outcome.waitingFor == nil {
             lastConfiguration = (desired.clusterID, desired.generation, now())
@@ -406,11 +415,10 @@ public actor CephClusterReconciler {
         let fsid = desired.fsid
         guard let address = report.optionalAddress else { throw CephClusterError.noAddress }
         var remains: String?
-        if let record, record.state != .inUse {
+        if let record, record.state == .creating || record.state == .created {
             try await waitForBootstrap(of: record.fsid, report: report)
-            // It can't hold any data: disks are added only to a cluster that the
-            // control plane knows. This may also be one that was canceled just
-            // before it was done.
+            // Nobody else has heard of it. This may also be one that was canceled
+            // just before it was done.
             if try await host.localClusters().contains(record.fsid) { remains = record.fsid }
         }
         if let other = local.first(where: { $0 != remains }) { throw CephClusterError.otherCluster(other) }
@@ -439,7 +447,8 @@ public actor CephClusterReconciler {
     }
 
     /// Removes the cluster this host was creating when the control plane, which
-    /// never saw it, started over with another FSID.
+    /// never saw it, started over with another FSID. It can't hold any data: disks
+    /// are added only to a cluster that the control plane knows.
     private func removeAbandonedAttempt(_ desired: DesiredCephCluster, report: ObservedCephCluster) async throws {
         guard let record = try await host.bootstrapRecord(), record.clusterID == desired.clusterID,
             record.fsid != desired.fsid, record.state != .inUse
