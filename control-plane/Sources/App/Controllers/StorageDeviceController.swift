@@ -218,7 +218,10 @@ struct StorageDeviceController: RouteCollection {
             throw Abort(.notFound, reason: "Storage device agent not found")
         }
         try await req.requireAgentAction("agent:manage", on: owner)
-        let response = try await req.db.transaction { transaction in
+        let siteID = owner.$site.id
+        let (response, isReplanned) = try await req.db.transaction { transaction in
+            // Before the disk, in the order in which agents' reports lock them.
+            let cluster = try await ManagedCephCluster.locked(at: siteID, on: transaction)
             guard let sql = transaction as? any SQLDatabase else {
                 throw Abort(.internalServerError, reason: "Storage device updates require SQL")
             }
@@ -230,6 +233,9 @@ struct StorageDeviceController: RouteCollection {
             }
             guard let agent = try await Agent.find(device.$agent.id, on: transaction) else {
                 throw Abort(.notFound, reason: "Storage device agent not found")
+            }
+            guard agent.$site.id == siteID else {
+                throw Abort(.conflict, reason: "The host moved to another site. Try again")
             }
             let instant = try await ClusterClock.read(on: transaction)
 
@@ -249,12 +255,16 @@ struct StorageDeviceController: RouteCollection {
                 device.role = .osd
             }
             try await device.save(on: transaction)
-            return try StorageDeviceResponse(device: device, agent: agent, at: instant)
+            // Together with the mark: Ceph erases the disk, so a request that failed
+            // mustn't lead to that later.
+            var isReplanned = false
+            if let cluster, try await ManagedCephCluster.replan(cluster, at: instant, on: transaction) {
+                try await cluster.save(on: transaction)
+                isReplanned = true
+            }
+            return (try StorageDeviceResponse(device: device, agent: agent, at: instant), isReplanned)
         }
-        // The hosts' next reports would lead to the same.
-        if try await ManagedCephCluster.replan(siteID: response.siteId, on: req.db) {
-            await req.agentService.syncDesiredStateToFleet()
-        }
+        if isReplanned { await req.agentService.syncDesiredStateToFleet() }
         return response
     }
 

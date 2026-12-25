@@ -8494,7 +8494,8 @@ public nonisolated struct Strato_Agent_V1_ObservedCephController: @unchecked Sen
   /// Clears the value of `pool`. Subsequent reads from it will return its default value.
   public mutating func clearPool() {_uniqueStorage()._pool = nil}
 
-  /// The names of the identities in `DesiredCephController.clients` that work.
+  /// The names of the identities in `DesiredCephController.clients` that work, and
+  /// of Strato's other ones that Ceph still knows.
   /// Required:
   public var clients: Strato_Agent_V1_ObservedCephControllerClientsSection {
     get {_storage._clients ?? Strato_Agent_V1_ObservedCephControllerClientsSection()}

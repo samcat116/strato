@@ -189,6 +189,20 @@ enum ManagedCephCluster {
     }
 
     /// Refuses to let go of an agent whose host the cluster depends on.
+    /// Refuses to forget a cluster that still knows identities of projects whose
+    /// access was removed: they would work for good. Without a storage controller
+    /// that can take them away, waiting is of no use.
+    static func requireNoAccessRemoval(in cluster: CephCluster, on db: any Database) async throws {
+        guard cluster.contents?.clients.isEmpty == false, cluster.lastError == nil,
+            let agent = try await cluster.$storageControllerAgent.get(on: db),
+            StorageControllerAuthority.problem(
+                with: agent, isSupported: true, at: try await ClusterClock.read(on: db)) == nil
+        else { return }
+        throw Abort(
+            .conflict,
+            reason: "Ceph is still removing the credentials of projects that lost their access. Try again in a minute")
+    }
+
     static func requireNotController(_ agent: Agent, before action: String, on db: any Database) async throws {
         let clusters = try await CephCluster.query(on: db)
             .filter(\.$storageControllerAgent.$id == agent.requireID()).count()
@@ -327,6 +341,13 @@ enum ManagedCephCluster {
             let local = devices.filter { $0.$agent.id == agentID }
             if let id = device(of: osd, among: local)?.id { osdIDs[id] = Int(osd.id) }
         }
+        // Ceph can't always tell an OSD's disk. It is still the one it was.
+        let known = Set(osdIDs.values)
+        for osd in controller.osds.values where !known.contains(Int(osd.id)) {
+            if let id = devices.first(where: { $0.osdId == Int(osd.id) })?.id, osdIDs[id] == nil {
+                osdIDs[id] = Int(osd.id)
+            }
+        }
         for device in devices {
             device.osdId = device.id.flatMap { osdIDs[$0] }
             if device.hasChanges { try await device.save(on: db) }
@@ -335,14 +356,18 @@ enum ManagedCephCluster {
 
     /// The disk that an OSD uses, among those of its host.
     private static func device(of osd: ObservedCephOsd, among devices: [StorageDevice]) -> StorageDevice? {
-        // Ceph's name for a disk ends in its serial number.
-        if let name = osd.optionalDeviceID,
-            let device = devices.first(where: { device in
-                guard let serial = device.serial, !serial.isEmpty else { return false }
-                return name.hasSuffix(serial.replacing(" ", with: "_"))
-            })
-        {
-            return device
+        // Ceph's name for a disk is its model and its serial number, or only that.
+        if let name = osd.optionalDeviceID {
+            let matches = devices.compactMap { device -> (device: StorageDevice, length: Int)? in
+                guard let serial = device.serial?.replacing(" ", with: "_"), !serial.isEmpty,
+                    name == serial || name.hasSuffix("_" + serial)
+                else { return nil }
+                return (device, serial.count)
+            }
+            // One serial number can be the end of another.
+            let best = matches.map(\.length).max()
+            let closest = matches.filter { $0.length == best }
+            if closest.count == 1 { return closest[0].device }
         }
         // The kernel's name is from when the daemon started. Once it has stopped,
         // that may be another disk's.

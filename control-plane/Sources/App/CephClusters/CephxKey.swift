@@ -5,14 +5,8 @@ import Foundation
 struct CephxKey {
     let text: String
 
-    /// A new key for AES-128.
-    ///
-    /// Ceph has had keys for AES-256 since 20.2.4 (CVE-2025-30156), but the
-    /// libraries that VMs' disks go through come from the hosts' distribution, and
-    /// Ubuntu 26.04's can't read those. The weakness is in what is encrypted with
-    /// such a key: it can be altered unnoticed. The worst of it, forging the tickets
-    /// that daemons accept, doesn't apply, because Ceph's own keys here are for
-    /// AES-256. What is left is a client's exchange with the monitors.
+    /// A new key for AES-128, because the Ceph libraries of the hosts' distribution
+    /// can't read newer ones yet.
     init(at now: Date = Date()) {
         // Ceph's CryptoKey: type, time of creation and the length of the secret,
         // all little-endian, before the secret itself.

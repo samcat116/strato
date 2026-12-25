@@ -159,7 +159,15 @@ struct CephClusterConfiguratorTests {
         _ = try await apply(generation: 2, hosts: hosts, clients: [project], to: reconciler)
         #expect(ceph.identities["client.strato-p1"]?.key == Self.key)
         #expect(ceph.namespaces == ["p1"])
-        _ = try await apply(generation: 3, hosts: hosts, to: reconciler)
+        // Until the pool is there, an identity that is to go stays, and is reported.
+        ceph.pools = [:]
+        ceph.slow = ["node-1", "node-2", "node-3"]
+        ceph.osds = []
+        var observed = try await apply(generation: 3, hosts: hosts, to: reconciler)
+        #expect(observed.controller.clients.values == ["client.strato-p1"])
+        ceph.slow = []
+        observed = try await apply(generation: 4, hosts: hosts, to: reconciler)
+        #expect(observed.controller.clients.values.isEmpty)
         #expect(ceph.identities.keys.sorted() == ["client.admin", "client.backup"])
         #expect(ceph.namespaces == ["p1"])
     }

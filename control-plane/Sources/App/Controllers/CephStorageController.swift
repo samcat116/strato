@@ -456,6 +456,7 @@ struct CephStorageController: RouteCollection {
                         .conflict,
                         reason: "Ceph cluster has \(accessCount) project access configuration(s); delete them first")
                 }
+                if current.managed { try await ManagedCephCluster.requireNoAccessRemoval(in: current, on: db) }
                 let secretID = current.$keyringSecret.id
                 if current.managed {
                     // The disks' daemons are nothing Strato knows of anymore.
@@ -516,7 +517,7 @@ struct CephStorageController: RouteCollection {
                         reason: "The cluster can't hold volumes yet. It needs a disk on each of "
                             + "\(CephClusterPlan.replicaCount) hosts")
                 }
-                let clientName = ManagedCephCluster.clientName(for: projectID)
+                let clientName = ManagedCephCluster.newClientName()
                 let namespace = ManagedCephCluster.namespace(of: projectID)
                 let name = input.storagePoolName ?? "\(project.name) on \(site.name)"
                 try await requirePoolCoordinatesAvailable(
@@ -530,9 +531,6 @@ struct CephStorageController: RouteCollection {
                     clusterID: clusterID, projectID: projectID, clientName: clientName,
                     keyringSecretRef: try secret.requireID())
                 try await access.save(on: db)
-                // A report from before an earlier identity with this name was
-                // removed says nothing about the new one.
-                cluster.contents?.clients.removeAll { $0 == clientName }
                 _ = try await ManagedCephCluster.replan(cluster, at: try await ClusterClock.read(on: db), on: db)
                 try await cluster.save(on: db)
                 let pool = StoragePool(
@@ -733,10 +731,13 @@ struct CephStorageController: RouteCollection {
                 if let secret = try await StoredSecret.find(secretID, on: db) {
                     try await secret.delete(on: db)
                 }
-                if currentCluster.managed,
-                    try await ManagedCephCluster.replan(
+                if currentCluster.managed {
+                    // It may be there without having been reported yet.
+                    if currentCluster.contents?.clients.contains(access.clientName) == false {
+                        currentCluster.contents?.clients.append(access.clientName)
+                    }
+                    _ = try await ManagedCephCluster.replan(
                         currentCluster, at: try await ClusterClock.read(on: db), on: db)
-                {
                     try await currentCluster.save(on: db)
                 }
                 return currentCluster.$site.id
