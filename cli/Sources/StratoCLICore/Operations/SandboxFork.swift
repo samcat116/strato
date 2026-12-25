@@ -13,6 +13,16 @@ public struct SandboxFork: Codable, Equatable, Sendable {
     public let operationId: String
     public var status = Status.pending
     public var error: String?
+
+    /// Every entry has the same fields, so `error` is written as null too.
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encode(operationId, forKey: .operationId)
+        try container.encode(status, forKey: .status)
+        try container.encode(error, forKey: .error)
+    }
 }
 
 /// Asks for `count` forks of a snapshot. The server accepts all or none.

@@ -15,6 +15,9 @@ extension SandboxCommand {
                 --env is laid over the source sandbox's variables. Only commands started in the fork \
                 with 'sandbox exec' or 'sandbox attach' see it. A process that was running when the \
                 snapshot was taken keeps the environment it had.
+
+                A fork takes over the source's network, but not its security groups or resource class. \
+                Name them if the forks must not get the project's default group and a guaranteed share.
                 """)
 
         @OptionGroup var global: GlobalOptions
@@ -46,6 +49,16 @@ extension SandboxCommand {
         @Option(name: .long, help: "Network name. Needed for a networked sandbox that is forked into another project.")
         var network: String?
 
+        @Option(name: .long, help: "Security group id; repeatable. Defaults to the project's default group.")
+        var securityGroup: [String] = []
+
+        @Option(
+            name: .long, help: "Resource class site UUID; use with --resource-class-id. Omit both for guaranteed.")
+        var resourceClassSite: String?
+
+        @Option(name: .long, help: "Class UUID, from `strato resource-class list`.")
+        var resourceClassId: String?
+
         @Flag(name: .long, help: "Return immediately instead of waiting for the forks to start.")
         var noWait = false
 
@@ -57,7 +70,10 @@ extension SandboxCommand {
                     request: .init(
                         count: count, name: name,
                         env: try parseGuestExecEnvironment(env).map { .init(additionalProperties: $0) },
-                        ttlSeconds: ttl, projectId: project, environment: environment, networkName: network))
+                        ttlSeconds: ttl, projectId: project, environment: environment,
+                        resourceClass: try parseResourceClassReference(
+                            site: resourceClassSite, classID: resourceClassId),
+                        networkName: network, securityGroupIds: securityGroup.isEmpty ? nil : securityGroup))
                 if !noWait { forks = try await waitForForks(forks, client: client) }
 
                 try printResult(forks, format: global.output) {

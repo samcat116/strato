@@ -44,6 +44,16 @@ struct SandboxForkTests {
         #expect(sent == ["count": 2, "env": ["TASK": "7"]] as NSDictionary)
     }
 
+    @Test("Every entry of the JSON output has an error field, null without an error")
+    func output() throws {
+        for fork in Self.forks {
+            let entry = try JSONSerialization.jsonObject(with: JSONEncoder().encode(fork)) as? [String: Any]
+            #expect(entry?.keys.sorted() == ["error", "id", "name", "operationId", "status"])
+            #expect(entry?["error"] is NSNull)
+            #expect(try JSONDecoder().decode(SandboxFork.self, from: JSONEncoder().encode(fork)) == fork)
+        }
+    }
+
     @Test("Every fork is followed to its end, in the order of the request")
     func waiting() async throws {
         let transport = MockTransport { request in
