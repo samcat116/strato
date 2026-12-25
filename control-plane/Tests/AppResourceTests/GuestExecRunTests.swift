@@ -16,6 +16,7 @@ struct GuestExecRunTests {
 
     private struct RunBody: Content {
         var command = ["/bin/sh", "-c", "true"]
+        var env: [String: String]?
         var timeoutSeconds: Int?
         var maxOutputBytes: Int?
     }
@@ -74,6 +75,23 @@ struct GuestExecRunTests {
             #expect(!result.truncated)
             #expect(!result.timedOut)
             #expect(try await activityLeases(on: replicas.edge.db) == 0)
+        }
+    }
+
+    @Test("A command in a fork gets the fork's variables, and the request's own win")
+    func forkVariables() async throws {
+        try await withExecReplicas { replicas in
+            let db = replicas.edge.db
+            let fork = try #require(try await Sandbox.find(replicas.fixture.sandboxID, on: db))
+            fork.restoredFromSnapshotId = UUID()
+            fork.env = ["TASK": "fork", "MODEL": "m"]
+            try await fork.save(on: db)
+
+            async let response = run(RunBody(env: ["TASK": "request"]), in: replicas)
+            let start = try await replicas.fixture.nextForAgent().decode(as: GuestExecStartMessage.self)
+            #expect(start.optionalEnv?.values == ["TASK": "request", "MODEL": "m"])
+            try replicas.fixture.report(GuestExecExitMessage(sessionId: start.sessionID, exitCode: 0))
+            #expect(try await response.status == .ok)
         }
     }
 

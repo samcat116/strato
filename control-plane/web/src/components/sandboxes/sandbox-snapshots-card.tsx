@@ -1,6 +1,5 @@
 "use client";
 
-import { CheckboxField } from "@/components/ui/checkbox-field";
 import { Field } from "@/components/ui/field";
 import { FormDialogFrame } from "@/components/ui/form-dialog";
 import { formatDateTime } from "@/lib/format-time";
@@ -10,6 +9,7 @@ import { useRouter } from "next/navigation";
 import {
   Camera,
   CloudUpload,
+  Download,
   GitFork,
   History,
   Loader2,
@@ -18,27 +18,60 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
+import { DEFAULT_RETENTION, SnapshotRetentionField, retentionSeconds } from "@/components/ui/snapshot-retention-field";
+import { Textarea } from "@/components/ui/textarea";
 import { sandboxesApi } from "@/lib/api/sandboxes";
+import { parseEnv } from "@/lib/env-lines";
 import { useSandboxSnapshots } from "@/lib/hooks";
 import { useAcceptedMutation } from "@/lib/hooks/use-accepted-mutation";
 import { usePermissions } from "@/lib/hooks/use-permissions";
 import { sandboxCanBeSnapshotted } from "@/lib/sandbox-guards";
-import { useProjectContext } from "@/providers";
+import { acceptedMutation, useMutationsStore } from "@/lib/stores/mutations-store";
 import { confirmAction } from "@/providers/confirmation-provider";
-import type { Sandbox, SandboxSnapshot } from "@/types/api";
+import type {
+  AcceptedMutation,
+  Sandbox,
+  SandboxSnapshot,
+  SandboxSnapshotArtifactKind,
+} from "@/types/api";
+import { errorMessage } from "@/lib/errors";
 import { formatMemory } from "@/lib/format-bytes";
 import { toast } from "sonner";
+
+/** What an exported snapshot consists of, by the name its reader would use. */
+const SNAPSHOT_FILES: { kind: SandboxSnapshotArtifactKind; label: string }[] = [
+  { kind: "memory", label: "Memory" },
+  { kind: "vmstate", label: "Device state" },
+  { kind: "rootfs", label: "Root filesystem" },
+  { kind: "config", label: "Configuration drive" },
+];
+
+/** What happens to the sandbox once its snapshot is taken. */
+type AfterSnapshot = "resume" | "stop" | "suspend";
+
+/** The most forks one request may create (backend `maxForksPerRequest`). */
+const MAX_FORKS = 32;
 
 export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
   const router = useRouter();
   const { data: snapshots, isLoading, error } = useSandboxSnapshots(sandbox.id);
-  const { currentProject } = useProjectContext();
+  const watchMutation = useMutationsStore((state) => state.watch);
   const [showCreate, setShowCreate] = useState(false);
   const [snapshotName, setSnapshotName] = useState("");
-  const [stopAfterSnapshot, setStopAfterSnapshot] = useState(false);
+  const [afterSnapshot, setAfterSnapshot] = useState<AfterSnapshot>("resume");
+  const [keepFor, setKeepFor] = useState(DEFAULT_RETENTION);
   const [selected, setSelected] = useState<SandboxSnapshot | null>(null);
   const [name, setName] = useState("");
+  const [copies, setCopies] = useState("1");
+  const [forkEnv, setForkEnv] = useState("");
   const { isLoading: isCreating, run: runCreate } = useAcceptedMutation();
   const { isLoading: isForking, run: runFork } = useAcceptedMutation();
   // Each of these runs one request at a time and drops a second one, so its
@@ -62,6 +95,11 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
         node: { type: "sandbox_snapshot" as const, id: snapshot.id },
       },
       {
+        key: `download:${snapshot.id}`,
+        action: "sandbox:export",
+        node: { type: "sandbox_snapshot" as const, id: snapshot.id },
+      },
+      {
         key: `delete:${snapshot.id}`,
         action: "sandbox:snapshot",
         node: { type: "sandbox_snapshot" as const, id: snapshot.id },
@@ -74,7 +112,8 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
     setShowCreate(open);
     if (!open) {
       setSnapshotName("");
-      setStopAfterSnapshot(false);
+      setAfterSnapshot("resume");
+      setKeepFor(DEFAULT_RETENTION);
     }
   };
 
@@ -82,7 +121,9 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
     const trimmedName = snapshotName.trim();
     const payload = {
       name: trimmedName || undefined,
-      stop: stopAfterSnapshot || undefined,
+      stop: afterSnapshot !== "resume" || undefined,
+      suspend: afterSnapshot === "suspend" || undefined,
+      ttlSeconds: retentionSeconds(keepFor),
     };
 
     await runCreate({
@@ -96,16 +137,22 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
         resourceName: trimmedName || `${sandbox.name} snapshot`,
       },
       errorMessage: "Failed to snapshot sandbox",
-      successMessage: stopAfterSnapshot
-        ? `Snapshotting and stopping “${sandbox.name}”`
-        : `Snapshotting “${sandbox.name}”`,
+      successMessage: {
+        resume: `Snapshotting “${sandbox.name}”`,
+        stop: `Snapshotting and stopping “${sandbox.name}”`,
+        suspend: `Snapshotting and suspending “${sandbox.name}”`,
+      }[afterSnapshot],
       onSuccess: () => setCreateOpen(false),
     });
   };
 
   const beginFork = (snapshot: SandboxSnapshot) => {
     setSelected(snapshot);
-    setName(`${sandbox.name}-fork`);
+    // Names are limited to 128 characters. Spreading the name keeps an emoji
+    // at the cut whole.
+    setName(`${[...sandbox.name].slice(0, 123).join("")}-fork`);
+    setCopies("1");
+    setForkEnv("");
   };
 
   // Export records that the snapshot's artifacts should also exist in
@@ -128,6 +175,17 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
       errorMessage: "Failed to export snapshot",
       successMessage: `Exporting snapshot "${snapshot.name}"`,
     });
+
+  const downloadFile = async (
+    snapshot: SandboxSnapshot,
+    kind: SandboxSnapshotArtifactKind
+  ) => {
+    try {
+      await sandboxesApi.downloadSnapshotArtifact(sandbox.id, snapshot.id, kind);
+    } catch (error) {
+      toast.error(errorMessage(error, "Failed to download the snapshot file"));
+    }
+  };
 
   // A restore acts on the sandbox, so it is watched as a sandbox mutation; the
   // snapshot itself does not change.
@@ -174,38 +232,58 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
     });
   };
 
+  const copyCount = Number(copies);
+  const copiesAreValid =
+    Number.isInteger(copyCount) && copyCount >= 1 && copyCount <= MAX_FORKS;
+
   const submitFork = async () => {
-    if (!selected || !name.trim()) return;
+    const base = name.trim();
+    if (!selected || !base || !copiesAreValid) return;
 
-    // A fork stays with its source sandbox by default. In particular, a
-    // networked snapshot cannot silently follow the header switcher into a
-    // different project without also naming a new network.
-    const projectId = sandbox.projectId ?? currentProject?.id;
-    if (!projectId) {
-      toast.error("Select a project first");
-      return;
-    }
-
-    // A fork is an ordinary sandbox create, so it answers with the new
-    // sandbox rather than an operation.
+    // The forks stay in the source sandbox's project, whichever one the header
+    // switcher shows: a networked snapshot can't move without a new network.
+    const env = parseEnv(forkEnv);
     const payload = {
-      name: name.trim(),
-      restoreFrom: selected.id,
-      projectId,
+      count: copyCount,
+      name: base,
+      ...(Object.keys(env).length > 0 ? { env } : {}),
     };
+    let others: AcceptedMutation<Sandbox>[] = [];
     await runFork({
-      intentKey: JSON.stringify(["POST", "/api/sandboxes", payload]),
-      request: (idempotencyKey) => sandboxesApi.create(payload, idempotencyKey),
+      intentKey: JSON.stringify([
+        "POST",
+        `/api/sandboxes/${sandbox.id}/snapshots/${selected.id}/fork`,
+        payload,
+      ]),
+      request: async (idempotencyKey) => {
+        const [first, ...rest] = await sandboxesApi.forkSnapshot(
+          sandbox.id, selected.id, payload, idempotencyKey
+        );
+        others = rest;
+        return first;
+      },
       watch: {
         kind: "create",
         resourceKind: "sandbox",
-        resourceName: name.trim(),
+        resourceName: copyCount === 1 ? base : `${base}-1`,
       },
       errorMessage: "Failed to fork sandbox",
-      successMessage: `Forking sandbox "${name.trim()}"`,
+      successMessage:
+        copyCount === 1
+          ? `Forking sandbox "${base}"`
+          : `Forking ${copyCount} sandboxes from "${selected.name}"`,
       onSuccess: (accepted) => {
+        for (const other of others) {
+          watchMutation(
+            acceptedMutation(other, {
+              kind: "create",
+              resourceKind: "sandbox",
+              resourceName: other.resource.name,
+            })
+          );
+        }
         setSelected(null);
-        router.push(`/sandboxes/${accepted.resource.id}`);
+        router.push(others.length > 0 ? "/sandboxes" : `/sandboxes/${accepted.resource.id}`);
       },
     });
   };
@@ -279,6 +357,9 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
                       {snapshot.cpuTemplate
                         ? ` · ${snapshot.cpuTemplate} template`
                         : ""}
+                      {snapshot.expiresAt
+                        ? ` · Kept until ${formatDateTime(snapshot.expiresAt)}`
+                        : ""}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -298,6 +379,31 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
                       )}
                       Export
                     </Button>
+                    {snapshot.exportedAt && permissions[`download:${snapshot.id}`] && (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={snapshot.status === "deleting"}
+                            title="Download the exported files, which include everything the sandbox had in memory"
+                          >
+                            <Download />
+                            Download
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          {SNAPSHOT_FILES.map(({ kind, label }) => (
+                            <DropdownMenuItem
+                              key={kind}
+                              onSelect={() => void downloadFile(snapshot, kind)}
+                            >
+                              {label}
+                            </DropdownMenuItem>
+                          ))}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
                     <Button
                       size="sm"
                       variant="outline"
@@ -352,7 +458,11 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
         onOpenChange={setCreateOpen}
         title="Take a snapshot"
         description={`Capture “${sandbox.name}” as it is now, including its memory, device state, and root filesystem.`}
-        submitLabel={stopAfterSnapshot ? "Snapshot and Stop" : "Take Snapshot"}
+        submitLabel={
+          { resume: "Take Snapshot", stop: "Snapshot and Stop", suspend: "Snapshot and Suspend" }[
+            afterSnapshot
+          ]
+        }
         pendingLabel="Starting…"
         isPending={isCreating}
         onSubmit={() => void submitCreate()}
@@ -366,13 +476,34 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
             autoFocus
           />
         </Field>
-        <CheckboxField
-          id="sandbox-snapshot-stop"
-          label="Stop after snapshot"
-          hint="Leave the sandbox stopped after its state is captured. Otherwise it resumes automatically."
-          checked={stopAfterSnapshot}
-          onCheckedChange={setStopAfterSnapshot}
-        />
+        <Field
+          id="sandbox-snapshot-after"
+          label="After the snapshot"
+          hint={
+            {
+              resume:
+                sandbox.status === "Running"
+                  ? "The sandbox pauses while its state is captured, then goes on."
+                  : "The sandbox stays as it is.",
+              stop: "The sandbox stays stopped. It keeps its CPU and memory reserved, so it starts again quickly.",
+              suspend:
+                "The sandbox is saved to disk and gives back its CPU and memory. Starting it, or running a command in it, resumes it.",
+            }[afterSnapshot]
+          }
+        >
+          <NativeSelect
+            id="sandbox-snapshot-after"
+            value={afterSnapshot}
+            onChange={(event) => setAfterSnapshot(event.target.value as AfterSnapshot)}
+          >
+            <option value="resume">
+              {sandbox.status === "Running" ? "Resume" : "Leave as it is"}
+            </option>
+            <option value="stop">Stop</option>
+            <option value="suspend">Stop and suspend</option>
+          </NativeSelect>
+        </Field>
+        <SnapshotRetentionField id="sandbox-snapshot-keep" value={keepFor} onChange={setKeepFor} />
         <p className="text-xs text-muted-foreground">
           The snapshot starts on this sandbox&apos;s agent. Export it afterward
           to keep a copy in object storage and use it on other compatible
@@ -384,29 +515,69 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
         open={selected != null}
         onOpenChange={(open) => !open && setSelected(null)}
         title="Fork from snapshot"
-        description={`Create a running sandbox from “${selected?.name}” with a new identity in the source sandbox's project.`}
-        submitLabel="Fork Sandbox"
+        description={`Create running sandboxes from “${selected?.name}”, each with a new identity, in the source sandbox's project.`}
+        submitLabel={copiesAreValid && copyCount > 1 ? `Fork ${copyCount} Sandboxes` : "Fork Sandbox"}
         pendingLabel="Forking…"
         isPending={isForking}
-        disabled={!name.trim()}
+        disabled={!name.trim() || !copiesAreValid}
         onSubmit={() => void submitFork()}
       >
-        <Field
-          id="fork-sandbox-name"
-          label="Sandbox name"
-          hint={`${
-            selected?.exportedAt
-              ? "The fork can restore on any compatible agent (the snapshot is exported)."
-              : "The fork is restored on the agent that stores this snapshot; export the snapshot to fan out across agents."
-          } Open TCP connections from the source are not portable.`}
-        >
-          <Input
+        <div className="grid grid-cols-[1fr_6rem] gap-4">
+          <Field
             id="fork-sandbox-name"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            autoFocus
+            label="Sandbox name"
+            hint={copiesAreValid && copyCount > 1 ? `Copies are named ${name.trim() || "name"}-1 to -${copyCount}.` : undefined}
+          >
+            <Input
+              id="fork-sandbox-name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              autoFocus
+            />
+          </Field>
+          <Field
+            id="fork-sandbox-copies"
+            label="Copies"
+            error={copiesAreValid ? null : `1 to ${MAX_FORKS}`}
+          >
+            <Input
+              id="fork-sandbox-copies"
+              type="number"
+              min={1}
+              max={MAX_FORKS}
+              value={copies}
+              onChange={(event) => setCopies(event.target.value)}
+              aria-invalid={!copiesAreValid}
+              aria-describedby={copiesAreValid ? undefined : "fork-sandbox-copies-error"}
+            />
+          </Field>
+        </div>
+        <Field
+          id="fork-sandbox-env"
+          label="Environment (optional)"
+          hint={
+            <>
+              One <code>KEY=value</code> per line, added to the source&apos;s.
+              Commands you run in the fork see them. The workload that was
+              already running in the snapshot does not.
+            </>
+          }
+        >
+          <Textarea
+            id="fork-sandbox-env"
+            placeholder={"KEY=value\nOTHER=value"}
+            value={forkEnv}
+            onChange={(event) => setForkEnv(event.target.value)}
+            rows={3}
+            className="resize-none font-mono text-xs md:text-xs"
           />
         </Field>
+        <p className="text-xs text-muted-foreground">
+          {selected?.exportedAt
+            ? "Forks can restore on any compatible agent, because the snapshot is exported."
+            : "Forks are restored on the agent that stores this snapshot. Export the snapshot to spread them across agents."}{" "}
+          Open TCP connections from the source are not portable.
+        </p>
       </FormDialogFrame>
     </>
   );

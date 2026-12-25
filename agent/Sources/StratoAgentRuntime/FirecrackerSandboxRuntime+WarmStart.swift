@@ -588,7 +588,7 @@ extension FirecrackerSandboxRuntime {
             return
         } catch {
             throw SandboxRuntimeError.jailSetupFailed(
-                "could not remove warm-template artifact \(path): "
+                "could not remove runtime artifact \(path): "
                     + error.localizedDescription)
         }
     }

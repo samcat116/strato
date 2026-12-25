@@ -2,13 +2,12 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { sandboxesApi } from "@/lib/api/sandboxes";
-import type { Sandbox } from "@/types/api";
+import { useMutationsStore } from "@/lib/stores/mutations-store";
+import type { AcceptedMutation, Sandbox } from "@/types/api";
 import { SandboxSnapshotsCard } from "./sandbox-snapshots-card";
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
-vi.mock("@/providers", () => ({
-  useProjectContext: () => ({ currentProject: null }),
-}));
+const push = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 vi.mock("@/providers/confirmation-provider", () => ({
   confirmAction: () => Promise.resolve(true),
 }));
@@ -16,7 +15,8 @@ vi.mock("@/lib/hooks", () => ({
   useSandboxSnapshots: () => ({
     data: [
       { id: "s-1", name: "before", status: "ready" },
-      { id: "s-2", name: "after", status: "ready" },
+      // Its host lost the local copy, but the exported one is still there.
+      { id: "s-2", name: "after", status: "error", exportedAt: "2026-12-24T12:00:00Z" },
     ],
   }),
 }));
@@ -44,5 +44,89 @@ describe("SandboxSnapshotsCard", () => {
     for (const restore of screen.getAllByRole("button", { name: "Restore" })) {
       expect(restore).toBeDisabled();
     }
+  });
+
+  it("forks several copies in one request and watches each of them", async () => {
+    const accepted = (n: number) =>
+      ({
+        mutationId: `m-${n}`,
+        targetGeneration: 1,
+        resource: { id: `f-${n}`, name: `try-${n}` },
+      }) as AcceptedMutation<Sandbox>;
+    const fork = vi
+      .spyOn(sandboxesApi, "forkSnapshot")
+      .mockResolvedValue([accepted(1), accepted(2)]);
+    const watch = vi.spyOn(useMutationsStore.getState(), "watch");
+    render(<SandboxSnapshotsCard sandbox={{ id: "sb-1", name: "ci" } as Sandbox} />);
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Fork" })[0]);
+    fireEvent.change(screen.getByLabelText("Sandbox name"), { target: { value: "try" } });
+    fireEvent.change(screen.getByLabelText("Copies"), { target: { value: "33" } });
+    expect(screen.getByRole("button", { name: "Fork Sandbox" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Copies"), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("Environment (optional)"), {
+      target: { value: "TASK=parser=fast\n" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Fork 2 Sandboxes" }));
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/sandboxes"));
+    expect(fork).toHaveBeenCalledWith(
+      "sb-1",
+      "s-1",
+      { count: 2, name: "try", env: { TASK: "parser=fast" } },
+      expect.any(String)
+    );
+    expect(watch.mock.calls.map(([entry]) => entry.resourceName)).toEqual(["try-1", "try-2"]);
+  });
+
+  it("can suspend the sandbox after the snapshot and limit how long it is kept", async () => {
+    const create = vi
+      .spyOn(sandboxesApi, "createSnapshot")
+      .mockReturnValue(new Promise(() => {}));
+    render(
+      <SandboxSnapshotsCard
+        sandbox={
+          {
+            id: "sb-1",
+            name: "ci",
+            status: "Running",
+            hypervisorId: "a-1",
+            conditions: { observedGeneration: 1 },
+          } as Sandbox
+        }
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Take Snapshot" }));
+    fireEvent.change(screen.getByLabelText("After the snapshot"), { target: { value: "suspend" } });
+    fireEvent.change(screen.getByLabelText("Keep for"), { target: { value: "0" } });
+    fireEvent.click(screen.getByRole("button", { name: "Snapshot and Suspend" }));
+
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        "sb-1",
+        { name: undefined, stop: true, suspend: true, ttlSeconds: 0 },
+        expect.any(String)
+      )
+    );
+  });
+
+  it("offers downloads only for a snapshot that has been exported", async () => {
+    const download = vi.spyOn(sandboxesApi, "downloadSnapshotArtifact").mockResolvedValue();
+    render(<SandboxSnapshotsCard sandbox={{ id: "sb-1", name: "ci" } as Sandbox} />);
+
+    const buttons = screen.getAllByRole("button", { name: "Download" });
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]).toBeEnabled();
+    fireEvent.keyDown(buttons[0], { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Root filesystem" }));
+    await waitFor(() => expect(download).toHaveBeenCalledWith("sb-1", "s-2", "rootfs"));
+  });
+
+  it("keeps the default fork name whole and short enough", () => {
+    render(<SandboxSnapshotsCard sandbox={{ id: "sb-1", name: `${"a".repeat(122)}🧪b` } as Sandbox} />);
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Fork" })[0]);
+    expect(screen.getByLabelText("Sandbox name")).toHaveValue(`${"a".repeat(122)}🧪-fork`);
   });
 });

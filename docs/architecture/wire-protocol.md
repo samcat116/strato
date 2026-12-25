@@ -160,7 +160,7 @@ v34 no `vm_reboot`, `vm_restore` or `sandbox_restore` either.
 | Message | Purpose |
 |---|---|
 | `agent_register` | Handshake: hostname, version, capabilities, resources, hypervisor support, architecture/OS, `sandboxCapable`, `sandboxNetworkingCapable`, `metadataServiceCapable`, protocol offer |
-| `agent_heartbeat` | Periodic resource usage, host telemetry, and counts of how the guests' certificates are doing |
+| `agent_heartbeat` | Periodic resource usage, host telemetry, counts of how the guests' certificates are doing, and the host's network ports |
 | `agent_unregister` | Graceful disconnect with a reason |
 | `observed_state` | Level-triggered `ObservedStateReport`: VM/sandbox observed state, resources, agent-update status, optional per-VM `guestInfo` from qga (issue #563), and optional per-VM balloon `memoryStats` (issue #567, incl. `balloonActualBytes` at v19) |
 | `vm_log`, `sandbox_log` | Log lines destined for Loki |
