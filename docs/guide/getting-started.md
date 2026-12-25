@@ -223,6 +223,9 @@ permissions apply. A suspended sandbox is woken by the first request, which
 answers `503` until the sandbox runs; `--retry` waits for it. Limits and errors
 are described in [File transfer](/architecture/sandboxes#file-transfer).
 
+Unpack what a sandbox sends into a new directory, because `tar` may follow links
+that an earlier archive left there. `strato sandbox cp` takes care of that.
+
 ## Add a hypervisor
 
 VMs run on agents — Linux hosts with KVM.
