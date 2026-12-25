@@ -84,11 +84,11 @@ struct MTLSArtifactDownloaderTests {
         }
     }
 
+    private let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("artifact-tests")
+
     /// Production budgets except for the connect ceiling, which is cut to keep
     /// the refused-connection test quick — everything it exercises happens
     /// well inside the first attempt.
-    private let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("artifact-tests")
-
     private static let testTimeouts = MTLSArtifactDownloader.Timeouts(
         connect: .milliseconds(500), read: .seconds(10), request: .seconds(30))
 
