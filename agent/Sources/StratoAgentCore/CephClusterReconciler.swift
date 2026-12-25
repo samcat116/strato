@@ -107,6 +107,7 @@ public enum CephClusterError: Error, Equatable, CustomStringConvertible, Localiz
     case noAddress
     case otherCluster(String)
     case lostCluster(String)
+    case bootstrapHangs(String)
     case notAdministrator
     case withdrawn
     case invalidKey
@@ -125,6 +126,8 @@ public enum CephClusterError: Error, Equatable, CustomStringConvertible, Localiz
                 + "storage controller"
         case .lostCluster(let fsid):
             "This host created the Ceph cluster \(fsid), but its files are gone from /var/lib/ceph"
+        case .bootstrapHangs(let fsid):
+            "An earlier 'cephadm bootstrap' of the cluster \(fsid) doesn't end. Stop it on this host"
         case .notAdministrator: "This host has no admin keyring for the site's Ceph cluster"
         case .withdrawn: "The site's Ceph cluster was given up before this host created it"
         case .invalidKey: "The control plane sent something that isn't an SSH public key"
@@ -144,6 +147,8 @@ public actor CephClusterReconciler {
     /// How long to leave the bootstrap alone after it failed. A try pulls images
     /// and starts daemons, and what stops it is rarely gone a minute later.
     static let bootstrapRetryDelay: Duration = .seconds(300)
+    /// How long to wait for a bootstrap that an earlier run of the agent started.
+    static let bootstrapLimit: Duration = .seconds(1800)
     /// Each look at the cluster starts a container.
     static let statusInterval: Duration = .seconds(30)
 
@@ -424,9 +429,13 @@ public actor CephClusterReconciler {
     }
 
     private func waitForBootstrap(of fsid: String, report: ObservedCephCluster) async throws {
+        let deadline = now() + Self.bootstrapLimit
         guard try await host.isBootstrapRunning(fsid: fsid) else { return }
         await announce("waiting for an earlier attempt to end", report)
-        repeat { try await Task.sleep(for: .seconds(5)) } while try await host.isBootstrapRunning(fsid: fsid)
+        repeat {
+            guard now() < deadline else { throw CephClusterError.bootstrapHangs(fsid) }
+            try await Task.sleep(for: .seconds(5))
+        } while try await host.isBootstrapRunning(fsid: fsid)
     }
 
     private func announce(_ phase: String, _ report: ObservedCephCluster) async {
