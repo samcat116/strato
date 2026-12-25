@@ -237,7 +237,8 @@ public actor CephClusterReconciler {
         var report = await identity(for: desired)
         guard !desired.isExcluded else {
             do {
-                if report.hasOrchestratorKey {
+                // Fails when it can't tell. The control plane then keeps the key in mind.
+                if try await host.authorizedOrchestratorKey() != nil {
                     try await host.revokeOrchestrator()
                     report.clearOrchestratorKey()
                     logger.notice("The orchestrator of the site's Ceph cluster can't log in anymore")

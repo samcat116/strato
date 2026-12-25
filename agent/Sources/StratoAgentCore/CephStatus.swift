@@ -3,14 +3,21 @@ import StratoShared
 
 /// Reads the JSON that Ceph's command line prints.
 enum CephOutput {
+    /// They stop new volumes, so the control plane needs them even if somebody
+    /// silenced them.
+    private static let capacityChecks: Set = ["OSD_NEARFULL", "OSD_BACKFILLFULL", "OSD_FULL"]
+
     /// `ceph status`.
     static func status(_ json: Data) throws -> ObservedCephStatus {
         let output = try decode(Status.self, from: json)
         var status = ObservedCephStatus()
         status.health = health(output.health.status)
-        status.checks.values = output.health.checks.sorted { $0.key < $1.key }.filter { $0.value.muted != true }.map {
-            CephHealthCheck(code: $0.key, severity: health($0.value.severity), summary: $0.value.summary.message)
-        }
+        status.checks.values = output.health.checks.sorted { $0.key < $1.key }
+            .filter { $0.value.muted != true || capacityChecks.contains($0.key) }
+            .map {
+                CephHealthCheck(
+                    code: $0.key, severity: health($0.value.severity), summary: $0.value.summary.message)
+            }
         status.monCount = Int64(output.monmap.num_mons)
         status.monQuorumCount = Int64(output.quorum.count)
         status.osdCount = Int64(output.osdmap.num_osds)
@@ -136,6 +143,16 @@ enum CephOutput {
     static func upgrade(_ json: Data) throws -> CephClusterWork.Upgrade? {
         guard json.first == UInt8(ascii: "{") else { return nil }
         return try decode(CephClusterWork.Upgrade.self, from: json)
+    }
+
+    /// `ceph orch upgrade check`: the daemons that don't run the image yet.
+    static func outdatedDaemons(_ json: Data) throws -> [String] {
+        // It says in words why an image won't do.
+        guard json.first == UInt8(ascii: "{") else {
+            throw CephClusterError.commandFailed(
+                String(decoding: json, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        return try decode(UpgradeCheck.self, from: json).needs_update.keys.sorted()
     }
 
     /// `ceph versions`: the versions that daemons run, like `20.2.6`.
@@ -272,6 +289,10 @@ enum CephOutput {
     }
 
     private struct AuthDump: Decodable { let auth_dump: [CephClusterSettings.Identity] }
+    private struct UpgradeCheck: Decodable {
+        struct Daemon: Decodable {}
+        let needs_update: [String: Daemon]
+    }
     private struct RBDNamespace: Decodable { let name: String }
 }
 

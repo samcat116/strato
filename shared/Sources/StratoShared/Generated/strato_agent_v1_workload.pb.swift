@@ -1482,7 +1482,7 @@ public nonisolated enum Strato_Agent_V1_NodeCapability: SwiftProtobuf.Enum, Swif
   case sandboxPlacement // = 9
 
   /// Running the daemons of a Ceph cluster that Strato manages. Sent only under
-  /// the `storage/ceph-cluster-v2` protocol capability.
+  /// the `storage/ceph-cluster-v3` protocol capability.
   case cephClusterHost // = 10
   case UNRECOGNIZED(Int)
 
@@ -1770,7 +1770,7 @@ public nonisolated enum Strato_Agent_V1_NodeDependencyID: SwiftProtobuf.Enum, Sw
 
   /// What cephadm needs to run Ceph's daemons here: systemd, a container engine,
   /// LVM2, Python, a synchronized clock and an SSH server that lets root in with
-  /// a key. Sent only under the `storage/ceph-cluster-v2` protocol capability.
+  /// a key. Sent only under the `storage/ceph-cluster-v3` protocol capability.
   case cephCluster // = 6
   case hostMemoryProfile // = 7
 
@@ -7467,7 +7467,7 @@ public nonisolated struct Strato_Agent_V1_DesiredStateMessage: @unchecked Sendab
 
   /// The Ceph cluster that Strato runs on the hosts of the agent's site
   /// (STR-157, ADR 0002). Sent only to agents that agreed to
-  /// `storage/ceph-cluster-v2`. Absence means the host takes no part in one. It
+  /// `storage/ceph-cluster-v3`. Absence means the host takes no part in one. It
   /// never tells an agent to remove daemons or data that are already there.
   /// Optional:
   public var cephCluster: Strato_Agent_V1_DesiredCephCluster {

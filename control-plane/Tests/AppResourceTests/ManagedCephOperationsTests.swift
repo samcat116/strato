@@ -254,6 +254,39 @@ struct ManagedCephOperationsTests {
         }
     }
 
+    @Test("The agent of a lost host can be removed, but changes its site only once the cluster's key is gone")
+    func lostHostKeepsKey() async throws {
+        try await withCluster(["a", "b", "c", "d"]) { cluster in
+            let fixture = cluster.fixture
+            let d = cluster.hosts["d"]!
+            try await fixture.setOnline(false, agent: d)
+            _ = try await fixture.send(.DELETE, fixture.path("/hosts/\(d)?lost=true"))
+            try await cluster.report(osds(["a", "b", "c"]))
+
+            let row = try #require(try await Agent.find(d, on: fixture.app.db))
+            func release(mayBeLost: Bool = false) async throws {
+                try await ManagedCephCluster.requireNoPart(
+                    of: row, before: "leaving", mayBeLost: mayBeLost, on: fixture.app.db)
+            }
+            try await release(mayBeLost: true)
+            await #expect(throws: Abort.self) { try await release() }
+
+            // It is back, but can't tell what is in the file.
+            let desired = try await cluster.desired("d")
+            #expect(desired.isExcluded)
+            var observed = ObservedCephCluster(
+                clusterId: desired.clusterID, observedGeneration: 0, lastError: "Input/output error",
+                failedGeneration: desired.generation, hostname: "d")
+            try await fixture.report(observed, from: d)
+            await #expect(throws: Abort.self) { try await release() }
+
+            observed.clearLastError()
+            observed.clearFailedGeneration()
+            try await fixture.report(observed, from: d)
+            try await release()
+        }
+    }
+
     @Test("A site that is being emptied gives Ceph no new hosts and disks, and keeps what it has")
     func drainingSite() async throws {
         try await withCluster(["a", "b", "c"]) { cluster in

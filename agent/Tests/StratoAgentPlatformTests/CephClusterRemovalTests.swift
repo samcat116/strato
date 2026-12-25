@@ -217,6 +217,13 @@ struct CephClusterRemovalTests {
     @Test("A host that is out lets the orchestrator in no more")
     func excludedHost() async throws {
         host.key = FakeCeph.key
+        // Nothing says that the key is gone while the file can't be read.
+        host.keyError = .commandFailed("Input/output error")
+        await reconciler.apply(DesiredCephCluster(clusterId: clusterID, fsid: fsid, generation: 4, isExcluded: true))
+        await reconciler.settle()
+        #expect(await reconciler.observed?.lastError == "Input/output error")
+        #expect(await reconciler.observed?.observedGeneration != 4)
+        host.keyError = nil
         await reconciler.apply(DesiredCephCluster(clusterId: clusterID, fsid: fsid, generation: 4, isExcluded: true))
         await reconciler.settle()
         #expect(host.key == nil)
@@ -232,7 +239,7 @@ struct CephClusterRemovalTests {
         let hosts = try await start(3)
         let upgrade = DesiredCephUpgrade(image: "ceph:v21", attempt: 2)
         var observed = try await apply(2, hosts: hosts, upgrade: upgrade)
-        #expect(ceph.changes == ["orch upgrade start --image ceph:v21", "config-key set strato/upgrade 2 ceph:v21"])
+        #expect(ceph.changes == ["config-key set strato/upgrade 2 ceph:v21", "orch upgrade start --image ceph:v21"])
         #expect(observed.phase == "upgrading Ceph")
 
         ceph.upgrade = ["progress": "3/9 daemons upgraded", "message": "Upgrading osd daemons", "is_paused": false]
@@ -264,7 +271,7 @@ struct CephClusterRemovalTests {
         #expect(observed.controller.upgrade.error == "Error: UPGRADE_FAILED_PULL: no such image")
 
         try await apply(3, hosts: hosts, upgrade: DesiredCephUpgrade(image: "ceph:v21", attempt: 3))
-        #expect(ceph.changes == ["orch upgrade start --image ceph:v21", "config-key set strato/upgrade 3 ceph:v21"])
+        #expect(ceph.changes == ["config-key set strato/upgrade 3 ceph:v21", "orch upgrade start --image ceph:v21"])
         try await apply(4, hosts: hosts, upgrade: DesiredCephUpgrade(image: "ceph:v22", attempt: 4))
         #expect(ceph.changes.first == "orch upgrade stop")
         try await apply(5, hosts: hosts)
@@ -272,14 +279,16 @@ struct CephClusterRemovalTests {
         #expect(ceph.upgrade == nil)
     }
 
-    @Test("An upgrade that somebody stopped halfway is started again")
-    func interruptedUpgrade() async throws {
+    @Test(
+        "An upgrade that somebody stopped is started again, also when no daemon had changed yet",
+        arguments: [["20.2.6", "21.2.0"], ["20.2.6"]])
+    func interruptedUpgrade(versions: [String]) async throws {
         let hosts = try await start(3)
         let upgrade = DesiredCephUpgrade(image: "ceph:v21", attempt: 2)
         try await apply(2, hosts: hosts, upgrade: upgrade)
-        (ceph.upgrade, ceph.versions) = (nil, ["20.2.6", "21.2.0"])
+        (ceph.upgrade, ceph.versions, ceph.outdatedDaemons) = (nil, versions, ["mon.node-1"])
         let observed = try await apply(2, hosts: hosts, upgrade: upgrade)
-        #expect(ceph.changes.first == "orch upgrade start --image ceph:v21")
+        #expect(ceph.changes.last == "orch upgrade start --image ceph:v21")
         #expect(!observed.controller.upgrade.isDone)
     }
 }

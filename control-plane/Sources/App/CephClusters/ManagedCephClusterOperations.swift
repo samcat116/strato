@@ -170,23 +170,34 @@ extension ManagedCephCluster {
     /// Whether Ceph uses the host, is about to, or could still log in there.
     private static func hasPart(_ record: CephClusterHostRecord, in cluster: CephCluster) -> Bool {
         record.isEnrolled || cluster.plan?.hosts.contains { $0.agentID == record.$agent.id } == true
-            // Nothing can be taken away from a host that is lost.
             || (record.orchestratorKey != nil && record.departure != .lost)
     }
 
     /// Refuses to let go of an agent whose host still belongs to a cluster: Ceph
     /// would keep looking for it, and its copies would be missing. The cluster's
     /// orchestrator could also still log in there as root.
-    static func requireNoPart(of agent: Agent, before action: String, on db: any Database) async throws {
+    /// - Parameter mayBeLost: Whether the agent goes for good, so that it is fine if
+    ///   its host was given up and never confirmed that it dropped the key.
+    static func requireNoPart(
+        of agent: Agent, before action: String, mayBeLost: Bool = false, on db: any Database
+    ) async throws {
         try await requireNotController(agent, before: action, on: db)
         let agentID = try agent.requireID()
         for record in try await CephClusterHostRecord.query(on: db).filter(\.$agent.$id == agentID)
             .with(\.$cluster).all()
-        where hasPart(record, in: record.cluster) {
-            throw Abort(
-                .conflict,
-                reason: "The host of agent '\(agent.name)' belongs to its site's Ceph cluster. Take it out of the "
-                    + "cluster before \(action)")
+        {
+            guard !hasPart(record, in: record.cluster) else {
+                throw Abort(
+                    .conflict,
+                    reason: "The host of agent '\(agent.name)' belongs to its site's Ceph cluster. Take it out of the "
+                        + "cluster before \(action)")
+            }
+            guard record.orchestratorKey == nil || mayBeLost else {
+                throw Abort(
+                    .conflict,
+                    reason: "The site's Ceph cluster may still be able to log in to the host of agent '\(agent.name)'. "
+                        + "Start the agent, which then removes the cluster's SSH key, before \(action)")
+            }
         }
     }
 

@@ -138,12 +138,15 @@ struct CephClusterHostTests {
 
     // MARK: What Ceph prints
 
-    @Test("Ceph's status keeps what matters, without what an operator muted")
+    @Test("Ceph's status keeps what matters, without what an operator muted unless it stops new volumes")
     func status() throws {
         let status = try CephOutput.status(CephSamples.status)
         #expect(status.health == .warning)
         #expect(
-            status.checks.values == [CephHealthCheck(code: "OSD_DOWN", severity: .error, summary: "1 osds down")])
+            status.checks.values == [
+                CephHealthCheck(code: "OSD_DOWN", severity: .error, summary: "1 osds down"),
+                CephHealthCheck(code: "OSD_NEARFULL", severity: .warning, summary: "1 nearfull osd(s)"),
+            ])
         #expect(status.monCount == 3)
         #expect(status.monQuorumCount == 1)
         #expect([status.osdCount, status.osdUpCount, status.osdInCount] == [4, 3, 2])

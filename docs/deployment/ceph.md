@@ -174,6 +174,10 @@ that host:**
 cephadm rm-cluster --fsid <FSID> --force --zap-osds
 ```
 
+Its agent also removes the cluster's SSH key when it starts again, and can't change its
+site before that. If you removed the agent from Strato, nothing does that: reinstall the
+host, or delete the key from `/root/.ssh/authorized_keys`.
+
 A host that was taken out stays out until you choose **Let It In Again**. Its disks then
 have to be marked for Ceph anew.
 

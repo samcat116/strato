@@ -8,7 +8,8 @@ enum CephSamples {
         """
         {"fsid":"x","health":{"status":"HEALTH_WARN","checks":{
         "OSD_DOWN":{"severity":"HEALTH_ERR","summary":{"message":"1 osds down","count":1},"muted":false},
-        "MUTED":{"severity":"HEALTH_WARN","summary":{"message":"quiet","count":1},"muted":true}},
+        "MUTED":{"severity":"HEALTH_WARN","summary":{"message":"quiet","count":1},"muted":true},
+        "OSD_NEARFULL":{"severity":"HEALTH_WARN","summary":{"message":"1 nearfull osd(s)","count":1},"muted":true}},
         "mutes":[{"code":"MUTED","sticky":true,"summary":"","count":0}]},
         "quorum":[0],"quorum_names":["node-1"],"monmap":{"epoch":1,"num_mons":3},
         "osdmap":{"epoch":5,"num_osds":4,"num_up_osds":3,"num_in_osds":2,"num_remapped_pgs":0},
@@ -68,6 +69,7 @@ final class FakeCeph {
     var configKeys: [String: String] = [:]
     var versions = ["20.2.6"]
     var upgrade: [String: Any]?
+    var outdatedDaemons: [String] = []
     /// What changed it, without the program's name.
     var changes: [String] = []
 
@@ -119,6 +121,8 @@ final class FakeCeph {
         case "orch upgrade status":
             guard let upgrade else { return Data("There are no upgrades in progress currently.".utf8) }
             json = upgrade
+        case "orch upgrade check":
+            json = ["needs_update": Dictionary(uniqueKeysWithValues: outdatedDaemons.map { ($0, ["current_id": "1"]) })]
         case "versions":
             json = [
                 "overall": Dictionary(uniqueKeysWithValues: versions.map { ("ceph version \($0) (9303) stable", 1) })

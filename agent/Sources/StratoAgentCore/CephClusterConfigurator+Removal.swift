@@ -147,20 +147,25 @@ extension CephClusterConfigurator {
                 return
             }
             let mark = "\(wanted.attempt) \(wanted.image)"
-            // Several versions without an upgrade: somebody stopped it.
-            guard work.startedUpgrade == mark, work.upgrade != nil || work.versions.count == 1 else {
+            var isDone = false
+            if work.startedUpgrade == mark, work.upgrade == nil, work.versions.count == 1 {
+                isDone = try await isEveryDaemon(on: wanted.image)
+            }
+            // Neither running nor done: somebody stopped it, or it never started.
+            guard work.startedUpgrade == mark, work.upgrade != nil || isDone else {
                 if work.upgrade != nil, work.startedUpgrade?.hasSuffix(" " + wanted.image) != true {
                     try await ceph("orch", "upgrade", "stop")
                 }
+                // First, because only an upgrade that has this mark can be stopped.
+                try await ceph("config-key", "set", CephClusterWork.upgradeKey, mark)
                 // Also makes Ceph go on with one that stopped at an error.
                 try await ceph("orch", "upgrade", "start", "--image", wanted.image)
-                try await ceph("config-key", "set", CephClusterWork.upgradeKey, mark)
                 logger.notice("Ceph's daemons move to another image", metadata: ["image": "\(wanted.image)"])
                 outcome.upgrade = ObservedCephUpgrade(attempt: wanted.attempt, isDone: false)
                 outcome.waits.append("upgrading Ceph")
                 return
             }
-            var report = ObservedCephUpgrade(attempt: wanted.attempt, isDone: work.upgrade == nil)
+            var report = ObservedCephUpgrade(attempt: wanted.attempt, isDone: isDone)
             if let current = work.upgrade {
                 report.optionalProgress = current.progress.flatMap { $0.isEmpty ? nil : $0 }
                 let message = current.message.flatMap { $0.isEmpty ? nil : $0 }
@@ -174,6 +179,12 @@ extension CephClusterConfigurator {
             }
             outcome.upgrade = report
         }
+    }
+
+    /// Asks Ceph, because its daemons name their image by digest.
+    private func isEveryDaemon(on image: String) async throws -> Bool {
+        let output = try await host.read([["ceph", "orch", "upgrade", "check", "--image", image]], fsid: fsid)
+        return try CephOutput.outdatedDaemons(output[0]).isEmpty
     }
 
     // MARK: Helpers

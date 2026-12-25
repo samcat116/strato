@@ -414,7 +414,10 @@ enum ManagedCephCluster {
         host.hostname = report.hostname
         host.address = report.optionalAddress
         host.network = report.optionalNetwork
-        host.orchestratorKey = report.optionalOrchestratorKey
+        // A host that failed may not have been able to tell.
+        if report.hasOrchestratorKey || report.optionalLastError == nil {
+            host.orchestratorKey = report.optionalOrchestratorKey
+        }
         host.lastError = report.optionalLastError
         host.observedAt = instant.date
         try await host.save(on: db)
