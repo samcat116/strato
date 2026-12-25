@@ -944,10 +944,26 @@ struct CephRBDStorageBackendTests {
         let backend = makeBackend(root: root, recorder: recorder)
         let volumes = (0...CephRBDStorageBackend.maximumAncestors + 1).map { _ in UUID().uuidString }
         var attachment = try await backend.createVolume(volumeId: volumes[0], sizeBytes: 1024, format: .raw)
-        for (source, target) in zip(volumes, volumes.dropFirst()) {
+        for (source, target) in zip(volumes, volumes.dropFirst().dropLast()) {
             attachment = try await backend.cloneVolume(
                 sourceVolumeId: source, sourceAttachment: attachment, targetVolumeId: target)
         }
+        let (deepest, copy) = (volumes[volumes.count - 2], volumes.last!)
+        // The first try is cut short after the copy, and before its source is free.
+        let unused = "volumes/project-a/strato-volume-\(deepest.lowercased())@strato-clone-\(copy.lowercased())"
+        await recorder.failUnprotectOnce(unused)
+        await #expect(throws: StorageBackendError.self) {
+            _ = try await backend.cloneVolume(
+                sourceVolumeId: deepest, sourceAttachment: attachment, targetVolumeId: copy)
+        }
+        #expect(try await backend.inspectVolume(volumeId: copy) == nil)
+        #expect(await recorder.snapshotNames().contains(unused))
+        _ = try await backend.cloneVolume(
+            sourceVolumeId: deepest, sourceAttachment: attachment, targetVolumeId: copy)
+        #expect(try await backend.inspectVolume(volumeId: copy) != nil)
+        // A full copy leaves nothing behind on a source that stays in use.
+        #expect(await !recorder.snapshotNames().contains(unused))
+        #expect(await !recorder.imageNames().contains("strato-clone-marker-\(copy.lowercased())"))
         // Only the last one would have had too many ancestors.
         let flattened = await recorder.invocations.map(\.arguments).filter { $0.contains("flatten") }
         #expect(flattened.map(\.last) == ["volumes/project-a/strato-clone-\(volumes.last!.lowercased())"])

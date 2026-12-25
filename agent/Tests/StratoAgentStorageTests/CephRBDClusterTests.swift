@@ -152,6 +152,8 @@ struct CephRBDClusterTests {
         }
         #expect(try lab.storedObjects(volumes[volumes.count - 2]) == 0)
         #expect(try lab.storedObjects(volumes[volumes.count - 1]) > 0)
+        #expect(
+            try !lab.images().contains("strato-clone-marker-\(volumes[volumes.count - 1].lowercased())"))
 
         for volume in volumes.dropLast() { try await agent.deleteVolume(volumeId: volume) }
         #expect(try await agent.listVolumes().count == 1)

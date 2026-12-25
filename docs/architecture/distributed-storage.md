@@ -446,7 +446,8 @@ goes, its marker is first renamed to `strato-released-marker-<target id>`. If th
 agent stops before it has removed the source's snapshot, the next deletion in the
 namespace finds that name and finishes. A clone with more than five
 ancestors is flattened before it appears, because krbd follows at most 16 and
-every ancestor takes space until its last clone is gone.
+every ancestor takes space until its last clone is gone. Such a full copy needs
+neither the source's snapshot nor the marker, so both are removed at once.
 
 During an upgrade, an agent from before STR-12 can't delete a volume that has
 clones. The deletion waits until the agent is upgraded or the clones are gone.

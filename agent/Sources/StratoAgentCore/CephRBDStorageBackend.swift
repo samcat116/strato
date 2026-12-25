@@ -374,7 +374,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         if try await imageExists(target) { return target }
         try await ensureCloneMarker(marker, sourceVolumeId: sourceVolumeId)
         if try await imageExists(staging) {
-            try await finishClone(staging: staging, target: target)
+            try await finishClone(staging: staging, target: target, marker: marker, volumeId: targetVolumeId)
             return target
         }
 
@@ -407,7 +407,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
             throw sanitizedFailure(
                 clone, operation: "rbd clone", error: StorageBackendError.cloneFailed)
         }
-        try await finishClone(staging: staging, target: target)
+        try await finishClone(staging: staging, target: target, marker: marker, volumeId: targetVolumeId)
         return target
     }
 
@@ -884,7 +884,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
                 rename, operation: "rbd clone marker rename", error: StorageBackendError.deleteFailed)
         }
         try await purgeAndRemoveImage(image, operation: operation)
-        try await releaseCloneSource(volumeId: volumeId)
+        try await releaseCloneSource(marker: released, volumeId: volumeId)
     }
 
     /// Removes the snapshots that no clone reads from, so that a retired image
@@ -924,6 +924,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
             for name in try await imageNames() where name.hasPrefix(Self.releasedMarkerImagePrefix) {
                 do {
                     try await releaseCloneSource(
+                        marker: attachment(image: name),
                         volumeId: String(name.dropFirst(Self.releasedMarkerImagePrefix.count)))
                 } catch {
                     logger.debug(
@@ -961,10 +962,9 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         return true
     }
 
-    /// Drops the snapshot that a deleted clone was made from.
-    private func releaseCloneSource(volumeId: String) async throws {
-        let marker = try attachment(
-            image: Self.temporaryImageName(prefix: Self.releasedMarkerImagePrefix, volumeId: volumeId))
+    /// Drops the snapshot that a clone was made from and no longer needs, and
+    /// then the marker that names its source.
+    private func releaseCloneSource(marker: DiskAttachment, volumeId: String) async throws {
         if let sourceId = try await cloneSourceVolumeId(from: marker) {
             // A source that was deleted has another name by now, and the sweep
             // of retired images takes its snapshots.
@@ -996,9 +996,19 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         }
     }
 
-    private func finishClone(staging: DiskAttachment, target: DiskAttachment) async throws {
-        if try await ancestorCount(of: staging) > Self.maximumAncestors {
+    private func finishClone(
+        staging: DiskAttachment, target: DiskAttachment, marker: DiskAttachment, volumeId: String
+    ) async throws {
+        let ancestors = try await ancestorCount(of: staging)
+        if ancestors > Self.maximumAncestors {
             try await flatten(staging, allowingAlreadyFlat: true)
+        }
+        if ancestors == 0 || ancestors > Self.maximumAncestors {
+            // A full copy doesn't read through the source's snapshot, which would
+            // only keep old data. This comes before the volume appears, because
+            // a clone that is cut short here is tried again. Then it has no
+            // ancestors any more.
+            try await releaseCloneSource(marker: marker, volumeId: volumeId)
         }
         try await publish(
             staging: staging, as: target, operation: "rbd clone publish",
@@ -1030,7 +1040,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
     /// creating the protected source snapshot. A later delete knows only the
     /// target id; this marker lets it clean that exact source snapshot without
     /// a namespace-wide scan, even after an agent crash or host move. It stays
-    /// for as long as the clone does.
+    /// for as long as the clone reads through that snapshot.
     private func ensureCloneMarker(
         _ marker: DiskAttachment, sourceVolumeId: String
     ) async throws {
