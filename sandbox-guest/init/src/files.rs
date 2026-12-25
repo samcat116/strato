@@ -465,7 +465,7 @@ struct Entry<'a> {
 /// to copy.
 fn walk(root: &Path, device: u64, mut visit: impl FnMut(Entry<'_>) -> Result<()>) -> Result<()> {
     let mut pending = vec![(PathBuf::new(), device)];
-    let mut linked: HashMap<(u64, u64), PathBuf> = HashMap::new();
+    let mut linked = LinkedFiles::default();
     while let Some((relative, device)) = pending.pop() {
         let directory = root.join(&relative);
         let children = match fs::read_dir(&directory) {
@@ -475,21 +475,24 @@ fn walk(root: &Path, device: u64, mut visit: impl FnMut(Entry<'_>) -> Result<()>
         for child in children {
             let name = relative.join(child.map_err(at(&directory))?.file_name());
             let path = root.join(&name);
-            let metadata = match fs::symlink_metadata(&path) {
+            let mut metadata = match fs::symlink_metadata(&path) {
                 Err(e) if vanished(&e) => continue,
                 other => other.map_err(at(&path))?,
             };
             let mut file = None;
-            let identity = (metadata.dev(), metadata.ino());
-            let link_to = linked.get(&identity).cloned();
+            let link_to = linked.find(&metadata);
             if metadata.is_file() && link_to.is_none() {
-                file = match open_without_waiting(&path) {
+                let opened = match open_without_waiting(&path) {
                     Err(e) if vanished(&e) => continue,
-                    other => Some(other.map_err(at(&path))?),
+                    other => other.map_err(at(&path))?,
                 };
-                if metadata.nlink() > 1 {
-                    linked.insert(identity, name.clone());
+                // Another file may have taken the name since.
+                metadata = opened.metadata().map_err(at(&path))?;
+                if !metadata.is_file() {
+                    continue;
                 }
+                linked.remember(&metadata, &name);
+                file = Some(opened);
             } else if metadata.is_dir() {
                 if metadata.dev() == device || holds_files(&path) {
                     pending.push((name.clone(), metadata.dev()));
@@ -507,6 +510,36 @@ fn walk(root: &Path, device: u64, mut visit: impl FnMut(Entry<'_>) -> Result<()>
         }
     }
     Ok(())
+}
+
+/// The names of files that have several, up to a limit. A file that is not
+/// remembered is sent again in full under its other names.
+#[derive(Default)]
+struct LinkedFiles {
+    names: HashMap<(u64, u64), PathBuf>,
+    bytes: usize,
+}
+
+impl LinkedFiles {
+    const MAX_BYTES: usize = if cfg!(test) { 4096 } else { 4 << 20 };
+    /// Roughly what an entry takes besides its name.
+    const ENTRY_BYTES: usize = 64;
+
+    fn find(&self, metadata: &Metadata) -> Option<PathBuf> {
+        if !metadata.is_file() || metadata.nlink() < 2 {
+            return None;
+        }
+        self.names.get(&(metadata.dev(), metadata.ino())).cloned()
+    }
+
+    fn remember(&mut self, metadata: &Metadata, name: &Path) {
+        let bytes = name.as_os_str().len() + Self::ENTRY_BYTES;
+        if metadata.nlink() > 1 && self.bytes + bytes <= Self::MAX_BYTES {
+            self.bytes += bytes;
+            self.names
+                .insert((metadata.dev(), metadata.ino()), name.to_path_buf());
+        }
+    }
 }
 
 /// Write an archive of everything under `root`, under names relative to it.
@@ -864,6 +897,42 @@ mod tests {
         expect_stored(&upload(&to.0, Format::Tar, None, &body.unwrap()), 4);
         let first = fs::metadata(to.at("a")).unwrap();
         assert_eq!((first.len(), first.nlink()), (5000, 3));
+    }
+
+    #[test]
+    fn too_many_hard_links_are_sent_as_copies() {
+        let (from, to) = (Scratch::new(), Scratch::new());
+        for number in 0..200 {
+            let name = from.at(&format!("{number}"));
+            fs::write(&name, format!("{number}")).unwrap();
+            fs::hard_link(&name, from.at(&format!("{number}-link"))).unwrap();
+        }
+        let (_, body) = download(&from.0);
+        expect_stored(&upload(&to.0, Format::Tar, None, &body.unwrap()), 400);
+        let mut linked = 0;
+        for number in 0..200 {
+            for name in [format!("{number}"), format!("{number}-link")] {
+                assert_eq!(to.text(&name), number.to_string());
+            }
+            linked += usize::from(fs::metadata(to.at(&format!("{number}"))).unwrap().nlink() == 2);
+        }
+        assert!((1..200).contains(&linked), "{linked} files are linked");
+    }
+
+    #[test]
+    fn a_replaced_file_does_not_stand_in_for_the_old_one() {
+        let dir = Scratch::new();
+        fs::write(dir.at("a"), "old").unwrap();
+        fs::hard_link(dir.at("a"), dir.at("b")).unwrap();
+        let before = fs::metadata(dir.at("a")).unwrap();
+        fs::write(dir.at("new"), "new").unwrap();
+        fs::rename(dir.at("new"), dir.at("a")).unwrap();
+        // What the walk remembers is what it opened, not what it had listed.
+        let mut linked = LinkedFiles::default();
+        let opened = open_without_waiting(&dir.at("a")).unwrap();
+        linked.remember(&opened.metadata().unwrap(), Path::new("a"));
+        assert_eq!(linked.find(&before), None);
+        assert_eq!(linked.find(&fs::metadata(dir.at("b")).unwrap()), None);
     }
 
     #[test]
