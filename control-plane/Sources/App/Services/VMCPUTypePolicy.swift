@@ -88,12 +88,14 @@ extension Agent {
     /// rules. Leaves out what comes and goes, such as free capacity and a
     /// connection. The identity daemon isn't part of the agent's model.
     fileprivate func isEquipped(for requirements: VMPlacementRequirements) -> Bool {
-        (requirements.architecture == nil || cpuArchitecture == requirements.architecture)
+        let burstable = requirements.resourceClass?.policy.kind == .burstable
+        return (requirements.architecture == nil || cpuArchitecture == requirements.architecture)
             && (!requirements.requiresVTPM || tpmCapable)
             && (!requirements.requiresVsock || supportsVsock)
             && (!requirements.requiresMetadataService || metadataServiceCapable)
             && (!requirements.requiresInterVMNetworking && requirements.siteID == nil
                 || networkCapability == NetworkCapability.overlay.protocolValue)
+            && (!burstable || BurstableHostEvidence.supports(.qemuVM, enforcement: resourceClassEnforcement ?? []))
     }
 }
 

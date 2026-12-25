@@ -206,6 +206,29 @@ final class VMCPUTypeTests {
         }
     }
 
+    @Test("A host that can't enforce burstable limits doesn't decide the default of a burstable VM")
+    func defaultNeedsBurstableSupport() async throws {
+        try await withLab { lab in
+            let requirements = VMPlacementRequirements(
+                cpu: 1, memory: 1 << 30, disk: 10 << 30, architecture: .x86_64,
+                resourceClass: try WorkloadResourceClassSnapshot(
+                    classID: WorkloadResourceClassSnapshot.burstableID, siteID: UUID(), revision: 1,
+                    policy: .burstable))
+            func defaultType() async throws -> VMCPUType {
+                try await VMCPUTypePolicy.defaultType(
+                    configured: .portable(.v3), for: requirements, agents: [lab.host], on: lab.app.db)
+            }
+            #expect(try await defaultType() == .host)
+            // Without any pressure report, which the scheduler waits for.
+            lab.host.resourceClassEnforcement = [
+                .init(
+                    backend: .qemuVM, controllersDelegated: true, stableOwnership: true,
+                    preExecutionEnforcement: true, effectiveReadback: true)
+            ]
+            #expect(try await defaultType() == .portable(.v3))
+        }
+    }
+
     @Test("Only someone who can read the project gets its CPU types")
     func listNeedsAProject() async throws {
         try await withLab { lab in
