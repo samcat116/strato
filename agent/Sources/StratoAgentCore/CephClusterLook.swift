@@ -70,12 +70,26 @@ struct CephClusterSettings {
         let pool_name: String
         let application_metadata: [String: [String: String]]?
     }
-    /// From `ceph auth ls`.
+    /// From `identitiesCommand`.
     struct Identity: Decodable {
         let entity: String
-        let key: String
+        let keyDigest: String
         let caps: [String: String]
     }
+
+    /// `ceph auth ls` prints the keys of the whole cluster. This leaves everything
+    /// but Strato's own identities in the container, and hashes their keys.
+    static let identitiesCommand = [
+        "python3", "-c",
+        """
+        import hashlib, json, subprocess
+        listing = subprocess.run(
+            ["ceph", "--connect-timeout", "20", "auth", "ls", "--format", "json"], check=True, stdout=subprocess.PIPE)
+        print(json.dumps([
+            {"entity": e["entity"], "caps": e["caps"], "keyDigest": hashlib.sha256(e["key"].encode()).hexdigest()}
+            for e in json.loads(listing.stdout)["auth_dump"] if e["entity"].startswith("\(DesiredCephClient.namePrefix)")]))
+        """,
+    ]
 
     /// By name, like `mon` and `osd.strato-node-1`.
     var services: [String: CephServiceSpec]
@@ -91,7 +105,7 @@ struct CephClusterSettings {
                 ["ceph", "orch", "ls", "--export", "--format", "json"],
                 ["ceph", "config", "get", "mon", "public_network"],
                 ["ceph", "osd", "pool", "ls", "detail", "--format", "json"],
-                ["ceph", "auth", "ls", "--format", "json"],
+                Self.identitiesCommand,
             ] + CephClusterWork.commands, fsid: fsid)
         let networks = String(decoding: output[1], as: UTF8.self).split { $0 == "," || $0.isWhitespace }
         return CephClusterSettings(

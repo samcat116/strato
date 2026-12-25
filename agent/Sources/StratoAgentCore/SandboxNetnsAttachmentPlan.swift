@@ -209,11 +209,15 @@ public struct SandboxNetnsAttachmentPlan: Sendable, Equatable {
         }
         namespaceSetup.append(ip(["-n", netnsName, "link", "set", tap, "up"], []))
 
-        // `replace` rather than `add` for idempotency. It also clears the qdisc's
-        // filters, which is why both qdiscs are established before either filter
-        // is installed.
+        // `replace` rather than `add` for idempotency. On a device that already
+        // has a clsact it changes nothing and keeps the filters.
         namespaceSetup.append(tc(["qdisc", "replace", "dev", vethPeer, "clsact"], []))
         namespaceSetup.append(tc(["qdisc", "replace", "dev", tap, "clsact"], []))
+        // A suspended sandbox keeps its namespace and veth, so on wake the peer
+        // still has the filter that points at the deleted TAP, and adding the
+        // new one would fail with "File exists". The TAP is always new. Without
+        // a filter this is a successful no-op.
+        namespaceSetup.append(tc(["filter", "del", "dev", vethPeer, "ingress"], []))
         // Both filters sit on the **ingress** hook. The TAP's ingress is where
         // frames written by the VMM appear, and the TAP's egress is what the VMM
         // reads; getting this backwards is the easy mistake and produces a NIC
