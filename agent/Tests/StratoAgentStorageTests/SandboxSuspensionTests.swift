@@ -221,12 +221,15 @@ struct SandboxSuspensionTests {
         #expect(reopened.reservesGuestMemory == (phase != .suspended))
         // Only a sandbox that is still suspended vouches for a generation
         // applied after its capture, such as the one that follows a failed wake.
-        let evidence = reopened.evidence(appliedGeneration: 9)
-        #expect((evidence == nil) == (phase == .capturing))
-        #expect(evidence.map { $0.generation == (phase == .suspended ? 9 : 7) } ?? true)
-        #expect(evidence.map { $0.vmmDestroyed == (phase == .suspended) } ?? true)
-        // A capture the reconciler has not recorded yet keeps its own number.
-        #expect(reopened.evidence(appliedGeneration: 6).map { $0.generation == 7 } ?? true)
+        if phase == .capturing {
+            #expect(reopened.evidence(appliedGeneration: 9) == nil)
+        } else {
+            let evidence = try #require(reopened.evidence(appliedGeneration: 9))
+            #expect(evidence.generation == (phase == .suspended ? 9 : 7))
+            #expect(evidence.vmmDestroyed == (phase == .suspended))
+            // A capture the reconciler has not recorded yet keeps its own number.
+            #expect(reopened.evidence(appliedGeneration: 6)?.generation == 7)
+        }
         #expect(
             reopened.mayReplayCheckpointWithoutGuest
                 == [.verified, .destroying, .suspended, .restoring].contains(phase))
