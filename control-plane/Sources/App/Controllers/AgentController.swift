@@ -1058,7 +1058,8 @@ struct AgentController: RouteCollection {
                 // A cluster that was created since the check above may have named this
                 // agent its storage controller.
                 try await Site.lockMembership(agent.$site.id, for: .update, on: db)
-                try await ManagedCephCluster.requireNotController(agent, before: "deregistering it", on: db)
+                try await ManagedCephCluster.requireNoPart(
+                    of: agent, before: "deregistering it", mayBeLost: true, on: db)
 
                 // Give up the designations the guard above allowed — only sites this
                 // agent was the last member of get here — so none is left pointing at
