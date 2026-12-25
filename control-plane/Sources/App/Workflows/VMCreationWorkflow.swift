@@ -506,15 +506,16 @@ enum VMCreationWorkflow {
                     }
 
                     if requestedCPUType == nil {
-                        let hosts = try await VMCPUTypePolicy.placementAgents(
-                            for: project, siteID: resolvedInterfaces.first?.network.$site.id, on: db)
+                        let siteID = resolvedInterfaces.first?.network.$site.id
+                        let hosts = try await VMCPUTypePolicy.placementAgents(for: project, siteID: siteID, on: db)
                         let poolMembers = bootPool.memberAgentIds
-                        vm.cpuType = VMCPUTypePolicy.defaultType(
+                        vm.cpuType = try await VMCPUTypePolicy.defaultType(
                             configured: req.application.controlPlaneConfiguration.defaultVMCPUType,
-                            for: SchedulerService.placementRequirements(for: vm, architecture: image.architecture),
+                            for: SchedulerService.placementRequirements(
+                                for: vm, architecture: image.architecture, siteID: siteID),
                             agents: hosts.filter { host in
                                 poolMembers.isEmpty || host.id.map { poolMembers.contains($0.uuidString) } == true
-                            })
+                            }, on: db)
                     }
 
                     // Firecracker has no NoCloud disk or another user-data

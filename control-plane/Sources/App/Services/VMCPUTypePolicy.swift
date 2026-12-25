@@ -35,8 +35,8 @@ enum VMCPUTypePolicy {
     /// Only a host that the VM could be placed on counts. The VM could
     /// otherwise get a type that none of its own hosts can run.
     static func defaultType(
-        configured: VMCPUType, for requirements: VMPlacementRequirements, agents: [Agent]
-    ) -> VMCPUType {
+        configured: VMCPUType, for requirements: VMPlacementRequirements, agents: [Agent], on db: any Database
+    ) async throws -> VMCPUType {
         do {
             try validate(
                 configured, hypervisor: requirements.hypervisorType, architecture: requirements.architecture,
@@ -44,7 +44,12 @@ enum VMCPUTypePolicy {
         } catch {
             return .host
         }
-        return usableDefault(configured, offered: offeredTypes(by: agents.filter { $0.isEquipped(for: requirements) }))
+        var equipped = agents.filter { $0.isEquipped(for: requirements) }
+        if requirements.requiresVMGuestIdentity {
+            let capable = try await WorkloadPlacementService.vmGuestIdentityAgents(on: db)
+            equipped.removeAll { $0.id.map(capable.contains) != true }
+        }
+        return usableDefault(configured, offered: offeredTypes(by: equipped))
     }
 
     /// The hosts that can get a project's VMs: those of the site its networks
@@ -79,13 +84,16 @@ enum VMCPUTypePolicy {
 }
 
 extension Agent {
-    /// Whether the host has the equipment a VM needs. Leaves out what comes and
-    /// goes, such as free capacity and a connection, which the scheduler checks.
+    /// Whether the host has the equipment a QEMU VM needs, by the scheduler's
+    /// rules. Leaves out what comes and goes, such as free capacity and a
+    /// connection. The identity daemon isn't part of the agent's model.
     fileprivate func isEquipped(for requirements: VMPlacementRequirements) -> Bool {
         (requirements.architecture == nil || cpuArchitecture == requirements.architecture)
             && (!requirements.requiresVTPM || tpmCapable)
             && (!requirements.requiresVsock || supportsVsock)
             && (!requirements.requiresMetadataService || metadataServiceCapable)
+            && (!requirements.requiresInterVMNetworking && requirements.siteID == nil
+                || networkCapability == NetworkCapability.overlay.protocolValue)
     }
 }
 

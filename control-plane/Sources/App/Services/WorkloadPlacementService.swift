@@ -514,7 +514,7 @@ actor WorkloadPlacementService {
                 .all()
             async let groupedCounts = runningVMCountsFromDatabase(on: db)
             async let clusterInstant = ClusterClock.read(on: db)
-            async let identityCapable = vmGuestIdentityAgents(on: db)
+            async let identityCapable = Self.vmGuestIdentityAgents(on: db)
             let (agents, runningVMCounts, instant, identityAgentIDs) = try await (
                 onlineAgents, groupedCounts, clusterInstant, identityCapable
             )
@@ -579,7 +579,7 @@ actor WorkloadPlacementService {
     }
 
     /// The agents that offer to install the identity daemon in a VM.
-    private func vmGuestIdentityAgents(on db: any Database) async throws -> Set<UUID> {
+    static func vmGuestIdentityAgents(on db: any Database) async throws -> Set<UUID> {
         guard let sql = db as? SQLDatabase else {
             throw Abort(.internalServerError, reason: "Scheduler placement requires an SQL database")
         }

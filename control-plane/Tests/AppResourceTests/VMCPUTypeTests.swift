@@ -97,7 +97,8 @@ final class VMCPUTypeTests {
             try await builder.createNetwork(name: "default", project: fixture.project)
             let image = try await builder.createImage(project: fixture.project, uploadedBy: fixture.user)
             let host = try await builder.createAgent(
-                named: "host", architecture: .x86_64, metadataServiceCapable: true, lastHeartbeat: Date(),
+                named: "host", architecture: .x86_64, networkCapability: .overlay, metadataServiceCapable: true,
+                lastHeartbeat: Date(),
                 siteID: try await builder.placementSite(for: fixture.project).requireID(),
                 organizationScope: .organization(try fixture.organization.requireID()))
             let lab = Lab(app: app, builder: builder, fixture: fixture, image: image, host: host)
@@ -159,7 +160,8 @@ final class VMCPUTypeTests {
             for (name, scope) in [("other-tenant", foreign), ("other-site", own)] {
                 let site = try await lab.builder.createSite(name: name, organizationScope: scope)
                 _ = try await lab.builder.createAgent(
-                    named: name, architecture: .x86_64, hypervisors: v3, metadataServiceCapable: true,
+                    named: name, architecture: .x86_64, hypervisors: v3, networkCapability: .overlay,
+                    metadataServiceCapable: true,
                     lastHeartbeat: Date(),
                     siteID: try site.requireID(), organizationScope: scope)
                 try await lab.expectCreated(nil, as: .host)
@@ -179,6 +181,28 @@ final class VMCPUTypeTests {
             try await lab.host.save(on: lab.app.db)
             let withTPM = try #require(try await lab.create(nil, tpm: true))
             #expect(withTPM.cpuType == .portable(.v3))
+            lab.host.networkCapability = NetworkCapability.userMode.protocolValue
+            try await lab.host.save(on: lab.app.db)
+            try await lab.expectCreated(nil, as: .host)
+        }
+    }
+
+    @Test("A host whose agent predates the identity daemon doesn't decide the default of a VM that has it")
+    func defaultNeedsTheIdentityDaemon() async throws {
+        try await withLab { lab in
+            let requirements = VMPlacementRequirements(
+                cpu: 1, memory: 1 << 30, disk: 10 << 30, architecture: .x86_64, requiresVMGuestIdentity: true)
+            func defaultType() async throws -> VMCPUType {
+                try await VMCPUTypePolicy.defaultType(
+                    configured: .portable(.v3), for: requirements, agents: [lab.host], on: lab.app.db)
+            }
+            #expect(try await defaultType() == .host)
+            let sql = try #require(lab.app.db as? any SQLDatabase)
+            let capabilities = "[\"\(AgentProtocolCompatibility.vmGuestIdentity)\"]"
+            try await sql.raw(
+                "UPDATE agents SET protocol_capabilities = \(bind: capabilities)::json WHERE id = \(bind: lab.host.requireID())"
+            ).run()
+            #expect(try await defaultType() == .portable(.v3))
         }
     }
 
