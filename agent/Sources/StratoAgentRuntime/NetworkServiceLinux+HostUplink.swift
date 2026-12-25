@@ -110,6 +110,7 @@ extension NetworkServiceLinux {
                 "Changed this host's uplink", metadata: ["commands": .string(plan.ovsArguments.joined(separator: " "))])
         }
         hostUplinkBridge = plan.bridge
+        hostUplinkLinks = plan.routed == nil ? [] : plan.uplinkDevices
         for card in plan.cardsUp { try await run("ip", ["link", "set", "dev", card, "up"]) }
         for card in plan.cardsDown { try await run("ip", ["link", "set", "dev", card, "down"]) }
         if let bridge = plan.bridge, plan.problem == nil || plan.routed != nil {
@@ -276,6 +277,22 @@ extension NetworkServiceLinux {
             return routing.ownAddresses(bridge: hostUplinkBridge ?? hostUplink?.bridge ?? uplinkConfig?.bridge)
         } catch {
             logger.warning("Can't read this host's addresses", metadata: ["error": .string("\(error)")])
+            return nil
+        }
+    }
+
+    func hostNetworkUse() async -> HostNetworkUse? {
+        do {
+            let routing = try await observeRouting(guestDevices: [])
+            let bridges = try await observeBridges().flatMap { bridge in
+                bridge.ports.flatMap(\.interfaces).map { ($0.name, bridge.name) }
+            }
+            return HostNetworkUse(
+                routing: routing, bridges: Dictionary(bridges, uniquingKeysWith: { first, _ in first }),
+                uplinkDevices: Set(hostUplinkLinks.isEmpty ? [hostUplinkBridge].compactMap { $0 } : hostUplinkLinks),
+                tunnelAddress: try? await overlayAddress())
+        } catch {
+            logger.warning("Can't read how this host uses its network", metadata: ["error": .string("\(error)")])
             return nil
         }
     }

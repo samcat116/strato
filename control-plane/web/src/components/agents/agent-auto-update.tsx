@@ -4,15 +4,15 @@ import { formatDateTime } from "@/lib/format-time";
 
 import { errorMessage } from "@/lib/errors";
 
-import { Loader2, RefreshCw, AlertTriangle, PauseCircle, XCircle } from "lucide-react";
+import { Loader2, AlertTriangle, PauseCircle, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { useCancelAgentUpdate, usePatchAgent } from "@/lib/hooks";
 import type { Agent } from "@/types/api";
+import { PageSection } from "./detail-rows";
 
-interface AgentAutoUpdateCardProps {
+interface AgentAutoUpdateProps {
   agent: Agent;
 }
 
@@ -26,7 +26,7 @@ interface AgentAutoUpdateCardProps {
  * The in-flight/blocked/failed status below is shown for manually requested
  * updates too — since STR-145 the Update button assigns the same field.
  */
-export function AgentAutoUpdateCard({ agent }: AgentAutoUpdateCardProps) {
+export function AgentAutoUpdate({ agent }: AgentAutoUpdateProps) {
   const patchAgent = usePatchAgent();
   const cancelUpdate = useCancelAgentUpdate();
 
@@ -53,33 +53,33 @@ export function AgentAutoUpdateCard({ agent }: AgentAutoUpdateCardProps) {
   };
 
   return (
-    <Card className="bg-card border-border">
-      <CardHeader className="pb-3">
-        <div className="flex items-center justify-between">
-          <CardTitle className="text-lg font-semibold text-foreground flex items-center gap-2">
-            <RefreshCw className="h-5 w-5" />
-            Auto-update
-            {agent.autoUpdate ? (
-              <Badge className="bg-success">Enabled</Badge>
-            ) : (
-              <Badge variant="secondary" className="bg-muted">
-                Disabled
-              </Badge>
-            )}
-          </CardTitle>
-          <Button
-            variant="outline"
-            size="sm"
-            className="border-input"
-            onClick={() => toggle(!agent.autoUpdate)}
-            disabled={patchAgent.isPending}
-          >
-            {patchAgent.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
-            {agent.autoUpdate ? "Disable" : "Enable"}
-          </Button>
-        </div>
-      </CardHeader>
-      <CardContent className="space-y-3 text-sm">
+    <PageSection
+      title={
+        <>
+          Auto-update
+          {agent.autoUpdate ? (
+            <Badge className="bg-success">Enabled</Badge>
+          ) : (
+            <Badge variant="secondary" className="bg-muted">
+              Disabled
+            </Badge>
+          )}
+        </>
+      }
+      actions={
+        <Button
+          variant="outline"
+          size="sm"
+          className="border-input"
+          onClick={() => toggle(!agent.autoUpdate)}
+          disabled={patchAgent.isPending}
+        >
+          {patchAgent.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
+          {agent.autoUpdate ? "Disable" : "Enable"}
+        </Button>
+      }
+    >
+      <div className="space-y-3 border-t border-border pt-3 text-sm">
         <p className="text-muted-foreground">
           Enrolled agents are updated to the deployment&apos;s target version by the
           control plane, one agent at a time, each waiting for the previous one to
@@ -140,7 +140,7 @@ export function AgentAutoUpdateCard({ agent }: AgentAutoUpdateCardProps) {
             </p>
           </div>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </PageSection>
   );
 }

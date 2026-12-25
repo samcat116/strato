@@ -1,51 +1,61 @@
 "use client";
 
-import { formatDate, formatDateTime, formatTime } from "@/lib/format-time";
-
 import {
-  Cpu,
-  HardDrive,
-  MemoryStick,
-  Clock,
-  Activity,
-} from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  DetailGrid,
   DetailPageHeader,
   DetailPageLoading,
   DetailPageMissing,
   DetailPageShell,
-  StatCard,
 } from "@/components/ui/detail-page-shell";
 import { Badge } from "@/components/ui/badge";
 import { DetailQueryError } from "@/components/ui/detail-query-error";
 import { AgentUpdateAction } from "@/components/agents/agent-update-action";
-import { AgentAutoUpdateCard } from "@/components/agents/agent-auto-update";
-import { AgentWorkloadSafetyCard } from "@/components/agents/agent-workload-safety";
-import { AgentHostInfoCard } from "@/components/agents/agent-host-info-card";
+import { AgentAutoUpdate } from "@/components/agents/agent-auto-update";
+import { AgentWorkloadSafety } from "@/components/agents/agent-workload-safety";
 import { AgentStatusBadge } from "./agent-status-badge";
 import { AgentForceOfflineAction } from "@/components/agents/agent-force-offline-action";
 import { AgentRemoveAction } from "@/components/agents/agent-remove-action";
 import { AgentRenewCredentialsAction } from "@/components/agents/agent-renew-credentials-action";
 import { AgentResumeNotice } from "@/components/agents/agent-resume-notice";
 import { AgentSiteField } from "@/components/agents/agent-site-field";
-import { formatCapacity } from "@/lib/format-bytes";
-import { useAgent, useVMs } from "@/lib/hooks";
+import {
+  DetailRow,
+  DetailRows,
+  PageSection,
+} from "@/components/agents/detail-rows";
+import { HostDrawing, HostNetworking } from "@/components/agents/host-drawing";
+import {
+  formatDateTime,
+  formatDuration,
+  formatRelative,
+} from "@/lib/format-time";
+import { useAgent } from "@/lib/hooks";
+import type { Agent } from "@/types/api";
+
+function processor(agent: Agent): string {
+  const { cpuModel, physicalCoreCount, logicalCoreCount } = agent.hostInfo ?? {};
+  const cores = [
+    physicalCoreCount != null && `${physicalCoreCount} physical`,
+    logicalCoreCount != null && `${logicalCoreCount} logical`,
+  ].filter(Boolean);
+  return [
+    cpuModel,
+    cores.length > 0 && `${cores.join(", ")} cores`,
+    agent.architecture,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+function boot(bootTime: string | null | undefined): string | undefined {
+  if (!bootTime) return undefined;
+  const seconds = (Date.now() - Date.parse(bootTime)) / 1000;
+  return seconds >= 0
+    ? `${formatDateTime(bootTime)}, up ${formatDuration(seconds)}`
+    : formatDateTime(bootTime);
+}
 
 export function AgentDetailPage({ agentId: id }: { agentId: string }) {
   const { data: agent, isLoading, error, refetch } = useAgent(id);
-  // Guest-reported memory usage (virtio-balloon, issue #567), aggregated over
-  // this agent's VMs that are visible in the current org and reporting stats.
-  const { data: vms } = useVMs();
-  const agentVMs = (vms ?? []).filter((vm) => vm.hypervisorId === id);
-  const reportingVMs = agentVMs.filter(
-    (vm) => vm.guestMemoryUsedBytes != null
-  );
-  const guestUsedBytes = reportingVMs.reduce(
-    (sum, vm) => sum + (vm.guestMemoryUsedBytes ?? 0),
-    0
-  );
   const capabilityLabels = [
     ...agent?.hypervisors
       .filter((hypervisor) => hypervisor.available)
@@ -102,9 +112,9 @@ export function AgentDetailPage({ agentId: id }: { agentId: string }) {
         badge={
           <AgentStatusBadge status={agent.isOnline ? "online" : "offline"} />
         }
-        description={agent.hostname}
+        description={`${agent.hostname}, ${agent.lastHeartbeat ? `last heartbeat ${formatRelative(agent.lastHeartbeat)}` : "no heartbeat yet"}`}
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <AgentRemoveAction agent={agent} />
             <AgentForceOfflineAction agent={agent} />
             <AgentRenewCredentialsAction agent={agent} />
@@ -115,75 +125,24 @@ export function AgentDetailPage({ agentId: id }: { agentId: string }) {
 
       <AgentResumeNotice agent={agent} />
 
-      {/* Resources */}
-      <DetailGrid>
-        <StatCard title="CPU" icon={<Cpu className="h-4 w-4" />}>
-            <div className="text-xl font-bold text-foreground">
-              {agent.resources.availableCPU} / {agent.resources.totalCPU}
-            </div>
-            <p className="text-sm text-muted-foreground">cores available</p>
-        </StatCard>
-        <StatCard title="Memory" icon={<MemoryStick className="h-4 w-4" />}>
-            <div className="text-xl font-bold text-foreground">
-              {formatCapacity(agent.resources.availableMemory)}
-            </div>
-            <p className="text-sm text-muted-foreground">
-              of {formatCapacity(agent.resources.totalMemory)} available
-            </p>
-            <p className="text-sm text-muted-foreground">
-              {formatCapacity(
-                agent.resources.totalMemory - agent.resources.availableMemory
-              )}{" "}
-              committed to VMs
-            </p>
-            {reportingVMs.length > 0 && (
-              <p className="text-sm text-muted-foreground">
-                {formatCapacity(guestUsedBytes)} used in guests (
-                {reportingVMs.length}/{agentVMs.length} VMs reporting)
-              </p>
-            )}
-        </StatCard>
-        <StatCard title="Disk" icon={<HardDrive className="h-4 w-4" />}>
-            <div className="text-xl font-bold text-foreground">
-              {formatCapacity(agent.resources.physicalFreeDisk)}
-            </div>
-            <p className="text-sm text-muted-foreground">
-              of {formatCapacity(agent.resources.totalDisk)} physically available
-            </p>
-            <p className="text-sm text-muted-foreground">
-              {formatCapacity(agent.resources.availableDisk)} available for new commitments
-            </p>
-        </StatCard>
-        <StatCard title="Last Heartbeat" icon={<Clock className="h-4 w-4" />}>
-            <div className="text-sm font-medium text-foreground">
-              {agent.lastHeartbeat
-                ? formatDate(agent.lastHeartbeat)
-                : "Never"}
-            </div>
-            <p className="text-sm text-muted-foreground">
-              {agent.lastHeartbeat
-                ? formatTime(agent.lastHeartbeat)
-                : "-"}
-            </p>
-        </StatCard>
-      </DetailGrid>
+      {/* Workloads held or teardowns refused (STR-98); renders nothing normally */}
+      <AgentWorkloadSafety agent={agent} />
 
-      {/* Details */}
-      <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle className="text-lg font-semibold text-foreground">
-            Details
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid grid-cols-2 gap-4 text-sm">
-            <div>
-              <p className="text-muted-foreground">ID</p>
-              <p className="text-foreground font-mono">{agent.id}</p>
-            </div>
-            <div>
-              <p className="text-muted-foreground">Version</p>
-              <p className="text-foreground flex items-center gap-2">
+      <HostDrawing agent={agent} />
+
+      <div className="grid gap-x-12 gap-y-8 pt-4 lg:grid-cols-2">
+        <div className="min-w-0 space-y-8">
+          <HostNetworking agent={agent} />
+          <AgentAutoUpdate agent={agent} />
+        </div>
+
+        <PageSection title="Details">
+          <DetailRows>
+            <DetailRow label="ID">
+              <span className="font-mono text-xs/5">{agent.id}</span>
+            </DetailRow>
+            <DetailRow label="Version">
+              <span className="flex flex-wrap items-center gap-2">
                 {agent.version}
                 {agent.updateAvailable && (
                   <Badge
@@ -195,56 +154,47 @@ export function AgentDetailPage({ agentId: id }: { agentId: string }) {
                       : "Update available"}
                   </Badge>
                 )}
-              </p>
-            </div>
-            <div>
-              <p className="text-muted-foreground">Hostname</p>
-              <p className="text-foreground">{agent.hostname}</p>
-            </div>
-            <div>
-              <p className="text-muted-foreground">Registered</p>
-              <p className="text-foreground">
-                {agent.createdAt ? formatDateTime(agent.createdAt) : "Unknown"}
-              </p>
-            </div>
-            <AgentSiteField agent={agent} />
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Workloads held or teardowns refused (STR-98); renders nothing normally */}
-      <AgentWorkloadSafetyCard agent={agent} />
-
-      {/* Host hardware / platform / OS details */}
-      <AgentHostInfoCard agent={agent} />
-
-      {/* Auto-update (issue #434) */}
-      <AgentAutoUpdateCard agent={agent} />
-
-      {/* Typed capabilities */}
-      {capabilityLabels.length > 0 && (
-        <Card className="bg-card border-border">
-          <CardHeader>
-            <CardTitle className="text-lg font-semibold text-foreground flex items-center gap-2">
-              <Activity className="h-5 w-5" />
-              Capabilities
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="flex flex-wrap gap-2">
-              {capabilityLabels.map((capability) => (
-                <Badge
-                  key={capability}
-                  variant="outline"
-                  className="border-input text-foreground/80"
-                >
-                  {capability}
-                </Badge>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      )}
+              </span>
+            </DetailRow>
+            <DetailRow label="Registered">
+              {agent.createdAt ? formatDateTime(agent.createdAt) : "Unknown"}
+            </DetailRow>
+            <DetailRow label="Site">
+              <AgentSiteField agent={agent} />
+            </DetailRow>
+            <DetailRow label="Machine">{agent.hostInfo?.machineModel}</DetailRow>
+            <DetailRow label="Processor">{processor(agent)}</DetailRow>
+            <DetailRow label="System">
+              {[
+                agent.hostInfo?.osName ?? agent.operatingSystem,
+                agent.hostInfo?.kernelVersion &&
+                  `kernel ${agent.hostInfo.kernelVersion}`,
+              ]
+                .filter(Boolean)
+                .join(", ")}
+            </DetailRow>
+            <DetailRow label="Started">
+              {boot(agent.hostInfo?.bootTime)}
+            </DetailRow>
+            <DetailRow label="Capabilities">
+              {capabilityLabels.length > 0 && (
+                <ul className="flex flex-wrap gap-1.5">
+                  {capabilityLabels.map((capability) => (
+                    <li key={capability}>
+                      <Badge
+                        variant="outline"
+                        className="border-input text-foreground/80"
+                      >
+                        {capability}
+                      </Badge>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </DetailRow>
+          </DetailRows>
+        </PageSection>
+      </div>
     </DetailPageShell>
   );
 }

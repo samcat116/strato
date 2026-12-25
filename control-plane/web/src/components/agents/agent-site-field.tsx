@@ -89,9 +89,8 @@ export function AgentSiteField({ agent }: { agent: Agent }) {
     site.id.toLowerCase() === agent.siteId.toLowerCase();
 
   return (
-    <div>
-      <p className="text-muted-foreground">Site</p>
-      <p className="flex items-center gap-2 text-foreground">
+    <>
+      <span className="flex items-center gap-2">
         {sites.find(isCurrent)?.name ?? agent.siteId}
         {permissions.manage && (
           <Button
@@ -103,7 +102,7 @@ export function AgentSiteField({ agent }: { agent: Agent }) {
             Change
           </Button>
         )}
-      </p>
+      </span>
       {moving && (
         <MoveAgentDialog
           agent={agent}
@@ -111,6 +110,6 @@ export function AgentSiteField({ agent }: { agent: Agent }) {
           onClose={() => setMoving(false)}
         />
       )}
-    </div>
+    </>
   );
 }

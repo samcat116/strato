@@ -95,7 +95,7 @@ struct StratoClientTests {
                 declared.insert(operation)
             }
         }
-        #expect(declared.count == 34)
+        #expect(declared.count == 35)
         #expect(IdempotencyKeyMiddleware.supportedOperationIDs == declared)
     }
 

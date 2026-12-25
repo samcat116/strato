@@ -129,6 +129,10 @@ struct IdempotencyMiddleware: AsyncMiddleware {
             guard let accepted else {
                 throw Abort(.internalServerError, reason: "The idempotency response is unsupported")
             }
+            // A batch of forks: the claim names only the first of them.
+            if request.url.path.hasSuffix("/fork"), let body = claim.responseBody {
+                return try await SandboxCreationWorkflow.replayForkBatch(body: body, req: request)
+            }
             guard let sandbox = try await Sandbox.find(resourceID, on: request.db) else {
                 return try cachedResponse(from: claim)
             }
