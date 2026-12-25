@@ -188,7 +188,6 @@ enum ManagedCephCluster {
         cluster.convergenceDeadline = instant.date.addingTimeInterval(convergenceBudget)
     }
 
-    /// Refuses to let go of an agent whose host the cluster depends on.
     /// Refuses to forget a cluster that still knows identities of projects whose
     /// access was removed: they would work for good. Without a storage controller
     /// that can take them away, waiting is of no use.
@@ -203,6 +202,7 @@ enum ManagedCephCluster {
             reason: "Ceph is still removing the credentials of projects that lost their access. Try again in a minute")
     }
 
+    /// Refuses to let go of an agent whose host the cluster depends on.
     static func requireNotController(_ agent: Agent, before action: String, on db: any Database) async throws {
         let clusters = try await CephCluster.query(on: db)
             .filter(\.$storageControllerAgent.$id == agent.requireID()).count()

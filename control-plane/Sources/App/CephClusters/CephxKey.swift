@@ -13,9 +13,13 @@ struct CephxKey {
         let seconds = UInt32(now.timeIntervalSince1970)
         let secret = SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }
         var data = Data()
-        for field in [UInt16(1).littleEndian] { withUnsafeBytes(of: field) { data.append(contentsOf: $0) } }
-        for field in [seconds.littleEndian, UInt32(0)] { withUnsafeBytes(of: field) { data.append(contentsOf: $0) } }
-        withUnsafeBytes(of: UInt16(secret.count).littleEndian) { data.append(contentsOf: $0) }
+        func append(_ field: some FixedWidthInteger) {
+            withUnsafeBytes(of: field.littleEndian) { data.append(contentsOf: $0) }
+        }
+        append(UInt16(1))
+        append(seconds)
+        append(UInt32(0))
+        append(UInt16(secret.count))
         text = (data + secret).base64EncodedString()
     }
 
