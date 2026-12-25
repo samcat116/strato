@@ -1,13 +1,16 @@
 import Foundation
 import NIOConcurrencyHelpers
+import NIOCore
 
 /// What a client has sent to its exec session and the agent has not taken yet.
 ///
 /// Input for an agent on another replica waits for that replica to acknowledge
 /// each message, so a client can send faster than the agent takes it. Frames
-/// that wait are joined, which lets the sender catch up. What can't be joined
-/// away is bounded like the output of a session: dropping input would corrupt
-/// it, so a client that overruns the limit loses its session.
+/// that wait next to each other are joined, which lets the sender catch up.
+/// They are never reordered: a terminal application has to see a key press at
+/// the window size it was typed under. What can't be joined away is bounded
+/// like the output of a session: dropping input would corrupt it, so a client
+/// that overruns the limit loses its session.
 final class ExecInputQueue: Sendable {
     enum Item: Equatable {
         case data(Data)
@@ -25,11 +28,13 @@ final class ExecInputQueue: Sendable {
     /// The most a guest accepts in one message.
     static let messageBytes = 64 * 1024
 
+    /// What a waiting resize or end of input counts toward the limit, so that
+    /// a client can't grow the queue with messages that carry no input.
+    static let controlBytes = 64
+
     private struct State {
-        var chunks: [Data] = []
+        var items = CircularBuffer<Item>()
         var bytes = 0
-        var resize: (rows: Int, cols: Int)?
-        var eof = false
         /// The reader was told and has not found the queue empty since.
         var awake = false
         var closed = false
@@ -50,37 +55,42 @@ final class ExecInputQueue: Sendable {
     func append(_ data: Data) -> Admission {
         state.withLockedValue { state in
             guard !state.closed, !data.isEmpty else { return .queued }
-            guard data.count <= admission.limits.sessionBytes - state.bytes, admission.reserveBytes(data.count) else {
-                return .overflow
-            }
-            state.bytes += data.count
+            guard reserve(data.count, in: &state) else { return .overflow }
             var rest = data[...]
-            if let last = state.chunks.last, last.count < Self.messageBytes {
+            if case .data(var last) = state.items.last, last.count < Self.messageBytes {
+                state.items.removeLast()
                 let joined = rest.prefix(Self.messageBytes - last.count)
-                state.chunks[state.chunks.count - 1].append(joined)
+                last.append(joined)
+                state.items.append(.data(last))
                 rest = rest.dropFirst(joined.count)
             }
             while !rest.isEmpty {
-                state.chunks.append(Data(rest.prefix(Self.messageBytes)))
+                state.items.append(.data(Data(rest.prefix(Self.messageBytes))))
                 rest = rest.dropFirst(Self.messageBytes)
             }
             return state.wake()
         }
     }
 
-    /// Only the latest size matters, so it replaces one that still waits.
+    /// Replaces a size that still waits, unless input was sent in between.
     func resize(rows: Int, cols: Int) -> Admission {
         state.withLockedValue { state in
             guard !state.closed else { return .queued }
-            state.resize = (rows, cols)
+            if case .resize = state.items.last {
+                state.items.removeLast()
+            } else {
+                guard reserve(Self.controlBytes, in: &state) else { return .overflow }
+            }
+            state.items.append(.resize(rows: rows, cols: cols))
             return state.wake()
         }
     }
 
     func appendEOF() -> Admission {
         state.withLockedValue { state in
-            guard !state.closed else { return .queued }
-            state.eof = true
+            guard !state.closed, state.items.last != .eof else { return .queued }
+            guard reserve(Self.controlBytes, in: &state) else { return .overflow }
+            state.items.append(.eof)
             return state.wake()
         }
     }
@@ -88,23 +98,25 @@ final class ExecInputQueue: Sendable {
     /// The next message for the agent, or nil until the next `wake`.
     func next() -> Item? {
         state.withLockedValue { state in
-            if let size = state.resize {
-                state.resize = nil
-                return .resize(rows: size.rows, cols: size.cols)
+            guard let item = state.items.popFirst() else {
+                state.awake = false
+                return nil
             }
-            if !state.chunks.isEmpty {
-                let chunk = state.chunks.removeFirst()
-                state.bytes -= chunk.count
-                admission.releaseBytes(chunk.count)
-                return .data(chunk)
-            }
-            if state.eof {
-                state.eof = false
-                return .eof
-            }
-            state.awake = false
-            return nil
+            let bytes =
+                switch item {
+                case .data(let data): data.count
+                case .resize, .eof: Self.controlBytes
+                }
+            state.bytes -= bytes
+            admission.releaseBytes(bytes)
+            return item
         }
+    }
+
+    private func reserve(_ bytes: Int, in state: inout State) -> Bool {
+        guard bytes <= admission.limits.sessionBytes - state.bytes, admission.reserveBytes(bytes) else { return false }
+        state.bytes += bytes
+        return true
     }
 
     /// Drop what waits and accept nothing more. After a message that may not
