@@ -799,6 +799,9 @@ final class IAMAuthorizerBackstopTests {
         #expect(
             action("/api/sandboxes/\(id)/snapshots/\(id)", .DELETE, sandboxes)
                 == "sandbox:snapshot")
+        // A fork only reads its source; creating is checked on the project.
+        #expect(action("/api/sandboxes/\(id)/snapshots/\(id)/fork", .POST, sandboxes) == "sandbox:read")
+        #expect(action("/api/sandboxes/\(id)/snapshots/\(id)/restore", .POST, sandboxes) == "sandbox:snapshot")
         #expect(action("/api/vms/\(id)", .DELETE, vms) == "vm:delete")
         #expect(action("/api/sandboxes/\(id)", .DELETE, sandboxes) == "sandbox:delete")
     }

@@ -41,7 +41,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
     private static let exportStallTimeout: Duration = .seconds(1800)
     /// The protected snapshot that an image base's clones are made from.
     static let imageBaseSnapshot = "strato-base"
-    /// Format 2 clones give the clone and its parent the `operations` feature,
+    /// Format 2 clones give the clone and its parent `operations` features,
     /// which `validatedImageSize` refuses. A cluster chooses them by itself once
     /// `require-min-compat-client` is mimic or later.
     private static let cloneFormatArguments = ["--rbd-default-clone-format", "1"]
@@ -355,9 +355,28 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         let disk = try attachment(volumeId: volumeId)
         let snapshot = try Self.snapshotName(snapshotId: snapshotId)
         let result = try await runRBD(["snap", "rm", "\(coordinate(for: disk))@\(snapshot)"])
-        if result.terminationStatus != 0, !Self.isNotFound(result) {
+        guard result.terminationStatus != 0 else { return }
+        guard Self.isNotFound(result) else {
             throw sanitizedFailure(
                 result, operation: "rbd snap rm", error: StorageBackendError.snapshotFailed)
+        }
+        try await finishSnapshotRemoval(snapshot, of: disk)
+    }
+
+    /// Frees what a stopped `rbd snap rm` left.
+    ///
+    /// `rbd` first moves the snapshot to the image's trash and then frees its
+    /// objects. If it stops in between, the name is gone but the space is not.
+    private func finishSnapshotRemoval(_ snapshot: String, of image: DiskAttachment) async throws {
+        for leftover in try await snapshots(of: image, includingTrash: true) ?? []
+        where leftover.trashedName == snapshot {
+            let remove = try await runRBD([
+                "snap", "rm", "--snap-id", String(leftover.id), coordinate(for: image),
+            ])
+            guard remove.terminationStatus == 0 || Self.isNotFound(remove) else {
+                throw sanitizedFailure(
+                    remove, operation: "rbd snap rm", error: StorageBackendError.snapshotFailed)
+            }
         }
     }
 
@@ -408,10 +427,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         // `rbd` can only compare a snapshot with an earlier one, and two that
         // were asked for at the same time may have been taken in either order.
         let baseName = try baseSnapshotId.map(Self.snapshotName(snapshotId:))
-        let base = snapshots.first { candidate in
-            guard candidate.name == baseName, let taken = candidate.id, let until = snapshot.id else { return false }
-            return taken < until
-        }
+        let base = snapshots.first { $0.name == baseName && $0.id < snapshot.id }
 
         let directory = try emptyStagingDirectory("strato-rbd-export-\(snapshotId.lowercased())")
         defer { try? FileManager.default.removeItem(atPath: directory) }
@@ -1324,19 +1340,32 @@ public actor CephRBDStorageBackend: CephStorageBackend {
     }
 
     private struct SnapshotListing: Decodable {
+        struct Namespace: Decodable {
+            let type: String
+            let original_name: String?
+        }
+
         /// Counts up with every snapshot in the pool.
-        let id: Int64?
+        let id: Int64
         let name: String
         let size: Int64
         /// `rbd` prints the string "true" or "false".
         let protected: String?
 
+        /// Listed only together with the trash.
+        let namespace: Namespace?
+
         var isProtected: Bool { protected == "true" }
+        /// The name that a snapshot in the trash had before.
+        var trashedName: String? { namespace?.type == "trash" ? namespace?.original_name : nil }
     }
 
     /// Nil when the image does not exist.
-    private func snapshots(of image: DiskAttachment) async throws -> [SnapshotListing]? {
-        let result = try await runRBD(["snap", "ls", coordinate(for: image), "--format", "json"])
+    private func snapshots(
+        of image: DiskAttachment, includingTrash: Bool = false
+    ) async throws -> [SnapshotListing]? {
+        let result = try await runRBD(
+            ["snap", "ls", coordinate(for: image), "--format", "json"] + (includingTrash ? ["--all"] : []))
         if result.terminationStatus != 0, Self.isNotFound(result) { return nil }
         try requireSuccess(
             result, operation: "rbd snap ls", error: StorageBackendError.snapshotFailed)
@@ -1372,6 +1401,10 @@ public actor CephRBDStorageBackend: CephStorageBackend {
     /// the format and exact feature set before any idempotent path adopts it.
     /// This is especially important for krbd, which refuses unsupported image
     /// features at map time rather than degrading them.
+    ///
+    /// Ceph itself adds one more feature, `operations`, while a snapshot is
+    /// being removed, and leaves it there if the removal is interrupted. The
+    /// volume works as before, so it must not disappear from the inventory.
     private func validatedImageSize(_ data: Data) throws -> Int64 {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
             let size = (object["size"] as? NSNumber)?.int64Value,
@@ -1384,8 +1417,9 @@ public actor CephRBDStorageBackend: CephStorageBackend {
             if let value = value as? String { return value }
             return (value as? [String: Any])?["feature"] as? String
         }
-        let required = Set(["layering", "exclusive-lock"])
-        guard format == 2, features.count == rawFeatures.count, Set(features) == required else {
+        var expected: Set = ["layering", "exclusive-lock"]
+        if object["op_features"] as? [String] == ["snap-trash"] { expected.insert("operations") }
+        guard format == 2, features.count == rawFeatures.count, Set(features) == expected else {
             throw StorageBackendError.infoFailed(
                 "RBD image format or feature set is incompatible; expected format 2 with exactly layering and exclusive-lock"
             )
