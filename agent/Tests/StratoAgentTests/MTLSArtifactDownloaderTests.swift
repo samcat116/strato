@@ -87,6 +87,8 @@ struct MTLSArtifactDownloaderTests {
     /// Production budgets except for the connect ceiling, which is cut to keep
     /// the refused-connection test quick — everything it exercises happens
     /// well inside the first attempt.
+    private let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("artifact-tests")
+
     private static let testTimeouts = MTLSArtifactDownloader.Timeouts(
         connect: .milliseconds(500), read: .seconds(10), request: .seconds(30))
 
@@ -116,7 +118,7 @@ struct MTLSArtifactDownloaderTests {
         let payload = "some image bytes, streamed to disk"
         let downloaded = try await withOrigin(body: payload) { port in
             try await makeDownloader().fetchToTemporaryFile(
-                url: URL(string: "http://127.0.0.1:\(port)/image")!)
+                url: URL(string: "http://127.0.0.1:\(port)/image")!, in: scratch)
         }
         defer { try? FileManager.default.removeItem(at: downloaded) }
 
@@ -130,7 +132,7 @@ struct MTLSArtifactDownloaderTests {
         let payload = String(repeating: "strato", count: 200_000)
         let downloaded = try await withOrigin(body: payload) { port in
             try await makeDownloader().fetchToTemporaryFile(
-                url: URL(string: "http://127.0.0.1:\(port)/image")!)
+                url: URL(string: "http://127.0.0.1:\(port)/image")!, in: scratch)
         }
         defer { try? FileManager.default.removeItem(at: downloaded) }
 
@@ -215,7 +217,7 @@ struct MTLSArtifactDownloaderTests {
         await #expect(throws: ImageCacheService.TransientDownloadFailure.self) {
             try await withOrigin(status: status) { port in
                 try await makeDownloader().fetchToTemporaryFile(
-                    url: URL(string: "http://127.0.0.1:\(port)/image")!)
+                    url: URL(string: "http://127.0.0.1:\(port)/image")!, in: scratch)
             }
         }
 
@@ -232,7 +234,7 @@ struct MTLSArtifactDownloaderTests {
         await #expect(throws: ImageCacheError.self) {
             try await withOrigin(status: status) { port in
                 try await makeDownloader().fetchToTemporaryFile(
-                    url: URL(string: "http://127.0.0.1:\(port)/image")!)
+                    url: URL(string: "http://127.0.0.1:\(port)/image")!, in: scratch)
             }
         }
 
@@ -248,7 +250,7 @@ struct MTLSArtifactDownloaderTests {
 
         await #expect(throws: ImageCacheService.TransientDownloadFailure.self) {
             try await makeDownloader().fetchToTemporaryFile(
-                url: URL(string: "http://127.0.0.1:\(deadPort)/image")!)
+                url: URL(string: "http://127.0.0.1:\(deadPort)/image")!, in: scratch)
         }
     }
 
@@ -260,7 +262,7 @@ struct MTLSArtifactDownloaderTests {
         // retry loop rather than spin it.
         await #expect(throws: ImageCacheError.self) {
             try await makeDownloader(tlsConfiguration: { throw NoSVID() })
-                .fetchToTemporaryFile(url: URL(string: "https://cp.example/image")!, in: FileManager.default.temporaryDirectory)
+                .fetchToTemporaryFile(url: URL(string: "https://cp.example/image")!, in: scratch)
         }
     }
 
