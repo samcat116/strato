@@ -85,10 +85,14 @@ public struct CephBootstrapPlan: Sendable, Equatable {
 
     /// The settings the first monitor starts with. Traffic between hosts is
     /// encrypted from the start, and the older protocol that can't do that is off.
+    /// Otherwise cephadm lets the disks' daemons share 70% of a host's memory, which
+    /// here belongs to VMs. Without it each takes Ceph's default of 4 GiB.
     var initialConfig: String {
         let modes = ["ms_cluster_mode", "ms_service_mode", "ms_client_mode"]
         let monModes = modes.map { $0.replacing("ms_", with: "ms_mon_") }
-        return (["[global]", "ms_bind_msgr1 = false"] + (modes + monModes).map { "\($0) = secure" })
+        return
+            (["[global]", "ms_bind_msgr1 = false"] + (modes + monModes).map { "\($0) = secure" }
+            + ["[osd]", "osd_memory_target_autotune = false"])
             .joined(separator: "\n") + "\n"
     }
 
