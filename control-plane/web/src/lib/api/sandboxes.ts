@@ -13,6 +13,7 @@ import type {
   AcceptedMutation,
   SandboxSnapshot,
   CreateSandboxSnapshotRequest,
+  ForkSandboxSnapshotRequest,
   UpdateSandboxRequest,
 } from "@/types/api";
 
@@ -108,6 +109,23 @@ export const sandboxesApi = {
       undefined,
       idempotencyKey
     );
+  },
+
+  // Creates several sandboxes from one snapshot, all of them or none (backend
+  // STR-321). Each comes back like a create's 202, to be watched on its own.
+  async forkSnapshot(
+    id: string,
+    snapshotId: string,
+    data: ForkSandboxSnapshotRequest,
+    idempotencyKey?: string
+  ): Promise<AcceptedMutation<Sandbox>[]> {
+    const { forks } = await api.post<{ forks: AcceptedMutation<Sandbox>[] }>(
+      `/api/sandboxes/${id}/snapshots/${snapshotId}/fork`,
+      data,
+      undefined,
+      idempotencyKey
+    );
+    return forks;
   },
 
   // Records that a snapshot's artifacts should also exist in control-plane

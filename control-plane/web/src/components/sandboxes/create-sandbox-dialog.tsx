@@ -18,6 +18,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { sandboxesApi } from "@/lib/api/sandboxes";
+import { parseEnv } from "@/lib/env-lines";
 import { useAcceptedMutation } from "@/lib/hooks/use-accepted-mutation";
 import { useNetworks } from "@/lib/hooks/use-networks";
 import { useSecurityGroups } from "@/lib/hooks/use-security-groups";
@@ -52,22 +53,6 @@ const EMPTY_FORM = {
 function parseArgv(value: string): string[] | undefined {
   const parts = value.trim().split(/\s+/).filter(Boolean);
   return parts.length > 0 ? parts : undefined;
-}
-
-/**
- * Parses `KEY=VALUE` lines into an env map. Blank lines are ignored; the value
- * keeps everything after the first `=` (so `FOO=a=b` yields `a=b`).
- */
-function parseEnv(value: string): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const line of value.split("\n")) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    const eq = trimmed.indexOf("=");
-    if (eq <= 0) continue;
-    env[trimmed.slice(0, eq).trim()] = trimmed.slice(eq + 1);
-  }
-  return env;
 }
 
 export function CreateSandboxDialog({

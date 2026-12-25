@@ -37,6 +37,7 @@ struct IdempotencyKeyMiddleware: ClientMiddleware {
         "deleteSandboxSnapshot",
         "restoreSandboxSnapshot",
         "exportSandboxSnapshot",
+        "forkSandboxSnapshot",
         "createVolume",
         "deleteVolume",
         "attachVolume",

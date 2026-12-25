@@ -19,26 +19,32 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { sandboxesApi } from "@/lib/api/sandboxes";
+import { parseEnv } from "@/lib/env-lines";
 import { useSandboxSnapshots } from "@/lib/hooks";
 import { useAcceptedMutation } from "@/lib/hooks/use-accepted-mutation";
 import { usePermissions } from "@/lib/hooks/use-permissions";
 import { sandboxCanBeSnapshotted } from "@/lib/sandbox-guards";
-import { useProjectContext } from "@/providers";
+import { acceptedMutation, useMutationsStore } from "@/lib/stores/mutations-store";
 import { confirmAction } from "@/providers/confirmation-provider";
-import type { Sandbox, SandboxSnapshot } from "@/types/api";
+import type { AcceptedMutation, Sandbox, SandboxSnapshot } from "@/types/api";
 import { formatMemory } from "@/lib/format-bytes";
-import { toast } from "sonner";
+
+/** The most forks one request may create (backend `maxForksPerRequest`). */
+const MAX_FORKS = 32;
 
 export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
   const router = useRouter();
   const { data: snapshots, isLoading, error } = useSandboxSnapshots(sandbox.id);
-  const { currentProject } = useProjectContext();
+  const watchMutation = useMutationsStore((state) => state.watch);
   const [showCreate, setShowCreate] = useState(false);
   const [snapshotName, setSnapshotName] = useState("");
   const [stopAfterSnapshot, setStopAfterSnapshot] = useState(false);
   const [selected, setSelected] = useState<SandboxSnapshot | null>(null);
   const [name, setName] = useState("");
+  const [copies, setCopies] = useState("1");
+  const [forkEnv, setForkEnv] = useState("");
   const { isLoading: isCreating, run: runCreate } = useAcceptedMutation();
   const { isLoading: isForking, run: runFork } = useAcceptedMutation();
   // Each of these runs one request at a time and drops a second one, so its
@@ -105,7 +111,11 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
 
   const beginFork = (snapshot: SandboxSnapshot) => {
     setSelected(snapshot);
-    setName(`${sandbox.name}-fork`);
+    // Names are limited to 128 characters. Spreading the name keeps an emoji
+    // at the cut whole.
+    setName(`${[...sandbox.name].slice(0, 123).join("")}-fork`);
+    setCopies("1");
+    setForkEnv("");
   };
 
   // Export records that the snapshot's artifacts should also exist in
@@ -174,38 +184,58 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
     });
   };
 
+  const copyCount = Number(copies);
+  const copiesAreValid =
+    Number.isInteger(copyCount) && copyCount >= 1 && copyCount <= MAX_FORKS;
+
   const submitFork = async () => {
-    if (!selected || !name.trim()) return;
+    const base = name.trim();
+    if (!selected || !base || !copiesAreValid) return;
 
-    // A fork stays with its source sandbox by default. In particular, a
-    // networked snapshot cannot silently follow the header switcher into a
-    // different project without also naming a new network.
-    const projectId = sandbox.projectId ?? currentProject?.id;
-    if (!projectId) {
-      toast.error("Select a project first");
-      return;
-    }
-
-    // A fork is an ordinary sandbox create, so it answers with the new
-    // sandbox rather than an operation.
+    // The forks stay in the source sandbox's project, whichever one the header
+    // switcher shows: a networked snapshot can't move without a new network.
+    const env = parseEnv(forkEnv);
     const payload = {
-      name: name.trim(),
-      restoreFrom: selected.id,
-      projectId,
+      count: copyCount,
+      name: base,
+      ...(Object.keys(env).length > 0 ? { env } : {}),
     };
+    let others: AcceptedMutation<Sandbox>[] = [];
     await runFork({
-      intentKey: JSON.stringify(["POST", "/api/sandboxes", payload]),
-      request: (idempotencyKey) => sandboxesApi.create(payload, idempotencyKey),
+      intentKey: JSON.stringify([
+        "POST",
+        `/api/sandboxes/${sandbox.id}/snapshots/${selected.id}/fork`,
+        payload,
+      ]),
+      request: async (idempotencyKey) => {
+        const [first, ...rest] = await sandboxesApi.forkSnapshot(
+          sandbox.id, selected.id, payload, idempotencyKey
+        );
+        others = rest;
+        return first;
+      },
       watch: {
         kind: "create",
         resourceKind: "sandbox",
-        resourceName: name.trim(),
+        resourceName: copyCount === 1 ? base : `${base}-1`,
       },
       errorMessage: "Failed to fork sandbox",
-      successMessage: `Forking sandbox "${name.trim()}"`,
+      successMessage:
+        copyCount === 1
+          ? `Forking sandbox "${base}"`
+          : `Forking ${copyCount} sandboxes from "${selected.name}"`,
       onSuccess: (accepted) => {
+        for (const other of others) {
+          watchMutation(
+            acceptedMutation(other, {
+              kind: "create",
+              resourceKind: "sandbox",
+              resourceName: other.resource.name,
+            })
+          );
+        }
         setSelected(null);
-        router.push(`/sandboxes/${accepted.resource.id}`);
+        router.push(others.length > 0 ? "/sandboxes" : `/sandboxes/${accepted.resource.id}`);
       },
     });
   };
@@ -384,29 +414,69 @@ export function SandboxSnapshotsCard({ sandbox }: { sandbox: Sandbox }) {
         open={selected != null}
         onOpenChange={(open) => !open && setSelected(null)}
         title="Fork from snapshot"
-        description={`Create a running sandbox from “${selected?.name}” with a new identity in the source sandbox's project.`}
-        submitLabel="Fork Sandbox"
+        description={`Create running sandboxes from “${selected?.name}”, each with a new identity, in the source sandbox's project.`}
+        submitLabel={copiesAreValid && copyCount > 1 ? `Fork ${copyCount} Sandboxes` : "Fork Sandbox"}
         pendingLabel="Forking…"
         isPending={isForking}
-        disabled={!name.trim()}
+        disabled={!name.trim() || !copiesAreValid}
         onSubmit={() => void submitFork()}
       >
-        <Field
-          id="fork-sandbox-name"
-          label="Sandbox name"
-          hint={`${
-            selected?.exportedAt
-              ? "The fork can restore on any compatible agent (the snapshot is exported)."
-              : "The fork is restored on the agent that stores this snapshot; export the snapshot to fan out across agents."
-          } Open TCP connections from the source are not portable.`}
-        >
-          <Input
+        <div className="grid grid-cols-[1fr_6rem] gap-4">
+          <Field
             id="fork-sandbox-name"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            autoFocus
+            label="Sandbox name"
+            hint={copiesAreValid && copyCount > 1 ? `Copies are named ${name.trim() || "name"}-1 to -${copyCount}.` : undefined}
+          >
+            <Input
+              id="fork-sandbox-name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              autoFocus
+            />
+          </Field>
+          <Field
+            id="fork-sandbox-copies"
+            label="Copies"
+            error={copiesAreValid ? null : `1 to ${MAX_FORKS}`}
+          >
+            <Input
+              id="fork-sandbox-copies"
+              type="number"
+              min={1}
+              max={MAX_FORKS}
+              value={copies}
+              onChange={(event) => setCopies(event.target.value)}
+              aria-invalid={!copiesAreValid}
+              aria-describedby={copiesAreValid ? undefined : "fork-sandbox-copies-error"}
+            />
+          </Field>
+        </div>
+        <Field
+          id="fork-sandbox-env"
+          label="Environment (optional)"
+          hint={
+            <>
+              One <code>KEY=value</code> per line, added to the source&apos;s.
+              Commands you run in the fork see them. The workload that was
+              already running in the snapshot does not.
+            </>
+          }
+        >
+          <Textarea
+            id="fork-sandbox-env"
+            placeholder={"KEY=value\nOTHER=value"}
+            value={forkEnv}
+            onChange={(event) => setForkEnv(event.target.value)}
+            rows={3}
+            className="resize-none font-mono text-xs md:text-xs"
           />
         </Field>
+        <p className="text-xs text-muted-foreground">
+          {selected?.exportedAt
+            ? "Forks can restore on any compatible agent, because the snapshot is exported."
+            : "Forks are restored on the agent that stores this snapshot. Export the snapshot to spread them across agents."}{" "}
+          Open TCP connections from the source are not portable.
+        </p>
       </FormDialogFrame>
     </>
   );
