@@ -16,8 +16,9 @@ final class GuestExecCapture: Sendable {
         case closed(reason: String)
         /// The agent was lost, which says nothing about the command.
         case lost(reason: String)
-        /// Its time is up. An ending event may still follow.
-        case timedOut
+        /// The command must stop, usually because its time is up. An ending
+        /// event may still follow.
+        case stopDue
     }
 
     struct Output: Sendable {
@@ -53,7 +54,7 @@ final class GuestExecCapture: Sendable {
 
     func started() { continuation.yield(.started) }
 
-    func timeOut() { continuation.yield(.timedOut) }
+    func stopIsDue() { continuation.yield(.stopDue) }
 
     /// Only the first ending counts.
     func finish(_ event: Event) {
