@@ -350,7 +350,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
         guard result.terminationStatus != 0 else { return }
         guard Self.isNotFound(result) else {
             throw sanitizedFailure(
-                result, operation: "rbd snap rm", error: StorageBackendError.snapshotFailed)
+                result, operation: "rbd snap rm", error: StorageBackendError.deleteFailed)
         }
         try await finishSnapshotRemoval(snapshot, of: disk)
     }
@@ -367,7 +367,7 @@ public actor CephRBDStorageBackend: CephStorageBackend {
             ])
             guard remove.terminationStatus == 0 || Self.isNotFound(remove) else {
                 throw sanitizedFailure(
-                    remove, operation: "rbd snap rm", error: StorageBackendError.snapshotFailed)
+                    remove, operation: "rbd snap rm", error: StorageBackendError.deleteFailed)
             }
         }
     }
