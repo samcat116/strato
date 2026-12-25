@@ -662,17 +662,23 @@ final class GuestExecSessionManager: @unchecked Sendable {
             case .started:
                 started = true
                 guard !stopping else { continue }
-                do {
-                    try await routeInput(sessionId: sessionId, data: nil, eof: true)
-                } catch {
-                    // The command may wait for the end of its input, so it is
-                    // stopped now and not when its time is up. If it ended
-                    // before the input came, its exit code is on the way.
-                    let failure = "the end of its input could not be delivered"
-                    inputFailure = failure
-                    stopReason = failure
-                    capture.stopIsDue()
+                // Delivery can take seconds, which must not hold up the timeout.
+                Task {
+                    do {
+                        try await routeInput(sessionId: sessionId, data: nil, eof: true)
+                    } catch {
+                        capture.inputFailed()
+                    }
                 }
+            case .inputFailed:
+                guard !stopping else { continue }
+                // The command may wait for the end of its input, so it is
+                // stopped now and not when its time is up. If it ended before
+                // the input came, its exit code is on the way.
+                let failure = "the end of its input could not be delivered"
+                inputFailure = failure
+                stopReason = failure
+                capture.stopIsDue()
             case .exited(let code):
                 return RunResult(output: capture.output, exitCode: code)
             case .closed(let reason):

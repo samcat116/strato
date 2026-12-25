@@ -11,6 +11,8 @@ final class GuestExecCapture: Sendable {
     enum Event: Sendable {
         /// The process runs and accepts input.
         case started
+        /// The end of its input didn't reach it.
+        case inputFailed
         case exited(code: Int)
         /// The agent says that nothing runs, and there is no exit code.
         case closed(reason: String)
@@ -53,6 +55,8 @@ final class GuestExecCapture: Sendable {
     }
 
     func started() { continuation.yield(.started) }
+
+    func inputFailed() { continuation.yield(.inputFailed) }
 
     func stopIsDue() { continuation.yield(.stopDue) }
 

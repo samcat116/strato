@@ -69,7 +69,14 @@ struct GuestExecMultiReplicaTests {
             try await client.waitForClose()
 
             if kind == .virtualMachine {
-                #expect(try await VMExecSessionLimits.list(vmID: fixture.vmID, on: replicas.edge.db).isEmpty)
+                // The client is told first, then the session's row goes.
+                let deadline = ContinuousClock.now + .seconds(10)
+                var rows = try await VMExecSessionLimits.list(vmID: fixture.vmID, on: replicas.edge.db)
+                while !rows.isEmpty, .now < deadline {
+                    try await Task.sleep(for: .milliseconds(10))
+                    rows = try await VMExecSessionLimits.list(vmID: fixture.vmID, on: replicas.edge.db)
+                }
+                #expect(rows.isEmpty)
             }
         }
     }

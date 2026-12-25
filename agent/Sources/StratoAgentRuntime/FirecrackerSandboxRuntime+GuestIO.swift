@@ -245,6 +245,9 @@ extension FirecrackerSandboxRuntime {
     func execSessionEnded(sessionId: String, terminal: SandboxExecEvent) async {
         guard let session = execSessions.removeValue(forKey: sessionId) else { return }
         noteIdleActivity(sandboxId: session.sandboxId)
+        // Reported in the same step that removes the session, so that a close
+        // which finds no session is always answered after this.
+        session.events(terminal)
         await session.connection.close()
         logger.info(
             "Sandbox exec session ended",
@@ -253,7 +256,6 @@ extension FirecrackerSandboxRuntime {
                 "strato.session.kind": .string("guest_exec"), "strato.session.id": .string(sessionId),
                 "terminal": .string(String(describing: terminal)),
             ])
-        session.events(terminal)
     }
 
     /// Write the `exec` line and read until the guest confirms `exec_started`.
