@@ -527,7 +527,9 @@ instead of being a label, because Loki limits active streams and an agent runs
 many commands. In Grafana:
 `{sandbox_id="…", source="exec"} | unpack | session_id="…"`.
 `GET /api/sandboxes/:id/logs?source=exec&sessionId=…` returns the same, and
-needs `sandbox:exec` besides `sandbox:read`.
+needs `sandbox:exec` besides `sandbox:read`. One answer has at most 1,000
+entries. To read on, pass the `unixTime` of the last one as `start` (or `end`
+when reading backward), and drop that entry from the next answer.
 
 - Commands with a terminal are not recorded, because a terminal echoes what a
   person types, secrets included. Their audit events are still written.

@@ -133,6 +133,8 @@ struct SandboxExecLogTests {
             #expect(try await status("source=exec&sessionId=\(sessionID)", key: fixture.apiKey) == .ok)
             #expect(try await status("source=other", key: fixture.apiKey) == .badRequest)
             #expect(try await status("sessionId=\(sessionID)", key: fixture.apiKey) == .badRequest)
+            #expect(try await status("start=1e300", key: fixture.apiKey) == .badRequest)
+            #expect(try await status("end=nan", key: fixture.apiKey) == .badRequest)
 
             let sandbox = fixture.sandboxID.uuidString
             #expect(

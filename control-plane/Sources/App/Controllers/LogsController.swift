@@ -106,8 +106,15 @@ struct LogsController: RouteCollection {
         let limit = try req.intQuery("limit", default: 100, in: 1...LokiService.maxQueryEntries)
         let directionStr = req.query[String.self, at: "direction"] ?? "backward"
         let direction = QueryDirection(rawValue: directionStr) ?? .backward
-        let start = req.query[Double.self, at: "start"].map(Date.init(timeIntervalSince1970:))
-        let end = req.query[Double.self, at: "end"].map(Date.init(timeIntervalSince1970:))
+        let (start, end) = (try time("start"), try time("end"))
+
+        func time(_ name: String) throws -> Date? {
+            guard let time = req.query[Double.self, at: name] else { return nil }
+            guard LokiService.queryableTime.contains(time) else {
+                throw Abort(.badRequest, reason: "'\(name)' must be a Unix timestamp in seconds")
+            }
+            return Date(timeIntervalSince1970: time)
+        }
 
         do {
             return try await query(idString, start, end, limit, direction)

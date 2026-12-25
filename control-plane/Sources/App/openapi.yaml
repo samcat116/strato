@@ -10564,7 +10564,9 @@ components:
       name: start
       in: query
       required: false
-      description: Start of the time range, as a Unix timestamp in seconds.
+      description: >-
+        Start of the time range, as a Unix timestamp in seconds. It can have a
+        fraction. An entry's `unixTime` starts the range with that entry.
       schema:
         type: number
         format: double
@@ -10572,7 +10574,10 @@ components:
       name: end
       in: query
       required: false
-      description: End of the time range, as a Unix timestamp in seconds.
+      description: >-
+        End of the time range, as a Unix timestamp in seconds. It can have a
+        fraction. An entry's `unixTime` ends the range with that entry, and a
+        whole number includes that second.
       schema:
         type: number
         format: double
@@ -21378,6 +21383,13 @@ components:
         timestamp:
           type: string
           format: date-time
+          description: In whole seconds.
+        unixTime:
+          type: number
+          format: double
+          description: >-
+            The same time in seconds with its fraction. Use it as `start` or
+            `end` to read on from this entry, which is then returned again.
         message:
           type: string
         labels:

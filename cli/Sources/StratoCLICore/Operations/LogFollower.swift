@@ -5,8 +5,9 @@ public typealias LogEntry = Components.Schemas.LogEntry
 
 /// Turns repeated log queries into a stream without gaps or repeats.
 ///
-/// The API reports and accepts times in whole seconds, so a query can only
-/// resume from the start of a second it has already read part of. Lines also
+/// This works in whole seconds, because older servers report no finer times.
+/// A query therefore resumes from the start of a second it has already read
+/// part of. Lines also
 /// become visible slightly out of order. Every query therefore reaches back a
 /// little, and this remembers what it already returned from that stretch.
 /// Lines are counted rather than collected in a set, because a program may
@@ -70,8 +71,8 @@ public struct LogFollower: Sendable {
         guard let newest else { return new }
         if hasMore, let last {
             // On to the rest, without reaching back until it has been read. If
-            // the whole page is within one second, the rest of that second can't
-            // be addressed, and asking again would return the same page forever.
+            // the whole page is within one second, the rest of that second is
+            // skipped, because asking again would return the same page forever.
             start = last > start ? last : start + 1
         } else {
             start = max(origin, newest - Self.overlap)

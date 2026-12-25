@@ -193,6 +193,27 @@ actor LokiService {
         return "{vm_id=\"\(vmId)\"}"
     }
 
+    /// What a caller can ask for, as Unix time. Loki's nanoseconds end in 2262.
+    static let queryableTime: ClosedRange<TimeInterval> = 0...9_000_000_000
+
+    /// The range to ask Loki for, the last 24 hours by default. Loki leaves out
+    /// its upper bound. Ours includes the entry whose `unixTime` it is, so that
+    /// a caller can continue from there, and a whole number of seconds includes
+    /// that second, because `LogEntry.timestamp` has no fraction.
+    nonisolated static func nanosecondRange(start: Date?, end: Date?, now: Date = Date()) -> Range<Int64> {
+        // A Unix time with a fraction is up to half a microsecond off as a Double.
+        let tolerance: Int64 = 1_000
+        func split(_ date: Date) -> (nanoseconds: Int64, isWhole: Bool) {
+            let time = min(max(date.timeIntervalSince1970, queryableTime.lowerBound), queryableTime.upperBound)
+            return (Int64(time * 1_000_000_000), time == time.rounded(.down))
+        }
+        let last = split(end ?? now.addingTimeInterval(1))
+        let first = split(start ?? (end ?? now).addingTimeInterval(-86400))
+        // Loki reads a number of up to ten digits as seconds.
+        let lower = max(first.isWhole ? first.nanoseconds : first.nanoseconds - tolerance, 10_000_000_000)
+        return lower..<max(lower, last.nanoseconds + (last.isWhole ? 1_000_000_000 : tolerance))
+    }
+
     private func executeQuery(
         query: String,
         start: Date?,
@@ -211,13 +232,9 @@ actor LokiService {
             URLQueryItem(name: "direction", value: direction.rawValue),
         ]
 
-        // Default to last 24 hours if no time range specified
-        let endTime = end ?? Date()
-        let startTime = start ?? endTime.addingTimeInterval(-86400)  // 24 hours ago
-
-        queryItems.append(URLQueryItem(name: "start", value: String(Int(startTime.timeIntervalSince1970))))
-        // Loki excludes the end, so rounding down would hide the current second.
-        queryItems.append(URLQueryItem(name: "end", value: String(Int(endTime.timeIntervalSince1970) + 1)))
+        let range = Self.nanosecondRange(start: start, end: end)
+        queryItems.append(URLQueryItem(name: "start", value: String(range.lowerBound)))
+        queryItems.append(URLQueryItem(name: "end", value: String(range.upperBound)))
 
         urlComponents.queryItems = queryItems
 
@@ -256,7 +273,10 @@ enum QueryDirection: String {
 }
 
 struct LogEntry: Content {
+    /// Encoded in whole seconds.
     let timestamp: Date
+    /// The same time with its fraction, to continue a query from this entry.
+    let unixTime: Double
     let message: String
     let labels: [String: String]
 }
@@ -309,8 +329,9 @@ extension LokiQueryResponse {
             direction == .forward ? $0.nanoseconds < $1.nanoseconds : $0.nanoseconds > $1.nanoseconds
         }
         return sorted.map {
-            LogEntry(
-                timestamp: Date(timeIntervalSince1970: Double($0.nanoseconds) / 1_000_000_000),
+            let unixTime = Double($0.nanoseconds) / 1_000_000_000
+            return LogEntry(
+                timestamp: Date(timeIntervalSince1970: unixTime), unixTime: unixTime,
                 message: $0.message, labels: $0.labels)
         }
     }

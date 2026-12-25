@@ -76,6 +76,59 @@ struct SandboxExecRecordingTests {
         #expect(try JSONEncoder().encode(response).count < LokiService.maxQueryResponseBytes)
     }
 
+    @Test("A burst longer than one query can be read page by page", arguments: [QueryDirection.forward, .backward])
+    func pagesThroughBurst(direction: QueryDirection) throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000.25)
+        let sent = (0..<2_500).map { "\($0) " + String(repeating: "x", count: 400) }
+        let lines = record { recording in
+            for text in sent { recording.append(Data((text + "\n").utf8), stream: "stdout", now: now) }
+        }
+        let batch = try LokiService.sandboxExecBatch(lines)
+        let stored = zip(try #require(batch.streams.first).values, lines).map { (Int64($0[0]) ?? 0, $1.text) }
+
+        var read: [String] = []
+        var last: Double?
+        for _ in 0..<5 {
+            let bound = last.map(Date.init(timeIntervalSince1970:))
+            let range = LokiService.nanosecondRange(
+                start: direction == .forward ? bound : nil, end: direction == .backward ? bound : nil,
+                now: now.addingTimeInterval(1))
+            var found = stored.filter { range.contains($0.0) }
+            if direction == .backward { found.reverse() }
+            let page = LokiQueryResponse(
+                status: "success",
+                data: LokiData(
+                    resultType: "streams",
+                    result: [
+                        LokiStreamResult(
+                            stream: [:],
+                            values: found.prefix(LokiService.maxQueryEntries).map { [String($0.0), $0.1] })
+                    ])
+            ).entries(direction)
+            for entry in page where !read.suffix(2).contains(entry.message) { read.append(entry.message) }
+            last = page.last?.unixTime
+        }
+        #expect(read == (direction == .forward ? sent : sent.reversed()))
+    }
+
+    @Test("A query's bounds include the times they name")
+    func queryBounds() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000.5)
+        func range(_ start: Double?, _ end: Double?) -> Range<Int64> {
+            LokiService.nanosecondRange(
+                start: start.map(Date.init(timeIntervalSince1970:)), end: end.map(Date.init(timeIntervalSince1970:)),
+                now: now)
+        }
+        // A whole number of seconds stands for that second.
+        #expect(range(1_799_999_990, 1_799_999_999) == 1_799_999_990_000_000_000..<1_800_000_000_000_000_000)
+        #expect(range(1_799_999_990.5, 1_799_999_990.5) == 1_799_999_990_499_999_000..<1_799_999_990_500_001_000)
+        // The last 24 hours, and a little ahead for an agent whose clock is.
+        #expect(range(nil, nil) == 1_799_913_600_499_999_000..<1_800_000_001_500_001_000)
+        // Loki would take fewer digits for seconds, and refuse a reversed range.
+        #expect(range(0, 0) == 10_000_000_000..<10_000_000_000)
+        #expect(range(1_800_000_000, 1_700_000_000).isEmpty)
+    }
+
     @Test("Entries written at one instant keep their order")
     func timestampsIncrease() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
