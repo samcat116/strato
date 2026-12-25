@@ -14,6 +14,8 @@ export class ApiError extends Error {
 
 interface FetchOptions extends RequestInit {
   params?: Record<string, string>;
+  /** Only the status matters: a success resolves without reading the body. */
+  discardBody?: boolean;
 }
 
 function idempotencyHeaders(key?: string): HeadersInit | undefined {
@@ -36,7 +38,7 @@ export async function apiClient<T>(
   endpoint: string,
   options: FetchOptions = {}
 ): Promise<T> {
-  const { params, ...init } = options;
+  const { params, discardBody, ...init } = options;
 
   let url = endpoint;
   if (params) {
@@ -83,6 +85,11 @@ export async function apiClient<T>(
     }
 
     throw new ApiError(response.status, message || "Request failed");
+  }
+
+  if (discardBody) {
+    await response.body?.cancel();
+    return undefined as T;
   }
 
   // Handle empty responses (204 No Content, or 200 with an empty body,

@@ -233,7 +233,9 @@ export type CreateVMSnapshotRequest = OpenAPISchemas["CreateVMSnapshotRequest"];
 export type VMMigration = OpenAPISchemas["VMMigration"];
 export type SandboxSnapshotStatus = OpenAPISchemas["SandboxSnapshotStatus"];
 export type SandboxSnapshot = WithRequired<OpenAPISchemas["SandboxSnapshot"], "id">;
+export type SandboxSnapshotArtifactKind = OpenAPISchemas["SandboxSnapshotArtifactKind"];
 export type CreateSandboxSnapshotRequest = OpenAPISchemas["CreateSandboxSnapshotRequest"];
+export type ForkSandboxSnapshotRequest = OpenAPISchemas["ForkSandboxSnapshotRequest"];
 
 // VM graphics console (backend issue #566): POST /api/vms/:id/console/vnc
 // mints a short-lived single-use session, then the browser attaches over a

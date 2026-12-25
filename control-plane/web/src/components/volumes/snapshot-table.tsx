@@ -134,6 +134,11 @@ export function SnapshotTable({
               {snapshot.createdAt
                 ? formatDateTime(snapshot.createdAt)
                 : "—"}
+              {snapshot.expiresAt && (
+                <p className="text-sm text-muted-foreground">
+                  Kept until {formatDateTime(snapshot.expiresAt)}
+                </p>
+              )}
             </TableCell>
             <TableCell className="text-right">
               {permissions[`delete:${snapshot.id}`] && (
