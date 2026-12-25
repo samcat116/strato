@@ -42,7 +42,7 @@ public func forkSandboxSnapshot(
 public func waitForForks(
     _ forks: [SandboxFork], client: any APIProtocol, waiter: OperationWaiter = OperationWaiter()
 ) async throws -> [SandboxFork] {
-    let finished = try await withThrowingTaskGroup(of: (Int, SandboxFork).self) { group in
+    try await withThrowingTaskGroup(of: (Int, SandboxFork).self) { group in
         for (index, fork) in forks.enumerated() {
             group.addTask {
                 var fork = fork
@@ -65,5 +65,4 @@ public func waitForForks(
         for try await (index, fork) in group { finished[index] = fork }
         return finished
     }
-    return finished
 }
