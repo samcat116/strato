@@ -6265,11 +6265,11 @@ paths:
       operationId: updateStorageDeviceEligibility
       summary: Update OSD eligibility
       description: >-
-        Selects or clears this physical disk for a future Ceph OSD. Selection
+        Gives this physical disk to Ceph, or takes it back. In a cluster that
+        Strato runs, Ceph takes the disk right away and erases it. Selection
         requires `manage` on the hosting agent and is refused unless the device
         has stable identity, is present, available, freshly observed, and its
-        agent is online. Clearing eligibility is always allowed and does not
-        mutate the disk.
+        agent is online. Clearing is refused once Ceph uses the disk.
       tags: [Storage Devices]
       requestBody:
         required: true
@@ -7183,10 +7183,10 @@ paths:
       operationId: updateSiteStorageController
       summary: Choose the storage controller of a site's Ceph cluster
       description: >-
-        Hands a managed cluster to another agent of the site. Only possible
-        until the cluster exists, because the host that created it is the only
-        one with its admin keyring. The new storage controller starts over
-        under a new FSID. Requires `manage` on the site.
+        Hands a managed cluster to another agent of the site. Until the cluster
+        exists, the new storage controller starts over under a new FSID. After
+        that it must be a host that runs one of the cluster's monitors, because
+        only those have the admin keyring. Requires `manage` on the site.
       tags: [Sites]
       requestBody:
         required: true
@@ -7201,6 +7201,40 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CephClusterResponse"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/sites/{siteId}/ceph-cluster/projects/{projectID}/managed:
+    parameters:
+      - $ref: "#/components/parameters/SiteID"
+      - $ref: "#/components/parameters/ProjectID"
+    put:
+      operationId: grantManagedCephProjectAccess
+      summary: Give a project access to a managed Ceph cluster
+      description: >-
+        For clusters that Strato runs. Strato makes the project's cephx
+        identity, its key and its RBD namespace, and a storage pool that uses
+        them. The storage controller then tells the cluster, and `isReady` turns
+        true once that is done. Repeating the request only renames the storage
+        pool. Refused until three hosts have a disk in the cluster. Requires
+        `manage` on the site and project policy administration.
+      tags: [Sites]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GrantManagedCephAccessRequest"
+      responses:
+        "200":
+          description: The project's access and storage pool.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CephProjectAccessResponse"
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -7270,17 +7304,18 @@ paths:
         Deletes the project storage pool, cephx credential, and access record,
         and permanently records an agent-cleanup tombstone for the retired
         credential. Refused while any volume still belongs to the pool. Strato
-        cannot revoke cephx in the external cluster, so callers must first do
-        that out of band and confirm it with `cephxRevoked=true`. Requires
+        cannot revoke cephx in an external cluster, so callers must first do
+        that out of band and confirm it with `cephxRevoked=true`. In a cluster
+        that Strato runs, it revokes the identity itself. Requires
         `manage` on the site and project policy administration.
       tags: [Sites]
       parameters:
         - name: cephxRevoked
           in: query
-          required: true
           description: >-
-            Must be true to confirm the retired cephx credential was revoked
-            in the external Ceph cluster before Strato deletes its copy.
+            Must be true for an external cluster, to confirm the retired cephx
+            credential was revoked there before Strato deletes its copy. Not
+            needed for a cluster that Strato runs.
           schema:
             type: boolean
             enum: [true]
@@ -17151,7 +17186,7 @@ components:
           nullable: true
         osdEligible:
           type: boolean
-          description: Whether the operator selected this disk for a future Ceph OSD.
+          description: Whether the operator gave this disk to Ceph.
         canMarkOsdEligible:
           type: boolean
           description: Whether a currently unselected disk passes every safety gate.
@@ -17173,7 +17208,7 @@ components:
       properties:
         osdEligible:
           type: boolean
-          description: Select or clear the disk for future OSD orchestration.
+          description: Whether Ceph may use the disk.
     AgentDetail:
       type: object
       description: A registered hypervisor node.
@@ -18292,6 +18327,14 @@ components:
             RBD namespace dedicated to this project. It is fixed after the
             first volume exists.
 
+    GrantManagedCephAccessRequest:
+      type: object
+      properties:
+        storagePoolName:
+          type: string
+          maxLength: 128
+          description: Named after the project and the site when this is absent.
+
     CephClusterResponse:
       type: object
       description: >-
@@ -18352,6 +18395,11 @@ components:
           $ref: "#/components/schemas/CephCapacityAssessment"
         status:
           $ref: "#/components/schemas/CephClusterStatusDetails"
+        observationError:
+          type: string
+          description: >-
+            Why the last look at an external cluster failed. `status` and the
+            numbers are then from an earlier one.
         management:
           $ref: "#/components/schemas/ManagedCephCluster"
         createdAt:
@@ -18454,6 +18502,28 @@ components:
           description: Every agent of the site.
           items:
             $ref: "#/components/schemas/CephClusterHost"
+        pool:
+          $ref: "#/components/schemas/ManagedCephPool"
+
+    ManagedCephPool:
+      type: object
+      description: >-
+        The pool that holds the volumes of all projects. Absent until three
+        hosts have a disk in the cluster; projects can't use it before that.
+      required: [name, replicaCount, storedBytes, availableBytes]
+      properties:
+        name: { type: string }
+        replicaCount:
+          type: integer
+          description: How many copies of everything there are, each on another host.
+        storedBytes:
+          type: integer
+          format: int64
+          description: What volumes hold, without the copies.
+        availableBytes:
+          type: integer
+          format: int64
+          description: How much more they can hold before the first disk is full.
 
     CephStorageController:
       type: object
@@ -18466,11 +18536,24 @@ components:
 
     CephClusterHost:
       type: object
-      required: [agentId, name, isStorageController, isAuthorized]
+      required: [agentId, name, isStorageController, isMember, runsMonitor, disks, isAuthorized]
       properties:
         agentId: { type: string, format: uuid }
         name: { type: string }
         isStorageController: { type: boolean }
+        isMember:
+          type: boolean
+          description: Whether the host belongs to the cluster.
+        runsMonitor:
+          type: boolean
+          description: >-
+            Whether the host is meant to run a monitor. Such a host can take over
+            as storage controller.
+        disks:
+          type: array
+          description: Those that are marked for Ceph or already belong to it.
+          items:
+            $ref: "#/components/schemas/CephClusterDisk"
         hostname:
           type: string
           description: The host's name in Ceph.
@@ -18485,13 +18568,40 @@ components:
           description: Why the host can't do its part. Absent when nothing is wrong.
         observedAt: { type: string, format: date-time }
 
+    CephClusterDisk:
+      type: object
+      required: [sizeBytes, state]
+      properties:
+        deviceId:
+          type: string
+          format: uuid
+          description: Absent when Strato can't tell which of the host's disks it is.
+        devicePath: { type: string }
+        model: { type: string }
+        sizeBytes: { type: integer, format: int64 }
+        osdId:
+          type: integer
+          description: The number of the disk's daemon in Ceph.
+        state:
+          type: string
+          description: >-
+            `waiting` until Ceph has taken the disk. Ceph keeps no data on one
+            that is `out`.
+          enum: [waiting, up, down, out]
+        usedBytes: { type: integer, format: int64 }
+        issue:
+          type: string
+          description: Why Ceph can't take the disk.
+
     CephCapacityState:
       type: string
       description: >-
         Whether the cluster's last observed usage leaves room for new storage.
         `unobserved` and `stale` (older than 15 minutes) admit new storage
-        without a capacity check; `near_full` refuses it.
-      enum: [unobserved, stale, available, near_full]
+        without a capacity check; `near_full` refuses it. A storage pool can
+        also be `preparing`, which refuses it until the cluster, one that Strato
+        runs, knows the project.
+      enum: [unobserved, stale, available, near_full, preparing]
 
     CephCapacityAssessment:
       type: object
@@ -18544,8 +18654,8 @@ components:
     CephClusterHealth:
       type: string
       description: >-
-        Last observed health of the Ceph cluster. Always `unknown` for an
-        external cluster, which nothing looks at yet.
+        Last observed health of the Ceph cluster. `unknown` until an agent looked
+        at it, and while it doesn't answer.
       enum: [unknown, ok, warning, error]
 
     CephMonitorEndpoint:
@@ -18563,7 +18673,7 @@ components:
       description: >-
         Project-scoped Ceph identity and its storage pool. The keyring and its
         internal secret reference are never returned.
-      required: [clusterId, projectId, clientName, hasCredential, storagePool]
+      required: [clusterId, projectId, clientName, hasCredential, isReady, storagePool]
       properties:
         id:
           type: string
@@ -18579,6 +18689,11 @@ components:
         hasCredential:
           type: boolean
           description: Whether encrypted project credential material is stored.
+        isReady:
+          type: boolean
+          description: >-
+            Whether the project can use its storage pool. False while a cluster
+            that Strato runs is still being told about the project.
         storagePool:
           $ref: "#/components/schemas/StoragePoolResponse"
         createdAt:

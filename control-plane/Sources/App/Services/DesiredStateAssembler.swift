@@ -562,9 +562,34 @@ struct DesiredStateAssembler {
             cephCredentialRevocations: cephCredentialRevocations,
             dnsZones: dnsZones,
             siteUplink: siteUplink,
-            cephCluster: try await ManagedCephCluster.desired(for: agent, on: db))
+            cephCluster: await cephCluster(for: agent, on: db),
+            cephObserver: await cephObserver(for: agent, on: db))
         message.migrations.values = liveMigrations
         return message
+    }
+
+    /// Without it, the host leaves its part of the cluster as it is. That is
+    /// better than keeping the host's VMs from being synced.
+    private func cephCluster(for agent: Agent, on db: any Database) async -> DesiredCephCluster? {
+        do {
+            return try await ManagedCephCluster.desired(for: agent, secrets: app.secretsEncryption, on: db)
+        } catch {
+            app.logger.error(
+                "Failed to assemble the managed Ceph cluster: \(error)",
+                metadata: ["strato.agent.name": "\(agent.name)"])
+            return nil
+        }
+    }
+
+    private func cephObserver(for agent: Agent, on db: any Database) async -> DesiredCephObserver? {
+        do {
+            return try await ExternalCephObserver.desired(for: agent, secrets: app.secretsEncryption, on: db)
+        } catch {
+            app.logger.error(
+                "Failed to assemble the look at an external Ceph cluster: \(error)",
+                metadata: ["strato.agent.name": "\(agent.name)"])
+            return nil
+        }
     }
 
     /// Omit one bad VM while making the omission visible on that VM. The

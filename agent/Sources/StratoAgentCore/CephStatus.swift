@@ -31,6 +31,76 @@ enum CephOutput {
         return endpoints.sorted()
     }
 
+    /// The kinds of key that `ceph mon dump` lists as allowed.
+    static func allowedCiphers(_ json: Data) throws -> [String]? {
+        try decode(MonMap.self, from: json).auth_allowed_ciphers?.map(\.name)
+    }
+
+    /// The silenced checks in `ceph status`.
+    static func mutedChecks(_ json: Data) throws -> Set<String> {
+        Set(try decode(Status.self, from: json).health.mutes.map(\.code))
+    }
+
+    /// Whether `ceph status` shows a manager at work.
+    static func hasManager(_ json: Data) throws -> Bool { try decode(Status.self, from: json).mgrmap.available }
+
+    /// `ceph orch host ls`.
+    static func hosts(_ json: Data) throws -> [CephClusterLook.Host] {
+        try decode([CephClusterLook.Host].self, from: json)
+    }
+
+    /// `ceph osd df` and `ceph osd metadata`.
+    static func osds(usage: Data, metadata: Data) throws -> [ObservedCephOsd] {
+        let details = Dictionary(
+            try decode([OSDMetadata].self, from: metadata).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return try decode(OSDUsage.self, from: usage).nodes.map { osd in
+            let detail = details[osd.id]
+            // One OSD uses one disk here. Ceph lists more for a separate journal.
+            let device = detail?.devices?.split(separator: ",").first.map(String.init)
+            // "vdb=QEMU_HARDDISK_1234,vdc=…"
+            let deviceID = device.flatMap { device in
+                detail?.device_ids?.split(separator: ",").first { $0.hasPrefix(device + "=") }
+                    .map { String($0.dropFirst(device.count + 1)) }
+            }
+            return ObservedCephOsd(
+                id: osd.id, hostname: detail?.hostname, devicePath: device.map { "/dev/" + $0 },
+                deviceId: deviceID.flatMap { $0.isEmpty ? nil : $0 }, isUp: osd.status == "up", isIn: osd.reweight > 0,
+                capacityBytes: osd.kb * 1024, usedBytes: osd.kb_used * 1024)
+        }.sorted { $0.id < $1.id }
+    }
+
+    /// `ceph df`.
+    static func pools(_ json: Data) throws -> [ObservedCephPool] {
+        try decode(Usage.self, from: json).pools.map {
+            ObservedCephPool(name: $0.name, storedBytes: $0.stats.stored, availableBytes: $0.stats.max_avail)
+        }
+    }
+
+    /// `ceph orch ls --export`, by service name.
+    static func services(_ json: Data) throws -> [String: CephServiceSpec] {
+        let specs = try decode([CephServiceSpec].self, from: json)
+        return Dictionary(specs.compactMap { spec in spec.service_name.map { ($0, spec) } }) { first, _ in first }
+    }
+
+    /// `ceph osd pool ls detail`, by pool name.
+    static func poolSettings(_ json: Data) throws -> [String: CephClusterSettings.Pool] {
+        Dictionary(try decode([CephClusterSettings.Pool].self, from: json).map { ($0.pool_name, $0) }) { first, _ in
+            first
+        }
+    }
+
+    /// `CephClusterSettings.identitiesCommand`, by name.
+    static func identities(_ json: Data) throws -> [String: CephClusterSettings.Identity] {
+        Dictionary(try decode([CephClusterSettings.Identity].self, from: json).map { ($0.entity, $0) }) { first, _ in
+            first
+        }
+    }
+
+    /// `rbd namespace ls`.
+    static func rbdNamespaces(_ json: Data) throws -> Set<String> {
+        Set(try decode([RBDNamespace].self, from: json).map(\.name))
+    }
+
     /// `ceph cephadm get-pub-key`, as one line of an `authorized_keys` file.
     static func orchestratorKey(_ text: Data) throws -> String {
         let key = String(decoding: text, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -44,6 +114,7 @@ enum CephOutput {
         do {
             return try JSONDecoder().decode(type, from: json)
         } catch {
+            // Without what Ceph printed, which can be keys.
             throw CephClusterError.unexpectedOutput("Ceph printed something that isn't the expected JSON: \(error)")
         }
     }
@@ -66,9 +137,12 @@ enum CephOutput {
                 let summary: Summary
                 let muted: Bool?
             }
+            struct Mute: Decodable { let code: String }
             let status: String
             let checks: [String: Check]
+            let mutes: [Mute]
         }
+        struct MgrMap: Decodable { let available: Bool }
         struct MonMap: Decodable { let num_mons: Int }
         struct OSDMap: Decodable {
             let num_osds: Int
@@ -84,6 +158,7 @@ enum CephOutput {
         let monmap: MonMap
         let osdmap: OSDMap
         let pgmap: PGMap
+        let mgrmap: MgrMap
     }
 
     private struct MonMap: Decodable {
@@ -97,8 +172,42 @@ enum CephOutput {
             }
             let public_addrs: Addresses
         }
+        struct Cipher: Decodable { let name: String }
         let mons: [Mon]
+        let auth_allowed_ciphers: [Cipher]?
     }
+
+    private struct OSDUsage: Decodable {
+        struct OSD: Decodable {
+            let id: Int64
+            let status: String
+            let reweight: Double
+            let kb: Int64
+            let kb_used: Int64
+        }
+        let nodes: [OSD]
+    }
+
+    private struct OSDMetadata: Decodable {
+        let id: Int64
+        let hostname: String?
+        let devices: String?
+        let device_ids: String?
+    }
+
+    private struct Usage: Decodable {
+        struct Pool: Decodable {
+            struct Stats: Decodable {
+                let stored: Int64
+                let max_avail: Int64
+            }
+            let name: String
+            let stats: Stats
+        }
+        let pools: [Pool]
+    }
+
+    private struct RBDNamespace: Decodable { let name: String }
 }
 
 /// The part of root's `authorized_keys` that belongs to the agent.

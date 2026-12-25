@@ -93,6 +93,22 @@ export function useCephProjectAccess(
         ? absentOn404(sitesApi.getCephProjectAccess(siteId, projectId, signal))
         : Promise.resolve(null),
     enabled: !!siteId && !!projectId && enabled,
+    // The storage controller is telling the cluster about the project.
+    refetchInterval: (query) => (query.state.data?.isReady === false ? 5000 : false),
+  });
+}
+
+export function useGrantManagedCephAccess(siteId: string, projectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => sitesApi.grantManagedCephAccess(siteId, projectId),
+    onSuccess: (access) => {
+      queryClient.setQueryData(
+        ["sites", siteId, "ceph-cluster", "projects", projectId],
+        access
+      );
+      queryClient.invalidateQueries({ queryKey: ["storage-pools", projectId] });
+    },
   });
 }
 

@@ -23,11 +23,75 @@ extension Strato_Agent_V1_DesiredCephCluster {
 public typealias DesiredCephController = Strato_Agent_V1_DesiredCephController
 extension Strato_Agent_V1_DesiredCephController {
 
-    public init(containerImage: String, clusterNetwork: String? = nil, needsBootstrap: Bool) {
+    public init(
+        containerImage: String, clusterNetwork: String? = nil, needsBootstrap: Bool, hosts: [DesiredCephHost] = [],
+        pool: DesiredCephPool? = nil, clients: [DesiredCephClient] = []
+    ) {
         self.init()
         self.needsBootstrap = needsBootstrap
         self.containerImage = containerImage
         self.optionalClusterNetwork = clusterNetwork
+        self.hosts.values = hosts
+        self.optionalPool = pool
+        self.clients.values = clients
+    }
+
+}
+
+/// One host of a cluster.
+public typealias DesiredCephHost = Strato_Agent_V1_DesiredCephHost
+extension Strato_Agent_V1_DesiredCephHost {
+
+    public init(hostname: String, address: String, network: String, runsMonitor: Bool, devicePaths: [String] = []) {
+        self.init()
+        self.hostname = hostname
+        self.address = address
+        self.network = network
+        self.runsMonitor = runsMonitor
+        self.devicePaths.values = devicePaths
+    }
+
+}
+
+/// The pool that holds volumes.
+public typealias DesiredCephPool = Strato_Agent_V1_DesiredCephPool
+extension Strato_Agent_V1_DesiredCephPool {
+
+    public init(name: String, replicaCount: Int64) {
+        self.init()
+        self.name = name
+        self.replicaCount = replicaCount
+    }
+
+}
+
+/// A project's identity in a cluster.
+public typealias DesiredCephClient = Strato_Agent_V1_DesiredCephClient
+extension Strato_Agent_V1_DesiredCephClient {
+
+    /// Every identity that Strato makes starts like this, so that the storage
+    /// controller can tell them from others.
+    public static let namePrefix = "client.strato-"
+
+    public init(name: String, namespace: String, key: String) {
+        self.init()
+        self.name = name
+        self.namespace = namespace
+        self.key = key
+    }
+
+    /// What the identity may do. `CephRBDStorageBackend` needs all of it, and it
+    /// ends at the project's namespace.
+    public static func capabilities(pool: String, namespace: String) -> [String: String] {
+        let scoped = "profile rbd pool=\(pool) namespace=\(namespace)"
+        return ["mon": "profile rbd", "mgr": scoped, "osd": scoped]
+    }
+
+    /// The identity with its capabilities in the form of a Ceph keyring.
+    public static func keyring(name: String, key: String, pool: String, namespace: String) -> String {
+        let capabilities = capabilities(pool: pool, namespace: namespace).sorted { $0.key < $1.key }
+            .map { "\tcaps \($0.key) = \"\($0.value)\"\n" }
+        return "[\(name)]\n\tkey = \(key)\n" + capabilities.joined()
     }
 
 }
@@ -61,13 +125,99 @@ public typealias ObservedCephController = Strato_Agent_V1_ObservedCephController
 extension Strato_Agent_V1_ObservedCephController {
 
     public init(
-        fsid: String, orchestratorKey: String, monEndpoints: [String], status: ObservedCephStatus? = nil
+        fsid: String, orchestratorKey: String, monEndpoints: [String], status: ObservedCephStatus? = nil,
+        hosts: [ObservedCephHost] = [], osds: [ObservedCephOsd] = [], pool: ObservedCephPool? = nil,
+        clients: [String] = []
     ) {
         self.init()
         self.fsid = fsid
         self.orchestratorKey = orchestratorKey
         self.monEndpoints.values = monEndpoints
         self.optionalStatus = status
+        self.hosts.values = hosts
+        self.osds.values = osds
+        self.optionalPool = pool
+        self.clients.values = clients
+    }
+
+}
+
+/// A host as Ceph's orchestrator sees it.
+public typealias ObservedCephHost = Strato_Agent_V1_ObservedCephHost
+extension Strato_Agent_V1_ObservedCephHost {
+
+    public init(hostname: String, isEnrolled: Bool, issue: String? = nil) {
+        self.init()
+        self.hostname = hostname
+        self.isEnrolled = isEnrolled
+        self.optionalIssue = issue
+    }
+
+}
+
+/// One disk's daemon.
+public typealias ObservedCephOsd = Strato_Agent_V1_ObservedCephOsd
+extension Strato_Agent_V1_ObservedCephOsd {
+
+    public init(
+        id: Int64, hostname: String? = nil, devicePath: String? = nil, deviceId: String? = nil, isUp: Bool,
+        isIn: Bool, capacityBytes: Int64, usedBytes: Int64
+    ) {
+        self.init()
+        self.id = id
+        self.optionalHostname = hostname
+        self.optionalDevicePath = devicePath
+        self.optionalDeviceID = deviceId
+        self.isUp = isUp
+        self.isIn = isIn
+        self.capacityBytes = capacityBytes
+        self.usedBytes = usedBytes
+    }
+
+}
+
+/// How full the pool for volumes is.
+public typealias ObservedCephPool = Strato_Agent_V1_ObservedCephPool
+extension Strato_Agent_V1_ObservedCephPool {
+
+    public init(name: String, storedBytes: Int64, availableBytes: Int64) {
+        self.init()
+        self.name = name
+        self.storedBytes = storedBytes
+        self.availableBytes = availableBytes
+    }
+
+}
+
+/// An existing Ceph cluster that one agent of the site looks at (STR-158).
+public typealias DesiredCephObserver = Strato_Agent_V1_DesiredCephObserver
+extension Strato_Agent_V1_DesiredCephObserver {
+
+    public init(clusterId: UUID, fsid: UUID, monEndpoints: [String], clientName: String, keyring: String) {
+        self.init()
+        self.clusterID = clusterId.uuidString
+        self.fsid = fsid.uuidString
+        self.monEndpoints.values = monEndpoints
+        self.clientName = clientName
+        self.keyring = keyring
+    }
+
+}
+
+/// What a look at such a cluster showed.
+public typealias ObservedCephObserver = Strato_Agent_V1_ObservedCephObserver
+extension Strato_Agent_V1_ObservedCephObserver {
+
+    public init(clusterId: String, status: ObservedCephStatus) {
+        self.init()
+        self.clusterID = clusterId
+        self.status = status
+    }
+
+    public init(clusterId: String, lastError: String) {
+        self.init()
+        self.clusterID = clusterId
+        self.lastError = lastError
     }
 
 }

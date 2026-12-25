@@ -40,6 +40,10 @@ struct ManagedCephClusterResponse: Content {
         let agentId: UUID
         let name: String
         let isStorageController: Bool
+        /// Whether Ceph can use the host.
+        let isMember: Bool
+        let runsMonitor: Bool
+        let disks: [Disk]
         let hostname: String?
         let address: String?
         /// Whether the cluster's orchestrator can log in there.
@@ -47,6 +51,39 @@ struct ManagedCephClusterResponse: Content {
         /// Why the host can't do its part. Nil when nothing is wrong.
         let issue: String?
         let observedAt: Date?
+    }
+
+    /// A disk that was marked for Ceph, or that already belongs to it.
+    struct Disk: Content {
+        enum State: String, Codable, Sendable {
+            /// Ceph hasn't taken it yet.
+            case waiting
+            case up
+            case down
+            /// The daemon may run, but Ceph keeps no data on it.
+            case out
+        }
+
+        /// Nil when Strato can't tell which of the host's disks it is.
+        let deviceId: UUID?
+        let devicePath: String?
+        let model: String?
+        let sizeBytes: Int64
+        let osdId: Int?
+        let state: State
+        let usedBytes: Int64?
+        /// Why Ceph can't take it.
+        let issue: String?
+    }
+
+    /// The pool that holds the volumes of all projects.
+    struct Pool: Content {
+        let name: String
+        let replicaCount: Int
+        /// What volumes hold, without the copies.
+        let storedBytes: Int64
+        /// How much more they can hold before the first disk is full.
+        let availableBytes: Int64
     }
 
     let conditions: ResourceConditions
@@ -59,6 +96,9 @@ struct ManagedCephClusterResponse: Content {
     /// What the operator should know although nothing is broken.
     let notices: [String]
     let hosts: [Host]
+    /// Absent until enough hosts have disks. Projects can't use the cluster
+    /// before that.
+    let pool: Pool?
 }
 
 /// The Ceph clusters that Strato creates and runs (STR-157, ADR 0002).
@@ -116,10 +156,21 @@ enum ManagedCephCluster {
         _ = try StorageControllerAuthority.choose(
             agentID, from: try await StorageControllerAuthority.candidates(at: site, instant: instant, on: db),
             site: site)
-        guard cluster.bootstrappedAt == nil else {
-            throw Abort(
-                .conflict,
-                reason: "Only the host that created the cluster has its admin keyring, so no other can take over yet")
+        if cluster.bootstrappedAt != nil {
+            // Ceph gives these hosts its admin keyring.
+            guard cluster.plan?.hosts.contains(where: { $0.agentID == agentID && $0.runsMonitor }) == true,
+                try await CephClusterHostRecord.query(on: db)
+                    .filter(\.$cluster.$id == cluster.requireID()).filter(\.$agent.$id == agentID)
+                    .filter(\.$isEnrolled == true).count() > 0
+            else {
+                throw Abort(
+                    .conflict,
+                    reason: "Only a host that runs one of the cluster's monitors can take over as storage controller")
+            }
+            cluster.$storageControllerAgent.id = agentID
+            cluster.convergencePhase = nil
+            advance(cluster, at: instant)
+            return try await cluster.save(on: db)
         }
         // The first host may have got further than it could report. A new
         // identity keeps that attempt from being taken for this cluster.
@@ -137,6 +188,20 @@ enum ManagedCephCluster {
         cluster.convergenceDeadline = instant.date.addingTimeInterval(convergenceBudget)
     }
 
+    /// Refuses to forget a cluster that still knows identities of projects whose
+    /// access was removed: they would work for good. Without a storage controller
+    /// that can take them away, waiting is of no use.
+    static func requireNoAccessRemoval(in cluster: CephCluster, on db: any Database) async throws {
+        guard cluster.contents?.clients.isEmpty == false, cluster.lastError == nil,
+            let agent = try await cluster.$storageControllerAgent.get(on: db),
+            StorageControllerAuthority.problem(
+                with: agent, isSupported: true, at: try await ClusterClock.read(on: db)) == nil
+        else { return }
+        throw Abort(
+            .conflict,
+            reason: "Ceph is still removing the credentials of projects that lost their access. Try again in a minute")
+    }
+
     /// Refuses to let go of an agent whose host the cluster depends on.
     static func requireNotController(_ agent: Agent, before action: String, on db: any Database) async throws {
         let clusters = try await CephCluster.query(on: db)
@@ -152,7 +217,9 @@ enum ManagedCephCluster {
     // MARK: Desired state
 
     /// What `agent` is to do for its site's managed cluster. Nil without one.
-    static func desired(for agent: Agent, on db: any Database) async throws -> DesiredCephCluster? {
+    static func desired(
+        for agent: Agent, secrets: SecretsEncryptionService, on db: any Database
+    ) async throws -> DesiredCephCluster? {
         let siteID = agent.$site.id
         let agentID = try agent.requireID()
         guard
@@ -163,13 +230,44 @@ enum ManagedCephCluster {
         guard let fsid = UUID(uuidString: cluster.fsid), let image = cluster.containerImage else {
             throw Abort(.internalServerError, reason: "The managed Ceph cluster of site \(siteID) is incomplete")
         }
+        var controller: DesiredCephController?
+        if cluster.$storageControllerAgent.id == agentID {
+            let plan = cluster.plan ?? CephClusterPlan()
+            controller = DesiredCephController(
+                containerImage: image, clusterNetwork: cluster.clusterNetwork,
+                needsBootstrap: cluster.bootstrappedAt == nil,
+                hosts: plan.hosts.map {
+                    DesiredCephHost(
+                        hostname: $0.hostname, address: $0.address, network: $0.network, runsMonitor: $0.runsMonitor,
+                        devicePaths: $0.devicePaths)
+                },
+                pool: plan.hasPool
+                    ? DesiredCephPool(
+                        name: CephClusterPlan.poolName, replicaCount: Int64(CephClusterPlan.replicaCount)) : nil,
+                clients: try await clients(of: plan, secrets: secrets, on: db))
+        }
         return DesiredCephCluster(
             clusterId: try cluster.requireID(), fsid: fsid, generation: cluster.generation,
-            orchestratorKey: cluster.orchestratorKey,
-            controller: cluster.$storageControllerAgent.id == agentID
-                ? DesiredCephController(
-                    containerImage: image, clusterNetwork: cluster.clusterNetwork,
-                    needsBootstrap: cluster.bootstrappedAt == nil) : nil)
+            orchestratorKey: cluster.orchestratorKey, controller: controller)
+    }
+
+    /// Fails when a key can't be read: an identity that is left out would lose
+    /// its access.
+    private static func clients(
+        of plan: CephClusterPlan, secrets: SecretsEncryptionService, on db: any Database
+    ) async throws -> [DesiredCephClient] {
+        guard !plan.clients.isEmpty else { return [] }
+        let stored = Dictionary(
+            uniqueKeysWithValues: try await StoredSecret.query(on: db)
+                .filter(\.$id ~~ plan.clients.map(\.secretID)).all().map { (try $0.requireID(), $0) })
+        return try plan.clients.map { client in
+            guard let secret = stored[client.secretID],
+                let key = CephxKey(keyring: try secrets.decrypt(secret.encryptedValue))
+            else {
+                throw Abort(.internalServerError, reason: "The Ceph key of \(client.name) is missing or unreadable")
+            }
+            return DesiredCephClient(name: client.name, namespace: client.namespace, key: key.text)
+        }
     }
 
     // MARK: Observed state
@@ -187,20 +285,94 @@ enum ManagedCephCluster {
                 // A cluster that was removed, or a host that left the site.
             else { return false }
             try await recordHost(report, clusterID: clusterID, agentID: agentID, at: instant, on: db)
-            guard cluster.$storageControllerAgent.id == agentID else { return false }
+            guard cluster.$storageControllerAgent.id == agentID else {
+                // It may be ready to join now.
+                let isChanged = try await replan(cluster, at: instant, on: db)
+                if isChanged { try await cluster.save(on: db) }
+                return isChanged
+            }
 
-            let knownKey = cluster.orchestratorKey
             // An attempt that was given up may still be reported for a moment.
             if let controller = report.optionalController, controller.fsid.lowercased() == cluster.fsid {
                 if cluster.bootstrappedAt == nil { cluster.bootstrappedAt = instant.date }
                 cluster.orchestratorKey = controller.orchestratorKey
                 cluster.monEndpoints = controller.monEndpoints.values
                 if let status = controller.optionalStatus { cluster.record(status, at: instant.date) }
+                try await record(controller, of: cluster, on: db)
             }
             recordConvergence(report, of: cluster, at: instant)
+            // Also when the key is new: the controller's own host then joins.
+            let isChanged = try await replan(cluster, at: instant, on: db)
             try await cluster.save(on: db)
-            return cluster.orchestratorKey != knownKey
+            return isChanged
         }
+    }
+
+    /// Records which hosts and disks the cluster has.
+    private static func record(
+        _ controller: ObservedCephController, of cluster: CephCluster, on db: any Database
+    ) async throws {
+        let observed = Dictionary(controller.hosts.values.map { ($0.hostname, $0) }) { first, _ in first }
+        let records = try await CephClusterHostRecord.query(on: db)
+            .filter(\.$cluster.$id == cluster.requireID()).all()
+        for record in records {
+            let host = observed[record.hostname]
+            record.isEnrolled = host?.isEnrolled ?? false
+            record.orchestratorIssue = host?.optionalIssue
+            if record.hasChanges { try await record.save(on: db) }
+        }
+
+        let agentIDs = Dictionary(records.map { ($0.hostname, $0.$agent.id) }) { first, _ in first }
+        cluster.contents = CephClusterContents(
+            osds: controller.osds.values.map { osd in
+                CephClusterContents.OSD(
+                    id: Int(osd.id), agentID: osd.optionalHostname.flatMap { agentIDs[$0] },
+                    hostname: osd.optionalHostname, devicePath: osd.optionalDevicePath, isUp: osd.isUp, isIn: osd.isIn,
+                    capacityBytes: osd.capacityBytes, usedBytes: osd.usedBytes)
+            },
+            pool: controller.optionalPool.map {
+                CephClusterContents.Pool(name: $0.name, storedBytes: $0.storedBytes, availableBytes: $0.availableBytes)
+            }, clients: controller.clients.values)
+
+        let devices = try await StorageDevice.query(on: db).filter(\.$agent.$id ~~ records.map(\.$agent.id)).all()
+        var osdIDs: [UUID: Int] = [:]
+        for osd in controller.osds.values {
+            guard let agentID = osd.optionalHostname.flatMap({ agentIDs[$0] }) else { continue }
+            let local = devices.filter { $0.$agent.id == agentID }
+            if let id = device(of: osd, among: local)?.id { osdIDs[id] = Int(osd.id) }
+        }
+        // Ceph can't always tell an OSD's disk. It is still the one it was.
+        let known = Set(osdIDs.values)
+        for osd in controller.osds.values where !known.contains(Int(osd.id)) {
+            if let id = devices.first(where: { $0.osdId == Int(osd.id) })?.id, osdIDs[id] == nil {
+                osdIDs[id] = Int(osd.id)
+            }
+        }
+        for device in devices {
+            device.osdId = device.id.flatMap { osdIDs[$0] }
+            if device.hasChanges { try await device.save(on: db) }
+        }
+    }
+
+    /// The disk that an OSD uses, among those of its host.
+    private static func device(of osd: ObservedCephOsd, among devices: [StorageDevice]) -> StorageDevice? {
+        // Ceph's name for a disk is its model and its serial number, or only that.
+        if let name = osd.optionalDeviceID {
+            let matches = devices.compactMap { device -> (device: StorageDevice, length: Int)? in
+                guard let serial = device.serial?.replacing(" ", with: "_"), !serial.isEmpty,
+                    name == serial || name.hasSuffix("_" + serial)
+                else { return nil }
+                return (device, serial.count)
+            }
+            // One serial number can be the end of another.
+            let best = matches.map(\.length).max()
+            let closest = matches.filter { $0.length == best }
+            if closest.count == 1 { return closest[0].device }
+        }
+        // The kernel's name is from when the daemon started. Once it has stopped,
+        // that may be another disk's.
+        guard osd.isUp, let path = osd.optionalDevicePath else { return nil }
+        return devices.first { $0.present && $0.devicePath == path }
     }
 
     private static func recordHost(
@@ -222,9 +394,11 @@ enum ManagedCephCluster {
     private static func recordConvergence(
         _ report: ObservedCephCluster, of cluster: CephCluster, at instant: ClusterInstant
     ) {
-        // Never ahead of what was asked, even if the database was restored from
-        // an older backup.
-        cluster.observedGeneration = min(report.observedGeneration, cluster.generation)
+        // An agent that starts again, or a new controller, first has to look.
+        // Never ahead of what was asked, even if the database was restored from an
+        // older backup.
+        cluster.observedGeneration = min(
+            max(report.observedGeneration, cluster.observedGeneration), cluster.generation)
         // A timeout stands until the controller says how it went.
         if report.optionalLastError == nil, cluster.observedGeneration < cluster.generation,
             cluster.failedGeneration == cluster.generation
@@ -261,14 +435,18 @@ enum ManagedCephCluster {
             uniqueKeysWithValues: try await CephClusterHostRecord.query(on: db)
                 .filter(\.$cluster.$id == cluster.requireID()).all().map { ($0.$agent.id, $0) })
         let controller = try await cluster.$storageControllerAgent.get(on: db)
+        let disks = try await disks(of: cluster, agentIDs: candidates.map(\.agentID), on: db)
         let hosts = candidates.map { candidate in
             let record = records[candidate.agentID]
+            let planned = cluster.plan?.hosts.first { $0.agentID == candidate.agentID }
             return ManagedCephClusterResponse.Host(
                 agentId: candidate.agentID, name: candidate.name,
-                isStorageController: candidate.agentID == controller?.id, hostname: record?.hostname,
+                isStorageController: candidate.agentID == controller?.id, isMember: record?.isEnrolled ?? false,
+                runsMonitor: planned?.runsMonitor ?? false, disks: disks[candidate.agentID] ?? [],
+                hostname: record?.hostname,
                 address: record?.address,
                 isAuthorized: cluster.orchestratorKey != nil && record?.orchestratorKey == cluster.orchestratorKey,
-                issue: record?.lastError ?? candidate.problem.map { "The host \($0)" }, observedAt: record?.observedAt)
+                issue: issue(of: candidate, record: record, cluster: cluster), observedAt: record?.observedAt)
         }.sorted { $0.name < $1.name }
         return CephClusterResponse(
             from: cluster,
@@ -280,12 +458,75 @@ enum ManagedCephCluster {
                 },
                 storageControllerIssue: StorageControllerAuthority.issue(
                     cluster: cluster, controller: controller, at: instant),
-                notices: notices(for: cluster), hosts: hosts),
+                notices: notices(for: cluster), hosts: hosts,
+                pool: cluster.contents?.pool.map {
+                    .init(
+                        name: $0.name, replicaCount: CephClusterPlan.replicaCount, storedBytes: $0.storedBytes,
+                        availableBytes: $0.availableBytes)
+                }),
             at: instant.date)
     }
 
+    private static func issue(
+        of candidate: StorageControllerAuthority.Candidate, record: CephClusterHostRecord?, cluster: CephCluster
+    ) -> String? {
+        if let issue = record?.lastError ?? candidate.problem.map({ "The host \($0)" }) ?? record?.orchestratorIssue {
+            return issue
+        }
+        guard let record, let plan = cluster.plan,
+            plan.hosts.contains(where: { $0.hostname == record.hostname && $0.agentID != candidate.agentID })
+        else { return nil }
+        return "Another host of the cluster is also named \(record.hostname), and Ceph tells hosts apart by name"
+    }
+
+    private static func disks(
+        of cluster: CephCluster, agentIDs: [UUID], on db: any Database
+    ) async throws -> [UUID: [ManagedCephClusterResponse.Disk]] {
+        let osds = cluster.contents?.osds ?? []
+        let devices = try await StorageDevice.query(on: db).filter(\.$agent.$id ~~ agentIDs).all()
+            .filter { ($0.role == .osd && $0.present) || $0.osdId != nil }
+        var result = Dictionary(grouping: devices, by: \.$agent.id).mapValues { devices in
+            devices.map { device in
+                let osd = osds.first { $0.id == device.osdId }
+                return ManagedCephClusterResponse.Disk(
+                    deviceId: device.id, devicePath: device.devicePath, model: device.model,
+                    sizeBytes: device.sizeBytes, osdId: osd?.id, state: osd.map(state(of:)) ?? .waiting,
+                    usedBytes: osd?.usedBytes,
+                    issue: osd == nil && device.stablePath == nil
+                        ? "The host has no name for this disk that is made of its serial number, so Ceph can't be "
+                            + "told which one it is" : nil)
+            }
+        }
+        // Such as one whose disk is gone.
+        let known = Set(devices.compactMap(\.osdId))
+        for osd in osds where !known.contains(osd.id) {
+            guard let agentID = osd.agentID else { continue }
+            result[agentID, default: []].append(
+                ManagedCephClusterResponse.Disk(
+                    deviceId: nil, devicePath: nil, model: nil, sizeBytes: osd.capacityBytes, osdId: osd.id,
+                    state: state(of: osd), usedBytes: osd.usedBytes, issue: nil))
+        }
+        return result.mapValues { disks in
+            disks.sorted { ($0.devicePath ?? "", $0.osdId ?? 0) < ($1.devicePath ?? "", $1.osdId ?? 0) }
+        }
+    }
+
+    private static func state(of osd: CephClusterContents.OSD) -> ManagedCephClusterResponse.Disk.State {
+        guard osd.isUp else { return .down }
+        return osd.isIn ? .up : .out
+    }
+
     private static func notices(for cluster: CephCluster) -> [String] {
-        guard cluster.statusDetails?.monCount == 1 else { return [] }
-        return ["The cluster has one monitor, so it stops when that host does"]
+        guard cluster.bootstrappedAt != nil else { return [] }
+        var notices: [String] = []
+        if cluster.statusDetails?.monCount == 1 {
+            notices.append(
+                "The cluster has one monitor, so it stops when that host does. It gets three once three hosts "
+                    + "belong to it")
+        }
+        if cluster.plan?.hasPool != true {
+            notices.append("Projects can use the cluster once three hosts have a disk in it")
+        }
+        return notices
     }
 }

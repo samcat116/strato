@@ -61,7 +61,8 @@ struct CephClusterReconcilerTests {
         #expect(host.cephCalls == looks)
         clock.advance(by: .seconds(31))
         _ = await apply(desired(controls: true, needsBootstrap: false), to: reconciler)
-        #expect(host.cephCalls == looks * 2)
+        // Two calls for a look. The first pass also read the settings.
+        #expect(host.cephCalls == looks + 2)
         #expect(host.log.count == 2)
         #expect(host.record?.state == .inUse)
     }
@@ -272,14 +273,14 @@ struct CephClusterReconcilerTests {
     }
 }
 
-private final class ManualClock: Sendable {
+final class ManualClock: Sendable {
     private let instant = Mutex(ContinuousClock.now)
     var now: ContinuousClock.Instant { instant.withLock { $0 } }
     func advance(by duration: Duration) { instant.withLock { $0 += duration } }
 }
 
 /// Only one task at a time uses it, and the tests look at it in between.
-private final class FakeCephHost: CephClusterHosting, @unchecked Sendable {
+final class FakeCephHost: CephClusterHosting, @unchecked Sendable {
     var missing: [String] = []
     var key: String?
     var record: CephBootstrapRecord?
@@ -288,6 +289,7 @@ private final class FakeCephHost: CephClusterHosting, @unchecked Sendable {
     var whilePulling: () async -> Void = {}
     var cephError: CephClusterError?
     var cephCalls = 0
+    let ceph = FakeCeph()
     var whileAsking: () async -> Void = {}
     var log: [String] = []
     var onBootstrapCheck: () -> Bool = { false }
@@ -318,32 +320,15 @@ private final class FakeCephHost: CephClusterHosting, @unchecked Sendable {
         clusters.remove(fsid)
     }
 
-    func ceph(_ arguments: [String], fsid: String) async throws -> Data {
+    func read(_ commands: [[String]], fsid: String) async throws -> [Data] {
         cephCalls += 1
         await whileAsking()
         if let cephError { throw cephError }
-        return switch arguments[0] {
-        case "cephadm": Data("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP ceph-cluster\n".utf8)
-        case "mon": CephSamples.monDump
-        default: CephSamples.status
-        }
+        return try commands.map { try ceph.output(of: $0) }
     }
-}
 
-/// Printed by Ceph 20.2.6, shortened.
-enum CephSamples {
-    static let monDump = Data(
-        """
-        {"epoch":1,"fsid":"x","mons":[{"rank":0,"name":"node-1","public_addrs":{"addrvec":[
-        {"type":"v2","addr":"10.0.0.1:3300","nonce":0}]},"addr":"10.0.0.1:3300/0"}],"quorum":[0]}
-        """.utf8)
-    static let status = Data(
-        """
-        {"fsid":"x","health":{"status":"HEALTH_WARN","checks":{
-        "OSD_DOWN":{"severity":"HEALTH_ERR","summary":{"message":"1 osds down","count":1},"muted":false},
-        "MUTED":{"severity":"HEALTH_WARN","summary":{"message":"quiet","count":1},"muted":true}},"mutes":[]},
-        "quorum":[0],"quorum_names":["node-1"],"monmap":{"epoch":1,"num_mons":3},
-        "osdmap":{"epoch":5,"num_osds":4,"num_up_osds":3,"num_in_osds":2,"num_remapped_pgs":0},
-        "pgmap":{"num_pgs":1,"data_bytes":5,"bytes_used":100,"bytes_avail":900,"bytes_total":1000}}
-        """.utf8)
+    func change(_ command: [String], input: String?, fsid: String) async throws {
+        if let cephError { throw cephError }
+        try ceph.apply(command, input: input)
+    }
 }

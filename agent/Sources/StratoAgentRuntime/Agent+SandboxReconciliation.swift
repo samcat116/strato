@@ -833,6 +833,9 @@ extension Agent {
         if agreement.capabilities.contains(AgentProtocolCompatibility.cephCluster) {
             report.optionalCephCluster = await cephCluster?.observed
         }
+        if agreement.capabilities.contains(AgentProtocolCompatibility.cephObserver) {
+            report.optionalCephObserver = await cephObserver?.observed
+        }
         // A newer report started while this one was assembling — which is
         // exactly what happens when this one overran its budget and was
         // abandoned. Sending now would apply stale observations on top of

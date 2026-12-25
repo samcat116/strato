@@ -1542,10 +1542,14 @@ message DesiredStateMessage {
   DesiredSiteUplink site_uplink = 17;
   // The Ceph cluster that Strato runs on the hosts of the agent's site
   // (STR-157, ADR 0002). Sent only to agents that agreed to
-  // `storage/ceph-cluster-v1`. Absence means the host takes no part in one. It
+  // `storage/ceph-cluster-v2`. Absence means the host takes no part in one. It
   // never tells an agent to remove daemons or data that are already there.
   // Optional:
   DesiredCephCluster ceph_cluster = 18;
+  // The existing Ceph cluster of the agent's site that this agent should look at
+  // (STR-158). Sent only to an agent that agreed to `storage/ceph-observer-v1`.
+  // Optional:
+  DesiredCephObserver ceph_observer = 19;
 }
 
 // How a site's hosts reach the outside network (ADR 0017).
@@ -1735,6 +1739,76 @@ message DesiredCephController {
   // a second cluster under the same identity.
   // Required:
   optional bool needs_bootstrap = 3;
+  // The hosts that belong to the cluster. One that isn't listed anymore stays in
+  // it: leaving takes its data somewhere else first.
+  // Required:
+  DesiredCephControllerHostsSection hosts = 4;
+  // The pool that holds volumes. Absent until enough hosts have disks.
+  // Optional:
+  DesiredCephPool pool = 5;
+  // The projects' identities. One of Strato's own that isn't listed is removed.
+  // Required:
+  DesiredCephControllerClientsSection clients = 6;
+}
+
+// Collection presence is separate from its contents; the enclosing field
+// defines whether absence is permitted.
+message DesiredCephControllerHostsSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated DesiredCephHost values = 1;
+}
+
+// Collection presence is separate from its contents; the enclosing field
+// defines whether absence is permitted.
+message DesiredCephControllerClientsSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated DesiredCephClient values = 1;
+}
+
+// One host of a cluster, whose root already accepts the orchestrator's key.
+message DesiredCephHost {
+  // Required:
+  optional string hostname = 1;
+  // Required:
+  optional string address = 2;
+  // The network in CIDR notation that `address` is in.
+  // Required:
+  optional string network = 3;
+  // Required:
+  optional bool runs_monitor = 4;
+  // The disks to give to Ceph, by paths that follow the hardware
+  // (`/dev/disk/by-id/...`). A disk that isn't listed anymore keeps its OSD.
+  // Required:
+  DesiredCephHostDevicePathsSection device_paths = 5;
+}
+
+// Collection presence is separate from its contents; the enclosing field
+// defines whether absence is permitted.
+message DesiredCephHostDevicePathsSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated string values = 1;
+}
+
+// A replicated RBD pool, with every copy on another host.
+message DesiredCephPool {
+  // Required:
+  optional string name = 1;
+  // How many copies of everything Ceph keeps.
+  // Required:
+  optional int64 replica_count = 2;
+}
+
+// A project's identity in the cluster. It may use one namespace of the pool and
+// nothing else.
+message DesiredCephClient {
+  // With the `client.` prefix.
+  // Required:
+  optional string name = 1;
+  // Required:
+  optional string namespace = 2;
+  // The cephx key. This is secret material and must not be logged.
+  // Required:
+  optional string key = 3;
 }
 
 // Where a host stands with its site's Ceph cluster.
@@ -1787,6 +1861,87 @@ message ObservedCephController {
   // Required:
   // Format: uuid.
   optional string fsid = 4;
+  // Ceph's view of the hosts.
+  // Required:
+  ObservedCephControllerHostsSection hosts = 5;
+  // Required:
+  ObservedCephControllerOsdsSection osds = 6;
+  // Absent until the pool for volumes exists.
+  // Optional:
+  ObservedCephPool pool = 7;
+  // The names of the identities in `DesiredCephController.clients` that work, and
+  // of Strato's other ones that Ceph still knows.
+  // Required:
+  ObservedCephControllerClientsSection clients = 8;
+}
+
+// Collection presence is separate from its contents; the enclosing field
+// defines whether absence is permitted.
+message ObservedCephControllerClientsSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated string values = 1;
+}
+
+// Collection presence is separate from its contents; the enclosing field
+// defines whether absence is permitted.
+message ObservedCephControllerHostsSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated ObservedCephHost values = 1;
+}
+
+// Collection presence is separate from its contents; the enclosing field
+// defines whether absence is permitted.
+message ObservedCephControllerOsdsSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated ObservedCephOsd values = 1;
+}
+
+// A host as Ceph's orchestrator sees it, or one that it couldn't add.
+message ObservedCephHost {
+  // Required:
+  optional string hostname = 1;
+  // Whether it belongs to the cluster.
+  // Required:
+  optional bool is_enrolled = 2;
+  // What is wrong with it: why it couldn't be added, or that it is offline.
+  // Optional:
+  optional string issue = 3;
+}
+
+// One disk's daemon.
+message ObservedCephOsd {
+  // Required:
+  optional int64 id = 1;
+  // Absent for one that never started.
+  // Optional:
+  optional string hostname = 2;
+  // The kernel's name for the disk when the daemon last started.
+  // Optional:
+  optional string device_path = 3;
+  // Ceph's own name for the disk, made of its model and serial number.
+  // Optional:
+  optional string device_id = 4;
+  // Required:
+  optional bool is_up = 5;
+  // Whether Ceph keeps data on it.
+  // Required:
+  optional bool is_in = 6;
+  // Required:
+  optional int64 capacity_bytes = 7;
+  // Required:
+  optional int64 used_bytes = 8;
+}
+
+// How full the pool for volumes is, from `ceph df`.
+message ObservedCephPool {
+  // Required:
+  optional string name = 1;
+  // What clients stored, without the copies.
+  // Required:
+  optional int64 stored_bytes = 2;
+  // How much more they can store before the first disk is full.
+  // Required:
+  optional int64 available_bytes = 3;
 }
 
 message ObservedCephControllerMonEndpointsSection {
@@ -1799,6 +1954,46 @@ enum CephHealthStatus {
   CEPH_HEALTH_STATUS_OK = 1;
   CEPH_HEALTH_STATUS_WARNING = 2;
   CEPH_HEALTH_STATUS_ERROR = 3;
+}
+
+// An existing Ceph cluster that this agent looks at for its site. One agent per
+// site gets it.
+message DesiredCephObserver {
+  // Required:
+  // Format: uuid.
+  optional string cluster_id = 1;
+  // Required:
+  // Format: uuid.
+  optional string fsid = 2;
+  // In Ceph's `v2:host:port` form.
+  // Required:
+  DesiredCephObserverMonEndpointsSection mon_endpoints = 3;
+  // The cephx identity to use, with its `client.` prefix.
+  // Required:
+  optional string client_name = 4;
+  // The identity's keyring. This is secret material and must not be logged.
+  // Required:
+  optional string keyring = 5;
+}
+
+// Collection presence is separate from its contents; the enclosing field
+// defines whether absence is permitted.
+message DesiredCephObserverMonEndpointsSection {
+  // Collection contents; the enclosing field carries presence.
+  repeated string values = 1;
+}
+
+// What `DesiredCephObserver` led to. Exactly one of `status` and `last_error` is
+// set.
+message ObservedCephObserver {
+  // Required:
+  // Format: uuid.
+  optional string cluster_id = 1;
+  // Optional:
+  ObservedCephStatus status = 2;
+  // Why the cluster didn't answer.
+  // Optional:
+  optional string last_error = 3;
 }
 
 // Ceph's own account of a cluster, from `ceph status`.
@@ -3695,7 +3890,7 @@ enum NodeCapability {
   // `node-dependency/host-runtime-v1` protocol capability.
   NODE_CAPABILITY_SANDBOX_PLACEMENT = 9;
   // Running the daemons of a Ceph cluster that Strato manages. Sent only under
-  // the `storage/ceph-cluster-v1` protocol capability.
+  // the `storage/ceph-cluster-v2` protocol capability.
   NODE_CAPABILITY_CEPH_CLUSTER_HOST = 10;
 }
 
@@ -3760,7 +3955,7 @@ enum NodeDependencyID {
   NODE_DEPENDENCY_ID_CEPH_CLIENT = 5;
   // What cephadm needs to run Ceph's daemons here: systemd, a container engine,
   // LVM2, Python, a synchronized clock and an SSH server that lets root in with
-  // a key. Sent only under the `storage/ceph-cluster-v1` protocol capability.
+  // a key. Sent only under the `storage/ceph-cluster-v2` protocol capability.
   NODE_DEPENDENCY_ID_CEPH_CLUSTER = 6;
   NODE_DEPENDENCY_ID_HOST_MEMORY_PROFILE = 7;
   // The configured VM storage, volume storage, and image cache directories:
@@ -4342,6 +4537,10 @@ message ObservedStateReport {
   // that it was not asked to take part in one.
   // Optional:
   ObservedCephCluster ceph_cluster = 22;
+  // What the last look at `DesiredStateMessage.ceph_observer` showed. Absent
+  // before the first one.
+  // Optional:
+  ObservedCephObserver ceph_observer = 23;
 }
 
 message ObservedStorageDevice {
@@ -4363,6 +4562,10 @@ message ObservedStorageDevice {
   optional StorageDeviceState state = 8;
   // Required:
   ObservedStorageDeviceUsesSection uses = 9;
+  // A path under `/dev/disk/by-id` that is made of the disk's own identifiers, so
+  // that it never leads to another disk. Absent when udev made none.
+  // Optional:
+  optional string stable_path = 10;
 }
 
 // Why an agent refused to converge the teardowns a sync authorized (STR-98

@@ -219,6 +219,7 @@ struct StorageDeviceInventoryReconcilerTests {
                 try await sql.raw("SET search_path TO \(ident: schemaName)").run()
                 try await sql.raw("CREATE TABLE agents (id uuid PRIMARY KEY)").run()
                 try await CreateStorageDevices().prepare(on: database)
+                try await sql.raw("ALTER TABLE storage_devices ADD COLUMN stable_path text").run()
                 let agentID = UUID()
                 try await sql.raw("INSERT INTO agents (id) VALUES (\(bind: agentID))").run()
                 try await test(database, agent(id: agentID))

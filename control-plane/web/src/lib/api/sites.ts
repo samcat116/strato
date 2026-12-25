@@ -134,13 +134,21 @@ export const sitesApi = {
     );
   },
 
+  /** Strato names the storage pool. */
+  grantManagedCephAccess(siteId: string, projectId: string): Promise<CephProjectAccess> {
+    return api.put<CephProjectAccess>(
+      `/api/sites/${siteId}/ceph-cluster/projects/${projectId}/managed`,
+      {}
+    );
+  },
+
   deleteCephProjectAccess(
     siteId: string,
     projectId: string,
     cephxRevoked: boolean
   ): Promise<void> {
     return api.delete(
-      `/api/sites/${siteId}/ceph-cluster/projects/${projectId}?cephxRevoked=${cephxRevoked}`
+      `/api/sites/${siteId}/ceph-cluster/projects/${projectId}${cephxRevoked ? "?cephxRevoked=true" : ""}`
     );
   },
 

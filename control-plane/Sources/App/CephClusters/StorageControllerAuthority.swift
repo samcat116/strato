@@ -42,13 +42,18 @@ enum StorageControllerAuthority {
 
     /// The agents of the site that agreed to take part in managed clusters.
     static func supportingAgents(siteID: UUID, on db: any Database) async throws -> Set<UUID> {
+        try await agents(siteID: siteID, supporting: AgentProtocolCompatibility.cephCluster, on: db)
+    }
+
+    /// The agents of the site that agreed to `capability`.
+    static func agents(siteID: UUID, supporting capability: String, on db: any Database) async throws -> Set<UUID> {
         guard let sql = db as? any SQLDatabase else { throw ConvergenceWriteError.unsupportedDatabase }
         struct Row: Decodable { let id: UUID }
         return Set(
             try await sql.raw(
                 """
                 SELECT id FROM agents WHERE site_id = \(bind: siteID)
-                    AND protocol_capabilities::jsonb @> to_jsonb(\(bind: AgentProtocolCompatibility.cephCluster)::text)
+                    AND protocol_capabilities::jsonb @> to_jsonb(\(bind: capability)::text)
                 """
             ).all(decoding: Row.self).map(\.id))
     }

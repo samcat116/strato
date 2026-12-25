@@ -1920,6 +1920,16 @@ extension Strato_Agent_V1_DesiredStateMessage {
             }
         }
     }
+    var _jsonCephObserver: Strato_Agent_V1_DesiredCephObserver? {
+        get { hasCephObserver ? (cephObserver) : nil }
+        set {
+            if let value = newValue {
+                self.cephObserver = value
+            } else {
+                clearCephObserver()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredVMState {
@@ -5244,6 +5254,16 @@ extension Strato_Agent_V1_ObservedStateReport {
             }
         }
     }
+    var _jsonCephObserver: Strato_Agent_V1_ObservedCephObserver? {
+        get { hasCephObserver ? (cephObserver) : nil }
+        set {
+            if let value = newValue {
+                self.cephObserver = value
+            } else {
+                clearCephObserver()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_ObservedStorageDevice {
@@ -5320,6 +5340,16 @@ extension Strato_Agent_V1_ObservedStorageDevice {
         set {
             let value = newValue
             self.uses = Strato_Agent_V1_ObservedStorageDeviceUsesSection.with { $0.values = value }
+        }
+    }
+    var _jsonStablePath: String? {
+        get { hasStablePath ? (stablePath) : nil }
+        set {
+            if let value = newValue {
+                self.stablePath = value
+            } else {
+                clearStablePath()
+            }
         }
     }
 }

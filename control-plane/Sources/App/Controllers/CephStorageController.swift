@@ -1,6 +1,7 @@
 import Fluent
 import Foundation
 import SQLKit
+import StratoShared
 import Vapor
 
 struct CreateExternalCephClusterRequest: Content, ValidatedRequestBody {
@@ -66,6 +67,19 @@ struct UpsertCephProjectAccessRequest: Content, ValidatedRequestBody {
             try CephStorageInput.projectKeyring(
                 keyring, clientName: clientName, pool: cephPoolName, namespace: namespace)
         }
+    }
+}
+
+/// Gives a project access to a cluster that Strato runs. Strato makes the
+/// identity, its key and the namespace itself.
+struct GrantManagedCephAccessRequest: Content, ValidatedRequestBody {
+    /// Named after the project and the site when this is left out.
+    var storagePoolName: String?
+
+    mutating func validate() throws {
+        guard let name = storagePoolName else { return }
+        let valid: String = try Validate.name(name, "storagePoolName")
+        storagePoolName = valid
     }
 }
 
@@ -273,6 +287,7 @@ struct CephStorageController: RouteCollection {
         let access = cluster.grouped("projects", ":projectID")
         access.get(use: getProjectAccess)
         access.put(use: upsertProjectAccess)
+        access.put("managed", use: grantManagedAccess)
         access.delete(use: deleteProjectAccess)
 
         routes.grouped("api", "projects", ":projectID", "storage-pools")
@@ -441,7 +456,14 @@ struct CephStorageController: RouteCollection {
                         .conflict,
                         reason: "Ceph cluster has \(accessCount) project access configuration(s); delete them first")
                 }
+                if current.managed { try await ManagedCephCluster.requireNoAccessRemoval(in: current, on: db) }
                 let secretID = current.$keyringSecret.id
+                if current.managed {
+                    // The disks' daemons are nothing Strato knows of anymore.
+                    let agentIDs = try await Agent.query(on: db).filter(\.$site.$id == current.$site.id).all(\.$id)
+                    try await StorageDevice.query(on: db).filter(\.$agent.$id ~~ agentIDs)
+                        .set(\.$osdId, to: nil).update()
+                }
                 try await current.delete(on: db)
                 if let secretID, let secret = try await StoredSecret.find(secretID, on: db) {
                     try await secret.delete(on: db)
@@ -461,13 +483,77 @@ struct CephStorageController: RouteCollection {
         _ = site
         let access = try await requireAccess(cluster: cluster, project: project, on: req.db)
         let pool = try await requirePool(for: access, on: req.db)
-        return CephProjectAccessResponse(from: access, pool: pool)
+        return CephProjectAccessResponse(from: access, pool: pool, cluster: cluster)
+    }
+
+    /// Repeating it changes nothing but the name of the storage pool.
+    func grantManagedAccess(req: Request) async throws -> CephProjectAccessResponse {
+        let (site, cluster, project) = try await projectContext(req, mutation: true)
+        let input = try req.content.decodeValidated(GrantManagedCephAccessRequest.self)
+        guard cluster.managed else {
+            throw Abort(.conflict, reason: "Strato doesn't run this cluster, so it can't make credentials in it")
+        }
+        try requireEncryptedCredentialStorage(req)
+        let clusterID = try cluster.requireID()
+        let projectID = try project.requireID()
+        let result: (response: CephProjectAccessResponse, isNew: Bool)
+        do {
+            result = try await req.db.transaction { db in
+                let cluster = try await lockCluster(clusterID, on: db)
+                let existing = try await CephProjectAccess.query(on: db)
+                    .filter(\.$cluster.$id == clusterID).filter(\.$project.$id == projectID).first()
+                if let existing {
+                    let pool = try await requirePool(for: existing, on: db)
+                    if let name = input.storagePoolName { pool.name = name }
+                    try await requirePoolCoordinatesAvailable(
+                        clusterID: clusterID, poolID: pool.id, name: pool.name,
+                        namespace: ManagedCephCluster.namespace(of: projectID), on: db)
+                    try await pool.save(on: db)
+                    return (CephProjectAccessResponse(from: existing, pool: pool, cluster: cluster), false)
+                }
+                guard cluster.plan?.hasPool == true else {
+                    throw Abort(
+                        .conflict,
+                        reason: "The cluster can't hold volumes yet. It needs a disk on each of "
+                            + "\(CephClusterPlan.replicaCount) hosts")
+                }
+                let clientName = ManagedCephCluster.newClientName()
+                let namespace = ManagedCephCluster.namespace(of: projectID)
+                let name = input.storagePoolName ?? "\(project.name) on \(site.name)"
+                try await requirePoolCoordinatesAvailable(
+                    clusterID: clusterID, poolID: nil, name: name, namespace: namespace, on: db)
+                let keyring = DesiredCephClient.keyring(
+                    name: clientName, key: CephxKey().text, pool: CephClusterPlan.poolName, namespace: namespace)
+                let secret = StoredSecret(
+                    purpose: .cephProjectKeyring, encryptedValue: try req.secretsEncryption.encrypt(keyring))
+                try await secret.save(on: db)
+                let access = CephProjectAccess(
+                    clusterID: clusterID, projectID: projectID, clientName: clientName,
+                    keyringSecretRef: try secret.requireID())
+                try await access.save(on: db)
+                _ = try await ManagedCephCluster.replan(cluster, at: try await ClusterClock.read(on: db), on: db)
+                try await cluster.save(on: db)
+                let pool = StoragePool(
+                    name: name, mode: .ceph, backing: .filesystem, siteID: cluster.$site.id, cephClusterID: clusterID,
+                    cephProjectAccessID: try access.requireID(), cephPoolName: CephClusterPlan.poolName,
+                    cephNamespace: namespace)
+                try await pool.save(on: db)
+                return (CephProjectAccessResponse(from: access, pool: pool, cluster: cluster), true)
+            }
+        } catch let error as any DatabaseError where error.isConstraintFailure {
+            throw Abort(.conflict, reason: "The project already has access, or the storage pool's name is taken")
+        }
+        if result.isNew { await req.agentService.syncDesiredStateToFleet() }
+        return result.response
     }
 
     func upsertProjectAccess(req: Request) async throws -> CephProjectAccessResponse {
         let (_, cluster, project) = try await projectContext(req, mutation: true)
         guard !cluster.managed else {
-            throw Abort(.conflict, reason: "Strato can't give projects access to a cluster that it runs yet")
+            throw Abort(
+                .conflict,
+                reason: "Strato runs this cluster and makes the project's credentials itself. Use "
+                    + "'PUT /api/sites/{siteId}/ceph-cluster/projects/{projectId}/managed'")
         }
         let input = try req.content.decodeValidated(UpsertCephProjectAccessRequest.self)
         if input.keyring != nil {
@@ -583,7 +669,7 @@ struct CephStorageController: RouteCollection {
                         try await oldSecret.delete(on: db)
                     }
                     return (
-                        CephProjectAccessResponse(from: access, pool: pool),
+                        CephProjectAccessResponse(from: access, pool: pool, cluster: currentCluster),
                         encryptedKeyring == nil ? nil : currentCluster.$site.id
                     )
                 }
@@ -603,7 +689,7 @@ struct CephStorageController: RouteCollection {
                     cephProjectAccessID: try access.requireID(),
                     cephPoolName: input.cephPoolName, cephNamespace: input.namespace)
                 try await pool.save(on: db)
-                return (CephProjectAccessResponse(from: access, pool: pool), nil)
+                return (CephProjectAccessResponse(from: access, pool: pool, cluster: currentCluster), nil)
             }
         } catch let error as any DatabaseError where error.isConstraintFailure {
             throw Abort(
@@ -617,14 +703,15 @@ struct CephStorageController: RouteCollection {
     }
 
     func deleteProjectAccess(req: Request) async throws -> HTTPStatus {
-        guard (try? req.query.get(Bool.self, at: "cephxRevoked")) == true else {
+        let (_, cluster, project) = try await projectContext(req, mutation: true)
+        // In a cluster that Strato runs, it does that itself.
+        guard cluster.managed || (try? req.query.get(Bool.self, at: "cephxRevoked")) == true else {
             throw Abort(
                 .badRequest,
                 reason:
                     "Set query parameter 'cephxRevoked=true' after revoking the credential in the external Ceph cluster"
             )
         }
-        let (_, cluster, project) = try await projectContext(req, mutation: true)
         let clusterID = try cluster.requireID()
         let projectID = try project.requireID()
         let siteID: UUID
@@ -654,6 +741,15 @@ struct CephStorageController: RouteCollection {
                 try await access.delete(on: db)
                 if let secret = try await StoredSecret.find(secretID, on: db) {
                     try await secret.delete(on: db)
+                }
+                if currentCluster.managed {
+                    // It may be there without having been reported yet.
+                    if currentCluster.contents?.clients.contains(access.clientName) == false {
+                        currentCluster.contents?.clients.append(access.clientName)
+                    }
+                    _ = try await ManagedCephCluster.replan(
+                        currentCluster, at: try await ClusterClock.read(on: db), on: db)
+                    try await currentCluster.save(on: db)
                 }
                 return currentCluster.$site.id
             }

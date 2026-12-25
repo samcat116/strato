@@ -317,5 +317,6 @@ extension Application {
         migrations.add(AddVMCPUType())
         // STR-157: Ceph clusters that Strato creates and runs.
         migrations.add(AddManagedCephClusters())
+        migrations.add(AddCephClusterMembership())
     }
 }

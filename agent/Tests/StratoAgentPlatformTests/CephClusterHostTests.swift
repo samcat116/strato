@@ -100,7 +100,7 @@ struct CephClusterHostTests {
     @Test("What cephadm's containers print, which can be keys, stays out of the journal")
     func quietContainers() async throws {
         defer { try? FileManager.default.removeItem(atPath: root) }
-        _ = try await host.ceph(["status"], fsid: "f")
+        _ = try await host.read([["ceph", "status"]], fsid: "f")
         let path = try #require(commands.environments.last?["CONTAINERS_CONF_OVERRIDE"])
         #expect(try String(contentsOfFile: path, encoding: .utf8) == "[containers]\nlog_driver = \"none\"\n")
         try await host.pullImage("ceph:v20")
@@ -134,7 +134,7 @@ struct CephClusterHostTests {
             throws: CephClusterError.commandFailed(
                 "ceph status failed: Error: bad keyring key = ***; ERROR: Cannot bind to IP 10.0.0.1 port 3300")
         ) {
-            try await host.ceph(["status", "--format", "json"], fsid: "f")
+            try await host.read([["ceph", "status", "--format", "json"]], fsid: "f")
         }
     }
 
@@ -167,7 +167,56 @@ struct CephClusterHostTests {
         #expect([status.osdCount, status.osdUpCount, status.osdInCount] == [4, 3, 2])
         #expect(status.capacityBytes == 1000)
         #expect(status.usedBytes == 100)
+        #expect(try CephOutput.mutedChecks(CephSamples.status) == ["MUTED"])
+        #expect(try CephOutput.hasManager(CephSamples.status))
         #expect(throws: CephClusterError.self) { try CephOutput.status(Data("{}".utf8)) }
+    }
+
+    @Test("A disk's daemon is reported with its host and disk, also one that never started")
+    func osds() throws {
+        let osds = try CephOutput.osds(usage: CephSamples.osdUsage, metadata: CephSamples.osdMetadata)
+        #expect(
+            osds == [
+                ObservedCephOsd(
+                    id: 0, hostname: "node-1", devicePath: "/dev/vdb", deviceId: "QEMU_HARDDISK_disk-1", isUp: true,
+                    isIn: true, capacityBytes: 12_884_901_888, usedBytes: 27_660_288),
+                ObservedCephOsd(id: 1, isUp: false, isIn: false, capacityBytes: 0, usedBytes: 0),
+            ])
+    }
+
+    // MARK: Commands
+
+    @Test("Several commands share a container, and each gets its own output back")
+    func reading() async throws {
+        commands.answer = { arguments in
+            let script = arguments.last ?? ""
+            let separator = script.split(separator: "printf %s '").last?.split(separator: "'").first ?? ""
+            return Data("one\n\(separator)two".utf8)
+        }
+        let output = try await host.read([["ceph", "status"], ["rbd", "ls", "--pool", "it's"]], fsid: "f")
+        #expect(output.map { String(decoding: $0, as: UTF8.self) } == ["one\n", "two"])
+        let arguments = try #require(commands.calls.last)
+        #expect(arguments.prefix(6) == ["shell", "--fsid", "f", "--", "sh", "-c"])
+        #expect(arguments.last?.hasPrefix("'ceph' '--connect-timeout' '20' 'status' && ") == true)
+        #expect(arguments.last?.hasSuffix(" && 'rbd' 'ls' '--pool' 'it'\\''s'") == true)
+    }
+
+    @Test("A command's input is in a file that only root can read, and only while it runs")
+    func input() async throws {
+        let file = root + "/var/lib/strato/ceph-cluster/input"
+        let seen = Mutex<(text: String?, mode: Int?)>((nil, nil))
+        commands.answer = { _ in
+            let mode = try? FileManager.default.attributesOfItem(atPath: file)[.posixPermissions] as? Int
+            seen.withLock { $0 = (try? String(contentsOfFile: file, encoding: .utf8), mode) }
+            return Data()
+        }
+        try await host.change(["ceph", "auth", "import", "-i", "/mnt/input"], input: "secret", fsid: "f")
+        #expect(seen.withLock(\.text) == "secret")
+        #expect(seen.withLock(\.mode) == 0o600)
+        #expect(!FileManager.default.fileExists(atPath: file))
+        let arguments = try #require(commands.calls.last)
+        #expect(arguments.starts(with: ["shell", "--fsid", "f", "--mount", "\(file):/mnt/input", "--", "ceph"]))
+        #expect(!arguments.joined().contains("secret"))
     }
 
     // MARK: Prerequisites
@@ -245,13 +294,19 @@ struct CephClusterHostTests {
     }
 }
 
-private final class RecordingExecutor: NodeDependencyCommandExecuting {
+final class RecordingExecutor: NodeDependencyCommandExecuting {
     private let state = Mutex(
         (
             calls: [[String]](), environments: [[String: String]](),
-            result: ProcessResult(terminationStatus: 0, standardOutput: Data(), standardError: Data())
+            result: ProcessResult(terminationStatus: 0, standardOutput: Data(), standardError: Data()),
+            answer: Optional<@Sendable ([String]) -> Data>.none
         )
     )
+    /// Called with a command's arguments, for what it prints.
+    var answer: (@Sendable ([String]) -> Data)? {
+        get { state.withLock { $0.answer } }
+        set { state.withLock { $0.answer = newValue } }
+    }
     var calls: [[String]] { state.withLock { $0.calls } }
     var environments: [[String: String]] { state.withLock { $0.environments } }
     var result: ProcessResult {
@@ -260,11 +315,13 @@ private final class RecordingExecutor: NodeDependencyCommandExecuting {
     }
 
     func execute(_ command: BoundedHostCommand) async throws -> ProcessResult {
-        state.withLock {
+        let (result, answer) = state.withLock {
             $0.calls.append(command.arguments)
             $0.environments.append(command.environment)
-            return $0.result
+            return ($0.result, $0.answer)
         }
+        guard let answer else { return result }
+        return ProcessResult(terminationStatus: 0, standardOutput: answer(command.arguments), standardError: Data())
     }
 }
 
