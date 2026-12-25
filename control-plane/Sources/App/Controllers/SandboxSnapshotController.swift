@@ -463,7 +463,8 @@ extension SandboxController {
         }
         try await requireNoRestoreInFlight(on: source, on: db)
         // Last, and on the cluster clock: the lineage lock above can wait.
-        try snapshot.requireForkCredentialFenceOpen(at: try await ClusterClock.read(on: db).date)
+        try snapshot.requireCredentialFenceOpen(
+            at: try await ClusterClock.read(on: db).date, toBe: .forked)
     }
 
     /// Refuses a fork while the source sandbox has an in-place restore the

@@ -1030,8 +1030,8 @@ Bytes flow through the control plane into the image object store
 store directly, mirroring image downloads. The transfer routes authenticate
 the agent's SPIFFE SVID forwarded by the Envoy mTLS sidecar
 (`AgentMTLSAuthenticator`, the v13 image-download model; both Envoy configs
-add an agents-only RBAC route for them), with deliberately no user-session
-fallback. The upload route hashes and sizes each stream as it lands
+add an agents-only RBAC route for them). Uploads accept nothing else. The
+upload route hashes and sizes each stream as it lands
 (integrity material is never agent-supplied), records per-artifact entries on
 the snapshot row, and stamps `exported_at` on the PUT that completes the set.
 The agent saying "I finished uploading" is deliberately never what stamps it:
@@ -1039,6 +1039,22 @@ only a copy this route hashed itself may authorize a cross-agent restore. An
 existing `exported_at` is left alone by a re-upload, so a re-export that dies
 partway cannot demote a snapshot whose stored copy is still complete and valid.
 Deleting the snapshot (or cascading its sandbox) deletes the exported prefix.
+
+**Downloads by people (STR-400).** The download route also serves a signed-in
+user or an API key that holds `sandbox:export` on the snapshot. `sandbox:read`
+is not enough: the files contain everything the guest had in memory. Three rules
+apply only here:
+
+- The snapshot must be exported in full, otherwise the answer is `409`.
+- A snapshot whose memory may hold a live identity credential is refused with
+  `409` and `Retry-After`, exactly like a fork (STR-382).
+- Each download, and each refused or failed one, leaves an `api.request` audit
+  event with its status, even with `AUDIT_INCLUDE_READS` off. The web UI
+  asks for one byte before it starts a download, so that it can show a refusal.
+  Its downloads therefore leave two events, a `206` and a `200`.
+
+A request that carries a client certificate is only ever treated as an agent's.
+The web UI lists the four files under **Download** on an exported snapshot.
 
 An exported snapshot unlocks:
 
