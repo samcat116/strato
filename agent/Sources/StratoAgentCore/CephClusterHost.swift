@@ -166,6 +166,18 @@ public struct CephClusterHost: CephClusterHosting {
         return try String(contentsOfFile: root + path, encoding: .utf8)
     }
 
+    /// Keeps what cephadm's containers print out of the journal, where Podman writes
+    /// it by default. Ceph's keys can be in it, and the agent's journal may be sent
+    /// to the control plane. The daemons, which systemd starts, still log there.
+    private func quietContainers() throws -> [String: String] {
+        let path = root + Self.stateDirectory + "/containers.conf"
+        let text = "[containers]\nlog_driver = \"none\"\n"
+        if (try? String(contentsOfFile: path, encoding: .utf8)) != text {
+            try DurableFileWriter().write(Data(text.utf8), to: path)
+        }
+        return ["CONTAINERS_CONF_OVERRIDE": path]
+    }
+
     @discardableResult
     private func run(
         _ executable: String, _ arguments: [String], timeout: Duration = .seconds(15), accepting: Set<Int32> = [0],
@@ -176,7 +188,8 @@ public struct CephClusterHost: CephClusterHosting {
         do {
             result = try await executor.execute(
                 BoundedHostCommand(
-                    executable: executable, arguments: arguments, timeout: timeout, outputLimitBytes: 4 << 20))
+                    executable: executable, arguments: arguments, timeout: timeout, outputLimitBytes: 4 << 20,
+                    environment: executable == CephHostPrerequisites.cephadm ? quietContainers() : [:]))
         } catch {
             throw CephClusterError.commandFailed("\(name) failed: \(error)")
         }
