@@ -126,6 +126,13 @@ struct CephClusterWork {
         let created: String?
         var name: String { "\(daemon_type).\(daemon_id)" }
     }
+    /// An OSD that the orchestrator empties, stops, removes and erases.
+    struct QueuedRemoval: Equatable {
+        /// The placement groups that are still on it.
+        let groups: Int64
+        /// Whether everything has moved. The orchestrator does the rest by itself.
+        let isEmptied: Bool
+    }
     /// A crash that Ceph's health still warns about.
     struct Crash: Decodable {
         let crash_id: String
@@ -150,8 +157,8 @@ struct CephClusterWork {
         ["ceph", "crash", "ls-new", "--format", "json"],
     ]
 
-    /// The OSDs that Ceph takes away, with the placement groups they still have.
-    let removalQueue: [Int64: Int64]
+    /// The OSDs that Ceph takes away.
+    var removalQueue: [Int64: QueuedRemoval]
     let daemons: [Daemon]
     /// Nil when Ceph isn't changing its version.
     let upgrade: Upgrade?

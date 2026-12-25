@@ -164,6 +164,39 @@ struct CephClusterRemovalTests {
         #expect(observed.observedGeneration == 2)
     }
 
+    @Test("A disk that Ceph emptied and stopped is left for Ceph to erase")
+    func erasingDisk() async throws {
+        let hosts = try await start(4)
+        let fewer = Array(hosts[0...2]) + [node(4, monitor: false, disks: [])]
+        let removal = DesiredCephOsdRemoval(osdId: 3, keepsId: false)
+        try await apply(2, hosts: fewer, osdRemovals: [removal])
+        (ceph.osds[3].isEmptied, ceph.osds[3].isUp) = (true, false)
+
+        var observed = try await apply(2, hosts: fewer, osdRemovals: [removal])
+        #expect(ceph.changes.isEmpty)
+        #expect(observed.phase == "erasing the disk of osd.3")
+        #expect(observed.observedGeneration == 1)
+
+        ceph.finishRemovals()
+        observed = try await apply(2, hosts: fewer, osdRemovals: [removal])
+        #expect(observed.optionalPhase == nil)
+        #expect(observed.observedGeneration == 2)
+    }
+
+    @Test("A disk that dies while it is emptied is written off")
+    func dyingWhileEmptied() async throws {
+        let hosts = try await start(4)
+        let fewer = Array(hosts[0...2]) + [node(4, monitor: false, disks: [])]
+        let removal = DesiredCephOsdRemoval(osdId: 3, keepsId: false)
+        try await apply(2, hosts: fewer, osdRemovals: [removal])
+        ceph.osds[3].isUp = false
+        try await apply(2, hosts: fewer, osdRemovals: [removal])
+        #expect(
+            ceph.changes == [
+                "orch osd rm stop 3", "orch daemon rm osd.3 --force", "osd purge 3 --yes-i-really-mean-it",
+            ])
+    }
+
     @Test("A disk that was to go can stay after all")
     func keepingDisk() async throws {
         let hosts = try await start(4)

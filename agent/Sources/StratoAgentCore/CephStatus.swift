@@ -135,13 +135,17 @@ enum CephOutput {
         Set(try decode([RBDNamespace].self, from: json).map(\.name))
     }
 
-    /// `ceph orch osd rm status`: how many placement groups each OSD in the queue
-    /// still has.
-    static func removalQueue(_ json: Data) throws -> [Int64: Int64] {
+    /// `ceph orch osd rm status`.
+    static func removalQueue(_ json: Data) throws -> [Int64: CephClusterWork.QueuedRemoval] {
         // It says so in words when the queue is empty.
         guard starts(json, with: "[") else { return [:] }
         return Dictionary(
-            try decode([Removal].self, from: json).map { ($0.osd_id, Int64($0.pg_count) ?? 0) }
+            try decode([Removal].self, from: json).map {
+                (
+                    $0.osd_id,
+                    CephClusterWork.QueuedRemoval(groups: Int64($0.pg_count) ?? 0, isEmptied: $0.drain_done_at != nil)
+                )
+            }
         ) { first, _ in first }
     }
 
@@ -316,6 +320,7 @@ enum CephOutput {
         let osd_id: Int64
         /// `n/a` when Ceph can't tell.
         let pg_count: String
+        let drain_done_at: String?
     }
 
     private struct UpgradeCheck: Decodable {

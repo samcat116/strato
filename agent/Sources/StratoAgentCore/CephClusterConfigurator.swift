@@ -42,10 +42,8 @@ struct CephClusterConfigurator {
     /// the outcome.
     func run() async throws -> Outcome {
         var outcome = Outcome(look: try await look())
-        guard outcome.look.hasManager else {
-            outcome.problems.append("The cluster has no active manager, which Ceph needs to change anything")
-            return outcome
-        }
+        // Nothing can be changed without one.
+        guard outcome.look.hasManager else { return outcome }
         var poolIsReady = false
         do {
             let settings = try await CephClusterSettings.read(on: host, fsid: fsid)
@@ -226,6 +224,12 @@ struct CephClusterConfigurator {
     /// Whether a cephx key is one for AES-128, which starts with its type.
     static func usesOlderCipher(_ key: String) -> Bool {
         Data(base64Encoded: key)?.prefix(2) == Data([1, 0])
+    }
+
+    /// Whether Ceph warns about the project identities' keys again.
+    func shouldSilence(_ look: CephClusterLook) -> Bool {
+        desired.clients.values.contains { Self.usesOlderCipher($0.key) }
+            && look.status.checks.values.contains { Self.expectedWarnings.contains($0.code) }
     }
 
     /// Since 20.2.6 a new cluster refuses AES-128 keys (CVE-2025-30156). The

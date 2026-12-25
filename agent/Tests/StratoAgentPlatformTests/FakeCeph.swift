@@ -43,6 +43,7 @@ final class FakeCeph {
         var isDestroyed = false
         /// Set while the orchestrator takes it away.
         var isQueued = false
+        var isEmptied = false
         var keepsID = false
         /// Set until its daemon runs for the first time.
         var isNew = false
@@ -61,6 +62,7 @@ final class FakeCeph {
     var identities: [String: (key: String, caps: [String: String])] = ["client.admin": ("secret", ["mon": "allow *"])]
     var ciphers = ["aes256k"]
     var mutes: [String] = []
+    var warnings: [String] = []
     var hasManager = true
     var slow: Set<String> = []
     /// Whether the daemons of new OSDs take a while to start.
@@ -97,8 +99,20 @@ final class FakeCeph {
                 "auth_allowed_ciphers": ciphers.map { ["name": $0, "value": 1] },
             ]
         case "status":
+            let checks = warnings.map { code in
+                (
+                    code,
+                    [
+                        "severity": "HEALTH_WARN", "summary": ["message": code, "count": 1],
+                        "muted": mutes.contains(code),
+                    ]
+                )
+            }
             json = [
-                "health": ["status": "HEALTH_WARN", "checks": [:], "mutes": mutes.map { ["code": $0] }],
+                "health": [
+                    "status": "HEALTH_WARN", "checks": Dictionary(uniqueKeysWithValues: checks),
+                    "mutes": mutes.map { ["code": $0] },
+                ],
                 "quorum": Array(monitors.indices), "monmap": ["num_mons": monitors.count],
                 "osdmap": ["num_osds": osds.count, "num_up_osds": osds.count, "num_in_osds": osds.count],
                 "pgmap": ["pgs_by_state": [["state_name": groupState]], "bytes_total": 1000, "bytes_used": 100],
@@ -133,7 +147,11 @@ final class FakeCeph {
         case "orch osd rm":
             let queue = osds.filter(\.isQueued)
             guard !queue.isEmpty else { return Data("\nNo OSD remove/replace operations reported".utf8) }
-            json = queue.map { ["osd_id": $0.id, "pg_count": "12"] }
+            json = queue.map {
+                $0.isEmptied
+                    ? ["osd_id": $0.id, "pg_count": "0", "drain_done_at": "2026-12-25T05:40:01.123456Z"]
+                    : ["osd_id": $0.id, "pg_count": "12"]
+            }
         case "orch ps":
             json =
                 osds.filter { !$0.isDestroyed }.map {

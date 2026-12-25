@@ -17,8 +17,9 @@ extension CephClusterConfigurator {
         where settings.work.removalQueue[osd.id] != nil && !leaving.contains(osd.hostname)
             && !removals.contains(where: { $0.osdID == osd.id })
         {
-            await attempt("osd.\(osd.id) couldn't be kept", &outcome) { _ in
+            await attempt("osd.\(osd.id) couldn't be kept", &outcome) { outcome in
                 try await ceph("orch", "osd", "rm", "stop", "\(osd.id)")
+                outcome.work?.removalQueue[osd.id] = nil
                 changed = true
             }
         }
@@ -62,6 +63,12 @@ extension CephClusterConfigurator {
             try await ceph(["orch", "osd", "rm", "\(osd.id)", "--zap"] + (keepsID ? ["--replace"] : []))
             logger.notice("Ceph moves the data of a disk away", metadata: ["osd": "\(name)"])
             return true
+        }
+
+        // The orchestrator itself stopped it, and is about to remove and erase it.
+        if work.removalQueue[osd.id]?.isEmptied == true {
+            outcome.waits.append("erasing the disk of \(name)")
+            return false
         }
 
         // The orchestrator would wait until every copy is back, and with three

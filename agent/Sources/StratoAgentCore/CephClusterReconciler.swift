@@ -151,6 +151,8 @@ public actor CephClusterReconciler {
     static let bootstrapRetryDelay: Duration = .seconds(300)
     /// Each look at the cluster starts containers.
     static let statusInterval: Duration = .seconds(30)
+    /// How long a cluster may be without an active manager before that is a problem.
+    static let managerGrace: Duration = .seconds(60)
     /// How often to compare everything with what is wanted when nothing new was
     /// asked for. Somebody may have changed it by hand.
     static let configurationInterval: Duration = .seconds(600)
@@ -171,6 +173,7 @@ public actor CephClusterReconciler {
     private var lastLook: (clusterID: String, at: ContinuousClock.Instant)?
     /// When the cluster was last found to be as wanted, and which generation.
     private var lastConfiguration: (clusterID: String, generation: Int64, at: ContinuousClock.Instant)?
+    private var managerMissingSince: ContinuousClock.Instant?
     private var followUp: Task<Void, Never>?
     public private(set) var observed: ObservedCephCluster?
 
@@ -347,7 +350,10 @@ public actor CephClusterReconciler {
         report.controller.clearPool()
         for index in report.controller.osds.values.indices {
             report.controller.osds.values[index].usedBytes = 0
-            report.controller.osds.values[index].clearRemainingGroups()
+            // Whether it is being emptied at all is news.
+            if report.controller.osds.values[index].hasRemainingGroups {
+                report.controller.osds.values[index].remainingGroups = 0
+            }
         }
         return report
     }
@@ -376,10 +382,26 @@ public actor CephClusterReconciler {
             }
             let look = try await configurator.look()
             lastLook = (desired.clusterID, now())
-            return CephClusterConfigurator.Outcome(look: look)
+            // An upgrade makes Ceph forget which warnings were silenced.
+            guard !look.hasManager || configurator.shouldSilence(look) else {
+                return CephClusterConfigurator.Outcome(look: look)
+            }
         }
-        let outcome = try await configurator.run()
+        var outcome = try await configurator.run()
         lastLook = (desired.clusterID, now())
+        if outcome.look.hasManager {
+            managerMissingSince = nil
+        } else {
+            let since = managerMissingSince ?? now()
+            managerMissingSince = since
+            lastConfiguration = nil
+            // Another one takes over within seconds, as in every upgrade.
+            if now() < since + Self.managerGrace {
+                outcome.waits.append("waiting for Ceph's manager")
+            } else {
+                outcome.problems.append("The cluster has no active manager, which Ceph needs to change anything")
+            }
+        }
         if outcome.problems.isEmpty, outcome.waits.isEmpty {
             lastConfiguration = (desired.clusterID, desired.generation, now())
         }
@@ -412,7 +434,7 @@ public actor CephClusterReconciler {
         }
         let osds = look.osds.map { osd in
             var osd = osd
-            osd.optionalRemainingGroups = outcome.work?.removalQueue[osd.id]
+            osd.optionalRemainingGroups = outcome.work?.removalQueue[osd.id]?.groups
             return osd
         }
         let last = report.optionalController
