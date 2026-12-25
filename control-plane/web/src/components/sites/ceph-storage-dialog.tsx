@@ -40,6 +40,10 @@ import {
 import { useOrganization } from "@/providers";
 import type { FolderNode, Site } from "@/types/api";
 import { confirmAction } from "@/providers/confirmation-provider";
+import {
+  CreateManagedCephClusterForm,
+  ManagedCephClusterPanel,
+} from "./managed-ceph-cluster";
 
 interface CephStorageDialogProps {
   site: Site | null;
@@ -225,7 +229,7 @@ function CephStorageDialogEditor({
   const accessQuery = useCephProjectAccess(
     siteId,
     selectedProjectId || undefined,
-    open && !!cluster
+    open && !!cluster && !cluster.managed
   );
   const access = accessQuery.data ?? null;
   const configureAccess = useConfigureCephProjectAccess(
@@ -423,7 +427,7 @@ function CephStorageDialogEditor({
     ) {
       return;
     }
-    deleteCluster.mutate(undefined, {
+    deleteCluster.mutate(false, {
       onSuccess: () => toast.success("Ceph cluster removed"),
       onError: (error) =>
         toast.error(errorMessage(error, "Failed to remove Ceph cluster")),
@@ -454,8 +458,11 @@ function CephStorageDialogEditor({
         <DialogHeader>
           <DialogTitle>Ceph storage · {site?.name}</DialogTitle>
           <DialogDescription>
-            Register an existing cluster, then give each project its own RBD
-            namespace and scoped cephx identity. Agents remain clients only.
+            {!cluster
+              ? "Disks that every host of the site can reach, so a VM isn't tied to one host."
+              : cluster.managed
+                ? "Strato runs this cluster on the site's hosts."
+                : "Give each project its own RBD namespace and scoped cephx identity. Agents are only clients of this cluster."}
           </DialogDescription>
         </DialogHeader>
 
@@ -468,14 +475,37 @@ function CephStorageDialogEditor({
           <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
             {errorMessage(clusterQuery.error, "Failed to load Ceph configuration")}
           </div>
+        ) : site && cluster?.management ? (
+          <ManagedCephClusterPanel
+            site={site}
+            cluster={{ ...cluster, management: cluster.management }}
+            onClose={() => handleOpenChange(false)}
+          />
         ) : (
-          <Tabs defaultValue="cluster" className="min-h-0 flex-1 gap-4">
+          <Tabs
+            key={cluster ? "registered" : "new"}
+            defaultValue={cluster ? "cluster" : "create"}
+            className="min-h-0 flex-1 gap-4"
+          >
             {/* Projects can only be given access once there is a cluster. */}
-            {cluster && (
+            {cluster ? (
               <TabsList>
                 <TabsTrigger value="cluster">Cluster</TabsTrigger>
                 <TabsTrigger value="access">Project Access</TabsTrigger>
               </TabsList>
+            ) : (
+              <TabsList>
+                <TabsTrigger value="create">Create a Cluster</TabsTrigger>
+                <TabsTrigger value="cluster">Connect an Existing One</TabsTrigger>
+              </TabsList>
+            )}
+            {site && !cluster && (
+              <TabsContent value="create" className={TAB_PANEL}>
+                <CreateManagedCephClusterForm
+                  site={site}
+                  onClose={() => handleOpenChange(false)}
+                />
+              </TabsContent>
             )}
             <TabsContent value="cluster" className={TAB_PANEL}>
               <DialogForm

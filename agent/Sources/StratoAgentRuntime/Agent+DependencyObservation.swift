@@ -109,6 +109,7 @@ extension Agent {
                         return .healthy
                     }))
             registry.append(contentsOf: hostRuntimeDependencyModules())
+            registry.append(startCephCluster(systemd: systemd))
             #endif
 
             if effectiveNetworkMode == .ovn {

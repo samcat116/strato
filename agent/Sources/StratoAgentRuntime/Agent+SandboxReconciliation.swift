@@ -830,6 +830,9 @@ extension Agent {
         // Read last: a phase that settled while the lists above were being read
         // is then reported no earlier than what it says about them.
         report.migrations.values = await liveMigrations?.observed ?? []
+        if agreement.capabilities.contains(AgentProtocolCompatibility.cephCluster) {
+            report.optionalCephCluster = await cephCluster?.observed
+        }
         // A newer report started while this one was assembling — which is
         // exactly what happens when this one overran its budget and was
         // abandoned. Sending now would apply stale observations on top of

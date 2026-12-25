@@ -4721,13 +4721,13 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get a site's external Ceph cluster
-         * @description Returns the bring-your-own Ceph cluster registered for this site. Credential material and its internal secret reference are never returned. STR-155 does not yet schedule observer probes, so health is `unknown` and capacity/usage timestamps are absent until a later observation path is added. Requires `read` on the site.
+         * Get a site's Ceph cluster
+         * @description Returns the site's Ceph cluster: one that an operator registered, or one that Strato runs (`managed`). Credential material and its internal secret reference are never returned. Requires `read` on the site.
          */
         get: operations["getSiteCephCluster"];
         /**
          * Update a site's external Ceph client configuration
-         * @description Replaces monitor endpoints and observer client name. The cluster FSID is immutable. Monitor endpoints must use msgr2 (`v2:host:port` or `v2:[IPv6]:port`, port 1 through 65535). `keyring` may be omitted to retain the current secret, but changing `clientName` requires a replacement containing exactly one matching client section and one nonempty `key =` entry. Requires `manage` on the site.
+         * @description Replaces monitor endpoints and observer client name. The cluster FSID is immutable. Monitor endpoints must use msgr2 (`v2:host:port` or `v2:[IPv6]:port`, port 1 through 65535). `keyring` may be omitted to retain the current secret, but changing `clientName` requires a replacement containing exactly one matching client section and one nonempty `key =` entry. Requires `manage` on the site. Refused for a cluster that Strato runs, whose connection details come from the cluster itself.
          */
         put: operations["updateSiteCephCluster"];
         /**
@@ -4736,10 +4736,56 @@ export interface paths {
          */
         post: operations["createSiteCephCluster"];
         /**
-         * Remove a site's external Ceph cluster registration
-         * @description Deletes the cluster registration and its observer credential. Refused while any project access configuration still refers to the cluster. This never modifies the external Ceph cluster. Requires `manage` on the site.
+         * Remove a site's Ceph cluster from Strato
+         * @description Deletes the cluster's row and its observer credential. Refused while any project access configuration still refers to the cluster. This never modifies the cluster itself: a cluster that Strato runs keeps its daemons and data on the site's hosts, which `leaveRunning=true` confirms. Requires `manage` on the site.
          */
         delete: operations["deleteSiteCephCluster"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sites/{siteId}/ceph-cluster/managed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a Ceph cluster on a site's hosts
+         * @description Has Strato create and run a Ceph cluster at this site. One agent becomes its storage controller: it runs `cephadm bootstrap` and holds the admin keyring, which never reaches the control plane. The site's other hosts let the cluster's orchestrator log in over SSH. The response comes before the cluster exists: poll `management.conditions` of the cluster. Refused with 409 when no host of the site can run Ceph, with the reason for each. Requires `manage` on the site.
+         */
+        post: operations["createSiteManagedCephCluster"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sites/{siteId}/ceph-cluster/storage-controller": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Choose the storage controller of a site's Ceph cluster
+         * @description Hands a managed cluster to another agent of the site. Only possible until the cluster exists, because the host that created it is the only one with its admin keyring. The new storage controller starts over under a new FSID. Requires `manage` on the site.
+         */
+        put: operations["updateSiteStorageController"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -9523,7 +9569,7 @@ export interface components {
             consecutiveFailures: number;
             remediationCount: number;
             restartCount: number;
-            affectedCapabilities: ("workload_identity" | "qemu_placement" | "overlay_networking" | "sandbox_networking" | "network_resolver" | "dynamic_routing" | "ceph_volumes" | "firecracker_placement" | "sandbox_placement")[];
+            affectedCapabilities: ("workload_identity" | "qemu_placement" | "overlay_networking" | "sandbox_networking" | "network_resolver" | "dynamic_routing" | "ceph_volumes" | "ceph_cluster_host" | "firecracker_placement" | "sandbox_placement")[];
         };
         /** @description One durable physical whole-disk observation. `devicePath` may change across reboots; a non-null identity pair is the stable identity. */
         StorageDevice: {
@@ -10104,7 +10150,7 @@ export interface components {
             /** @description RBD namespace dedicated to this project. It is fixed after the first volume exists. */
             namespace: string;
         };
-        /** @description Public external-cluster metadata. Secret material and internal secret references are deliberately absent. This phase stores observer credentials but does not yet run health/capacity probes, so observation fields remain unknown/absent until an observer records them. */
+        /** @description What Strato knows about a Ceph cluster. Secret material and internal secret references are deliberately absent. Health, capacity and `status` come from the storage controller of a managed cluster. Nothing looks at an external cluster yet, so they stay unknown or absent there. */
         CephClusterResponse: {
             /** Format: uuid */
             id?: string;
@@ -10112,8 +10158,9 @@ export interface components {
             siteId: string;
             /** Format: uuid */
             fsid: string;
-            /** @description False for a bring-your-own cluster registered here. */
+            /** @description Whether Strato runs the cluster. False for a bring-your-own cluster registered here. */
             managed: boolean;
+            /** @description Empty while a managed cluster is being created. */
             monEndpoints: components["schemas"]["CephMonitorEndpoint"][];
             /** @description Observer cephx identity; never a project volume identity. */
             clientName: string;
@@ -10127,10 +10174,82 @@ export interface components {
             /** Format: date-time */
             observedAt?: string;
             capacity: components["schemas"]["CephCapacityAssessment"];
+            status?: components["schemas"]["CephClusterStatusDetails"];
+            management?: components["schemas"]["ManagedCephCluster"];
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
             updatedAt?: string;
+        };
+        CreateManagedCephClusterRequest: {
+            /**
+             * Format: uuid
+             * @description The agent that creates the cluster. Strato picks a suitable one when this is absent, preferring a host that isn't the site's network controller.
+             */
+            storageControllerAgentId?: string;
+            /** @description A separate network for the copies that OSDs send each other, in CIDR notation. All traffic uses the hosts' own network when this is absent. Can't be changed later. */
+            clusterNetwork?: string;
+            /** @description The Ceph image to run, with a tag or digest. Defaults to the version that Strato was tested with. */
+            containerImage?: string;
+        };
+        UpdateStorageControllerRequest: {
+            /** Format: uuid */
+            storageControllerAgentId: string;
+        };
+        CephHealthCheck: {
+            /** @description Ceph's name for the check, such as `OSD_DOWN`. */
+            code: string;
+            severity: components["schemas"]["CephClusterHealth"];
+            summary: string;
+        };
+        /** @description What `ceph status` last said. Absent until something looked at the cluster. Checks that an operator muted in Ceph are left out. */
+        CephClusterStatusDetails: {
+            checks: components["schemas"]["CephHealthCheck"][];
+            monCount: number;
+            monQuorumCount: number;
+            osdCount: number;
+            osdUpCount: number;
+            osdInCount: number;
+        };
+        /** @description How Strato runs a cluster. Present for managed clusters only. */
+        ManagedCephCluster: {
+            conditions: components["schemas"]["ResourceConditions"];
+            containerImage: string;
+            clusterNetwork?: string;
+            /**
+             * Format: date-time
+             * @description When the storage controller first reported the cluster.
+             */
+            bootstrappedAt?: string;
+            storageController?: components["schemas"]["CephStorageController"];
+            /** @description Why nothing can change the cluster at the moment. The cluster itself goes on without its storage controller. Absent while all is well. */
+            storageControllerIssue?: string;
+            /** @description What to know about the cluster although nothing is broken. */
+            notices: string[];
+            /** @description Every agent of the site. */
+            hosts: components["schemas"]["CephClusterHost"][];
+        };
+        CephStorageController: {
+            /** Format: uuid */
+            agentId: string;
+            name: string;
+            status: components["schemas"]["AgentStatus"];
+        };
+        CephClusterHost: {
+            /** Format: uuid */
+            agentId: string;
+            name: string;
+            isStorageController: boolean;
+            /** @description The host's name in Ceph. */
+            hostname?: string;
+            /** @description Where the site's other hosts reach this one. */
+            address?: string;
+            /** @description Whether the cluster's orchestrator can log in on the host. */
+            isAuthorized: boolean;
+            /** @description Why the host can't do its part. Absent when nothing is wrong. */
+            issue?: string;
+            /** Format: date-time */
+            observedAt?: string;
         };
         /**
          * @description Whether the cluster's last observed usage leaves room for new storage. `unobserved` and `stale` (older than 15 minutes) admit new storage without a capacity check; `near_full` refuses it.
@@ -10164,7 +10283,7 @@ export interface components {
             acceptsNewStorage: boolean;
         };
         /**
-         * @description Last observed health of the external Ceph cluster. Always `unknown` in STR-155 because observer probing is intentionally deferred.
+         * @description Last observed health of the Ceph cluster. Always `unknown` for an external cluster, which nothing looks at yet.
          * @enum {string}
          */
         CephClusterHealth: "unknown" | "ok" | "warning" | "error";
@@ -20177,7 +20296,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The site's registered Ceph cluster. */
+            /** @description The site's Ceph cluster. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20258,7 +20377,10 @@ export interface operations {
     };
     deleteSiteCephCluster: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Required to be true for a managed cluster that has been created. */
+                leaveRunning?: boolean;
+            };
             header?: never;
             path: {
                 /** @description The site's id. */
@@ -20269,6 +20391,70 @@ export interface operations {
         requestBody?: never;
         responses: {
             204: components["responses"]["NoContent"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    createSiteManagedCephCluster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateManagedCephClusterRequest"];
+            };
+        };
+        responses: {
+            /** @description The cluster that the storage controller is about to create. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CephClusterResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    updateSiteStorageController: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateStorageControllerRequest"];
+            };
+        };
+        responses: {
+            /** @description The cluster with its new storage controller. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CephClusterResponse"];
+                };
+            };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];

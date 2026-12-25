@@ -1910,6 +1910,16 @@ extension Strato_Agent_V1_DesiredStateMessage {
             }
         }
     }
+    var _jsonCephCluster: Strato_Agent_V1_DesiredCephCluster? {
+        get { hasCephCluster ? (cephCluster) : nil }
+        set {
+            if let value = newValue {
+                self.cephCluster = value
+            } else {
+                clearCephCluster()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredVMState {
@@ -5221,6 +5231,16 @@ extension Strato_Agent_V1_ObservedStateReport {
                 self.migrations = Strato_Agent_V1_ObservedStateReportMigrationsSection.with { $0.values = value }
             } else {
                 clearMigrations()
+            }
+        }
+    }
+    var _jsonCephCluster: Strato_Agent_V1_ObservedCephCluster? {
+        get { hasCephCluster ? (cephCluster) : nil }
+        set {
+            if let value = newValue {
+                self.cephCluster = value
+            } else {
+                clearCephCluster()
             }
         }
     }

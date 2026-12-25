@@ -223,6 +223,8 @@ Useful flags (`--help` lists them all):
   uses, and grants strato-agent access to every SVID in the node's SPIRE cache.
   [Certificates for VMs and sandboxes](/deployment/guest-identity) don't need it.
 - `--no-telemetry` — skip the host telemetry stack
+- `--ceph-cluster` — also install what the host needs to run a part of the site's
+  [Ceph cluster](/deployment/ceph): cephadm, Podman, LVM2, chrony and an SSH server
 - `--uplink-link`, `--uplink-loopback`, `--uplink-loopback6` and
   `--uplink-as-number` — set up a [host with only routed links](#hosts-with-only-routed-links)
 

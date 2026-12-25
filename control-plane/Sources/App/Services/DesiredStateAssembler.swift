@@ -561,7 +561,8 @@ struct DesiredStateAssembler {
             snapshots: snapshots,
             cephCredentialRevocations: cephCredentialRevocations,
             dnsZones: dnsZones,
-            siteUplink: siteUplink)
+            siteUplink: siteUplink,
+            cephCluster: try await ManagedCephCluster.desired(for: agent, on: db))
         message.migrations.values = liveMigrations
         return message
     }

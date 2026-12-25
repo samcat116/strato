@@ -88,7 +88,10 @@ struct CurrentSchemaBaselineTests {
             // network announcements, the STR-167 guest certificates, the STR-172
             // identity daemon, the STR-457 backend delete rule, the network ports
             // of hosts, the STR-160 Ceph image bases, the STR-12 volume restores
-            // and snapshot exports, and the STR-413 CPU type.
+            // and snapshot exports, the STR-413 CPU type and the STR-157 managed
+            // Ceph clusters.
+            let managedCeph = AddManagedCephClusters()
+            try await managedCeph.revert(on: app.db)
             let cpuType = AddVMCPUType()
             try await cpuType.revert(on: app.db)
             let snapshotExports = CreateVolumeSnapshotExports()
@@ -162,6 +165,7 @@ struct CurrentSchemaBaselineTests {
             try await volumeRestores.prepare(on: app.db)
             try await snapshotExports.prepare(on: app.db)
             try await cpuType.prepare(on: app.db)
+            try await managedCeph.prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
             // due index) and three image_artifacts columns with a partial index.
@@ -198,10 +202,13 @@ struct CurrentSchemaBaselineTests {
             // columns, primary key, foreign key), two volume_snapshots columns
             // and two volumes columns with a foreign key and its index.
             // STR-413 adds one vms column.
-            #expect(upgradedCounts.tables == 92)
-            #expect(upgradedCounts.columns == 1207)
-            #expect(upgradedCounts.constraints == 429)
-            #expect(upgradedCounts.indexes == 283)
+            // STR-157 adds 13 ceph_clusters columns with a foreign key and a check,
+            // and one table (nine columns, primary key, two foreign keys, one
+            // unique constraint).
+            #expect(upgradedCounts.tables == 93)
+            #expect(upgradedCounts.columns == 1229)
+            #expect(upgradedCounts.constraints == 434)
+            #expect(upgradedCounts.indexes == 285)
             #expect(upgradedCounts.enums == baselineCounts.enums)
             #expect(upgradedCounts.triggers == baselineCounts.triggers + 6)
             #expect(upgradedCounts.functions == baselineCounts.functions + 4)
@@ -219,6 +226,7 @@ struct CurrentSchemaBaselineTests {
     @Test("The Apple backend constraint is the only change from the reviewed pre-Apple catalog")
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
+            try await AddManagedCephClusters().revert(on: app.db)
             try await AddVMCPUType().revert(on: app.db)
             try await CreateVolumeSnapshotExports().revert(on: app.db)
             try await AddVolumeRestores().revert(on: app.db)
@@ -290,6 +298,7 @@ struct CurrentSchemaBaselineTests {
             // STR-439 uplink switch moves, the STR-447 peering, the STR-448
             // announcements and the hosts' network ports, reverted only once the fixture rows exist: the Site and
             // Agent models read those columns.
+            try await AddManagedCephClusters().revert(on: app.db)
             try await AddAgentNetworkPorts().revert(on: app.db)
             try await AddVMGuestIdentityDaemon().revert(on: app.db)
             try await AddNetworkAnnouncements().revert(on: app.db)

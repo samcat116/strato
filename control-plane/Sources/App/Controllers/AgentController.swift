@@ -1006,6 +1006,7 @@ struct AgentController: RouteCollection {
         }
 
         try await VMMigration.requireNoneActive(on: agent, before: "deregistering it", db: req.db)
+        try await ManagedCephCluster.requireNotController(agent, before: "deregistering it", on: req.db)
 
         // Under the node's enrollment lock, so a credential renewal or a
         // redemption in progress can't add a SPIRE identity after this
@@ -1013,6 +1014,10 @@ struct AgentController: RouteCollection {
         try await AgentEnrollment.withOperationLock(
             for: agent.identity, on: req.db, logger: req.logger
         ) { database in
+            // Again, after waiting for the lock, while a refusal still has no side
+            // effects.
+            try await ManagedCephCluster.requireNotController(agent, before: "deregistering it", on: database)
+
             // Remove the SPIRE workload entry before anything else, and fail
             // closed if that doesn't succeed: deregistering is the operator's
             // revocation lever, and deleting the row while the node can still
@@ -1053,6 +1058,12 @@ struct AgentController: RouteCollection {
             // A failed statement must not leave only some of the site designation,
             // agent, workload-registry, and enrollment rows behind.
             try await database.transaction { db in
+                // Nobody can choose this agent as storage controller from here on. If
+                // that happened since the check above, the cluster is left without one,
+                // and the operator names another: refusing now would keep an agent that
+                // can't renew its credentials.
+                try await Site.lockMembership(agent.$site.id, for: .update, on: db)
+
                 // Give up the designations the guard above allowed — only sites this
                 // agent was the last member of get here — so none is left pointing at
                 // the row that is about to vanish.

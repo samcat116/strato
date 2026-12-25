@@ -678,7 +678,7 @@ final class CephStorageTests {
 
             let clusterID = try #require(response.id)
             let cluster = try #require(await CephCluster.find(clusterID, on: fixture.app.db))
-            let observerSecretID = cluster.$keyringSecret.id
+            let observerSecretID = try #require(cluster.$keyringSecret.id)
             let observerSecret = try #require(
                 await StoredSecret.find(observerSecretID, on: fixture.app.db))
             #expect(observerSecret.encryptedValue.hasPrefix(SecretsEncryptionService.encryptedPrefix))

@@ -1,5 +1,6 @@
 import Fluent
 import Foundation
+import StratoShared
 import Vapor
 
 enum CephClusterHealth: String, Codable, CaseIterable, Sendable {
@@ -9,9 +10,11 @@ enum CephClusterHealth: String, Codable, CaseIterable, Sendable {
     case error
 }
 
-/// A site's existing Ceph cluster. STR-155 registers external clusters only;
-/// `managed` is persisted now so later cephadm orchestration has an honest
-/// ownership boundary.
+/// A site's Ceph cluster: an external one that an operator registered
+/// (STR-155), or a `managed` one that Strato creates on the site's hosts and
+/// runs (STR-157).
+///
+/// The generation and what belongs to it are a managed cluster's alone.
 final class CephCluster: Model, @unchecked Sendable {
     static let schema = "ceph_clusters"
 
@@ -35,8 +38,9 @@ final class CephCluster: Model, @unchecked Sendable {
     @Field(key: "client_name")
     var clientName: String
 
-    @Parent(key: "keyring_secret_ref")
-    var keyringSecret: StoredSecret
+    /// Nil for a managed cluster: its admin keyring never leaves the hosts.
+    @OptionalParent(key: "keyring_secret_ref")
+    var keyringSecret: StoredSecret?
 
     @Enum(key: "health")
     var health: CephClusterHealth
@@ -49,6 +53,56 @@ final class CephCluster: Model, @unchecked Sendable {
 
     @OptionalField(key: "observed_at")
     var observedAt: Date?
+
+    /// What Ceph itself last said about the cluster.
+    @OptionalField(key: "status_details")
+    var statusDetails: CephClusterStatusDetails?
+
+    // MARK: Managed clusters
+
+    /// The one agent that holds the cluster's admin keyring and gives Ceph
+    /// orders. See `StorageControllerAuthority`.
+    @OptionalParent(key: "storage_controller_agent_id")
+    var storageControllerAgent: Agent?
+
+    /// The image that Ceph's daemons run from.
+    @OptionalField(key: "container_image")
+    var containerImage: String?
+
+    /// The network that OSDs copy data to each other on, in CIDR notation.
+    @OptionalField(key: "cluster_network")
+    var clusterNetwork: String?
+
+    /// The public SSH key with which the cluster's orchestrator logs in to the
+    /// site's hosts.
+    @OptionalField(key: "orchestrator_key")
+    var orchestratorKey: String?
+
+    /// When the storage controller first reported the cluster. Never created
+    /// again after that.
+    @OptionalField(key: "bootstrapped_at")
+    var bootstrappedAt: Date?
+
+    @Field(key: "generation")
+    var generation: Int64
+
+    @Field(key: "observed_generation")
+    var observedGeneration: Int64
+
+    @OptionalField(key: "convergence_phase")
+    var convergencePhase: String?
+
+    @OptionalField(key: "last_error")
+    var lastError: String?
+
+    @OptionalField(key: "failed_generation")
+    var failedGeneration: Int64?
+
+    @OptionalField(key: "last_error_at")
+    var lastErrorAt: Date?
+
+    @OptionalField(key: "convergence_deadline")
+    var convergenceDeadline: Date?
 
     @Timestamp(key: "created_at", on: .create)
     var createdAt: Date?
@@ -65,7 +119,7 @@ final class CephCluster: Model, @unchecked Sendable {
         managed: Bool = false,
         monEndpoints: [String],
         clientName: String,
-        keyringSecretRef: UUID,
+        keyringSecretRef: UUID?,
         health: CephClusterHealth = .unknown,
         capacityBytes: Int64? = nil,
         usedBytes: Int64? = nil,
@@ -75,6 +129,8 @@ final class CephCluster: Model, @unchecked Sendable {
         self.$site.id = siteID
         self.fsid = fsid
         self.managed = managed
+        self.generation = 1
+        self.observedGeneration = 0
         self.monEndpoints = monEndpoints
         self.clientName = clientName
         self.$keyringSecret.id = keyringSecretRef
@@ -82,6 +138,63 @@ final class CephCluster: Model, @unchecked Sendable {
         self.capacityBytes = capacityBytes
         self.usedBytes = usedBytes
         self.observedAt = observedAt
+    }
+}
+
+extension CephCluster: ConvergenceDerived {
+    var desiredSatisfied: Bool { bootstrappedAt != nil }
+}
+
+/// One thing Ceph complains about.
+struct CephHealthCheckResponse: Content, Equatable {
+    /// Ceph's name for the check, such as `OSD_DOWN`.
+    let code: String
+    let severity: CephClusterHealth
+    let summary: String
+}
+
+/// The parts of `ceph status` that Strato keeps.
+struct CephClusterStatusDetails: Content, Equatable {
+    let checks: [CephHealthCheckResponse]
+    let monCount: Int
+    let monQuorumCount: Int
+    let osdCount: Int
+    let osdUpCount: Int
+    let osdInCount: Int
+
+    init(_ status: ObservedCephStatus) {
+        checks = status.checks.values.map {
+            CephHealthCheckResponse(code: $0.code, severity: CephClusterHealth($0.severity), summary: $0.summary)
+        }
+        monCount = Int(status.monCount)
+        monQuorumCount = Int(status.monQuorumCount)
+        osdCount = Int(status.osdCount)
+        osdUpCount = Int(status.osdUpCount)
+        osdInCount = Int(status.osdInCount)
+    }
+}
+
+extension CephClusterHealth {
+    init(_ status: CephHealthStatus) {
+        self =
+            switch status {
+            case .ok: .ok
+            case .warning: .warning
+            case .error: .error
+            case .unspecified, .UNRECOGNIZED: .unknown
+            }
+    }
+}
+
+extension CephCluster {
+    /// Records what Ceph said about the cluster at `now`.
+    func record(_ status: ObservedCephStatus, at now: Date) {
+        health = CephClusterHealth(status.health)
+        capacityBytes = max(0, status.capacityBytes)
+        // Ceph samples the two at different moments.
+        usedBytes = min(max(0, status.usedBytes), max(0, status.capacityBytes))
+        statusDetails = CephClusterStatusDetails(status)
+        observedAt = now
     }
 }
 
@@ -100,24 +213,30 @@ struct CephClusterResponse: Content {
     /// Observed cluster usage judged against the admission ceiling. Distinct
     /// from every quota's provisioned bytes (STR-163).
     let capacity: CephCapacityAssessment
+    /// Absent until something looked at the cluster.
+    let status: CephClusterStatusDetails?
+    /// Set for a cluster that Strato runs.
+    let management: ManagedCephClusterResponse?
     let createdAt: Date?
     let updatedAt: Date?
 
     /// `now` must come from ``ClusterClock`` so staleness is judged on the
     /// database's clock, not a replica's.
-    init(from cluster: CephCluster, at now: Date) {
+    init(from cluster: CephCluster, management: ManagedCephClusterResponse? = nil, at now: Date) {
         id = cluster.id
         siteId = cluster.$site.id
         fsid = cluster.fsid
         managed = cluster.managed
         monEndpoints = cluster.monEndpoints
         clientName = cluster.clientName
-        hasCredential = true
+        hasCredential = cluster.$keyringSecret.id != nil
         health = cluster.health
         capacityBytes = cluster.capacityBytes
         usedBytes = cluster.usedBytes
         observedAt = cluster.observedAt
         capacity = CephCapacityAdmission.assess(cluster, at: now)
+        status = cluster.statusDetails
+        self.management = management
         createdAt = cluster.createdAt
         updatedAt = cluster.updatedAt
     }

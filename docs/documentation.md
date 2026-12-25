@@ -29,6 +29,7 @@ and observability. Additional procedures:
 
 | Procedure | Scope |
 | --- | --- |
+| [Ceph storage](./deployment/ceph.md) | Having Strato create and run a Ceph cluster on a site's hosts, and connecting an existing one |
 | [Key service](./deployment/key-service.md) | Backing up, restoring and changing the service that signs VM and sandbox certificates |
 | [Guest identity](./deployment/guest-identity.md) | Turning SPIFFE certificates on for VMs and sandboxes, finding problems, and responding to an incident |
 | [Host memory profile](./deployment/host-memory-profile.md) | Explicit opt-in host policy and prerequisite validation |

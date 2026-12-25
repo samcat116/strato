@@ -315,5 +315,7 @@ extension Application {
         migrations.add(CreateVolumeSnapshotExports())
         // STR-413: the CPU type of a VM.
         migrations.add(AddVMCPUType())
+        // STR-157: Ceph clusters that Strato creates and runs.
+        migrations.add(AddManagedCephClusters())
     }
 }

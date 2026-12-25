@@ -3,6 +3,7 @@ import { ApiError } from "@/lib/api/client";
 import { sitesApi } from "@/lib/api/sites";
 import type {
   ConfigureCephProjectAccessRequest,
+  CreateManagedCephClusterRequest,
   RegisterCephClusterRequest,
   UpdateCephClusterRequest,
 } from "@/types/api";
@@ -24,6 +25,27 @@ export function useCephCluster(siteId: string | undefined, enabled = true) {
         ? absentOn404(sitesApi.getCephCluster(siteId, signal))
         : Promise.resolve(null),
     enabled: !!siteId && enabled,
+    // A cluster that Strato runs changes by itself.
+    refetchInterval: (query) => (query.state.data?.managed ? 5000 : false),
+  });
+}
+
+export function useCreateManagedCephCluster(siteId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: CreateManagedCephClusterRequest) =>
+      sitesApi.createManagedCephCluster(siteId, data),
+    onSuccess: (cluster) =>
+      queryClient.setQueryData(["sites", siteId, "ceph-cluster"], cluster),
+  });
+}
+
+export function useUpdateStorageController(siteId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (agentId: string) => sitesApi.updateStorageController(siteId, agentId),
+    onSuccess: (cluster) =>
+      queryClient.setQueryData(["sites", siteId, "ceph-cluster"], cluster),
   });
 }
 
@@ -50,7 +72,8 @@ export function useUpdateCephCluster(siteId: string) {
 export function useDeleteCephCluster(siteId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => sitesApi.deleteCephCluster(siteId),
+    mutationFn: (leaveRunning: boolean) =>
+      sitesApi.deleteCephCluster(siteId, leaveRunning),
     onSuccess: () => {
       queryClient.setQueryData(["sites", siteId, "ceph-cluster"], null);
       queryClient.invalidateQueries({ queryKey: ["storage-pools"] });

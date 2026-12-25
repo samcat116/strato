@@ -8,6 +8,7 @@ import type {
   CephProjectAccess,
   ConfigureCephProjectAccessRequest,
   Site,
+  CreateManagedCephClusterRequest,
   CreateSiteRequest,
   RegisterCephClusterRequest,
   StoragePool,
@@ -90,8 +91,24 @@ export const sitesApi = {
     return api.put<CephCluster>(`/api/sites/${id}/ceph-cluster`, data);
   },
 
-  deleteCephCluster(id: string): Promise<void> {
-    return api.delete(`/api/sites/${id}/ceph-cluster`);
+  createManagedCephCluster(
+    id: string,
+    data: CreateManagedCephClusterRequest
+  ): Promise<CephCluster> {
+    return api.post<CephCluster>(`/api/sites/${id}/ceph-cluster/managed`, data);
+  },
+
+  updateStorageController(id: string, agentId: string): Promise<CephCluster> {
+    return api.put<CephCluster>(`/api/sites/${id}/ceph-cluster/storage-controller`, {
+      storageControllerAgentId: agentId,
+    });
+  },
+
+  /** @param leaveRunning Confirms that a cluster Strato runs is only forgotten. */
+  deleteCephCluster(id: string, leaveRunning = false): Promise<void> {
+    return api.delete(
+      `/api/sites/${id}/ceph-cluster${leaveRunning ? "?leaveRunning=true" : ""}`
+    );
   },
 
   getCephProjectAccess(

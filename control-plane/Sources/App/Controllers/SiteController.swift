@@ -486,6 +486,7 @@ struct SiteController: RouteCollection {
                             "Agent hosts \(hostedSandboxes) sandbox(es); delete them before changing its site")
                 }
                 try await VMMigration.requireNoneActive(on: agent, before: "changing its site", db: db)
+                try await ManagedCephCluster.requireNotController(agent, before: "changing its site", on: db)
                 try await SiteUplinkService.assertCanJoin(site, agentID: agentId, on: db)
             }
 

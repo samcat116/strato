@@ -13,7 +13,7 @@ public enum AgentProtocolCompatibility {
         offer.capabilities = [
             hostRuntimeDependencies, siteUplinkDependency, siteUplink, uplinkAddresses, uplinkSwitchMove, peeredSite,
             bgpSite, vmGuestIdentity, sandboxStreams, cephImageBase, cephLiveClone, volumeRestore,
-            volumeSnapshotExport,
+            volumeSnapshotExport, cephCluster,
         ]
         return offer
     }
@@ -84,6 +84,11 @@ public enum AgentProtocolCompatibility {
     /// The agent exports volume snapshots to the control plane's object store and
     /// creates volumes from such copies (STR-12).
     public static let volumeSnapshotExport = "storage/volume-snapshot-export-v1"
+
+    /// The agent takes part in the Ceph cluster in `DesiredStateMessage.ceph_cluster`
+    /// and reports the `ceph_cluster` dependency (STR-157). An agent without this
+    /// capability ignores the cluster, so its host can't be one of the cluster's.
+    public static let cephCluster = "storage/ceph-cluster-v1"
 
     /// Errors intentionally contain no remote values: callers can log them
     /// without leaking arbitrary peer-controlled contents.
