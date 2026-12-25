@@ -12,8 +12,12 @@ private actor ImageBaseStorage: CephStorageBackend {
     private var bases: Set<String> = []
     private(set) var clones: [String] = []
     private(set) var imports: [String] = []
+    private(set) var snapshots: [String] = []
+    private(set) var copies: [String] = []
+    private var existing: Set<String> = []
 
     func addBase(_ id: String) { bases.insert(id) }
+    func addVolume(_ id: String) { existing.insert(id) }
 
     func createVolumeFromImage(
         volumeId: String, imageInfo _: ImageInfo, format _: DiskFormat, artifactKind _: ArtifactKind
@@ -33,17 +37,25 @@ private actor ImageBaseStorage: CephStorageBackend {
     func createVolume(volumeId _: String, sizeBytes _: Int64, format _: DiskFormat) async throws -> DiskAttachment {
         attachment
     }
-    func inspectVolume(volumeId _: String) async throws -> DiskAttachment? { nil }
+    func inspectVolume(volumeId: String) async throws -> DiskAttachment? {
+        existing.contains(volumeId) ? attachment : nil
+    }
     func deleteVolume(volumeId _: String) async throws {}
     func rejectVolume(volumeId _: String) async throws {}
     func resizeVolume(attachment _: DiskAttachment, newSizeBytes _: Int64) async throws {}
     func createSnapshot(
-        volumeId _: String, snapshotId _: String, attachment _: DiskAttachment
-    ) async throws -> String { "/unused" }
+        volumeId _: String, snapshotId: String, attachment _: DiskAttachment
+    ) async throws -> String {
+        snapshots.append(snapshotId)
+        return "/unused"
+    }
     func deleteSnapshot(volumeId _: String, snapshotId _: String) async throws {}
     func cloneVolume(
-        sourceVolumeId _: String, sourceAttachment _: DiskAttachment, targetVolumeId _: String
-    ) async throws -> DiskAttachment { attachment }
+        sourceVolumeId _: String, sourceAttachment _: DiskAttachment, targetVolumeId: String
+    ) async throws -> DiskAttachment {
+        copies.append(targetVolumeId)
+        return attachment
+    }
     func listVolumes() async throws -> [String: DiskAttachment] { [:] }
     func invalidateForCredentialRevocation() async {}
 }
@@ -79,6 +91,45 @@ struct CephImageBaseCreateTests {
         #expect(await storage.clones.isEmpty)
     }
 
+    @Test("A Ceph volume in use by a VM is snapshotted and cloned without asking for the VM's state")
+    func copiesVolumeInUse() async throws {
+        let (agent, storage) = await makeAgent()
+        let storageConfiguration = ceph()
+        let (source, holder) = (UUID(), UUID())
+        await storage.addVolume(source.uuidString)
+        await agent.recordCephVolumeInUse(
+            DesiredVolumeState(
+                volumeId: source, desiredStatus: .present, generation: 1, sizeBytes: 1, format: "raw",
+                storage: storageConfiguration),
+            holder: holder)
+
+        let snapshot = DesiredSnapshotState(
+            snapshotId: UUID(), kind: .volumeSnapshot, parentId: source, desiredStatus: .present, generation: 1,
+            // Agents never learn the holder from a current control plane, but one from before STR-12 names it.
+            capture: DesiredSnapshotCapture(attachedVMId: holder), volumeStorage: storageConfiguration)
+        try await agent.snapshotReconcileCapture(
+            ReconcileWorkItem(
+                kind: .volumeSnapshot, id: snapshot.snapshotID, generation: 1, steps: [.create],
+                target: .snapshot(snapshot)))
+        #expect(await storage.snapshots == [snapshot.snapshotID])
+
+        let clone = DesiredVolumeState(
+            volumeId: UUID(), desiredStatus: .present, generation: 1, sizeBytes: 1, format: "raw",
+            storage: storageConfiguration, source: .clone(from: source, sourceVMId: holder))
+        try await agent.volumeReconcileCreate(
+            ReconcileWorkItem(
+                kind: .volume, id: clone.volumeID, generation: 1, steps: [.create], target: .volume(clone)))
+        #expect(await storage.copies == [clone.volumeID])
+    }
+
+    private func ceph() -> DesiredVolumeStorage {
+        .ceph(
+            CephVolumeStorage(
+                clusterId: UUID(), fsid: UUID().uuidString, pool: "strato", namespace: "p1",
+                clientName: "client.p1", monEndpoints: ["v2:127.0.0.1:3300"], credentialId: UUID(),
+                keyring: "unused", messengerMode: .secure))
+    }
+
     private func makeAgent() async -> (Agent, ImageBaseStorage) {
         let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
         let agent = Agent(
@@ -94,11 +145,7 @@ struct CephImageBaseCreateTests {
         let image = ImageInfo(imageId: UUID(), projectId: UUID(), architecture: .x86_64, artifacts: [])
         let desired = DesiredVolumeState(
             volumeId: id, desiredStatus: .present, generation: 1, sizeBytes: 1, format: "raw",
-            storage: .ceph(
-                CephVolumeStorage(
-                    clusterId: UUID(), fsid: UUID().uuidString, pool: "strato", namespace: "p1",
-                    clientName: "client.p1", monEndpoints: ["v2:127.0.0.1:3300"], credentialId: UUID(),
-                    keyring: "unused", messengerMode: .secure)),
+            storage: ceph(),
             source: .image(image, artifactKind: .diskImage, imageBaseVolumeId: imageBase))
         return ReconcileWorkItem(
             kind: .volume, id: id.uuidString, generation: 1, steps: [.create], target: .volume(desired))
@@ -106,6 +153,18 @@ struct CephImageBaseCreateTests {
 }
 
 extension Agent {
+    /// A VM without a hypervisor service, so that asking for its state fails.
+    fileprivate func recordCephVolumeInUse(_ volume: DesiredVolumeState, holder: UUID) {
+        desiredVolumeStates[volume.volumeID] = volume
+        managedVMs[holder.uuidString] = VMManifestEntry(
+            hypervisorType: .qemu,
+            spec: VMSpec(cpus: 1, memoryBytes: 1 << 30, boot: .disk(firmware: nil)).withVolumes([
+                VolumeSpec(
+                    volumeId: UUID(uuidString: volume.volumeID)!, deviceName: .disk(1),
+                    attachment: .file(path: "/unused/disk.raw", format: .raw))
+            ]))
+    }
+
     fileprivate func installCephBackend(_ backend: any CephStorageBackend) {
         storageBackends = StorageBackendRegistry(
             local: MockStorageBackend(logger: Logger(label: "unused"), volumeStoragePath: "/unused"),

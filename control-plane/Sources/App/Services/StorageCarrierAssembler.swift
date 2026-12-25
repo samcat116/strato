@@ -57,9 +57,11 @@ extension DesiredStateAssembler {
                     // point-in-time (issue #747), even though the API refused
                     // the same thing at admission: a level-triggered entry
                     // outlives the request that made it, and the volume may have
-                    // been attached since.
+                    // been attached since. An RBD snapshot freezes one moment
+                    // even under a writing guest, so a Ceph entry names no
+                    // holder and older agents capture it too.
                     capture: DesiredSnapshotCapture(
-                        attachedVMId: attachedVMIds[snapshot.$volume.id]),
+                        attachedVMId: storage == .local ? attachedVMIds[snapshot.$volume.id] : nil),
                     volumeStorage: storage))
         }
 

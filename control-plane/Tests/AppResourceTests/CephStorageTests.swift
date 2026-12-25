@@ -193,6 +193,7 @@ final class CephStorageTests {
         cephCapable: Bool = true,
         imageBases: Bool = false,
         overlayNetworking: Bool = false,
+        liveClones: Bool = false,
         availableDisk: Int64 = 1 << 40
     ) async throws -> String {
         let now = Date()
@@ -212,7 +213,9 @@ final class CephStorageTests {
             networkCapability: hypervisorType == .firecracker || overlayNetworking ? .overlay : .userMode,
             protocolOffer: .with {
                 $0.major = UInt32(Int(AgentProtocolCompatibility.major))
-                $0.capabilities = imageBases ? [AgentProtocolCompatibility.cephImageBase] : []
+                $0.capabilities =
+                    (imageBases ? [AgentProtocolCompatibility.cephImageBase] : [])
+                    + (liveClones ? [AgentProtocolCompatibility.cephLiveClone] : [])
             },
             metadataServiceCapable: hypervisorType == .firecracker,
             dependencyObservations: (cephCapable
@@ -583,6 +586,60 @@ final class CephStorageTests {
             }
             #expect(try await deleteAccess() == .noContent)
             #expect(try await CephImageBase.query(on: fixture.app.db).count() == 0)
+        }
+    }
+
+    // MARK: - Copies of volumes in use (STR-12)
+
+    @Test("A Ceph volume is snapshotted and cloned while its VM runs", arguments: [true, false])
+    func copiesVolumeOfRunningVM(agentClonesLive: Bool) async throws {
+        try await withFixture { fixture in
+            try await registerCluster(fixture)
+            let poolID = try #require(await configureAccess(fixture).storagePool.id)
+            let agentID = try await registerCephAgent(fixture, name: "live-copies", liveClones: agentClonesLive)
+            let vm = try await fixture.builder.createVM(name: "database", project: fixture.project)
+            vm.hypervisorId = agentID
+            vm.status = .running
+            vm.desiredStatus = .running
+            try await vm.save(on: fixture.app.db)
+            let volume = Volume(
+                name: "data", description: "", projectID: try fixture.project.requireID(), environment: "default",
+                size: 1 << 30, format: .raw, volumeType: .data, status: .attached,
+                createdByID: try fixture.user.requireID(), poolID: poolID)
+            volume.$vm.id = try vm.requireID()
+            volume.deviceName = "vdb"
+            volume.reconcilerAgentId = agentID
+            volume.generation = 1
+            volume.observedGeneration = 1
+            try await volume.save(on: fixture.app.db)
+            let path = "/api/volumes/\(try volume.requireID())"
+
+            try await fixture.app.test(.GET, path) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+            } afterResponse: { response in
+                let volume = try response.content.decode(VolumeResponse.self)
+                #expect(volume.poolMode == .ceph)
+            }
+            try await fixture.app.test(.POST, "\(path)/snapshot") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+                try req.content.encode(CreateSnapshotRequest(name: "live", description: nil, ttlSeconds: nil))
+            } afterResponse: { response in
+                #expect(response.status == .accepted)
+            }
+            // Older agents refuse a capture that names a running VM, so it names none.
+            let desired = try await fixture.app.desiredStateAssembler.assemble(agentId: agentID)
+            let snapshot = try #require(desired.snapshots.values.first)
+            #expect(desired.snapshots.values.count == 1)
+            #expect(!snapshot.capture.hasAttachedVmID)
+
+            try await fixture.app.test(.POST, "\(path)/clone") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: fixture.token)
+                try req.content.encode(CloneVolumeRequest(name: "copy", description: nil))
+            } afterResponse: { response in
+                #expect(response.status == (agentClonesLive ? .accepted : .conflict))
+            }
+            let copies = try await Volume.query(on: fixture.app.db).filter(\.$name == "copy").count()
+            #expect(copies == (agentClonesLive ? 1 : 0))
         }
     }
 

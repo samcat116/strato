@@ -60,5 +60,7 @@ gone. That is at most one copy for each pool.
   exact feature check, there for krbd, refuses.
 - The set of renamed images exists only in the cluster. Every volume deletion in
   a namespace looks for renamed images without clones there and removes them.
+- Volumes cloned from volumes follow the same rule (STR-12): a deleted source is
+  renamed and goes with its last clone. A chain of clones is cut at five ancestors.
 - Bases of rarely used images are kept until the image is deleted. Removing idle
   ones can be added later without a protocol change.

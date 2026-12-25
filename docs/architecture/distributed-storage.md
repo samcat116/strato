@@ -421,16 +421,41 @@ buckets to tenants through RGW is decided in
 
 ## Snapshots and backup
 
-RBD snapshots are instant, cheap, and — unlike qcow2 overlays — safe on an
-**attached** image. That lifts the detached-only restriction (#747) for Ceph
-pools; the restriction was never about snapshots being hard, it was about
-the overlay reading through to a base the guest kept writing.
+An RBD snapshot freezes one moment of an image in constant time, also while a
+guest writes it. The detached-only rule for snapshots (#747) and the
+stopped-VM rule for clones therefore apply only to `local` pools (STR-12).
 
-What follows:
+A copy of a volume in use is **crash-consistent**: it holds what a disk would
+after a power loss. Journaling filesystems and databases recover from that, but
+writes the guest had not flushed are missing. Strato does not freeze the guest's
+filesystems first. A snapshot covers one volume, so two volumes of one VM are
+frozen at two different moments.
 
-- **Snapshot** — `rbd snap create`, per volume, no overlay chain.
-- **Clone** — `rbd clone` from a protected snapshot, instant, replacing the
-  `qemu-img convert` that requires a quiesced source (`canClone`).
+- **Snapshot**: `rbd snap create`. Whoever holds the image's exclusive lock takes
+  the snapshot between two writes, so it needs no help from the hypervisor
+  driver.
+- **Clone**: a protected snapshot `strato-clone-<target id>` of the source, and
+  an `rbd clone` of it. Nothing is copied, so the time does not depend on the
+  size, and the clone stores only its own writes. An agent says it does this with
+  the `storage/ceph-live-clone-v1` capability. With an older agent, the API still
+  asks for the source's VM to be shut down.
+
+A clone reads unchanged blocks through its source. Deleting the source follows
+the rule for images: it is renamed to `strato-retired-<id>` and removed after its
+last clone. Deleting a clone removes the source's snapshot for it; a small object
+`strato-clone-marker-<target id>` remembers which source that is. When a clone
+goes, its marker is first renamed to `strato-released-marker-<target id>`. If the
+agent stops before it has removed the source's snapshot, the next deletion in the
+namespace finds that name and finishes. A clone with more than five
+ancestors is flattened before it appears, because krbd follows at most 16 and
+every ancestor takes space until its last clone is gone. Such a full copy needs
+neither the source's snapshot nor the marker, so both are removed at once.
+
+During an upgrade, an agent from before STR-12 can't delete a volume that has
+clones. The deletion waits until the agent is upgraded or the clones are gone.
+
+The parts still to come:
+
 - **Restore** — `rbd snap rollback`, which finally gives the modeled-but-
   unimplemented `.restoring` status an agent operation behind it (#352).
 - **Off-node backup** — `rbd export-diff` / `import-diff` to S3-compatible

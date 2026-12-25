@@ -1148,12 +1148,21 @@ struct VolumeController: RouteCollection {
 
     // MARK: - Create Snapshot
 
-    /// An attached clone source can be read safely only while the owning VM is
-    /// both observed and desired stopped. Checking both closes the start/stop
+    /// An attached clone source in a local pool can be read safely only while
+    /// the owning VM is both observed and desired stopped. Checking both closes the start/stop
     /// convergence window; desired state also carries the VM id so the agent
-    /// holds that VM's reconciliation lane for the entire copy.
-    private func requireReadableCloneSource(_ volume: Volume, on db: any Database) async throws {
+    /// holds that VM's reconciliation lane for the entire copy. A Ceph clone
+    /// starts from an RBD snapshot, which needs no stopped VM.
+    private func requireReadableCloneSource(
+        _ volume: Volume, in pool: StoragePool?, agentID: String, on db: any Database
+    ) async throws {
         guard let vmID = volume.$vm.id else { return }
+        if pool?.mode == .ceph,
+            try await VolumeService.agent(
+                agentID, offers: AgentProtocolCompatibility.cephLiveClone, on: db)
+        {
+            return
+        }
         guard let vm = try await VM.find(vmID, on: db) else {
             throw Abort(.conflict, reason: "The volume's attached VM no longer exists")
         }
@@ -1179,8 +1188,9 @@ struct VolumeController: RouteCollection {
         let volume = try await fetchVolumeWithAction(req: req, action: "volume:snapshot")
         let request = try req.content.decodeValidated(CreateSnapshotRequest.self)
 
-        guard volume.canSnapshot else {
-            if volume.$vm.id != nil {
+        let pool = try await VolumeService.pool(of: volume, on: req.db)
+        guard volume.canSnapshot(in: pool?.mode ?? .local) else {
+            if volume.$vm.id != nil, pool?.mode != .ceph {
                 throw Abort(
                     .conflict,
                     reason: "Attached volumes cannot be snapshotted; detach the volume first")
@@ -1198,7 +1208,6 @@ struct VolumeController: RouteCollection {
         guard let agentId = try await reachableAgentHolding(volume, req: req) else {
             throw Abort(.conflict, reason: "Volume is not provisioned on any hypervisor")
         }
-        let pool = try await VolumeService.pool(of: volume, on: req.db)
         if pool?.mode != .ceph {
             try await SnapshotArtifactMutation.requireCaptureCapableAgent(
                 agentId, kind: .volumeSnapshot, app: req.application)
@@ -1285,22 +1294,23 @@ struct VolumeController: RouteCollection {
         // Cloning reads the source's bytes, which is why it keeps a converged
         // requirement the other verbs dropped: copying a volume whose own
         // create is still writing it yields a torn image, and unlike a resize
-        // that cannot be re-driven into correctness. An attached source is
-        // additionally required to be stopped and is serialized with that VM
-        // by the desired-state create strategy.
+        // that cannot be re-driven into correctness. An attached source in a
+        // local pool is additionally required to be stopped and is serialized
+        // with that VM by the desired-state create strategy.
         guard sourceVolume.canClone else {
             throw Abort(
                 .conflict,
                 reason: "Volume is not ready to be cloned; wait for it to finish converging."
             )
         }
-        try await requireReadableCloneSource(sourceVolume, on: req.db)
 
         guard let sourceAgentId = try await reachableAgentHolding(sourceVolume, req: req) else {
             throw Abort(.conflict, reason: "Source volume is not provisioned on any hypervisor")
         }
         let sourceAgentIds = [sourceAgentId]
         let sourcePool = try await VolumeService.pool(of: sourceVolume, on: req.db)
+        try await requireReadableCloneSource(
+            sourceVolume, in: sourcePool, agentID: sourceAgentId, on: req.db)
         let sourceIsCeph = sourcePool?.mode == .ceph
         try await CephCapacityAdmission.requireHeadroom(
             in: sourcePool, for: "a new clone", on: req.db, logger: req.logger)

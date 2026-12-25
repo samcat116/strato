@@ -61,6 +61,9 @@ heartbeats. Registration precedes the agreement, so it never carries them.
 `storage/ceph-image-base-v1` (STR-160) says the agent can import and remove the
 stored images that Ceph volumes are cloned from. An agent without it is given
 none, and ignores a volume source's `image_base_volume_id`: it imports the image.
+`storage/ceph-live-clone-v1` (STR-12) says the agent clones a Ceph volume while a
+VM writes it. An agent without it would wait for that VM to be shut down, so the
+control plane refuses the clone instead.
 `network/uplink-addresses-v1` (STR-425) says the agent applies a network's
 `uplink_address` fields. An agent without it ignores them, so the control plane
 reports the shared address as such instead of the assigned one.

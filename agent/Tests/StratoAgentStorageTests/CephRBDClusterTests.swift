@@ -90,8 +90,8 @@ struct CephRBDClusterTests {
         }
     }
 
-    @Test("A full copy of a cloned volume does not depend on the image")
-    func fullCopyOfClone() async throws {
+    @Test("A copy of a volume works after its source and its image are deleted")
+    func copyOutlivesItsSources() async throws {
         let lab = try CephLab()
         defer { lab.cleanUp() }
         let agent = lab.makeBackend()
@@ -105,9 +105,62 @@ struct CephRBDClusterTests {
 
         try await agent.deleteVolume(volumeId: volume)
         try await agent.deleteVolume(volumeId: base)
-        #expect(try lab.images() == ["strato-volume-\(copy.lowercased())"])
+        #expect(try await agent.listVolumes().keys.elementsEqual([copy]))
         #expect(try lab.export(copy) == lab.image)
         try await agent.deleteVolume(volumeId: copy)
+        #expect(try lab.images().isEmpty)
+    }
+
+    @Test("A snapshot and a clone each hold one moment of a volume that is being written")
+    func copiesUnderAWriter() async throws {
+        let lab = try CephLab()
+        defer { lab.cleanUp() }
+        let agent = lab.makeBackend()
+        let (volume, clone, snapshot) = (UUID().uuidString, UUID().uuidString, UUID().uuidString)
+        let source = try await agent.createVolume(volumeId: volume, sizeBytes: CephLab.imageBytes, format: .raw)
+        let writer = try lab.startWriter(volume)
+        defer { writer.stop() }
+
+        _ = try await agent.createSnapshot(volumeId: volume, snapshotId: snapshot, attachment: source)
+        let atSnapshot = try lab.lastWrite(volume, snapshot: "strato-snapshot-\(snapshot.lowercased())")
+        _ = try await agent.cloneVolume(sourceVolumeId: volume, sourceAttachment: source, targetVolumeId: clone)
+        let atClone = try lab.lastWrite(clone)
+        try await Task.sleep(for: .milliseconds(500))
+        writer.stop()
+
+        #expect(atSnapshot > 0)
+        #expect(atClone > atSnapshot)
+        #expect(try lab.lastWrite(volume) > atClone, "the writer must have carried on")
+        #expect(try lab.lastWrite(clone) == atClone)
+        try await agent.deleteVolume(volumeId: volume)
+        #expect(try lab.lastWrite(clone) == atClone)
+        try await agent.deleteVolume(volumeId: clone)
+        #expect(try lab.images().isEmpty)
+    }
+
+    @Test("A long chain of clones ends in a full copy")
+    func longCloneChainIsCut() async throws {
+        let lab = try CephLab()
+        defer { lab.cleanUp() }
+        let agent = lab.makeBackend()
+        let volumes = (0...CephRBDStorageBackend.maximumAncestors + 1).map { _ in UUID().uuidString }
+        var attachment = try await agent.createVolumeFromImage(
+            volumeId: volumes[0], imageInfo: lab.imageInfo, format: .raw, artifactKind: .diskImage)
+        for (source, target) in zip(volumes, volumes.dropFirst()) {
+            attachment = try await agent.cloneVolume(
+                sourceVolumeId: source, sourceAttachment: attachment, targetVolumeId: target)
+        }
+        #expect(try lab.storedObjects(volumes[volumes.count - 2]) == 0)
+        #expect(try lab.storedObjects(volumes[volumes.count - 1]) > 0)
+        #expect(
+            try !lab.images().contains("strato-clone-marker-\(volumes[volumes.count - 1].lowercased())"))
+
+        for volume in volumes.dropLast() { try await agent.deleteVolume(volumeId: volume) }
+        #expect(try await agent.listVolumes().count == 1)
+        #expect(try lab.images().allSatisfy { !$0.hasPrefix("strato-retired-") })
+        #expect(try lab.export(volumes[volumes.count - 1]) == lab.image)
+        try await agent.deleteVolume(volumeId: volumes[volumes.count - 1])
+        #expect(try lab.images().isEmpty)
     }
 }
 
@@ -177,8 +230,76 @@ private struct CephLab: Sendable {
             .count { $0.hasPrefix(info.block_name_prefix) }
     }
 
-    func export(_ volume: String) throws -> Data {
-        try rbd(["export", "--no-progress", coordinate(volume), "-"]).prefix(Int(Self.imageBytes))
+    func export(_ volume: String, snapshot: String? = nil) throws -> Data {
+        let source = coordinate(volume) + (snapshot.map { "@\($0)" } ?? "")
+        return try rbd(["export", "--no-progress", source, "-"]).prefix(Int(Self.imageBytes))
+    }
+
+    /// Starts a client that owns the volume's lock, as QEMU does, and writes
+    /// numbered 4 KiB blocks round and round, each after the one before is safe.
+    func startWriter(_ volume: String) throws -> Writer {
+        let directory = try #require(Self.directory)
+        let script = """
+            import rados, rbd, select, struct, sys
+            cluster = rados.Rados(conffile="\(directory)/ceph.conf", name="client.p1",
+                                  conf={"keyring": "\(directory)/p1.keyring"})
+            cluster.connect()
+            context = cluster.open_ioctx("strato")
+            context.set_namespace("p1")
+            image = rbd.Image(context, "strato-volume-\(volume.lowercased())")
+            number = 0
+            while not select.select([sys.stdin], [], [], 0)[0]:
+                number += 1
+                image.write(struct.pack("<Q", number) * 512, (number - 1) % \(Self.imageBytes / 4096) * 4096)
+                image.flush()
+                if number == 20:
+                    print("ready", flush=True)
+            image.close()
+            """
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3.12")
+        process.arguments = ["-c", script]
+        let output = Pipe()
+        process.standardOutput = output
+        let input = Pipe()
+        process.standardInput = input
+        try process.run()
+        _ = try #require(try output.fileHandleForReading.read(upToCount: 1), "the writer did not start")
+        return Writer(process: process, input: input.fileHandleForWriting)
+    }
+
+    struct Writer {
+        let process: Process
+        let input: FileHandle
+
+        /// Closing its input lets the writer give up the lock before it exits.
+        func stop() {
+            try? input.close()
+            process.waitUntilExit()
+        }
+    }
+
+    /// The number of the last write that these bytes hold. Fails if they hold a
+    /// write without every write before it.
+    func lastWrite(_ volume: String, snapshot: String? = nil) throws -> UInt64 {
+        let data = try export(volume, snapshot: snapshot)
+        let blocks = data.withUnsafeBytes { bytes in
+            stride(from: 0, to: bytes.count, by: 4096).map { offset in
+                (
+                    bytes.loadUnaligned(fromByteOffset: offset, as: UInt64.self),
+                    bytes.loadUnaligned(fromByteOffset: offset + 4088, as: UInt64.self)
+                )
+            }
+        }
+        let last = blocks.map(\.0).max() ?? 0
+        for (index, block) in blocks.enumerated() {
+            let count = UInt64(blocks.count)
+            let position = UInt64(index)
+            // The newest write to this block that is not after the last one.
+            let expected = last <= position ? 0 : (last - 1 - position) / count * count + position + 1
+            try #require(block.0 == expected && block.1 == expected, "block \(index) is torn")
+        }
+        return last
     }
 
     func cleanUp() { try? FileManager.default.removeItem(atPath: root) }

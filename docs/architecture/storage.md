@@ -580,23 +580,24 @@ represent something happening *to* the volume that had nowhere else to live;
 with the snapshot as its own resource, there is nothing to borrow and nothing
 to restore on a failure path.
 
-**Only detached volumes can be snapshotted** (issue #747). A copy read while a
+**In a `local` pool, only detached volumes can be snapshotted** (issue #747). A
+Ceph pool has no such rule; see
+[Snapshots and backup](distributed-storage.md#snapshots-and-backup). A local copy read while a
 guest writes the volume is torn, and unlike a clone, capture holds no VM lane
-that would stop the guest starting mid-copy. The control plane rejects a snapshot of an attached volume with `409`
-(`Volume.canSnapshot`), and the agent refuses any capture whose entry still
+that would stop the guest starting mid-copy. The control plane rejects a
+snapshot of an attached volume with `409` (`Volume.canSnapshot(in:)`), and the agent refuses any capture whose entry still
 names an attached VM in `DesiredSnapshotCapture.attachedVMId` — which matters
 more now than it did as an RPC guard, because a level-triggered entry outlives
 the request that made it and the volume may have been attached since.
 
-Cloning has its own `canClone` with the same rule, for a related reason: it is
-a `qemu-img convert` of the volume's file, and a guest writing the source
-mid-copy produces a torn image. The two are separate properties so a future
-live-snapshot path can relax one without relaxing the other.
+Cloning a local volume is a `qemu-img convert` of its file, so a guest writing
+the source mid-copy would tear it too. An attached source is accepted only while
+its VM is shut down, and the agent holds that VM's lane for the whole copy.
 
 This replaces the fs-freeze quiescing added in issue #563: freezing the guest
 around overlay creation produced an application-consistency *signal* for a
 snapshot that captured nothing, which is worse than refusing. A real live
-snapshot remains future work: it would switch the guest's active layer onto
+snapshot in a local pool remains future work: it would switch the guest's active layer onto
 the overlay (a libvirt external disk snapshot), and needs the volume's
 `storagePath`, the VM manifest, and snapshot deletion to follow the resulting
 backing chain. (The QGA freeze/thaw plumbing this section used to point at

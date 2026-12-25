@@ -89,7 +89,8 @@ extension Agent {
             // The control plane refuses this at admission; the agent refuses it
             // again because a level-triggered entry outlives the request that
             // made it, and the volume may have been attached since.
-            if desired.hasCapture, desired.capture.hasAttachedVmID {
+            // An RBD snapshot freezes one moment under a writing guest.
+            if desired.optionalVolumeStorage ?? .local == .local, desired.hasCapture, desired.capture.hasAttachedVmID {
                 let holderID = desired.capture.attachedVmID
                 guard let service = getHypervisorServiceForVM(vmId: holderID),
                     let status = try? await service.getVMStatus(vmId: holderID),
@@ -457,7 +458,9 @@ extension Agent {
                 throw ConvergenceError.sourceNotReady(
                     "source volume \(sourceId) is not present on this agent yet")
             }
-            if let holder = recordedVolumeAttachments()[sourceId] {
+            // Copying a file needs its writer stopped. A Ceph clone starts from
+            // an RBD snapshot, which doesn't.
+            if desired.storage == .local, let holder = recordedVolumeAttachments()[sourceId] {
                 guard desired.source.hasSourceVmID && desired.source.sourceVmID == holder.vmId else {
                     throw ConvergenceError.sourceNotReady(
                         "source volume \(sourceId) is attached to VM \(holder.vmId), but its declared source VM lane has not converged"
@@ -677,9 +680,22 @@ extension Agent {
                 volumeId: item.id, vmId: attachment.vmId, deviceName: attachment.deviceName)
         }
         try await backend.deleteVolume(volumeId: item.id)
+        forgetSnapshots(ofVolume: item.id)
         volumeSizes.removeValue(forKey: item.id)
         volumeCommittedSizes.removeValue(forKey: item.id)
         logger.info("Volume removed from this host", metadata: ["volumeId": .string(item.id)])
+    }
+
+    /// Every backend deletes a volume's snapshots with it. Records left behind
+    /// would come back as tombstoned teardowns on every sync, and a few of them
+    /// are enough for `TeardownGuard` to refuse them all for good.
+    private func forgetSnapshots(ofVolume volumeId: String) {
+        let kept = snapshotRecords.filter { _, record in
+            record.kind != .volumeSnapshot || record.parentId != UUID(uuidString: volumeId)
+        }
+        guard kept.count != snapshotRecords.count else { return }
+        snapshotRecords = kept
+        persistSnapshotRecords()
     }
 
     func volumeReconcileAttach(_ item: ReconcileWorkItem) async throws {

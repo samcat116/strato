@@ -83,7 +83,13 @@ private actor CephCommandRecorder {
     var createFailureEcho: String?
     var failNextSnapshotCreateAfterMutation = false
     var failNextImportAfterMutation = false
-    var failNextFlatten = false
+    var failNextMove = false
+    private var failNextUnprotect: String?
+    func failUnprotectOnce(_ snapshot: String) { failNextUnprotect = snapshot }
+    private var interruptNextSnapshotRemoval = false
+    func interruptSnapshotRemoval() { interruptNextSnapshotRemoval = true }
+    /// Snapshots whose removal stopped halfway, by ID.
+    private(set) var trashedSnapshots: [Int: String] = [:]
     var failNextSecretUndefine = false
     var failNextSecretSet = false
 
@@ -163,8 +169,23 @@ private actor CephCommandRecorder {
                 guard allImagesExist || images.contains(image) || !names.isEmpty else {
                     return failure("rbd: error opening image: No such file or directory", status: 2)
                 }
-                let payload = names.map {
-                    ["name": $0, "protected": protectedSnapshots.contains("\(image)@\($0)") ? "true" : "false"]
+                var payload: [[String: Any]] = names.enumerated().map { index, name in
+                    [
+                        "id": index + 1, "name": name,
+                        "protected": protectedSnapshots.contains("\(image)@\(name)") ? "true" : "false",
+                    ]
+                }
+                if arguments.contains("--all") {
+                    payload = payload.map { $0.merging(["namespace": ["type": "user"]]) { $1 } }
+                    for (id, coordinate) in trashedSnapshots where coordinate.hasPrefix(image + "@") {
+                        payload.append([
+                            "id": id, "name": UUID().uuidString, "protected": "false",
+                            "namespace": [
+                                "type": "trash", "original_namespace_type": "user",
+                                "original_name": String(coordinate.dropFirst(image.count + 1)),
+                            ],
+                        ])
+                    }
                 }
                 let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("[]".utf8)
                 return ProcessResult(
@@ -180,8 +201,19 @@ private actor CephCommandRecorder {
                 }
                 return success()
             case "rm":
+                if let id = value(after: "--snap-id", in: arguments).flatMap({ Int($0) }) {
+                    trashedSnapshots[id] = nil
+                    return success()
+                }
                 if let coordinate = value(after: "rm", in: arguments) {
-                    snapshots.remove(coordinate)
+                    guard snapshots.remove(coordinate) != nil else {
+                        return failure("failed to remove snapshot: No such file or directory", status: 2)
+                    }
+                    if interruptNextSnapshotRemoval {
+                        interruptNextSnapshotRemoval = false
+                        trashedSnapshots[227] = coordinate
+                        return failure("killed", status: 9)
+                    }
                 }
                 return success()
             case "protect":
@@ -190,6 +222,10 @@ private actor CephCommandRecorder {
             case "unprotect":
                 guard let coordinate = value(after: "unprotect", in: arguments) else {
                     return failure("missing snapshot")
+                }
+                if coordinate == failNextUnprotect {
+                    failNextUnprotect = nil
+                    return failure("connection lost")
                 }
                 guard !parents.values.contains(coordinate) else {
                     return failure("cannot unprotect: Device or resource busy", status: 16)
@@ -208,11 +244,18 @@ private actor CephCommandRecorder {
         }
         if arguments.contains("info"), let coordinate = arguments.last {
             if allImagesExist || images.contains(coordinate) {
-                let payload: [String: Any] = [
+                var payload: [String: Any] = [
                     "size": 2_097_152,
                     "format": 2,
                     "features": features,
                 ]
+                if trashedSnapshots.values.contains(where: { $0.hasPrefix(coordinate + "@") }) {
+                    payload["features"] = features + ["operations"]
+                    payload["op_features"] = ["snap-trash"]
+                }
+                if let parent = parents[coordinate]?.split(separator: "/").last?.split(separator: "@") {
+                    payload["parent"] = ["image": String(parent[0]), "snapshot": String(parent[1])]
+                }
                 let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data()
                 return ProcessResult(
                     terminationStatus: 0, standardOutput: data, standardError: Data())
@@ -244,10 +287,17 @@ private actor CephCommandRecorder {
         if let moveIndex = arguments.firstIndex(of: "mv"),
             moveIndex.advanced(by: 2) < arguments.endIndex
         {
+            if failNextMove {
+                failNextMove = false
+                return failure("move interrupted")
+            }
             let source = arguments[arguments.index(after: moveIndex)]
             let target = arguments[moveIndex.advanced(by: 2)]
-            guard images.remove(source) != nil else { return failure("source does not exist") }
+            guard images.remove(source) != nil else {
+                return failure("rbd: rename error: (2) No such file or directory", status: 2)
+            }
             images.insert(target)
+            imageMetadata[target] = imageMetadata.removeValue(forKey: source)
             parents[target] = parents.removeValue(forKey: source)
             func renamed(_ snapshot: String) -> String {
                 snapshot.hasPrefix(source + "@") ? target + snapshot.dropFirst(source.count) : snapshot
@@ -258,10 +308,6 @@ private actor CephCommandRecorder {
             return success()
         }
         if arguments.contains("flatten") {
-            if failNextFlatten {
-                failNextFlatten = false
-                return failure("flatten interrupted")
-            }
             if let image = value(after: "flatten", in: arguments) { parents[image] = nil }
             return success()
         }
@@ -283,12 +329,14 @@ private actor CephCommandRecorder {
     }
 
     /// The names in the namespace, without the pool.
+    func snapshotNames() -> Set<String> { snapshots }
+
     func imageNames() -> [String] { images.sorted().map { String($0.split(separator: "/").last ?? "") } }
 
     func failCreate(echoing value: String) { createFailureEcho = value }
     func failSnapshotCreateAfterMutation() { failNextSnapshotCreateAfterMutation = true }
     func failImportAfterMutation() { failNextImportAfterMutation = true }
-    func failFlattenOnce() { failNextFlatten = true }
+    func failMoveOnce() { failNextMove = true }
     func failSecretSetOnce() { failNextSecretSet = true }
     func failSecretUndefineOnce() { failNextSecretUndefine = true }
 
@@ -523,6 +571,34 @@ struct CephRBDStorageBackendTests {
         }
         let calls = await recorder.invocations
         #expect(!calls.contains { $0.arguments.contains("create") })
+    }
+
+    @Test("An interrupted snapshot removal neither hides the volume nor leaks its space")
+    func interruptedSnapshotRemovalIsFinished() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ceph-snapshot-trash-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let recorder = CephCommandRecorder()
+        let backend = makeBackend(root: root, recorder: recorder)
+        let volume = try await backend.createVolume(
+            volumeId: Self.volumeId, sizeBytes: 2 * 1024 * 1024, format: .raw)
+        let (interrupted, kept) = (UUID().uuidString, UUID().uuidString)
+        for snapshot in [interrupted, kept] {
+            _ = try await backend.createSnapshot(
+                volumeId: Self.volumeId, snapshotId: snapshot, attachment: volume)
+        }
+
+        await recorder.interruptSnapshotRemoval()
+        await #expect(throws: StorageBackendError.self) {
+            try await backend.deleteSnapshot(volumeId: Self.volumeId, snapshotId: interrupted)
+        }
+        #expect(await recorder.trashedSnapshots.count == 1)
+        #expect(try await backend.inspectVolume(volumeId: Self.volumeId) != nil)
+
+        try await backend.deleteSnapshot(volumeId: Self.volumeId, snapshotId: interrupted)
+        #expect(await recorder.trashedSnapshots.isEmpty)
+        try await backend.deleteSnapshot(volumeId: Self.volumeId, snapshotId: interrupted)
+        try await backend.deleteSnapshot(volumeId: Self.volumeId, snapshotId: kept)
     }
 
     @Test("QEMU preparation installs a libvirt secret through a file, never argv")
@@ -870,7 +946,7 @@ struct CephRBDStorageBackendTests {
     }
 
     @Test("Clone replay resumes deterministic staging before publishing the target")
-    func cloneReplayFlattensAndCleansUp() async throws {
+    func cloneReplayPublishesStaging() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("ceph-clone-replay-\(UUID().uuidString)").path
         defer { try? FileManager.default.removeItem(atPath: root) }
@@ -879,13 +955,13 @@ struct CephRBDStorageBackendTests {
         let targetId = "77777777-6666-4555-8444-333333333333"
         let source = try await backend.createVolume(
             volumeId: Self.volumeId, sizeBytes: 2 * 1024 * 1024, format: .raw)
-        await recorder.failFlattenOnce()
+        await recorder.failMoveOnce()
 
         do {
             _ = try await backend.cloneVolume(
                 sourceVolumeId: Self.volumeId, sourceAttachment: source,
                 targetVolumeId: targetId)
-            Issue.record("expected interrupted flatten")
+            Issue.record("expected an interrupted clone")
         } catch is StorageBackendError {}
 
         #expect(try await backend.inspectVolume(volumeId: targetId) == nil)
@@ -894,31 +970,116 @@ struct CephRBDStorageBackendTests {
             targetVolumeId: targetId)
         #expect(try await backend.volumeInfo(attachment: replayed).virtualSize == 2 * 1024 * 1024)
 
-        // Model a caller replay after the final name became visible but before
-        // it learned that flatten/cleanup completed. The backend re-drives
-        // those idempotent operations without issuing a second clone.
+        // Model a caller replay after the final name became visible.
         _ = try await backend.cloneVolume(
             sourceVolumeId: Self.volumeId, sourceAttachment: source,
             targetVolumeId: targetId)
 
         let calls = await recorder.invocations
         #expect(calls.filter { $0.arguments.contains("clone") }.count == 1)
-        #expect(calls.filter { $0.arguments.contains("flatten") }.count == 3)
+        #expect(!calls.contains { $0.arguments.contains("flatten") })
         let staging = "volumes/project-a/strato-clone-\(targetId)"
         let target = "volumes/project-a/strato-volume-\(targetId)"
         #expect(calls.contains { $0.arguments.suffix(3) == ["mv", staging, target] })
-        #expect(calls.contains { $0.arguments.suffix(2) == ["flatten", target] })
         let transientSnapshot = "strato-clone-\(targetId)"
         #expect(
             calls.filter {
                 $0.arguments.contains("create")
                     && $0.arguments.contains(where: { $0.hasSuffix("@\(transientSnapshot)") })
             }.count == 1)
+        // The clone reads through this snapshot for as long as it exists.
+        try await backend.deleteVolume(volumeId: targetId)
         #expect(
-            calls.contains {
+            await recorder.invocations.contains {
                 $0.arguments.contains("rm")
                     && $0.arguments.contains(where: { $0.hasSuffix("@\(transientSnapshot)") })
             })
+        #expect(await recorder.imageNames() == ["strato-volume-\(Self.volumeId)"])
+    }
+
+    @Test("A volume cloned from a clone keeps working when both are deleted, and frees them last")
+    func chainedClonesOutliveTheirSources() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ceph-clone-chain-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let recorder = CephCommandRecorder()
+        let backend = makeBackend(root: root, recorder: recorder)
+        let volumes = (0...CephRBDStorageBackend.maximumAncestors + 1).map { _ in UUID().uuidString }
+        var attachment = try await backend.createVolume(volumeId: volumes[0], sizeBytes: 1024, format: .raw)
+        for (source, target) in zip(volumes, volumes.dropFirst().dropLast()) {
+            attachment = try await backend.cloneVolume(
+                sourceVolumeId: source, sourceAttachment: attachment, targetVolumeId: target)
+        }
+        let (deepest, copy) = (volumes[volumes.count - 2], volumes.last!)
+        // The first try is cut short after the copy, and before its source is free.
+        let unused = "volumes/project-a/strato-volume-\(deepest.lowercased())@strato-clone-\(copy.lowercased())"
+        await recorder.failUnprotectOnce(unused)
+        await #expect(throws: StorageBackendError.self) {
+            _ = try await backend.cloneVolume(
+                sourceVolumeId: deepest, sourceAttachment: attachment, targetVolumeId: copy)
+        }
+        #expect(try await backend.inspectVolume(volumeId: copy) == nil)
+        #expect(await recorder.snapshotNames().contains(unused))
+        _ = try await backend.cloneVolume(
+            sourceVolumeId: deepest, sourceAttachment: attachment, targetVolumeId: copy)
+        #expect(try await backend.inspectVolume(volumeId: copy) != nil)
+        // A full copy leaves nothing behind on a source that stays in use.
+        #expect(await !recorder.snapshotNames().contains(unused))
+        #expect(await !recorder.imageNames().contains("strato-clone-marker-\(copy.lowercased())"))
+        // Only the last one would have had too many ancestors.
+        let flattened = await recorder.invocations.map(\.arguments).filter { $0.contains("flatten") }
+        #expect(flattened.map(\.last) == ["volumes/project-a/strato-clone-\(volumes.last!.lowercased())"])
+
+        for volume in volumes.dropLast(2) { try await backend.deleteVolume(volumeId: volume) }
+        #expect(
+            await recorder.imageNames().count { $0.hasPrefix("strato-retired-") }
+                == CephRBDStorageBackend.maximumAncestors)
+        try await backend.deleteVolume(volumeId: volumes[volumes.count - 2])
+        #expect(await !recorder.imageNames().contains { $0.hasPrefix("strato-retired-") })
+        try await backend.deleteVolume(volumeId: volumes.last!)
+        #expect(await recorder.imageNames().isEmpty)
+    }
+
+    @Test("A deleted clone's snapshot goes with a later deletion when its own removal is cut short")
+    func cutShortCloneCleanupIsFinished() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ceph-clone-released-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let recorder = CephCommandRecorder()
+        let backend = makeBackend(root: root, recorder: recorder)
+        let (source, clone, second, other) = (
+            UUID().uuidString, UUID().uuidString, UUID().uuidString, UUID().uuidString
+        )
+        let sourceDisk = try await backend.createVolume(volumeId: source, sizeBytes: 1024, format: .raw)
+        let cloneDisk = try await backend.cloneVolume(
+            sourceVolumeId: source, sourceAttachment: sourceDisk, targetVolumeId: clone)
+        _ = try await backend.cloneVolume(
+            sourceVolumeId: clone, sourceAttachment: cloneDisk, targetVolumeId: second)
+        _ = try await backend.createVolume(volumeId: other, sizeBytes: 1024, format: .raw)
+        try await backend.deleteVolume(volumeId: clone)
+
+        // The retired clone goes with its own clone, but the source keeps the snapshot.
+        let sourceImage = "strato-volume-\(source.lowercased())"
+        let snapshot = "volumes/project-a/\(sourceImage)@strato-clone-\(clone.lowercased())"
+        await recorder.failUnprotectOnce(snapshot)
+        try await backend.deleteVolume(volumeId: second)
+        #expect(await recorder.snapshotNames() == [snapshot])
+
+        try await backend.deleteVolume(volumeId: other)
+        #expect(await recorder.snapshotNames().isEmpty)
+        #expect(await recorder.imageNames() == [sourceImage])
+
+        // The same for a clone that never had clones of its own. Nobody deletes
+        // it again, because it is gone.
+        let last = UUID().uuidString
+        _ = try await backend.cloneVolume(
+            sourceVolumeId: source, sourceAttachment: sourceDisk, targetVolumeId: last)
+        await recorder.failUnprotectOnce("volumes/project-a/\(sourceImage)@strato-clone-\(last.lowercased())")
+        await #expect(throws: StorageBackendError.self) { try await backend.deleteVolume(volumeId: last) }
+        #expect(try await backend.inspectVolume(volumeId: last) == nil)
+        try await backend.deleteVolume(volumeId: UUID().uuidString)
+        #expect(await recorder.snapshotNames().isEmpty)
+        #expect(await recorder.imageNames() == [sourceImage])
     }
 
     @Test("Volumes are cloned from an image base, which goes with its last clone")
@@ -964,13 +1125,13 @@ struct CephRBDStorageBackendTests {
         let targetId = "77777777-6666-4555-8444-333333333333"
         let source = try await backend.createVolume(
             volumeId: Self.volumeId, sizeBytes: 2 * 1024 * 1024, format: .raw)
-        await recorder.failFlattenOnce()
+        await recorder.failMoveOnce()
 
         do {
             _ = try await backend.cloneVolume(
                 sourceVolumeId: Self.volumeId, sourceAttachment: source,
                 targetVolumeId: targetId)
-            Issue.record("expected interrupted flatten")
+            Issue.record("expected an interrupted clone")
         } catch is StorageBackendError {}
 
         try await backend.deleteVolume(volumeId: targetId)
@@ -978,7 +1139,7 @@ struct CephRBDStorageBackendTests {
         let calls = await recorder.invocations.map(\.arguments)
         let staging = "volumes/project-a/strato-clone-\(targetId)"
         let importStaging = "volumes/project-a/strato-import-\(targetId)"
-        let marker = "volumes/project-a/strato-clone-marker-\(targetId)"
+        let marker = "volumes/project-a/strato-released-marker-\(targetId)"
         let sourceSnapshot =
             "volumes/project-a/strato-volume-\(Self.volumeId)@strato-clone-\(targetId)"
         #expect(calls.contains { $0.suffix(2) == ["rm", staging] })
