@@ -288,9 +288,16 @@ extension SandboxSnapshot {
         return couldHoldCredential ? .unrecorded : .open
     }
 
-    /// Refuses a fork the fence has not cleared. A closed fence is a `409` that
+    /// Something that puts the checkpointed memory in front of someone other
+    /// than the source sandbox, as it reads in a refusal.
+    enum CredentialFencedUse: String {
+        case forked
+        case downloaded
+    }
+
+    /// Refuses a use the fence has not cleared. A closed fence is a `409` that
     /// says when to retry; an unrecorded one never clears, so it does not.
-    func requireForkCredentialFenceOpen(at instant: Date) throws {
+    func requireCredentialFenceOpen(at instant: Date, toBe use: CredentialFencedUse) throws {
         switch forkCredentialFence(at: instant) {
         case .open:
             return
@@ -301,15 +308,15 @@ extension SandboxSnapshot {
                 headers: ["Retry-After": String(retryAfter)],
                 reason:
                     "Snapshot's memory may hold the source sandbox's identity credential, which is valid until "
-                    + "\(notAfter.formatted(.iso8601)); it cannot be forked until that has expired. "
+                    + "\(notAfter.formatted(.iso8601)); it cannot be \(use.rawValue) until that has expired. "
                     + "Restoring it in place is unaffected.")
         case .unrecorded:
             throw Abort(
                 .conflict,
                 reason:
                     "Snapshot has no record of whether its guest held an identity credential, so it cannot be "
-                    + "forked. Take a new snapshot of the source sandbox and fork that; restoring this one in "
-                    + "place is unaffected.")
+                    + "\(use.rawValue). Take a new snapshot of the source sandbox and use that; restoring this "
+                    + "one in place is unaffected.")
         }
     }
 }
