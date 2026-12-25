@@ -701,12 +701,15 @@ final class GuestExecSessionManager: @unchecked Sendable {
                 }
             }
         }
-        // The caller has waited long enough. Telling another replica can take
-        // as long as its acknowledgement does, and the first try may be lost.
-        Task { [stopReason] in
-            try? await sendExecClose(sessionId: sessionId, reason: stopReason)
-            await endSession(sessionId: sessionId, outcome: .terminated, reason: stopReason)
+        // Once more, because the first try may be lost. The caller has waited
+        // long enough, so this doesn't wait for another replica to confirm it.
+        let close = GuestExecCloseMessage(sessionId: sessionId, reason: stopReason)
+        if app.agentSessionRelay.isRemote(sessionId) {
+            app.agentSessionRelay.endWithoutWaiting(sessionID: sessionId, close)
+        } else if let session = getSession(sessionId: sessionId) {
+            try? await sendMessageToAgent(close, session: session)
         }
+        await endSession(sessionId: sessionId, outcome: .terminated, reason: stopReason)
         if let inputFailure { throw RunError.interrupted(reason: inputFailure) }
         guard started else {
             throw RunError.interrupted(reason: "it had not started when its time was up, and may still start briefly")
