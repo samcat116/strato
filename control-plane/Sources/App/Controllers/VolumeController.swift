@@ -1637,6 +1637,11 @@ struct VolumeController: RouteCollection {
                 throw Abort(
                     .conflict, reason: "Volume cannot be restored in status '\(volume.status.rawValue)'")
             }
+            // An attach can hand a Ceph volume to its VM's host, and that agent
+            // may not know restores.
+            guard isLocal || volume.reconcilerAgentId == agentID else {
+                throw Abort(.conflict, reason: "The volume just moved to another hypervisor; try again")
+            }
             try await requireStoppedVM(of: volume, to: "restored", on: db)
             // Taking the row lock orders this against the snapshot's deletion.
             guard try await snapshot.lockAndRefresh(on: db), snapshot.desiredStatus == .present,
