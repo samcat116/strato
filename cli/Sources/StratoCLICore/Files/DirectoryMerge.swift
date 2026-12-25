@@ -63,8 +63,8 @@ struct DirectoryMerge {
     static func copy(_ source: String, to target: String, mode: Int? = nil) throws {
         let files = FileManager.default
         let nearby = URL(fileURLWithPath: target).deletingLastPathComponent().path + "/.strato-\(UUID().uuidString)"
-        try files.createDirectory(
-            atPath: nearby, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        // `FileManager` would restrict it only after making it.
+        guard mkdir(nearby, 0o700) == 0 else { throw failure(target) }
         defer { remove(nearby) }
         let copy = nearby + "/copy"
         try files.copyItem(atPath: source, toPath: copy)

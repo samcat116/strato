@@ -435,7 +435,7 @@ private final class FileServer: Sendable {
         var missingBytes: Int? = 0
         /// Closes the connection instead of ending the answer.
         var isCutOff = false
-        /// Answers as soon as the request's body begins, and hangs up.
+        /// Answers as soon as the request's body begins, and sends nothing more.
         var isEarly = false
     }
 
@@ -497,7 +497,9 @@ private final class FileServer: Sendable {
                 if early.isEarly {
                     self.head = nil
                     respond(early, context: context)
-                    context.close(promise: nil)
+                    // Goes on reading, as Vapor does. Closing with unread data
+                    // resets the connection, which can discard the answer.
+                    context.close(mode: .output, promise: nil)
                 }
             case .end:
                 guard let head else { return }
