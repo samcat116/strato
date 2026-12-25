@@ -19,6 +19,9 @@ import StratoShared
 ///   streams `log` records (the workload's stdout/stderr ring buffer) from
 ///   `since_seq` onward, forever; no further host input is expected.
 ///
+/// `connect_port` turns the connection into a byte stream to a server on one
+/// of the guest's ports, framed as in ``GuestStreamChunk``.
+///
 /// `pong` and `status` echo the guest's identity (`sandbox_id` + `nonce`), and
 /// every response on the current Rust wire carries `nonce`, so the host can
 /// confirm it is talking to the generation it expects rather than a stale one.
@@ -298,6 +301,10 @@ public enum GuestControlProtocol {
         /// stdout/stderr ring buffer from `sinceSeq` onward (records already
         /// evicted are silently skipped).
         case streamLogs(sinceSeq: UInt64)
+        /// First line of a connection to a server on one of the guest's ports
+        /// (STR-318). A guest from before this request answers `error`; every
+        /// other one answers `port_connected` or `port_unavailable`.
+        case connectPort(UInt16, sessionId: UUID?)
         /// Set the guest's realtime clock (issue #426): a guest restored from
         /// a snapshot resumes with its wall clock frozen at checkpoint time,
         /// so the host pushes the current time right after a restore. Guests
@@ -332,6 +339,8 @@ public enum GuestControlProtocol {
             var sinceSeq: UInt64?
             var unixNanos: Int64?
             var enabled: Bool?
+            var port: UInt16?
+            var sessionId: String?
 
             enum CodingKeys: String, CodingKey {
                 case type
@@ -341,6 +350,8 @@ public enum GuestControlProtocol {
                 case sinceSeq = "since_seq"
                 case unixNanos = "unix_nanos"
                 case enabled
+                case port
+                case sessionId = "session_id"
             }
         }
 
@@ -444,6 +455,10 @@ public enum GuestControlProtocol {
             case .streamLogs(let sinceSeq):
                 raw = RawRequest(type: "stream_logs")
                 raw.sinceSeq = sinceSeq
+            case .connectPort(let port, let sessionId):
+                raw = RawRequest(type: "connect_port")
+                raw.port = port
+                raw.sessionId = sessionId?.uuidString
             case .syncClock(let unixNanos):
                 raw = RawRequest(type: "sync_clock")
                 raw.unixNanos = unixNanos
@@ -476,6 +491,15 @@ public enum GuestControlProtocol {
         case held
     }
 
+    /// Why the guest did not connect to one of its ports.
+    public enum PortFailure: String, Equatable, Sendable {
+        /// Nothing listens there.
+        case refused
+        /// The guest has as many connections open as it allows.
+        case busy
+        case failed
+    }
+
     /// A control response sent guest → host.
     public enum Response: Equatable, Sendable {
         /// Every supported guest advertises the exact current protocol version.
@@ -506,6 +530,9 @@ public enum GuestControlProtocol {
         case reidentified(nonce: String)
         /// The guest's Workload API socket is now open or closed (STR-170).
         case identityChannel(nonce: String, enabled: Bool)
+        /// The connection now carries a server's bytes (STR-318).
+        case portConnected(nonce: String)
+        case portUnavailable(nonce: String, reason: PortFailure, message: String)
 
         /// The guest boot generation that produced this record. Every response
         /// carries one; exec bridges pin the first record's value and reject a
@@ -517,7 +544,7 @@ public enum GuestControlProtocol {
                 .output(let nonce, _, _), .execExit(let nonce, _),
                 .log(let nonce, _, _, _), .logEof(let nonce),
                 .clockSynced(let nonce), .launched(let nonce), .reidentified(let nonce),
-                .identityChannel(let nonce, _):
+                .identityChannel(let nonce, _), .portConnected(let nonce), .portUnavailable(let nonce, _, _):
                 return nonce
             }
         }
@@ -595,6 +622,15 @@ public enum GuestControlProtocol {
                 guard let enabled = raw.enabled else { throw GuestControlError.malformed(line) }
                 return .identityChannel(
                     nonce: try raw.requiredIdentity(\.nonce, field: "nonce"), enabled: enabled)
+            case "port_connected":
+                return .portConnected(nonce: try raw.requiredIdentity(\.nonce, field: "nonce"))
+            case "port_unavailable":
+                guard let reason = raw.reason.flatMap(PortFailure.init(rawValue:)) else {
+                    throw GuestControlError.malformed(line)
+                }
+                return .portUnavailable(
+                    nonce: try raw.requiredIdentity(\.nonce, field: "nonce"), reason: reason,
+                    message: raw.errorMessage())
             default:
                 throw GuestControlError.malformed(line)
             }
@@ -645,6 +681,7 @@ public enum GuestControlProtocol {
         let seq: UInt64?
         let controlProtocolVersion: Int?
         let enabled: Bool?
+        let reason: String?
 
         enum CodingKeys: String, CodingKey {
             case type
@@ -658,6 +695,7 @@ public enum GuestControlProtocol {
             case seq
             case controlProtocolVersion = "control_protocol_version"
             case enabled
+            case reason
         }
 
         /// An echoed identity field, required and capped. Identity-less replies

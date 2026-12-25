@@ -86,9 +86,14 @@ struct CurrentSchemaBaselineTests {
             // addresses, the STR-433 uplink settings, the STR-438 gateway state,
             // the STR-439 uplink switch moves, the STR-447 peering, the STR-448
             // network announcements, the STR-167 guest certificates, the STR-172
-            // identity daemon and the STR-413 CPU type.
+            // identity daemon, the STR-457 backend delete rule, the network
+            // ports of hosts and the STR-413 CPU type.
             let cpuType = AddVMCPUType()
             try await cpuType.revert(on: app.db)
+            let networkPorts = AddAgentNetworkPorts()
+            try await networkPorts.revert(on: app.db)
+            let backendCascade = RemoveBackendsWithTheirInterface()
+            try await backendCascade.revert(on: app.db)
             let identityDaemon = AddVMGuestIdentityDaemon()
             try await identityDaemon.revert(on: app.db)
             let guestCertificates = AddGuestCertificateIssuance()
@@ -144,6 +149,8 @@ struct CurrentSchemaBaselineTests {
             try await announcements.prepare(on: app.db)
             try await guestCertificates.prepare(on: app.db)
             try await identityDaemon.prepare(on: app.db)
+            try await backendCascade.prepare(on: app.db)
+            try await networkPorts.prepare(on: app.db)
             try await cpuType.prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
@@ -170,9 +177,12 @@ struct CurrentSchemaBaselineTests {
             // unique constraint and a check, and two org_trust_domains columns
             // with a check.
             // STR-172 adds two vms columns.
+            // STR-457 changes the delete rule of one load_balancer_backends
+            // foreign key and adds nothing.
+            // The network ports of hosts add one agents column.
             // STR-413 adds one vms column.
             #expect(upgradedCounts.tables == 89)
-            #expect(upgradedCounts.columns == 1173)
+            #expect(upgradedCounts.columns == 1174)
             #expect(upgradedCounts.constraints == 415)
             #expect(upgradedCounts.indexes == 273)
             #expect(upgradedCounts.enums == baselineCounts.enums)
@@ -193,6 +203,8 @@ struct CurrentSchemaBaselineTests {
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
             try await AddVMCPUType().revert(on: app.db)
+            try await AddAgentNetworkPorts().revert(on: app.db)
+            try await RemoveBackendsWithTheirInterface().revert(on: app.db)
             try await AddVMGuestIdentityDaemon().revert(on: app.db)
             try await AddGuestCertificateIssuance().revert(on: app.db)
             try await AddNetworkAnnouncements().revert(on: app.db)
@@ -226,8 +238,9 @@ struct CurrentSchemaBaselineTests {
             // This historical fixture predates image storage durability, protocol
             // metadata, pool cleanup, and the Apple backend constraint; and the
             // STR-166 sandbox registration, STR-167 certificate and STR-413 CPU type
-            // columns, which it never reads.
+            // columns, which it never reads; and the STR-457 backend delete rule.
             try await AddVMCPUType().revert(on: app.db)
+            try await RemoveBackendsWithTheirInterface().revert(on: app.db)
             try await AddGuestCertificateIssuance().revert(on: app.db)
             try await CreateDNSZoneSerials().revert(on: app.db)
             try await AddInboundToDNSZone().revert(on: app.db)
@@ -249,9 +262,10 @@ struct CurrentSchemaBaselineTests {
             try await agent.save(on: app.db)
             // It also predates the STR-378 controller epoch, the STR-425 uplink
             // range, the STR-433 uplink settings, the STR-438 gateway state and the
-            // STR-439 uplink switch moves, the STR-447 peering and the STR-448
-            // announcements, reverted only once the fixture rows exist: the Site and
+            // STR-439 uplink switch moves, the STR-447 peering, the STR-448
+            // announcements and the hosts' network ports, reverted only once the fixture rows exist: the Site and
             // Agent models read those columns.
+            try await AddAgentNetworkPorts().revert(on: app.db)
             try await AddVMGuestIdentityDaemon().revert(on: app.db)
             try await AddNetworkAnnouncements().revert(on: app.db)
             try await AddSiteUplinkPeering().revert(on: app.db)
@@ -276,6 +290,7 @@ struct CurrentSchemaBaselineTests {
             try await AddGatewayHostState().prepare(on: app.db)
             try await AddSiteUplinkSettings().prepare(on: app.db)
             try await AddSiteUplinkPeering().prepare(on: app.db)
+            try await AddAgentNetworkPorts().prepare(on: app.db)
             let preserved = try await Agent.find(agent.requireID(), on: app.db)
             #expect(preserved?.updateDesiredVersion == "next-version")
             #expect(preserved?.updateAssignmentSource == .manual)

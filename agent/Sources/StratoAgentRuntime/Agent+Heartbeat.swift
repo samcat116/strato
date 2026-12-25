@@ -63,6 +63,7 @@ extension Agent {
     func quiesceConnectionScopedState() async {
         interactiveSessionFence.quiesce()
         await consoleSocketManager?.disconnectAll()
+        await sandboxStreams.closeAll()
         await sandboxRuntime?.controlPlaneDisconnected()
         await vmExecSessionManager.closeInteractive(reason: "control plane disconnected")
         guestExecSessions = guestExecSessions.filter { $0.value.sessionKind == .recorded }
@@ -199,7 +200,8 @@ extension Agent {
             chassisName: chassisName,
             uplinkReady: uplinkReady,
             hostAddresses: hostAddresses,
-            guestIdentityHealth: guestIdentityHealth
+            guestIdentityHealth: guestIdentityHealth,
+            networkPorts: networkPorts
         )
 
         guard protocolAgreement?.inventorySessionID == agreement.inventorySessionID else { return }

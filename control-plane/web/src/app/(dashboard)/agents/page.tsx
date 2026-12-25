@@ -3,12 +3,11 @@
 import { useState } from "react";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { QueryErrorNotice } from "@/components/ui/query-error-notice";
 import { ResourceListControls, useResourceList } from "@/components/ui/resource-list-controls";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
 import {
-  AgentEnrollmentsCard,
+  AgentEnrollments,
   AgentTable,
   CreateEnrollmentDialog,
 } from "@/components/agents";
@@ -28,14 +27,17 @@ export default function AgentsPage() {
   );
 
   const onlineCount = agents.filter((a) => a.isOnline).length;
-  const offlineCount = agents.filter((a) => !a.isOnline).length;
   const list = useResourceList(agents, (agent) => `${agent.name} ${agent.hostname} ${agent.status}`);
 
   return (
     <PageShell>
       <PageHeader
         title="Agents"
-        description="Manage your hypervisor nodes"
+        description={
+          agents.length > 0
+            ? `${onlineCount} of ${agents.length} hypervisor nodes online`
+            : "Manage your hypervisor nodes"
+        }
         actions={
           permissions.create && (
             <Button onClick={() => setCreateEnrollmentOpen(true)}>
@@ -53,55 +55,14 @@ export default function AgentsPage() {
         onRetry={() => void agentsQuery.refetch()}
       />
 
-      {/* Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <Card className="bg-card border-border">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Total Agents
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold text-foreground">
-              {agents.length}
-            </div>
-          </CardContent>
-        </Card>
-        <Card className="bg-card border-border">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Online
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold text-success">
-              {onlineCount}
-            </div>
-          </CardContent>
-        </Card>
-        <Card className="bg-card border-border">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Offline
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold text-destructive">{offlineCount}</div>
-          </CardContent>
-        </Card>
+      <div>
+        <ResourceListControls label="agents" {...list.controls} />
+        <AgentTable agents={list.pageItems} isLoading={isLoading} />
       </div>
-
-      {/* Agent List */}
-      <Card className="bg-card border-border">
-        <CardContent>
-          <ResourceListControls label="agents" {...list.controls} />
-          <AgentTable agents={list.pageItems} isLoading={isLoading} />
-        </CardContent>
-      </Card>
 
       {/* Not gated on `create`: a folder's manager sees that folder's rows. */}
       {currentOrg && (
-        <AgentEnrollmentsCard organizationId={currentOrg.id} />
+        <AgentEnrollments organizationId={currentOrg.id} />
       )}
 
       {/* Create Enrollment Dialog */}

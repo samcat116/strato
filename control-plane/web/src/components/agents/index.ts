@@ -1,4 +1,4 @@
 export { AgentTable } from "./agent-table";
 export { AgentStatusBadge } from "./agent-status-badge";
-export { AgentEnrollmentsCard } from "./agent-enrollments-card";
+export { AgentEnrollments } from "./agent-enrollments";
 export { CreateEnrollmentDialog } from "./create-enrollment-dialog";

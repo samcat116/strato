@@ -31,7 +31,7 @@ strato vm create web --image <image> --cpu-type x86-64-v2
 
 In the API, `POST /api/vms` takes `cpuType`, and `GET /api/vm-cpu-types?project_id=<id>`
 lists the types that the project's hosts offer. If no host can run the type, the VM's placement fails and the error
-says so. The **Host** card on an agent's page lists the levels that host offers.
+says so. An agent's page lists the levels that its host offers.
 
 ## Change a CPU Type
 
