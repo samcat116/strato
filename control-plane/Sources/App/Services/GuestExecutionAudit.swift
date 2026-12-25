@@ -25,7 +25,7 @@ struct GuestExecutionAuditContext: Codable, Sendable {
     let username: String?
     private(set) var apiKeyID: UUID?
     private(set) var sourceIP: String?
-    let adminBypass: Bool
+    private(set) var adminBypass: Bool
     let correlationID: String
     let argv: [String]
 
@@ -60,6 +60,8 @@ struct GuestExecutionAuditContext: Codable, Sendable {
         var context = self
         context.apiKeyID = request.apiKey?.id
         context.sourceIP = request.auditClientIP
+        // Attaching is authorized on its own.
+        context.adminBypass = request.adminBypassUsed
         return context
     }
 }

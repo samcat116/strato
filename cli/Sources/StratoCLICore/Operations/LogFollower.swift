@@ -5,11 +5,10 @@ public typealias LogEntry = Components.Schemas.LogEntry
 
 /// Turns repeated log queries into a stream without gaps or repeats.
 ///
-/// This works in whole seconds, because older servers report no finer times.
-/// A query therefore resumes from the start of a second it has already read
-/// part of. Lines also
-/// become visible slightly out of order. Every query therefore reaches back a
-/// little, and this remembers what it already returned from that stretch.
+/// This works in whole seconds, the precision of an entry's `timestamp`, so a
+/// query resumes from the start of a second it has already read part of. Lines
+/// also become visible slightly out of order. Every query therefore reaches
+/// back a little, and this remembers what it already returned from that stretch.
 /// Lines are counted rather than collected in a set, because a program may
 /// well print the same one twice in a second.
 public struct LogFollower: Sendable {

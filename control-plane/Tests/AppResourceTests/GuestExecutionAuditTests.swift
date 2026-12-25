@@ -184,6 +184,19 @@ struct GuestExecutionAuditTests {
             #expect(context.adminBypass == false)
             #expect(context.correlationID == correlationID)
             #expect(context.argv == ["/usr/bin/id"])
+
+            // An attach is a request of its own, here without the API key and
+            // allowed by the platform administrator policy.
+            let attach = Request(
+                application: app, method: .GET, url: URI(path: "/api/vms/context/exec/attach"),
+                on: app.eventLoopGroup.next())
+            attach.iamAuthState.adminPolicyUsed.withLockedValue { $0 = true }
+            let attached = context.attached(by: attach)
+            #expect(attached.apiKeyID == nil)
+            #expect(attached.adminBypass)
+            #expect(attached.userID == user.id)
+            #expect(attached.correlationID == correlationID)
+            #expect(!attached.attached(by: request).adminBypass)
         }
     }
 

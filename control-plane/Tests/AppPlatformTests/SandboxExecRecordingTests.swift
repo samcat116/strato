@@ -79,36 +79,44 @@ struct SandboxExecRecordingTests {
     @Test("A burst longer than one query can be read page by page", arguments: [QueryDirection.forward, .backward])
     func pagesThroughBurst(direction: QueryDirection) throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000.25)
-        let sent = (0..<2_500).map { "\($0) " + String(repeating: "x", count: 400) }
-        let lines = record { recording in
+        let sent = (0..<1_500).map { "\($0) " + String(repeating: "x", count: 520) }
+        // Two commands that write at the same instants.
+        let recorded = record { recording in
             for text in sent { recording.append(Data((text + "\n").utf8), stream: "stdout", now: now) }
         }
-        let batch = try LokiService.sandboxExecBatch(lines)
-        let stored = zip(try #require(batch.streams.first).values, lines).map { (Int64($0[0]) ?? 0, $1.text) }
+        let batch = try LokiService.sandboxExecBatch(recorded)
+        let times = try #require(batch.streams.first).values.map { Int64($0[0]) ?? 0 }
+        let stored = zip(times, recorded).flatMap { time, line in
+            ["a", "b"].map { (time: time, session: $0, text: line.text) }
+        }
 
-        var read: [String] = []
+        var read: [String: [String]] = [:]
+        var seen: Set<[String]> = []
         var last: Double?
         for _ in 0..<5 {
             let bound = last.map(Date.init(timeIntervalSince1970:))
             let range = LokiService.nanosecondRange(
                 start: direction == .forward ? bound : nil, end: direction == .backward ? bound : nil,
                 now: now.addingTimeInterval(1))
-            var found = stored.filter { range.contains($0.0) }
+            var found = stored.filter { range.contains($0.time) }
             if direction == .backward { found.reverse() }
             let page = LokiQueryResponse(
                 status: "success",
                 data: LokiData(
                     resultType: "streams",
-                    result: [
-                        LokiStreamResult(
-                            stream: [:],
-                            values: found.prefix(LokiService.maxQueryEntries).map { [String($0.0), $0.1] })
-                    ])
+                    result: found.prefix(LokiService.maxQueryEntries).map {
+                        LokiStreamResult(stream: ["session_id": $0.session], values: [[String($0.time), $0.text]])
+                    })
             ).entries(direction)
-            for entry in page where !read.suffix(2).contains(entry.message) { read.append(entry.message) }
+            for entry in page {
+                let session = entry.labels["session_id"] ?? ""
+                guard seen.insert([String(entry.unixTime), session, entry.message]).inserted else { continue }
+                read[session, default: []].append(entry.message)
+            }
             last = page.last?.unixTime
         }
-        #expect(read == (direction == .forward ? sent : sent.reversed()))
+        let expected = direction == .forward ? sent : sent.reversed()
+        #expect(read == ["a": expected, "b": expected])
     }
 
     @Test("A query's bounds include the times they name")

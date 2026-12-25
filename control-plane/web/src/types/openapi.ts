@@ -11647,7 +11647,7 @@ export interface components {
             timestamp: string;
             /**
              * Format: double
-             * @description The same time in seconds with its fraction. Use it as `start` or `end` to read on from this entry, which is then returned again.
+             * @description The same time in seconds with its fraction. Use it as `start` or `end` to read on from this entry. The answer repeats this entry and any others written at almost the same moment, so skip entries that are equal to one you already have.
              */
             unixTime?: number;
             message: string;

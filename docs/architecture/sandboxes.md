@@ -529,7 +529,8 @@ many commands. In Grafana:
 `GET /api/sandboxes/:id/logs?source=exec&sessionId=…` returns the same, and
 needs `sandbox:exec` besides `sandbox:read`. One answer has at most 1,000
 entries. To read on, pass the `unixTime` of the last one as `start` (or `end`
-when reading backward), and drop that entry from the next answer.
+when reading backward), and skip the entries of the next answer that you already
+have: that one, and any that other commands wrote at almost the same moment.
 
 - Commands with a terminal are not recorded, because a terminal echoes what a
   person types, secrets included. Their audit events are still written.
