@@ -40,9 +40,12 @@ public func forkSandboxSnapshot(
 /// Waits until every fork runs or has failed. One that fails, or can't be
 /// followed to its end, doesn't keep the others from being reported.
 public func waitForForks(
-    _ forks: [SandboxFork], client: any APIProtocol, waiter: OperationWaiter = OperationWaiter()
+    _ forks: [SandboxFork], client: any APIProtocol, waiter: OperationWaiter? = nil
 ) async throws -> [SandboxFork] {
-    try await withThrowingTaskGroup(of: (Int, SandboxFork).self) { group in
+    // At most 4 requests a second together. The server allows 300 a minute by
+    // default, and other commands may need some of them.
+    let waiter = waiter ?? OperationWaiter(pollInterval: max(2, Double(forks.count) / 4))
+    return try await withThrowingTaskGroup(of: (Int, SandboxFork).self) { group in
         for (index, fork) in forks.enumerated() {
             group.addTask {
                 var fork = fork

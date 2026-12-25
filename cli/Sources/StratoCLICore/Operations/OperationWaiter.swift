@@ -28,6 +28,9 @@ public struct AcceptedMutation: Sendable {
 
 /// Polls `getOperation` until the mutation leaves `pending`.
 public struct OperationWaiter: Sendable {
+    /// Seconds until asking again after the server refused for too many requests.
+    static let rateLimitPause: Double = 10
+
     public let pollInterval: Double
     public let timeout: Double
     private let sleeper: @Sendable (_ seconds: Double) async throws -> Void
@@ -67,7 +70,13 @@ public struct OperationWaiter: Sendable {
             if current != nil {
                 try await sleeper(pollInterval)
             }
-            current = try await client.getOperation(path: .init(operationID: accepted.id)).ok.body.json
+            do {
+                current = try await client.getOperation(path: .init(operationID: accepted.id)).ok.body.json
+            } catch {
+                // This says nothing about the mutation, which goes on.
+                guard case .api(status: 429, message: _) = CLIError.from(error) else { throw error }
+                try await sleeper(Self.rateLimitPause)
+            }
         }
 
         guard let final = current else {
