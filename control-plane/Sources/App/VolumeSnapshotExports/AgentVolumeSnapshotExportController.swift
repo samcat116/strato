@@ -36,23 +36,31 @@ struct AgentVolumeSnapshotExportController: RouteCollection {
         let agentID = try await callingAgent(req)
         let (snapshotID, attemptID) = try exportAttempt(req)
         let number = try partNumber(req)
+        // The agent repeats a refused upload after a while. By then the one whose
+        // connection it lost has ended.
+        let uploads = req.application.volumeSnapshotUploads
+        guard uploads.begin(snapshotID) else {
+            throw Abort(.serviceUnavailable, reason: "Another file of this snapshot is being uploaded")
+        }
+        defer { uploads.end(snapshotID) }
         guard
-            let upload = try await VolumeSnapshotExportService.upload(
-                snapshotID: snapshotID, agentID: agentID, on: req.db)
+            let admitted = try await VolumeSnapshotExportService.admitPart(
+                number, attemptID: attemptID, snapshotID: snapshotID, agentID: agentID, on: req.db)
         else { throw VolumeSnapshotExportService.notWanted }
+        // Now rather than with the next sweep, so that they don't pile up.
+        await ImageObjectCleanup.attempt(admitted.replaced, app: req.application)
 
+        let upload = admitted.upload
         let objectID = UUID()
         let key = VolumeSnapshotExportService.objectKey(
             projectID: upload.project_id, exportID: upload.id, objectID: objectID)
         let store = req.application.imageObjectStore
         let stored = try await store.receive(
-            req.body, key: key,
-            maximumBytes: min(
-                Self.maximumPartBytes, VolumeSnapshotExportService.maximumBytes(volumeSize: upload.volume_size)))
+            req.body, key: key, maximumBytes: min(Self.maximumPartBytes, admitted.maximumBytes))
 
-        let isRecorded: Bool
+        let replaced: [ImageObjectCleanup.Intent]?
         do {
-            isRecorded = try await VolumeSnapshotExportService.record(
+            replaced = try await VolumeSnapshotExportService.record(
                 .init(
                     attemptID: attemptID, number: number, objectID: objectID, sizeBytes: stored.size,
                     sha256: stored.sha256),
@@ -61,10 +69,11 @@ struct AgentVolumeSnapshotExportController: RouteCollection {
             try? await store.delete(key: key)
             throw error
         }
-        guard isRecorded else {
+        guard let replaced else {
             try? await store.delete(key: key)
             throw VolumeSnapshotExportService.notWanted
         }
+        await ImageObjectCleanup.attempt(replaced, app: req.application)
         return .noContent
     }
 

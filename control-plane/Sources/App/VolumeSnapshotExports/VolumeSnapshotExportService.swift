@@ -1,5 +1,6 @@
 import Fluent
 import Foundation
+import NIOConcurrencyHelpers
 import SQLKit
 import StratoShared
 import Vapor
@@ -11,6 +12,10 @@ import Vapor
 /// changed since an earlier exported one, its base. An agent uploads all files
 /// under an attempt ID and then closes the attempt. Until then the export
 /// doesn't count, and a new attempt replaces the files of a cut-short one.
+///
+/// The recorded files of an export always belong to one attempt and are
+/// numbered without gaps, so an agent can't make the store hold more than one
+/// export of the volume's size, however it uploads.
 ///
 /// Every change of an export that is not complete takes its snapshot's row lock.
 enum VolumeSnapshotExportService {
@@ -24,6 +29,12 @@ enum VolumeSnapshotExportService {
     static func maximumBytes(volumeSize: Int64) -> Int64 {
         let (sum, overflow) = volumeSize.addingReportingOverflow(volumeSize / 8 + (16 << 20))
         return overflow ? .max : sum
+    }
+
+    /// Agents cut files at 256 MiB, and only the last one is smaller. This
+    /// leaves room for much smaller ones, but not for millions of rows.
+    static func maximumPartCount(volumeSize: Int64) -> Int {
+        Int(maximumBytes(volumeSize: volumeSize) / (16 << 20)) + 1
     }
 
     static func objectPrefix(projectID: UUID, exportID: UUID) -> String {
@@ -146,36 +157,43 @@ enum VolumeSnapshotExportService {
         ).first(decoding: Upload.self)
     }
 
-    /// Records a file that is in the store. Returns false when the export no
-    /// longer takes it. The caller deletes the file then, or after an error.
-    static func record(
-        _ part: StoredPart, snapshotID: UUID, agentID: String, on db: any Database
-    ) async throws -> Bool {
+    /// What an agent may upload now.
+    struct AdmittedPart: Sendable {
+        let upload: Upload
+        let maximumBytes: Int64
+        /// The files that this one replaces. They are no longer recorded.
+        let replaced: [ImageObjectCleanup.Intent]
+    }
+
+    /// Makes room for a file before any of it is stored. Nil when the export no
+    /// longer takes files.
+    static func admitPart(
+        _ number: Int, attemptID: UUID, snapshotID: UUID, agentID: String, on db: any Database
+    ) async throws -> AdmittedPart? {
         try await db.transaction { db in
             guard
                 let upload = try await upload(
                     snapshotID: snapshotID, agentID: agentID, locking: true, on: db)
-            else { return false }
-            let sql = try sql(db)
-            struct Total: Decodable { let bytes: Int64 }
-            let others = try await sql.raw(
-                """
-                SELECT COALESCE(SUM(size_bytes), 0)::bigint AS bytes FROM volume_snapshot_export_parts
-                WHERE export_id = \(bind: upload.id) AND attempt_id = \(bind: part.attemptID)
-                  AND number <> \(bind: part.number)
-                """
-            ).first(decoding: Total.self)
-            guard (others?.bytes ?? 0) + part.sizeBytes <= maximumBytes(volumeSize: upload.volume_size) else {
-                throw Abort(.payloadTooLarge, reason: "The export is larger than its volume can be")
-            }
-            // The first file of an attempt replaces every earlier attempt, and a
-            // repeated upload replaces the file that it repeats.
-            let replaced: SQLQueryString =
-                part.number == 0
-                ? "(attempt_id <> \(bind: part.attemptID) OR number = 0)"
-                : "(attempt_id = \(bind: part.attemptID) AND number = \(bind: part.number))"
-            try await deleteParts(of: upload, where: replaced, on: db)
-            try await sql.raw(
+            else { return nil }
+            return try await makeRoom(for: number, attemptID: attemptID, in: upload, on: db)
+        }
+    }
+
+    /// Records a file that is in the store, and returns what it replaces. Nil
+    /// when the export no longer takes it. The caller deletes the file then, or
+    /// after an error.
+    static func record(
+        _ part: StoredPart, snapshotID: UUID, agentID: String, on db: any Database
+    ) async throws -> [ImageObjectCleanup.Intent]? {
+        try await db.transaction { db in
+            guard
+                let upload = try await upload(
+                    snapshotID: snapshotID, agentID: agentID, locking: true, on: db)
+            else { return nil }
+            // Checked again, because another replica may have taken a file since.
+            let admitted = try await makeRoom(for: part.number, attemptID: part.attemptID, in: upload, on: db)
+            guard part.sizeBytes <= admitted.maximumBytes else { throw tooLarge }
+            try await sql(db).raw(
                 """
                 INSERT INTO volume_snapshot_export_parts
                     (export_id, attempt_id, number, object_id, size_bytes, sha256)
@@ -186,8 +204,56 @@ enum VolumeSnapshotExportService {
             // An export of a large volume may take many hours. It is late only
             // when no file has arrived for as long as a whole one may take.
             try await extendDeadline(in: "volume_snapshots", id: snapshotID, on: db)
-            return true
+            return admitted.replaced
         }
+    }
+
+    /// Removes the recorded files that a file replaces: those of every other
+    /// attempt, and in its own the one it repeats with everything after it.
+    /// Call under the snapshot's row lock.
+    private static func makeRoom(
+        for number: Int, attemptID: UUID, in upload: Upload, on db: any Database
+    ) async throws -> AdmittedPart {
+        guard number < maximumPartCount(volumeSize: upload.volume_size) else { throw tooLarge }
+        let sql = try sql(db)
+        if number > 0 {
+            // Only the first file starts an attempt.
+            let previous = try await sql.raw(
+                """
+                SELECT number FROM volume_snapshot_export_parts
+                WHERE export_id = \(bind: upload.id) AND attempt_id = \(bind: attemptID)
+                  AND number = \(bind: number - 1)
+                """
+            ).first()
+            guard previous != nil else {
+                throw Abort(.conflict, reason: "The file before this one has not been uploaded in this attempt")
+            }
+        }
+        struct Removed: Decodable { let object_id: UUID }
+        let removed = try await sql.raw(
+            """
+            DELETE FROM volume_snapshot_export_parts
+            WHERE export_id = \(bind: upload.id) AND (attempt_id <> \(bind: attemptID) OR number >= \(bind: number))
+            RETURNING object_id
+            """
+        ).all(decoding: Removed.self)
+        var replaced: [ImageObjectCleanup.Intent] = []
+        for row in removed {
+            replaced.append(
+                try await ImageObjectCleanup.recordKeyDeletion(
+                    key: objectKey(projectID: upload.project_id, exportID: upload.id, objectID: row.object_id),
+                    delaySeconds: 0, on: db))
+        }
+        struct Total: Decodable { let bytes: Int64 }
+        let kept = try await sql.raw(
+            """
+            SELECT COALESCE(SUM(size_bytes), 0)::bigint AS bytes FROM volume_snapshot_export_parts
+            WHERE export_id = \(bind: upload.id)
+            """
+        ).first(decoding: Total.self)
+        let room = maximumBytes(volumeSize: upload.volume_size) - (kept?.bytes ?? 0)
+        guard room > 0 else { throw tooLarge }
+        return AdmittedPart(upload: upload, maximumBytes: room, replaced: replaced)
     }
 
     /// Makes an uploaded attempt the snapshot's export. Repeating it is allowed,
@@ -232,7 +298,6 @@ enum VolumeSnapshotExportService {
             else {
                 throw Abort(.conflict, reason: "Files of this export are missing")
             }
-            try await deleteParts(of: upload, where: "attempt_id <> \(bind: attemptID)", on: db)
             let whole: SQLQueryString = attempt.incremental ? "" : ", base_export_id = NULL, chain_length = 1"
             try await sql.raw(
                 """
@@ -255,6 +320,7 @@ enum VolumeSnapshotExportService {
     }
 
     static let notWanted = Abort(.notFound, reason: "No export of this snapshot is wanted from this agent")
+    private static let tooLarge = Abort(.payloadTooLarge, reason: "The export is larger than its volume can be")
 
     // MARK: - Reading an export
 
@@ -385,24 +451,6 @@ enum VolumeSnapshotExportService {
 
     // MARK: - Helpers
 
-    private static func deleteParts(
-        of upload: Upload, where condition: SQLQueryString, on db: any Database
-    ) async throws {
-        struct Row: Decodable { let object_id: UUID }
-        let deleted = try await sql(db).raw(
-            """
-            DELETE FROM volume_snapshot_export_parts
-            WHERE export_id = \(bind: upload.id) AND \(condition)
-            RETURNING object_id
-            """
-        ).all(decoding: Row.self)
-        for row in deleted {
-            _ = try await ImageObjectCleanup.recordKeyDeletion(
-                key: objectKey(projectID: upload.project_id, exportID: upload.id, objectID: row.object_id),
-                delaySeconds: 0, on: db)
-        }
-    }
-
     private static func extendDeadline(
         in table: String, id: UUID, on db: any Database
     ) async throws {
@@ -422,5 +470,30 @@ enum VolumeSnapshotExportService {
             throw Abort(.internalServerError, reason: "Snapshot exports require a SQL database")
         }
         return sql
+    }
+}
+
+/// The snapshots whose files this replica is receiving. An agent sends them one
+/// after another, so more at a time are refused: their bytes count only once
+/// they are recorded.
+final class VolumeSnapshotUploads: Sendable {
+    private let snapshotIDs = NIOLockedValueBox<Set<UUID>>([])
+
+    func begin(_ snapshotID: UUID) -> Bool {
+        snapshotIDs.withLockedValue { $0.insert(snapshotID).inserted }
+    }
+
+    func end(_ snapshotID: UUID) {
+        snapshotIDs.withLockedValue { _ = $0.remove(snapshotID) }
+    }
+}
+
+extension Application {
+    private struct VolumeSnapshotUploadsKey: StorageKey, LockKey {
+        typealias Value = VolumeSnapshotUploads
+    }
+
+    var volumeSnapshotUploads: VolumeSnapshotUploads {
+        lazyService(VolumeSnapshotUploadsKey.self) { VolumeSnapshotUploads() }
     }
 }

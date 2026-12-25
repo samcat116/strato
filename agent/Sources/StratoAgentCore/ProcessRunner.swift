@@ -390,17 +390,23 @@ public enum ProcessRunner {
                 guard !chunk.isEmpty else { break }
                 try await consume(chunk)
             }
+            // The output has ended, so the child is about to exit.
+            let deadline = ContinuousClock.now + stallTimeout
+            while !exited.isSignaled {
+                guard ContinuousClock.now < deadline else {
+                    throw ProcessTimedOutError(executable: executableURL.lastPathComponent, timeout: stallTimeout)
+                }
+                try await Task.sleep(for: .milliseconds(20))
+            }
         } catch {
-            await terminateProcess(pid: pid) { !exited.isSignaled }
-            _ = await exited.wait(upTo: exitObservationGrace)
-            _ = await errorsDrained.wait(upTo: exitObservationGrace)
+            // In a task of its own, because in a cancelled one every wait ends
+            // at once and the child would get no time to stop by itself.
+            await Task {
+                await terminateProcess(pid: pid) { !exited.isSignaled }
+                _ = await exited.wait(upTo: exitObservationGrace)
+                _ = await errorsDrained.wait(upTo: exitObservationGrace)
+            }.value
             throw error
-        }
-        // The output has ended, so the child is about to exit.
-        guard await exited.wait(upTo: stallTimeout) else {
-            await terminateProcess(pid: pid) { !exited.isSignaled }
-            _ = await errorsDrained.wait(upTo: exitObservationGrace)
-            throw ProcessTimedOutError(executable: executableURL.lastPathComponent, timeout: stallTimeout)
         }
         _ = await errorsDrained.wait(upTo: exitObservationGrace)
         return ProcessResult(
@@ -408,43 +414,50 @@ public enum ProcessRunner {
     }
 
     /// Reads until `count` bytes or the end of the output, which returns less.
+    /// Cancelling the task ends the wait within a moment.
     private static func readChunk(
         fd: Int32, upTo count: Int, stallTimeout: Duration, queue: DispatchQueue, executable: String
     ) async throws -> Data {
-        try await withCheckedThrowingContinuation { continuation in
-            queue.async {
-                var data = Data(count: count)
-                var received = 0
-                let failure = data.withUnsafeMutableBytes { buffer -> (any Error)? in
-                    var deadline = ContinuousClock.now + stallTimeout
-                    while received < count {
-                        guard ContinuousClock.now < deadline else {
-                            return ProcessTimedOutError(executable: executable, timeout: stallTimeout)
+        let isCancelled = Mutex(false)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                queue.async {
+                    var data = Data(count: count)
+                    var received = 0
+                    let failure = data.withUnsafeMutableBytes { buffer -> (any Error)? in
+                        var deadline = ContinuousClock.now + stallTimeout
+                        while received < count {
+                            if isCancelled.withLock({ $0 }) { return CancellationError() }
+                            guard ContinuousClock.now < deadline else {
+                                return ProcessTimedOutError(executable: executable, timeout: stallTimeout)
+                            }
+                            var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+                            let ready = poll(&descriptor, 1, 200)
+                            if ready == 0 { continue }
+                            if ready < 0 {
+                                if errno == EINTR { continue }
+                                return POSIXError(.init(rawValue: errno) ?? .EIO)
+                            }
+                            let result = read(fd, buffer.baseAddress?.advanced(by: received), count - received)
+                            if result < 0 {
+                                if errno == EINTR { continue }
+                                return POSIXError(.init(rawValue: errno) ?? .EIO)
+                            }
+                            if result == 0 { break }
+                            received += result
+                            deadline = ContinuousClock.now + stallTimeout
                         }
-                        var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-                        let ready = poll(&descriptor, 1, 200)
-                        if ready == 0 { continue }
-                        if ready < 0 {
-                            if errno == EINTR { continue }
-                            return POSIXError(.init(rawValue: errno) ?? .EIO)
-                        }
-                        let result = read(fd, buffer.baseAddress?.advanced(by: received), count - received)
-                        if result < 0 {
-                            if errno == EINTR { continue }
-                            return POSIXError(.init(rawValue: errno) ?? .EIO)
-                        }
-                        if result == 0 { break }
-                        received += result
-                        deadline = ContinuousClock.now + stallTimeout
+                        return nil
                     }
-                    return nil
-                }
-                if let failure {
-                    continuation.resume(throwing: failure)
-                } else {
-                    continuation.resume(returning: received == count ? data : Data(data.prefix(received)))
+                    if let failure {
+                        continuation.resume(throwing: failure)
+                    } else {
+                        continuation.resume(returning: received == count ? data : Data(data.prefix(received)))
+                    }
                 }
             }
+        } onCancel: {
+            isCancelled.withLock { $0 = true }
         }
     }
 

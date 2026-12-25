@@ -652,6 +652,10 @@ volume, and neither the old host nor the old cluster.
   is closed with all its files. The first file of a new try removes the files of
   the last one. Each file extends the deadline, so an export may take as long
   as it needs while it makes progress.
+- **Limits on an agent.** The files of a try come in order and one at a time.
+  Before the control plane stores one, it deletes those it replaces and allows
+  only what is left of the volume's size plus an eighth and 16 MiB. So a
+  compromised agent can't fill the object store by starting over.
 - **Incremental exports.** In a Ceph pool, an export holds the difference to the
   volume's newest earlier snapshot with a complete export. Every fifteenth is a
   whole one. An export that others build on outlives its snapshot

@@ -290,13 +290,13 @@ struct VolumeSnapshotExportTests {
             }
             let attempt = UUID()
             #expect(try await fixture.upload(snapshot, attempt: attempt, 0, Data("a".utf8)) == .noContent)
+            #expect(try fixture.storedFiles() == 1)
             #expect(try await fixture.upload(snapshot, attempt: attempt, 0, Data("b".utf8)) == .noContent)
             // The first attempt's last upload was still on its way.
-            #expect(try await fixture.upload(snapshot, attempt: cutShort, 3, Data("x".utf8)) == .noContent)
+            #expect(try await fixture.upload(snapshot, attempt: cutShort, 3, Data("x".utf8)) == .conflict)
             #expect(
                 try await fixture.complete(snapshot, attempt: attempt, partCount: 1, incremental: false) == .noContent)
 
-            await ImageObjectCleanup.sweep(app: fixture.app)
             #expect(try fixture.storedFiles() == 1)
             let copy = try await fixture.createVolume("copy", from: snapshot)
             let id = try #require(copy.volume?.requireID().uuidString)
@@ -423,6 +423,41 @@ struct VolumeSnapshotExportTests {
             let path = VolumeSnapshotExportRoutes.part(
                 snapshotID: try snapshot.requireID().uuidString, attemptID: attempt, number: 1)
             #expect(try await fixture.call(.PUT, path).status == .unauthorized)
+        }
+    }
+
+    @Test("An agent can't pile up files, whichever attempts and numbers it uses")
+    func filesDoNotPileUp() async throws {
+        try await withFixture { fixture in
+            let snapshot = try await fixture.snapshot("first", size: 1 << 20)
+            #expect(try await fixture.export(snapshot) == .accepted)
+            let bytes = Data(count: 1 << 20)
+            for _ in 0..<3 {
+                #expect(try await fixture.upload(snapshot, attempt: UUID(), 1, bytes) == .conflict)
+            }
+            #expect(try fixture.storedFiles() == 0)
+            for _ in 0..<3 {
+                #expect(try await fixture.upload(snapshot, attempt: UUID(), 0, bytes) == .noContent)
+                #expect(try fixture.storedFiles() == 1)
+            }
+
+            let attempt = UUID()
+            let limit = VolumeSnapshotExportService.maximumPartCount(volumeSize: 1 << 20)
+            for number in 0..<limit {
+                #expect(try await fixture.upload(snapshot, attempt: attempt, number, bytes) == .noContent)
+            }
+            #expect(try await fixture.upload(snapshot, attempt: attempt, limit, bytes) == .payloadTooLarge)
+            #expect(try fixture.storedFiles() == limit)
+
+            // Going back to an earlier file drops those after it.
+            #expect(try await fixture.upload(snapshot, attempt: attempt, 0, bytes) == .noContent)
+            #expect(try fixture.storedFiles() == 1)
+
+            let id = try snapshot.requireID()
+            #expect(fixture.app.volumeSnapshotUploads.begin(id))
+            #expect(try await fixture.upload(snapshot, attempt: attempt, 1, bytes) == .serviceUnavailable)
+            fixture.app.volumeSnapshotUploads.end(id)
+            #expect(try await fixture.upload(snapshot, attempt: attempt, 1, bytes) == .noContent)
         }
     }
 
