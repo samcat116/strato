@@ -52,12 +52,28 @@ struct SandboxExecRecordingTests {
         #expect(lines.dropFirst().allSatisfy { $0.text.allSatisfy(\.isNewline) })
     }
 
-    @Test("The largest query fits in a response, whatever was printed")
-    func largestQueryFits() {
-        // JSON spells a control character, and Loki also `<`, in six bytes.
-        // The rest is the timestamp and punctuation.
-        let largestEntry = SandboxExecRecording.entryLimit * 6 + 100
-        #expect(LokiService.maxQueryEntries * largestEntry < LokiService.maxQueryResponseBytes)
+    @Test(
+        "The largest query fits in a response, whatever was printed",
+        // JSON spells a control character in six bytes. 0xFF is not UTF-8.
+        arguments: [0x01, 0x0A, 0x22, 0x78, 0xFF] as [UInt8])
+    func largestQueryFits(byte: UInt8) throws {
+        let lines = record { recording in
+            recording.append(Data(repeating: byte, count: SandboxExecRecording.outputLimit), stream: "stdout")
+            recording.finish()
+        }
+        let line = try #require(lines.first)
+        #expect(line.text.utf8.count >= SandboxExecRecording.entryLimit)
+        // The query unpacks the line, and `unpack` makes the session id a
+        // label. Entries of different sessions therefore share no labels.
+        var labels = try #require(LokiService.sandboxExecBatch([line]).streams.first).stream
+        labels["sandbox_id"] = UUID().uuidString
+        labels["session_id"] = UUID().uuidString
+        let entry = LokiStreamResult(stream: labels, values: [["1800000000000000000", line.text]])
+        let response = LokiQueryResponse(
+            status: "success",
+            data: LokiData(
+                resultType: "streams", result: Array(repeating: entry, count: LokiService.maxQueryEntries)))
+        #expect(try JSONEncoder().encode(response).count < LokiService.maxQueryResponseBytes)
     }
 
     @Test("Entries written at one instant keep their order")
