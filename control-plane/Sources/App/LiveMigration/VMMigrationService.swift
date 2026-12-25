@@ -198,6 +198,10 @@ struct VMMigrationService {
         guard target.$site.id == subject.source.$site.id else { return "it is in another site" }
         guard target.isOnline(at: instant), !target.administrativelyOffline else { return "it is offline" }
         guard target.liveMigrationEndpoint != nil else { return "live migration is not enabled on it" }
+        // Emulated and hardware-accelerated guests have different CPUs, also of the same type.
+        guard subject.source.hypervisors.acceleratesQEMU == target.hypervisors.acceleratesQEMU else {
+            return "only one of the two hosts has hardware acceleration"
+        }
         // The guest keeps the CPU it booted with.
         if subject.vm.cpuType == .host {
             guard let model = subject.source.hostInfo?.cpuModel, model == target.hostInfo?.cpuModel else {

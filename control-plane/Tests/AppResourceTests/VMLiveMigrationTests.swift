@@ -84,7 +84,7 @@ final class VMLiveMigrationTests {
     private static func registerHost(
         _ name: String, on app: Application, builder: TestDataBuilder, siteID: UUID,
         cpuModel: String = "EPYC 9354", cpuVendor: String = "AuthenticAMD", cpuTypes: [String]? = nil,
-        endpoint: String? = "host:16510", ceph: Bool = true
+        accelerated: Bool = true, endpoint: String? = "host:16510", ceph: Bool = true
     ) async throws -> String {
         let checkedAt = Date()
         func healthy(
@@ -99,7 +99,7 @@ final class VMLiveMigrationTests {
             on: app, named: name,
             hypervisors: [
                 HypervisorSupport(
-                    type: .qemu, available: true, accelerated: true, supportsVolumeIOLimits: true,
+                    type: .qemu, available: true, accelerated: accelerated, supportsVolumeIOLimits: true,
                     supportsLiveMigration: endpoint != nil, liveMigrationEndpoint: endpoint,
                     cpuTypes: cpuTypes)
             ],
@@ -728,6 +728,11 @@ final class VMLiveMigrationTests {
                 "intel", on: lab.app, builder: lab.builder, siteID: siteID, cpuModel: "Xeon 6",
                 cpuVendor: "GenuineIntel", cpuTypes: ["x86-64-v2", "x86-64-v3"])
             await expectConflict("another vendor") { _ = try await lab.start(to: intel) }
+            // Emulation builds the same level from another QEMU model.
+            let emulated = try await Self.registerHost(
+                "emulated", on: lab.app, builder: lab.builder, siteID: siteID, cpuTypes: ["x86-64-v3"],
+                accelerated: false)
+            await expectConflict("hardware acceleration") { _ = try await lab.start(to: emulated) }
 
             let milan = try await Self.registerHost(
                 "milan", on: lab.app, builder: lab.builder, siteID: siteID, cpuModel: "EPYC 7763",

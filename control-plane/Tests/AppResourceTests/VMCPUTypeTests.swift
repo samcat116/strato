@@ -21,7 +21,7 @@ final class VMCPUTypeTests {
         /// The new VM as the database has it, or nil after a refusal.
         @discardableResult
         func create(
-            _ cpuType: String?, hypervisor: String? = nil, maxMemory: Int64? = nil,
+            _ cpuType: String?, hypervisor: String? = nil, maxMemory: Int64? = nil, tpm: Bool? = nil,
             _ assertions: (TestingHTTPResponse) throws -> Void = { #expect($0.status == .accepted) }
         ) async throws -> VM? {
             let name = "vm-\(UUID().uuidString.prefix(8).lowercased())"
@@ -33,6 +33,7 @@ final class VMCPUTypeTests {
             body["cpuType"] = cpuType
             body["hypervisorType"] = hypervisor
             body["maxMemory"] = maxMemory
+            body["tpm"] = tpm
             try await send(.POST, "/api/vms", body, assertions)
             return try await VM.query(on: app.db).filter(\.$name == name).first()
         }
@@ -96,7 +97,7 @@ final class VMCPUTypeTests {
             try await builder.createNetwork(name: "default", project: fixture.project)
             let image = try await builder.createImage(project: fixture.project, uploadedBy: fixture.user)
             let host = try await builder.createAgent(
-                named: "host", architecture: .x86_64, lastHeartbeat: Date(),
+                named: "host", architecture: .x86_64, metadataServiceCapable: true, lastHeartbeat: Date(),
                 siteID: try await builder.placementSite(for: fixture.project).requireID(),
                 organizationScope: .organization(try fixture.organization.requireID()))
             let lab = Lab(app: app, builder: builder, fixture: fixture, image: image, host: host)
@@ -158,13 +159,26 @@ final class VMCPUTypeTests {
             for (name, scope) in [("other-tenant", foreign), ("other-site", own)] {
                 let site = try await lab.builder.createSite(name: name, organizationScope: scope)
                 _ = try await lab.builder.createAgent(
-                    named: name, architecture: .x86_64, hypervisors: v3, lastHeartbeat: Date(),
+                    named: name, architecture: .x86_64, hypervisors: v3, metadataServiceCapable: true,
+                    lastHeartbeat: Date(),
                     siteID: try site.requireID(), organizationScope: scope)
                 try await lab.expectCreated(nil, as: .host)
                 // The list covers the organization, and never another one.
                 let types = try await lab.list()
                 #expect(types.types == (name == "other-site" ? ["host", "x86-64-v3"] : ["host"]))
             }
+        }
+    }
+
+    @Test("A host without the equipment a VM needs doesn't decide its default")
+    func defaultNeedsAnEquippedHost() async throws {
+        try await withLab { lab in
+            let withoutTPM = try #require(try await lab.create(nil, tpm: true))
+            #expect(withoutTPM.cpuType == .host)
+            lab.host.tpmCapable = true
+            try await lab.host.save(on: lab.app.db)
+            let withTPM = try #require(try await lab.create(nil, tpm: true))
+            #expect(withTPM.cpuType == .portable(.v3))
         }
     }
 
@@ -228,6 +242,28 @@ final class VMCPUTypeTests {
             // The same type again changes nothing.
             let repeated = try await lab.change(vm, to: "x86-64-v3") { #expect($0.status == .ok) }
             #expect(repeated.generation == changed.generation)
+        }
+    }
+
+    @Test("A request for the type a VM had doesn't pass over a change that commits first")
+    func concurrentChange() async throws {
+        try await withLab { lab in
+            let vm = try await lab.stoppedVM()
+            let (locked, ready) = AsyncStream.makeStream(of: Void.self)
+            async let first: Void = lab.app.db.transaction { tx in
+                _ = try await vm.lockAndRefresh(on: tx)
+                vm.cpuType = .portable(.v3)
+                try await vm.save(on: tx)
+                ready.yield()
+                // The request below reads `host`, then waits for the row.
+                try await Task.sleep(for: .milliseconds(500))
+            }
+            for await _ in locked { break }
+            _ = try await lab.change(vm, to: "host") { res in
+                #expect(res.status == .conflict)
+                #expect(res.body.string.contains("just changed"), "\(res.body.string)")
+            }
+            try await first
         }
     }
 

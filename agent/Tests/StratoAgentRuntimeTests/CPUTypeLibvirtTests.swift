@@ -80,7 +80,7 @@ struct CPUTypeLibvirtTests {
 
     @Test("a running guest has every feature its CPU type requires and none it disables")
     func guestsGetTheWholeType() async throws {
-        let offered = try #require(await service.supportedCPUTypes())
+        let offered = await service.supportedCPUTypes()
         print("This host offers: \(offered.joined(separator: " "))")
         let levels = VMCPUType.PortableLevel.allCases.filter { offered.contains($0.rawValue) }
         #expect(!levels.isEmpty)
@@ -114,7 +114,7 @@ struct CPUTypeLibvirtTests {
 
     @Test("a stopped VM changes its CPU type for the next start, and a running one does not")
     func typeChanges() async throws {
-        let offered = try #require(await service.supportedCPUTypes())
+        let offered = await service.supportedCPUTypes()
         let type = try #require(offered.first.flatMap(VMCPUType.init(rawValue:)))
         try await withVM(nil) {
             let original = try await virsh("dumpxml", "--inactive", id)

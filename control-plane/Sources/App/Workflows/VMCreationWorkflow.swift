@@ -511,7 +511,7 @@ enum VMCreationWorkflow {
                         let poolMembers = bootPool.memberAgentIds
                         vm.cpuType = VMCPUTypePolicy.defaultType(
                             configured: req.application.controlPlaneConfiguration.defaultVMCPUType,
-                            hypervisor: vm.hypervisorType, architecture: image.architecture, maxMemory: vm.maxMemory,
+                            for: SchedulerService.placementRequirements(for: vm, architecture: image.architecture),
                             agents: hosts.filter { host in
                                 poolMembers.isEmpty || host.id.map { poolMembers.contains($0.uuidString) } == true
                             })

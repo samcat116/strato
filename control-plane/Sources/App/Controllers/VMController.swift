@@ -777,6 +777,7 @@ struct VMController: RouteCollection {
                 guard try await existingVM.lockAndRefresh(on: db) else {
                     throw Abort(.notFound, reason: "VM no longer exists")
                 }
+                try await Self.requireCommittedCPUType(requestedCPUType, of: existingVMID, on: db)
                 let changed = try await Self.applyMetadataUpdate(
                     updateRequest.metadataEnabled, to: existingVM, on: db)
                 try await existingVM.save(on: db)
@@ -855,13 +856,14 @@ struct VMController: RouteCollection {
                     existingVM.balloonTarget = lockedBalloonTarget
                     existingVM.maxCpu = max(committed.maxCPU, lockedCPU)
                     existingVM.maxMemory = max(committed.maxMemory, lockedMemory)
-                    if let requestedCPUType, cpuTypeChanged {
+                    let lockedCPUType = requestedCPUType ?? committed.cpuType
+                    if lockedCPUType != committed.cpuType {
                         // Asked again under the lock, in case the VM was started in the meantime.
-                        try await Self.validateCPUTypeChange(of: existingVM, to: requestedCPUType, on: db)
-                        existingVM.cpuType = requestedCPUType
+                        try await Self.validateCPUTypeChange(of: existingVM, to: lockedCPUType, on: db)
                     }
+                    existingVM.cpuType = lockedCPUType
                     try VMCPUTypePolicy.validate(
-                        cpuTypeChanged ? existingVM.cpuType : committed.cpuType,
+                        lockedCPUType,
                         hypervisor: existingVM.hypervisorType,
                         architecture: try await existingVM.$sourceImage.get(on: db)?.architecture,
                         maxMemory: existingVM.maxMemory)
@@ -942,6 +944,7 @@ struct VMController: RouteCollection {
                 // from the value persisted here.
                 _ = try await Self.applyMetadataUpdate(
                     updateRequest.metadataEnabled, to: existingVM, on: db)
+                try await Self.requireCommittedCPUType(requestedCPUType, of: existingVMID, on: db)
                 // Lock the row and recompute the deltas against what it says right
                 // now. This is the one guard the dropped "operation already
                 // pending" mutex was actually load-bearing for (STR-147): the
@@ -1261,6 +1264,17 @@ struct VMController: RouteCollection {
             await app.agentService.syncDesiredStateToFleet()
         } else if metadataEnabledChanged, let placedAgentId {
             await app.agentService.syncDesiredState(agentId: placedAgentId)
+        }
+    }
+
+    /// Refuses an update that had no CPU type to change when it was read, but
+    /// has one now, because another update was first.
+    private static func requireCommittedCPUType(
+        _ requested: VMCPUType?, of id: UUID, on db: any Database
+    ) async throws {
+        guard let requested else { return }
+        guard try await committedVMSizing(id, on: db).cpuType == requested else {
+            throw Abort(.conflict, reason: "The VM's CPU type was just changed by another request. Try again")
         }
     }
 

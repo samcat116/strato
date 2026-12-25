@@ -239,9 +239,9 @@ actor LibvirtService: HypervisorService {
     /// Each portable level is put to libvirt as the exact element a VM would
     /// get, so a level is offered only where all of it is there.
     ///
-    /// Nil when libvirt can't be asked. The control plane then treats the host
-    /// as one that can only pass its own CPU through.
-    func supportedCPUTypes() async -> [String]? {
+    /// When libvirt stops answering, these are the types it had confirmed by
+    /// then. The next registration asks again.
+    func supportedCPUTypes() async -> [String] {
         guard CPUArchitecture.current == .x86_64 else { return [] }
         let accelerator = self.accelerator
         let virtType = accelerator.domainType
@@ -251,8 +251,8 @@ actor LibvirtService: HypervisorService {
             logger.info("No CPU types besides 'host' are defined for this host's CPU vendor")
             return []
         }
+        var types: [String] = []
         do {
-            var types: [String] = []
             for level in VMCPUType.PortableLevel.allCases {
                 let cpu = try DomainCPU.xml(
                     for: .portable(level), architecture: .x86_64, accelerator: accelerator, basis: basis)
@@ -279,13 +279,12 @@ actor LibvirtService: HypervisorService {
                     deadline: deadline)
             }
             types += try DomainCapabilities.usableCPUModels(in: capabilities, vendor: basis.modelVendor)
-            return types
         } catch {
             logger.warning(
-                "Could not ask libvirt which CPU types this host supports; only VMs with the host's own CPU can be placed here",
-                metadata: ["error": .string("\(error)")])
-            return nil
+                "Could not ask libvirt about every CPU type; this host offers only those it confirmed",
+                metadata: ["offered": .string(types.joined(separator: ", ")), "error": .string("\(error)")])
         }
+        return types
     }
 
     private var cpuBasis: CPUTypeBasis? {

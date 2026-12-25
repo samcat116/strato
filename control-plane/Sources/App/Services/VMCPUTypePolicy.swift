@@ -32,17 +32,19 @@ enum VMCPUTypePolicy {
 
     /// The type of a new VM that names none.
     ///
-    /// - Parameter agents: The hosts the VM could be placed on. What any other
-    ///   host reports must not count: the VM could then get a type that none of
-    ///   its own hosts can run.
+    /// Only a host that the VM could be placed on counts. The VM could
+    /// otherwise get a type that none of its own hosts can run.
     static func defaultType(
-        configured: VMCPUType, hypervisor: HypervisorType, architecture: CPUArchitecture, maxMemory: Int64,
-        agents: [Agent]
+        configured: VMCPUType, for requirements: VMPlacementRequirements, agents: [Agent]
     ) -> VMCPUType {
-        let allowed: Void? = try? validate(
-            configured, hypervisor: hypervisor, architecture: architecture, maxMemory: maxMemory)
-        guard allowed != nil else { return .host }
-        return usableDefault(configured, offered: offeredTypes(by: agents))
+        do {
+            try validate(
+                configured, hypervisor: requirements.hypervisorType, architecture: requirements.architecture,
+                maxMemory: requirements.maxMemory)
+        } catch {
+            return .host
+        }
+        return usableDefault(configured, offered: offeredTypes(by: agents.filter { $0.isEquipped(for: requirements) }))
     }
 
     /// The hosts that can get a project's VMs: those of the site its networks
@@ -76,12 +78,25 @@ enum VMCPUTypePolicy {
     }
 }
 
+extension Agent {
+    /// Whether the host has the equipment a VM needs. Leaves out what comes and
+    /// goes, such as free capacity and a connection, which the scheduler checks.
+    fileprivate func isEquipped(for requirements: VMPlacementRequirements) -> Bool {
+        (requirements.architecture == nil || cpuArchitecture == requirements.architecture)
+            && (!requirements.requiresVTPM || tpmCapable)
+            && (!requirements.requiresVsock || supportsVsock)
+            && (!requirements.requiresMetadataService || metadataServiceCapable)
+    }
+}
+
 extension Collection<HypervisorSupport> {
     /// The CPU types QEMU can give a VM here besides `host`. Nil from an agent
     /// that predates them: it would ignore a VM's type.
     var offeredCPUTypes: [String]? {
         first { $0.type == .qemu && $0.available }.flatMap { $0.hasCpuTypes ? $0.cpuTypes.values : nil }
     }
+
+    var acceleratesQEMU: Bool { contains { $0.type == .qemu && $0.accelerated } }
 
     func offers(_ type: VMCPUType) -> Bool {
         type == .host || offeredCPUTypes?.contains(type.rawValue) == true
