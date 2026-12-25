@@ -271,7 +271,8 @@ final class GuestExecSessionManager: @unchecked Sendable {
     /// `sendExecStart(for:)`.
     ///
     /// `capture` takes the place of a browser for `run`. Unit tests pass neither
-    /// to exercise the lifecycle without a live socket.
+    /// to exercise the lifecycle without a live socket. `request` is the one that
+    /// attaches; without it the minting request keeps the attribution.
     func attachSession(
         sessionId: String,
         resourceKind: GuestResourceKind,
@@ -280,6 +281,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
         websocket: WebSocket?,
         capture: GuestExecCapture? = nil,
         outputSink: (any BrowserFrameSink)? = nil,
+        request: Request? = nil,
         reservedLease: InteractiveSessionLease? = nil,
         now: Date = Date()
     ) throws -> PendingExecSession {
@@ -299,7 +301,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
             session = try attachSessionLocked(
                 sessionId: sessionId, resourceKind: resourceKind, resourceId: resourceId, userId: userId,
                 frontend: capture.map(Frontend.capture) ?? websocket.map(Frontend.browser), output: output,
-                lease: lease, now: now)
+                request: request, lease: lease, now: now)
         } catch {
             lease.release()
             throw error
@@ -340,6 +342,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
         userId: String,
         frontend: Frontend?,
         output: BoundedBrowserOutput?,
+        request: Request?,
         lease: InteractiveSessionLease,
         now: Date
     ) throws -> PendingExecSession {
@@ -354,7 +357,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
                 agentKey: pending.agentKey,
                 userId: pending.userId,
                 outputMode: pending.outputMode,
-                auditContext: pending.auditContext,
+                auditContext: request.flatMap { pending.auditContext?.attached(by: $0) } ?? pending.auditContext,
                 agentConfirmedStarted: false,
                 agentConfirmedStartedAt: nil,
                 attachedAt: now,

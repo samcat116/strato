@@ -54,7 +54,8 @@ Event types:
 Guest execution events use `resourceType=vms` or `sandboxes` and the guest's
 canonical UUID as `resourceID`. They name the user and, when one was used, the
 API key, so a coding agent with its own key can be told from the person who owns
-it. Their metadata is deliberately small and fixed:
+it. `*.exec.requested` names the key that asked for the session, and the later
+two events the key that attached to it. Their metadata is deliberately small and fixed:
 
 - `argv` is the command encoded as a JSON array, preserving argument
   boundaries;

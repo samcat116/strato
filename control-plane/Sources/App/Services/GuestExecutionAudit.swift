@@ -9,9 +9,10 @@ enum GuestExecutionResource: String, Codable, Sendable {
     case sandbox = "sandboxes"
 }
 
-/// Immutable attribution retained from the request that accepted a guest
-/// execution. Durable commands persist these fields on `VMCommandExecution`;
-/// interactive sessions carry the same value through their in-memory lifecycle.
+/// Attribution retained from the request that accepted a guest execution.
+/// Durable commands persist these fields on `VMCommandExecution`; interactive
+/// sessions carry the same value through their in-memory lifecycle, with the
+/// credential of whoever attached.
 ///
 /// The deliberately narrow shape is also the privacy boundary: environment,
 /// working directory, terminal input/output, and wire frames cannot enter an
@@ -22,8 +23,8 @@ struct GuestExecutionAuditContext: Codable, Sendable {
     let organizationID: UUID?
     let userID: UUID?
     let username: String?
-    let apiKeyID: UUID?
-    let sourceIP: String?
+    private(set) var apiKeyID: UUID?
+    private(set) var sourceIP: String?
     let adminBypass: Bool
     let correlationID: String
     let argv: [String]
@@ -50,6 +51,16 @@ struct GuestExecutionAuditContext: Codable, Sendable {
         self.adminBypass = adminBypass
         self.correlationID = correlationID
         self.argv = argv
+    }
+
+    /// The same execution as started by `request`. A session can be attached
+    /// with another credential of the user than the one that minted it, and
+    /// that one starts the command and sends its input.
+    func attached(by request: Request) -> Self {
+        var context = self
+        context.apiKeyID = request.apiKey?.id
+        context.sourceIP = request.auditClientIP
+        return context
     }
 }
 

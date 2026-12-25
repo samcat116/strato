@@ -355,4 +355,34 @@ struct GuestExecRunTests {
             #expect(ended.metadata?["exitCode"] == "2")
         }
     }
+
+    @Test("The audit events of a session name the key that asked for it, then the one that attached")
+    func recordsWhoAttached() async throws {
+        try await withExecReplicas { replicas in
+            let db = replicas.edge.db
+            let user = try #require(try await User.find(replicas.fixture.userID, on: db))
+            let minting = try #require(try await APIKey.query(on: db).first()).requireID()
+            let key = try await user.generateAPIKey(on: db, name: "another tool")
+            let attaching = try #require(
+                try await APIKey.query(on: db).filter(\.$name == "another tool").first()
+            ).requireID()
+
+            let session = try await replicas.fixture.mint(.sandbox, port: replicas.edgePort, on: replicas.edge)
+                .content.decode(ExecMintResponse.self)
+            let client = try await replicas.fixture.attach(
+                session, key: key, port: replicas.edgePort, on: replicas.edge)
+            #expect(try await replicas.fixture.nextForAgent().type == .guestExecStart)
+            try replicas.fixture.report(GuestExecStartedMessage(sessionId: session.sessionId))
+            try replicas.fixture.report(GuestExecExitMessage(sessionId: session.sessionId, exitCode: 0))
+            try await client.waitForClose()
+
+            await replicas.edge.audit.flush()
+            let events = try await AuditEvent.query(on: db).filter(\.$eventType ~~ "sandbox.exec.").all()
+            #expect(
+                Dictionary(events.map { ($0.eventType, $0.apiKeyID) }, uniquingKeysWith: { first, _ in first }) == [
+                    "sandbox.exec.requested": minting, "sandbox.exec.started": attaching,
+                    "sandbox.exec.ended": attaching,
+                ])
+        }
+    }
 }

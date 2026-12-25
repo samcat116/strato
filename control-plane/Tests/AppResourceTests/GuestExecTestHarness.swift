@@ -413,9 +413,11 @@ struct ExecFixture: Sendable {
         }
     }
 
-    func attach(_ session: ExecMintResponse, port: Int, on app: Application) async throws -> ExecWSClient {
+    func attach(
+        _ session: ExecMintResponse, key: String? = nil, port: Int, on app: Application
+    ) async throws -> ExecWSClient {
         var headers = HTTPHeaders()
-        headers.bearerAuthorization = .init(token: apiKey)
+        headers.bearerAuthorization = .init(token: key ?? apiKey)
         return try await ExecWSClient.connect(
             url: "ws://127.0.0.1:\(port)\(session.websocketPath)", headers: headers, on: app.eventLoopGroup)
     }
