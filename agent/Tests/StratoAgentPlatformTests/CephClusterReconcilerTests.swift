@@ -120,6 +120,20 @@ struct CephClusterReconcilerTests {
         #expect(host.log[2] == "remove \(fsid.uuidString.lowercased())")
     }
 
+    @Test("A bootstrap that hangs since the agent's last run is reported")
+    func hangingBootstrap() async throws {
+        let reconciler = reconciler
+        host.record = CephBootstrapRecord(
+            clusterID: desired().clusterID, fsid: fsid.uuidString.lowercased(), state: .creating)
+        host.onBootstrapCheck = { [clock] in
+            clock.advance(by: CephClusterReconciler.bootstrapLimit)
+            return true
+        }
+        let observed = try #require(await apply(desired(controls: true), to: reconciler))
+        #expect(observed.lastError.contains("doesn't end"))
+        #expect(host.log.isEmpty)
+    }
+
     @Test("A new cluster doesn't wait because an earlier one failed")
     func failureOfAnotherCluster() async throws {
         let reconciler = reconciler
@@ -279,6 +293,7 @@ final class FakeCephHost: CephClusterHosting, @unchecked Sendable {
     let ceph = FakeCeph()
     var whileAsking: () async -> Void = {}
     var log: [String] = []
+    var onBootstrapCheck: () -> Bool = { false }
 
     func missingPrerequisites() async -> [String] { missing }
     func hostname() async -> String { "node-1" }
@@ -292,7 +307,7 @@ final class FakeCephHost: CephClusterHosting, @unchecked Sendable {
     func bootstrapRecord() async throws -> CephBootstrapRecord? { record }
     func save(_ record: CephBootstrapRecord?) async throws { self.record = record }
     func localClusters() async throws -> Set<String> { clusters }
-    func isBootstrapRunning(fsid: String) async throws -> Bool { false }
+    func isBootstrapRunning(fsid: String) async throws -> Bool { onBootstrapCheck() }
     func pullImage(_ image: String) async throws {
         log.append("pull \(image)")
         await whilePulling()
