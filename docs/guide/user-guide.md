@@ -37,6 +37,7 @@ acceptance is not evidence of a booted guest. Use the displayed conditions and
   metadata access, and compatibility choices.
 - [Graphics consoles](./graphics-console.md) covers the optional graphical
   console; enable it at VM creation.
+- [CPU types](./cpu-types.md) covers which CPU a VM sees and which hosts it can move to.
 - [Windows guests](./windows-guests.md) covers firmware, TPM, and image requirements.
 - [CLI setup](./getting-started.md#install-the-cli) covers sign-in and shell usage.
   [API reference](../api-reference.md) is the entry point for integrations.

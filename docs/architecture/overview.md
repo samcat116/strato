@@ -132,7 +132,8 @@ agent's unconditional re-fetch. Details:
 `SchedulerService` places VMs on agents by resource availability with
 strategies `least_loaded` (default), `best_fit`, `round_robin`, and
 `random` (`SCHEDULING_STRATEGY`). Only online agents that reported support
-for the VM's hypervisor and have sufficient resources are candidates;
+for the VM's hypervisor and [CPU type](../guide/cpu-types.md) and have
+sufficient resources are candidates;
 placement uses Valkey reservations to avoid double-booking across
 replicas. Details: [scheduler](./scheduler.md).
 

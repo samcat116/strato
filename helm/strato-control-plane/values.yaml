@@ -257,7 +257,7 @@ affinity: {}
 # Extra environment variables for the control-plane container. Standard
 # container-env entries rendered through tpl. Use this for settings without a
 # dedicated chart value,
-# e.g. SSF_*, AUDIT_*, RATE_LIMIT_*, WEBHOOK_*, SCHEDULING_STRATEGY,
+# e.g. SSF_*, AUDIT_*, RATE_LIMIT_*, WEBHOOK_*, SCHEDULING_STRATEGY, DEFAULT_VM_CPU_TYPE,
 # STRATO_DEFAULT_NETWORK_*, REQUEST_LOGGING, OBSERVED_INVENTORY_*. (Image storage has dedicated
 # values — see strato.imageStorage.)
 # Inventory safety defaults: minimum resources 3, percent of placed resources 25,

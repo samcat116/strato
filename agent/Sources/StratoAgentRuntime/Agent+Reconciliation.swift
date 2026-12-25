@@ -891,6 +891,7 @@ extension Agent: ReconcileActuator {
             if !item.steps.contains(.create) {
                 try await service.convergeDiskBootOrder(
                     vmId: item.id, volumes: desired.spec.volumes.values)
+                try await service.convergeCPUType(vmId: item.id, spec: desired.spec)
             }
 
             // Existing IMDS VMs may carry a seed and persistent definition
