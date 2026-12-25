@@ -114,7 +114,12 @@ final class GuestExecSessionManager: @unchecked Sendable {
         let recording: SandboxExecRecording?
         /// Set once the control plane told the agent to stop the command and
         /// waits to hear that it did.
-        var stopReason: String?
+        var stop: Stop?
+    }
+
+    struct Stop: Sendable {
+        let outcome: GuestExecutionAudit.ExecEndOutcome
+        let reason: String
     }
 
     init(app: Application) {
@@ -643,7 +648,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
         // The time it takes to reach the agent counts too.
         let deadline = Task {
             try await Task.sleep(for: timeout)
-            capture.timeOut()
+            capture.stopIsDue()
         }
         defer { deadline.cancel() }
 
@@ -656,37 +661,52 @@ final class GuestExecSessionManager: @unchecked Sendable {
                 : RunError.interrupted(reason: error.localizedDescription)
         }
 
-        let stopReason = "command timed out"
+        var stop = Stop(outcome: .timedOut, reason: "command timed out")
+        var inputFailure: String?
         var started = false
         var stopping = false
         var grace: Task<Void, any Error>?
         defer { grace?.cancel() }
-        events: for await event in capture.events {
+        for await event in capture.events {
             switch event {
             case .started:
                 started = true
-                if !stopping { try? await routeInput(sessionId: sessionId, data: nil, eof: true) }
+                guard !stopping else { continue }
+                do {
+                    try await routeInput(sessionId: sessionId, data: nil, eof: true)
+                } catch {
+                    // The command may wait for the end of its input, so it is
+                    // stopped now and not when its time is up. If it ended
+                    // before the input came, its exit code is on the way.
+                    let failure = "the end of its input could not be delivered"
+                    inputFailure = failure
+                    stop = Stop(outcome: .terminated, reason: failure)
+                    capture.stopIsDue()
+                }
             case .exited(let code):
                 return RunResult(output: capture.output, exitCode: code)
             case .closed(let reason):
+                if let inputFailure { throw RunError.interrupted(reason: inputFailure) }
                 if stopping { return RunResult(output: capture.output, exitCode: nil) }
                 throw started ? RunError.interrupted(reason: reason) : RunError.notStarted(reason: reason)
             case .lost(let reason):
-                if stopping, started { return RunResult(output: capture.output, exitCode: nil) }
+                if stopping, started, inputFailure == nil { return RunResult(output: capture.output, exitCode: nil) }
                 throw RunError.interrupted(reason: reason)
-            case .timedOut:
+            case .stopDue:
+                guard !stopping else { continue }
                 stopping = true
                 // An agent that is still starting the command handles this
                 // after the start, so only its answer proves that nothing runs.
-                guard await requestExecStop(sessionId: sessionId, reason: stopReason) else { break events }
+                await requestExecStop(sessionId: sessionId, stop)
                 grace = Task {
                     try await Task.sleep(for: Self.runStopGrace)
                     capture.stopWaiting()
                 }
             }
         }
-        try? await sendExecClose(sessionId: sessionId, reason: stopReason)
-        await endSession(sessionId: sessionId, outcome: .timedOut, reason: stopReason)
+        try? await sendExecClose(sessionId: sessionId, reason: stop.reason)
+        await endSession(sessionId: sessionId, outcome: stop.outcome, reason: stop.reason)
+        if let inputFailure { throw RunError.interrupted(reason: inputFailure) }
         guard started else {
             throw RunError.interrupted(reason: "it had not started when its time was up, and may still start briefly")
         }
@@ -694,20 +714,15 @@ final class GuestExecSessionManager: @unchecked Sendable {
     }
 
     /// Tell the agent to stop a command, and keep the session for its answer.
-    /// Returns false when the agent can't be told.
-    private func requestExecStop(sessionId: String, reason: String) async -> Bool {
+    private func requestExecStop(sessionId: String, _ stop: Stop) async {
         let session = lock.withLock { () -> AttachedExecSession? in
-            sessions[sessionId]?.stopReason = reason
+            sessions[sessionId]?.stop = stop
             return sessions[sessionId]
         }
         // Without a session its ending is already among the events.
-        guard let session else { return true }
-        do {
-            try await sendMessageToAgent(GuestExecCloseMessage(sessionId: sessionId, reason: reason), session: session)
-            return true
-        } catch {
-            return false
-        }
+        guard let session else { return }
+        try? await sendMessageToAgent(
+            GuestExecCloseMessage(sessionId: sessionId, reason: stop.reason), session: session)
     }
 
     /// Relay browser stdin bytes (and/or EOF) to the agent.
@@ -982,8 +997,8 @@ final class GuestExecSessionManager: @unchecked Sendable {
         case .removed(let removed):
             let message = reason ?? "exec session closed by agent"
             removed.frontend?.failed(reason: message, agentSaysSo: true)
-            if let stopReason = removed.session.stopReason {
-                await recordEnded(removed, outcome: .timedOut, reason: stopReason)
+            if let stop = removed.session.stop {
+                await recordEnded(removed, outcome: stop.outcome, reason: stop.reason)
                 return
             }
             await recordEnded(

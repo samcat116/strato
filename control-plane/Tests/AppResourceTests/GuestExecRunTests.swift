@@ -156,6 +156,41 @@ struct GuestExecRunTests {
         }
     }
 
+    @Test("A command whose input can't be closed is not left to time out", arguments: [true, false])
+    func undeliveredEndOfInput(commandHadEnded: Bool) async throws {
+        try await withExecReplicas { replicas in
+            async let response = run(in: replicas)
+            let start = try await replicas.fixture.nextForAgent().decode(as: GuestExecStartMessage.self)
+            // The replica with the agent forgets the session, so the input that
+            // follows the start is refused.
+            await replicas.holder.agentSessionRelay.maintain(now: .now + AgentSessionRelay.leaseDuration)
+            #expect(try await replicas.fixture.nextForAgent().type == .guestExecClose)
+            let manager = replicas.edge.guestExecSessionManager
+            let agentKey = replicas.fixture.agentKey
+            try await manager.handleAgentMessage(
+                MessageEnvelope(message: GuestExecStartedMessage(sessionId: start.sessionID)), fromAgentKey: agentKey)
+            if commandHadEnded {
+                try await manager.handleAgentMessage(
+                    MessageEnvelope(message: GuestExecExitMessage(sessionId: start.sessionID, exitCode: 3)),
+                    fromAgentKey: agentKey)
+                #expect(try await response.status == .ok)
+                let result = try await response.content.decode(GuestExecRunResponse.self)
+                #expect(result.exitCode == 3)
+                #expect(!result.timedOut)
+            } else {
+                #expect(try await response.status == .badGateway)
+                let reason = try await response.content.decode(Failure.self).reason
+                #expect(reason.contains("may have run"))
+                #expect(reason.contains("input"))
+                await replicas.edge.audit.flush()
+                let ended = try #require(
+                    try await AuditEvent.query(on: replicas.edge.db)
+                        .filter(\.$eventType == "sandbox.exec.ended").first())
+                #expect(ended.metadata?["outcome"] == "terminated")
+            }
+        }
+    }
+
     @Test("Cancelling the caller doesn't stop the command")
     func survivesCancellation() async throws {
         try await withExecReplicas { replicas in
