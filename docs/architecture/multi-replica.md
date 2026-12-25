@@ -192,8 +192,9 @@ steps aside and messages go straight to the socket.
   session has at most one batch (up to 64 KiB) in flight per direction and sends
   the next after the previous one was acknowledged.
 - **No gaps.** A batch without an acknowledgement ends the session: resending
-  could repeat bytes, and skipping would lose them. The holder queues at most
-  what a browser socket may (`InteractiveOutputLimits`), then ends the session.
+  could repeat bytes, and skipping would lose them. The holder joins
+  neighbouring output of one stream while it waits, and queues at most as many
+  bytes as a browser socket may (`InteractiveOutputLimits`), then ends the session.
   The edge bounds input the same way (`ExecInputQueue`) and joins small frames
   that wait. After a failed delivery it drops what waits, so the guest never sees
   input with a hole in it.
