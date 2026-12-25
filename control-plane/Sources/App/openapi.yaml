@@ -2445,6 +2445,32 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /api/volumes/{volumeId}/snapshots/{snapshotId}/export:
+    parameters:
+      - $ref: "#/components/parameters/VolumeID"
+      - $ref: "#/components/parameters/VolumeSnapshotID"
+    post:
+      operationId: exportVolumeSnapshot
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      summary: Copy a volume snapshot to object storage
+      description: >-
+        Asks for a copy of the snapshot in the control plane's object storage.
+        Once `exportedAt` is set, volumes can be created from the snapshot in
+        any storage pool and site of the project (`sourceSnapshotId`), even if
+        the snapshot's own storage is lost. In a Ceph pool, the copy holds only
+        what changed since the volume's last exported snapshot. The copy counts
+        toward the storage quota and is deleted with the snapshot. Asynchronous:
+        refetch the snapshot and read its `conditions`.
+      tags: [Volumes]
+      responses:
+        "202": { $ref: "#/components/responses/AcceptedVolumeSnapshotMutation" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
   /api/networks:
     get:
       operationId: listNetworks
@@ -12878,6 +12904,14 @@ components:
         sourceImageId:
           type: string
           format: uuid
+        sourceSnapshotId:
+          type: string
+          format: uuid
+          description: >-
+            An exported snapshot of the same project to create the volume from,
+            in any storage pool. The volume is at least as large as the
+            snapshot. Needs `volume:clone` on the snapshot's volume, and can't be
+            combined with `sourceImageId`.
         iopsTotal:
           type: integer
           format: int64
@@ -13119,6 +13153,12 @@ components:
         sourceVolumeId:
           type: string
           format: uuid
+        sourceSnapshotId:
+          type: string
+          format: uuid
+          description: >-
+            The exported snapshot that the volume was created from. It may have
+            been deleted since.
         createdById:
           type: string
           format: uuid
@@ -13234,7 +13274,7 @@ components:
                 this attachment.
     VolumeSnapshot:
       type: object
-      required: [name, description, environment, size, sizeFormatted, status]
+      required: [name, description, environment, size, sizeFormatted, status, exportDesired]
       properties:
         id:
           type: string
@@ -13289,6 +13329,14 @@ components:
           description: >-
             When retention will delete this snapshot; absent means it is kept
             until someone deletes it.
+        exportDesired:
+          type: boolean
+          description: Whether a copy in object storage was asked for.
+        exportedAt:
+          type: string
+          format: date-time
+          description: >-
+            When the copy in object storage was complete. Absent until then.
         conditions:
           $ref: "#/components/schemas/ResourceConditions"
         createdById:

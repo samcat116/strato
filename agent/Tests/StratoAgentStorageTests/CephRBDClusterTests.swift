@@ -193,6 +193,98 @@ struct CephRBDClusterTests {
         #expect(try lab.images().isEmpty)
     }
 
+    @Test("An export after another holds only the changes, and both make a volume anywhere")
+    func exportSnapshots() async throws {
+        let lab = try CephLab()
+        defer { lab.cleanUp() }
+        let agent = lab.makeBackend(exportPartBytes: 1 << 20)
+        let volume = UUID().uuidString
+        let (first, second, early) = (UUID().uuidString, UUID().uuidString, UUID().uuidString)
+        let base = UUID().uuidString
+        _ = try await agent.createVolumeFromImage(
+            volumeId: base, imageInfo: lab.imageInfo, format: .raw, artifactKind: .diskImage)
+        // The volume reads most of its data from an image that stays behind.
+        let source = try #require(try await agent.cloneImageBase(baseVolumeId: base, targetVolumeId: volume))
+        _ = try await agent.createSnapshot(volumeId: volume, snapshotId: early, attachment: source)
+        try lab.write(volume, byte: 0x11, at: 1 << 20, count: 8192)
+        _ = try await agent.createSnapshot(volumeId: volume, snapshotId: first, attachment: source)
+        let atFirst = try lab.export(volume)
+        try lab.write(volume, byte: 0x22, at: 0, count: 4096)
+        try lab.write(volume, byte: 0x00, at: 1 << 20, count: 4096)
+        try await agent.resizeVolume(attachment: source, newSizeBytes: 2 * CephLab.imageBytes)
+        _ = try await agent.createSnapshot(volumeId: volume, snapshotId: second, attachment: source)
+        let atSecond = try lab.export(volume)
+        try lab.write(volume, byte: 0x33, at: 0, count: 4096)
+
+        let controlPlane = ExportStore()
+        func export(_ snapshot: String, basedOn base: String?) async throws -> SnapshotExportResult {
+            try await controlPlane.transfer.export(
+                volumeId: volume, snapshotId: snapshot, baseSnapshotId: base, from: agent)
+        }
+        let whole = try await export(first, basedOn: nil)
+        #expect(!whole.incremental)
+        #expect(whole.partCount > 1)
+        #expect(try await export(second, basedOn: first).incremental)
+        let changes = controlPlane.parts(of: second).reduce(0) { $0 + $1.count }
+        #expect(changes > 0 && changes < 1 << 20)
+
+        let other = lab.makeBackend()
+        let local = FileSystemStorageBackend(
+            logger: Logger(label: "ceph-lab"), volumeStoragePath: "\(lab.root)/local", exportPartBytes: 1 << 20)
+        for (layers, size, bytes) in [
+            ([first], CephLab.imageBytes, atFirst), ([first, second], 2 * CephLab.imageBytes, atSecond),
+        ] {
+            let copy = UUID().uuidString
+            let made = try await other.createVolume(
+                volumeId: copy, format: .raw,
+                from: try await controlPlane.source(of: layers, size: size, for: copy))
+            #expect(try await other.volumeInfo(attachment: made).virtualSize == size)
+            #expect(try lab.export(copy) == bytes)
+
+            let onDisk = try await local.createVolume(
+                volumeId: copy, format: .raw,
+                from: try await controlPlane.source(of: layers, size: size, for: copy))
+            guard case .file(let file) = onDisk.value else { return }
+            let data = try Data(contentsOf: URL(fileURLWithPath: file.path))
+            #expect(data.count == Int(size))
+            #expect(data.prefix(bytes.count) == bytes)
+
+            // And back from a local host into the pool.
+            let (localSnapshot, returned) = (UUID().uuidString, UUID().uuidString)
+            _ = try await local.createSnapshot(volumeId: copy, snapshotId: localSnapshot, attachment: onDisk)
+            _ = try await controlPlane.transfer.export(
+                volumeId: copy, snapshotId: localSnapshot, baseSnapshotId: nil, from: local)
+            _ = try await other.createVolume(
+                volumeId: returned, format: .raw,
+                from: try await controlPlane.source(of: [localSnapshot], size: size, for: returned))
+            #expect(try lab.export(returned) == bytes)
+            for volume in [copy, returned] { try await other.deleteVolume(volumeId: volume) }
+        }
+
+        // Neither a later snapshot nor a deleted one can be compared with.
+        #expect(try await !export(first, basedOn: second).incremental)
+        try await agent.deleteSnapshot(volumeId: volume, snapshotId: early)
+        #expect(try await !export(first, basedOn: early).incremental)
+        await #expect(throws: StorageBackendError.self) { try await export(early, basedOn: nil) }
+
+        try await agent.deleteVolume(volumeId: volume)
+        try await agent.deleteVolume(volumeId: base)
+        #expect(try lab.images().isEmpty)
+    }
+
+    @Test("A volume whose files can't be fetched leaves nothing in the pool")
+    func failedImport() async throws {
+        let lab = try CephLab()
+        defer { lab.cleanUp() }
+        let source = ExportedSnapshotSource(
+            volumeSizeBytes: CephLab.imageBytes, partSizes: [1]
+        ) { _, _ in throw StorageBackendError.createFailed("away") }
+        await #expect(throws: StorageBackendError.self) {
+            try await lab.makeBackend().createVolume(volumeId: UUID().uuidString, format: .raw, from: source)
+        }
+        #expect(try lab.images().isEmpty)
+    }
+
     @Test("A long chain of clones ends in a full copy")
     func longCloneChainIsCut() async throws {
         let lab = try CephLab()
@@ -253,7 +345,9 @@ private struct CephLab: Sendable {
     }
 
     /// Each backend is another host: its own client files and its own memory.
-    func makeBackend(namespace: String = "p1") -> CephRBDStorageBackend {
+    func makeBackend(
+        namespace: String = "p1", exportPartBytes: Int = CephRBDStorageBackend.exportPartBytes
+    ) -> CephRBDStorageBackend {
         CephRBDStorageBackend(
             logger: Logger(label: "ceph-lab"),
             configuration: CephVolumeStorage(
@@ -261,7 +355,7 @@ private struct CephLab: Sendable {
                 clientName: "client.p1", monEndpoints: [monitor], credentialId: credentialID,
                 keyring: keyring, messengerMode: .secure),
             imageSource: LabImage(path: "\(root)/image.raw"),
-            clientRoot: "\(root)/\(UUID().uuidString)")
+            clientRoot: "\(root)/\(UUID().uuidString)", exportPartBytes: exportPartBytes)
     }
 
     func images() throws -> [String] {
@@ -288,6 +382,26 @@ private struct CephLab: Sendable {
     func export(_ volume: String, snapshot: String? = nil) throws -> Data {
         let source = coordinate(volume) + (snapshot.map { "@\($0)" } ?? "")
         return try rbd(["export", "--no-progress", source, "-"]).prefix(Int(Self.imageBytes))
+    }
+
+    /// Writes one byte value over a range, as a guest would.
+    func write(_ volume: String, byte: UInt8, at offset: Int, count: Int) throws {
+        let directory = try #require(Self.directory)
+        _ = try run(
+            "/usr/bin/python3.12",
+            [
+                "-c",
+                """
+                import rados, rbd
+                cluster = rados.Rados(conffile="\(directory)/ceph.conf", name="client.p1",
+                                      conf={"keyring": "\(directory)/p1.keyring"})
+                cluster.connect()
+                context = cluster.open_ioctx("strato")
+                context.set_namespace("p1")
+                with rbd.Image(context, "strato-volume-\(volume.lowercased())") as image:
+                    image.write(bytes([\(byte)]) * \(count), \(offset))
+                """,
+            ])
     }
 
     /// Starts a client that owns the volume's lock, as QEMU does, and writes

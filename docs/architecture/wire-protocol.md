@@ -352,7 +352,12 @@ until the next level-triggered pass.
 `DesiredSnapshotExport` is the placement fact: "this artifact should also exist
 in the control plane's object store". The agent converges it by streaming each
 artifact to an upload slot; the byte transfer beneath stays a transport concern
-(`SnapshotArtifactTransfer`), exactly as console and exec streams do. Dropping
+(`SnapshotArtifactTransfer`), exactly as console and exec streams do. A volume
+snapshot's export has no slots, because the number of files is not known before:
+it names only the snapshot to compare with, and the agent uploads to
+`/agent/volume-snapshots/:id/exports/:attempt` (`VolumeSnapshotExportRoutes`).
+A volume to be made from an export carries the export's ID as its source, and
+the agent reads the files from `/agent/volumes/:id/source`. Dropping
 the field plans nothing — withdrawing an exported copy is the control plane's
 own object-store bookkeeping, not a teardown the agent can perform.
 

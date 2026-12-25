@@ -423,6 +423,10 @@ drops the whole row, which for a guardrail means every ceiling in it.
 live again, in `editor`. Roles whose action list shed it need it added; a
 guardrail or hand-written role text that still names it takes effect again.
 
+`volume:export` is separate from `volume:snapshot`, because an export copies the
+volume's data out of its storage pool. Making a volume from an export needs
+`volume:clone` on the volume it came from.
+
 A few actions are deliberately in **no** seeded role: `project:create` (bare
 org membership grants it), the identity-plane `user:*` set,
 `agent:updateArtifact`, `agent:renewCredentials` and `network:announce` (reached

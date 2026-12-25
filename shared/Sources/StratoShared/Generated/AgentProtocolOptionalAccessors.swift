@@ -1728,6 +1728,23 @@ extension Strato_Agent_V1_DesiredSnapshotExport {
             if let newValue { uploads = newValue } else { clearUploads() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalVolume: Strato_Agent_V1_DesiredVolumeSnapshotExport? {
+        get { hasVolume ? volume : nil }
+        set {
+            if let newValue { volume = newValue } else { clearVolume() }
+        }
+    }
+}
+
+extension Strato_Agent_V1_DesiredVolumeSnapshotExport {
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalBaseSnapshotID: String? {
+        get { hasBaseSnapshotID ? baseSnapshotID : nil }
+        set {
+            if let newValue { baseSnapshotID = newValue } else { clearBaseSnapshotID() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredSnapshotState {
@@ -2382,6 +2399,13 @@ extension Strato_Agent_V1_DesiredVolumeSource {
         get { hasImageBaseVolumeID ? imageBaseVolumeID : nil }
         set {
             if let newValue { imageBaseVolumeID = newValue } else { clearImageBaseVolumeID() }
+        }
+    }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalSnapshotExportID: String? {
+        get { hasSnapshotExportID ? snapshotExportID : nil }
+        set {
+            if let newValue { snapshotExportID = newValue } else { clearSnapshotExportID() }
         }
     }
     /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.

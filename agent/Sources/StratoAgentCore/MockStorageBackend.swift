@@ -225,6 +225,36 @@ public actor MockStorageBackend: StorageBackend {
 
     public func restoredGeneration(volumeId: String) async throws -> Int64 { restores[volumeId] ?? 0 }
 
+    /// Exports what the snapshot of an empty volume would be: one file that holds
+    /// only the volume's size.
+    public func exportSnapshot(
+        volumeId: String, snapshotId: String, baseSnapshotId _: String?,
+        deliver: @escaping (_ path: String, _ number: Int) async throws -> Void
+    ) async throws -> SnapshotExportResult {
+        guard let volume = volumes[volumeId],
+            snapshots.contains(snapshotPath(volumeId: volumeId, snapshotId: snapshotId))
+        else {
+            throw StorageBackendError.exportFailed("snapshot \(snapshotId) is not on this host")
+        }
+        logger.info(
+            "Exporting mock snapshot (mock mode)",
+            metadata: ["volumeId": .string(volumeId), "snapshotId": .string(snapshotId)])
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("strato-mock-export-\(UUID().uuidString)").path
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let writer = RBDDiffPartWriter(directory: directory, partBytes: .max, deliver: deliver)
+        writer.setVolumeSize(UInt64(volume.sizeBytes))
+        try await writer.finish()
+        return SnapshotExportResult(partCount: writer.partCount, incremental: false)
+    }
+
+    public func createVolume(
+        volumeId: String, format: DiskFormat, from export: ExportedSnapshotSource
+    ) async throws -> DiskAttachment {
+        try await createVolume(volumeId: volumeId, sizeBytes: export.volumeSizeBytes, format: format)
+    }
+
     // MARK: - Clone / info
 
     public func cloneVolume(

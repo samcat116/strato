@@ -5,7 +5,7 @@ import { ResourceTable } from "@/components/ui/resource-table";
 import { formatDateTime } from "@/lib/format-time";
 
 import { useMemo } from "react";
-import { RotateCcw, Trash2 } from "lucide-react";
+import { CloudUpload, RotateCcw, Trash2 } from "lucide-react";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { volumesApi } from "@/lib/api/volumes";
 import { useAcceptedMutation } from "@/lib/hooks/use-accepted-mutation";
@@ -13,6 +13,11 @@ import { usePermissions } from "@/lib/hooks/use-permissions";
 import { confirmAction } from "@/providers/confirmation-provider";
 import type { Volume, VolumeSnapshot } from "@/types/api";
 import { SnapshotStatusBadge } from "./snapshot-status-badge";
+
+function exportState(snapshot: VolumeSnapshot): string {
+  if (snapshot.exportedAt) return "In object storage";
+  return snapshot.conditions?.degraded ? "Export failed" : "Exporting…";
+}
 
 interface SnapshotTableProps {
   snapshots: VolumeSnapshot[];
@@ -37,12 +42,15 @@ export function SnapshotTable({
       action: "volume:snapshot",
       node: { type: "volume_snapshot" as const, id: snapshot.id! },
     })),
-    // Restoring overwrites the volume, so the volume decides who may do it.
-    ...[...new Set(snapshots.flatMap((snapshot) => snapshot.volumeId ?? []))].map((id) => ({
-      key: `restore:${id}`,
-      action: "volume:restore",
-      node: { type: "volume" as const, id },
-    })),
+    // Restoring overwrites the volume and exporting copies its data elsewhere,
+    // so the volume decides who may do them.
+    ...[...new Set(snapshots.flatMap((snapshot) => snapshot.volumeId ?? []))].flatMap((id) =>
+      ["restore", "export"].map((verb) => ({
+        key: `${verb}:${id}`,
+        action: `volume:${verb}`,
+        node: { type: "volume" as const, id },
+      }))
+    ),
   ]);
 
   const volumesById = useMemo(
@@ -74,12 +82,28 @@ export function SnapshotTable({
     });
   };
 
+  const handleExport = async (snapshot: VolumeSnapshot) => {
+    const { id, volumeId, name } = snapshot;
+    if (!id || !volumeId) return;
+    await run({
+      intentKey: JSON.stringify(["POST", `/api/volumes/${volumeId}/snapshots/${id}/export`, null]),
+      request: (idempotencyKey) => volumesApi.exportSnapshot(volumeId, id, idempotencyKey),
+      watch: { snapshot: true, kind: "snapshot_export", resourceKind: "volume_snapshot", resourceName: name },
+      errorMessage: "Failed to export snapshot",
+      successMessage: `Copying ${name} to object storage`,
+      onSuccess: () => onRefresh?.(),
+      busyKey: `export:${id}`,
+    });
+  };
+
   const handleDelete = async (snapshot: VolumeSnapshot) => {
     const { id, volumeId, name } = snapshot;
     if (!id || !volumeId) return;
     const confirmed = await confirmAction({
       title: `Delete snapshot ${name}?`,
-      description: "This permanently deletes the snapshot and can't be undone.",
+      description: snapshot.exportDesired
+        ? "This permanently deletes the snapshot and its copy in object storage, and can't be undone."
+        : "This permanently deletes the snapshot and can't be undone.",
       confirmLabel: "Delete",
     });
     if (!confirmed) return;
@@ -158,6 +182,11 @@ export function SnapshotTable({
             )}
             <TableCell>
               <SnapshotStatusBadge status={snapshot.status} />
+              {snapshot.exportDesired && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {exportState(snapshot)}
+                </p>
+              )}
             </TableCell>
             <TableCell className="text-foreground/80">
               {snapshot.sizeFormatted}
@@ -181,6 +210,20 @@ export function SnapshotTable({
                   onClick={() => handleRestore(snapshot)}
                   disabled={snapshot.status !== "available" || busyKey !== null}
                   busy={busyKey === `restore:${snapshot.id}`}
+                />
+              )}
+              {permissions[`export:${snapshot.volumeId}`] && !snapshot.exportedAt && (
+                <RowAction
+                  icon={CloudUpload}
+                  label={`Export ${snapshot.name}`}
+                  title="Copy to object storage"
+                  onClick={() => handleExport(snapshot)}
+                  disabled={
+                    snapshot.status !== "available" ||
+                    (snapshot.exportDesired && !snapshot.conditions?.degraded) ||
+                    busyKey !== null
+                  }
+                  busy={busyKey === `export:${snapshot.id}`}
                 />
               )}
               {permissions[`delete:${snapshot.id}`] && (

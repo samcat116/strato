@@ -1681,6 +1681,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/volumes/{volumeId}/snapshots/{snapshotId}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The volume's id. */
+                volumeId: components["parameters"]["VolumeID"];
+                /** @description The volume snapshot's id. */
+                snapshotId: components["parameters"]["VolumeSnapshotID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Copy a volume snapshot to object storage
+         * @description Asks for a copy of the snapshot in the control plane's object storage. Once `exportedAt` is set, volumes can be created from the snapshot in any storage pool and site of the project (`sourceSnapshotId`), even if the snapshot's own storage is lost. In a Ceph pool, the copy holds only what changed since the volume's last exported snapshot. The copy counts toward the storage quota and is deleted with the snapshot. Asynchronous: refetch the snapshot and read its `conditions`.
+         */
+        post: operations["exportVolumeSnapshot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/networks": {
         parameters: {
             query?: never;
@@ -7392,6 +7417,11 @@ export interface components {
             /** Format: uuid */
             sourceImageId?: string;
             /**
+             * Format: uuid
+             * @description An exported snapshot of the same project to create the volume from, in any storage pool. The volume is at least as large as the snapshot. Needs `volume:clone` on the snapshot's volume, and can't be combined with `sourceImageId`.
+             */
+            sourceSnapshotId?: string;
+            /**
              * Format: int64
              * @description Total (read + write) IOPS ceiling. Omit for uncapped; zero is rejected. Enforced by capable QEMU agents through libvirt.
              */
@@ -7509,6 +7539,11 @@ export interface components {
             sourceImageId?: string;
             /** Format: uuid */
             sourceVolumeId?: string;
+            /**
+             * Format: uuid
+             * @description The exported snapshot that the volume was created from. It may have been deleted since.
+             */
+            sourceSnapshotId?: string;
             /** Format: uuid */
             createdById?: string;
             /** Format: date-time */
@@ -7598,6 +7633,13 @@ export interface components {
              * @description When retention will delete this snapshot; absent means it is kept until someone deletes it.
              */
             expiresAt?: string;
+            /** @description Whether a copy in object storage was asked for. */
+            exportDesired: boolean;
+            /**
+             * Format: date-time
+             * @description When the copy in object storage was complete. Absent until then.
+             */
+            exportedAt?: string;
             conditions?: components["schemas"]["ResourceConditions"];
             /** Format: uuid */
             createdById?: string;
@@ -14581,6 +14623,31 @@ export interface operations {
         requestBody?: never;
         responses: {
             202: components["responses"]["AcceptedVolumeMutation"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    exportVolumeSnapshot: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Opaque caller-generated token for replay-safe mutation retries on this explicitly participating operation only. Unsupported mutation routes reject this header with `400` before handler side effects. Scoped to the authenticated principal and retained for 24 hours. Reuse with a different method, path, or JSON body is rejected with `422`. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The volume's id. */
+                volumeId: components["parameters"]["VolumeID"];
+                /** @description The volume snapshot's id. */
+                snapshotId: components["parameters"]["VolumeSnapshotID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: components["responses"]["AcceptedVolumeSnapshotMutation"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
