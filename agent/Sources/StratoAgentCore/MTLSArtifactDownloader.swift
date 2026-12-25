@@ -126,13 +126,14 @@ public struct MTLSArtifactDownloader: Sendable {
         }
     }
 
-    /// `ImageCacheService.Fetcher` adapter: fetch `url` to a temporary file
+    /// `ImageCacheService.Fetcher` adapter: fetch `url` to a file in `directory`
     /// whose ownership passes to the caller, translating failures into the
     /// cache's transient/permanent vocabulary.
     @Sendable
-    public func fetchToTemporaryFile(url: URL) async throws -> URL {
-        let temporaryPath = NSTemporaryDirectory() + "strato-artifact-" + UUID().uuidString
+    public func fetchToTemporaryFile(url: URL, in directory: URL) async throws -> URL {
+        let temporaryPath = directory.appendingPathComponent("strato-artifact-" + UUID().uuidString).path
         do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try await stream(url: url, to: temporaryPath)
         } catch let failure as DownloadFailure {
             try? FileManager.default.removeItem(atPath: temporaryPath)

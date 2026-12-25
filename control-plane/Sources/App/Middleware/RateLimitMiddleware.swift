@@ -243,6 +243,8 @@ struct RateLimitMiddleware: AsyncMiddleware {
         // `ip:127.0.0.1` for the entire fleet: the larger the fleet, the sooner
         // its own agents throttle each other out of their desired state.
         if path == "/agent/desired-state" { return nil }
+        // An export is one request per 256 MiB, from that same shared address.
+        if AgentVolumeSnapshotExportController.serves(path: path) { return nil }
 
         // Guest JWT-SVID and certificate minting also arrive from the pod-local
         // sidecar, but they are short requests that still need abuse protection.

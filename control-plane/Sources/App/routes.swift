@@ -33,6 +33,7 @@ func routes(_ app: Application) throws {
     try app.register(collection: AgentSandboxIdleFenceController())
     try app.register(collection: AgentGuestIdentityController())
     try app.register(collection: AgentGuestCertificateController())
+    try app.register(collection: AgentVolumeSnapshotExportController())
 
     // Hierarchical IAM controllers
     // Projects themselves are served by generated handlers — see

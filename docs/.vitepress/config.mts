@@ -131,6 +131,14 @@ export default defineConfig({
             text: 'ADR 0019: Sandboxes Share Snapshot Memory Through One File',
             link: '/adr/0019-share-snapshot-memory-through-one-file',
           },
+          {
+            text: 'ADR 0020: Ceph Volumes Are Cloned From One Stored Image',
+            link: '/adr/0020-ceph-volumes-clone-one-image-base',
+          },
+          {
+            text: 'ADR 0021: Volume Snapshots Are Exported as RBD Diffs',
+            link: '/adr/0021-export-volume-snapshots-as-rbd-diffs',
+          },
           { text: 'Authorization Edge Audit (July 2026)', link: '/architecture/authorization-edge-audit' }
         ]
       },

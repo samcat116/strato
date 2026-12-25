@@ -117,6 +117,8 @@ actor AgentMaintenanceLoop {
         try checkTickPreconditions()
         await sweepStrandedVolumeAttachments()
         try checkTickPreconditions()
+        await CephImageBaseService(app: app).sweep()
+        try checkTickPreconditions()
         await VMMigrationService(app: app).sweep(at: instant)
         try checkTickPreconditions()
         await sweepOrphanedTerminatingResources(at: instant)
@@ -126,6 +128,8 @@ actor AgentMaintenanceLoop {
         await sweepExpiredSandboxes(at: instant)
         try checkTickPreconditions()
         await SnapshotRetentionSweep.run(app: app, at: instant)
+        try checkTickPreconditions()
+        await VolumeSnapshotExportService.sweep(app: app)
         try checkTickPreconditions()
         // Image storage durability (STR-367, STR-369). Both judge time only
         // by PostgreSQL's `now()` and claim rows atomically, so every replica

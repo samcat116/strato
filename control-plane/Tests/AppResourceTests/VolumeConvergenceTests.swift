@@ -740,7 +740,7 @@ final class VolumeConvergenceTests {
             // keep working. Gating those on convergence would lock the volume out
             // permanently: nothing clears a failed resize's generation.
             #expect(degraded.bytesAtRest)
-            #expect(degraded.canSnapshot)
+            #expect(degraded.canSnapshot(in: .local))
             #expect(degraded.canClone)
         }
     }

@@ -1382,10 +1382,22 @@ extension Strato_Agent_V1_DesiredSnapshotExport {
     public func validateProtocol() throws {
         try requireProtocolField(hasUploads)
         try uploads.validateProtocol()
+        if hasVolume { try volume.validateProtocol() }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
         if hasUploads { try uploads.normalizeProtocolValues() }
+        if hasVolume { try volume.normalizeProtocolValues() }
+    }
+}
+
+extension Strato_Agent_V1_DesiredVolumeSnapshotExport {
+    public func validateProtocol() throws {
+        if hasBaseSnapshotID { try requireProtocolField(UUID(uuidString: baseSnapshotID) != nil) }
+    }
+    /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
+    public mutating func normalizeProtocolValues() throws {
+        if hasBaseSnapshotID { baseSnapshotID = try UUID(protocolString: baseSnapshotID).uuidString }
     }
 }
 
@@ -2058,12 +2070,16 @@ extension Strato_Agent_V1_DesiredVolumeSource {
         if hasArtifactKind { try artifactKind.validateProtocol() }
         if hasSourceVolumeID { try requireProtocolField(UUID(uuidString: sourceVolumeID) != nil) }
         if hasSourceVmID { try requireProtocolField(UUID(uuidString: sourceVmID) != nil) }
+        if hasImageBaseVolumeID { try requireProtocolField(UUID(uuidString: imageBaseVolumeID) != nil) }
+        if hasSnapshotExportID { try requireProtocolField(UUID(uuidString: snapshotExportID) != nil) }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
         if hasImageInfo { try imageInfo.normalizeProtocolValues() }
         if hasSourceVolumeID { sourceVolumeID = try UUID(protocolString: sourceVolumeID).uuidString }
         if hasSourceVmID { sourceVmID = try UUID(protocolString: sourceVmID).uuidString }
+        if hasImageBaseVolumeID { imageBaseVolumeID = try UUID(protocolString: imageBaseVolumeID).uuidString }
+        if hasSnapshotExportID { snapshotExportID = try UUID(protocolString: snapshotExportID).uuidString }
     }
 }
 
@@ -2083,6 +2099,7 @@ extension Strato_Agent_V1_DesiredVolumeState {
         if hasIoLimits { try ioLimits.validateProtocol() }
         try requireProtocolField(hasBlockMode)
         try blockMode.validateProtocol()
+        if hasRestore { try restore.validateProtocol() }
     }
     /// Canonicalizes UUID spelling (the historical UUID models' identity semantics) and open-enum fallbacks.
     public mutating func normalizeProtocolValues() throws {
@@ -2091,6 +2108,7 @@ extension Strato_Agent_V1_DesiredVolumeState {
         if hasSource { try source.normalizeProtocolValues() }
         if hasAttachment { try attachment.normalizeProtocolValues() }
         if hasIoLimits { try ioLimits.normalizeProtocolValues() }
+        if hasRestore { try restore.normalizeProtocolValues() }
     }
 }
 
