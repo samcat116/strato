@@ -18,18 +18,18 @@ final class SandboxPreviews: Sendable {
     let address: SandboxPreviewAddress
     /// Where people use Strato itself.
     let stratoOrigin: String
-    private let signer: SandboxPreviewSigner
+    private let sealer: SandboxPreviewSealer
     let access: SandboxPreviewAccess
     private let slots = SandboxPreviewSlots()
     private let app: Application
 
     init(
-        address: SandboxPreviewAddress, stratoOrigin: String, signer: SandboxPreviewSigner,
+        address: SandboxPreviewAddress, stratoOrigin: String, sealer: SandboxPreviewSealer,
         access: SandboxPreviewAccess, app: Application
     ) {
         self.address = address
         self.stratoOrigin = stratoOrigin.hasSuffix("/") ? String(stratoOrigin.dropLast()) : stratoOrigin
-        self.signer = signer
+        self.sealer = sealer
         self.access = access
         self.app = app
     }
@@ -41,14 +41,14 @@ final class SandboxPreviews: Sendable {
     /// The address that opens a preview in a browser at `path`. It works once,
     /// within a minute.
     func url(opening pass: SandboxPreviewPass, path: String) throws -> String {
-        let ticket = try signer.sign(pass.issued(as: .ticket, path: path))
+        let ticket = try sealer.seal(pass.issued(as: .ticket, path: path))
         return "\(address.origin(of: pass.target))\(Self.reservedPath)open?ticket=\(ticket)"
     }
 
     /// What programs send in the `X-Strato-Preview-Token` header.
     func token(for pass: SandboxPreviewPass) throws -> (token: String, expiresAt: Date) {
         let pass = pass.issued(as: .access)
-        return (try signer.sign(pass), pass.expiresAt)
+        return (try sealer.seal(pass), pass.expiresAt)
     }
 
     // MARK: - Answering
@@ -90,6 +90,9 @@ final class SandboxPreviews: Sendable {
         }
         do {
             guard try await access.allows(pass) else {
+                // The visitor may have signed out and in again since. Strato
+                // says so if it is the permission that is missing.
+                if headerToken == nil, isPageLoad(head) { return signIn(head, target: target, returningTo: path) }
                 return page(
                     .init(
                         status: .forbidden, title: "No access to this sandbox",
@@ -114,7 +117,7 @@ final class SandboxPreviews: Sendable {
         let tokens =
             headerToken.map { [$0] }
             ?? SandboxPreviewRewriting.cookies(in: head.headers).filter { $0.name == cookieName }.map(\.value)
-        return tokens.lazy.compactMap { self.signer.verify($0, as: .access) }.first { $0.target == target }
+        return tokens.lazy.compactMap { self.sealer.open($0, as: .access) }.first { $0.target == target }
     }
 
     /// Exchanges a ticket for a cookie.
@@ -127,13 +130,13 @@ final class SandboxPreviews: Sendable {
                     message: "Addresses under \(Self.reservedPath) are Strato's own."
                 ).response(to: head))
         }
-        let signedTicket = String(path.dropFirst(prefix.count))
+        let sealedTicket = String(path.dropFirst(prefix.count))
         // Addresses end up in the logs of proxies, so a ticket works only once.
-        guard let ticket = signer.verify(signedTicket, as: .ticket),
+        guard let ticket = sealer.open(sealedTicket, as: .ticket),
             ticket.target == target, let destination = ticket.path,
             let (token, expiresAt) = try? token(for: ticket),
             await app.coordination.claimPreviewTicket(
-                signedTicket, ttlSeconds: Int(SandboxPreviewPass.ticketLifetime) + 1)
+                sealedTicket, ttlSeconds: Int(SandboxPreviewPass.ticketLifetime) + 1)
         else { return signIn(head, target: target, returningTo: "/") }
 
         let headers: HTTPHeaders = [
@@ -143,15 +146,17 @@ final class SandboxPreviews: Sendable {
         return .reply(HTTPMessageHead.redirect(.seeOther, to: destination, adding: headers))
     }
 
+    private func isPageLoad(_ head: HTTPMessageHead) -> Bool {
+        head.request?.method == "GET" && !head.isUpgradeRequest
+            && (head.headers.first(name: "sec-fetch-mode").map { $0 == "navigate" }
+                ?? head.headers["accept"].contains { $0.contains("text/html") })
+    }
+
     /// Sends a person to Strato, which signs them in and sends them back.
     private func signIn(
         _ head: HTTPMessageHead, target: SandboxPreviewTarget, returningTo path: String
     ) -> Answer {
-        let isPageLoad =
-            head.request?.method == "GET" && !head.isUpgradeRequest
-            && (head.headers.first(name: "sec-fetch-mode").map { $0 == "navigate" }
-                ?? head.headers["accept"].contains { $0.contains("text/html") })
-        guard isPageLoad else {
+        guard isPageLoad(head) else {
             return .reply(
                 SandboxPreviewPage(
                     status: .unauthorized, title: "Open this preview from Strato",

@@ -117,32 +117,93 @@ struct SandboxPreviewTests {
             let keyRow = try #require(
                 try await APIKey.query(on: app.db).filter(\.$user.$id == member.requireID()).first())
             _ = key
+            let keyID = try keyRow.requireID()
 
-            func pass(_ user: User, epoch: Int = 0, key: UUID? = nil) throws -> SandboxPreviewPass {
+            func pass(_ user: User, epoch: Int = 0, from source: SandboxPreviewPass.Source) throws
+                -> SandboxPreviewPass
+            {
                 SandboxPreviewPass(
                     kind: .access, target: target, principalType: .user, principalID: try user.requireID(),
-                    sessionEpoch: epoch, credentialKind: key == nil ? nil : .apiKey, credentialID: key,
-                    expiresAt: Date() + 60)
+                    sessionEpoch: epoch, source: source, expiresAt: Date() + 60)
             }
             // A new instance each time, because answers are kept for a while.
             func allows(_ pass: SandboxPreviewPass) async throws -> Bool {
                 try await SandboxPreviewAccess(app: app).allows(pass)
             }
-            #expect(try await allows(pass(member)))
-            #expect(try await allows(pass(member, key: keyRow.requireID())))
-            #expect(try await !allows(pass(member, epoch: 1)))
+            let session = try await fixture.signIn(member)
+            #expect(try await allows(pass(member, from: session)))
+            #expect(try await allows(pass(member, from: .apiKey(id: keyID))))
+            #expect(try await !allows(pass(member, epoch: 1, from: session)))
+            #expect(try await !allows(pass(member, from: .session(id: "unknown"))))
+            #expect(try await !allows(pass(member, from: fixture.signIn(fixture.streams.admin))))
 
             keyRow.isActive = false
             try await keyRow.save(on: app.db)
-            #expect(try await !allows(pass(member, key: keyRow.requireID())))
-            #expect(try await allows(pass(member)))
+            #expect(try await !allows(pass(member, from: .apiKey(id: keyID))))
+            #expect(try await allows(pass(member, from: session)))
 
             let stranger = try await fixture.streams.builder.createUser(username: "other", email: "o@example.com")
-            #expect(try await !allows(pass(stranger)))
+            #expect(try await !allows(pass(stranger, from: fixture.signIn(stranger))))
 
             member.disabledAt = Date()
             try await member.save(on: app.db)
-            #expect(try await !allows(pass(member)))
+            #expect(try await !allows(pass(member, from: session)))
+        }
+    }
+
+    @Test("Signing out of Strato ends the previews that this browser opened")
+    func signOut() async throws {
+        try await PreviewFixture.run(
+            origin: "https://*.previews.test", servers: [3000: SimulatedHTTP.echoingRequest()],
+            accessAnswerLifetime: .zero
+        ) { fixture in
+            guard case .session(let sessionID) = try await fixture.signIn(fixture.streams.admin) else { return }
+            let sandboxID = try fixture.streams.sandboxID()
+            func post(_ path: String) async throws -> ClientResponse {
+                try await fixture.streams.app.client.post(
+                    URI(string: fixture.streams.baseURL + path), headers: ["Cookie": "vapor-session=\(sessionID)"])
+            }
+            let opened = try await post("/api/sandboxes/\(sandboxID)/ports/3000/preview")
+            let preview = try opened.content.decode(SandboxPortController.PreviewResponse.self)
+            func status(accept: String = "*/*") async throws -> Int {
+                try await fixture.get(
+                    "/", host: "3000-\(sandboxID).previews.test",
+                    headers: "Accept: \(accept)\nCookie: __Host-strato-preview=\(preview.token)"
+                ).status
+            }
+            #expect(try await status() == 200)
+            #expect(try await post("/auth/logout").status == .ok)
+            #expect(try await status() == 403)
+            // A person gets to sign in again.
+            #expect(try await status(accept: "text/html") == 302)
+        }
+    }
+
+    @Test("Removing a workload's registration ends its previews")
+    func removedRegistration() async throws {
+        try await PreviewFixture.run(origin: "https://*.previews.test", servers: [:]) { fixture in
+            let app = fixture.streams.app
+            let project = fixture.streams.sandbox.$project.id
+            let account = ServiceAccount(name: "ci", projectID: project)
+            try await account.save(on: app.db)
+            let accountID = try account.requireID()
+            try await RoleBinding(
+                principalType: .serviceAccount, principalID: accountID, role: .admin,
+                nodeType: .project, nodeID: project
+            ).save(on: app.db)
+            let spiffeID = "spiffe://strato.local/ci"
+            let registration = WorkloadRegistration(
+                spiffeID: spiffeID, kind: .serviceAccount, serviceAccountID: accountID)
+            try await registration.save(on: app.db)
+
+            let pass = SandboxPreviewPass(
+                kind: .access,
+                target: SandboxPreviewTarget(sandboxID: try fixture.streams.sandbox.requireID(), port: 3000),
+                principalType: .serviceAccount, principalID: accountID, sessionEpoch: nil,
+                source: .workload(spiffeID: spiffeID), expiresAt: Date() + 60)
+            #expect(try await SandboxPreviewAccess(app: app).allows(pass))
+            try await registration.delete(on: app.db)
+            #expect(try await !SandboxPreviewAccess(app: app).allows(pass))
         }
     }
 
@@ -160,13 +221,13 @@ struct SandboxPreviewTests {
             let previews = try #require(app.sandboxPreviews)
             let host = "3000-\(try fixture.streams.sandboxID()).previews.test"
             let admin = fixture.streams.admin
+            let session = try await fixture.signIn(admin)
             func request(credentialExpiresAt: Date?) throws -> String {
                 let pass = SandboxPreviewPass(
                     kind: .access,
                     target: SandboxPreviewTarget(sandboxID: try fixture.streams.sandbox.requireID(), port: 3000),
                     principalType: .user, principalID: try admin.requireID(), sessionEpoch: admin.sessionEpoch,
-                    credentialKind: nil, credentialID: nil, credentialExpiresAt: credentialExpiresAt,
-                    expiresAt: Date())
+                    source: session, credentialExpiresAt: credentialExpiresAt, expiresAt: Date())
                 let token = try previews.token(for: pass).token
                 return "GET / HTTP/1.1\nHost: \(host)\nX-Strato-Preview-Token: \(token)\n\n"
             }
@@ -191,7 +252,8 @@ struct SandboxPreviewTests {
             #expect(head.contains("Connection: Upgrade"))
             try await stream.write(
                 Data("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\nhi".utf8))
-            var received = Data()
+            // What follows the head may have arrived with it.
+            var received = Data(try #require(head.range(of: "\r\n\r\n").map { head[$0.upperBound...] }).utf8)
             while received.count < 4, let more = try await stream.read() { received += more }
             try await stream.write(Data("got ".utf8) + received)
         }
@@ -457,23 +519,32 @@ struct SandboxPreviewPartsTests {
 
     @Test("A pass is refused when it is forged, expired or of the other kind")
     func passes() throws {
-        let signer = SandboxPreviewSigner(key: SymmetricKey(size: .bits256))
+        let sealer = SandboxPreviewSealer(key: SymmetricKey(size: .bits256))
         let pass = SandboxPreviewPass(
             kind: .access, target: SandboxPreviewTarget(sandboxID: id, port: 1), principalType: .user,
-            principalID: id, sessionEpoch: 3, credentialKind: .apiKey, credentialID: id, expiresAt: Date() + 60)
+            principalID: id, sessionEpoch: 3, source: .session(id: "secret"), expiresAt: Date() + 60)
         #expect(pass.issued(as: .access).expiresAt > Date() + 3600)
         var brief = pass
         brief.credentialExpiresAt = Date(timeIntervalSinceNow: 600)
         #expect(brief.issued(as: .access).expiresAt == brief.credentialExpiresAt)
         #expect(brief.issued(as: .ticket).expiresAt < Date() + 61)
 
-        let token = try signer.sign(pass)
-        #expect(signer.verify(token, as: .access)?.principalID == id)
-        #expect(signer.verify(token, as: .ticket) == nil)
-        #expect(signer.verify(token, as: .access, now: Date() + 61) == nil)
-        #expect(SandboxPreviewSigner(key: SymmetricKey(size: .bits256)).verify(token, as: .access) == nil)
-        #expect(signer.verify("", as: .access) == nil)
-        #expect(signer.verify("a.b.c", as: .access) == nil)
+        let token = try sealer.seal(pass)
+        // Neither the session nor anything else can be read from it.
+        let bytes = try #require(
+            Data(
+                base64Encoded: token.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+                    + String(repeating: "=", count: (4 - token.count % 4) % 4)))
+        #expect(bytes.range(of: Data("secret".utf8)) == nil)
+        for last in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" where last != token.last {
+            #expect(sealer.open(token.dropLast() + String(last), as: .access) == nil)
+        }
+        #expect(sealer.open(token, as: .access)?.principalID == id)
+        #expect(sealer.open(token, as: .ticket) == nil)
+        #expect(sealer.open(token, as: .access, now: Date() + 61) == nil)
+        #expect(SandboxPreviewSealer(key: SymmetricKey(size: .bits256)).open(token, as: .access) == nil)
+        #expect(sealer.open("", as: .access) == nil)
+        #expect(sealer.open("a.b.c", as: .access) == nil)
     }
 }
 
@@ -503,6 +574,16 @@ private struct PreviewFixture {
             }
             await listener.stop()
         }
+    }
+
+    /// A browser session of `user`.
+    func signIn(_ user: User) async throws -> SandboxPreviewPass.Source {
+        let id = SessionID(string: UUID().uuidString)
+        let session = Session(id: id)
+        session.authenticate(user)
+        session.data[UserSecurityMiddleware.sessionEpochKey] = String(user.sessionEpoch)
+        try await SessionRecord(key: id, data: session.data).save(on: streams.app.db)
+        return .session(id: id.string)
     }
 
     func post(port: Int, path: String? = nil, key: String?) async throws -> ClientResponse {

@@ -4,14 +4,22 @@ import Foundation
 import Vapor
 
 /// What a browser holds to see a preview: the port it is for and who asked for
-/// it. Signed by Strato, and checked again on every request, so it stops
-/// working when its holder loses access.
+/// it. Only Strato can make or read one, and it is checked again on every
+/// request, so it stops working when its holder loses access.
 struct SandboxPreviewPass: Codable, Equatable, Sendable {
     enum Kind: String, Codable {
         /// In an address, to be exchanged for a cookie at once.
         case ticket
         /// In the cookie or the header that comes with every request.
         case access
+    }
+
+    /// The sign-in that asked for the preview, which ends with it.
+    enum Source: Codable, Hashable {
+        case session(id: String)
+        case apiKey(id: UUID)
+        case cliSession(id: UUID)
+        case workload(spiffeID: String)
     }
 
     static let ticketLifetime: TimeInterval = 60
@@ -23,9 +31,7 @@ struct SandboxPreviewPass: Codable, Equatable, Sendable {
     let principalID: UUID
     /// For users: signing out everywhere ends their previews too.
     let sessionEpoch: Int?
-    /// The API key or CLI session that asked, when it was one of those.
-    let credentialKind: CredentialReference.Kind?
-    let credentialID: UUID?
+    let source: Source
     /// When the access token that asked runs out, if it does so by itself.
     var credentialExpiresAt: Date?
     /// Where a ticket leads.
@@ -43,23 +49,38 @@ struct SandboxPreviewPass: Codable, Equatable, Sendable {
     }
 }
 
-/// Signs and checks passes.
-struct SandboxPreviewSigner: Sendable {
+extension Request {
+    /// The sign-in behind this request, as far as a preview can depend on it.
+    var sandboxPreviewSource: SandboxPreviewPass.Source? {
+        if let id = apiKey?.id { return .apiKey(id: id) }
+        if let id = cliSession?.id { return .cliSession(id: id) }
+        if let user = auth.get(User.self) {
+            guard hasSession, session.authenticated(User.self) == user.id else { return nil }
+            return session.id.map { .session(id: $0.string) }
+        }
+        return authenticatedWorkload.map { .workload(spiffeID: $0.spiffeID.uri) }
+    }
+}
+
+/// Turns passes into tokens and back. Tokens are encrypted, because a pass can
+/// name the browser session it came from, which is as good as a password.
+struct SandboxPreviewSealer: Sendable {
     let key: SymmetricKey
 
-    func sign(_ pass: SandboxPreviewPass) throws -> String {
+    func seal(_ pass: SandboxPreviewPass) throws -> String {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .secondsSince1970
-        let payload = Self.base64URL(try encoder.encode(pass))
-        let code = HMAC<SHA256>.authenticationCode(for: Data(payload.utf8), using: key)
-        return payload + "." + Self.base64URL(Data(code))
+        guard let sealed = try AES.GCM.seal(encoder.encode(pass), using: key).combined else {
+            throw CryptoKitError.incorrectParameterSize
+        }
+        return Self.base64URL(sealed)
     }
 
     /// The pass in `token`, unless it is forged, of another kind or expired.
-    func verify(_ token: String, as kind: SandboxPreviewPass.Kind, now: Date = Date()) -> SandboxPreviewPass? {
-        let parts = token.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 2, let payload = Self.data(base64URL: parts[0]), let code = Self.data(base64URL: parts[1]),
-            HMAC<SHA256>.isValidAuthenticationCode(code, authenticating: Data(parts[0].utf8), using: key)
+    func open(_ token: String, as kind: SandboxPreviewPass.Kind, now: Date = Date()) -> SandboxPreviewPass? {
+        // One pass has one spelling, or a used ticket could be spelled anew.
+        guard let sealed = Self.data(base64URL: token), Self.base64URL(sealed) == token,
+            let box = try? AES.GCM.SealedBox(combined: sealed), let payload = try? AES.GCM.open(box, using: key)
         else { return nil }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
@@ -75,7 +96,7 @@ struct SandboxPreviewSigner: Sendable {
             .replacingOccurrences(of: "=", with: "")
     }
 
-    private static func data(base64URL text: Substring) -> Data? {
+    private static func data(base64URL text: String) -> Data? {
         let base64 = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
         return Data(base64Encoded: base64 + String(repeating: "=", count: (4 - base64.count % 4) % 4))
     }
@@ -92,7 +113,7 @@ actor SandboxPreviewAccess {
         let sandboxID: UUID
         let principalID: UUID
         let sessionEpoch: Int?
-        let credentialID: UUID?
+        let source: SandboxPreviewPass.Source
     }
 
     nonisolated let answerLifetime: Duration
@@ -120,7 +141,7 @@ actor SandboxPreviewAccess {
         answers = answers.filter { now - $0.value.asked < answerLifetime }
         let question = Question(
             sandboxID: pass.target.sandboxID, principalID: pass.principalID, sessionEpoch: pass.sessionEpoch,
-            credentialID: pass.credentialID)
+            source: pass.source)
         if let known = answers[question] { return try await known.answer.value }
         let answer = Task { [app] in try await Self.decide(pass, app: app) }
         answers[question] = (now, answer)
@@ -141,28 +162,36 @@ actor SandboxPreviewAccess {
                 user.sessionEpoch == pass.sessionEpoch
             else { return false }
         }
-        // A preview that an API key or the CLI asked for can do no more than
-        // that credential, and ends with it.
+        // A preview ends with the sign-in that asked for it, and can do no more
+        // than that.
         var restriction = CredentialRestriction.unrestricted
-        switch pass.credentialKind {
-        case nil: break
-        case .apiKey:
-            guard let key = try await APIKey.find(pass.credentialID, on: app.db), key.isValid else { return false }
-            restriction = key.restriction
-        case .cliSession:
-            guard let session = try await CLISession.find(pass.credentialID, on: app.db), !session.isRevoked else {
+        var credential: CredentialReference?
+        switch pass.source {
+        case .session(let id):
+            let request = Request(application: app, on: app.eventLoopGroup.any())
+            let sessionID = SessionID(string: id)
+            guard let data = try await app.sessions.driver.readSession(sessionID, for: request).get(),
+                Session(id: sessionID, data: data).authenticated(User.self) == principal.id
+            else { return false }
+        case .workload(let spiffeID):
+            guard try await WorkloadRegistry.resolve(spiffeID: spiffeID, on: app.db)?.principal == principal else {
                 return false
             }
+        case .apiKey(let id):
+            guard let key = try await APIKey.find(id, on: app.db), key.isValid else { return false }
+            restriction = key.restriction
+            credential = CredentialReference(kind: .apiKey, id: id)
+        case .cliSession(let id):
+            guard let session = try await CLISession.find(id, on: app.db), !session.isRevoked else { return false }
             restriction = session.restriction
+            credential = CredentialReference(kind: .cliSession, id: id)
         }
         guard try await Sandbox.find(pass.target.sandboxID, on: app.db) != nil else { return false }
         return try await IAMAuthorizer.authorize(
             principal: principal, action: "sandbox:exec",
             node: IAMNode(type: .sandbox, id: pass.target.sandboxID),
             context: IAMCheckContext(path: "sandbox-preview", method: "GET", requestID: nil),
-            state: IAMRequestAuthState(
-                restriction: restriction,
-                credential: pass.credentialKind.map { CredentialReference(kind: $0, id: pass.credentialID) }),
+            state: IAMRequestAuthState(restriction: restriction, credential: credential),
             app: app, db: app.db
         ).allowed
     }

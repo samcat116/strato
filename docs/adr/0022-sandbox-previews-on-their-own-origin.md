@@ -34,9 +34,10 @@ takes, for the same reason as in STR-318's first half: whoever can run commands
 in a sandbox can reach its ports already. Declaring ports would add a step and
 protect nothing.
 
-**There are no public previews.** A visitor gets in with a signed ticket from the
+**There are no public previews.** A visitor gets in with a sealed ticket from the
 API, which becomes a cookie for that preview only. Permission is checked again
-while the preview is used. A link that works without an account would be a new
+while the preview is used, and so is the sign-in that opened it: a preview ends
+with the browser session, API key, CLI session or workload registration behind it. A link that works without an account would be a new
 way to publish things from inside a private cloud, and deserves a decision of
 its own.
 

@@ -419,10 +419,10 @@ struct SecretsEncryptionService: @unchecked Sendable {
         }
     }
 
-    /// A key for signing something short-lived, made from a stored secret and,
+    /// A key for sealing something short-lived, made from a stored secret and,
     /// when there is one, the encryption key, so that reading the database
-    /// is not enough to forge signatures. Rotating the encryption key changes it.
-    func signingKey(from storedSecret: String, purpose: String) -> SymmetricKey {
+    /// is not enough to make or read it. Rotating the encryption key changes it.
+    func derivedKey(from storedSecret: String, purpose: String) -> SymmetricKey {
         HKDF<SHA256>.deriveKey(
             inputKeyMaterial: primary?.key ?? SymmetricKey(data: Data(storedSecret.utf8)),
             salt: Data(storedSecret.utf8), info: Data(purpose.utf8), outputByteCount: 32)

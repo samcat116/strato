@@ -97,12 +97,14 @@ work as they would without a sandbox.
 ## How long access lasts
 
 A browser stays signed in to a preview for 12 hours, and a token works as long.
+Signing out of Strato ends the previews that were opened from that browser.
 Previews opened with a CLI access token or a workload's JWT-SVID end when that
 token expires.
 
 Strato checks the permission again as requests come in, so a preview closes
 within 15 seconds when its visitor loses the permission, is disabled or has
-their sessions revoked, or when the API key that asked for it is revoked.
+their sessions revoked, or when the API key or workload registration that asked
+for it is removed.
 Connections that are already open, such as WebSockets, are cut within 30 seconds.
 
 There are no public previews: everyone needs an account and the permission.

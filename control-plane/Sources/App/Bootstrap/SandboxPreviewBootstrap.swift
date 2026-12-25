@@ -31,8 +31,8 @@ extension Application {
         let secret = try await AppSetting.secret(named: AppSetting.sandboxPreviewKey, on: db)
         sandboxPreviews = SandboxPreviews(
             address: address, stratoOrigin: stratoOrigin,
-            signer: SandboxPreviewSigner(
-                key: secretsEncryption.signingKey(from: secret, purpose: "strato sandbox previews")),
+            sealer: SandboxPreviewSealer(
+                key: secretsEncryption.derivedKey(from: secret, purpose: "strato sandbox previews")),
             access: SandboxPreviewAccess(app: self, answerLifetime: accessAnswerLifetime), app: self)
         lifecycle.use(SandboxPreviewLifecycleHandler())
     }

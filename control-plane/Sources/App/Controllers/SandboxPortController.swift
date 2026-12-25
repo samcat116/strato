@@ -121,11 +121,13 @@ extension SandboxPortController {
             throw Abort(.badRequest, reason: "The path must begin with a single / and be percent-encoded")
         }
         let principal = try req.requireActingPrincipal()
+        guard let source = req.sandboxPreviewSource else {
+            throw Abort(.unauthorized, reason: "This sign-in cannot open previews")
+        }
         let pass = SandboxPreviewPass(
             kind: .access, target: target, principalType: principal.type, principalID: principal.id,
             sessionEpoch: principal.type == .user ? req.auth.get(User.self)?.sessionEpoch : nil,
-            credentialKind: req.credential?.kind, credentialID: req.credential?.id,
-            credentialExpiresAt: req.tokenExpiresAt, expiresAt: Date())
+            source: source, credentialExpiresAt: req.tokenExpiresAt, expiresAt: Date())
         let (token, expiresAt) = try previews.token(for: pass)
         return PreviewResponse(
             url: try previews.url(opening: pass, path: path), origin: previews.address.origin(of: target),

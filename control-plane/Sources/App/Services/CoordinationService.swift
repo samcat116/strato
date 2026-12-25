@@ -925,7 +925,7 @@ actor CoordinationService {
     // MARK: Sandbox preview tickets
 
     /// Whether this is the first use of a ticket. Fails open on store errors:
-    /// a ticket is signed and lasts a minute, whether or not this remembers it.
+    /// a ticket is sealed and lasts a minute, whether or not this remembers it.
     func claimPreviewTicket(_ ticket: String, ttlSeconds: Int) async -> Bool {
         do {
             return try await storeCall {
