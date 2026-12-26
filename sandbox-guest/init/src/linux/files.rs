@@ -23,6 +23,7 @@ use strato_sandbox_init::stream_framing::ChunkWriter;
 
 use super::exec::{configure_child_pre_exec, IdleAdmission};
 use super::vsock::{current_nonce, GuestState};
+use super::Credentials;
 
 /// The argument that makes this binary serve one transfer instead of booting.
 pub const HELPER_ARGUMENT: &str = "file-transfer";
@@ -68,10 +69,7 @@ fn spawn(
         _ => None,
     };
     let mut admission = IdleAdmission::new(state, session).map_err(unavailable)?;
-    let (uid, gid) = {
-        let workload = state.process.lock().expect("process poisoned");
-        (workload.uid, workload.gid)
-    };
+    let credentials = Credentials::of(&state.process.lock().expect("process poisoned"));
     let output: OwnedFd = connection
         .as_fd()
         .try_clone_to_owned()
@@ -88,7 +86,7 @@ fn spawn(
         .stdout(Stdio::from(output))
         .process_group(0);
     let idle_enabled = state.idle.lock().expect("idle poisoned").supported();
-    configure_child_pre_exec(&mut command, false, uid, gid, move || {
+    configure_child_pre_exec(&mut command, false, credentials, move || {
         strato_sandbox_init::idle::join_child(idle_enabled)
     });
     let mut child = command

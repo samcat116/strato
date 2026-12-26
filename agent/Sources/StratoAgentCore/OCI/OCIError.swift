@@ -38,6 +38,9 @@ public enum OCIError: Error, LocalizedError, ClassifiableError {
     /// escape the rootfs tree. Content is immutable for a pinned digest, so
     /// retrying can never help.
     case layerUnpackFailed(detail: String)
+    /// The image's `User` names an account or group that its `/etc/passwd` or
+    /// `/etc/group` doesn't have.
+    case unknownImageUser(user: String, detail: String)
     /// Not enough free space for the projected pull + unpack + image build.
     case insufficientDiskSpace(detail: String)
     /// A host prerequisite is missing or broken (no mkfs.ext4, no gzip/zstd,
@@ -73,6 +76,8 @@ public enum OCIError: Error, LocalizedError, ClassifiableError {
             return "Unsupported OCI media type: \(mediaType)"
         case .layerUnpackFailed(let detail):
             return "Layer unpack failed: \(detail)"
+        case .unknownImageUser(let user, let detail):
+            return "The image runs as user '\(user)', but \(detail)"
         case .insufficientDiskSpace(let detail):
             return "Insufficient disk space: \(detail)"
         case .hostMisconfiguration(let detail):
@@ -83,7 +88,8 @@ public enum OCIError: Error, LocalizedError, ClassifiableError {
     public var failureClassification: FailureClassification {
         switch self {
         case .invalidReference, .insecureTokenRealm, .noMatchingPlatform, .unsupportedMediaType,
-            .manifestUnavailable, .blobUnavailable, .layerUnpackFailed, .hostMisconfiguration:
+            .manifestUnavailable, .blobUnavailable, .layerUnpackFailed, .unknownImageUser,
+            .hostMisconfiguration:
             // Nothing on this host will change these: the reference, the
             // registry's content for a pinned digest, and missing host
             // prerequisites are all stable until an operator (or a spec

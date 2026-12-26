@@ -51,6 +51,7 @@ use strato_sandbox_init::protocol::{
 };
 
 use super::vsock::GuestState;
+use super::Credentials;
 
 nix::ioctl_write_int_bad!(tiocsctty, libc::TIOCSCTTY);
 nix::ioctl_write_ptr_bad!(tiocswinsz, libc::TIOCSWINSZ, Winsize);
@@ -122,8 +123,6 @@ fn session(
         .clone()
         .filter(|c| !c.is_empty())
         .unwrap_or_else(|| workload.cwd.clone());
-    let uid = workload.uid;
-    let gid = workload.gid;
 
     let mut cmd = Command::new(program);
     cmd.args(args)
@@ -177,7 +176,7 @@ fn session(
         cmd.process_group(0);
     }
     let idle_enabled = state.idle.lock().expect("idle poisoned").supported();
-    configure_child_pre_exec(&mut cmd, tty, uid, gid, move || {
+    configure_child_pre_exec(&mut cmd, tty, Credentials::of(&workload), move || {
         strato_sandbox_init::idle::join_child(idle_enabled)
     });
     let mut child = cmd.spawn().map_err(|e| format!("spawn {program}: {e}"))?;
@@ -460,8 +459,7 @@ fn shutdown_connection(writer: &Mutex<File>) {
 pub(super) fn configure_child_pre_exec(
     cmd: &mut Command,
     tty: bool,
-    uid: u32,
-    gid: u32,
+    credentials: Credentials,
     admit: impl Fn() -> std::io::Result<()> + Send + Sync + 'static,
 ) {
     // SAFETY: production admission, terminal setup and credential dropping
@@ -474,7 +472,7 @@ pub(super) fn configure_child_pre_exec(
                 // fd 0 is the PTY slave in a fresh session.
                 tiocsctty(0, 0).map_err(std::io::Error::from)?;
             }
-            super::drop_credentials(uid, gid)
+            credentials.apply()
         });
     }
 }
@@ -542,7 +540,10 @@ mod credential_order_tests {
             std::fs::write(path, b"").unwrap();
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
             let mut cmd = Command::new("/bin/sh");
-            cmd.args(["-c", "test $(id -u) = 65534 && test $(id -g) = 65534"]);
+            cmd.args([
+                "-c",
+                "test $(id -u) = 65534 && test \"$(id -G)\" = '65534 7 8'",
+            ]);
             let master = if tty {
                 let pty = openpty(None, None::<&nix::sys::termios::Termios>).unwrap();
                 cmd.stdin(Stdio::from(pty.slave.try_clone().unwrap()))
@@ -553,7 +554,8 @@ mod credential_order_tests {
                 cmd.process_group(0);
                 None
             };
-            configure_child_pre_exec(&mut cmd, tty, 65534, 65534, move || {
+            let credentials = Credentials::new(65534, 65534, &[7, 8]);
+            configure_child_pre_exec(&mut cmd, tty, credentials, move || {
                 // Surrogate for root-owned cgroup.procs, using fork-safe syscalls.
                 unsafe {
                     let fd = libc::open(
