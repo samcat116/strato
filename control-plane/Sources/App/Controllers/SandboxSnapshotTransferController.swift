@@ -137,9 +137,10 @@ extension SandboxController {
         let key = SandboxSnapshotObjectKey.artifact(
             projectId: snapshot.$project.id, snapshotId: snapshotID, kind: kind)
 
-        // No single artifact can legitimately exceed the exported archive;
-        // double its recorded size for filesystem rounding, with a floor for
-        // rows whose size estimate was small.
+        // No single artifact can legitimately exceed the exported copy. Allow
+        // twice the recorded size for filesystem rounding, or the whole root
+        // disk on top of it when that is more, and at least 1 GiB for rows
+        // whose size estimate was small.
         let sandbox = try await Sandbox.find(snapshot.$sandbox.id, on: req.db)
         let maxBytes = max((snapshot.size ?? 0) * 2, Self.exportedSize(of: snapshot, sandbox: sandbox), Int64(1) << 30)
 
