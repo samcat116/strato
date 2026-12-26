@@ -74,6 +74,17 @@ struct SandboxValidationProofStoreTests {
         #expect(try SandboxValidationProofStore(directory: directory).loadAll().isEmpty)
     }
 
+    @Test("A proof reserves the VMM allowance and disk, but no CPU")
+    func validationReservationSurvivesRestart() throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let reservation = SandboxHostReservation.checkpointValidation(diskBytes: 512)
+        #expect(reservation == HostReservation(memoryBytes: 128 * 1024 * 1024, diskBytes: 512))
+        let proof = SandboxValidationProof(id: UUID(), permit: UUID(), jailUID: 60_001, reservation: reservation)
+        try SandboxValidationProofStore(directory: directory).save(proof)
+        #expect(try SandboxValidationProofStore(directory: directory).loadAll() == [proof])
+    }
+
     @Test(arguments: [
         "invalid-json", "wrong-id", "zero-uid", "zero-reservation", "oversized", "invalid-filename", "duplicate-id",
         "duplicate-permit",

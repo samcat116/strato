@@ -499,6 +499,17 @@ public enum SandboxHostReservation {
         return archive.addingSaturating(archive).diskBytes
     }
 
+    /// What proving a checkpoint takes while the original VMM still exists.
+    ///
+    /// The second VMM maps the memory file privately and its vCPUs never run,
+    /// so guest pages stay clean page cache that the host can drop. Only the VMM
+    /// itself needs memory, and `validateSuspensionCheckpoint` caps it at this
+    /// amount. Reserving the guest's memory again would refuse a suspension on a
+    /// full host, which is when suspending is needed most.
+    public static func checkpointValidation(diskBytes: Int64) -> HostReservation {
+        HostReservation(memoryBytes: WorkloadMemoryReservation.firecrackerOverheadBytes, diskBytes: diskBytes)
+    }
+
     public static func forSpec(_ spec: SandboxSpec) -> HostReservation {
         if spec.hasResourceClass, spec.resourceClass.policy.kind == .burstable, spec.hasAdmittedReservation {
             let admitted = spec.admittedReservation
