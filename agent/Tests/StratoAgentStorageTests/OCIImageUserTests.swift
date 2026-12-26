@@ -73,15 +73,18 @@ struct OCIImageUserTests {
     }
 
     @Test("refuses more groups than a process can have")
-    func tooManyGroups() {
-        var next = 0
-        #expect(throws: OCIImageUser.LookupError.tooManyGroups) {
-            _ = try OCIImageUser(
+    func tooManyGroups() throws {
+        func resolve(groups: Int) throws -> OCIImageUser {
+            var next = 0
+            return try OCIImageUser(
                 spec: "", passwd: { "root:x:0:0:root:/root:/bin/sh" },
                 group: {
                     next += 1
-                    return "g\(next):x:\(next):root"
+                    return next <= groups ? "g\(next):x:\(next):root" : nil
                 })
         }
+        // The primary group takes one of the 65,536 places.
+        #expect(try resolve(groups: 65535).supplementaryGroups.count == 65535)
+        #expect(throws: OCIImageUser.LookupError.tooManyGroups) { try resolve(groups: 65536) }
     }
 }

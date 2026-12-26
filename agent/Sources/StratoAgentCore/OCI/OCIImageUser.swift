@@ -25,7 +25,8 @@ struct OCIImageUser: Equatable, Sendable {
     /// Returns a file's next line, nil at its end.
     typealias NextLine = () throws -> String?
 
-    /// Linux's limit for one process (`NGROUPS_MAX`).
+    /// Linux's limit for one process (`NGROUPS_MAX`). The guest sets the primary
+    /// group among them.
     private static let maxGroups = 65536
 
     /// - Parameters:
@@ -67,7 +68,7 @@ struct OCIImageUser: Equatable, Sendable {
                 seen.insert(id).inserted
             else { continue }
             groups.append(id)
-            guard groups.count <= Self.maxGroups else { throw LookupError.tooManyGroups }
+            guard seen.count <= Self.maxGroups else { throw LookupError.tooManyGroups }
         }
         supplementaryGroups = groups
     }
