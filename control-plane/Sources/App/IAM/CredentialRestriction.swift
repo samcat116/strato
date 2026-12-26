@@ -216,11 +216,32 @@ struct CredentialRestrictionPayload: Content, Equatable {
     var nodeType: String?
     var nodeID: UUID?
 
+    private enum CodingKeys: String, CodingKey {
+        case role
+        case actions
+        case nodeType
+        case nodeID = "nodeId"
+    }
+
     init(role: UUID? = nil, actions: [String]? = nil, nodeType: String? = nil, nodeID: UUID? = nil) {
         self.role = role
         self.actions = actions
         self.nodeType = nodeType
         self.nodeID = nodeID
+    }
+
+    init(from decoder: any Decoder) throws {
+        // The server read this spelling until STR-464. Ignoring it could drop a
+        // node scope and issue a credential that works everywhere.
+        try decoder.rejectLegacyField(
+            "nodeID",
+            throwing: DecodingError.dataCorrupted(
+                .init(codingPath: decoder.codingPath, debugDescription: "nodeID is not supported; use nodeId")))
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        role = try values.decodeIfPresent(UUID.self, forKey: .role)
+        actions = try values.decodeIfPresent([String].self, forKey: .actions)
+        nodeType = try values.decodeIfPresent(String.self, forKey: .nodeType)
+        nodeID = try values.decodeIfPresent(UUID.self, forKey: .nodeID)
     }
 
     /// The stored restriction as a client sees it back.

@@ -518,6 +518,77 @@ struct OAuthDeviceFlowTests {
         }
     }
 
+    // The JSON here is written out, and the responses are read as text, because
+    // encoding and decoding the server's own type hides a wrong field name (STR-464).
+
+    @Test("A client can ask for a session limited to one node by the documented field names")
+    func testNodeScopedDeviceRequest() async throws {
+        try await withTestApp { app in
+            let user = try await createTestUser(on: app.db)
+            let apiKey = try await user.generateAPIKey(on: app.db)
+            let projectID = UUID()
+
+            var response: DeviceAuthorizationResponse?
+            try await app.test(.POST, "/oauth/device_authorization") { req in
+                req.headers.contentType = .json
+                req.body = ByteBuffer(
+                    string: #"""
+                        {"client_name":"cli","restriction":{"actions":["*"],"nodeType":"project","nodeId":"\#(projectID)"}}
+                        """#)
+            } afterResponse: { res async throws in
+                #expect(res.status == .ok, "\(res.body.string)")
+                response = try? res.content.decode(DeviceAuthorizationResponse.self)
+            }
+            let start = try #require(response)
+
+            try await app.test(.GET, "/api/oauth/device/\(start.userCode)") { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: apiKey)
+            } afterResponse: { res async in
+                #expect(res.status == .ok)
+                #expect(res.body.string.contains(#""nodeId":"\#(projectID)""#))
+            }
+
+            #expect(try await approve(app, userCode: start.userCode, apiKey: apiKey) == .ok)
+            try await resetPollTimer(deviceCode: start.deviceCode, on: app.db)
+            let (_, token, _) = try await pollToken(app, deviceCode: start.deviceCode)
+            #expect(token != nil)
+            let session = try #require(try await CLISession.query(on: app.db).first())
+            #expect(session.restriction.node == IAMNode(type: .project, id: projectID))
+        }
+    }
+
+    @Test("An approval can narrow a login to one node, and one that can't be read approves nothing")
+    func testNodeScopedApproval() async throws {
+        try await withTestApp { app in
+            let user = try await createTestUser(on: app.db)
+            let apiKey = try await user.generateAPIKey(on: app.db)
+            let projectID = UUID()
+            let start = try await startDeviceFlow(app)
+
+            func approve(nodeID: String) async throws -> HTTPStatus {
+                var status: HTTPStatus = .internalServerError
+                try await app.test(.POST, "/api/oauth/device/\(start.userCode)/approve") { req in
+                    req.headers.bearerAuthorization = BearerAuthorization(token: apiKey)
+                    req.headers.contentType = .json
+                    req.body = ByteBuffer(
+                        string: #"{"restriction":{"actions":["*"],"nodeType":"project","nodeId":"\#(nodeID)"}}"#)
+                } afterResponse: { res async in
+                    status = res.status
+                }
+                return status
+            }
+
+            // Approving anyway would hand out the wider access the client asked for.
+            #expect(try await approve(nodeID: "my-project") == .badRequest)
+            let pending = try #require(try await DeviceAuthorization.findByDeviceCode(start.deviceCode, on: app.db))
+            #expect(pending.status == DeviceAuthorization.Status.pending.rawValue)
+
+            #expect(try await approve(nodeID: projectID.uuidString) == .ok)
+            let approved = try #require(try await DeviceAuthorization.findByDeviceCode(start.deviceCode, on: app.db))
+            #expect(approved.restriction.node == IAMNode(type: .project, id: projectID))
+        }
+    }
+
     // MARK: - Route gating
 
     @Test("Public /oauth/ routes need no session; /api/oauth/ routes do")
