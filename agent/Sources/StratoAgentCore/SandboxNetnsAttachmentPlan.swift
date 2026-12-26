@@ -194,16 +194,21 @@ public struct SandboxNetnsAttachmentPlan: Sendable, Equatable {
         // Recreate rather than reuse the TAP: a device left by an older agent may
         // have no owner uid, and a jailed Firecracker's `TUNSETIFF` against a TAP
         // it does not own fails with EPERM once the jailer has dropped
-        // CAP_NET_ADMIN. Nothing has the device open at this point — the VMM has
-        // not been spawned yet.
+        // CAP_NET_ADMIN.
+        //
+        // A restore in place gets here while the old VMM still runs and holds
+        // the TAP open, so the kernel refuses both commands as busy. That is
+        // fine: a jailed VMM could only open a TAP it owns, so the owner is
+        // already right, and the device outlives the VMM.
+        let busy = "Device or resource busy"
         namespaceSetup.append(
-            ip(["-n", netnsName, "tuntap", "del", "dev", tap, "mode", "tap"], ["Cannot find device", "No such"]))
+            ip(["-n", netnsName, "tuntap", "del", "dev", tap, "mode", "tap"], ["Cannot find device", "No such", busy]))
         namespaceSetup.append(
             ip(
                 [
                     "-n", netnsName, "tuntap", "add", "dev", tap, "mode", "tap",
                     "user", String(owner.uid), "group", String(owner.gid),
-                ], []))
+                ], [busy]))
         if let mtuValue {
             namespaceSetup.append(ip(["-n", netnsName, "link", "set", tap, "mtu", mtuValue], []))
         }
@@ -215,9 +220,10 @@ public struct SandboxNetnsAttachmentPlan: Sendable, Equatable {
         namespaceSetup.append(tc(["qdisc", "replace", "dev", tap, "clsact"], []))
         // A suspended sandbox keeps its namespace and veth, so on wake the peer
         // still has the filter that points at the deleted TAP, and adding the
-        // new one would fail with "File exists". The TAP is always new. Without
-        // a filter this is a successful no-op.
+        // new one would fail with "File exists". So does a TAP that was kept.
+        // Without a filter this is a successful no-op.
         namespaceSetup.append(tc(["filter", "del", "dev", vethPeer, "ingress"], []))
+        namespaceSetup.append(tc(["filter", "del", "dev", tap, "ingress"], []))
         // Both filters sit on the **ingress** hook. The TAP's ingress is where
         // frames written by the VMM appear, and the TAP's egress is what the VMM
         // reads; getting this backwards is the easy mistake and produces a NIC
