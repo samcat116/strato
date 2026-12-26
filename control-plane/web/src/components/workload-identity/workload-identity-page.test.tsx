@@ -123,13 +123,16 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-function renderPage() {
+/** Returns a function that renders again, with what `state` holds by then. */
+function renderPage(): () => void {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
+  const page = () => (
     <QueryClientProvider client={client}>
       <WorkloadIdentityPageContent />
     </QueryClientProvider>
   );
+  const { rerender } = render(page());
+  return () => rerender(page());
 }
 
 /** Fills in and submits the dialog that connects a workload. */
@@ -296,6 +299,20 @@ describe("the Workload Identity page", () => {
     renderPage();
     expect(await screen.findByText(/^No role here/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add Role" })).toBeNull();
+  });
+
+  it("asks for another project when the chosen one can't be given out any more", async () => {
+    state.grantable = ["project-0", "project-1"];
+    const again = renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Connect a Workload" }));
+    expect(screen.getByRole("combobox", { name: "Project" })).toHaveValue("project-0");
+
+    state.unreadable = ["project-0"];
+    again();
+    expect(screen.getByRole("combobox", { name: "Project" })).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Connect Workload" })).toBeDisabled();
+    fireEvent.change(screen.getByRole("combobox", { name: "Project" }), { target: { value: "project-1" } });
+    expect(screen.getByRole("button", { name: "Connect Workload" })).toBeEnabled();
   });
 
   it("keeps a role changeable on a project that the viewer can't read", async () => {

@@ -276,6 +276,8 @@ function AddRole({
       projects.find((project) => project.id === identity.projectId)?.id ??
       projects[0].id
   );
+  // The viewer can lose the right to give out roles there while this is open.
+  const isOffered = projects.some((project) => project.id === projectId);
   const [roleId, setRoleId] = useState("");
   const roles = useBindableRoles("project", projectId);
   const set = useSetProjectWorkloadRole(projectId);
@@ -301,13 +303,18 @@ function AddRole({
       <div className="flex gap-2">
         <NativeSelect
           aria-label="Project for the new role"
-          value={projectId}
+          value={isOffered ? projectId : ""}
           disabled={set.isPending}
           onChange={(event) => {
             setProjectId(event.target.value);
             setRoleId("");
           }}
         >
+          {!isOffered && (
+            <option value="" disabled>
+              Choose a project
+            </option>
+          )}
           {projects.map((project) => (
             <option key={project.id} value={project.id}>
               {project.name}
@@ -329,7 +336,7 @@ function AddRole({
         </NativeSelect>
       </div>
       <div className="flex gap-2">
-        <Button type="submit" size="sm" disabled={!roleId || set.isPending}>
+        <Button type="submit" size="sm" disabled={!isOffered || !roleId || set.isPending}>
           Add Role
         </Button>
         <Button

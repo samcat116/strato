@@ -29,6 +29,8 @@ export function ConnectWorkloadDialog({
 }) {
   const [name, setName] = useState("");
   const [projectId, setProjectId] = useState(projects[0]?.id ?? "");
+  // The viewer can lose the right to give out roles there while this is open.
+  const isOffered = projects.some((project) => project.id === projectId);
   const [role, setRole] = useState<ServiceAccountRole>("viewer");
   const [spiffeId, setSpiffeId] = useState("");
   const [account, setAccount] = useState<ServiceAccount>();
@@ -105,6 +107,7 @@ export function ConnectWorkloadDialog({
       description="For software that runs outside Strato, such as a CI job. It signs in with its SPIFFE ID and may do what its role allows. VMs and sandboxes already have an identity."
       submitLabel={account ? "Try Again" : "Connect Workload"}
       pendingLabel="Connecting…"
+      disabled={!isOffered}
       successMessage={`${name.trim()} connected`}
       errorFallback="Failed to connect the workload"
       onSubmit={async () => onConnected((await connect.mutateAsync(undefined)).id)}
@@ -135,11 +138,16 @@ export function ConnectWorkloadDialog({
         <Field id="workload-project" label="Project">
           <NativeSelect
             id="workload-project"
-            value={projectId}
+            value={isOffered ? projectId : ""}
             onChange={(event) => setProjectId(event.target.value)}
             disabled={!!account}
             required
           >
+            {!isOffered && (
+              <option value="" disabled>
+                Choose a project
+              </option>
+            )}
             {projects.map((project) => (
               <option key={project.id} value={project.id}>
                 {project.name}
