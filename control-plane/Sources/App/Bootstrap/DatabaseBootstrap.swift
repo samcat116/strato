@@ -337,7 +337,7 @@ extension Application {
         // predicates the maintenance loop evaluates every tick on every
         // replica. Built concurrently; adds no columns.
         migrations.add(AddSweepPredicateIndexes())
-
+        migrations.add(AddAgentGuestCertificateHealth())
         migrations.add(AddSandboxDisk())
     }
 }

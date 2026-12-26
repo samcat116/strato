@@ -54,6 +54,10 @@ struct AuthoredPolicyShape: Equatable, Sendable {
     /// is T`, or a non-resolvable reference. Used to decide whether authoring
     /// the policy is a cross-org grant (see the `iam:grantExternal` gate).
     let principalScope: AuthoredResourceScope?
+    /// The entity type the principal scope names, by `==`/`in` or by `is`, or
+    /// nil for the unconstrained `principal`. Lets a reader tell a policy for
+    /// people from one that a machine can match.
+    let principalEntityType: String?
     let actionScope: AuthoredActionScope
     /// Whether the principal scope is anything other than the unconstrained
     /// `principal` (`==`/`in`/`is`). Read for the authored-guardrail self-lock
@@ -107,6 +111,7 @@ enum CedarAuthoredPolicyInspector {
             effect: effect,
             resourceScope: resourceScope(est),
             principalScope: principalScope(est),
+            principalEntityType: principalEntityType(est),
             actionScope: actionScope(est),
             principalConstrained: principalConstrained(est),
             hasConditions: hasConditions(est)
@@ -127,6 +132,11 @@ enum CedarAuthoredPolicyInspector {
         default:
             return nil
         }
+    }
+
+    private static func principalEntityType(_ est: [String: JSONValue]) -> String? {
+        guard let scope = est["principal"]?.objectValue else { return nil }
+        return scope["entity_type"]?.stringValue ?? scope["entity"]?.objectValue?["type"]?.stringValue
     }
 
     /// Whether the principal scope is constrained at all — anything other than

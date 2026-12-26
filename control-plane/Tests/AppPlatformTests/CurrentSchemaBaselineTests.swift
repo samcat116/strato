@@ -89,10 +89,13 @@ struct CurrentSchemaBaselineTests {
             // identity daemon, the STR-457 backend delete rule, the network ports
             // of hosts, the STR-160 Ceph image bases, the STR-12 volume restores
             // and snapshot exports, the STR-413 CPU type, the STR-157 managed Ceph
-            // clusters, the STR-158 members of theirs, the STR-159 operations and
-            // the sweep predicate indexes and the size of a sandbox's disk.
+            // clusters, the STR-158 members of theirs, the STR-159 operations, the
+            // sweep predicate indexes, the certificate health of hosts and the size
+            // of a sandbox's disk.
             let sandboxDisk = AddSandboxDisk()
             try await sandboxDisk.revert(on: app.db)
+            let certificateHealth = AddAgentGuestCertificateHealth()
+            try await certificateHealth.revert(on: app.db)
             let sweepIndexes = AddSweepPredicateIndexes()
             try await sweepIndexes.revert(on: app.db)
             let cephOperations = AddCephClusterOperations()
@@ -178,6 +181,7 @@ struct CurrentSchemaBaselineTests {
             try await cephMembership.prepare(on: app.db)
             try await cephOperations.prepare(on: app.db)
             try await sweepIndexes.prepare(on: app.db)
+            try await certificateHealth.prepare(on: app.db)
             try await sandboxDisk.prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
@@ -226,8 +230,9 @@ struct CurrentSchemaBaselineTests {
             // The sweep predicate indexes add thirteen partial indexes: eight on
             // convergence_deadline, three on snapshot expires_at and two for
             // resting divergence.
+            // The certificate health of hosts adds one agents column.
             #expect(upgradedCounts.tables == 93)
-            #expect(upgradedCounts.columns == 1239)
+            #expect(upgradedCounts.columns == 1240)
             #expect(upgradedCounts.constraints == 435)
             #expect(upgradedCounts.indexes == 298)
             #expect(upgradedCounts.enums == baselineCounts.enums)
@@ -248,6 +253,7 @@ struct CurrentSchemaBaselineTests {
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
             try await AddSandboxDisk().revert(on: app.db)
+            try await AddAgentGuestCertificateHealth().revert(on: app.db)
             try await AddSweepPredicateIndexes().revert(on: app.db)
             try await AddCephClusterOperations().revert(on: app.db)
             try await AddCephClusterMembership().revert(on: app.db)
@@ -324,6 +330,7 @@ struct CurrentSchemaBaselineTests {
             // announcements and the hosts' network ports, reverted only once the fixture rows exist: the Site and
             // Agent models read those columns.
             try await AddSandboxDisk().revert(on: app.db)
+            try await AddAgentGuestCertificateHealth().revert(on: app.db)
             try await AddSweepPredicateIndexes().revert(on: app.db)
             try await AddCephClusterOperations().revert(on: app.db)
             try await AddCephClusterMembership().revert(on: app.db)
@@ -354,6 +361,7 @@ struct CurrentSchemaBaselineTests {
             try await AddSiteUplinkSettings().prepare(on: app.db)
             try await AddSiteUplinkPeering().prepare(on: app.db)
             try await AddAgentNetworkPorts().prepare(on: app.db)
+            try await AddAgentGuestCertificateHealth().prepare(on: app.db)
             let preserved = try await Agent.find(agent.requireID(), on: app.db)
             #expect(preserved?.updateDesiredVersion == "next-version")
             #expect(preserved?.updateAssignmentSource == .manual)

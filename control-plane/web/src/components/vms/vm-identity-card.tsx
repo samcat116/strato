@@ -35,7 +35,12 @@ import type { VM } from "@/types/api";
 import { toast } from "sonner";
 
 /** What the VM's host knows of the identity daemon inside it. */
-export function identityDaemonStatus(vm: VM, now: number): string {
+export function identityDaemonStatus(
+  vm: Pick<VM, "guestIdentityEnabled" | "guestIdentityObservation"> & {
+    status?: string;
+  },
+  now: number
+): string {
   if (!vm.guestIdentityEnabled) return "Not installed";
   if (vm.status !== "Running") return "Not running";
   const observation = vm.guestIdentityObservation;

@@ -872,6 +872,23 @@ constraint could not be satisfied, and the backfill's stranded-VM warning — se
 an operator to `GET /api/workload-registrations?spiffeId=…`, so an unbounded
 listing of one row per VM would fail exactly where it is needed.
 
+The registry is the platform's. An organization reads its own identities at
+`GET /api/organizations/{id}/workload-identities`, which takes `iam:readPolicy`
+on the organization: service accounts, VMs, sandboxes and directly registered
+workloads with their roles, SPIFFE IDs and certificate state. A VM, sandbox or
+service account the caller can't read is left out. A directly registered workload
+is no node of the tree and has no read action, so the organization's policy readers
+see every one registered for it. A role is listed without what it is on where the
+caller lacks `iam:readPolicy`: outside the organization, or where a guardrail denies it.
+Authored policies that name an identity count as access too, without their name when
+the caller can't read them. Policies that name nobody are listed in `openPolicies`,
+since any identity may match them, but only those the caller can read: one of another
+organization that lets everyone in there is not reported.
+
+A guest belongs to the organization its project is in now
+(`WorkloadRegistration.currentOrganizationID`). The row's `organization_id` is from
+when the guest was created, and a project transfer doesn't change it.
+
 A registration whose `organization_id` is NULL is **external to every
 organization**, so binding a role to it requires `iam:grantExternal`
 (`CrossOrgBindingGate.isExternal`). That is the long-standing answer for a
@@ -1405,7 +1422,7 @@ Cedar) with no table behind it.
 | `platform:readHierarchy`, `platform:repairHierarchy` | `/api/hierarchy/validate`, `/api/hierarchy/repair` |
 | `platform:readOrganizations` | `GET /api/organizations/all` |
 | `platform:inviteUser` | `POST /api/users` |
-| `platform:readWorkloadIdentities`, `platform:manageWorkloadIdentities` | `/api/workload-registrations`, `GET /api/workload-identity` |
+| `platform:readWorkloadIdentities`, `platform:manageWorkloadIdentities` | `/api/workload-registrations`, `GET /api/workload-identity`, `GET /api/workload-identity/hosts` |
 | `platform:manageFloatingIPPools` | changing a floating IP pool that has no organization |
 | `platform:manageInboundDNS` | `PUT /api/dns-zones/{id}/inbound` |
 

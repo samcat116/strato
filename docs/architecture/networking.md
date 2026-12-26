@@ -650,12 +650,14 @@ internal port — but it is a host-scoped effect of a per-VM setting.
 config drive's `network` block (schema v2, STR-101): the init matches the
 interface by MAC, sets the address/prefix/gateway per family, applies the same
 `NetworkSpec.mtu` the host devices got, and writes `/etc/resolv.conf` and
-`/etc/hosts` into the container rootfs. The port's OVN DHCP options are still
-programmed, so an image running its own client still gets a lease — the guest
-simply does not need one, which keeps a DHCP round trip off the cold-start path.
-This differs from the VM path, where cloud-init honours `dhcpEnabled` and omits
-static addressing; a sandbox has no cloud-init, and its address is known before
-it boots. Details in [sandboxes.md](./sandboxes.md#guest-networking).
+`/etc/hosts` into the container rootfs. The network's own resolver answers on
+link-local addresses, so the init also adds an on-link route to each. The
+port's OVN DHCP options are still programmed, so an image running its own
+client still gets a lease — the guest simply does not need one, which keeps a
+DHCP round trip off the cold-start path. This differs from the VM path, where
+cloud-init honours `dhcpEnabled` and omits static addressing; a sandbox has no
+cloud-init, and its address is known before it boots. Details in
+[sandboxes.md](./sandboxes.md#guest-networking).
 
 **A restored guest is re-addressed over vsock, not from the drive** (STR-104).
 A sandbox that came out of *someone else's* checkpoint — a shared warm template,
@@ -671,7 +673,9 @@ as the address here — OVN's `port_security` filters on the source MAC of the
 frame, so a fork that kept the source's would be up, addressed, and dropped
 upstream. A restore **in place** needs none of this: same sandbox, same
 identity, and all three device names derive from the sandbox id, so the
-checkpoint already names devices that still exist.
+checkpoint already names devices that still exist. The old VMM usually still
+holds the TAP open when the attachment is realized again, so the TAP is kept
+rather than recreated.
 
 Two things about that boundary are worth stating exactly, because both rest on
 `port_security` rather than on the guest. The flush is complete for IPv6 (every

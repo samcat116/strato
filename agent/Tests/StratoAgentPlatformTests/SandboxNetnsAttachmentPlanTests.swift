@@ -85,6 +85,7 @@ struct SandboxNetnsAttachmentPlanTests {
                 "netns exec \(Self.netns) \(Self.tcPath) qdisc replace dev \(peer) clsact",
                 "netns exec \(Self.netns) \(Self.tcPath) qdisc replace dev \(tap) clsact",
                 "netns exec \(Self.netns) \(Self.tcPath) filter del dev \(peer) ingress",
+                "netns exec \(Self.netns) \(Self.tcPath) filter del dev \(tap) ingress",
                 "netns exec \(Self.netns) \(Self.tcPath) filter add dev \(tap) ingress protocol all prio 1 "
                     + "matchall action mirred egress redirect dev \(peer)",
                 "netns exec \(Self.netns) \(Self.tcPath) filter add dev \(peer) ingress protocol all prio 1 "
@@ -118,6 +119,18 @@ struct SandboxNetnsAttachmentPlanTests {
         #expect(tuntap.last?.arguments.contains("add") == true)
         // The delete is expected to fail on a first create.
         #expect(tuntap.first?.tolerates("Cannot find device \"\(plan.tapName)\"") == true)
+    }
+
+    /// Restoring a running sandbox realizes its NIC while the old VMM still has
+    /// the TAP open. The kernel then refuses both commands and keeps the device.
+    @Test("A TAP that a running VMM holds open is kept")
+    func heldTAPIsKept() {
+        let tuntap = makePlan().namespaceSetup.filter { $0.arguments.contains("tuntap") }
+        #expect(tuntap.count == 2)
+        for command in tuntap {
+            #expect(command.tolerates("ioctl(TUNSETIFF): Device or resource busy"))
+            #expect(!command.tolerates("ioctl(TUNSETIFF): Operation not permitted"))
+        }
     }
 
     // MARK: - The directional trap
@@ -165,18 +178,21 @@ struct SandboxNetnsAttachmentPlanTests {
     }
 
     /// A suspended sandbox keeps its veth, and with it the last run's filter.
-    @Test("The peer's old filter is gone before the new one is installed")
-    func staleFilterIsCleared() throws {
+    /// So does a TAP that was kept.
+    @Test("Old filters are gone before the new ones are installed")
+    func staleFiltersAreCleared() throws {
         let plan = makePlan()
-        let clear = try #require(
-            plan.namespaceSetup.firstIndex {
-                $0.arguments.suffix(5) == ["filter", "del", "dev", plan.vethPeerName, "ingress"]
-            })
         let firstAdd = try #require(
             plan.namespaceSetup.firstIndex {
                 $0.arguments.contains("filter") && $0.arguments.contains("add")
             })
-        #expect(clear < firstAdd)
+        for device in [plan.vethPeerName, plan.tapName] {
+            let clear = try #require(
+                plan.namespaceSetup.firstIndex {
+                    $0.arguments.suffix(5) == ["filter", "del", "dev", device, "ingress"]
+                })
+            #expect(clear < firstAdd)
+        }
     }
 
     // MARK: - MTU

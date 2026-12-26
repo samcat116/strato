@@ -103,6 +103,30 @@ public final class OCIImageFlattener {
         deferredDirectories.removeAll()
     }
 
+    /// The most an image's `/etc/passwd` or `/etc/group` may hold, enough for
+    /// tens of thousands of accounts. Larger ones are refused: an image must
+    /// not decide how long the agent reads, and part of a file could name the
+    /// wrong groups.
+    static let maxAccountFileBytes = 4 * 1024 * 1024
+
+    /// The text of the image's `etc/passwd` or `etc/group`, empty when it
+    /// doesn't have the file. Symlinks resolve inside the root, like everywhere
+    /// else here.
+    func accountFile(_ path: String) throws -> String {
+        // A path that leads nowhere, or to something other than a regular file
+        // (reading a FIFO would block), is as good as missing.
+        guard let resolved = try? resolvedDirectory(pathComponents(of: path)[...]),
+            let attributes = try? FileManager.default.attributesOfItem(atPath: resolved),
+            attributes[.type] as? FileAttributeType == .typeRegular
+        else { return "" }
+        let content = try Data(contentsOf: URL(fileURLWithPath: resolved), options: .mappedIfSafe)
+        guard content.count <= Self.maxAccountFileBytes else {
+            throw OCIError.layerUnpackFailed(
+                detail: "/\(path) has \(content.count) bytes, more than the \(Self.maxAccountFileBytes) allowed")
+        }
+        return String(decoding: content, as: UTF8.self)
+    }
+
     // MARK: - Entry application
 
     private func apply(entry: TarEntry, reader: TarArchiveReader) throws {

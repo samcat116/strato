@@ -167,6 +167,11 @@ final class Agent: Model, Content, @unchecked Sendable {
     @OptionalField(key: "network_ports")
     var networkPorts: [HostNetworkPort]?
 
+    /// How the certificates of the host's guests are doing. Nil while the agent
+    /// has nothing to say about them.
+    @OptionalField(key: "guest_certificate_health")
+    var guestCertificateHealth: GuestCertificateHealth?
+
     /// Latest pressure/reclaim/swap snapshot reported by the agent. Every
     /// signal embeds availability, so nil is reserved for "no v59 sample has
     /// arrived yet" rather than overloading zero.
