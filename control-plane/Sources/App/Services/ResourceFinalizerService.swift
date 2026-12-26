@@ -28,6 +28,20 @@ protocol FinalizableResource: ConvergingResource {
 
 }
 
+extension FinalizableResource {
+    /// Refuses with a `409` once a `DELETE` has been accepted.
+    /// `ResourceMutation.accept` decides under the row lock. A handler that
+    /// refuses by observed status calls this first, so that the client hears
+    /// about the delete rather than the status.
+    func requireNotTerminating() throws {
+        guard !isTerminating else {
+            throw Abort(
+                .conflict,
+                reason: "This \(Self.operationResourceKind.displayName) is being deleted")
+        }
+    }
+}
+
 /// The finalizer bookkeeping shared by every terminating resource: stamping
 /// the list at `DELETE` time, and clearing one participant's token — atomically
 /// against other participants and other replicas — reaping the row when it was

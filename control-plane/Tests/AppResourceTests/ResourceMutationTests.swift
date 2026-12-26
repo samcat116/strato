@@ -387,6 +387,37 @@ final class ResourceMutationTests {
         }
     }
 
+    @Test("a mutation that read the VM before its delete was accepted cannot undo the delete")
+    func staleMutationCannotUndoDelete() async throws {
+        try await withVM { app, vm in
+            let fake = FakeAgentDispatch(online: true)
+            vm.hypervisorId = "agent-1"
+            try await vm.save(on: app.db)
+            let vmID = try vm.requireID()
+            // The start's handler read the VM while it was still live.
+            let beforeDelete = try #require(try await VM.find(vmID, on: app.db))
+
+            let delete = try await self.mutation(app, fake).accept(
+                .delete, on: vm, actor: .user(UUID()), dispatch: .stateSync, on: app.db, app: app
+            ) { _ in vm.setDesiredStatus(.absent) }
+
+            let refusal = await #expect(throws: Abort.self) {
+                try await self.mutation(app, fake).accept(
+                    .boot, on: beforeDelete, actor: .user(UUID()), dispatch: .stateSync,
+                    on: app.db, app: app
+                ) { _ in beforeDelete.setDesiredStatus(.running) }
+            }
+            #expect(refusal?.status == .conflict)
+            #expect(refusal?.reason.contains("being deleted") == true)
+
+            let reloaded = try #require(try await VM.find(vmID, on: app.db))
+            #expect(reloaded.desiredStatus == .absent)
+            #expect(reloaded.generation == delete.targetGeneration)
+
+            await app.backgroundTasks.drain(timeout: .seconds(10))
+        }
+    }
+
     @Test("concurrent lifecycle mutations receive distinct consecutive generations")
     func concurrentMutationsReceiveDistinctGenerations() async throws {
         try await withVM { app, vm in

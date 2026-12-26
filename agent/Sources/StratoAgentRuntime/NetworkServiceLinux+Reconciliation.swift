@@ -940,9 +940,10 @@ extension NetworkServiceLinux {
             }
         }
 
-        // Last, because checking a router that moved can take a while.
         var uplinkSwitches: [String: ObservedUplinkSwitch] = [:]
         #if os(Linux)
+        await restoreRouterAdvertisements()
+        // Last, because checking a router that moved can take a while.
         await moveRoutersToUplinkSwitch(current, protected: protected, failures: topologyFailures)
         uplinkSwitches = await observeUplinkSwitches(current)
         #endif

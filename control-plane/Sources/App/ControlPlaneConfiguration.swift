@@ -93,6 +93,7 @@ enum ControlPlaneIntKey: String, CaseIterable, Sendable {
     case ssfPollIntervalSeconds = "SSF_POLL_INTERVAL_SECONDS"
     case sandboxRetentionHours = "SANDBOX_RETENTION_HOURS"
     case snapshotDefaultTTLSeconds = "SNAPSHOT_DEFAULT_TTL_SECONDS"
+    case sandboxPreviewPort = "SANDBOX_PREVIEW_PORT"
     case sandboxFileTransferMaxBytes = "SANDBOX_FILE_TRANSFER_MAX_BYTES"
 
     func defaultValue(
@@ -139,6 +140,7 @@ enum ControlPlaneIntKey: String, CaseIterable, Sendable {
         case .ssfPollIntervalSeconds: 60
         case .sandboxRetentionHours: AgentMaintenanceLoop.defaultSandboxRetentionHours
         case .snapshotDefaultTTLSeconds: nil
+        case .sandboxPreviewPort: 8090
         case .sandboxFileTransferMaxBytes: 2 * 1_024 * 1_024 * 1_024
         }
     }
@@ -147,7 +149,7 @@ enum ControlPlaneIntKey: String, CaseIterable, Sendable {
         switch self {
         case .observedInventoryMinimumResources: 0...Int.max
         case .observedInventoryPercentOfPlaced: 0...100
-        case .databasePort, .valkeyPort, .sessionValkeyPort:
+        case .databasePort, .valkeyPort, .sessionValkeyPort, .sandboxPreviewPort:
             1...65_535
         case .valkeyDatabase, .sessionValkeyDatabase:
             0...Int.max
@@ -263,6 +265,7 @@ enum ControlPlaneStringKey: String, CaseIterable, Sendable {
     case keyServiceAddress = "KEY_SERVICE_ADDRESS"
     case keyServiceSecret = "KEY_SERVICE_SECRET"
     case keyServiceCACertPath = "KEY_SERVICE_CA_CERT_PATH"
+    case sandboxPreviewOrigin = "SANDBOX_PREVIEW_ORIGIN"
 
     func defaultValue(for environment: Environment) -> String? {
         switch self {
@@ -297,7 +300,7 @@ enum ControlPlaneStringKey: String, CaseIterable, Sendable {
             .ssfTransmitterAllowedHosts, .ssfTransmitterAllowedSuffixes, .ssfCallbackBaseURL,
             .stratoSecretEncryptionKey, .stratoSecretEncryptionKeysPrevious,
             .iamDecisionLogMaxConcurrency, .iamSymCCSolverPath, .dnsExportToken,
-            .keyServiceAddress, .keyServiceSecret, .keyServiceCACertPath:
+            .keyServiceAddress, .keyServiceSecret, .keyServiceCACertPath, .sandboxPreviewOrigin:
             nil
         }
     }

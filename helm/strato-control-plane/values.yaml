@@ -150,6 +150,7 @@ gateway:
   # that Gateway's listener names.
   listeners:
     web: web-https
+    previews: previews-https
     agents: agents-tls
     spire: spire-tls
 
@@ -157,6 +158,8 @@ gateway:
   tls:
     # Secret cert-manager populates / that already holds the web-host cert.
     secretName: ""  # default: <fullname>-gateway-tls
+    # The wildcard certificate for strato.sandboxPreviews.origin.
+    previewsSecretName: ""  # default: <fullname>-previews-tls
     certManager:
       # Add the cert-manager Gateway-shim annotation to the Gateway so
       # cert-manager issues the web-host cert into tls.secretName. The
@@ -381,6 +384,15 @@ strato:
   # first account is always creatable — a deployment with no users has no admin
   # who could invite anyone — so this is safe to disable from the start.
   selfRegistrationEnabled: true
+
+  # Where browsers see what listens on ports inside sandboxes, for example
+  # https://*.previews.example.com. Off when empty. Use a domain that Strato
+  # itself is not under. With gateway.enabled the chart routes the wildcard;
+  # otherwise route it to `port` of the control-plane Service. See
+  # docs/deployment/sandbox-previews.md.
+  sandboxPreviews:
+    origin: ""
+    port: 8090
 
   # At-rest encryption of recoverable stored secrets. Point existingSecret at
   # a Secret whose `key` entry holds the primary 32-byte hex/base64 key. During

@@ -146,6 +146,11 @@ jobs:
           python3 .github/scripts/test-control-plane-route-parity.py \
             /tmp/gateway-template.yaml
 
+      - name: Check the Compose proxy's configuration
+        run: |
+          docker run --rm -v "$PWD/deploy/compose/nginx.conf:/etc/nginx/nginx.conf:ro" \
+            nginx:alpine nginx -t
+
       - name: Assert Helm notes only recommend supported agent URLs
         run: |
           notes=helm/strato-control-plane/templates/NOTES.txt

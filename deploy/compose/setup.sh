@@ -118,6 +118,13 @@ fi
 # regardless of the HTTP port. The control plane always emits wss:// agent URLs
 # when SPIRE is enabled, so this works for http:// (localhost) origins too.
 EXTERNAL_HOSTNAME="${HOSTNAME_ARG}:${AGENT_MTLS_PORT}"
+
+# Browsers send every name under localhost to this machine. Any other host name
+# needs a wildcard DNS record and certificate, or an address of its own.
+SANDBOX_PREVIEW_ORIGIN=""
+if [[ "$HOSTNAME_ARG" == "localhost" ]]; then
+  SANDBOX_PREVIEW_ORIGIN="${SCHEME}://*.${ORIGIN#*://}"
+fi
 SPIRE_NODE_PORT="${SPIRE_NODE_PORT:-8085}"
 
 umask 077
@@ -169,6 +176,10 @@ WEBAUTHN_RELYING_PARTY_ORIGIN=${ORIGIN}
 # one" link disappears and /api/users/register is refused. The first account is
 # always creatable, so this is safe to turn off before the initial setup.
 SELF_REGISTRATION_ENABLED=true
+# Where browsers see what listens on ports inside sandboxes, such as
+# https://*.previews.example.com. Empty turns that off. Use a domain that
+# Strato itself is not under; see docs/deployment/sandbox-previews.md.
+SANDBOX_PREVIEW_ORIGIN=${SANDBOX_PREVIEW_ORIGIN}
 
 # --- Service settings ---
 HTTP_PORT=${PORT_ARG}

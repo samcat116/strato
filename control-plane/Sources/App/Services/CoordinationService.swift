@@ -957,6 +957,23 @@ actor CoordinationService {
         }
     }
 
+    // MARK: Sandbox preview tickets
+
+    /// Whether this is the first use of a ticket. Fails open on store errors:
+    /// a ticket is sealed and lasts a minute, whether or not this remembers it.
+    func claimPreviewTicket(_ ticket: String, ttlSeconds: Int) async -> Bool {
+        do {
+            return try await storeCall {
+                try await self.store.acquireLock(
+                    "preview-ticket:\(SecureToken.sha256Hex(ticket))", ttlSeconds: ttlSeconds)
+            }
+        } catch {
+            logger.warning(
+                "Could not check whether a preview ticket was used before", metadata: ["error": .string("\(error)")])
+            return true
+        }
+    }
+
     // MARK: Placement reservations
 
     nonisolated static func reservationKey(agentId: String) -> String {

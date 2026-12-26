@@ -267,6 +267,7 @@ add those to `.env` (or an override file) to change them:
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `SANDBOX_PREVIEW_ORIGIN` | `http://*.localhost` on localhost, else empty | Where browsers see what listens on ports inside sandboxes. See [Sandbox previews](./sandbox-previews.md). |
 | `HTTP_TLS_ENABLED` | from origin scheme | Secure session cookie + HSTS. `setup.sh` sets `true` for HTTPS origins; leave `false` for plaintext `http://` or the browser drops the cookie. |
 | `RATE_LIMIT_TRUSTED_PROXY_HOPS` | `1` (http) / `2` (https) | Trusted proxies in front of the control plane, for reading the real client IP — see [Rate limiting](/deployment/rate-limiting). |
 | `CONTROL_PLANE_URL` | the browser origin | Published proxy origin; used as the `BASE_URL` default. |
