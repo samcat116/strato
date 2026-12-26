@@ -20165,7 +20165,7 @@ components:
           description: The root that the certificates chain to.
         guests:
           type: integer
-          description: VMs and sandboxes with certificates turned on.
+          description: VMs and sandboxes with certificates turned on that the caller can read.
 
     WorkloadIdentityHost:
       type: object

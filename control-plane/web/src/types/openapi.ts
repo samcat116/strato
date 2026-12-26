@@ -11118,7 +11118,7 @@ export interface components {
             trustDomain?: string;
             /** @description The root that the certificates chain to. */
             bundlePem?: string;
-            /** @description VMs and sandboxes with certificates turned on. */
+            /** @description VMs and sandboxes with certificates turned on that the caller can read. */
             guests: number;
         };
         WorkloadIdentityHost: {

@@ -323,6 +323,39 @@ struct OrganizationWorkloadIdentityTests {
         }
     }
 
+    @Test("Someone who can read the policies but not the guests learns nothing about the guests")
+    func hiddenGuests() async throws {
+        try await withFixture { f in
+            for (name, project) in [("db-1", f.data), ("web-1", f.web)] {
+                try await f.turnOnCertificate(
+                    f.registeredVM(name, in: project).principal, trustDomain: "org-x.strato.local")
+            }
+            let auditor = try await f.builder.createUser(username: "wi-auditor", email: "wi-auditor@example.com")
+            try await f.builder.addUserToOrganization(user: auditor, organization: f.organization, role: "member")
+            let roleID = UUID()
+            try await IAMRoleDefinition(
+                id: roleID, name: "auditor", ownerType: .organization, ownerID: f.organizationID,
+                cedarText: RoleDescriptor.canonicalPermitText(id: roleID, actions: ["iam:readPolicy"]),
+                actions: ["iam:readPolicy"], managed: false
+            ).save(on: f.app.db)
+            try await PolicySetVersionService.bump(reason: "test auditor role", on: f.app.db)
+            await f.app.announcePolicySetChange()
+            try await RoleBindingService.grant(
+                principalType: .user, principalID: auditor.requireID(), roleID: roleID,
+                nodeType: .organization, nodeID: f.organizationID, createdBy: nil, on: f.app.db)
+            try await f.grant(.viewer, to: auditor.requireID(), .user, on: f.web)
+
+            let token = try await auditor.generateAPIKey(on: f.app.db)
+            let path = "/api/organizations/\(try f.organizationID)/workload-identities"
+            let page: Page = try await f.get(path, token: token)
+            #expect(page.items.map(\.name) == ["web-1"])
+            #expect(page.counts.certificate == 1)
+            let issuer: OrganizationWorkloadIdentityController.IssuerResponse = try await f.get(
+                path + "/issuer", token: token)
+            #expect(issuer.guests == 1)
+        }
+    }
+
     @Test("Hosts report how many guests have certificates and which of them are in trouble")
     func hosts() async throws {
         typealias Host = OrganizationWorkloadIdentityController.HostResponse

@@ -145,7 +145,8 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
         let trustDomain: String?
         /// The root that the certificates chain to. Public by nature.
         let bundlePem: String?
-        /// VMs and sandboxes with certificates turned on.
+        /// VMs and sandboxes with certificates turned on, as far as the caller can
+        /// read them.
         let guests: Int
     }
 
@@ -503,22 +504,26 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
         let domain = try await OrgTrustDomain.query(on: req.db)
             .filter(\.$organizationID == organizationID).filter(\.$phase == .active).first()
 
-        var guests = 0
+        // Counted like the list: only guests the caller can read.
+        var guests: [IAMNode] = []
         if !nodes.projectIDs.isEmpty {
             guests += try await WorkloadRegistration.query(on: req.db)
                 .join(VM.self, on: \WorkloadRegistration.$vm.$id == \VM.$id)
                 .filter(VM.self, \.$project.$id ~~ nodes.projectIDs)
                 .filter(\.$certificateIssuanceEnabled == true)
-                .count()
+                .all().compactMap(\.$vm.id).map { IAMNode(type: .virtualMachine, id: $0) }
             guests += try await WorkloadRegistration.query(on: req.db)
                 .join(Sandbox.self, on: \WorkloadRegistration.$sandbox.$id == \Sandbox.$id)
                 .filter(Sandbox.self, \.$project.$id ~~ nodes.projectIDs)
                 .filter(\.$certificateIssuanceEnabled == true)
-                .count()
+                .all().compactMap(\.$sandbox.id).map { IAMNode(type: .sandbox, id: $0) }
         }
+        let vms = try await req.canFilter("vm:read", on: guests.filter { $0.type == .virtualMachine })
+        let sandboxes = try await req.canFilter("sandbox:read", on: guests.filter { $0.type == .sandbox })
         return IssuerResponse(
             available: !(req.application.guestCertificateAuthority is UnconfiguredCertificateAuthority),
-            trustDomain: domain?.trustDomain, bundlePem: domain?.bundlePEM, guests: guests)
+            trustDomain: domain?.trustDomain, bundlePem: domain?.bundlePEM,
+            guests: vms.count + sandboxes.count)
     }
 
     /// GET /api/workload-identity/hosts, for system administrators: a host can
