@@ -180,7 +180,10 @@ extension FirecrackerSandboxRuntime {
         guard try loadSuspensionRecord(sandboxId: sandboxId)?.guestFence?.blocksWorkloadAdmission != true else {
             throw SandboxSuspensionGuard.GateError.busy
         }
-        guard case .port(let portTarget) = target.kind, let port = UInt16(exactly: portTarget.port), port > 0 else {
+        let ledgerId =
+            managed.guestControlProtocolVersion == SandboxGuestControlProtocol.idlePolicyVersion
+            ? UUID(uuidString: sessionId) : nil
+        guard let request = Self.streamRequest(for: target, ledgerId: ledgerId) else {
             throw SandboxStreamError(.unsupported)
         }
         // As in `startExec`: a stop or delete during the handshake must win.
@@ -190,10 +193,7 @@ extension FirecrackerSandboxRuntime {
             timeout: Self.execConnectTimeout, framing: .lineThenBytes, logger: logger)
         let stream = VsockGuestStream(connection)
         do {
-            let ledgerId =
-                managed.guestControlProtocolVersion == SandboxGuestControlProtocol.idlePolicyVersion
-                ? UUID(uuidString: sessionId) : nil
-            try await Self.connectPort(port, ledgerId: ledgerId, nonce: managed.identityNonce, on: connection)
+            try await Self.startStream(request, nonce: managed.identityNonce, on: connection)
             guard sandboxes[sandboxId]?.execSweepEpoch == sweepEpoch else {
                 throw SandboxRuntimeError.sandboxNotFound(
                     "\(sandboxId) (stopped or deleted while the stream was opening)")
@@ -212,30 +212,45 @@ extension FirecrackerSandboxRuntime {
         await entry.stream.close()
     }
 
-    /// Ask the guest to join `connection` to one of its ports.
-    static func connectPort(
-        _ port: UInt16, ledgerId: UUID?, nonce: String, on connection: VsockConnection
+    private static func streamRequest(
+        for target: SandboxStreamTarget, ledgerId: UUID?
+    ) -> GuestControlProtocol.Request? {
+        switch target.kind {
+        case .port(let target):
+            guard let port = UInt16(exactly: target.port), port > 0 else { return nil }
+            return .connectPort(port, sessionId: ledgerId)
+        case .writeFiles(let target):
+            return .writeFiles(
+                path: target.path, archive: target.archive, mode: target.optionalMode, sessionId: ledgerId)
+        case .readFiles(let target): return .readFiles(path: target.path, sessionId: ledgerId)
+        case nil: return nil
+        }
+    }
+
+    /// Send the line that turns `connection` into a byte stream, and wait until
+    /// it is one.
+    static func startStream(
+        _ request: GuestControlProtocol.Request, nonce: String, on connection: VsockConnection
     ) async throws {
-        let request = GuestControlProtocol.Request.connectPort(port, sessionId: ledgerId)
         try await connection.write(request.encodedLine())
         guard let line = try await nextControlLine(on: connection, timeout: Self.execConnectTimeout) else {
-            throw GuestControlError.malformedResponse("guest closed before connecting to its port")
+            throw GuestControlError.malformedResponse("guest closed before the stream started")
         }
         let response = try GuestControlProtocol.Response.decode(line: line)
         guard response.nonce == nonce else {
             throw GuestControlError.identityMismatch(expected: nonce, got: response.nonce)
         }
         switch response {
-        case .portConnected: return
+        case .portConnected, .transferStarted: return
         case .portUnavailable(_, .refused, _):
-            throw SandboxStreamError(.refused, "Nothing is listening on port \(port) in the sandbox")
+            throw SandboxStreamError(.refused, "Nothing is listening on this port in the sandbox")
         case .portUnavailable(_, .busy, let message): throw SandboxStreamError(.refused, message)
         case .portUnavailable(_, .failed, let message): throw SandboxStreamError(.failed, message)
         case .error:
             // Only a guest that does not know the request answers like this.
             throw SandboxStreamError(
-                .unsupported, "This sandbox was started before port connections existed. Create it again to use them.")
-        default: throw GuestControlError.malformedResponse("expected port_connected, got \(response)")
+                .unsupported, "This sandbox was created before this feature existed. Create it again to use it.")
+        default: throw GuestControlError.malformedResponse("expected a stream, got \(response)")
         }
     }
 

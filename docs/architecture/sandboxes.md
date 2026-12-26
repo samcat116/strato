@@ -447,6 +447,15 @@ determines a connection's role:
   line (output that ended without a trailing newline) instead of holding it
   until teardown. Workload stdin is `/dev/null`.
 
+- **File transfer** (`write_files {path, format, mode?}`, `read_files {path}`,
+  advertised as `file_transfer` in the `pong` capabilities): the guest answers
+  with one `transfer_started` line. After it, both directions carry bytes in
+  length-prefixed chunks, and an empty chunk ends a direction. The guest's
+  bytes start with one JSON line, `content`, `stored` or `failed`, and the
+  contents of a download follow it. The agent passes all of this on unread; the
+  control plane parses the line (`SandboxFileTransferReply`). See
+  [File transfer](#file-transfer).
+
 **What the host will accept.** Guest→host lines are hostile input by
 definition — a trap in the host parser aborts the agent and takes every VM on
 the node with it, not just one tenant's session — so `GuestControlProtocol`
@@ -516,7 +525,7 @@ endpoint.
 
 - `POST /api/sandboxes/:id/exec` — guarded by the `exec` permission (an
   `actionVerbs` entry in `AuthorizationMiddleware`, plus the in-handler check).
-  Requires the sandbox running, placed, its agent socketed to **this replica**,
+  Requires the sandbox running, placed, its agent connected to some replica,
   and the agent at protocol ≥ 8. Returns `201 {sessionId, websocketPath,
   expiresAt, outputMode}`; pending sessions expire unattached after 60s.
   `outputMode` is `raw` by default or `multiplexed` when requested. The latter
@@ -538,15 +547,16 @@ endpoint.
   bridge is present and host vsock preflight passes, so the route returns 503
   instead of minting a session the assigned agent cannot execute.
 
-Like the VM console, interactive guest exec is **single-replica**: the browser WebSocket must
-land on the replica holding the agent socket (`GuestExecSessionManager`
-mirrors `ConsoleSessionManager` and does not forward over the coordination
-RPC channels). Cross-replica stream forwarding is future work for both
-tunnels; the POST fails fast with 503 when the agent is socketed elsewhere.
-The recorded `actions/run` path has no browser stream and is not subject to
-that attachment constraint: PostgreSQL owns its operation, and the agent can
-re-offer its authoritative result to whichever replica holds the successor
-socket.
+Exec works through **any replica** (STR-316): the POST, the WebSocket, and the
+agent's socket may each be on a different one. A minted session is shared for
+its 60 seconds, and `AgentSessionRelay` carries the live session to the replica
+that holds the agent socket; see
+[live sessions across replicas](./multi-replica.md#live-sessions-across-replicas).
+The POST answers 503 only when no replica holds that socket. The VM console is
+still single-replica: its WebSocket must land on the replica holding the agent
+socket. The recorded `actions/run` path has no browser stream: PostgreSQL owns
+its operation, and the agent can re-offer its authoritative result to whichever
+replica holds the successor socket.
 
 The frontend's sandbox detail page has Terminal and Logs tabs mirroring the
 VM page — the terminal drives exec sessions (default `/bin/sh`, PTY, resize
@@ -561,6 +571,54 @@ missing-agent and nonresponding-agent errors provide recovery guidance through
 Console. Enabling the channel does not prove that the daemon is installed or
 reachable. Interactive exec remains separate from recorded commands authorized
 by `vm:runCommand`.
+
+### File transfer
+
+`PUT` and `GET /api/sandboxes/:id/files?path=/absolute/path` move a file or a
+whole directory with one HTTP request and without an exec session (STR-314).
+They need no program in the image, not even `tar` or a shell.
+
+| | Request | Answer |
+| --- | --- | --- |
+| Upload a file | `PUT`, any content type, optional `mode=0755` | `{path, type, sizeBytes, sha256, entries}` |
+| Upload a directory | `PUT` with `Content-Type: application/x-tar` | the same |
+| Download a file | `GET` | the bytes, with `Content-Length` and `X-File-Mode` |
+| Download a directory | `GET` | `application/x-tar`, paths relative to the directory |
+
+- **Permission.** Both need `sandbox:exec`, because whoever can run commands
+  can already read and write files.
+- **Ownership.** PID 1 does each transfer in a child process with the workload's
+  uid, gid and groups, so the guest's kernel decides what it may touch.
+- **Archives stay in their directory.** An entry with an absolute path, `..`,
+  or a way out through a symbolic link is refused.
+- **What a directory contains.** Modes, times, symbolic and hard links are kept,
+  the latter up to a few ten thousand files, and as separate copies beyond that.
+  Other mounted file systems are included, except the kernel's own, such as
+  `/proc` and `/sys`. Sockets, pipes and devices are left out in both directions,
+  and so is a file that disappears while its directory is being read.
+- **Mode of the directory itself.** A new directory gets the mode of the
+  archive's `.` entry, which `tar -C directory -c .` writes, and one that was
+  there keeps its own. A download has the mode in `X-File-Mode`.
+- **Failures are never silent.** A single file is written beside its target and
+  renamed once it has arrived whole. An archive that fails partway leaves what it
+  had unpacked, and the request fails. A download checks that it can open
+  everything before it answers, so a missing or unreadable file has a proper
+  status. If it breaks later, the HTTP connection is cut off, which clients
+  report as an incomplete transfer.
+- **Readiness.** A suspended sandbox is woken. It and a starting sandbox answer
+  `503` with `Retry-After`, which `curl --retry` obeys. This differs from exec's
+  `202`, which would look like a finished download.
+- **Limits.** 2 GiB per transfer (`SANDBOX_FILE_TRANSFER_MAX_BYTES`), 60 seconds
+  without progress, 30 minutes in total, and 8 transfers at once per sandbox and
+  control-plane replica. Nothing is buffered beyond a stream's window, so a
+  slow end slows the other one down. A reverse proxy in front of the control
+  plane must not buffer these requests, or the limits start only once it has the
+  whole upload. The Compose deployment's nginx is set up for that.
+
+Between the control plane and the agent, the bytes travel in the same stream
+messages as connections to sandbox ports, with the targets `write_files` and
+`read_files`. An agent advertises them as `sandbox/files-v1`. A sandbox keeps the guest program it was created with, so
+one from before this feature answers `501` and must be created again.
 
 The CLI uses the same exchange: `sandbox exec` selects multiplexed non-PTY
 output and preserves remote exit status, while `sandbox attach` selects raw PTY

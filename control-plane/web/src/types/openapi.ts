@@ -1043,6 +1043,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sandboxes/{sandboxID}/files": {
+        parameters: {
+            query: {
+                /** @description An absolute path in the sandbox. */
+                path: string;
+            };
+            header?: never;
+            path: {
+                /** @description The sandbox's id. */
+                sandboxID: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Download a file or a directory from a sandbox
+         * @description Answers with the bytes of a file, or with a tar archive of a directory's contents, whose paths are relative to that directory. Reads as the workload's user. A transfer that breaks after it has started ends the connection early, so a complete response is a complete download. Requires `sandbox:exec`, needs no exec session, and counts as activity. A suspended sandbox is woken, and the answer is `503` with `Retry-After` until it runs.
+         */
+        get: operations["downloadSandboxFiles"];
+        /**
+         * Upload a file or a directory to a sandbox
+         * @description Stores the request body as one file, replacing any file that is there, or unpacks it into the directory `path` if its content type is `application/x-tar`. Missing directories are made. An archive is added to what the directory holds, and it can't write outside it. Files belong to the workload's user, whose permissions apply. A single file appears at its path only once it has arrived whole. An archive that fails partway leaves what was already unpacked. Requires `sandbox:exec`, needs no exec session, and counts as activity. A suspended sandbox is woken, and the answer is `503` with `Retry-After` until it runs. The size limit is 2 GiB unless the operator changed it.
+         */
+        put: operations["uploadSandboxFiles"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sandboxes/{sandboxID}/status": {
         parameters: {
             query?: never;
@@ -7175,6 +7205,20 @@ export interface components {
             expiresAt: string;
             /** @description The selected output framing. Missing means a legacy server using raw framing; multiplexed CLI exec must fail closed in that case. */
             outputMode?: components["schemas"]["GuestExecOutputMode"];
+        };
+        SandboxFileUpload: {
+            path: string;
+            /** @enum {string} */
+            type: "file" | "directory";
+            /**
+             * Format: int64
+             * @description Bytes of the request body.
+             */
+            sizeBytes: number;
+            /** @description SHA-256 of the request body, in lowercase hex. */
+            sha256: string;
+            /** @description Files, directories and links that the upload made. */
+            entries: number;
         };
         UpdateSandboxRequest: {
             name?: string;
@@ -14057,6 +14101,244 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+        };
+    };
+    downloadSandboxFiles: {
+        parameters: {
+            query: {
+                /** @description An absolute path in the sandbox. */
+                path: string;
+            };
+            header?: never;
+            path: {
+                /** @description The sandbox's id. */
+                sandboxID: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file, or an archive of the directory. */
+            200: {
+                headers: {
+                    /** @description Octal permission bits of the file or directory, such as `0644`. */
+                    "X-File-Mode"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                    "application/x-tar": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description The caller lacks `sandbox:exec`, or the workload's user can't access the path. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sandbox or the path was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sandbox is not running, or something of another type is at the path. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            413: components["responses"]["PayloadTooLarge"];
+            /** @description The sandbox already has as many transfers as it may have at once. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before trying again. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sandbox's host or its guest is too old to transfer files. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The transfer failed in the sandbox or on the way to it. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sandbox can't be reached, or it is starting or waking up. In the latter case there is a `Retry-After` header. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before trying again. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The transfer stalled or took too long. */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    uploadSandboxFiles: {
+        parameters: {
+            query: {
+                /** @description An absolute path in the sandbox. */
+                path: string;
+                /** @description Octal permission bits of a single file, such as `0755`. Not allowed with an archive, which has its own. */
+                mode?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The sandbox's id. */
+                sandboxID: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+                "application/x-tar": string;
+            };
+        };
+        responses: {
+            /** @description Everything was stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxFileUpload"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description The caller lacks `sandbox:exec`, or the workload's user can't access the path. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sandbox or the path was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sandbox is not running, or something of another type is at the path. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            413: components["responses"]["PayloadTooLarge"];
+            /** @description The body is not a tar archive that can be unpacked. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sandbox already has as many transfers as it may have at once. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before trying again. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sandbox's host or its guest is too old to transfer files. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The transfer failed in the sandbox or on the way to it. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sandbox can't be reached, or it is starting or waking up. In the latter case there is a `Retry-After` header. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before trying again. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The transfer stalled or took too long. */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sandbox's disk is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     getSandboxStatus: {

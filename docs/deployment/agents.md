@@ -912,6 +912,7 @@ Control-plane environment reference:
 | `KEY_SERVICE_ADDRESS`, `KEY_SERVICE_SECRET`, `KEY_SERVICE_CA_CERT_PATH` | The [key service](/deployment/key-service) that signs guest certificates. Compose and the Helm chart set these. | unset (certificates can't be turned on) |
 | `GUEST_CERTIFICATE_TTL` | Lifetime of a VM's certificate in seconds, 300 to 86400. Hosts renew at half of it. | `3600` |
 | `GUEST_SANDBOX_CERTIFICATE_TTL` | The same for a sandbox. Shorter, because a checkpoint can't be forked until the certificates in its memory have expired. | `900` |
+| `SANDBOX_FILE_TRANSFER_MAX_BYTES` | Largest upload to or download from a sandbox in one [file transfer](/architecture/sandboxes#file-transfer), in bytes. A proxy in front of the control plane may have its own limit. | `2147483648` |
 
 ### Connectivity (remote nodes)
 

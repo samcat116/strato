@@ -11,6 +11,9 @@ import Vapor
 /// What a server inside the simulated sandbox does with one connection.
 typealias SimulatedServer = @Sendable (FlowControlledStream) async throws -> Void
 
+/// What the simulated sandbox does with a file transfer.
+typealias SimulatedFiles = @Sendable (SandboxStreamTarget, FlowControlledStream) async throws -> Void
+
 /// A running control plane with an agent connected to it over a real socket.
 /// The agent answers streams to one sandbox from `servers`, by port.
 struct SandboxStreamFixture {
@@ -28,7 +31,7 @@ struct SandboxStreamFixture {
     func sandboxID() throws -> String { try sandbox.requireID().uuidString.lowercased() }
 
     static func run(
-        servers: [UInt16: SimulatedServer], capabilities: [String]? = nil,
+        servers: [UInt16: SimulatedServer], files: SimulatedFiles? = nil, capabilities: [String]? = nil,
         _ test: (SandboxStreamFixture) async throws -> Void
     ) async throws {
         try await withTestApp { app in
@@ -36,7 +39,8 @@ struct SandboxStreamFixture {
             var agent: SimulatedStreamAgent?
             do {
                 let port = try #require(app.http.server.shared.localAddress?.port)
-                let fixture = try await prepare(app, port: port, servers: servers, capabilities: capabilities)
+                let fixture = try await prepare(
+                    app, port: port, servers: servers, files: files, capabilities: capabilities)
                 agent = fixture.agent
                 try await test(fixture)
             } catch {
@@ -48,7 +52,8 @@ struct SandboxStreamFixture {
     }
 
     private static func prepare(
-        _ app: Application, port: Int, servers: [UInt16: SimulatedServer], capabilities: [String]?
+        _ app: Application, port: Int, servers: [UInt16: SimulatedServer], files: SimulatedFiles?,
+        capabilities: [String]?
     ) async throws -> SandboxStreamFixture {
         app.spireService = SPIREService(
             config: SPIREServiceConfig(enabled: true, trustDomain: "strato.local"),
@@ -64,7 +69,7 @@ struct SandboxStreamFixture {
         ).save(on: app.db)
 
         let agent = try await SimulatedStreamAgent.connect(
-            name: name, port: port, servers: servers, capabilities: capabilities, on: app.eventLoopGroup)
+            name: name, port: port, servers: servers, files: files, capabilities: capabilities, on: app.eventLoopGroup)
         let registered = try #require(try await Agent.query(on: app.db).filter(\.$name == name).first())
 
         let project = try await builder.createProject(
@@ -100,20 +105,22 @@ struct SandboxStreamFixture {
 actor SimulatedStreamAgent {
     private let websocket: WebSocket
     private let servers: [UInt16: SimulatedServer]
+    private let files: SimulatedFiles?
     private var streams: [String: FlowControlledStream] = [:]
     /// Close messages the control plane sent.
     private(set) var closed: [String] = []
 
-    private init(websocket: WebSocket, servers: [UInt16: SimulatedServer]) {
+    private init(websocket: WebSocket, servers: [UInt16: SimulatedServer], files: SimulatedFiles?) {
         self.websocket = websocket
         self.servers = servers
+        self.files = files
     }
 
     var openStreams: Int { streams.count }
 
     static func connect(
-        name: String, port: Int, servers: [UInt16: SimulatedServer], capabilities: [String]?,
-        on group: any EventLoopGroup
+        name: String, port: Int, servers: [UInt16: SimulatedServer], files: SimulatedFiles?,
+        capabilities: [String]?, on group: any EventLoopGroup
     ) async throws -> SimulatedStreamAgent {
         let (frames, queue) = AsyncStream.makeStream(of: Data.self)
         let websocket = try await withCheckedThrowingContinuation { continuation in
@@ -127,7 +134,7 @@ actor SimulatedStreamAgent {
                 continuation.resume(returning: websocket)
             }.whenFailure { continuation.resume(throwing: $0) }
         }
-        let agent = SimulatedStreamAgent(websocket: websocket, servers: servers)
+        let agent = SimulatedStreamAgent(websocket: websocket, servers: servers, files: files)
         try await agent.send(
             AgentRegisterMessage(
                 agentId: name, hostname: "test-host", version: "1.0.0",
@@ -187,7 +194,14 @@ actor SimulatedStreamAgent {
 
     private func open(_ message: SandboxStreamOpenMessage) async throws {
         let id = message.sessionID
-        guard let serve = servers[UInt16(message.target.port.port)] else {
+        let target = message.target
+        var serve: SimulatedServer?
+        if case .port(let port) = target.kind {
+            serve = servers[UInt16(port.port)]
+        } else if let files {
+            serve = { stream in try await files(target, stream) }
+        }
+        guard let serve else {
             try await send(
                 SandboxStreamCloseMessage(sessionID: id, reason: .refused, detail: "Nothing is listening on the port"))
             return

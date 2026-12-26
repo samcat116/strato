@@ -183,12 +183,55 @@ strato sandbox snapshot list <sandbox-id>
 strato sandbox snapshot delete <sandbox-id> <snapshot-id>
 ```
 
+`fork` starts new sandboxes from a snapshot, for example one per attempt at a
+task. Variables given with `--env` reach the commands run in the forks:
+
+```bash
+strato sandbox fork --count 4 --name attempt --env TASK=fix-login -o json <sandbox-id> <snapshot-id>
+```
+
 To open a server that runs in the sandbox, forward its port to your computer
 and use `http://localhost:3000` there:
 
 ```bash
 strato sandbox forward <sandbox-id> 3000
 ```
+
+### Move files
+
+`strato sandbox cp` copies a file or a directory into or out of a running
+sandbox. A destination that ends in a slash gets the source's name:
+
+```bash
+strato sandbox cp ./my-project <sandbox-id>:/workspace     # its contents go into /workspace
+strato sandbox cp ./run.sh <sandbox-id>:/workspace/        # makes /workspace/run.sh
+strato sandbox cp -o json <sandbox-id>:/workspace/fix.patch .
+```
+
+It is one HTTP call underneath, so a script or an agent harness needs neither
+the CLI nor a shell in the sandbox. Use an API key that may run commands in the
+sandbox:
+
+```bash
+files=https://strato.example.com/api/sandboxes/<sandbox-id>/files
+
+# Upload a directory, then a single file
+tar -C ./my-project -cf - . | curl --fail -T - -H "Authorization: Bearer $STRATO_API_KEY" \
+  -H "Content-Type: application/x-tar" "$files?path=/workspace"
+curl --fail -T run.sh -H "Authorization: Bearer $STRATO_API_KEY" "$files?path=/workspace/run.sh&mode=0755"
+
+# Download a file, then a directory
+curl --fail --retry 10 -o fix.patch -H "Authorization: Bearer $STRATO_API_KEY" "$files?path=/workspace/fix.patch"
+curl --fail -H "Authorization: Bearer $STRATO_API_KEY" "$files?path=/workspace/dist" | tar -xf - -C ./dist
+```
+
+The files belong to the user that the sandbox's image runs as, and that user's
+permissions apply. A suspended sandbox is woken by the first request, which
+answers `503` until the sandbox runs; `--retry` waits for it. Limits and errors
+are described in [File transfer](/architecture/sandboxes#file-transfer).
+
+Unpack what a sandbox sends into a new directory, because `tar` may follow links
+that an earlier archive left there. `strato sandbox cp` takes care of that.
 
 ## Add a hypervisor
 
