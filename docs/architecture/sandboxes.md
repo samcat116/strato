@@ -219,7 +219,11 @@ miss rather than allowing it to serve or remove a replacement entry. The image
 config's execution parameters (entrypoint/cmd/env/workdir/user) are staged as
 `config.json` beside `rootfs.ext4` — the rootfs stays a pristine container
 filesystem; the config travels into the guest on the config drive described
-below. Host prerequisites: gzip (and zstd for zstd layers) and e2fsprogs;
+below. An image's `User` may be a name, and only the image's own `/etc/passwd`
+and `/etc/group` say what it stands for, so `OCIImageUser` looks it up in the
+unpacked tree and stages `uid:gid` plus the user's supplementary groups. The
+rules are Docker's, and a user or group that the image doesn't have fails the
+create by name. The guest therefore accepts numbers only. Host prerequisites: gzip (and zstd for zstd layers) and e2fsprogs;
 sync-delivered registry credentials are used per pull and never persisted.
 
 ### Guest image and boot
@@ -265,6 +269,10 @@ container image pristine and lets the workload launch without waiting on the
 host to connect vsock. The host always stamps schema v2, including the sandbox
 identity and nonce, and the guest accepts exactly schema v2. Older drives are
 inventory artifacts: they must be recreated rather than partially interpreted.
+
+Supplementary groups travel as `SupplementaryGroups` inside the image config. A
+guest image older than that field ignores it and runs the workload with its
+primary group alone.
 
 **vsock control surface.** The init serves newline-delimited JSON on a guest
 vsock port (default 1024). The v1 surface is health + exit only: `ping` →

@@ -114,7 +114,8 @@ public struct SandboxConfigDrive: Codable, Equatable, Sendable {
                 entrypoint: guestConfig.entrypoint,
                 cmd: guestConfig.cmd,
                 workingDir: guestConfig.workingDir ?? "",
-                user: guestConfig.user ?? ""),
+                user: guestConfig.user ?? "",
+                supplementaryGroups: guestConfig.supplementaryGroups),
             overrides: ProcessOverrides(
                 entrypoint: spec.optionalEntrypoint?.values,
                 cmd: spec.optionalCmd?.values,
@@ -303,13 +304,20 @@ public struct SandboxConfigDrive: Codable, Equatable, Sendable {
         public let cmd: [String]
         public let workingDir: String
         public let user: String
+        /// The user's groups besides its primary one. Encoded only when there
+        /// are any; guests older than the field ignore it.
+        public let supplementaryGroups: [UInt32]?
 
-        public init(env: [String], entrypoint: [String], cmd: [String], workingDir: String, user: String) {
+        public init(
+            env: [String], entrypoint: [String], cmd: [String], workingDir: String, user: String,
+            supplementaryGroups: [UInt32]? = nil
+        ) {
             self.env = env
             self.entrypoint = entrypoint
             self.cmd = cmd
             self.workingDir = workingDir
             self.user = user
+            self.supplementaryGroups = supplementaryGroups.flatMap { $0.isEmpty ? nil : $0 }
         }
 
         enum CodingKeys: String, CodingKey {
@@ -318,6 +326,7 @@ public struct SandboxConfigDrive: Codable, Equatable, Sendable {
             case cmd = "Cmd"
             case workingDir = "WorkingDir"
             case user = "User"
+            case supplementaryGroups = "SupplementaryGroups"
         }
     }
 

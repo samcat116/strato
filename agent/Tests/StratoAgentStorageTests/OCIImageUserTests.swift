@@ -1,0 +1,68 @@
+import Testing
+
+@testable import StratoAgentCore
+
+@Suite("OCI image user")
+struct OCIImageUserTests {
+    private static let passwd = """
+        root:x:0:0:root:/root:/bin/sh
+        # a comment
+        broken:x:notanumber:5::/:/bin/sh
+        node:x:1000:1000:Node,,,:/home/node:/bin/bash
+
+        curl_user:x:100:101:Linux User,,,:/home/curl_user:/sbin/nologin
+        node:x:7:7::/:/bin/sh
+        4242:x:55:56::/:/bin/sh
+        """
+    private static let group = """
+        root:x:0:root
+        node:x:1000:
+        sudo:x:27:other,node
+        docker:x:999:node
+        dup:x:27:node
+        curl_group:x:101:curl_user
+        short
+        """
+
+    private func resolve(_ spec: String, passwd: String = passwd, group: String = group) throws -> OCIImageUser {
+        try OCIImageUser(spec: spec, passwd: passwd, group: group)
+    }
+
+    @Test(
+        "resolves like Docker",
+        arguments: [
+            ("", 0, 0, []),
+            ("root", 0, 0, []),
+            ("node", 1000, 1000, [27, 999]),
+            ("1000", 1000, 1000, [27, 999]),
+            ("node:", 1000, 1000, [27, 999]),
+            ("curl_user", 100, 101, []),
+            ("curl_user:sudo", 100, 27, []),
+            ("node:5000", 1000, 5000, []),
+            ("1234", 1234, 0, []),
+            ("1234:1234", 1234, 1234, []),
+            (":node", 0, 1000, []),
+            ("4242", 55, 56, []),
+        ] as [(String, UInt32, UInt32, [UInt32])])
+    func resolves(spec: String, uid: UInt32, gid: UInt32, groups: [UInt32]) throws {
+        let user = try resolve(spec)
+        #expect(user.uid == uid)
+        #expect(user.gid == gid)
+        #expect(user.supplementaryGroups == groups)
+    }
+
+    @Test("an image without account files still runs as numbers")
+    func noAccountFiles() throws {
+        #expect(try resolve("65532:65532", passwd: "", group: "").gid == 65532)
+        #expect(try resolve("", passwd: "", group: "").uid == 0)
+    }
+
+    @Test("names what the image doesn't have")
+    func unknownNames() {
+        #expect(throws: OCIImageUser.LookupError.unknownUser("broken")) { try resolve("broken") }
+        #expect(throws: OCIImageUser.LookupError.unknownUser("nobody")) { try resolve("nobody:node") }
+        #expect(throws: OCIImageUser.LookupError.unknownGroup("nogroup")) { try resolve("node:nogroup") }
+        #expect(throws: OCIImageUser.LookupError.unknownUser("4294967295")) { try resolve("4294967295") }
+        #expect(throws: OCIImageUser.LookupError.unknownUser("-1")) { try resolve("-1") }
+    }
+}

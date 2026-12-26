@@ -32,7 +32,8 @@ public struct MaterializedRootfs: Sendable {
 ///     resolve manifest (index → this host's platform)
 ///     → cache hit? done
 ///     → free-space precheck → fetch config + layers (digest-verified)
-///     → flatten layers (whiteouts applied) → stage config.json
+///     → flatten layers (whiteouts applied) → look up the image's user
+///     → stage config.json
 ///     → mkfs.ext4 -d → publish atomically into the cache
 ///
 /// Concurrent requests for the same image coalesce onto one in-flight
@@ -220,7 +221,6 @@ public actor SandboxImageService {
         else {
             throw OCIError.malformedResponse(detail: "undecodable image config for \(ref.repository)")
         }
-        let guestConfig = SandboxGuestConfig(imageConfig: imageConfig)
 
         // Fetch → decompress → apply, layer by layer, deleting intermediates
         // eagerly so peak disk usage stays near the largest layer, not the
@@ -250,6 +250,9 @@ public actor SandboxImageService {
                 try? FileManager.default.removeItem(atPath: tarPath)
             }
         }
+        let guestConfig = try SandboxGuestConfig(imageConfig: imageConfig).resolvingUser(
+            passwd: flattener.text(ofFile: "etc/passwd") ?? "",
+            group: flattener.text(ofFile: "etc/group") ?? "")
         try flattener.finalize()
 
         // Pulls retain their source-specific credentials and failures. Only
@@ -306,14 +309,16 @@ public actor SandboxImageService {
     }
 
     /// Cache lookup that also revalidates the staged config; an entry whose
-    /// config no longer decodes is invalidated so the caller re-pulls.
+    /// config no longer decodes, or whose user an older agent didn't look up,
+    /// is invalidated so the caller re-pulls.
     private func cachedRootfs(manifestDigest: String) async -> MaterializedRootfs? {
         guard let cached = await cache.lookup(manifestDigest: manifestDigest) else { return nil }
         guard let data = FileManager.default.contents(atPath: cached.configPath),
-            let guestConfig = try? JSONDecoder().decode(SandboxGuestConfig.self, from: data)
+            let guestConfig = try? JSONDecoder().decode(SandboxGuestConfig.self, from: data),
+            guestConfig.hasResolvedUser
         else {
             logger.warning(
-                "Invalidating cached rootfs with undecodable guest config",
+                "Invalidating cached rootfs with unusable guest config",
                 metadata: ["digest": .string(manifestDigest)])
             await cache.invalidate(manifestDigest: manifestDigest)
             return nil

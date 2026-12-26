@@ -53,6 +53,20 @@ struct SandboxConfigDriveTests {
         #expect(imageConfig["Env"] as? [String] == ["PATH=/usr/bin", "FOO=bar"])
         #expect(imageConfig["WorkingDir"] as? String == "/app")
         #expect(imageConfig["User"] as? String == "1000:2000")
+        #expect(imageConfig["SupplementaryGroups"] == nil)
+    }
+
+    @Test("sends the image user's further groups")
+    func encodesSupplementaryGroups() throws {
+        let drive = SandboxConfigDrive(
+            sandboxId: "sb-1", identityNonce: "nonce-1",
+            guestConfig: SandboxGuestConfig(
+                entrypoint: [], cmd: ["/bin/true"], env: [], workingDir: nil, user: "100:101",
+                supplementaryGroups: [27, 999]),
+            spec: spec())
+        let obj = try #require(try JSONSerialization.jsonObject(with: drive.encoded()) as? [String: Any])
+        let imageConfig = try #require(obj["image_config"] as? [String: Any])
+        #expect(imageConfig["SupplementaryGroups"] as? [Int] == [27, 999])
     }
 
     /// Spec overrides ride in `overrides`, so the guest performs the OCI merge.

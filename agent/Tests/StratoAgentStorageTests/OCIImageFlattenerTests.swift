@@ -50,6 +50,28 @@ struct OCIImageFlattenerTests {
         #expect(contents(root + "/etc/keep") == "kept")
     }
 
+    @Test("reads a file the image ships without leaving the image")
+    func readsImageFiles() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try Data("host".utf8).write(to: URL(fileURLWithPath: dir + "/passwd"))
+
+        var layer = TarTestBuilder()
+        layer.addDirectory("etc")
+        layer.addDirectory("nix")
+        layer.addFile("nix/passwd", content: Data("image".utf8))
+        layer.addSymlink("etc/passwd", target: "/nix/passwd")
+        layer.addSymlink("etc/group", target: "../../passwd")
+        let flattener = try OCIImageFlattener(
+            rootPath: dir + "/root", logger: Logger(label: "test"), applyOwnership: false)
+        try flattener.apply(layerTarPath: writeLayer(layer, in: dir, name: "layer.tar"))
+
+        #expect(try flattener.text(ofFile: "etc/passwd") == "image")
+        #expect(try flattener.text(ofFile: "etc/group") == nil)
+        #expect(try flattener.text(ofFile: "etc/shadow") == nil)
+        #expect(try flattener.text(ofFile: "etc") == nil)
+    }
+
     @Test("ENOSPC while writing a layer is a blocked disk-space failure")
     func writeENOSPC() throws {
         let dir = try makeTempDir()
