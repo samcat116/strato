@@ -719,25 +719,33 @@ public enum ProcessRunner {
     }
 
     /// A one-shot latch bridging `Process.terminationHandler` to async. Safe
-    /// against every ordering: the handler may fire before, during, or after
-    /// `wait()` suspends. `wait()` uses a bare continuation with no
-    /// cancellation handler, so a cancelled caller still waits for the signal.
-    private final class ExitLatch: Sendable {
+    /// against every ordering: the handler may fire before, during, or after a
+    /// wait suspends. The waits use bare continuations with no cancellation
+    /// handler, so a cancelled caller still waits for the signal.
+    final class ExitLatch: Sendable {
+        private struct Waiter {
+            let continuation: CheckedContinuation<Bool, Never>
+            var timer: Task<Void, Never>?
+        }
+
         private struct State {
             var signaled = false
-            var continuation: CheckedContinuation<Void, Never>?
+            var nextID: UInt64 = 0
+            var waiters: [UInt64: Waiter] = [:]
         }
 
         private let state = Mutex(State())
 
         func signal() {
-            let waiter = state.withLock { state -> CheckedContinuation<Void, Never>? in
+            let waiters = state.withLock { state in
                 state.signaled = true
-                let waiter = state.continuation
-                state.continuation = nil
-                return waiter
+                defer { state.waiters = [:] }
+                return state.waiters
             }
-            waiter?.resume()
+            for waiter in waiters.values {
+                waiter.timer?.cancel()
+                waiter.continuation.resume(returning: true)
+            }
         }
 
         /// Whether the child has already exited, for the timeout watchdog's
@@ -746,27 +754,45 @@ public enum ProcessRunner {
             state.withLock(\.signaled)
         }
 
-        /// Bounded wait for the signal, for the timed-out path only. Polling
-        /// rather than a second continuation: the latch holds exactly one
-        /// waiter, and a raced-and-abandoned continuation would leak.
+        /// Waits for the signal for at most `budget`, and returns whether it
+        /// came. Every command with a timeout ends in this wait, usually a
+        /// moment before the termination handler fires, so it has to wake on
+        /// the signal: polling would add its interval to each command.
         func wait(upTo budget: Duration) async -> Bool {
-            let deadline = ContinuousClock.now + budget
-            while ContinuousClock.now < deadline {
-                if isSignaled { return true }
-                try? await Task.sleep(for: .milliseconds(50))
+            guard budget > .zero else { return isSignaled }
+            return await withCheckedContinuation { continuation in
+                guard let id = register(continuation) else { return }
+                // Unstructured, so a cancelled caller keeps its whole budget.
+                let timer = Task.detached { [self] in
+                    guard (try? await Task.sleep(for: budget)) != nil else { return }
+                    let waiter = state.withLock { $0.waiters.removeValue(forKey: id) }
+                    waiter?.continuation.resume(returning: false)
+                }
+                let isWaiting = state.withLock { state in
+                    state.waiters[id]?.timer = timer
+                    return state.waiters[id] != nil
+                }
+                if !isWaiting { timer.cancel() }
             }
-            return isSignaled
         }
 
         func wait() async {
-            await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
-                let shouldResume = state.withLock { state -> Bool in
-                    if state.signaled { return true }
-                    state.continuation = waiter
-                    return false
-                }
-                if shouldResume { waiter.resume() }
+            _ = await withCheckedContinuation { continuation in
+                _ = register(continuation)
             }
+        }
+
+        /// Adds a waiter, or resumes it at once when the signal already came
+        /// and returns nil.
+        private func register(_ continuation: CheckedContinuation<Bool, Never>) -> UInt64? {
+            let id = state.withLock { state -> UInt64? in
+                guard !state.signaled else { return nil }
+                state.nextID += 1
+                state.waiters[state.nextID] = Waiter(continuation: continuation)
+                return state.nextID
+            }
+            if id == nil { continuation.resume(returning: true) }
+            return id
         }
     }
 

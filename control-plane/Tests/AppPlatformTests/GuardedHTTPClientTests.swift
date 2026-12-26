@@ -1,5 +1,6 @@
 import NIOConcurrencyHelpers
 import NIOCore
+import NIOPosix
 import Testing
 import Vapor
 
@@ -21,9 +22,17 @@ import Vapor
 /// the same port is refused rather than silently succeeding.
 @Suite("Guarded HTTP Client", .serialized)
 struct GuardedHTTPClientTests {
-    /// An origin server on `127.0.0.1` that counts the requests that actually
+    private static func hasIPv6Loopback() async -> Bool {
+        let bootstrap = ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+        guard let channel = try? await bootstrap.bind(host: "::1", port: 0).get() else { return false }
+        try? await channel.close()
+        return true
+    }
+
+    /// An origin server on `address` that counts the requests that actually
     /// reached it, plus a second bare application to host the client under test.
     private func withOrigin(
+        on address: String = "127.0.0.1",
         _ test: (Application, Int, NIOLockedValueBox<Int>) async throws -> Void
     ) async throws {
         var env = Environment.testing
@@ -36,7 +45,7 @@ struct GuardedHTTPClientTests {
             hits.withLockedValue { $0 += 1 }
             return "pong"
         }
-        try await origin.server.start(address: .hostname("127.0.0.1", port: 0))
+        try await origin.server.start(address: .hostname(address, port: 0))
 
         let app = try await Application.make(env)
         app.logger.logLevel = .error
@@ -118,6 +127,45 @@ struct GuardedHTTPClientTests {
             #expect(response.status == .ok)
             #expect(response.body.map { String(buffer: $0) } == "pong")
             #expect(hits.withLockedValue { $0 } == 1)
+        }
+    }
+
+    /// A network without IPv4 drops packets instead of refusing them, and the
+    /// resolver lists every IPv4 address before the first IPv6 one. Trying them
+    /// in that order takes five seconds each, longer than a caller waits for a
+    /// registry. `192.0.2.0/24` is reserved for documentation, so nothing
+    /// answers there.
+    @Test(
+        "Unreachable IPv4 addresses do not delay a host that also has IPv6",
+        .enabled("needs an IPv6 loopback address") { await GuardedHTTPClientTests.hasIPv6Loopback() })
+    func racesAddressFamilies() async throws {
+        try await withOrigin(on: "::1") { app, port, hits in
+            app.guardedHTTPClient = GuardedHTTPClient(
+                app: app, validator: { _ in ["192.0.2.1", "192.0.2.2", "192.0.2.3", "::1"] })
+
+            var response: ClientResponse?
+            let elapsed = try await ContinuousClock().measure {
+                response = try await app.guardedHTTPClient.send(self.get("http://localhost:\(port)/ping"))
+            }
+
+            #expect(response?.status == .ok)
+            #expect(hits.withLockedValue { $0 } == 1)
+            #expect(elapsed < .seconds(4))
+        }
+    }
+
+    /// Racing must not widen the pin: with both families approved and neither
+    /// listening, the fetch fails instead of finding the origin by name.
+    @Test("Racing only connects to approved addresses")
+    func racingStaysOnApprovedAddresses() async throws {
+        try await withOrigin { app, port, hits in
+            app.guardedHTTPClient = GuardedHTTPClient(
+                app: app, validator: { _ in ["127.0.0.2", "::1"] })
+
+            await #expect(throws: (any Error).self) {
+                try await app.guardedHTTPClient.send(self.get("http://localhost:\(port)/ping"))
+            }
+            #expect(hits.withLockedValue { $0 } == 0)
         }
     }
 

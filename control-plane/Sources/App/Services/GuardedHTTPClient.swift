@@ -197,6 +197,7 @@ final class GuardedHTTPClient: Sendable {
         /// Lowercased host — the `dnsOverride` key, matched against the host
         /// AsyncHTTPClient parses out of `requestURL`.
         let host: String
+        let port: Int
         /// Addresses the guard approved, in resolution order.
         let approvedAddresses: [String]
         /// Whether the host is already an IP literal.
@@ -270,6 +271,7 @@ final class GuardedHTTPClient: Sendable {
         return Target(
             requestURL: normalized.absoluteString,
             host: lowercasedHost,
+            port: normalized.port ?? (normalized.scheme?.lowercased() == "http" ? 80 : 443),
             approvedAddresses: approvedAddresses,
             hostIsIPLiteral: hostIsIPLiteral)
     }
@@ -311,7 +313,8 @@ final class GuardedHTTPClient: Sendable {
         _ body: (HTTPClient) async throws -> T
     ) async throws -> T {
         var lastError: Error?
-        for (index, address) in target.approvedAddresses.enumerated() {
+        let approvedAddresses = await addressesWithReachableFirst(target)
+        for (index, address) in approvedAddresses.enumerated() {
             var configuration = HTTPClient.Configuration()
             // A transient client must not reintroduce redirect-following, which
             // would defeat the validation of the final destination.
@@ -333,7 +336,7 @@ final class GuardedHTTPClient: Sendable {
                 return value
             } catch {
                 await shutdown(client, host: target.host)
-                let hasAnotherAddress = index + 1 < target.approvedAddresses.count
+                let hasAnotherAddress = index + 1 < approvedAddresses.count
                 guard hasAnotherAddress, Self.isConnectionFailure(error) else { throw error }
                 app.logger.debug(
                     "Guarded fetch could not connect to an approved address; trying the next",
@@ -348,6 +351,67 @@ final class GuardedHTTPClient: Sendable {
         throw lastError
             ?? SSRFGuard.BlockedHostError(
                 reason: "No approved address for host '\(target.host)'")
+    }
+
+    /// The approved addresses, led by one that accepts connections, for a host
+    /// that has both IPv4 and IPv6 addresses.
+    ///
+    /// The resolver lists every address of one family before the other. On a
+    /// network where only the second family works, trying them in that order
+    /// costs `connectTimeout` for each address of the first: 40 seconds for a
+    /// registry with eight of them, which is longer than any caller waits. So
+    /// race the families the way NIO does for a client that is not pinned
+    /// (RFC 8305), over the approved addresses only, and pin to the winner. The
+    /// price is one more TCP handshake.
+    private func addressesWithReachableFirst(_ target: Target) async -> [String] {
+        let addresses = target.approvedAddresses
+        guard let resolver = ApprovedAddressResolver(addresses, port: target.port, on: app.eventLoopGroup.next()),
+            !resolver.ipv4.isEmpty, !resolver.ipv6.isEmpty
+        else { return addresses }
+
+        let winner: SocketAddress?
+        do {
+            let channel = try await ClientBootstrap(group: resolver.eventLoop)
+                .resolver(resolver)
+                .connectTimeout(Self.connectTimeout)
+                .connect(host: target.host, port: target.port)
+                .get()
+            winner = channel.remoteAddress
+            channel.close(promise: nil)
+        } catch {
+            // Not the caller's failure yet: the attempts below report it.
+            return addresses
+        }
+        guard let ip = winner?.ipAddress,
+            let index = addresses.firstIndex(where: { (try? SocketAddress(ipAddress: $0, port: 0))?.ipAddress == ip })
+        else { return addresses }
+        return [addresses[index]] + addresses[..<index] + addresses[(index + 1)...]
+    }
+
+    /// Answers NIO's address lookups from the addresses the guard approved, so
+    /// that racing them never resolves the name a second time.
+    private struct ApprovedAddressResolver: Resolver, Sendable {
+        let ipv4: [SocketAddress]
+        let ipv6: [SocketAddress]
+        let eventLoop: any EventLoop
+
+        /// Nil when an address does not parse.
+        init?(_ addresses: [String], port: Int, on eventLoop: any EventLoop) {
+            guard let parsed = try? addresses.map({ try SocketAddress(ipAddress: $0, port: port) }) else { return nil }
+            ipv4 = parsed.filter { $0.protocol == .inet }
+            ipv6 = parsed.filter { $0.protocol == .inet6 }
+            self.eventLoop = eventLoop
+        }
+
+        func initiateAQuery(host: String, port: Int) -> EventLoopFuture<[SocketAddress]> {
+            eventLoop.makeSucceededFuture(ipv4)
+        }
+
+        func initiateAAAAQuery(host: String, port: Int) -> EventLoopFuture<[SocketAddress]> {
+            eventLoop.makeSucceededFuture(ipv6)
+        }
+
+        func cancelQueries() {}
     }
 
     /// Shuts a transient client down, logging rather than discarding the
