@@ -362,6 +362,10 @@ final class SandboxTests {
             let sandbox = try #require(await Sandbox.find(body.resource.id!, on: app.db))
             #expect(sandbox.name == "worker")
             #expect(sandbox.image == "ghcr.io/acme/worker:v3")
+            let tenGiB: Int64 = 10 << 30
+            #expect(sandbox.disk == tenGiB)
+            #expect(body.resource.disk == tenGiB)
+            #expect(sandbox.buildSpec().optionalDiskBytes == tenGiB)
             #expect(sandbox.desiredStatus == .stopped)
             #expect(sandbox.generation == 1)
             #expect(sandbox.observedGeneration == 0)
@@ -403,6 +407,7 @@ final class SandboxTests {
             source.imageDigest = "sha256:" + String(repeating: "a", count: 64)
             source.cpus = 3
             source.memory = 2 * 1024 * 1024 * 1024
+            source.disk = 20 << 30
             source.entrypoint = ["/usr/bin/worker"]
             source.cmd = ["--serve"]
             source.env = ["MODE": "source"]
@@ -452,6 +457,7 @@ final class SandboxTests {
             #expect(fork.imageDigest == source.imageDigest)
             #expect(fork.cpus == source.cpus)
             #expect(fork.memory == source.memory)
+            #expect(fork.disk == source.disk)
             #expect(fork.entrypoint == source.entrypoint)
             #expect(fork.cmd == source.cmd)
             #expect(fork.env == source.env)
@@ -2418,6 +2424,46 @@ final class SandboxTests {
             let reopened = try #require(try await Sandbox.find(sandbox.id, on: app.db))
             #expect(reopened.suspensionStorageBytes == 0)
             #expect(reopened.suspensionComputeReserved)
+        }
+    }
+
+    @Test(
+        "A pending suspension gets more storage as the guest writes, within the quota",
+        arguments: [
+            (reported: 700, status: .running, estimate: 700, budget: 800),
+            (reported: 700, status: .stopped, estimate: 700, budget: 800),
+            (reported: 400, status: .running, estimate: 500, budget: 600),
+            (reported: 2 << 30, status: .running, estimate: 500, budget: 600),
+            (reported: 700, status: .suspended, estimate: 700, budget: 600),
+        ] as [(reported: Int64, status: SandboxStatus, estimate: Int64, budget: Int64)])
+    func pendingSuspensionGrowth(
+        reported: Int64, status: SandboxStatus, estimate: Int64, budget: Int64
+    ) async throws {
+        try await withSandboxTestApp { app, _, project, sandbox, _ in
+            let quota = try await TestDataBuilder(db: app.db).createResourceQuota(
+                name: "tight storage", maxStorageGB: 1, project: project)
+            sandbox.status = .running
+            sandbox.desiredStatus = .suspended
+            sandbox.generation = 4
+            sandbox.observedGeneration = 3
+            // An earlier checkpoint of 100 bytes is still held.
+            sandbox.suspensionStorageBytes = 600
+            sandbox.suspensionStorageEstimateBytes = 500
+            try await sandbox.save(on: app.db)
+            let report = ObservedSandboxState(
+                sandboxId: try sandbox.requireID(), status: status, observedGeneration: 3,
+                convergencePhase: "shutdown", suspensionStorageEstimateBytes: reported)
+            try await app.db.transaction { db in
+                if try await SandboxSuspensionService.apply(report, to: sandbox, on: db) {
+                    try await sandbox.save(on: db)
+                }
+            }
+            let reopened = try #require(try await Sandbox.find(sandbox.id, on: app.db))
+            #expect(reopened.suspensionStorageEstimateBytes == estimate)
+            #expect(reopened.suspensionStorageBytes == budget)
+            let reservedAfter = try #require(try await ResourceQuota.find(quota.id, on: app.db)).reservedStorage
+            // Admitting growth also recounts the quota, which this fixture left at zero.
+            #expect(reservedAfter == (budget > 600 ? budget : 0))
         }
     }
 

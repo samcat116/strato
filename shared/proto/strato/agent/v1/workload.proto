@@ -5345,6 +5345,11 @@ message SandboxSpec {
   // Optional:
   // Format: uuid.
   optional string memory_sharing_scope = 14;
+  // Size of the root disk in bytes, image included. An image that needs more
+  // gets the size it needs. Absence means the image's own size plus a little
+  // headroom, which is what every sandbox had before this field.
+  // Optional:
+  optional int64 disk_bytes = 15;
 }
 
 // A sandbox's *observed* runtime state, as reported by an agent. Mirrors

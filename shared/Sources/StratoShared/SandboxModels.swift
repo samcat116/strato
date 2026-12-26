@@ -82,6 +82,7 @@ extension Strato_Agent_V1_SandboxSpec: Codable {
         restoreFrom: SandboxSnapshotRef? = nil,
         cpuTemplate: String? = nil,
         memorySharingScope: UUID? = nil,
+        diskBytes: Int64? = nil,
         resourceClass: WorkloadResourceClassSnapshot? = nil,
         admittedReservation: WorkloadAdmittedReservation? = nil
     ) {
@@ -100,12 +101,13 @@ extension Strato_Agent_V1_SandboxSpec: Codable {
         self._jsonRestoreFrom = restoreFrom
         self._jsonCpuTemplate = cpuTemplate
         self._jsonMemorySharingScope = memorySharingScope
+        self._jsonDiskBytes = diskBytes
     }
 
     private enum CodingKeys: String, CodingKey {
         case admittedReservation; case resourceClass; case image; case imageDigest; case cpus; case memoryBytes;
         case entrypoint; case cmd; case env; case workingDir; case network; case restoreFrom; case cpuTemplate;
-        case memorySharingScope
+        case memorySharingScope; case diskBytes
     }
 
     public init(from decoder: any Swift.Decoder) throws {
@@ -127,6 +129,7 @@ extension Strato_Agent_V1_SandboxSpec: Codable {
         self._jsonRestoreFrom = try container.decodeIfPresent(SandboxSnapshotRef.self, forKey: .restoreFrom)
         self._jsonCpuTemplate = try container.decodeIfPresent(String.self, forKey: .cpuTemplate)
         self._jsonMemorySharingScope = try container.decodeIfPresent(UUID.self, forKey: .memorySharingScope)
+        self._jsonDiskBytes = try container.decodeIfPresent(Int64.self, forKey: .diskBytes)
     }
 
     public func encode(to encoder: any Swift.Encoder) throws {
@@ -146,6 +149,7 @@ extension Strato_Agent_V1_SandboxSpec: Codable {
         try container.encodeIfPresent(_jsonRestoreFrom, forKey: .restoreFrom)
         try container.encodeIfPresent(_jsonCpuTemplate, forKey: .cpuTemplate)
         try container.encodeIfPresent(_jsonMemorySharingScope, forKey: .memorySharingScope)
+        try container.encodeIfPresent(_jsonDiskBytes, forKey: .diskBytes)
     }
 
 }

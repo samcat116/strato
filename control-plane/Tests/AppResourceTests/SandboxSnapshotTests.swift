@@ -1122,10 +1122,15 @@ final class SandboxSnapshotTests {
         }
     }
 
-    @Test("Export is refused when the exported copy would exceed the storage quota")
-    func exportRespectsStorageQuota() async throws {
+    @Test(
+        "Export is refused when the exported copy would exceed the storage quota",
+        arguments: [(size: 8 << 30, disk: nil), (size: 1 << 30, disk: 12 << 30)] as [(size: Int64, disk: Int64?)])
+    func exportRespectsStorageQuota(size: Int64, disk: Int64?) async throws {
         try await withSnapshotTestApp { app, user, project, sandbox, token in
             let agentId = try await placeOnCapableAgent(app: app, sandbox: sandbox)
+            // Object storage gets the whole disk, however little of it is used.
+            sandbox.disk = disk
+            try await sandbox.save(on: app.db)
             let snapshot = SandboxSnapshot(
                 name: "too-big-to-export",
                 sandboxID: sandbox.id!,
@@ -1134,7 +1139,7 @@ final class SandboxSnapshotTests {
                 agentId: agentId,
                 createdByID: user.id!)
             snapshot.status = .ready
-            snapshot.size = 8 << 30
+            snapshot.size = size
             try await snapshot.save(on: app.db)
 
             // A pool with room for the on-agent copy already counted, but not

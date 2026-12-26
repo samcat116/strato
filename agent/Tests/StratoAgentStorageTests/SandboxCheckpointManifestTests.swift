@@ -44,6 +44,40 @@ struct SandboxCheckpointManifestTests {
         }
     }
 
+    @Test func versionOneStillVerifies() throws {
+        try withArchive { directory in
+            let artifacts = try SandboxSnapshotArtifactKind.knownCases.map { kind in
+                let path = directory + "/" + kind.filename
+                return SandboxCheckpointManifest.Artifact(
+                    kind: kind, sizeBytes: Int64(try Data(contentsOf: URL(fileURLWithPath: path)).count),
+                    sha256: try FileHashing.sha256Hex(ofFileAt: path))
+            }
+            let old = SandboxCheckpointManifest(
+                version: 1, sandboxId: sandboxId, snapshotId: snapshotId, identityNonce: "nonce",
+                firecrackerVersion: "1.13.1", guestControlProtocolVersion: 4, artifacts: artifacts)
+            try JSONEncoder().encode(old).write(
+                to: URL(fileURLWithPath: directory + "/" + SandboxCheckpointManifest.filename))
+            #expect(try verify(directory) == old)
+
+            try Data("changed".utf8).write(to: URL(fileURLWithPath: directory + "/memory.snap"))
+            #expect(throws: SandboxCheckpointManifest.CheckpointError.integrityMismatch) { try verify(directory) }
+        }
+    }
+
+    @Test func sparseDiskCountsWithItsData() throws {
+        try withArchive { directory in
+            let path = directory + "/" + SandboxSnapshotArtifactKind.rootfs.filename
+            let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: path))
+            try handle.truncate(atOffset: 10 << 30)
+            try handle.close()
+            let manifest = try publish(directory)
+            let rootfs = try #require(manifest.artifacts.first { $0.kind == .rootfs })
+            #expect(rootfs.sizeBytes == 10 << 30)
+            #expect(manifest.storageBytes < 1 << 20)
+            #expect(try verify(directory) == manifest)
+        }
+    }
+
     @Test func legacyHasNoEvidence() throws {
         try withArchive { directory in
             let actual = try verify(directory)

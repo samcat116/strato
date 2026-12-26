@@ -12669,6 +12669,15 @@ components:
           format: int64
           description: Guest memory in bytes.
           maximum: 70368744177664
+        disk:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 1099511627776
+          description: >-
+            Root disk size in bytes, image included; 10 GiB by default. An image
+            that needs more gets the size it needs. The disk takes up space on its host only as
+            the sandbox writes to it. It can't be changed later.
         entrypoint:
           type: array
           items:
@@ -12904,6 +12913,13 @@ components:
         memory:
           type: integer
           format: int64
+        disk:
+          type: integer
+          format: int64
+          description: >-
+            Root disk size in bytes. Missing on a sandbox from before the size
+            could be chosen: its disk is as large as its image, plus some
+            headroom.
         entrypoint:
           type: array
           items:

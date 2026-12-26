@@ -18082,6 +18082,19 @@ public nonisolated struct Strato_Agent_V1_SandboxSpec: @unchecked Sendable {
   /// Clears the value of `memorySharingScope`. Subsequent reads from it will return its default value.
   public mutating func clearMemorySharingScope() {_uniqueStorage()._memorySharingScope = nil}
 
+  /// Size of the root disk in bytes, image included. An image that needs more
+  /// gets the size it needs. Absence means the image's own size plus a little
+  /// headroom, which is what every sandbox had before this field.
+  /// Optional:
+  public var diskBytes: Int64 {
+    get {_storage._diskBytes ?? 0}
+    set {_uniqueStorage()._diskBytes = newValue}
+  }
+  /// Returns true if `diskBytes` has been explicitly set.
+  public var hasDiskBytes: Bool {_storage._diskBytes != nil}
+  /// Clears the value of `diskBytes`. Subsequent reads from it will return its default value.
+  public mutating func clearDiskBytes() {_uniqueStorage()._diskBytes = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -33454,7 +33467,7 @@ nonisolated extension Strato_Agent_V1_SandboxSnapshotRef: SwiftProtobuf.Message,
 
 nonisolated extension Strato_Agent_V1_SandboxSpec: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SandboxSpec"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}admitted_reservation\0\u{3}resource_class\0\u{1}image\0\u{3}image_digest\0\u{1}cpus\0\u{3}memory_bytes\0\u{1}entrypoint\0\u{1}cmd\0\u{1}env\0\u{3}working_dir\0\u{1}network\0\u{3}restore_from\0\u{3}cpu_template\0\u{3}memory_sharing_scope\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}admitted_reservation\0\u{3}resource_class\0\u{1}image\0\u{3}image_digest\0\u{1}cpus\0\u{3}memory_bytes\0\u{1}entrypoint\0\u{1}cmd\0\u{1}env\0\u{3}working_dir\0\u{1}network\0\u{3}restore_from\0\u{3}cpu_template\0\u{3}memory_sharing_scope\0\u{3}disk_bytes\0")
 
   fileprivate class _StorageClass {
     var _admittedReservation: Strato_Agent_V1_WorkloadAdmittedReservation? = nil
@@ -33471,6 +33484,7 @@ nonisolated extension Strato_Agent_V1_SandboxSpec: SwiftProtobuf.Message, SwiftP
     var _restoreFrom: Strato_Agent_V1_SandboxSnapshotRef? = nil
     var _cpuTemplate: String? = nil
     var _memorySharingScope: String? = nil
+    var _diskBytes: Int64? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -33495,6 +33509,7 @@ nonisolated extension Strato_Agent_V1_SandboxSpec: SwiftProtobuf.Message, SwiftP
       _restoreFrom = source._restoreFrom
       _cpuTemplate = source._cpuTemplate
       _memorySharingScope = source._memorySharingScope
+      _diskBytes = source._diskBytes
     }
   }
 
@@ -33527,6 +33542,7 @@ nonisolated extension Strato_Agent_V1_SandboxSpec: SwiftProtobuf.Message, SwiftP
         case 12: try { try decoder.decodeSingularMessageField(value: &_storage._restoreFrom) }()
         case 13: try { try decoder.decodeSingularStringField(value: &_storage._cpuTemplate) }()
         case 14: try { try decoder.decodeSingularStringField(value: &_storage._memorySharingScope) }()
+        case 15: try { try decoder.decodeSingularInt64Field(value: &_storage._diskBytes) }()
         default: break
         }
       }
@@ -33581,6 +33597,9 @@ nonisolated extension Strato_Agent_V1_SandboxSpec: SwiftProtobuf.Message, SwiftP
       try { if let v = _storage._memorySharingScope {
         try visitor.visitSingularStringField(value: v, fieldNumber: 14)
       } }()
+      try { if let v = _storage._diskBytes {
+        try visitor.visitSingularInt64Field(value: v, fieldNumber: 15)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -33604,6 +33623,7 @@ nonisolated extension Strato_Agent_V1_SandboxSpec: SwiftProtobuf.Message, SwiftP
         if _storage._restoreFrom != rhs_storage._restoreFrom {return false}
         if _storage._cpuTemplate != rhs_storage._cpuTemplate {return false}
         if _storage._memorySharingScope != rhs_storage._memorySharingScope {return false}
+        if _storage._diskBytes != rhs_storage._diskBytes {return false}
         return true
       }
       if !storagesAreEqual {return false}

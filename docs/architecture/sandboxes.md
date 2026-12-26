@@ -199,6 +199,25 @@ flattened with OCI whiteout handling and traversal-safe unpacking, then
 `mkfs.ext4 -d` builds the image sized to content plus configurable headroom,
 staged and published atomically.
 
+**Disk size.** `disk` on a create is the size in bytes of the whole root disk,
+image included: 10 GiB by default, at most 1 TiB. The agent copies the cached
+image for the sandbox and grows the copy with `resize2fs` before the first boot
+(`SandboxRootfsDisk`). An image that needs more keeps the size it needs. The
+size can't change later, and a fork has its source's. Sandboxes from before
+this setting have no `disk`, and theirs is as large as their image plus the
+headroom.
+
+- The file is sparse. It takes up space on the host only as the guest writes,
+  so the sum of all sandbox disks may exceed the host's storage. Placement and
+  the storage quota don't count it.
+- The guest doesn't tell the host which blocks it has freed, so a file deleted
+  in a sandbox doesn't give space back to the host.
+- The guest mounts the disk with `noinit_itable`. Without it, ext4 would write
+  out all empty inode tables in the background after the first boot.
+- Checkpoints and the warm cache copy and hash only what the disk occupies
+  (`SparseFileDigest`). An export to object storage holds the whole disk, empty
+  parts included, and is charged at that size.
+
 Declared layer sizes use checked arithmetic before allocating disk work;
 unrepresentable totals or expansion budgets are rejected rather than trapping.
 Requests for the same reference share a pull. Distinct references and repository

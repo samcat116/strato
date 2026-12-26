@@ -186,7 +186,7 @@ extension FirecrackerSandboxRuntime {
         let result = SandboxSnapshotResult(
             memorySizeBytes: fileSize(archiveMemory),
             vmstateSizeBytes: fileSize(archiveVmstate),
-            rootfsSizeBytes: fileSize(archiveRootfs),
+            rootfsSizeBytes: SnapshotFootprint.allocatedBytes(at: archiveRootfs) ?? fileSize(archiveRootfs),
             storagePath: archiveDir,
             firecrackerVersion: info.vmlinuxVersion,
             guestControlProtocolVersion: guestControlProtocolVersion,

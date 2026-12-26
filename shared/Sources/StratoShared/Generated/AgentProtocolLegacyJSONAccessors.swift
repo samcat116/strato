@@ -6463,6 +6463,16 @@ extension Strato_Agent_V1_SandboxSpec {
             }
         }
     }
+    var _jsonDiskBytes: Int64? {
+        get { hasDiskBytes ? (diskBytes) : nil }
+        set {
+            if let value = newValue {
+                self.diskBytes = value
+            } else {
+                clearDiskBytes()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_SandboxSuspensionEvidence {

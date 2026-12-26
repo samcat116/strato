@@ -59,6 +59,23 @@ extension FirecrackerSandboxRuntime {
             metadata: ["strato.sandbox.id": .string(sandboxId), "snapshotId": .string(snapshotId)])
     }
 
+    /// Best effort: without holes the file is only larger.
+    private static func digHoles(inFileAt path: String, logger: Logger) async {
+        do {
+            let result = try await SubprocessBudget.run(
+                URL(fileURLWithPath: "/usr/bin/fallocate"), ["--dig-holes", path],
+                .imageWork(bytes: nil))
+            guard result.terminationStatus != 0 else { return }
+            logger.warning(
+                "Could not make a downloaded snapshot file sparse",
+                metadata: ["path": .string(path), "output": .string(result.combinedOutput)])
+        } catch {
+            logger.warning(
+                "Could not make a downloaded snapshot file sparse",
+                metadata: ["path": .string(path), "error": .string(error.localizedDescription)])
+        }
+    }
+
     /// Resolve a snapshot's archive directory for restore/fork: the
     /// sandbox-owned archive when this host holds it, otherwise the import
     /// cache — staging a verified download of the exported copy when
@@ -130,7 +147,11 @@ extension FirecrackerSandboxRuntime {
                         "kind": .string(kind.protocolValue),
                         "sizeBytes": .stringConvertible(descriptor.sizeBytes),
                     ])
-                try await transfer.download(descriptor, to: importDir + "/" + kind.filename)
+                let path = importDir + "/" + kind.filename
+                try await transfer.download(descriptor, to: path)
+                // The network carries a sparse file's holes as zeros. Copies
+                // of the download would keep them on this host's disk.
+                await Self.digHoles(inFileAt: path, logger: downloadLogger)
             }
         }
         snapshotImportsInFlight[snapshotId] = task
