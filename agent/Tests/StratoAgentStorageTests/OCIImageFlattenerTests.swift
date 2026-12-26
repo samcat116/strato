@@ -50,6 +50,48 @@ struct OCIImageFlattenerTests {
         #expect(contents(root + "/etc/keep") == "kept")
     }
 
+    @Test("reads a file the image ships without leaving the image")
+    func readsImageFiles() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try Data("host".utf8).write(to: URL(fileURLWithPath: dir + "/passwd"))
+
+        var layer = TarTestBuilder()
+        layer.addDirectory("etc")
+        layer.addDirectory("nix")
+        layer.addFile("nix/passwd", content: Data("image".utf8))
+        layer.addSymlink("etc/passwd", target: "/nix/passwd")
+        layer.addSymlink("etc/group", target: "../../passwd")
+        let flattener = try OCIImageFlattener(
+            rootPath: dir + "/root", logger: Logger(label: "test"), applyOwnership: false)
+        try flattener.apply(layerTarPath: writeLayer(layer, in: dir, name: "layer.tar"))
+
+        #expect(try flattener.text(ofFile: "etc/passwd") == "image")
+        #expect(try flattener.text(ofFile: "etc/group") == nil)
+        #expect(try flattener.text(ofFile: "etc/shadow") == nil)
+        #expect(try flattener.text(ofFile: "etc") == nil)
+    }
+
+    @Test("reads only the whole lines within the limit of an oversized file")
+    func readsOversizedImageFile() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let line = "app:x:1000:1000::/home/app:/bin/sh\n"
+        var layer = TarTestBuilder()
+        layer.addFile(
+            "passwd", content: Data(String(repeating: line, count: 5 * 1024 * 1024 / line.utf8.count).utf8))
+        layer.addFile("one-line", content: Data(repeating: UInt8(ascii: "x"), count: 5 * 1024 * 1024))
+        let flattener = try OCIImageFlattener(
+            rootPath: dir + "/root", logger: Logger(label: "test"), applyOwnership: false)
+        try flattener.apply(layerTarPath: writeLayer(layer, in: dir, name: "layer.tar"))
+
+        let text = try #require(try flattener.text(ofFile: "passwd"))
+        #expect(text.utf8.count <= OCIImageFlattener.maxTextFileBytes)
+        #expect(text.utf8.count > OCIImageFlattener.maxTextFileBytes - line.utf8.count - 1)
+        #expect(text.hasSuffix(":/bin/sh"))
+        #expect(try flattener.text(ofFile: "one-line") == "")
+    }
+
     @Test("ENOSPC while writing a layer is a blocked disk-space failure")
     func writeENOSPC() throws {
         let dir = try makeTempDir()

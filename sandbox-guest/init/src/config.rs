@@ -175,9 +175,13 @@ pub struct ImageConfig {
     pub cmd: Vec<String>,
     #[serde(rename = "WorkingDir", default)]
     pub working_dir: String,
-    /// OCI `User`: `uid`, `uid:gid`, or a name. v1 resolves numeric forms only.
+    /// `uid` or `uid:gid`. The host looks names up in the image before it
+    /// writes this, so a name here is an error.
     #[serde(rename = "User", default)]
     pub user: String,
+    /// Groups `user` belongs to besides its gid, looked up by the host too.
+    #[serde(rename = "SupplementaryGroups", default)]
+    pub supplementary_groups: Vec<u32>,
 }
 
 /// Sandbox-level overrides for the image config. A `None`/empty field means
@@ -213,6 +217,8 @@ pub struct ResolvedProcess {
     pub uid: u32,
     /// Numeric gid to run as.
     pub gid: u32,
+    /// Further groups to run with.
+    pub supplementary_groups: Vec<u32>,
 }
 
 /// Errors resolving the process to exec.
@@ -309,6 +315,8 @@ impl GuestConfig {
     ///     append otherwise), key order stable for determinism.
     ///   * **cwd**: `overrides.workdir` ?? image `WorkingDir` ?? `/`.
     ///   * **user**: `overrides.user` ?? image `User` ?? `0:0`, numeric only.
+    ///     The image's supplementary groups belong to its own user, so they are
+    ///     dropped when the user is overridden.
     pub fn resolve_process(&self) -> Result<ResolvedProcess, ConfigError> {
         self.validate()?;
         resolve_process(&self.image_config, &self.overrides)
@@ -361,10 +369,13 @@ pub fn resolve_process(
         })
         .unwrap_or_else(|| "/".to_string());
 
-    let user_spec = overrides
-        .user
-        .clone()
-        .filter(|u| !u.is_empty())
+    let user_override = overrides.user.clone().filter(|u| !u.is_empty());
+    let supplementary_groups = if user_override.is_some() {
+        Vec::new()
+    } else {
+        image_config.supplementary_groups.clone()
+    };
+    let user_spec = user_override
         .or_else(|| {
             if image_config.user.is_empty() {
                 None
@@ -381,6 +392,7 @@ pub fn resolve_process(
         cwd,
         uid,
         gid,
+        supplementary_groups,
     })
 }
 
@@ -414,9 +426,8 @@ pub fn merge_env(
 }
 
 /// Parse an OCI `User` string in numeric `uid` or `uid:gid` form. When no gid
-/// is given it defaults to the uid, matching common container behavior for
-/// numeric users. Name resolution against the rootfs `/etc/passwd` is a
-/// documented v1 non-goal.
+/// is given it defaults to the uid; current hosts always send one, looked up
+/// with the user's name in the image's `/etc/passwd`.
 fn parse_user(spec: &str) -> Result<(u32, u32), ConfigError> {
     let mut parts = spec.splitn(2, ':');
     let uid_str = parts.next().unwrap_or("");
@@ -454,6 +465,7 @@ mod tests {
                 cmd: vec!["--serve".into()],
                 working_dir: "/app".into(),
                 user: "1000:2000".into(),
+                supplementary_groups: vec![27, 999],
             },
             overrides: ProcessOverrides::default(),
             warm_hold: false,
@@ -548,6 +560,7 @@ mod tests {
         assert_eq!(p.argv, vec!["/bin/app", "--serve"]);
         assert_eq!(p.cwd, "/app");
         assert_eq!((p.uid, p.gid), (1000, 2000));
+        assert_eq!(p.supplementary_groups, vec![27, 999]);
         assert_eq!(p.env, vec!["PATH=/usr/bin", "FOO=bar"]);
     }
 
@@ -595,6 +608,10 @@ mod tests {
         let p = c.resolve_process().expect("resolve");
         assert_eq!(p.cwd, "/data");
         assert_eq!((p.uid, p.gid), (7, 7), "bare uid defaults gid to uid");
+        assert!(
+            p.supplementary_groups.is_empty(),
+            "the image user's groups don't carry over"
+        );
     }
 
     #[test]

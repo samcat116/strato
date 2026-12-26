@@ -69,6 +69,7 @@ fn bringup() -> Result<(), Box<dyn std::error::Error>> {
             cwd: "/".to_string(),
             uid: 0,
             gid: 0,
+            supplementary_groups: Vec::new(),
         }
     } else {
         cfg.resolve_process()?
@@ -230,14 +231,13 @@ fn spawn_workload(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    let uid = process.uid;
-    let gid = process.gid;
-    // Full credential drop inside pre_exec; see [`drop_credentials`] for why
+    let credentials = Credentials::of(process);
+    // Full credential drop inside pre_exec; see [`Credentials::apply`] for why
     // Command::uid/gid must not be used here.
     unsafe {
         cmd.pre_exec(move || {
             strato_sandbox_init::idle::join_child(idle_enabled)?;
-            drop_credentials(uid, gid)
+            credentials.apply()
         });
     }
 
@@ -273,22 +273,46 @@ fn spawn_workload(
     Ok(Pid::from_raw(child.id() as i32))
 }
 
-/// Drop to the workload's credentials: supplementary groups reduce to just
-/// the primary gid, then setgid, then setuid — the classic order, run inside
-/// a pre_exec closure while the child is still privileged.
-///
-/// `Command::uid`/`gid` are deliberately NOT used: std applies them BEFORE
-/// pre_exec closures run, so a setgroups in pre_exec would fail EPERM for any
-/// non-root uid — and `CommandExt::groups`, which would let std order the
-/// calls correctly, is still unstable (rust-lang/rust#90747).
-///
-/// Async-signal-safe: three raw syscalls, no allocation.
-pub(crate) fn drop_credentials(uid: u32, gid: u32) -> std::io::Result<()> {
-    let gid = Gid::from_raw(gid);
-    setgroups(&[gid]).map_err(std::io::Error::from)?;
-    setgid(gid).map_err(std::io::Error::from)?;
-    setuid(Uid::from_raw(uid)).map_err(std::io::Error::from)?;
-    Ok(())
+/// Who the workload, and everything started beside it, runs as.
+pub(crate) struct Credentials {
+    uid: Uid,
+    gid: Gid,
+    /// The primary gid, then the supplementary ones.
+    groups: Vec<Gid>,
+}
+
+impl Credentials {
+    pub(crate) fn of(process: &ResolvedProcess) -> Self {
+        Self::new(process.uid, process.gid, &process.supplementary_groups)
+    }
+
+    pub(crate) fn new(uid: u32, gid: u32, supplementary_groups: &[u32]) -> Self {
+        Self {
+            uid: Uid::from_raw(uid),
+            gid: Gid::from_raw(gid),
+            groups: std::iter::once(gid)
+                .chain(supplementary_groups.iter().copied())
+                .map(Gid::from_raw)
+                .collect(),
+        }
+    }
+
+    /// Drop to these credentials: setgroups, then setgid, then setuid — the
+    /// classic order, run inside a pre_exec closure while the child is still
+    /// privileged.
+    ///
+    /// `Command::uid`/`gid` are deliberately NOT used: std applies them BEFORE
+    /// pre_exec closures run, so a setgroups in pre_exec would fail EPERM for any
+    /// non-root uid — and `CommandExt::groups`, which would let std order the
+    /// calls correctly, is still unstable (rust-lang/rust#90747).
+    ///
+    /// Async-signal-safe: three raw syscalls, no allocation.
+    pub(crate) fn apply(&self) -> std::io::Result<()> {
+        setgroups(&self.groups).map_err(std::io::Error::from)?;
+        setgid(self.gid).map_err(std::io::Error::from)?;
+        setuid(self.uid).map_err(std::io::Error::from)?;
+        Ok(())
+    }
 }
 
 /// Parse `strato.config=<device>` from the kernel command line, if present.

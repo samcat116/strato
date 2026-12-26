@@ -199,14 +199,42 @@ public struct SandboxGuestConfig: Codable, Sendable, Equatable {
     public let cmd: [String]
     public let env: [String]
     public let workingDir: String?
+    /// Once ``resolvingUser(passwd:group:)`` has run, always `uid:gid`.
     public let user: String?
+    /// Groups the user belongs to besides its primary one. Nil until the user
+    /// was looked up.
+    public let supplementaryGroups: [UInt32]?
 
-    public init(entrypoint: [String], cmd: [String], env: [String], workingDir: String?, user: String?) {
+    public init(
+        entrypoint: [String], cmd: [String], env: [String], workingDir: String?, user: String?,
+        supplementaryGroups: [UInt32]? = nil
+    ) {
         self.entrypoint = entrypoint
         self.cmd = cmd
         self.env = env
         self.workingDir = workingDir
         self.user = user
+        self.supplementaryGroups = supplementaryGroups
+    }
+
+    /// Whether ``resolvingUser(passwd:group:)`` has run. Configs cached before
+    /// it existed need it too when they have no `User`, because an image can
+    /// put root in more groups.
+    var hasResolvedUser: Bool { supplementaryGroups != nil }
+
+    /// This config with `User` looked up in the image's own account files.
+    func resolvingUser(passwd: String, group: String) throws -> SandboxGuestConfig {
+        let resolved: OCIImageUser
+        do {
+            resolved = try OCIImageUser(spec: user ?? "", passwd: passwd, group: group)
+        } catch OCIImageUser.LookupError.unknownUser(let name) {
+            throw OCIError.unknownImageUser(user: user ?? "", detail: "its /etc/passwd has no user '\(name)'")
+        } catch OCIImageUser.LookupError.unknownGroup(let name) {
+            throw OCIError.unknownImageUser(user: user ?? "", detail: "its /etc/group has no group '\(name)'")
+        }
+        return SandboxGuestConfig(
+            entrypoint: entrypoint, cmd: cmd, env: env, workingDir: workingDir,
+            user: "\(resolved.uid):\(resolved.gid)", supplementaryGroups: resolved.supplementaryGroups)
     }
 
     public init(imageConfig: OCIImageConfig) {

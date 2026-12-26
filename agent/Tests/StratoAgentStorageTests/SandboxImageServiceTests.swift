@@ -97,12 +97,12 @@ struct SandboxImageServiceTests {
         let guestConfigEntrypoint: [String]
     }
 
-    private func makeFixture() throws -> Fixture {
+    private func makeFixture(user: String = "1000:1000") throws -> Fixture {
         let configJSON = """
             {"architecture":"arm64","os":"linux","config":{
              "Env":["PATH=/usr/bin","MODE=fixture"],
              "Entrypoint":["/bin/app"],"Cmd":["--serve"],
-             "WorkingDir":"/srv","User":"1000:1000"}}
+             "WorkingDir":"/srv","User":"\(user)"}}
             """
         let configData = Data(configJSON.utf8)
         let configDigest = testSHA256Digest(of: configData)
@@ -111,11 +111,17 @@ struct SandboxImageServiceTests {
         layer1.addDirectory("app")
         layer1.addFile("app/hello.txt", content: Data("from-layer-1".utf8))
         layer1.addFile("replace.txt", content: Data("old".utf8))
+        layer1.addDirectory("etc")
+        layer1.addFile("etc/passwd", content: Data("root:x:0:0::/root:/bin/sh\n".utf8))
+        layer1.addFile("etc/group", content: Data("root:x:0:\naudio:x:29:app\n".utf8))
         let layer1Data = layer1.finish()
 
         var layer2 = TarTestBuilder()
         layer2.addFile("replace.txt", content: Data("new".utf8))
         layer2.addFile("app/.wh.hello.txt", content: Data())
+        layer2.addFile(
+            "etc/passwd",
+            content: Data("root:x:0:0::/root:/bin/sh\napp:x:100:101::/home/app:/bin/sh\n".utf8))
         let layer2Data = layer2.finish()
 
         let layer1Digest = testSHA256Digest(of: layer1Data)
@@ -217,6 +223,73 @@ struct SandboxImageServiceTests {
         #expect(requestsAfter == requestsBefore + 1)
         let buildCount = await builder.snapshots.count
         #expect(buildCount == 1)
+    }
+
+    private func scriptImage(_ fixture: Fixture, on transport: MockOCITransport) async {
+        await transport.script(
+            "\(apiBase)/manifests/v1",
+            .init(
+                status: 200, headers: ["Content-Type": OCIMediaType.ociManifest],
+                body: fixture.manifestData))
+        await scriptBlobs(fixture, on: transport)
+    }
+
+    @Test("an image's named user becomes the numbers its own account files give")
+    func namedUser() async throws {
+        let cacheRoot = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: cacheRoot) }
+        let transport = MockOCITransport()
+        await scriptImage(try makeFixture(user: "app"), on: transport)
+        let builder = RecordingImageBuilder()
+        let service = makeService(cacheRoot: cacheRoot, transport: transport, builder: builder)
+
+        let first = try await service.materializeRootfs(image: image)
+        #expect(first.guestConfig.user == "100:101")
+        #expect(first.guestConfig.supplementaryGroups == [29])
+
+        let cached = try await service.materializeRootfs(image: image)
+        #expect(cached.guestConfig == first.guestConfig)
+        #expect(await builder.snapshots.count == 1)
+    }
+
+    @Test("a user the image doesn't have fails with its name")
+    func missingUser() async throws {
+        let cacheRoot = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: cacheRoot) }
+        let transport = MockOCITransport()
+        await scriptImage(try makeFixture(user: "nobody-here"), on: transport)
+        let builder = RecordingImageBuilder()
+        let service = makeService(cacheRoot: cacheRoot, transport: transport, builder: builder)
+
+        do {
+            _ = try await service.materializeRootfs(image: image)
+            Issue.record("expected unknownImageUser")
+        } catch let error as OCIError {
+            #expect(error.failureClassification == .permanent)
+            #expect(error.localizedDescription.contains("'nobody-here'"))
+        }
+        #expect(await builder.snapshots.isEmpty)
+    }
+
+    @Test("a cached config whose user was never looked up is built again", arguments: ["app", ""])
+    func cachedUnresolvedUser(user: String) async throws {
+        let cacheRoot = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: cacheRoot) }
+        let transport = MockOCITransport()
+        await scriptImage(try makeFixture(user: user), on: transport)
+        let builder = RecordingImageBuilder()
+        let service = makeService(cacheRoot: cacheRoot, transport: transport, builder: builder)
+        let first = try await service.materializeRootfs(image: image)
+
+        let old = SandboxGuestConfig(
+            entrypoint: ["/bin/app"], cmd: [], env: [], workingDir: nil, user: user)
+        #expect(!old.hasResolvedUser)
+        let oldData = try JSONEncoder().encode(old)
+        try oldData.write(to: URL(fileURLWithPath: first.configPath))
+
+        let second = try await service.materializeRootfs(image: image)
+        #expect(second.guestConfig == first.guestConfig)
+        #expect(await builder.snapshots.count == 2)
     }
 
     @Test("a pinned index digest narrows once, then hits the cache offline")

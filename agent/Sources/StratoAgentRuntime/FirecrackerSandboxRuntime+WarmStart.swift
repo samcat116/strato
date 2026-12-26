@@ -93,7 +93,8 @@ extension FirecrackerSandboxRuntime {
                     entrypoint: materialized.guestConfig.entrypoint,
                     cmd: materialized.guestConfig.cmd,
                     workingDir: materialized.guestConfig.workingDir ?? "",
-                    user: materialized.guestConfig.user ?? ""),
+                    user: materialized.guestConfig.user ?? "",
+                    supplementaryGroups: materialized.guestConfig.supplementaryGroups),
                 overrides: SandboxConfigDrive.ProcessOverrides(
                     entrypoint: nil, cmd: nil, env: [:], workdir: nil, user: nil),
                 warmHold: true)
