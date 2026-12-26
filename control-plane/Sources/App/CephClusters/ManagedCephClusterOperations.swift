@@ -45,6 +45,7 @@ extension ManagedCephCluster {
         }
         if osd.isDestroyed == true, isReplaced { return }
         if osd.isUp {
+            try requireAllCopies(cluster)
             guard contents.hasRoom(without: plan.leavingOSDs(in: contents).union([id]), for: plan) else {
                 guard plan.replicaCount > 1 else {
                     throw Abort(
@@ -137,6 +138,7 @@ extension ManagedCephCluster {
         if isLost, cluster.contents?.osds.contains(where: { $0.agentID == agentID }) == true {
             try requireOtherCopies(plan, of: "'\(agent.name)'")
         }
+        if !isLost { try requireAllCopies(cluster) }
         if !isLost, let contents = cluster.contents {
             let own = Set(contents.osds.filter { $0.agentID == agentID }.map(\.id))
             guard
@@ -299,12 +301,13 @@ extension ManagedCephCluster {
         guard plan.upgrade == nil else {
             throw Abort(.conflict, reason: "Ceph is being upgraded. Wait until that is done, or stop it")
         }
-        try requireAllCopies(cluster)
         return plan
     }
 
     /// Until Ceph has made the copies that were asked for, a disk can still hold the
-    /// only one, and what is used doesn't say how much there is to store.
+    /// only one, and what is used doesn't say how much there is to store. What is
+    /// lost for good may go nevertheless: its monitor has to move for the copies to be
+    /// finished, and the storage controller waits until all data is available.
     private static func requireAllCopies(_ cluster: CephCluster) throws {
         guard isMakingCopies(cluster) else { return }
         throw Abort(.conflict, reason: "Wait until Ceph has made three copies of everything")

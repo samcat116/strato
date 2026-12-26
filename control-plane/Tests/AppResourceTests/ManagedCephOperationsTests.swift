@@ -383,10 +383,34 @@ struct ManagedCephOperationsTests {
             #expect(try reason(await fixture.send(.DELETE, fixture.path("/osds/2"))).contains("Wait until"))
             let upgrade = UpgradeCephClusterRequest(containerImage: "ceph:v21")
             #expect(try reason(await fixture.send(.PUT, fixture.path("/upgrade"), body: upgrade)).contains("Wait"))
+            try await fixture.setOnline(true, agent: cluster.hosts["c"]!)
+            let leaving = try await fixture.send(.DELETE, fixture.path("/hosts/\(cluster.hosts["c"]!)"))
+            #expect(try reason(leaving).contains("Wait until"))
             try await cluster.report(osds(["a", "b", "c"]))
             management = try await cluster.management()
             #expect(!management.notices.contains { $0.contains("cop") })
             #expect(try reason(await set(1)).contains("fewer"))
+        }
+    }
+
+    @Test("A host or disk that breaks while Ceph makes copies can be given up")
+    func lossWhileCopying() async throws {
+        try await withCluster(["a", "b", "c"], copies: 1) { cluster in
+            let fixture = cluster.fixture
+            try await cluster.report(osds(["a", "b", "c"]))
+            let raise = UpdateCephReplicaCountRequest(replicaCount: 3)
+            #expect(try await fixture.send(.PUT, fixture.path("/replica-count"), body: raise).status == .accepted)
+            // It can't be done with it while a monitor is missing.
+            let before = try await cluster.desired().generation - 1
+            try await cluster.report(osds(["a", "b", "c"], down: "b")) {
+                $0.observedGeneration = before
+                $0.phase = "starting monitors"
+            }
+            #expect(try reason(await fixture.send(.DELETE, fixture.path("/osds/0"))).contains("Wait until"))
+            #expect(try await fixture.send(.DELETE, fixture.path("/osds/1")).status == .accepted)
+            try await fixture.setOnline(false, agent: cluster.hosts["c"]!)
+            let lost = try await fixture.send(.DELETE, fixture.path("/hosts/\(cluster.hosts["c"]!)?lost=true"))
+            #expect(lost.status == .accepted)
         }
     }
 

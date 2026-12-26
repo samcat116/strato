@@ -306,8 +306,9 @@ access changes. Only a different plan gives the cluster a new generation.
   `ceph osd pool set … size` for both pools. It sets 2 first, and 3 when every placement
   group is clean on two disks. `size 3` also raises `min_size` to 2, so a group with one
   copy would take no reads or writes until its second one is done. The generation has
-  converged when all copies exist. Until then no disk or host can leave and Ceph can't be
-  upgraded, because any disk may hold the only copy of something.
+  converged when all copies exist. Until then no working disk or host can leave and Ceph can't
+  be upgraded, because any disk may hold the only copy of something. What is lost can
+  still be given up. The storage controller does that once all data is available.
 - **Projects**: the control plane makes each key, stores it encrypted, and sends it to
   the storage controller, which imports it. Volumes are refused until the storage
   controller reports the identity by name. That doesn't depend on the generation, so
