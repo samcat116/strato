@@ -568,7 +568,9 @@ final class GuestExecSessionManager: @unchecked Sendable {
     // MARK: - Browser → agent
 
     /// Send the exec start message to the agent for a freshly attached session.
-    func sendExecStart(for session: PendingExecSession, outputLimit: Int? = nil) async throws {
+    func sendExecStart(
+        for session: PendingExecSession, outputLimit: Int? = nil, stopAfter: Duration? = nil
+    ) async throws {
         let message = GuestExecStartMessage(
             resourceKind: session.resourceKind,
             resourceId: session.resourceId,
@@ -586,8 +588,10 @@ final class GuestExecSessionManager: @unchecked Sendable {
                 sessionID: session.sessionId, kind: .guestExec, agentKey: session.agentKey,
                 first: MessageEnvelope(message: message),
                 abandon: MessageEnvelope(
-                    message: GuestExecCloseMessage(sessionId: session.sessionId, reason: "client connection lost")),
-                outputLimit: outputLimit)
+                    message: GuestExecCloseMessage(
+                        sessionId: session.sessionId,
+                        reason: stopAfter == nil ? "client connection lost" : "command timed out or lost its client")),
+                outputLimit: outputLimit, stopAfter: stopAfter)
         } catch {
             if AgentSessionRelay.neverReachedAgent(error) {
                 await releaseSandboxActivity(sessionId: session.sessionId, agentKey: session.agentKey)
@@ -674,7 +678,9 @@ final class GuestExecSessionManager: @unchecked Sendable {
         // run by then, so its time limit doesn't wait for that.
         let start = Task {
             do {
-                try await sendExecStart(for: pending, outputLimit: outputLimit)
+                // The stop below is normally there a second earlier.
+                try await sendExecStart(
+                    for: pending, outputLimit: outputLimit, stopAfter: timeout + .seconds(1))
             } catch {
                 capture.finish(.startFailed(error))
             }
@@ -722,7 +728,8 @@ final class GuestExecSessionManager: @unchecked Sendable {
                 if stopping { return RunResult(output: capture.output, exitCode: nil) }
                 throw started ? RunError.interrupted(reason: reason) : RunError.notStarted(reason: reason)
             case .lost(let reason):
-                // A start that fails now still has to free the sandbox.
+                // If the start fails, `sendExecStart` still frees the sandbox in
+                // the database, which must not happen after the answer.
                 await start.value
                 if stopping, started, inputFailure == nil { return RunResult(output: capture.output, exitCode: nil) }
                 throw RunError.interrupted(reason: reason)
@@ -731,7 +738,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
                 stopping = true
                 // An agent that is still starting the command handles this
                 // after the start, so only its answer proves that nothing runs.
-                requestExecStop(sessionId: sessionId, stop, after: start)
+                requestExecStop(sessionId: sessionId, stop)
                 grace = Task {
                     try await Task.sleep(for: Self.runStopGrace)
                     // Whether the command can have run depends on the start.
@@ -758,28 +765,18 @@ final class GuestExecSessionManager: @unchecked Sendable {
 
     /// Tell the agent to stop a command, and keep the session for its answer.
     /// Doesn't wait for the delivery, which must not hold up the caller's grace.
-    ///
-    /// `start` delivers the command. Another replica may have passed it on
-    /// without having confirmed it, so the stop doesn't wait for that. The
-    /// replica refuses a stop that overtakes the start, which then follows it.
-    private func requestExecStop(sessionId: String, _ stop: Stop, after start: Task<Void, Never>) {
+    /// Another replica may not get it, or get it before the start. Then it stops
+    /// the command itself: see `stopAfter` in `AgentSessionRelay.open`.
+    private func requestExecStop(sessionId: String, _ stop: Stop) {
         let session = lock.withLock { () -> AttachedExecSession? in
             sessions[sessionId]?.stop = stop
             return sessions[sessionId]
         }
         // Without a session its ending is already among the events.
         guard let session else { return }
-        let close = GuestExecCloseMessage(sessionId: sessionId, reason: stop.reason)
         Task {
-            if app.agentSessionRelay.isRemote(sessionId) {
-                do {
-                    try await sendMessageToAgent(close, session: session)
-                    return
-                } catch {}
-            }
-            await start.value
-            guard getSession(sessionId: sessionId) != nil else { return }
-            try? await sendMessageToAgent(close, session: session)
+            try? await sendMessageToAgent(
+                GuestExecCloseMessage(sessionId: sessionId, reason: stop.reason), session: session)
         }
     }
 

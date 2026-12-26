@@ -580,11 +580,11 @@ have: that one, and any that other commands wrote at almost the same moment.
   run. `timedOut` means that the command was stopped at its timeout and has no
   exit code. If it ended by itself while the stop was on its way, the response
   has its exit code and `timedOut` is false. The response waits up to 5 seconds
-  for the agent to confirm a stop, and the guest kills the command as
-  soon as its connection closes. If replicas can't reach each other, the
-  command may go on until the relay's lease expires, about a minute later. A
-  guest that doesn't confirm a start within 10 seconds counts as a command that
-  didn't start, and the agent stops it. Internally it is an ordinary exec
+  for the agent to confirm a stop, and the guest kills the command as soon as its
+  connection closes. The replica that holds the agent's socket knows the time
+  limit too, and stops the command a second after it if the replicas can't reach
+  each other. A guest that doesn't confirm a start within 10 seconds counts as a
+  command that didn't start, and the agent stops it. Internally it is an ordinary exec
   session whose client is a `GuestExecCapture` instead of a browser. A client that disconnects doesn't
   stop the command; its timeout does. Proxies in front of the API need a
   request timeout above the longest `timeoutSeconds` in use.

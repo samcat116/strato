@@ -78,9 +78,10 @@ final class AgentSessionRelay: Sendable {
 
     private enum Call: Codable {
         /// Edge to holder. `abandon` is what the holder sends the agent if it
-        /// has to end the session by itself.
+        /// has to end the session by itself, `stopAfter` seconds.
         case open(
-            sessionID: String, kind: AgentSessionKind, agentKey: String, first: Data, abandon: Data, outputLimit: Int?)
+            sessionID: String, kind: AgentSessionKind, agentKey: String, first: Data, abandon: Data, outputLimit: Int?,
+            stopAfter: Double?)
         case send(sessionID: String, envelope: Data)
         case end(sessionID: String, envelope: Data)
         case renew(sessionIDs: [String])
@@ -143,6 +144,8 @@ final class AgentSessionRelay: Sendable {
         let edge: String
         let abandon: Data
         let outputLimit: Int?
+        /// Sends `abandon` when the session's time is up.
+        let deadline: Task<Void, any Error>?
         var forwardedOutput = 0
         var lastRenewed: ContinuousClock.Instant
         var queue: [Queued] = []
@@ -213,9 +216,13 @@ final class AgentSessionRelay: Sendable {
     ///     the session without the edge.
     ///   - outputLimit: output bytes the client will use. The holder drops
     ///     output after the chunk that passes it, so a flood doesn't cross.
+    ///   - stopAfter: when the holder sends `abandon` by itself, however slow
+    ///     the way between the replicas is. The session stays open for the
+    ///     agent's answer. When this replica holds the socket, stopping is up to
+    ///     the caller.
     func open(
         sessionID: String, kind: AgentSessionKind, agentKey: String, first: MessageEnvelope,
-        abandon: MessageEnvelope, outputLimit: Int? = nil
+        abandon: MessageEnvelope, outputLimit: Int? = nil, stopAfter: Duration? = nil
     ) async throws {
         let frame = try WireProtocol.encodeEnvelope(first)
         if let socket = app.websocketManager.getConnection(agentKey: agentKey) {
@@ -236,7 +243,7 @@ final class AgentSessionRelay: Sendable {
             _ = try await call(
                 .open(
                     sessionID: sessionID, kind: kind, agentKey: agentKey, first: frame, abandon: abandonFrame,
-                    outputLimit: outputLimit),
+                    outputLimit: outputLimit, stopAfter: stopAfter.map { $0 / .seconds(1) }),
                 to: holder)
         } catch {
             state.withLockedValue { _ = $0.edge.removeValue(forKey: sessionID) }
@@ -415,6 +422,7 @@ final class AgentSessionRelay: Sendable {
                 if lost != nil { session.lost = nil }
                 if messages.isEmpty, lost == nil {
                     session.draining = false
+                    if session.finishing { session.deadline?.cancel() }
                     state.held[sessionID] = session.finishing ? nil : session
                     return nil
                 }
@@ -455,8 +463,20 @@ final class AgentSessionRelay: Sendable {
         app.websocketManager.getConnection(agentKey: session.agentKey)?.send(session.abandon)
     }
 
+    /// Tell the agent to stop a session when its time is up, unless it ends
+    /// before that. Its answer goes to the edge like everything else.
+    private func stopHeld(_ sessionID: String, after delay: Duration) -> Task<Void, any Error> {
+        Task { [weak self] in
+            try await Task.sleep(for: delay)
+            guard let self, let session = state.withLockedValue({ $0.held[sessionID] }), !session.finishing
+            else { return }
+            app.websocketManager.getConnection(agentKey: session.agentKey)?.send(session.abandon)
+        }
+    }
+
     private func removeHeld(_ sessionID: String) -> HeldSession? {
         guard let session = state.withLockedValue({ $0.held.removeValue(forKey: sessionID) }) else { return nil }
+        session.deadline?.cancel()
         app.interactiveSessionAdmission.releaseBytes(session.queuedBytes)
         return session
     }
@@ -511,7 +531,7 @@ final class AgentSessionRelay: Sendable {
 
     private func answer(_ call: Call, from replica: String) async throws -> Reply {
         switch call {
-        case .open(let sessionID, let kind, let agentKey, let first, let abandon, let outputLimit):
+        case .open(let sessionID, let kind, let agentKey, let first, let abandon, let outputLimit, let stopAfter):
             guard let socket = app.websocketManager.getConnection(agentKey: agentKey) else {
                 throw RelayError.agentNotConnected
             }
@@ -519,9 +539,10 @@ final class AgentSessionRelay: Sendable {
                 guard state.held[sessionID] == nil else { throw RelayError.alreadyOpen }
                 state.held[sessionID] = HeldSession(
                     kind: kind, agentKey: agentKey, edge: replica, abandon: abandon, outputLimit: outputLimit,
-                    lastRenewed: .now)
+                    deadline: stopAfter.map { stopHeld(sessionID, after: .seconds($0)) }, lastRenewed: .now)
+                // Under the lock, so that nothing for the session overtakes it.
+                socket.send(first)
             }
-            socket.send(first)
             return Reply()
 
         case .send(let sessionID, let envelope):

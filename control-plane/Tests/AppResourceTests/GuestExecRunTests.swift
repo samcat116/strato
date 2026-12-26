@@ -159,6 +159,10 @@ struct GuestExecRunTests {
             #expect(began.duration(to: clock.now) < .seconds(12))
             let result = try await response.content.decode(GuestExecRunResponse.self)
             #expect(result.timedOut)
+            // The holder knows the time limit and stops the command by itself,
+            // long before its lease on the session runs out.
+            #expect(try await replicas.fixture.nextForAgent().type == .guestExecClose)
+            #expect(began.duration(to: clock.now) < .seconds(12))
         }
     }
 
@@ -205,15 +209,15 @@ struct GuestExecRunTests {
             case .confirmedLate:
                 sessionID = try await start(in: replicas)
             case .passedOnLate:
-                // The stop is sent first, and refused. It has to come again.
+                // The stop comes first and is refused, so the holder sends one.
                 sessionID = try await replicas.fixture.nextForAgent().decode(as: GuestExecStartMessage.self).sessionID
             }
             #expect(try await replicas.fixture.nextForAgent().type == .guestExecClose)
-            #expect(began.duration(to: clock.now) < .seconds(5))
+            #expect(began.duration(to: clock.now) < (slow == .confirmedLate ? .seconds(4) : .seconds(8)))
             try replicas.fixture.report(GuestExecClosedMessage(sessionId: sessionID, reason: "closed"))
             let result = try await response.content.decode(GuestExecRunResponse.self)
             #expect(result.timedOut)
-            #expect(began.duration(to: clock.now) < .seconds(6))
+            #expect(began.duration(to: clock.now) < (slow == .confirmedLate ? .seconds(5) : .seconds(9)))
             #expect(try await activityLeases(on: replicas.edge.db) == 0)
         }
     }
