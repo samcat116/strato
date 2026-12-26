@@ -52,11 +52,12 @@ enum CrossOrgBindingGate {
                 of: IAMNode(type: .project, id: account.$project.id), on: db)
             return root != organizationID
         case .workload:
-            // A registered workload is scoped to the org named on its
-            // registration row; anything unresolvable is external.
+            // A VM or sandbox is in its project's org, any other registered
+            // workload in the one named on its row; anything unresolvable is
+            // external.
             guard let registration = try await WorkloadRegistration.find(principalID, on: db),
                 registration.kind == .workload,
-                let registrationOrgID = registration.$organization.id
+                let registrationOrgID = try await registration.currentOrganizationID(on: db)
             else { return true }
             return registrationOrgID != organizationID
         }

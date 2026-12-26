@@ -17,6 +17,7 @@ import { useAuth, useOrganization } from "@/providers";
 import { ConnectWorkloadDialog } from "./connect-workload-dialog";
 import { IdentityList } from "./identity-list";
 import { Issuers } from "./issuers";
+import { useGrantableProjects } from "./use-grantable-projects";
 
 const tabs = [
   { value: "identities", label: "Identities" },
@@ -35,10 +36,11 @@ export function WorkloadIdentityPageContent() {
     organizationId
       ? [
           { key: "read", action: "iam:readPolicy", node: { type: "organization", id: organizationId } },
-          { key: "write", action: "iam:setPolicy", node: { type: "organization", id: organizationId } },
         ]
       : []
   );
+
+  const grantable = useGrantableProjects(permissions.read ? (projects.data ?? []) : []);
 
   if (isOrgLoading || isLoading) return <PageLoading />;
   if (!currentOrg) return <NoOrganizationSelected />;
@@ -61,8 +63,7 @@ export function WorkloadIdentityPageContent() {
             : `Who vouches for ${currentOrg.name}'s machines, and whether it works`
         }
         actions={
-          permissions.write &&
-          !!projects.data?.length && (
+          grantable.length > 0 && (
             <Button onClick={() => setIsConnecting(true)}>
               <Plus />
               Connect a Workload
@@ -111,7 +112,7 @@ export function WorkloadIdentityPageContent() {
       )}
       {isConnecting && (
         <ConnectWorkloadDialog
-          projects={projects.data ?? []}
+          projects={grantable}
           onConnected={(id) => {
             setTab("identities");
             setPicked({ organizationId, id });

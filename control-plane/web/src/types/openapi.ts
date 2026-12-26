@@ -11055,7 +11055,7 @@ export interface components {
             id: string;
             kind: components["schemas"]["WorkloadIdentityKind"];
             /**
-             * @description `access` has a role. `certificate` has none but gets certificates. `unused` is a service account or outside workload without a role, and `idle` a VM or sandbox with neither.
+             * @description `access` has a role, or a policy that names it. `certificate` has neither but gets certificates. `unused` is a service account or outside workload without access, and `idle` a VM or sandbox with nothing.
              * @enum {string}
              */
             group: "access" | "certificate" | "unused" | "idle";
@@ -11076,6 +11076,13 @@ export interface components {
             /** @description Absent when the caller can't read the host. */
             hostName?: string;
             roles: components["schemas"]["WorkloadIdentityRole"][];
+            /** @description Enabled policies that permit it something by naming it, which takes no role. A condition in the policy can still rule it out. */
+            policies: {
+                /** Format: uuid */
+                id: string;
+                /** @description Absent for a policy of another organization. */
+                name?: string;
+            }[];
             /** @description The names it signs in to Strato with. A service account can have several, or none, in which case nothing can use it. */
             spiffeIds: components["schemas"]["WorkloadIdentitySPIFFEID"][];
             /** @description The name in its certificates. Absent while they are off. */
@@ -11101,6 +11108,8 @@ export interface components {
                 unused: number;
                 idle: number;
             };
+            /** @description Names of the organization's enabled policies that permit something without naming who. Any identity may have more access through them than `roles` and `policies` say. */
+            openPolicies: string[];
         };
         WorkloadIdentityIssuer: {
             /** @description Whether this installation has the key service that signs certificates. */
@@ -11127,6 +11136,8 @@ export interface components {
         GuestCertificateHealth: {
             /** @description Refused a certificate by the control plane. */
             refused: number;
+            /** @description Has no valid certificate yet, without having been refused one. Normal for a moment after a guest starts, so `needingAttention` leaves it out. */
+            waiting: number;
             /** @description Has one that should have been replaced by now. */
             expiring: number;
             /** @description The last request failed. */

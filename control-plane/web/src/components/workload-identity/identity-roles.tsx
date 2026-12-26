@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
 import {
   useBindableRoles,
-  usePermissions,
   useRevokeProjectWorkload,
   useSetProjectWorkloadRole,
 } from "@/lib/hooks";
@@ -23,7 +22,8 @@ import type {
   WorkloadIdentity,
   WorkloadIdentityRole,
 } from "@/types/api";
-import { roleLabel, seededRoles } from "./identity";
+import { policyText, roleLabel, seededRoles } from "./identity";
+import { useGrantableProjects } from "./use-grantable-projects";
 
 /**
  * The roles an identity holds, each changed on its own row. A service account
@@ -39,37 +39,24 @@ export function IdentityRoles({
   const isAccount = identity.kind === "service_account";
   const [adding, setAdding] = useState(false);
   const editable = identity.roles.filter(isOnProject);
-  const projectIds = new Set([
-    ...editable.map((role) => role.nodeId),
-    ...(identity.projectId ? [identity.projectId] : []),
-    // Whoever may change one project's roles may usually change them all, so
-    // one is enough to know whether to offer another role to something that
-    // isn't in any project.
-    ...(projects[0] ? [projects[0].id] : []),
-  ]);
-  const { permissions } = usePermissions(
-    [...projectIds].map((id) => ({
-      key: id,
-      action: "iam:setPolicy",
-      node: { type: "project" as const, id },
-    }))
-  );
+  const grantable = useGrantableProjects(projects);
+  const mayChange = (projectId: string | undefined) =>
+    grantable.some((project) => project.id === projectId);
   const taken = new Set(editable.map((role) => role.nodeId));
-  const free = projects.filter((project) => !taken.has(project.id));
-  const mayAdd = Object.values(permissions).some(Boolean) && free.length > 0;
+  const free = grantable.filter((project) => !taken.has(project.id));
 
   if (isAccount) {
     return (
       <ServiceAccountRoles
         identity={identity}
-        canChange={!!identity.projectId && permissions[identity.projectId]}
+        canChange={mayChange(identity.projectId)}
       />
     );
   }
   return (
     <>
       {identity.roles.map((role) =>
-        isOnProject(role) && permissions[role.nodeId] ? (
+        isOnProject(role) && mayChange(role.nodeId) ? (
           <WorkloadRoleRow
             key={`${role.nodeId}:${role.roleId}`}
             identity={identity}
@@ -79,7 +66,8 @@ export function IdentityRoles({
           <ReadOnlyRole key={`${role.nodeId}:${role.roleId}`} role={role} />
         )
       )}
-      {identity.roles.length === 0 && !adding && <NoRoles />}
+      <Policies identity={identity} />
+      {identity.roles.length === 0 && !adding && <NoRoles identity={identity} />}
       {adding ? (
         <AddRole
           identity={identity}
@@ -87,7 +75,7 @@ export function IdentityRoles({
           onDone={() => setAdding(false)}
         />
       ) : (
-        mayAdd && (
+        free.length > 0 && (
           <Button
             variant="ghost"
             size="sm"
@@ -108,7 +96,20 @@ type ProjectRole = WorkloadIdentityRole & { nodeId: string };
 const isOnProject = (role: WorkloadIdentityRole): role is ProjectRole =>
   role.nodeType === "project" && !!role.nodeId;
 
-function NoRoles() {
+/** What it may do without a role. Changed where policies are. */
+function Policies({ identity }: { identity: WorkloadIdentity }) {
+  return identity.policies.map((policy) => (
+    <div
+      key={policy.id}
+      className="flex min-h-10 items-center border-b border-border break-words"
+    >
+      {policyText(policy)}
+    </div>
+  ));
+}
+
+function NoRoles({ identity }: { identity: WorkloadIdentity }) {
+  if (identity.policies.length > 0) return null;
   return (
     <p className="text-muted-foreground">
       Nothing. Give it a role to let it call the Strato API.
@@ -247,7 +248,8 @@ function ServiceAccountRoles({
       {elsewhere.map((role) => (
         <ReadOnlyRole key={`${role.nodeId}:${role.roleId}`} role={role} />
       ))}
-      {identity.roles.length === 0 && <NoRoles />}
+      <Policies identity={identity} />
+      {identity.roles.length === 0 && <NoRoles identity={identity} />}
     </>
   );
 }

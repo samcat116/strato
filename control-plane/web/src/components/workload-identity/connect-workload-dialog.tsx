@@ -5,6 +5,7 @@ import { Field } from "@/components/ui/field";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
+import { ApiError } from "@/lib/api/client";
 import { serviceAccountsApi, type ServiceAccount } from "@/lib/api/platform-services";
 import type { ServiceAccountRole } from "@/lib/hooks/use-project-integrations";
 import { useInvalidatingMutation } from "@/lib/hooks/use-invalidating-mutation";
@@ -31,15 +32,34 @@ export function ConnectWorkloadDialog({
   const [spiffeId, setSpiffeId] = useState("");
   const [account, setAccount] = useState<ServiceAccount>();
   const [isNamed, setIsNamed] = useState(false);
+  /** What the last try asked for without learning whether it happened. */
+  const [unanswered, setUnanswered] = useState<{ projectId: string; name: string }>();
+
+  const createAccount = async () => {
+    const wanted = { projectId, name: name.trim() };
+    if (unanswered?.projectId === wanted.projectId && unanswered.name === wanted.name) {
+      const made = await findBareAccount(wanted.projectId, wanted.name);
+      if (made) return made;
+    }
+    try {
+      return await serviceAccountsApi.create(wanted.projectId, { name: wanted.name });
+    } catch (error) {
+      setUnanswered(isUnanswered(error) ? wanted : undefined);
+      throw error;
+    }
+  };
 
   const connect = useInvalidatingMutation(
     async () => {
-      const created =
-        account ?? (await serviceAccountsApi.create(projectId, { name: name.trim() }));
+      const created = account ?? (await createAccount());
       setAccount(created);
       // The role comes last, so that nothing has access before all of it worked.
       if (!isNamed) {
-        await serviceAccountsApi.createRegistration(created.id, spiffeId.trim());
+        // An earlier try may have got this far without hearing back.
+        const names = account ? await serviceAccountsApi.listRegistrations(created.id) : [];
+        if (!names.some((registration) => registration.spiffeId === spiffeId.trim())) {
+          await serviceAccountsApi.createRegistration(created.id, spiffeId.trim());
+        }
         setIsNamed(true);
       }
       await serviceAccountsApi.setProjectRole(created.id, role);
@@ -120,4 +140,25 @@ export function ConnectWorkloadDialog({
       )}
     </FormDialog>
   );
+}
+
+/** Whether a request may have worked although it failed: no answer, or a gateway's. */
+function isUnanswered(error: unknown): boolean {
+  return !(error instanceof ApiError) || error.status >= 500;
+}
+
+/**
+ * The account that an unanswered request made. One that has a role or a SPIFFE
+ * ID is somebody else's, and gets the "already exists" answer instead.
+ */
+async function findBareAccount(
+  projectId: string,
+  name: string
+): Promise<ServiceAccount | undefined> {
+  const account = (await serviceAccountsApi.list(projectId)).find(
+    (candidate) => candidate.name === name && candidate.projectRoles.length === 0
+  );
+  if (!account) return undefined;
+  const names = await serviceAccountsApi.listRegistrations(account.id);
+  return names.length === 0 ? account : undefined;
 }

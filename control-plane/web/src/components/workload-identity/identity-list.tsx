@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,7 +16,13 @@ import {
 import { cn } from "@/lib/utils";
 import type { WorkloadIdentity, WorkloadIdentityKind } from "@/types/api";
 import { IdentityDetail } from "./identity-detail";
-import { identityPlace, identityProblem, kindIcons, roleText } from "./identity";
+import {
+  identityPlace,
+  identityProblem,
+  kindIcons,
+  policyText,
+  roleText,
+} from "./identity";
 
 const sections: { group: WorkloadIdentity["group"]; title: string }[] = [
   { group: "access", title: "Has access to Strato" },
@@ -78,6 +85,7 @@ export function IdentityList({
   });
   const identities = list.data?.pages.flatMap((page) => page.items) ?? [];
   const counts = list.data?.pages[0]?.counts;
+  const openPolicies = list.data?.pages[0]?.openPolicies ?? [];
   const filtered = !!(search || kind || projectId);
 
   const listed = pickedId
@@ -145,6 +153,19 @@ export function IdentityList({
           hasData={!!list.data}
           onRetry={() => void list.refetch()}
         />
+        {openPolicies.length > 0 && (
+          <p className="mb-5 text-sm text-muted-foreground">
+            {openPolicies.length === 1 ? "A policy" : `${openPolicies.length} policies`}{" "}
+            can give any of these more access than their roles say:{" "}
+            <Link
+              href="/access/policies"
+              className="text-foreground underline underline-offset-4"
+            >
+              {openPolicies.slice(0, 3).join(", ")}
+              {openPolicies.length > 3 && ` and ${openPolicies.length - 3} more`}
+            </Link>
+          </p>
+        )}
         {list.isLoading && <Skeleton className="h-64 w-full bg-muted" />}
 
         {sections.map(({ group, title }) => {
@@ -299,13 +320,17 @@ function IdentityRow({
   );
 }
 
-function RoleSummary({ identity: { roles } }: { identity: WorkloadIdentity }) {
-  if (roles.length === 0) return <span className="text-muted-foreground">No role</span>;
-  const shown = roles.slice(0, 2).map(roleText).join(", ");
+function RoleSummary({
+  identity: { roles, policies },
+}: {
+  identity: WorkloadIdentity;
+}) {
+  const access = [...roles.map(roleText), ...policies.map(policyText)];
+  if (access.length === 0) return <span className="text-muted-foreground">No role</span>;
   return (
-    <span title={roles.map(roleText).join("\n")}>
-      {shown}
-      {roles.length > 2 && ` and ${roles.length - 2} more`}
+    <span title={access.join("\n")}>
+      {access.slice(0, 2).join(", ")}
+      {access.length > 2 && ` and ${access.length - 2} more`}
     </span>
   );
 }

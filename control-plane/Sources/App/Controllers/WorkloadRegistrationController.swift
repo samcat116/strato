@@ -227,11 +227,10 @@ struct WorkloadRegistrationController: RouteCollection {
         let node = IAMNode(type: .project, id: projectID)
         let role = try await MemberRoleResolver.resolve(roleID, scopeNode: node, on: req.db)
 
-        // Keep grants within the registration's organization, the same rule
-        // group grants follow.
-        if let rootOrgID = try await project.getRootOrganizationId(on: req.db),
-            registration.$organization.id != rootOrgID
-        {
+        // Keep grants within the workload's organization, the same rule group
+        // grants follow.
+        let workloadOrgID = try await registration.currentOrganizationID(on: req.db)
+        if let rootOrgID = try await project.getRootOrganizationId(on: req.db), workloadOrgID != rootOrgID {
             throw Abort(.badRequest, reason: "Workload registration belongs to a different organization")
         }
 

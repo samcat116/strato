@@ -85,7 +85,7 @@ export function IdentityDetail({
 
       <Section title="What it can do in Strato">
         <IdentityRoles identity={identity} projects={projects} />
-        {identity.roles.length > 0 && (
+        {identity.group === "access" && (
           <p className="text-xs text-muted-foreground">
             Some of Strato&apos;s API only accepts people so far, whatever the role
             says.

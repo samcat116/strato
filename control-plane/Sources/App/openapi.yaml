@@ -20033,7 +20033,7 @@ components:
     OrganizationWorkloadIdentity:
       type: object
       description: A machine that can act in an organization.
-      required: [id, kind, group, name, roles, spiffeIds, certificateNameOutdated]
+      required: [id, kind, group, name, roles, policies, spiffeIds, certificateNameOutdated]
       properties:
         id:
           type: string
@@ -20047,9 +20047,9 @@ components:
           type: string
           enum: [access, certificate, unused, idle]
           description: >-
-            `access` has a role. `certificate` has none but gets certificates.
-            `unused` is a service account or outside workload without a role, and
-            `idle` a VM or sandbox with neither.
+            `access` has a role, or a policy that names it. `certificate` has
+            neither but gets certificates. `unused` is a service account or outside
+            workload without access, and `idle` a VM or sandbox with nothing.
         name:
           type: string
         description:
@@ -20076,6 +20076,21 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/WorkloadIdentityRole"
+        policies:
+          type: array
+          description: >-
+            Enabled policies that permit it something by naming it, which takes no
+            role. A condition in the policy can still rule it out.
+          items:
+            type: object
+            required: [id]
+            properties:
+              id:
+                type: string
+                format: uuid
+              name:
+                type: string
+                description: Absent for a policy of another organization.
         spiffeIds:
           type: array
           description: >-
@@ -20102,7 +20117,7 @@ components:
 
     WorkloadIdentityListPage:
       type: object
-      required: [items, total, limit, offset, counts]
+      required: [items, total, limit, offset, counts, openPolicies]
       properties:
         items:
           type: array
@@ -20126,6 +20141,14 @@ components:
             certificate: { type: integer }
             unused: { type: integer }
             idle: { type: integer }
+        openPolicies:
+          type: array
+          description: >-
+            Names of the organization's enabled policies that permit something
+            without naming who. Any identity may have more access through them than
+            `roles` and `policies` say.
+          items:
+            type: string
 
     WorkloadIdentityIssuer:
       type: object
@@ -20169,11 +20192,16 @@ components:
       description: >-
         What the host last said about its running guests with certificates turned
         on. Absent while it has nothing to say.
-      required: [refused, expiring, failing, disconnected, incompatible, needingAttention]
+      required: [refused, waiting, expiring, failing, disconnected, incompatible, needingAttention]
       properties:
         refused:
           type: integer
           description: Refused a certificate by the control plane.
+        waiting:
+          type: integer
+          description: >-
+            Has no valid certificate yet, without having been refused one. Normal
+            for a moment after a guest starts, so `needingAttention` leaves it out.
         expiring:
           type: integer
           description: Has one that should have been replaced by now.

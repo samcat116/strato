@@ -239,6 +239,57 @@ struct OrganizationWorkloadIdentityTests {
             #expect(item.roles.count == 1)
             #expect(item.roles.first?.nodeId == nil)
             #expect(item.roles.first?.nodeName == nil)
+
+            // Its registration still names the old organization, but the new one
+            // is who gives it roles now.
+            let path = "/api/projects/\(try f.web.requireID())/workload-grants/\(vm.principal)"
+            let otherToken = try await otherAdmin.generateAPIKey(on: f.app.db)
+            try await f.app.test(.PUT, path) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: otherToken)
+                try req.content.encode(["role": "viewer"])
+            } afterResponse: { res in
+                #expect(res.status == .ok, "\(res.body.string)")
+            }
+            let oldPath = "/api/projects/\(try f.data.requireID())/workload-grants/\(vm.principal)"
+            try await f.app.test(.PUT, oldPath) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: f.admin)
+                try req.content.encode(["role": "editor"])
+            } afterResponse: { res in
+                #expect(res.status == .badRequest)
+            }
+        }
+    }
+
+    @Test("A policy that names an identity counts as access, and one that names nobody is pointed out")
+    func policies() async throws {
+        try await withFixture { f in
+            let named = try await f.registeredVM("named", in: f.web)
+            _ = try await f.registeredVM("plain", in: f.web)
+            let organization = "Organization::\"\(try f.organizationID.uuidString.lowercased())\""
+            func policy(_ name: String, principal: String, effect: IAMPolicyEffect = .permit, enabled: Bool = true)
+                async throws
+            {
+                try await IAMPolicy(
+                    name: name, ownerType: .organization, ownerID: f.organizationID,
+                    cedarText: "\(effect.rawValue)(\(principal), action, resource in \(organization));",
+                    effect: effect, enabled: enabled
+                ).save(on: f.app.db)
+            }
+            try await policy(
+                "named-vm", principal: "principal == Workload::\"\(named.principal.uuidString.lowercased())\"")
+            try await policy("anyone", principal: "principal")
+            try await policy("machines", principal: "principal is Workload")
+            try await policy("people", principal: "principal is User")
+            try await policy("team", principal: "principal in Group::\"\(UUID().uuidString.lowercased())\"")
+            try await policy("off", principal: "principal", enabled: false)
+            try await policy("ceiling", principal: "principal", effect: .forbid)
+
+            let page = try await f.identities()
+            #expect(page.items.map(\.name) == ["named"])
+            #expect(page.items.first?.group == .access)
+            #expect(page.items.first?.policies.map(\.name) == ["named-vm"])
+            #expect(page.counts.idle == 1)
+            #expect(page.openPolicies == ["anyone", "machines"])
         }
     }
 
@@ -308,11 +359,13 @@ struct OrganizationWorkloadIdentityTests {
             vms.refused = 1
             vms.failing = 1
             vms.channelsMissing = 1
+            vms.issuing = 1
             var sandboxes = GuestIdentityKindHealth()
             sandboxes.expiring = 2
             let troubled = try #require(try await beat(GuestIdentityHealth(vms: vms, sandboxes: sandboxes)).health)
             #expect(troubled.refused == 1)
             #expect(troubled.expiring == 2)
+            #expect(troubled.waiting == 1)
             #expect(troubled.disconnected == 1)
             // The VM's three problems can be one VM's.
             #expect(troubled.needingAttention == 3)

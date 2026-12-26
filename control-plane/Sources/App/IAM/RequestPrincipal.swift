@@ -85,7 +85,7 @@ extension WorkloadRegistry {
             return project.$organization.id
         case .workload(let id):
             guard let registration = try await WorkloadRegistration.find(id, on: db) else { return nil }
-            return registration.$organization.id
+            return try await registration.currentOrganizationID(on: db)
         }
     }
 }

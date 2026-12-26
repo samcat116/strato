@@ -74,6 +74,13 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
         let roleName: String
     }
 
+    /// An authored policy that names the identity as who it permits something.
+    struct IdentityPolicy: Content, Equatable {
+        let id: UUID
+        /// Nil for a policy of another organization.
+        let name: String?
+    }
+
     struct IdentitySPIFFEID: Content, Equatable {
         let registrationId: UUID
         let spiffeId: String
@@ -95,6 +102,8 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
         let hostId: UUID?
         let hostName: String?
         let roles: [IdentityRole]
+        /// What it may do without a role.
+        let policies: [IdentityPolicy]
         /// The names it signs in to Strato with. Only a service account can have
         /// several, or none.
         let spiffeIds: [IdentitySPIFFEID]
@@ -123,6 +132,10 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
         /// How many identities match the filters, idle ones included even where
         /// `items` leaves them out.
         let counts: IdentityCounts
+        /// Names of the organization's policies that permit something without
+        /// naming who, so that any of the identities may have more access than
+        /// its roles say.
+        let openPolicies: [String]
     }
 
     struct IssuerResponse: Content {
@@ -179,6 +192,7 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
         if let search, !search.isEmpty { candidates = candidates.filter { $0.matches(search) } }
 
         let bindings = try await bindings(of: candidates, on: req.db)
+        let policies = try await PermitPolicies(nodes: nodes, on: req.db)
         if let projectFilter {
             // Those that live in the project, and those that can act on it.
             candidates = candidates.filter { candidate in
@@ -192,7 +206,8 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
         var counts = IdentityCounts()
         var ranked: [(group: IdentityGroup, key: String, candidate: Candidate)] = []
         for candidate in candidates {
-            let group = candidate.group(hasRole: bindings[candidate.id] != nil)
+            let group = candidate.group(
+                hasAccess: bindings[candidate.id] != nil || policies.byPrincipal[candidate.id] != nil)
             switch group {
             case .access: counts.access += 1
             case .certificate: counts.certificate += 1
@@ -223,6 +238,7 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
                 roles: bindings[candidate.id, default: []]
                     .compactMap { nodes.role($0, displayName: roleNames.displayName(forRoleID: $0.roleID)) }
                     .sorted { ($0.nodeName ?? "~", $0.roleName) < ($1.nodeName ?? "~", $1.roleName) },
+                policies: policies.byPrincipal[candidate.id] ?? [],
                 spiffeIds: candidate.spiffeIDs,
                 certificateSpiffeId: candidate.certificateSPIFFEID,
                 certificateNameOutdated: candidate.certificateSPIFFEID.map {
@@ -232,7 +248,8 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
                 guestIdentityObservation: candidate.guestIdentityObservation, createdAt: candidate.createdAt)
         }
         return IdentityListResponse(
-            items: items, total: ranked.count, limit: paging.limit, offset: paging.offset, counts: counts)
+            items: items, total: ranked.count, limit: paging.limit, offset: paging.offset, counts: counts,
+            openPolicies: policies.open)
     }
 
     /// One identity before anything is known about its roles.
@@ -256,8 +273,8 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
                 .contains { $0.range(of: search, options: .caseInsensitive) != nil }
         }
 
-        func group(hasRole: Bool) -> IdentityGroup {
-            if hasRole { return .access }
+        func group(hasAccess: Bool) -> IdentityGroup {
+            if hasAccess { return .access }
             if certificateSPIFFEID != nil { return .certificate }
             return resourceID == nil ? .unused : .idle
         }
@@ -295,6 +312,42 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
             return IdentityRole(
                 nodeType: type, nodeId: name == nil ? nil : binding.nodeID, nodeName: name,
                 roleId: binding.roleID, roleName: displayName)
+        }
+    }
+
+    /// What authored policies permit machines, as far as their text says. A
+    /// condition may still rule an identity out, so this errs toward access.
+    private struct PermitPolicies {
+        private(set) var byPrincipal: [UUID: [IdentityPolicy]] = [:]
+        private(set) var open: [String] = []
+
+        init(nodes: OrganizationNodes, on db: any Database) async throws {
+            let owners = Set([nodes.organizationID] + nodes.projectIDs)
+            let policies = try await IAMPolicy.query(on: db)
+                .filter(\.$enabled == true)
+                .filter(\.$effect == IAMPolicyEffect.permit.rawValue)
+                .sort(\.$name)
+                .all()
+            for policy in policies {
+                // Text that can't be parsed isn't in the compiled set either.
+                guard let id = policy.id,
+                    let shape = try? CedarAuthoredPolicyInspector.describe(
+                        cedarText: policy.cedarText, policyID: PolicyDescriptor.policyID(id))
+                else { continue }
+                let isOwn = owners.contains(policy.ownerID)
+                switch shape.principalEntityType {
+                case CedarEntityType.user.rawValue, CedarEntityType.group.rawValue:
+                    // Machines can't be in a group.
+                    continue
+                default:
+                    if let principal = shape.principalScope {
+                        byPrincipal[principal.id, default: []].append(
+                            IdentityPolicy(id: id, name: isOwn ? policy.name : nil))
+                    } else if isOwn {
+                        open.append(policy.name)
+                    }
+                }
+            }
         }
     }
 

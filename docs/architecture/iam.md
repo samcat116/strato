@@ -878,6 +878,12 @@ on the organization: service accounts, VMs, sandboxes and directly registered
 workloads with their roles, SPIFFE IDs and certificate state. A VM, sandbox or
 service account the caller can't read is left out. A role outside the
 organization is listed without the name of what it is on.
+Authored policies that name an identity count as access too, and those that name
+nobody are listed in `openPolicies`, since any identity may match them.
+
+A guest belongs to the organization its project is in now
+(`WorkloadRegistration.currentOrganizationID`). The row's `organization_id` is from
+when the guest was created, and a project transfer doesn't change it.
 
 A registration whose `organization_id` is NULL is **external to every
 organization**, so binding a role to it requires `iam:grantExternal`

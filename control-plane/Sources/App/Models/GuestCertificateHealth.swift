@@ -8,6 +8,9 @@ import StratoShared
 struct GuestCertificateHealth: Codable, Sendable, Equatable {
     /// Guests that the control plane refuses a certificate on this host.
     var refused = 0
+    /// Guests that have no valid certificate yet, without having been refused one.
+    /// Normal for a moment after a guest starts, so it isn't a problem by itself.
+    var waiting = 0
     /// Guests whose certificate should have been replaced by now.
     var expiring = 0
     /// Guests whose last request failed.
@@ -26,6 +29,7 @@ struct GuestCertificateHealth: Codable, Sendable, Equatable {
     init(_ health: GuestIdentityHealth) {
         for kind in [health.optionalVms, health.optionalSandboxes].compactMap(\.self) {
             refused += Int(kind.refused)
+            waiting += Int(kind.issuing)
             expiring += Int(kind.expiring)
             failing += Int(kind.failing)
             disconnected += Int(kind.channelsMissing)

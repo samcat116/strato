@@ -37,6 +37,11 @@ export function roleLabel(name: string): string {
     : name;
 }
 
+/** "Policy deploy-vms", for access that takes no role. */
+export function policyText({ name }: WorkloadIdentity["policies"][number]): string {
+  return `Policy ${name ?? "of another organization"}`;
+}
+
 export function roleText(role: WorkloadIdentityRole): string {
   return `${roleLabel(role.roleName)} on ${role.nodeName ?? "something in another organization"}`;
 }
@@ -89,6 +94,10 @@ export function hostNote(host: WorkloadIdentityHost): {
               ? `${guests(health.incompatible)} with an incompatible identity daemon`
               : `${guests(health.disconnected)} without an identity daemon connection`;
     return { text, warning: true };
+  }
+  if (health && health.waiting > 0) {
+    // Right after a guest starts this is normal, so it is no warning.
+    return { text: `${guests(health.waiting)} waiting for a certificate`, warning: false };
   }
   if (host.certificates === 0) return { text: "No certificates in use", warning: false };
   return health

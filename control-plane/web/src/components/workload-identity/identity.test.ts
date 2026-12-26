@@ -54,6 +54,7 @@ describe("hostNote", () => {
     ({ id: "h", name: "host-1", status: "online", guests: 3, certificates: 2, ...over }) as WorkloadIdentityHost;
   const health = {
     refused: 0,
+    waiting: 0,
     expiring: 0,
     failing: 0,
     disconnected: 0,
@@ -72,6 +73,10 @@ describe("hostNote", () => {
   it("doesn't call certificates current on a host that said nothing", () => {
     expect(hostNote(host({ health }))).toEqual({
       text: "Every certificate is current",
+      warning: false,
+    });
+    expect(hostNote(host({ health: { ...health, waiting: 1 } }))).toEqual({
+      text: "1 guest waiting for a certificate",
       warning: false,
     });
     expect(hostNote(host({ health: undefined })).text).toBe("Nothing reported yet");

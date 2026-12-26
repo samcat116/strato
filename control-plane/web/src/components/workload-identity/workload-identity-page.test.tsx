@@ -2,11 +2,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkloadIdentity } from "@/types/api";
+import { ApiError } from "@/lib/api/client";
 import { WorkloadIdentityPageContent } from "./workload-identity-page";
 
 const state = vi.hoisted(() => ({
   isSystemAdmin: false,
   allowed: true,
+  grantable: ["project-1"],
+  openPolicies: [] as string[],
   identities: [] as unknown[],
 }));
 const api = vi.hoisted(() => ({
@@ -16,9 +19,15 @@ const api = vi.hoisted(() => ({
   overview: vi.fn(),
   setCertificate: vi.fn(),
 }));
+const projects = vi.hoisted(() => [
+  { id: "project-0", name: "app" },
+  { id: "project-1", name: "web" },
+]);
 const accounts = vi.hoisted(() => ({
   create: vi.fn(),
   createRegistration: vi.fn(),
+  list: vi.fn(),
+  listRegistrations: vi.fn(),
   setProjectRole: vi.fn(),
 }));
 
@@ -28,8 +37,13 @@ vi.mock("@/providers", () => ({
 }));
 vi.mock("@/lib/hooks", async (original) => ({
   ...(await original<object>()),
-  usePermissions: (checks: { key: string }[]) => ({
-    permissions: Object.fromEntries(checks.map(({ key }) => [key, state.allowed])),
+  usePermissions: (checks: { key: string; node: { type: string; id: string } }[]) => ({
+    permissions: Object.fromEntries(
+      checks.map(({ key, node }) => [
+        key,
+        state.allowed && (node.type !== "project" || state.grantable.includes(node.id)),
+      ])
+    ),
     isLoading: false,
     error: null,
     refetch: vi.fn(),
@@ -37,7 +51,7 @@ vi.mock("@/lib/hooks", async (original) => ({
 }));
 vi.mock("@/lib/hooks/use-projects", async (original) => ({
   ...(await original<object>()),
-  useProjectsForOrganization: () => ({ data: [{ id: "project-1", name: "web" }] }),
+  useProjectsForOrganization: () => ({ data: projects }),
 }));
 vi.mock("@/lib/api/workload-identity", () => ({ workloadIdentityApi: api }));
 vi.mock("@/lib/api/platform-services", async (original) => {
@@ -55,6 +69,7 @@ const identity = (name: string, over: Partial<WorkloadIdentity>) =>
     projectId: "project-1",
     projectName: "web",
     roles: [],
+    policies: [],
     spiffeIds: [{ registrationId: name, spiffeId: `spiffe://strato.example/vm/${name}` }],
     certificateNameOutdated: false,
     guestIdentityEnabled: true,
@@ -73,6 +88,8 @@ beforeEach(() => {
   Object.assign(state, {
     isSystemAdmin: false,
     allowed: true,
+    grantable: ["project-1"],
+    openPolicies: [],
     identities: [
       identity("runner", { roles: [viewer] }),
       identity("db-1", { group: "certificate", certificateSpiffeId: "spiffe://org/vm/db-1" }),
@@ -91,6 +108,7 @@ beforeEach(() => {
         limit: 100,
         offset: 0,
         counts: { access: 1, certificate: 1, unused: 0, idle: 1 },
+        openPolicies: state.openPolicies,
       };
     }
   );
@@ -168,8 +186,9 @@ describe("the Workload Identity page", () => {
   it("goes on from the step that failed when connecting a workload", async () => {
     accounts.create.mockResolvedValue({ id: "account-1", name: "nightly" });
     accounts.createRegistration
-      .mockRejectedValueOnce(new Error("already registered"))
+      .mockRejectedValueOnce(new ApiError(409, "already registered"))
       .mockResolvedValue({});
+    accounts.listRegistrations.mockResolvedValue([]);
     accounts.setProjectRole.mockResolvedValue({});
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Connect a Workload" }));
@@ -186,5 +205,62 @@ describe("the Workload Identity page", () => {
     );
     expect(accounts.create).toHaveBeenCalledTimes(1);
     expect(accounts.createRegistration).toHaveBeenCalledTimes(2);
+  });
+
+  it("finds what an unanswered request already made instead of making it again", async () => {
+    const made = { id: "account-1", name: "nightly", projectRoles: [] };
+    accounts.create.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    accounts.list.mockResolvedValue([made]);
+    accounts.listRegistrations.mockResolvedValueOnce([]);
+    accounts.createRegistration.mockRejectedValueOnce(new ApiError(504, "Gateway timeout"));
+    accounts.setProjectRole.mockResolvedValue({});
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Connect a Workload" }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "nightly" } });
+    fireEvent.change(screen.getByLabelText("SPIFFE ID"), {
+      target: { value: "spiffe://example.org/ci" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Connect Workload" }));
+    await waitFor(() => expect(accounts.create).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Connect Workload" })).toBeEnabled()
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Workload" }));
+    const again = await screen.findByRole("button", { name: "Try Again" });
+    await waitFor(() => expect(again).toBeEnabled());
+    accounts.listRegistrations.mockResolvedValue([{ spiffeId: "spiffe://example.org/ci" }]);
+    fireEvent.click(again);
+
+    await waitFor(() =>
+      expect(accounts.setProjectRole).toHaveBeenCalledWith("account-1", "viewer")
+    );
+    expect(accounts.create).toHaveBeenCalledTimes(1);
+    expect(accounts.createRegistration).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers a role to an outside workload on the one project the viewer manages", async () => {
+    state.identities = [
+      identity("inventory", {
+        kind: "workload",
+        group: "unused",
+        resourceId: undefined,
+        projectId: undefined,
+        projectName: undefined,
+      }),
+    ];
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Add Role" }));
+    const options = within(details().getByLabelText("Project for the new role"));
+    expect(options.getAllByRole("option").map((option) => option.textContent)).toEqual(["web"]);
+  });
+
+  it("names access that comes from policies", async () => {
+    state.openPolicies = ["anyone-reads"];
+    state.identities = [identity("runner", { policies: [{ id: "p", name: "deploy-vms" }] })];
+    renderPage();
+    expect(await screen.findByRole("link", { name: "anyone-reads" })).toBeInTheDocument();
+    expect(details().getByText("Policy deploy-vms")).toBeInTheDocument();
+    expect(details().queryByText(/^Nothing\./)).not.toBeInTheDocument();
   });
 });
