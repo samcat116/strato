@@ -21,6 +21,7 @@ struct OCIImageUserTests {
         docker:x:999:node
         dup:x:27:node
         curl_group:x:101:curl_user
+        4343:x:66:
         short
         """
 
@@ -42,7 +43,10 @@ struct OCIImageUserTests {
             ("1234", 1234, 0, []),
             ("1234:1234", 1234, 1234, []),
             (":node", 0, 1000, []),
-            ("4242", 55, 56, []),
+            // A number is an id, even where an account or a group has it as its name.
+            ("4242", 4242, 0, []),
+            ("55", 55, 56, []),
+            ("4242:4343", 4242, 4343, []),
         ] as [(String, UInt32, UInt32, [UInt32])])
     func resolves(spec: String, uid: UInt32, gid: UInt32, groups: [UInt32]) throws {
         let user = try resolve(spec)

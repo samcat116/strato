@@ -7,9 +7,10 @@ import Foundation
 /// image at hand, so the guest gets plain numbers and a user that doesn't exist
 /// fails the create with its name instead of a guest that never answers.
 ///
-/// The rules are Docker's: the first matching line wins, a user without a group
-/// gets its primary group (0 when `/etc/passwd` doesn't list it), and only a
-/// user without an explicit group also gets the groups that list it as a member.
+/// The rules are Docker's. A number is always an id, even if an account has it
+/// as its name. The first matching line wins. A user without a group gets its
+/// primary group (0 when `/etc/passwd` doesn't list it), and only a user without
+/// an explicit group also gets the groups that list it as a member.
 struct OCIImageUser: Equatable, Sendable {
     let uid: UInt32
     let gid: UInt32
@@ -30,13 +31,14 @@ struct OCIImageUser: Equatable, Sendable {
         let user = parts.first.flatMap { $0.isEmpty ? nil : $0 } ?? "0"
         let requestedGroup = parts.count > 1 && !parts[1].isEmpty ? parts[1] : nil
 
+        let userID = Self.id(user)
         let account = Self.entries(in: passwd, minimumFields: 4).lazy
             .compactMap { fields -> (name: String, uid: UInt32, gid: UInt32)? in
                 guard let uid = Self.id(fields[2]), let gid = Self.id(fields[3]) else { return nil }
                 return (fields[0], uid, gid)
             }
-            .first { $0.name == user || $0.uid == Self.id(user) }
-        guard let uid = account?.uid ?? Self.id(user) else { throw LookupError.unknownUser(user) }
+            .first { userID == nil ? $0.name == user : $0.uid == userID }
+        guard let uid = userID ?? account?.uid else { throw LookupError.unknownUser(user) }
         self.uid = uid
 
         let groups = Self.entries(in: group, minimumFields: 3).compactMap {
@@ -46,8 +48,7 @@ struct OCIImageUser: Equatable, Sendable {
             return (fields[0], gid, members)
         }
         if let requestedGroup {
-            let match = groups.first { $0.name == requestedGroup || $0.gid == Self.id(requestedGroup) }
-            guard let gid = match?.gid ?? Self.id(requestedGroup) else {
+            guard let gid = Self.id(requestedGroup) ?? groups.first(where: { $0.name == requestedGroup })?.gid else {
                 throw LookupError.unknownGroup(requestedGroup)
             }
             self.gid = gid
