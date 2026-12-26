@@ -33,6 +33,8 @@ export function ConnectWorkloadDialog({
   const [spiffeId, setSpiffeId] = useState("");
   const [account, setAccount] = useState<ServiceAccount>();
   const [isNamed, setIsNamed] = useState(false);
+  /** Set once the SPIFFE ID may be on the account, so that no second one is added. */
+  const [mayBeNamed, setMayBeNamed] = useState(false);
   /** The account an earlier try asked for without hearing whether it was made. */
   const [unanswered, setUnanswered] = useState<{ projectId: string; name: string }>();
 
@@ -43,9 +45,10 @@ export function ConnectWorkloadDialog({
     try {
       return await serviceAccountsApi.create(wanted.projectId, { name: wanted.name });
     } catch (error) {
-      if (!(error instanceof ApiError) || error.status >= 500) {
+      if (isUnanswered(error)) {
         setUnanswered(wanted);
       } else if (
+        error instanceof ApiError &&
         error.status === 409 &&
         unanswered?.projectId === wanted.projectId &&
         unanswered.name === wanted.name
@@ -66,6 +69,7 @@ export function ConnectWorkloadDialog({
     try {
       await serviceAccountsApi.createRegistration(id, wanted);
     } catch (error) {
+      if (isUnanswered(error)) setMayBeNamed(true);
       // An earlier try may have got this far without hearing back.
       if (!account || !(error instanceof ApiError) || error.status !== 409) throw error;
       const names = await serviceAccountsApi.listRegistrations(id);
@@ -118,7 +122,7 @@ export function ConnectWorkloadDialog({
           onChange={(event) => setSpiffeId(event.target.value)}
           placeholder="spiffe://example.org/ci/deploy"
           className="font-mono"
-          disabled={isNamed}
+          disabled={isNamed || mayBeNamed}
           required
         />
       </Field>
@@ -155,9 +159,14 @@ export function ConnectWorkloadDialog({
       {account && (
         <p className="text-sm text-warning">
           The service account {account.name} exists, but{" "}
-          {isNamed ? "it has no role yet." : "nothing can use it yet."}
+          {isNamed || mayBeNamed ? "it has no role yet." : "nothing can use it yet."}
         </p>
       )}
     </FormDialog>
   );
+}
+
+/** Whether a request may have worked although it failed: no answer, or a gateway's. */
+function isUnanswered(error: unknown): boolean {
+  return !(error instanceof ApiError) || error.status >= 500;
 }

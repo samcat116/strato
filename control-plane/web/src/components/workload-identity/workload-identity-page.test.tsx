@@ -245,6 +245,8 @@ describe("the Workload Identity page", () => {
     await connect();
     const again = await screen.findByRole("button", { name: "Try Again" });
     await waitFor(() => expect(again).toBeEnabled());
+    // Another one now could leave two on the account, and the role is for both.
+    expect(screen.getByLabelText("SPIFFE ID")).toBeDisabled();
     fireEvent.click(again);
 
     await waitFor(() =>
