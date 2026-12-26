@@ -1,0 +1,355 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { toast } from "sonner";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { WorkloadIdentity } from "@/types/api";
+import { ApiError } from "@/lib/api/client";
+import { WorkloadIdentityPageContent } from "./workload-identity-page";
+
+const state = vi.hoisted(() => ({
+  isSystemAdmin: false,
+  allowed: true,
+  grantable: ["project-1"],
+  unreadable: [] as string[],
+  openPolicies: [] as string[],
+  identities: [] as unknown[],
+}));
+const api = vi.hoisted(() => ({
+  list: vi.fn(),
+  issuer: vi.fn(),
+  hosts: vi.fn(),
+  overview: vi.fn(),
+  setCertificate: vi.fn(),
+}));
+const projects = vi.hoisted(() => [
+  { id: "project-0", name: "app" },
+  { id: "project-1", name: "web" },
+]);
+const accounts = vi.hoisted(() => ({
+  create: vi.fn(),
+  createRegistration: vi.fn(),
+  listRegistrations: vi.fn(),
+  setProjectRole: vi.fn(),
+}));
+
+vi.mock("@/providers", () => ({
+  useAuth: () => ({ user: { isSystemAdmin: state.isSystemAdmin } }),
+  useOrganization: () => ({ currentOrg: { id: "org-1", name: "Northwind" }, isLoading: false }),
+}));
+vi.mock("@/lib/hooks", async (original) => ({
+  ...(await original<object>()),
+  usePermissions: (checks: { key: string; action: string; node: { type: string; id: string } }[]) => ({
+    permissions: Object.fromEntries(
+      checks.map(({ key, action, node }) => [
+        key,
+        state.allowed &&
+          (node.type !== "project" || state.grantable.includes(node.id)) &&
+          !(action === "iam:readPolicy" && state.unreadable.includes(node.id)),
+      ])
+    ),
+    isLoading: false,
+    error: null,
+    refetch: vi.fn(),
+  }),
+}));
+vi.mock("@/lib/hooks/use-projects", async (original) => ({
+  ...(await original<object>()),
+  useProjectsForOrganization: () => ({ data: projects }),
+}));
+vi.mock("@/lib/api/workload-identity", () => ({ workloadIdentityApi: api }));
+vi.mock("@/lib/api/platform-services", async (original) => {
+  const actual = await original<typeof import("@/lib/api/platform-services")>();
+  return { ...actual, serviceAccountsApi: { ...actual.serviceAccountsApi, ...accounts } };
+});
+
+const identity = (name: string, over: Partial<WorkloadIdentity>) =>
+  ({
+    id: name,
+    name,
+    kind: "vm",
+    group: "access",
+    resourceId: name,
+    projectId: "project-1",
+    projectName: "web",
+    roles: [],
+    policies: [],
+    spiffeIds: [{ registrationId: name, spiffeId: `spiffe://strato.example/vm/${name}` }],
+    certificateNameOutdated: false,
+    guestIdentityEnabled: true,
+    ...over,
+  }) as WorkloadIdentity;
+
+const viewer = {
+  nodeType: "project" as const,
+  nodeId: "project-1",
+  nodeName: "web",
+  roleId: "role-viewer",
+  roleName: "viewer",
+};
+
+beforeEach(() => {
+  Object.assign(state, {
+    isSystemAdmin: false,
+    allowed: true,
+    grantable: ["project-1"],
+    unreadable: [],
+    openPolicies: [],
+    identities: [
+      identity("runner", { roles: [viewer] }),
+      identity("db-1", { group: "certificate", certificateSpiffeId: "spiffe://org/vm/db-1" }),
+      identity("plain", { group: "idle" }),
+    ],
+  });
+  api.list.mockImplementation(
+    async (_: string, filters: { id?: string; includeIdle?: boolean }) => {
+      const all = state.identities as WorkloadIdentity[];
+      const items = all.filter((item) =>
+        filters.id ? item.id === filters.id : filters.includeIdle || item.group !== "idle"
+      );
+      return {
+        items,
+        total: items.length,
+        limit: 100,
+        offset: 0,
+        counts: { access: 1, certificate: 1, unused: 0, idle: 1 },
+        openPolicies: state.openPolicies,
+      };
+    }
+  );
+  api.issuer.mockResolvedValue({ available: false, guests: 0 });
+});
+afterEach(() => {
+  cleanup();
+  vi.resetAllMocks();
+});
+
+/** Returns a function that renders again, with what `state` holds by then. */
+function renderPage(): () => void {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const page = () => (
+    <QueryClientProvider client={client}>
+      <WorkloadIdentityPageContent />
+    </QueryClientProvider>
+  );
+  const { rerender } = render(page());
+  return () => rerender(page());
+}
+
+/** Fills in and submits the dialog that connects a workload. */
+async function connect(spiffeId = "spiffe://example.org/ci"): Promise<HTMLElement> {
+  fireEvent.click(await screen.findByRole("button", { name: "Connect a Workload" }));
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "nightly" } });
+  fireEvent.change(screen.getByLabelText("SPIFFE ID"), {
+    target: { value: spiffeId },
+  });
+  const submit = screen.getByRole("button", { name: "Connect Workload" });
+  fireEvent.click(submit);
+  return submit;
+}
+
+const details = () => within(screen.getByRole("complementary", { name: "Identity details" }));
+
+describe("the Workload Identity page", () => {
+  it("lists what has access first and keeps idle guests to a count", async () => {
+    renderPage();
+    expect(await screen.findByRole("heading", { name: /Has access to Strato/ })).toBeVisible();
+    expect(details().getByRole("heading", { name: "runner" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /plain/ })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show it" }));
+    expect(await screen.findByRole("button", { name: /plain/ })).toBeInTheDocument();
+  });
+
+  it("keeps the details open when a change moves the identity off the list", async () => {
+    api.setCertificate.mockImplementation(async () => {
+      state.identities = [identity("db-1", { group: "idle" })];
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: /db-1/ }));
+    fireEvent.click(details().getByRole("switch", { name: "Certificate" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /db-1/ })).not.toBeInTheDocument()
+    );
+    expect(await details().findByRole("heading", { name: "db-1" })).toBeInTheDocument();
+    expect(api.setCertificate).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "db-1" }),
+      false
+    );
+  });
+
+  it("explains why certificates can't be turned on", async () => {
+    renderPage();
+    expect(
+      await screen.findByText("This installation has no key service to sign certificates.")
+    ).toBeInTheDocument();
+    expect(details().getByRole("switch", { name: "Certificate" })).toBeDisabled();
+  });
+
+  it("shows organization administrators only their own issuer", async () => {
+    renderPage();
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Issuers" }));
+    expect(await screen.findByText("Northwind's certificates")).toBeInTheDocument();
+    expect(screen.queryByText("Strato's own names")).not.toBeInTheDocument();
+    expect(api.overview).not.toHaveBeenCalled();
+    expect(api.hosts).not.toHaveBeenCalled();
+  });
+
+  it("shows nothing to someone who may not read the organization's access", () => {
+    state.allowed = false;
+    renderPage();
+    expect(screen.getByText(/You need to be an administrator of Northwind/)).toBeInTheDocument();
+    expect(api.list).not.toHaveBeenCalled();
+  });
+
+  it("goes on from the step that failed when connecting a workload", async () => {
+    accounts.create.mockResolvedValue({ id: "account-1", name: "nightly" });
+    accounts.createRegistration
+      .mockRejectedValueOnce(new ApiError(409, "already registered"))
+      .mockResolvedValue({});
+    accounts.listRegistrations.mockResolvedValue([]);
+    accounts.setProjectRole.mockResolvedValue({});
+    renderPage();
+    await connect();
+
+    expect(await screen.findByText(/exists, but nothing can use it yet/)).toBeInTheDocument();
+    expect(accounts.setProjectRole).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
+
+    await waitFor(() =>
+      expect(accounts.setProjectRole).toHaveBeenCalledWith("account-1", "viewer")
+    );
+    expect(accounts.create).toHaveBeenCalledTimes(1);
+    expect(accounts.createRegistration).toHaveBeenCalledTimes(2);
+  });
+
+  it("doesn't take over an account that an unanswered request may have made", async () => {
+    accounts.create
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockRejectedValueOnce(new ApiError(409, "already exists"));
+    const error = vi.spyOn(toast, "error");
+    renderPage();
+    const submit = await connect();
+    await waitFor(() => expect(error).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
+
+    await waitFor(() =>
+      expect(error).toHaveBeenLastCalledWith(expect.stringContaining("maybe from your last try"))
+    );
+    expect(accounts.createRegistration).not.toHaveBeenCalled();
+    expect(accounts.setProjectRole).not.toHaveBeenCalled();
+  });
+
+  it("goes on when an unanswered request already added the SPIFFE ID", async () => {
+    accounts.create.mockResolvedValue({ id: "account-1", name: "nightly" });
+    accounts.createRegistration
+      .mockRejectedValueOnce(new ApiError(504, "Gateway timeout"))
+      .mockRejectedValueOnce(new ApiError(409, "already registered"));
+    accounts.listRegistrations.mockResolvedValue([{ spiffeId: "spiffe://example.org/ci" }]);
+    accounts.setProjectRole.mockResolvedValue({});
+    renderPage();
+    await connect();
+    const again = await screen.findByRole("button", { name: "Try Again" });
+    await waitFor(() => expect(again).toBeEnabled());
+    // Another one now could leave two on the account, and the role is for both.
+    expect(screen.getByLabelText("SPIFFE ID")).toBeDisabled();
+    fireEvent.click(again);
+
+    await waitFor(() =>
+      expect(accounts.setProjectRole).toHaveBeenCalledWith("account-1", "viewer")
+    );
+  });
+
+  it("lets a SPIFFE ID be corrected once it is known not to be registered", async () => {
+    accounts.create.mockResolvedValue({ id: "account-1", name: "nightly" });
+    accounts.createRegistration
+      .mockRejectedValueOnce(new ApiError(502, "Bad gateway"))
+      .mockRejectedValueOnce(new ApiError(400, "Not a valid SPIFFE ID"));
+    renderPage();
+    await connect();
+    const again = await screen.findByRole("button", { name: "Try Again" });
+    await waitFor(() => expect(again).toBeEnabled());
+    expect(screen.getByLabelText("SPIFFE ID")).toBeDisabled();
+    fireEvent.click(again);
+    await waitFor(() => expect(screen.getByLabelText("SPIFFE ID")).toBeEnabled());
+    expect(accounts.setProjectRole).not.toHaveBeenCalled();
+  });
+
+  it("recognizes a registered trust domain by the form the registry keeps", async () => {
+    accounts.create.mockResolvedValue({ id: "account-1", name: "nightly" });
+    accounts.createRegistration
+      .mockRejectedValueOnce(new ApiError(504, "Gateway timeout"))
+      .mockRejectedValueOnce(new ApiError(409, "already registered"));
+    accounts.listRegistrations.mockResolvedValue([{ spiffeId: "spiffe://example.org/" }]);
+    accounts.setProjectRole.mockResolvedValue({});
+    renderPage();
+    await connect("spiffe://example.org");
+    const again = await screen.findByRole("button", { name: "Try Again" });
+    await waitFor(() => expect(again).toBeEnabled());
+    fireEvent.click(again);
+    await waitFor(() =>
+      expect(accounts.setProjectRole).toHaveBeenCalledWith("account-1", "viewer")
+    );
+  });
+
+  it("offers no new role on a project whose access the viewer can't read", async () => {
+    state.unreadable = ["project-1"];
+    state.identities = [identity("runner", {})];
+    renderPage();
+    expect(await screen.findByText(/^No role here/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add Role" })).toBeNull();
+  });
+
+  it("asks for another project when the chosen one can't be given out any more", async () => {
+    state.grantable = ["project-0", "project-1"];
+    const again = renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Connect a Workload" }));
+    expect(screen.getByRole("combobox", { name: "Project" })).toHaveValue("project-0");
+
+    state.unreadable = ["project-0"];
+    again();
+    expect(screen.getByRole("combobox", { name: "Project" })).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Connect Workload" })).toBeDisabled();
+    fireEvent.change(screen.getByRole("combobox", { name: "Project" }), { target: { value: "project-1" } });
+    expect(screen.getByRole("button", { name: "Connect Workload" })).toBeEnabled();
+  });
+
+  it("keeps a role changeable on a project that the viewer can't read", async () => {
+    state.grantable = ["project-9"];
+    state.identities = [
+      identity("runner", {
+        projectId: "project-9",
+        projectName: "hidden",
+        roles: [{ ...viewer, nodeId: "project-9", nodeName: "hidden" }],
+      }),
+    ];
+    renderPage();
+    expect(await screen.findByLabelText("Role on hidden")).toBeInTheDocument();
+  });
+
+  it("offers a role to an outside workload on the one project the viewer manages", async () => {
+    state.identities = [
+      identity("inventory", {
+        kind: "workload",
+        group: "unused",
+        resourceId: undefined,
+        projectId: undefined,
+        projectName: undefined,
+      }),
+    ];
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Add Role" }));
+    const options = within(details().getByLabelText("Project for the new role"));
+    expect(options.getAllByRole("option").map((option) => option.textContent)).toEqual(["web"]);
+  });
+
+  it("names access that comes from policies", async () => {
+    state.openPolicies = ["anyone-reads"];
+    state.identities = [identity("runner", { policies: [{ id: "p", name: "deploy-vms" }] })];
+    renderPage();
+    expect(await screen.findByRole("link", { name: "anyone-reads" })).toBeInTheDocument();
+    expect(details().getByText("Policy deploy-vms")).toBeInTheDocument();
+    expect(details().queryByText(/^No role here/)).not.toBeInTheDocument();
+  });
+});

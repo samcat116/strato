@@ -135,4 +135,22 @@ final class WorkloadRegistration: Model, Content, @unchecked Sendable {
         self.$sandbox.id = sandboxID
         self.certificateIssuanceEnabled = false
     }
+
+    /// The organization this principal is in now. A guest is where its project
+    /// is, which can have moved to another organization since the row was
+    /// written; anything else is where it was registered.
+    func currentOrganizationID(on db: any Database) async throws -> UUID? {
+        let projectID: UUID?
+        if let vmID = $vm.id {
+            projectID = try await VM.query(on: db).filter(\.$id == vmID).field(\.$id).field(\.$project.$id)
+                .first()?.$project.id
+        } else if let sandboxID = $sandbox.id {
+            projectID = try await Sandbox.query(on: db).filter(\.$id == sandboxID).field(\.$id).field(\.$project.$id)
+                .first()?.$project.id
+        } else {
+            return $organization.id
+        }
+        guard let projectID, let project = try await Project.find(projectID, on: db) else { return nil }
+        return try await project.getRootOrganizationId(on: db)
+    }
 }

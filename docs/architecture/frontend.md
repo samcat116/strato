@@ -201,9 +201,14 @@ The most involved pieces:
   each takes, not which cores it runs on.
 - **Overview dashboard** (`components/overview/`): hand-rolled capacity/
   health charts — there is deliberately no chart library dependency.
-- **Workload identity** (`components/workload-identity/`): the SPIFFE/SPIRE
-  view, built as a presentational component over data from
-  `lib/api/workload-identity.ts`, with the workload registry below it.
+- **Workload identity** (`components/workload-identity/`): what machines may act
+  in the organization, for whoever has `iam:readPolicy` on it.
+  `identity-list.tsx` lists them by what they have (a role, only a certificate,
+  neither) with the picked one's details beside it, or in its place on a phone.
+  `issuers.tsx` is the second tab: the organization's certificate authority, and
+  for system administrators SPIRE and each host's guests.
+  `connect-workload-dialog.tsx` makes a service account, gives it a SPIFFE ID and
+  a role last, and goes on from the step that failed when it is submitted again.
 - **Project integrations and governance** (`components/project-integrations/`,
   `components/governance/`): one component per section, over the query hooks in
   `use-project-integrations.ts` and `use-governance.ts`. "Who can?" gets its

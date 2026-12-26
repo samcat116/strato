@@ -99,8 +99,10 @@ isn't updated by itself afterwards.
 
 ### A sandbox
 
-Turn it on after you create the sandbox. There is no button or CLI command for
-this yet:
+Turn it on after you create the sandbox: open **Access > Workload Identity**, pick
+the sandbox under "No role and no certificate" (or search for it), and turn on
+**Certificate**. An idle VM or sandbox is only listed after **Show them** or a
+search. Or use the API:
 
 ```bash
 curl -X PUT https://strato.example.com/api/sandboxes/<sandbox ID>/certificate-issuance \
@@ -126,7 +128,8 @@ which saves the private key to disk.
 
 ## Turn it off
 
-The same call with `false`, for a VM or a sandbox:
+Turn off **Certificate** for the VM or sandbox under **Access > Workload Identity**,
+or make the same call with `false`:
 
 ```bash
 curl -X PUT https://strato.example.com/api/vms/<VM ID>/certificate-issuance \
@@ -312,7 +315,8 @@ that accept them.
    name.
 
 To make sure that nobody turns them on again, a system administrator can delete
-the guest's registration.
+the guest's registration, with **Revoke Identity** on the Workload Identity page
+or the calls below.
 
 ::: danger
 This can't be undone. The guest never gets a certificate or a JWT again, and its

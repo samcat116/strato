@@ -217,8 +217,3 @@ export {
   useDetachSecurityGroup,
 } from "./use-security-groups";
 export { useAuditEvents, auditErrorMessage } from "./use-audit-events";
-export {
-  useWorkloadIdentity,
-  isWorkloadIdentityForbidden,
-  workloadIdentityErrorMessage,
-} from "./use-workload-identity";

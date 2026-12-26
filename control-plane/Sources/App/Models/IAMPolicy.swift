@@ -114,6 +114,11 @@ extension IAMPolicy {
         IAMRoleOwnerType(rawValue: ownerType)
     }
 
+    /// Where the policy hangs in the resource tree, or nil if nothing there owns it.
+    var ownerNode: IAMNode? {
+        owner?.nodeType.map { IAMNode(type: $0, id: ownerID) }
+    }
+
     /// The typed effect, or nil for a stored discriminator we do not know.
     var policyEffect: IAMPolicyEffect? {
         IAMPolicyEffect(rawValue: effect)
