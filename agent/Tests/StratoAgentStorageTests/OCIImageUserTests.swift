@@ -26,7 +26,9 @@ struct OCIImageUserTests {
         """
 
     private func resolve(_ spec: String, passwd: String = passwd, group: String = group) throws -> OCIImageUser {
-        try OCIImageUser(spec: spec, passwd: passwd, group: group)
+        var passwdLines = passwd.split(separator: "\n").map(String.init).makeIterator()
+        var groupLines = group.split(separator: "\n").map(String.init).makeIterator()
+        return try OCIImageUser(spec: spec, passwd: { passwdLines.next() }, group: { groupLines.next() })
     }
 
     @Test(
@@ -68,5 +70,18 @@ struct OCIImageUserTests {
         #expect(throws: OCIImageUser.LookupError.unknownGroup("nogroup")) { try resolve("node:nogroup") }
         #expect(throws: OCIImageUser.LookupError.unknownUser("4294967295")) { try resolve("4294967295") }
         #expect(throws: OCIImageUser.LookupError.unknownUser("-1")) { try resolve("-1") }
+    }
+
+    @Test("refuses more groups than a process can have")
+    func tooManyGroups() {
+        var next = 0
+        #expect(throws: OCIImageUser.LookupError.tooManyGroups) {
+            _ = try OCIImageUser(
+                spec: "", passwd: { "root:x:0:0:root:/root:/bin/sh" },
+                group: {
+                    next += 1
+                    return "g\(next):x:\(next):root"
+                })
+        }
     }
 }

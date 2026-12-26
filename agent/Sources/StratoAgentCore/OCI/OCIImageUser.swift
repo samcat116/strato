@@ -19,48 +19,57 @@ struct OCIImageUser: Equatable, Sendable {
     enum LookupError: Error, Equatable {
         case unknownUser(String)
         case unknownGroup(String)
+        case tooManyGroups
     }
+
+    /// Returns a file's next line, nil at its end.
+    typealias NextLine = () throws -> String?
+
+    /// Linux's limit for one process (`NGROUPS_MAX`).
+    private static let maxGroups = 65536
 
     /// - Parameters:
     ///   - spec: `user`, `uid`, `user:group`, `uid:gid`, `uid:group` or
     ///     `user:gid`. Empty means root.
-    ///   - passwd: The image's `/etc/passwd`, empty when it has none.
-    ///   - group: The image's `/etc/group`, empty when it has none.
-    init(spec: String, passwd: String, group: String) throws {
+    ///   - passwd: The image's `/etc/passwd`, no lines when it has none.
+    ///   - group: The image's `/etc/group`, no lines when it has none.
+    init(spec: String, passwd: NextLine, group: NextLine) throws {
         let parts = spec.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
         let user = parts.first.flatMap { $0.isEmpty ? nil : $0 } ?? "0"
+        let userID = Self.id(user)
         let requestedGroup = parts.count > 1 && !parts[1].isEmpty ? parts[1] : nil
 
-        let userID = Self.id(user)
-        let account = Self.entries(in: passwd, minimumFields: 4).lazy
-            .compactMap { fields -> (name: String, uid: UInt32, gid: UInt32)? in
-                guard let uid = Self.id(fields[2]), let gid = Self.id(fields[3]) else { return nil }
-                return (fields[0], uid, gid)
-            }
-            .first { userID == nil ? $0.name == user : $0.uid == userID }
+        var account: (name: String, uid: UInt32, gid: UInt32)?
+        while account == nil, let fields = try Self.nextEntry(from: passwd, minimumFields: 4) {
+            guard let uid = Self.id(fields[2]), let gid = Self.id(fields[3]) else { continue }
+            if userID == nil ? fields[0] == user : uid == userID { account = (fields[0], uid, gid) }
+        }
         guard let uid = userID ?? account?.uid else { throw LookupError.unknownUser(user) }
         self.uid = uid
 
-        let groups = Self.entries(in: group, minimumFields: 3).compactMap {
-            fields -> (name: String, gid: UInt32, members: [String])? in
-            guard let gid = Self.id(fields[2]) else { return nil }
-            let members = fields.count > 3 ? fields[3].split(separator: ",").map(String.init) : []
-            return (fields[0], gid, members)
-        }
         if let requestedGroup {
-            guard let gid = Self.id(requestedGroup) ?? groups.first(where: { $0.name == requestedGroup })?.gid else {
-                throw LookupError.unknownGroup(requestedGroup)
+            var requestedID = Self.id(requestedGroup)
+            while requestedID == nil, let fields = try Self.nextEntry(from: group, minimumFields: 3) {
+                if fields[0] == requestedGroup { requestedID = Self.id(fields[2]) }
             }
-            self.gid = gid
+            guard let requestedID else { throw LookupError.unknownGroup(requestedGroup) }
+            gid = requestedID
             supplementaryGroups = []
-        } else {
-            let primary = account?.gid ?? 0
-            gid = primary
-            var seen: Set<UInt32> = [primary]
-            supplementaryGroups = groups.filter { entry in
-                account.map { entry.members.contains($0.name) } ?? false
-            }.map(\.gid).filter { seen.insert($0).inserted }
+            return
         }
+
+        let primary = account?.gid ?? 0
+        gid = primary
+        var groups: [UInt32] = []
+        var seen: Set<UInt32> = [primary]
+        while let account, let fields = try Self.nextEntry(from: group, minimumFields: 4) {
+            guard let id = Self.id(fields[2]), fields[3].split(separator: ",").contains(Substring(account.name)),
+                seen.insert(id).inserted
+            else { continue }
+            groups.append(id)
+            guard groups.count <= Self.maxGroups else { throw LookupError.tooManyGroups }
+        }
+        supplementaryGroups = groups
     }
 
     /// Linux reserves the all-ones id to mean "leave unchanged", and Docker
@@ -70,11 +79,12 @@ struct OCIImageUser: Equatable, Sendable {
         return value
     }
 
-    private static func entries(in file: String, minimumFields: Int) -> [[String]] {
-        file.split(whereSeparator: \.isNewline).compactMap { line in
+    private static func nextEntry(from nextLine: NextLine, minimumFields: Int) throws -> [String]? {
+        while let line = try nextLine() {
             let fields = line.split(separator: ":", omittingEmptySubsequences: false)
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-            return fields.count >= minimumFields && !fields[0].isEmpty && !fields[0].hasPrefix("#") ? fields : nil
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if fields.count >= minimumFields, !fields[0].isEmpty, !fields[0].hasPrefix("#") { return fields }
         }
+        return nil
     }
 }

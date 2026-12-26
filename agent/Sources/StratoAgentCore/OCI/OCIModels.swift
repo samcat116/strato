@@ -223,7 +223,9 @@ public struct SandboxGuestConfig: Codable, Sendable, Equatable {
     var hasResolvedUser: Bool { supplementaryGroups != nil }
 
     /// This config with `User` looked up in the image's own account files.
-    func resolvingUser(passwd: String, group: String) throws -> SandboxGuestConfig {
+    func resolvingUser(
+        passwd: OCIImageUser.NextLine, group: OCIImageUser.NextLine
+    ) throws -> SandboxGuestConfig {
         let resolved: OCIImageUser
         do {
             resolved = try OCIImageUser(spec: user ?? "", passwd: passwd, group: group)
@@ -231,6 +233,9 @@ public struct SandboxGuestConfig: Codable, Sendable, Equatable {
             throw OCIError.unknownImageUser(user: user ?? "", detail: "its /etc/passwd has no user '\(name)'")
         } catch OCIImageUser.LookupError.unknownGroup(let name) {
             throw OCIError.unknownImageUser(user: user ?? "", detail: "its /etc/group has no group '\(name)'")
+        } catch OCIImageUser.LookupError.tooManyGroups {
+            throw OCIError.unknownImageUser(
+                user: user ?? "", detail: "its /etc/group lists the user in more groups than Linux allows")
         }
         return SandboxGuestConfig(
             entrypoint: entrypoint, cmd: cmd, env: env, workingDir: workingDir,
