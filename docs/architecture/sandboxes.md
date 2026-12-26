@@ -1244,6 +1244,10 @@ the switch. Four decisions worth keeping:
   network's `dnsServers`, which that resolver forwards to itself. It is a
   separate field so that an init that predates it, in an older guest image or
   checkpoint, keeps using `nameservers` and not an address it has no route to.
+  Two things follow, as for a VM with a static address. The `dnsServers` are
+  asked from the host, so a server that only guests can reach works only with
+  the network's resolver turned off. And turning the resolver on or off reaches
+  a sandbox only when it is created again.
 - **Schema v2 is the only supported drive.** Network-free and networked
   sandboxes both carry schema v2 plus a non-empty sandbox identity and nonce.
   The guest and host reject any other schema, so a separately distributed old
