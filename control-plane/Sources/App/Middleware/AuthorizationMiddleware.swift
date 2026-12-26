@@ -109,6 +109,7 @@ struct AuthorizationMiddleware: AsyncMiddleware {
         "/api/operations",  // initiator-may-read fallback; non-initiators 404
         "/api/oauth",  // the caller's own device approvals and CLI sessions
         "/api/authorization",  // can-i / who-can gate per queried resource internally
+        "/api/sandbox-previews",  // how this deployment serves previews; names no resource
     ]
 
     /// Route prefixes whose handlers authorize through the evaluator

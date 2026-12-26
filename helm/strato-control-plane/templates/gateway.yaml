@@ -54,6 +54,25 @@ spec:
         kinds:
           - group: gateway.networking.k8s.io
             kind: HTTPRoute
+    {{- with include "strato-control-plane.gateway.previewsHost" . }}
+    # Sandbox previews: one host name for each port of each sandbox.
+    - name: {{ $.Values.gateway.listeners.previews }}
+      protocol: HTTPS
+      port: 443
+      hostname: {{ . | quote }}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: {{ $.Values.gateway.tls.previewsSecretName | default (printf "%s-previews-tls" (include "strato-control-plane.fullname" $)) }}
+      allowedRoutes:
+        namespaces:
+          from: Same
+        kinds:
+          - group: gateway.networking.k8s.io
+            kind: HTTPRoute
+    {{- end }}
     {{- if and .Values.spire.enabled .Values.spire.envoy.enabled }}
     # Agent WebSocket + telemetry ingest: passthrough so the Envoy sidecar
     # sees the agent SVID client cert (must not be terminated at the edge).

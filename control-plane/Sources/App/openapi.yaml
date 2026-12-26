@@ -1554,6 +1554,54 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/sandboxes/{sandboxID}/ports/{port}/preview:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+      - name: port
+        in: path
+        required: true
+        description: The TCP port that a server inside the sandbox listens on.
+        schema: { type: integer, minimum: 1, maximum: 65535 }
+    post:
+      operationId: openSandboxPreview
+      summary: Open a sandbox port over HTTPS
+      description: >-
+        Returns an address that shows the port in a browser, and a token for
+        programs. Requires `sandbox:exec`, which is checked again on every
+        request to the preview. Nothing is opened inside the sandbox until then.
+        Returns 501 when this deployment serves no previews.
+      tags: [Sandboxes]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SandboxPreviewRequest"
+      responses:
+        "200":
+          description: How to reach the port.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SandboxPreview"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "501": { $ref: "#/components/responses/NotImplemented" }
+  /api/sandbox-previews:
+    get:
+      operationId: getSandboxPreviewSettings
+      summary: Whether this deployment serves sandbox previews
+      tags: [Sandboxes]
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SandboxPreviewSettings"
+        "401": { $ref: "#/components/responses/Unauthorized" }
   /api/sandboxes/{sandboxID}/files:
     parameters:
       - $ref: "#/components/parameters/SandboxID"
@@ -11135,6 +11183,12 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
+    NotImplemented:
+      description: This deployment is not set up for it.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     PayloadTooLarge:
       description: The uploaded body exceeded the size limit.
       content:
@@ -12792,6 +12846,39 @@ components:
         updatedAt:
           type: string
           format: date-time
+    SandboxPreviewRequest:
+      type: object
+      properties:
+        path:
+          type: string
+          description: Where in the preview to go first. Begins with a single `/`.
+          default: /
+    SandboxPreview:
+      type: object
+      required: [url, origin, token, expiresAt]
+      properties:
+        url:
+          type: string
+          description: >-
+            Shows the port in a browser. Follow it within a minute; the browser
+            can then use the preview for as long as `token` works.
+        origin:
+          type: string
+          description: The preview's own origin, for programs.
+        token:
+          type: string
+          description: >-
+            Send it in the `X-Strato-Preview-Token` header with each request to
+            `origin`. It opens only this port, and stops working when the
+            credential that asked for it does.
+        expiresAt:
+          type: string
+          format: date-time
+    SandboxPreviewSettings:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
     SandboxNetworkInterface:
       type: object
       required: [networkId, macAddress, addresses, deviceName]

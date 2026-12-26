@@ -15,6 +15,7 @@ fi
 
 grep -Fq '# Image tag to deploy. `main` is rebuilt' "$test_root/.env"
 grep -q '^STRATO_VERSION=main$' "$test_root/.env"
+grep -Fxq 'SANDBOX_PREVIEW_ORIGIN=http://*.localhost' "$test_root/.env"
 
 echo 'setup.sh: generated env comments remain literal and the image tag is intact'
 

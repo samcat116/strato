@@ -303,7 +303,7 @@ extension CredentialRestrictionStoring {
 /// The credential a request authenticated with, for decision-log attribution.
 /// Session-cookie and SVID requests have none.
 struct CredentialReference: Equatable, Sendable {
-    enum Kind: String, Sendable {
+    enum Kind: String, Codable, Sendable {
         case apiKey = "api_key"
         case cliSession = "cli_session"
     }

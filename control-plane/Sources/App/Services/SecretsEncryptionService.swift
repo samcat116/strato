@@ -419,6 +419,15 @@ struct SecretsEncryptionService: @unchecked Sendable {
         }
     }
 
+    /// A key for sealing something short-lived, made from a stored secret and,
+    /// when there is one, the encryption key, so that reading the database
+    /// is not enough to make or read it. Rotating the encryption key changes it.
+    func derivedKey(from storedSecret: String, purpose: String) -> SymmetricKey {
+        HKDF<SHA256>.deriveKey(
+            inputKeyMaterial: primary?.key ?? SymmetricKey(data: Data(storedSecret.utf8)),
+            salt: Data(storedSecret.utf8), info: Data(purpose.utf8), outputByteCount: 32)
+    }
+
     private static func material(for key: SymmetricKey) -> KeyMaterial {
         let bytes = key.withUnsafeBytes { Data($0) }
         let id = SHA256.hash(data: bytes).prefix(8)

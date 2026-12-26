@@ -99,3 +99,9 @@ describe("snapshot file download", () => {
     );
   });
 });
+
+it("keeps a preview request at its own endpoint", async () => {
+  post.mockReset().mockResolvedValueOnce({});
+  await sandboxesApi.openPreview("id/stop#", 3000, "/");
+  expect(post).toHaveBeenCalledWith("/api/sandboxes/id%2Fstop%23/ports/3000/preview", { path: "/" });
+});
