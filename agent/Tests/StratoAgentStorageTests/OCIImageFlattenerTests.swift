@@ -66,39 +66,26 @@ struct OCIImageFlattenerTests {
             rootPath: dir + "/root", logger: Logger(label: "test"), applyOwnership: false)
         try flattener.apply(layerTarPath: writeLayer(layer, in: dir, name: "layer.tar"))
 
-        let passwd = try flattener.lines(ofFile: "etc/passwd")
-        #expect(try passwd.next() == "image")
-        #expect(try passwd.next() == nil)
-        #expect(try flattener.lines(ofFile: "etc/group").next() == nil)
-        #expect(try flattener.lines(ofFile: "etc/shadow").next() == nil)
-        #expect(try flattener.lines(ofFile: "etc").next() == nil)
+        #expect(try flattener.accountFile("etc/passwd") == "image")
+        #expect(try flattener.accountFile("etc/group") == "")
+        #expect(try flattener.accountFile("etc/shadow") == "")
+        #expect(try flattener.accountFile("etc") == "")
     }
 
-    @Test("reads an image file of any size line by line, and cuts only overlong lines")
-    func readsLargeImageFile() throws {
+    @Test("refuses an account file that is too large instead of reading a part of it")
+    func refusesLargeAccountFile() throws {
         let dir = try makeTempDir()
         defer { try? FileManager.default.removeItem(atPath: dir) }
-        let count = 150_000
-        let long = String(repeating: "x", count: OCIImageLines.maxLineBytes + 100_000)
-        let content = (0..<count).map { "app\($0):x:1000:1000::/home/app:/bin/sh\n" }.joined() + "\n" + long + "\nlast"
+        let largest = OCIImageFlattener.maxAccountFileBytes
         var layer = TarTestBuilder()
-        layer.addFile("passwd", content: Data(content.utf8))
+        layer.addFile("etc/passwd", content: Data(count: largest))
+        layer.addFile("etc/group", content: Data(count: largest + 1))
         let flattener = try OCIImageFlattener(
             rootPath: dir + "/root", logger: Logger(label: "test"), applyOwnership: false)
         try flattener.apply(layerTarPath: writeLayer(layer, in: dir, name: "layer.tar"))
 
-        let lines = try flattener.lines(ofFile: "passwd")
-        for index in 0..<count {
-            let line = try lines.next()
-            guard line == "app\(index):x:1000:1000::/home/app:/bin/sh" else {
-                Issue.record("line \(index) is \(line ?? "missing")")
-                return
-            }
-        }
-        #expect(try lines.next() == "")
-        #expect(try lines.next()?.utf8.count == OCIImageLines.maxLineBytes)
-        #expect(try lines.next() == "last")
-        #expect(try lines.next() == nil)
+        #expect(try flattener.accountFile("etc/passwd").utf8.count == largest)
+        #expect(throws: OCIError.self) { try flattener.accountFile("etc/group") }
     }
 
     @Test("ENOSPC while writing a layer is a blocked disk-space failure")

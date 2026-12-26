@@ -26,9 +26,7 @@ struct OCIImageUserTests {
         """
 
     private func resolve(_ spec: String, passwd: String = passwd, group: String = group) throws -> OCIImageUser {
-        var passwdLines = passwd.split(separator: "\n").map(String.init).makeIterator()
-        var groupLines = group.split(separator: "\n").map(String.init).makeIterator()
-        return try OCIImageUser(spec: spec, passwd: { passwdLines.next() }, group: { groupLines.next() })
+        try OCIImageUser(spec: spec, passwd: passwd, group: group)
     }
 
     @Test(
@@ -75,13 +73,9 @@ struct OCIImageUserTests {
     @Test("refuses more groups than a process can have")
     func tooManyGroups() throws {
         func resolve(groups: Int) throws -> OCIImageUser {
-            var next = 0
-            return try OCIImageUser(
-                spec: "", passwd: { "root:x:0:0:root:/root:/bin/sh" },
-                group: {
-                    next += 1
-                    return next <= groups ? "g\(next):x:\(next):root" : nil
-                })
+            try OCIImageUser(
+                spec: "", passwd: "root:x:0:0:root:/root:/bin/sh",
+                group: (1...groups).map { "g\($0):x:\($0):root" }.joined(separator: "\n"))
         }
         // The primary group takes one of the 65,536 places.
         #expect(try resolve(groups: 65535).supplementaryGroups.count == 65535)

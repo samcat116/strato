@@ -251,8 +251,8 @@ public actor SandboxImageService {
             }
         }
         let guestConfig = try SandboxGuestConfig(imageConfig: imageConfig).resolvingUser(
-            passwd: flattener.lines(ofFile: "etc/passwd").next,
-            group: flattener.lines(ofFile: "etc/group").next)
+            passwd: flattener.accountFile("etc/passwd"),
+            group: flattener.accountFile("etc/group"))
         try flattener.finalize()
 
         // Pulls retain their source-specific credentials and failures. Only

@@ -223,9 +223,7 @@ public struct SandboxGuestConfig: Codable, Sendable, Equatable {
     var hasResolvedUser: Bool { supplementaryGroups != nil }
 
     /// This config with `User` looked up in the image's own account files.
-    func resolvingUser(
-        passwd: OCIImageUser.NextLine, group: OCIImageUser.NextLine
-    ) throws -> SandboxGuestConfig {
+    func resolvingUser(passwd: String, group: String) throws -> SandboxGuestConfig {
         let resolved: OCIImageUser
         do {
             resolved = try OCIImageUser(spec: user ?? "", passwd: passwd, group: group)

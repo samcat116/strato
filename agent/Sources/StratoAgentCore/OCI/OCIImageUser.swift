@@ -22,9 +22,6 @@ struct OCIImageUser: Equatable, Sendable {
         case tooManyGroups
     }
 
-    /// Returns a file's next line, nil at its end.
-    typealias NextLine = () throws -> String?
-
     /// Linux's limit for one process (`NGROUPS_MAX`). The guest sets the primary
     /// group among them.
     private static let maxGroups = 65536
@@ -32,29 +29,32 @@ struct OCIImageUser: Equatable, Sendable {
     /// - Parameters:
     ///   - spec: `user`, `uid`, `user:group`, `uid:gid`, `uid:group` or
     ///     `user:gid`. Empty means root.
-    ///   - passwd: The image's `/etc/passwd`, no lines when it has none.
-    ///   - group: The image's `/etc/group`, no lines when it has none.
-    init(spec: String, passwd: NextLine, group: NextLine) throws {
+    ///   - passwd: The image's `/etc/passwd`, empty when it has none.
+    ///   - group: The image's `/etc/group`, empty when it has none.
+    init(spec: String, passwd: String, group: String) throws {
         let parts = spec.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
         let user = parts.first.flatMap { $0.isEmpty ? nil : $0 } ?? "0"
         let userID = Self.id(user)
         let requestedGroup = parts.count > 1 && !parts[1].isEmpty ? parts[1] : nil
 
         var account: (name: String, uid: UInt32, gid: UInt32)?
-        while account == nil, let fields = try Self.nextEntry(from: passwd, minimumFields: 4) {
+        for fields in Self.entries(in: passwd, minimumFields: 4) {
             guard let uid = Self.id(fields[2]), let gid = Self.id(fields[3]) else { continue }
-            if userID == nil ? fields[0] == user : uid == userID { account = (fields[0], uid, gid) }
+            if userID == nil ? fields[0] == user : uid == userID {
+                account = (fields[0], uid, gid)
+                break
+            }
         }
         guard let uid = userID ?? account?.uid else { throw LookupError.unknownUser(user) }
         self.uid = uid
 
         if let requestedGroup {
-            var requestedID = Self.id(requestedGroup)
-            while requestedID == nil, let fields = try Self.nextEntry(from: group, minimumFields: 3) {
-                if fields[0] == requestedGroup { requestedID = Self.id(fields[2]) }
+            let named = Self.entries(in: group, minimumFields: 3)
+                .first { $0[0] == requestedGroup && Self.id($0[2]) != nil }
+            guard let id = Self.id(requestedGroup) ?? named.flatMap({ Self.id($0[2]) }) else {
+                throw LookupError.unknownGroup(requestedGroup)
             }
-            guard let requestedID else { throw LookupError.unknownGroup(requestedGroup) }
-            gid = requestedID
+            gid = id
             supplementaryGroups = []
             return
         }
@@ -63,9 +63,9 @@ struct OCIImageUser: Equatable, Sendable {
         gid = primary
         var groups: [UInt32] = []
         var seen: Set<UInt32> = [primary]
-        while let account, let fields = try Self.nextEntry(from: group, minimumFields: 4) {
-            guard let id = Self.id(fields[2]), fields[3].split(separator: ",").contains(Substring(account.name)),
-                seen.insert(id).inserted
+        for fields in Self.entries(in: group, minimumFields: 4) {
+            guard let account, let id = Self.id(fields[2]),
+                fields[3].split(separator: ",").contains(Substring(account.name)), seen.insert(id).inserted
             else { continue }
             groups.append(id)
             guard seen.count <= Self.maxGroups else { throw LookupError.tooManyGroups }
@@ -80,12 +80,11 @@ struct OCIImageUser: Equatable, Sendable {
         return value
     }
 
-    private static func nextEntry(from nextLine: NextLine, minimumFields: Int) throws -> [String]? {
-        while let line = try nextLine() {
-            let fields = line.split(separator: ":", omittingEmptySubsequences: false)
+    private static func entries(in file: String, minimumFields: Int) -> some Sequence<[String]> {
+        file.utf8.split(separator: UInt8(ascii: "\n")).lazy.compactMap { line in
+            let fields = Substring(line).split(separator: ":", omittingEmptySubsequences: false)
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            if fields.count >= minimumFields, !fields[0].isEmpty, !fields[0].hasPrefix("#") { return fields }
+            return fields.count >= minimumFields && !fields[0].isEmpty && !fields[0].hasPrefix("#") ? fields : nil
         }
-        return nil
     }
 }

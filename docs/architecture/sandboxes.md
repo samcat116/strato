@@ -223,9 +223,10 @@ below. An image's `User` may be a name, and only the image's own `/etc/passwd`
 and `/etc/group` say what it stands for, so `OCIImageUser` looks it up in the
 unpacked tree and stages `uid:gid` plus the user's supplementary groups. The
 rules are Docker's, and a user or group that the image doesn't have fails the
-create by name. The guest therefore accepts numbers only. Host prerequisites:
-gzip (and zstd for zstd layers) and e2fsprogs; sync-delivered registry
-credentials are used per pull and never persisted.
+create by name. So does an account file over 4 MiB, which the agent doesn't
+read. The guest therefore accepts numbers only. Host prerequisites: gzip (and
+zstd for zstd layers) and e2fsprogs; sync-delivered registry credentials are
+used per pull and never persisted.
 
 ### Guest image and boot
 
