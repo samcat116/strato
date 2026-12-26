@@ -38,7 +38,8 @@ extension AgentService: AgentDispatch {
 /// another was pending, with `409`. Nothing here does, and that is deliberate:
 /// desired state is level-triggered, so two overlapping writes leave the last
 /// one standing and the agent converges on it — which is what a user pressing
-/// "stop" during a slow start actually wants. The one place overlap was more
+/// "stop" during a slow start actually wants. A delete is the exception: once
+/// it is accepted, only another delete is. The one place overlap was more
 /// than a race in name is the resize path's quota delta, and that is guarded
 /// where it belongs, by recomputing the delta inside the mutation transaction.
 /// `Idempotency-Key` is a separate concern: it collapses two deliveries of one
@@ -206,6 +207,10 @@ struct ResourceMutation {
                     .notFound,
                     reason: "This \(R.operationResourceKind.displayName) no longer exists")
             }
+            // Under the lock, so a delete that landed a moment ago counts. A
+            // delete has already set other rows to be removed, a VM's boot
+            // volume first, so nothing may turn the resource back (STR-430).
+            if kind != .delete { try resource.requireNotTerminating() }
             try await VMMigrationFreeze.requireSettled(resource, on: db)
             let expectedGeneration = resource.generation
 

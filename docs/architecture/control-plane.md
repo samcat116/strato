@@ -234,6 +234,12 @@ level-triggered, so two overlapping writes leave the last one standing and the
 agent converges on it — which is what a user pressing "stop" during a slow
 start actually wants.
 
+A delete is the exception. Once one is accepted, every other mutation of that
+resource answers `409` and only another `DELETE` is accepted (STR-430).
+`accept` checks this under the row lock. Accepting a VM's delete also sets its
+boot volume to be removed, so a start that turned the VM back would leave it
+without a disk.
+
 Overlap is *serialized*, not merely tolerated. A route handler loads its
 resource before the request's transaction opens and later saves the whole row,
 so `accept` starts by locking the row and re-reading the columns the
