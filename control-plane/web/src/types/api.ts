@@ -381,6 +381,13 @@ export type TrustBundleInfo = OpenAPISchemas["SPIRETrustBundle"];
 export type FederationInfo = OpenAPISchemas["SPIREFederation"];
 export type IssuanceInfo = OpenAPISchemas["SPIREIssuance"];
 export type WorkloadIdentityOverview = OpenAPISchemas["WorkloadIdentityOverview"];
+export type WorkloadIdentityKind = OpenAPISchemas["WorkloadIdentityKind"];
+/** A machine that can act in an organization, with its roles and names. */
+export type WorkloadIdentity = OpenAPISchemas["OrganizationWorkloadIdentity"];
+export type WorkloadIdentityRole = OpenAPISchemas["WorkloadIdentityRole"];
+export type WorkloadIdentityPage = OpenAPISchemas["WorkloadIdentityListPage"];
+export type WorkloadIdentityIssuer = OpenAPISchemas["WorkloadIdentityIssuer"];
+export type WorkloadIdentityHost = OpenAPISchemas["WorkloadIdentityHost"];
 export type PendingDeviceAuthorization = OpenAPISchemas["PendingDeviceAuthorization"];
 
 export type CLISession = WithRequired<OpenAPISchemas["CLISessionSummary"], "id">;

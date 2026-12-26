@@ -872,6 +872,13 @@ constraint could not be satisfied, and the backfill's stranded-VM warning — se
 an operator to `GET /api/workload-registrations?spiffeId=…`, so an unbounded
 listing of one row per VM would fail exactly where it is needed.
 
+The registry is the platform's. An organization reads its own identities at
+`GET /api/organizations/{id}/workload-identities`, which takes `iam:readPolicy`
+on the organization: service accounts, VMs, sandboxes and directly registered
+workloads with their roles, SPIFFE IDs and certificate state. A VM, sandbox or
+service account the caller can't read is left out. A role outside the
+organization is listed without the name of what it is on.
+
 A registration whose `organization_id` is NULL is **external to every
 organization**, so binding a role to it requires `iam:grantExternal`
 (`CrossOrgBindingGate.isExternal`). That is the long-standing answer for a
@@ -1405,7 +1412,7 @@ Cedar) with no table behind it.
 | `platform:readHierarchy`, `platform:repairHierarchy` | `/api/hierarchy/validate`, `/api/hierarchy/repair` |
 | `platform:readOrganizations` | `GET /api/organizations/all` |
 | `platform:inviteUser` | `POST /api/users` |
-| `platform:readWorkloadIdentities`, `platform:manageWorkloadIdentities` | `/api/workload-registrations`, `GET /api/workload-identity` |
+| `platform:readWorkloadIdentities`, `platform:manageWorkloadIdentities` | `/api/workload-registrations`, `GET /api/workload-identity`, `GET /api/workload-identity/hosts` |
 | `platform:manageFloatingIPPools` | changing a floating IP pool that has no organization |
 | `platform:manageInboundDNS` | `PUT /api/dns-zones/{id}/inbound` |
 

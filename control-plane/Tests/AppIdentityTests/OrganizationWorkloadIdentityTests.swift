@@ -1,0 +1,324 @@
+import Fluent
+import Foundation
+import StratoShared
+import Testing
+import Vapor
+import VaporTesting
+
+import AppTestSupport
+@testable import App
+
+/// The list behind the Workload Identity page: who is on it, in which order, and
+/// who may see it.
+@Suite("An organization's workload identities", .serialized, .postgresFixture)
+struct OrganizationWorkloadIdentityTests {
+    private typealias Page = OrganizationWorkloadIdentityController.IdentityListResponse
+    private typealias Identity = OrganizationWorkloadIdentityController.Identity
+
+    private struct Fixture {
+        let app: Application
+        let builder: TestDataBuilder
+        let organization: Organization
+        let web: Project
+        /// Inside a folder.
+        let data: Project
+        let admin: String
+
+        var organizationID: UUID { get throws { try organization.requireID() } }
+
+        func registeredVM(_ name: String, in project: Project) async throws -> (vm: VM, principal: UUID) {
+            let vm = try await builder.createVM(name: name, project: project)
+            let row = try await GuestIdentity.register(
+                vmID: vm.requireID(), organizationID: organizationID, createdBy: nil, on: app.db)
+            return (vm, try row.requireID())
+        }
+
+        func registeredSandbox(_ name: String, in project: Project) async throws -> UUID {
+            let sandbox = try await builder.createSandbox(name: name, project: project)
+            return try await GuestIdentity.register(
+                sandboxID: sandbox.requireID(), organizationID: organizationID, createdBy: nil,
+                configuration: app.controlPlaneConfiguration, on: app.db
+            ).requireID()
+        }
+
+        func serviceAccount(_ name: String, in project: Project, spiffeID: String? = nil) async throws -> UUID {
+            let account = ServiceAccount(name: name, projectID: try project.requireID())
+            try await account.save(on: app.db)
+            if let spiffeID {
+                try await WorkloadRegistration(
+                    spiffeID: spiffeID, kind: .serviceAccount, serviceAccountID: account.requireID()
+                ).save(on: app.db)
+            }
+            return try account.requireID()
+        }
+
+        func grant(
+            _ role: IAMRole, to principal: UUID, _ type: IAMPrincipalType, on project: Project,
+            expiresAt: Date? = nil
+        ) async throws {
+            try await RoleBindingService.grant(
+                principalType: type, principalID: principal, role: role, nodeType: .project,
+                nodeID: project.requireID(), createdBy: nil, expiresAt: expiresAt, on: app.db)
+        }
+
+        func turnOnCertificate(_ principal: UUID, trustDomain: String) async throws {
+            let row = try #require(try await WorkloadRegistration.find(principal, on: app.db))
+            try await row.setCertificateIssuance(inTrustDomain: trustDomain, on: app.db)
+        }
+
+        func get<Answer: Decodable>(
+            _ path: String, as: Answer.Type = Answer.self, token: String? = nil
+        ) async throws -> Answer {
+            var answer: Answer?
+            try await app.test(.GET, path) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token ?? admin)
+            } afterResponse: { res in
+                #expect(res.status == .ok, "\(path): \(res.body.string)")
+                answer = try res.content.decode(Answer.self)
+            }
+            return try #require(answer)
+        }
+
+        func status(_ path: String, token: String) async throws -> HTTPStatus {
+            var status = HTTPStatus.imATeapot
+            try await app.test(.GET, path) { req in
+                req.headers.bearerAuthorization = BearerAuthorization(token: token)
+            } afterResponse: { res in
+                status = res.status
+            }
+            return status
+        }
+
+        func identities(_ query: String = "") async throws -> Page {
+            try await get("/api/organizations/\(organizationID)/workload-identities\(query)")
+        }
+    }
+
+    private func withFixture(_ test: (Fixture) async throws -> Void) async throws {
+        try await withTestApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let organization = try await builder.createOrganization(name: "Northwind")
+            let admin = try await builder.createUser(username: "wi-admin", email: "wi-admin@example.com")
+            try await builder.addUserToOrganization(user: admin, organization: organization, role: "admin")
+            let folder = try await builder.createOU(name: "Data", description: "", organization: organization)
+            try await test(
+                Fixture(
+                    app: app, builder: builder, organization: organization,
+                    web: try await builder.createProject(name: "web", description: "", organization: organization),
+                    data: try await builder.createProject(name: "data", description: "", ou: folder),
+                    admin: try await admin.generateAPIKey(on: app.db)))
+        }
+    }
+
+    @Test("Identities with access come first, and idle VMs and sandboxes are only counted")
+    func groupsAndOrder() async throws {
+        try await withFixture { f in
+            let deployer = try await f.serviceAccount(
+                "ci-deployer", in: f.web, spiffeID: "spiffe://ci.example/deployer")
+            try await f.grant(.editor, to: deployer, .serviceAccount, on: f.web)
+            _ = try await f.serviceAccount("abandoned", in: f.web)
+            let metrics = try await f.registeredVM("Metrics", in: f.data)
+            try await f.grant(.viewer, to: metrics.principal, .workload, on: f.web)
+            try await f.grant(.operator, to: metrics.principal, .workload, on: f.data)
+            let agent = try await f.registeredSandbox("agent-7f", in: f.web)
+            try await f.turnOnCertificate(agent, trustDomain: "org-x.strato.local")
+            // A role that has run out is no access.
+            let idle = try await f.registeredVM("idle", in: f.web)
+            try await f.grant(
+                .admin, to: idle.principal, .workload, on: f.web, expiresAt: Date().addingTimeInterval(-60))
+            try await WorkloadRegistration(
+                spiffeID: "spiffe://partner.example/sync", kind: .workload, organizationID: f.organizationID,
+                displayName: "inventory-sync"
+            ).save(on: f.app.db)
+            // A VM whose identity was revoked has none to list.
+            _ = try await f.builder.createVM(name: "revoked", project: f.web)
+
+            let page = try await f.identities()
+            #expect(page.items.map(\.name) == ["ci-deployer", "Metrics", "agent-7f", "abandoned", "inventory-sync"])
+            #expect(page.items.map(\.group) == [.access, .access, .certificate, .unused, .unused])
+            #expect(page.items.map(\.kind) == [.serviceAccount, .vm, .sandbox, .serviceAccount, .workload])
+            #expect(page.total == 5)
+            #expect(page.counts == .init(access: 2, certificate: 1, unused: 2, idle: 1))
+
+            let account = page.items[0]
+            #expect(account.id == deployer)
+            #expect(account.projectName == "web")
+            #expect(account.spiffeIds.map(\.spiffeId) == ["spiffe://ci.example/deployer"])
+            #expect(page.items[3].spiffeIds.isEmpty)
+
+            let vm = page.items[1]
+            #expect(vm.id == metrics.principal)
+            #expect(vm.resourceId == metrics.vm.id)
+            #expect(vm.projectName == "data")
+            #expect(vm.roles.map(\.nodeName) == ["data", "web"])
+            #expect(vm.roles.map(\.roleId) == [IAMRole.operator.seededID, IAMRole.viewer.seededID])
+            #expect(vm.certificateSpiffeId == nil)
+
+            let all = try await f.identities("?includeIdle=true&limit=1&offset=5")
+            #expect(all.items.map(\.name) == ["idle"])
+            #expect(all.items.first?.roles.isEmpty == true)
+            #expect(all.total == 6)
+            #expect(try await f.identities("?id=\(idle.principal)").items.map(\.name) == ["idle"])
+        }
+    }
+
+    @Test("Filters narrow the list and its counts")
+    func filters() async throws {
+        try await withFixture { f in
+            let metrics = try await f.registeredVM("metrics", in: f.data)
+            try await f.grant(.viewer, to: metrics.principal, .workload, on: f.web)
+            _ = try await f.registeredVM("web-1", in: f.web)
+            let backup = try await f.serviceAccount(
+                "backup", in: f.data, spiffeID: "spiffe://ci.example/nightly")
+            try await f.grant(.operator, to: backup, .serviceAccount, on: f.data)
+
+            #expect(try await f.identities("?kind=service_account").items.map(\.name) == ["backup"])
+            #expect(try await f.identities("?search=NIGHT").items.map(\.name) == ["backup"])
+            #expect(try await f.identities("?search=100%25").items.isEmpty)
+
+            // The project's own identities, and those from elsewhere with a role on it.
+            let web = try await f.identities("?projectId=\(f.web.requireID())&includeIdle=true")
+            #expect(web.items.map(\.name) == ["metrics", "web-1"])
+            #expect(web.counts == .init(access: 1, idle: 1))
+
+            let path = "/api/organizations/\(try f.organizationID)/workload-identities"
+            #expect(try await f.status(path + "?kind=agent", token: f.admin) == .badRequest)
+            #expect(try await f.status(path + "?projectId=web", token: f.admin) == .badRequest)
+        }
+    }
+
+    @Test("Only people who can read the organization's policies see the list, and only their own organization's")
+    func authorization() async throws {
+        try await withFixture { f in
+            let member = try await f.builder.createUser(username: "wi-member", email: "wi-member@example.com")
+            try await f.builder.addUserToOrganization(user: member, organization: f.organization, role: "member")
+            // Admin of a project, but not of the organization.
+            try await f.grant(.admin, to: member.requireID(), .user, on: f.web)
+            let memberToken = try await member.generateAPIKey(on: f.app.db)
+
+            let other = try await f.builder.createOrganization(name: "Contoso")
+            let otherAdmin = try await f.builder.createUser(username: "wi-other", email: "wi-other@example.com")
+            try await f.builder.addUserToOrganization(user: otherAdmin, organization: other, role: "admin")
+            let otherToken = try await otherAdmin.generateAPIKey(on: f.app.db)
+            _ = try await f.registeredVM("web-1", in: f.web)
+
+            let path = "/api/organizations/\(try f.organizationID)/workload-identities"
+            for token in [memberToken, otherToken] {
+                #expect(try await f.status(path, token: token) == .forbidden)
+                #expect(try await f.status(path + "/issuer", token: token) == .forbidden)
+            }
+            #expect(try await f.status("/api/workload-identity/hosts", token: f.admin) == .forbidden)
+
+            let otherPage: Page = try await f.get(
+                "/api/organizations/\(other.requireID())/workload-identities?includeIdle=true", token: otherToken)
+            #expect(otherPage.items.isEmpty)
+            #expect(otherPage.counts == .init())
+        }
+    }
+
+    @Test("A VM is listed by where its project is now, and what it holds elsewhere stays unnamed")
+    func movedProject() async throws {
+        try await withFixture { f in
+            let vm = try await f.registeredVM("moved", in: f.web)
+            try await f.turnOnCertificate(vm.principal, trustDomain: "org-old.strato.local")
+            try await f.grant(.viewer, to: vm.principal, .workload, on: f.data)
+
+            let other = try await f.builder.createOrganization(name: "Contoso")
+            let otherAdmin = try await f.builder.createUser(username: "wi-other", email: "wi-other@example.com")
+            try await f.builder.addUserToOrganization(user: otherAdmin, organization: other, role: "admin")
+            f.web.$organization.id = try other.requireID()
+            try await f.web.save(on: f.app.db)
+
+            #expect(try await f.identities("?includeIdle=true").items.isEmpty)
+            let page: Page = try await f.get(
+                "/api/organizations/\(other.requireID())/workload-identities",
+                token: otherAdmin.generateAPIKey(on: f.app.db))
+            let item = try #require(page.items.first)
+            #expect(item.name == "moved")
+            #expect(item.certificateNameOutdated)
+            #expect(item.roles.count == 1)
+            #expect(item.roles.first?.nodeId == nil)
+            #expect(item.roles.first?.nodeName == nil)
+        }
+    }
+
+    @Test("The issuer is empty until the organization has a trust domain")
+    func issuer() async throws {
+        typealias Issuer = OrganizationWorkloadIdentityController.IssuerResponse
+        try await withFixture { f in
+            let path = "/api/organizations/\(try f.organizationID)/workload-identities/issuer"
+            let before: Issuer = try await f.get(path)
+            #expect(!before.available)
+            #expect(before.trustDomain == nil)
+            #expect(before.guests == 0)
+
+            let domain = OrgTrustDomain()
+            domain.organizationID = try f.organizationID
+            domain.trustDomain = "org-x.strato.local"
+            domain.phase = .active
+            domain.bundlePEM = "a root"
+            domain.bundleSequence = 1
+            try await domain.save(on: f.app.db)
+            try await f.turnOnCertificate(
+                f.registeredVM("db-1", in: f.data).principal, trustDomain: "org-x.strato.local")
+            try await f.turnOnCertificate(
+                f.registeredSandbox("agent", in: f.web), trustDomain: "org-x.strato.local")
+
+            let after: Issuer = try await f.get(path)
+            #expect(after.trustDomain == "org-x.strato.local")
+            #expect(after.bundlePem == "a root")
+            #expect(after.guests == 2)
+            #expect(try await f.identities().items.allSatisfy { !$0.certificateNameOutdated })
+        }
+    }
+
+    @Test("Hosts report how many guests have certificates and which of them are in trouble")
+    func hosts() async throws {
+        typealias Host = OrganizationWorkloadIdentityController.HostResponse
+        try await withFixture { f in
+            let system = try await f.builder.createUser(
+                username: "wi-system", email: "wi-system@example.com", isSystemAdmin: true)
+            let token = try await system.generateAPIKey(on: f.app.db)
+            _ = try await f.builder.registerAgent(on: f.app, named: "host-1")
+            let agent = try #require(try await Agent.query(on: f.app.db).filter(\.$name == "host-1").first())
+            let agentID = try agent.requireID()
+            for (name, certificate) in [("a", true), ("b", false)] {
+                let vm = try await f.registeredVM(name, in: f.web)
+                vm.vm.hypervisorId = agentID.uuidString
+                try await vm.vm.save(on: f.app.db)
+                if certificate { try await f.turnOnCertificate(vm.principal, trustDomain: "org-x.strato.local") }
+            }
+
+            func beat(_ health: GuestIdentityHealth?) async throws -> Host {
+                let current = try #require(try await Agent.find(agentID, on: f.app.db))
+                try await f.app.agentService.updateAgentHeartbeat(
+                    AgentHeartbeatMessage(
+                        agentId: agentID.uuidString, resources: current.resources, guestIdentityHealth: health),
+                    fromAgentKey: current.identity.key)
+                let hosts: [Host] = try await f.get("/api/workload-identity/hosts", token: token)
+                return try #require(hosts.first { $0.id == agentID })
+            }
+
+            let quiet = try await beat(nil)
+            #expect(quiet.guests == 2)
+            #expect(quiet.certificates == 1)
+            #expect(quiet.health == nil)
+
+            var vms = GuestIdentityKindHealth()
+            vms.refused = 1
+            vms.failing = 1
+            vms.channelsMissing = 1
+            var sandboxes = GuestIdentityKindHealth()
+            sandboxes.expiring = 2
+            let troubled = try #require(try await beat(GuestIdentityHealth(vms: vms, sandboxes: sandboxes)).health)
+            #expect(troubled.refused == 1)
+            #expect(troubled.expiring == 2)
+            #expect(troubled.disconnected == 1)
+            // The VM's three problems can be one VM's.
+            #expect(troubled.needingAttention == 3)
+
+            // An agent that restarted has nothing to say until it looks again.
+            #expect(try await beat(nil).health == nil)
+        }
+    }
+}

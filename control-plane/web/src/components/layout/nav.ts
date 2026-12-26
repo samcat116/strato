@@ -111,7 +111,6 @@ export const navTree: NavItem[] = [
         label: "Workload Identity",
         href: "/workload-identity",
         icon: Fingerprint,
-        adminOnly: true,
       },
     ],
   },
