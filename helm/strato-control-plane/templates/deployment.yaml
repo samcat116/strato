@@ -126,6 +126,11 @@ spec:
             - name: http
               containerPort: {{ .Values.service.port }}
               protocol: TCP
+            {{- if .Values.strato.sandboxPreviews.origin }}
+            - name: previews
+              containerPort: {{ .Values.strato.sandboxPreviews.port }}
+              protocol: TCP
+            {{- end }}
           env:
             # Preserve the image's version; image.tag may be a moving alias.
             # Only override the full SHA when the operator explicitly supplies one.
@@ -254,6 +259,14 @@ spec:
             # cookie the browser would drop. Force with strato.httpTlsEnabled.
             - name: HTTP_TLS_ENABLED
               value: "{{ include "strato-control-plane.tlsEnabled" . }}"
+            {{- with .Values.strato.sandboxPreviews }}
+            {{- if .origin }}
+            - name: SANDBOX_PREVIEW_ORIGIN
+              value: {{ .origin | quote }}
+            - name: SANDBOX_PREVIEW_PORT
+              value: {{ .port | quote }}
+            {{- end }}
+            {{- end }}
             # Base URL for OIDC issuer/redirect URIs. Without it the code falls
             # back to http://localhost:8080, which breaks OIDC login in-cluster;
             # default to the resolved WebAuthn origin (the URL browsers visit)

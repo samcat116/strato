@@ -93,7 +93,8 @@ The enqueue transaction also enforces a ceiling of **10,000 pending rows** per
 subscription. In the same transaction that adds deliveries, it moves the
 subscription's oldest unclaimed overflow rows to the terminal `dropped` state;
 an active claim is never shed. Dropped rows remain visible in delivery history,
-contribute to the committed-history `strato_webhook_delivery_dropped` gauge,
+contribute to the committed-history `strato_webhook_delivery_dropped` gauge and
+set `strato_webhook_delivery_last_dropped_timestamp_seconds`,
 and can be manually redelivered. A capacity drop is not an endpoint failure and
 does not advance the subscription's auto-disable streak. The ceiling is a fixed
 safety invariant, not an operator-tunable setting.

@@ -32,6 +32,9 @@ protocol ReplicaBridgeDelegate: AnyObject, Sendable {
 /// `replica:{id}:rpc`, and waits only for delivery acknowledgement. Completion
 /// remains durable database state populated by later stream frames.
 ///
+/// Live sessions add a third: `call` asks a named handler on another replica
+/// and returns its answer. `AgentSessionRelay` builds its ordered streams on it.
+///
 /// It composes `CoordinationService` (the pub/sub channel, itself backed by the
 /// Valkey / in-memory `CoordinationStore` adapters) and delegates operations
 /// that require local agent state back to its owner through
@@ -50,12 +53,26 @@ actor ReplicaMessageBridge {
     /// unconditional re-fetch repairs.
     private weak var delegate: (any ReplicaBridgeDelegate)?
 
+    /// Answers one kind of call from another replica. The returned text becomes
+    /// the reply; throwing reports the error to the caller.
+    typealias PeerHandler = @Sendable (_ body: String, _ fromReplica: String) async throws -> String?
+
+    /// Handlers for `call(topic:body:replicaId:)`, by topic.
+    private(set) var peerHandlers: [String: PeerHandler] = [:]
+
     private struct PendingDelivery {
-        let continuation: CheckedContinuation<Void, Error>
+        let continuation: CheckedContinuation<String?, Error>
         var timeout: Task<Void, Never>?
     }
 
     private var pendingDeliveries: [String: PendingDelivery] = [:]
+
+    /// Slashes are common in base64, and escaping each one would only add bytes.
+    private static let encoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        return encoder
+    }()
 
     private enum SubscriptionState {
         case idle
@@ -121,12 +138,17 @@ actor ReplicaMessageBridge {
         let agentKey: String
         let frame: Data?
         var disconnect: Bool? = nil
+        /// Set for a `call`: which handler answers it, what it says, and who asks.
+        var topic: String? = nil
+        var body: String? = nil
+        var fromReplica: String? = nil
     }
 
     struct AgentDeliveryReply: Codable {
         let rpcId: String
         let delivered: Bool
         let error: String?
+        var body: String? = nil
     }
 
     enum DeliveryError: Error, LocalizedError {
@@ -186,18 +208,44 @@ actor ReplicaMessageBridge {
         }
     }
 
+    /// Answer calls on `topic` from other replicas. Register before `start`, so
+    /// that no call can arrive ahead of its handler.
+    func setPeerHandler(topic: String, _ handler: @escaping PeerHandler) {
+        peerHandlers[topic] = handler
+    }
+
+    /// Ask another replica something and wait for its answer.
+    ///
+    /// Calls are independent: two calls in flight at once can be handled in
+    /// either order. A caller that needs order sends the next one only after
+    /// the previous one returned. `DeliveryError.isDefinitive` tells whether a
+    /// failed call may still have been handled.
+    func call(topic: String, body: String, replicaId: String) async throws -> String? {
+        try await sendRequest(
+            AgentDeliveryRequest(
+                rpcId: UUID().uuidString,
+                replyChannel: CoordinationService.rpcReplyChannel(replicaId: app.replicaID),
+                agentKey: "", frame: nil, topic: topic, body: body, fromReplica: app.replicaID),
+            replicaId: replicaId)
+    }
+
     private func sendRequest(
         agentKey: String, replicaId: String, frame: Data?, disconnect: Bool = false
     ) async throws {
-        let rpcId = UUID().uuidString
-        let request = AgentDeliveryRequest(
-            rpcId: rpcId,
-            replyChannel: CoordinationService.rpcReplyChannel(replicaId: app.replicaID),
-            agentKey: agentKey,
-            frame: frame, disconnect: disconnect)
-        let payload = String(decoding: try JSONEncoder().encode(request), as: UTF8.self)
+        _ = try await sendRequest(
+            AgentDeliveryRequest(
+                rpcId: UUID().uuidString,
+                replyChannel: CoordinationService.rpcReplyChannel(replicaId: app.replicaID),
+                agentKey: agentKey,
+                frame: frame, disconnect: disconnect),
+            replicaId: replicaId)
+    }
 
-        try await withCheckedThrowingContinuation { continuation in
+    private func sendRequest(_ request: AgentDeliveryRequest, replicaId: String) async throws -> String? {
+        let rpcId = request.rpcId
+        let payload = String(decoding: try Self.encoder.encode(request), as: UTF8.self)
+
+        return try await withCheckedThrowingContinuation { continuation in
             pendingDeliveries[rpcId] = PendingDelivery(continuation: continuation, timeout: nil)
             Task {
                 do {
@@ -230,6 +278,16 @@ actor ReplicaMessageBridge {
 
         let reply: AgentDeliveryReply
         do {
+            if let topic = request.topic {
+                guard let handler = peerHandlers[topic] else {
+                    throw DeliveryError.remote("This replica does not answer \(topic) calls")
+                }
+                let body = try await handler(request.body ?? "", request.fromReplica ?? "")
+                await publishReply(
+                    AgentDeliveryReply(rpcId: request.rpcId, delivered: true, error: nil, body: body),
+                    to: request.replyChannel)
+                return
+            }
             guard let delegate else { throw DeliveryError.agentNotConnected(request.agentKey) }
             if request.disconnect == true {
                 await delegate.disconnectLocalAgent(agentKey: request.agentKey)
@@ -244,10 +302,14 @@ actor ReplicaMessageBridge {
                 rpcId: request.rpcId, delivered: false, error: error.localizedDescription)
         }
 
+        await publishReply(reply, to: request.replyChannel)
+    }
+
+    private func publishReply(_ reply: AgentDeliveryReply, to channel: String) async {
         do {
-            let encoded = try JSONEncoder().encode(reply)
+            let encoded = try Self.encoder.encode(reply)
             try await app.coordination.publish(
-                channel: request.replyChannel, message: String(decoding: encoded, as: UTF8.self))
+                channel: channel, message: String(decoding: encoded, as: UTF8.self))
         } catch {
             app.logger.error("Failed to publish cross-replica agent delivery reply: \(error)")
         }
@@ -261,7 +323,7 @@ actor ReplicaMessageBridge {
         resolveDelivery(
             rpcId: reply.rpcId,
             result: reply.delivered
-                ? .success(())
+                ? .success(reply.body)
                 : .failure(DeliveryError.remote(reply.error ?? "Agent delivery failed")))
     }
 
@@ -273,7 +335,7 @@ actor ReplicaMessageBridge {
         pendingDeliveries[rpcId]?.timeout = timeout
     }
 
-    private func resolveDelivery(rpcId: String, result: Result<Void, Error>) {
+    private func resolveDelivery(rpcId: String, result: Result<String?, Error>) {
         guard let pending = pendingDeliveries.removeValue(forKey: rpcId) else { return }
         pending.timeout?.cancel()
         pending.continuation.resume(with: result)

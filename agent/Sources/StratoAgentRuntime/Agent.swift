@@ -136,6 +136,9 @@ actor Agent {
     var chassisName: String?
     var uplinkReady: Bool?
     var hostAddresses: [String]?
+    /// The ports of this host's network cards, refreshed by the same loop.
+    var networkPorts: [HostNetworkPort]?
+    var networkPortProbe = HostNetworkPortProbe()
     // What this host's link-local metadata service serves its guests (STR-52),
     // written by the reconciler from each sync's `DesiredVMState.metadata`.
     // Owned here rather than by the reconciler because the guest-facing
@@ -215,6 +218,11 @@ actor Agent {
     // it through the host kernel's AF_VSOCK transport (STR-82).
     let vmExecSessionManager: VMExecSessionManager
     var guestExecSessions: [String: GuestExecSessionRoute] = [:]
+    /// Byte streams the control plane has open into sandboxes (STR-318).
+    lazy var sandboxStreams = SandboxStreamSessions(logger: logger) { [weak self] message in
+        guard let client = await self?.websocketClient else { throw WebSocketClientError.notConnected }
+        try await client.sendMessage(message)
+    }
     var recordedResultSendInProgress = false
     var lastOfferedRecordedResultSessionId: String?
 
@@ -326,6 +334,11 @@ actor Agent {
     // The hosts that this one has BGP sessions with, by address (STR-447). Nil
     // unless this host is at a peered site.
     var peeredHosts: [String]?
+    // Does this host's part for the Ceph cluster of its site (STR-157). Nil in
+    // simulation mode and on macOS.
+    var cephCluster: CephClusterReconciler?
+    // Looks at a Ceph cluster that Strato doesn't run (STR-158). Nil likewise.
+    var cephObserver: CephObserver?
     // The networking backend actually selected at startup (config value plus
     // platform fallbacks). Drives the typed networking report at registration:
     // a Linux agent configured for user-mode networking must not claim

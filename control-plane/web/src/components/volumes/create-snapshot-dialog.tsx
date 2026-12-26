@@ -13,9 +13,10 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
+import { DEFAULT_RETENTION, SnapshotRetentionField, retentionSeconds } from "@/components/ui/snapshot-retention-field";
 import { volumesApi } from "@/lib/api/volumes";
 import { useAcceptedMutation } from "@/lib/hooks/use-accepted-mutation";
-import { volumeBytesAtRest } from "@/lib/volume-guards";
+import { volumeCanBeCopied } from "@/lib/volume-guards";
 import { toast } from "sonner";
 import type { Volume } from "@/types/api";
 
@@ -40,14 +41,12 @@ export function CreateSnapshotDialog({
   const [volumeId, setVolumeId] = useState(volume?.id ?? "");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [keepFor, setKeepFor] = useState(DEFAULT_RETENTION);
 
-  // Detached volumes only: a snapshot of a volume a guest is still writing
-  // would not be point-in-time (issue #747), so the backend refuses it. It
-  // additionally requires the volume's bytes settled (backend STR-148) —
-  // snapshotting one mid-create would copy a half-written file.
   const candidateVolumes = (volumes ?? []).filter(
-    (v) => v.id && !v.vmId && volumeBytesAtRest(v)
+    (v) => v.id && volumeCanBeCopied(v)
   );
+  const target = volume ?? candidateVolumes.find((v) => v.id === volumeId);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,6 +66,7 @@ export function CreateSnapshotDialog({
     const payload = {
       name: trimmedName,
       description: description.trim() || undefined,
+      ttlSeconds: retentionSeconds(keepFor),
     };
     await run({
       intentKey: JSON.stringify(["POST", `/api/volumes/${targetId}/snapshot`, payload]),
@@ -85,6 +85,7 @@ export function CreateSnapshotDialog({
         onSuccess?.();
         setName("");
         setDescription("");
+        setKeepFor(DEFAULT_RETENTION);
         if (!volume) setVolumeId("");
       },
     });
@@ -110,8 +111,8 @@ export function CreateSnapshotDialog({
                 </Label>
                 {candidateVolumes.length === 0 ? (
                   <div className="text-sm text-muted-foreground py-2">
-                    No volumes can be snapshotted right now. Detach a volume
-                    from its VM to snapshot it.
+                    No volumes can be snapshotted right now. A volume outside
+                    a Ceph pool must be detached from its VM first.
                   </div>
                 ) : (
                   <NativeSelect
@@ -131,6 +132,13 @@ export function CreateSnapshotDialog({
                   </NativeSelect>
                 )}
               </div>
+            )}
+            {target?.vmId && (
+              <p className="text-sm text-muted-foreground">
+                A VM is using this volume. The snapshot will hold what the disk
+                would after a power loss, without writes the VM hasn&apos;t
+                flushed yet.
+              </p>
             )}
             <div className="space-y-2">
               <Label htmlFor="snapshotName" className="text-foreground">
@@ -159,6 +167,12 @@ export function CreateSnapshotDialog({
                 disabled={isLoading}
               />
             </div>
+            <SnapshotRetentionField
+              id="snapshotKeepFor"
+              value={keepFor}
+              onChange={setKeepFor}
+              disabled={isLoading}
+            />
           </div>
           <DialogSubmitFooter
             submitLabel="Create Snapshot"

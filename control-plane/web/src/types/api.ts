@@ -123,6 +123,7 @@ export type HypervisorType = OpenAPISchemas["HypervisorType"];
 export type CPUArchitecture = OpenAPISchemas["CPUArchitecture"];
 
 export type Agent = OpenAPISchemas["AgentDetail"];
+export type HostNetworkPort = OpenAPISchemas["HostNetworkPort"];
 export type NodeDependencyObservation = OpenAPISchemas["NodeDependencyObservation"];
 export type HeldWorkload = OpenAPISchemas["HeldWorkload"];
 export type AdoptWorkloadsResult = OpenAPISchemas["AdoptWorkloadsResult"];
@@ -147,6 +148,9 @@ export type StoragePoolMode = OpenAPISchemas["StoragePoolMode"];
 export type StoragePool = OpenAPISchemas["StoragePoolResponse"];
 export type CephClusterHealth = OpenAPISchemas["CephClusterHealth"];
 export type CephCluster = OpenAPISchemas["CephClusterResponse"];
+export type CephClusterHost = OpenAPISchemas["CephClusterHost"];
+export type CephClusterDisk = OpenAPISchemas["CephClusterDisk"];
+export type CreateManagedCephClusterRequest = OpenAPISchemas["CreateManagedCephClusterRequest"];
 export type CephCapacityState = OpenAPISchemas["CephCapacityState"];
 export type CephCapacityAssessment = OpenAPISchemas["CephCapacityAssessment"];
 export type RegisterCephClusterRequest = OpenAPISchemas["CreateExternalCephClusterRequest"];
@@ -191,6 +195,7 @@ export type CreateWebhookRequest = OpenAPISchemas["CreateWebhookRequest"];
 export type UpdateWebhookRequest = OpenAPISchemas["UpdateWebhookRequest"];
 export type WebhookWithSecret = OpenAPISchemas["WebhookWithSecret"];
 export type CreateVMRequest = OpenAPISchemas["CreateVMRequest"];
+export type VMCPUTypes = OpenAPISchemas["VMCPUTypes"];
 export type PatchVMMetadataRequest = OpenAPISchemas["PatchVMMetadataRequest"];
 export type OperationKind = OpenAPISchemas["OperationKind"];
 export type OperationStatus = OpenAPISchemas["OperationStatus"];
@@ -231,7 +236,9 @@ export type CreateVMSnapshotRequest = OpenAPISchemas["CreateVMSnapshotRequest"];
 export type VMMigration = OpenAPISchemas["VMMigration"];
 export type SandboxSnapshotStatus = OpenAPISchemas["SandboxSnapshotStatus"];
 export type SandboxSnapshot = WithRequired<OpenAPISchemas["SandboxSnapshot"], "id">;
+export type SandboxSnapshotArtifactKind = OpenAPISchemas["SandboxSnapshotArtifactKind"];
 export type CreateSandboxSnapshotRequest = OpenAPISchemas["CreateSandboxSnapshotRequest"];
+export type ForkSandboxSnapshotRequest = OpenAPISchemas["ForkSandboxSnapshotRequest"];
 
 // VM graphics console (backend issue #566): POST /api/vms/:id/console/vnc
 // mints a short-lived single-use session, then the browser attaches over a
@@ -256,6 +263,8 @@ export type GuestExecRequest = OpenAPISchemas["GuestExecRequest"];
 export type GuestExecSession = OpenAPISchemas["GuestExecSession"];
 export type SandboxExecRequest = GuestExecRequest;
 export type SandboxExecSession = GuestExecSession;
+export type SandboxPreview = OpenAPISchemas["SandboxPreview"];
+export type SandboxPreviewSettings = OpenAPISchemas["SandboxPreviewSettings"];
 
 // Sandbox workload logs (stdout/stderr shipped to Loki). Same envelope as VM
 // logs, but labeled with `stream` instead of level/event_type.

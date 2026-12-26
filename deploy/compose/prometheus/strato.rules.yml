@@ -1,0 +1,449 @@
+# Alerts on Strato's own metrics, for the Compose deployment and the Helm chart
+# (helm/strato-control-plane/files/strato.rules.yml links here). The runbook is
+# docs/deployment/observability.md: each `runbook` annotation names its section.
+# Tests: deploy/compose/tests/prometheus-rules-test.sh.
+#
+# Two things about these metrics shape the expressions:
+#
+# - Every control plane process exports its own series (`instance` is new at each
+#   start), and a stopped one's stay for five minutes. So everything is
+#   aggregated: `max` for what each replica reads from the database or an agent
+#   reports, `sum` for counters.
+# - A counter first appears when it first counts, already at 1 or more, and
+#   increase() doesn't see that step. Where one event matters, the second half of
+#   the expression catches a series that is new.
+groups:
+  - name: strato-control-plane
+    rules:
+      - alert: StratoMetricsMissing
+        expr: absent_over_time(control_plane_clock_offset_seconds[10m])
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: No control plane is sending metrics
+          description: >-
+            Nothing has arrived for 10 minutes, so every other Strato alert is blind.
+            Either no control plane is running, or its metrics don't get here.
+          runbook: No metrics from the control plane
+
+      - alert: StratoControlPlaneNotReady
+        expr: |
+          sum by (instance) (
+            rate(strato_http_server_requests_total{route="/health/ready", status="5xx"}[5m])
+          )
+          > 0.5 *
+          sum by (instance) (
+            rate(strato_http_server_requests_total{route="/health/ready"}[5m])
+          )
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: A control plane reports that it can't serve requests
+          description: "{{ $labels.instance }} fails its readiness check. Usually it can't reach its database."
+          runbook: Readiness probe failing
+
+      - alert: StratoClockOffset
+        expr: max(abs(control_plane_clock_offset_seconds)) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: A control plane's clock differs from the database's
+          description: >-
+            The difference is {{ $value | humanizeDuration }}. Beyond 30 seconds the
+            control plane stops its cleanup work. Check time synchronization on both hosts.
+          runbook: Control plane clock is off
+
+      - alert: StratoCoordinationStoreUnavailable
+        expr: max(strato_coordination_store_unavailable) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: The control plane can't use Valkey for coordination
+          description: Work continues more slowly, and rate limits are not enforced across replicas.
+          runbook: Coordination store is unavailable
+
+      - alert: StratoAdvisoryLockReleaseFailed
+        expr: |
+          (sum by (namespace) (increase(strato_advisory_lock_release_failures_total[15m])) > 0)
+          or
+          sum by (namespace) (
+            strato_advisory_lock_release_failures_total
+            unless present_over_time(strato_advisory_lock_release_failures_total[6h] offset 15m)
+          )
+        labels:
+          severity: warning
+        annotations:
+          summary: "A {{ $labels.namespace }} lock may still be held"
+          description: The control plane could not confirm that it released a database lock. Its critical log names the resource.
+          runbook: A database lock was not released
+
+      - alert: StratoSecretsUnopenable
+        expr: max by (table) (strato_secrets_encryption_unopenable) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Stored secrets can't be decrypted ({{ $labels.table }})"
+          description: "{{ $value }} stored secrets don't open with the configured encryption keys. Add the key they were written with as a previous key."
+          runbook: Stored secrets cannot be decrypted
+
+      - alert: StratoSecurityRecordsLost
+        expr: |
+          (sum by (stream, cause, destination) (increase(strato_security_records_lost_total[15m])) > 0)
+          or
+          sum by (stream, cause, destination) (
+            strato_security_records_lost_total
+            unless present_over_time(strato_security_records_lost_total[6h] offset 15m)
+          )
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.stream }} records were lost"
+          description: "Records did not reach {{ $labels.destination }} ({{ $labels.cause }})."
+          runbook: Audit records were lost
+
+      - alert: StratoWebhookDeliveryBehind
+        expr: max(strato_webhook_delivery_oldest_pending_age_seconds) > 300
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Webhook deliveries are late
+          description: The oldest one has waited for {{ $value | humanizeDuration }}.
+          runbook: Webhook outbox is falling behind
+
+      # From the time of the last drop, because the count of dropped deliveries
+      # also falls when old ones leave the history.
+      - alert: StratoWebhookDeliveriesDropped
+        expr: time() - max(strato_webhook_delivery_last_dropped_timestamp_seconds) < 3600
+        labels:
+          severity: warning
+        annotations:
+          summary: Webhook deliveries were dropped
+          description: A subscription's queue was full, so its oldest deliveries were given up.
+          runbook: Webhook outbox is falling behind
+
+      # From the zones, because an exporter that stops takes its metrics with it.
+      # A replica that lost the database keeps its last count. That can prolong
+      # this alert, but leaving the replica out could hide an outage.
+      - alert: StratoDNSExportStale
+        expr: |
+          max(strato_dns_inbound_zones) > 0
+          unless
+          time() - max(strato_dns_export_last_success_timestamp_seconds) <= 300
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Outside DNS clients are getting old answers
+          description: >-
+            {{ $value }} zones are on for outside clients, but no DNS exporter has
+            heard from the control plane in the last 5 minutes.
+          runbook: DNS export is stale
+
+  - name: strato-agents
+    rules:
+      # A replica that loses the database keeps exporting what it read last, and
+      # its 1 would hide the 0 of the others. Whether the time of the last read
+      # moves is the question, and not how old it is, because it comes from the
+      # database's clock. One sample says nothing yet, so a new replica counts.
+      # The 10 minutes leave room for a longer OTEL_METRIC_EXPORT_INTERVAL.
+      - record: strato:agent_up:max
+        expr: |
+          max by (agent) (
+            strato_agent_up
+            unless ignoring (agent) (
+              changes(strato_fleet_state_read_timestamp_seconds[10m]) == 0
+              and count_over_time(strato_fleet_state_read_timestamp_seconds[10m]) > 1
+            )
+          )
+      - record: strato:site_network_controller_up:max
+        expr: |
+          max by (site) (
+            strato_site_network_controller_up
+            unless ignoring (site) (
+              changes(strato_fleet_state_read_timestamp_seconds[10m]) == 0
+              and count_over_time(strato_fleet_state_read_timestamp_seconds[10m]) > 1
+            )
+          )
+
+      - alert: StratoAgentDown
+        expr: strato:agent_up:max == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Agent {{ $labels.agent }} is offline"
+          description: Its VMs may still run, but nothing manages them.
+          runbook: Agent disconnected too long
+
+      - alert: StratoAgentDownLong
+        expr: strato:agent_up:max == 0
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Agent {{ $labels.agent }} has been offline for 15 minutes"
+          description: Its VMs may still run, but nothing manages them.
+          runbook: Agent disconnected too long
+
+      - alert: StratoSiteNetworkControllerDown
+        expr: strato:site_network_controller_up:max == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Site {{ $labels.site }} has no working network controller"
+          description: No network change in this site takes effect, and new workloads with networking wait.
+          runbook: Site network controller is down
+
+      - alert: StratoAgentRegistrationFailing
+        expr: |
+          (sum by (reason) (increase(strato_agent_registration_failures_total[10m])) > 3)
+          or
+          sum by (reason) (
+            strato_agent_registration_failures_total
+            unless present_over_time(strato_agent_registration_failures_total[6h] offset 10m)
+          ) > 3
+        labels:
+          severity: warning
+        annotations:
+          summary: "Agents are being refused ({{ $labels.reason }})"
+          description: The control plane refused about {{ $value | humanize }} registrations in 10 minutes.
+          runbook: Registration failures spiking
+
+      - alert: StratoDesiredStateRefetchStale
+        expr: |
+          time() - max by (agent) (strato_agent_desired_state_last_full_refetch_timestamp_seconds) > 600
+          and on (agent)
+          strato:agent_up:max == 1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Agent {{ $labels.agent }} skips its full desired-state check"
+          description: The last one was {{ $value | humanizeDuration }} ago. The default is one every 5 minutes.
+          runbook: Desired-state full refetch is stale
+
+      # These three stay for a minute or more after the agent goes away, so they
+      # only count while it is online.
+      - alert: StratoAgentManifestUnreadable
+        expr: |
+          max by (agent) (strato_agent_manifest_unreadable) > 0
+          and on (agent)
+          strato:agent_up:max == 1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Agent {{ $labels.agent }} can't read its list of workloads"
+          description: It offers no capacity and applies no changes until it can.
+          runbook: A host and the control plane disagree about its workloads
+
+      - alert: StratoAgentInventoryRefused
+        expr: |
+          max by (agent) (strato_agent_observed_inventory_refused) > 0
+          and on (agent)
+          strato:agent_up:max == 1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The workload report of agent {{ $labels.agent }} is being refused"
+          description: It lacks so many workloads that the control plane doesn't believe it.
+          runbook: A host and the control plane disagree about its workloads
+
+      - alert: StratoWorkloadClaimsHeld
+        expr: |
+          max by (agent, reason) (strato_workload_claims_held) > 0
+          and on (agent)
+          strato:agent_up:max == 1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Agent {{ $labels.agent }} runs workloads that it wasn't told about"
+          description: "{{ $value }} workloads ({{ $labels.reason }}). They keep running, but the control plane described this host wrongly."
+          runbook: A host and the control plane disagree about its workloads
+
+      - alert: StratoAgentTeardownRefused
+        expr: |
+          (sum(increase(strato_agent_teardown_refusals_total[15m])) > 0)
+          or
+          sum(
+            strato_agent_teardown_refusals_total
+            unless present_over_time(strato_agent_teardown_refusals_total[6h] offset 15m)
+          )
+        labels:
+          severity: critical
+        annotations:
+          summary: An agent refused to remove many workloads at once
+          description: It kept them running. The control plane's log names the agent.
+          runbook: A host and the control plane disagree about its workloads
+
+  # The share of the last five minutes in which work was stalled. It comes from
+  # the cumulative stall time and not from the 10-second average, because a host
+  # that goes away leaves its last average behind but stops adding stall time.
+  - name: strato-host-pressure
+    rules:
+      - alert: StratoHostCPUPressure
+        expr: |
+          max by (agent_id) (
+            rate(strato_agent_pressure_total_seconds{resource="cpu", stall="some"}[5m])
+          ) >= 0.10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Workloads wait for CPU on host {{ $labels.agent_id }}"
+          description: "Something waited for CPU {{ $value | humanizePercentage }} of the time."
+          runbook: Host CPU contention is violating the density budget
+
+      - alert: StratoHostCPUPressureCritical
+        expr: |
+          max by (agent_id) (
+            rate(strato_agent_pressure_total_seconds{resource="cpu", stall="some"}[5m])
+          ) >= 0.50
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Workloads wait for CPU most of the time on host {{ $labels.agent_id }}"
+          description: "Something waited for CPU {{ $value | humanizePercentage }} of the time."
+          runbook: Host CPU contention is violating the density budget
+
+      - alert: StratoHostMemoryPressure
+        expr: |
+          max by (agent_id, stall) (
+            rate(strato_agent_pressure_total_seconds{resource="memory", stall="some"}[5m]) > 0.05
+            or
+            rate(strato_agent_pressure_total_seconds{resource="memory", stall="full"}[5m]) > 0.005
+          )
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Host {{ $labels.agent_id }} is short of memory"
+          description: "Work waited for memory {{ $value | humanizePercentage }} of the time ({{ $labels.stall }})."
+          runbook: Host memory reclaim is approaching an OOM
+
+      - alert: StratoHostMemoryPressureCritical
+        expr: |
+          max by (agent_id, stall) (
+            rate(strato_agent_pressure_total_seconds{resource="memory", stall="some"}[5m]) > 0.20
+            or
+            rate(strato_agent_pressure_total_seconds{resource="memory", stall="full"}[5m]) > 0.02
+          )
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Host {{ $labels.agent_id }} is close to running out of memory"
+          description: "Work waited for memory {{ $value | humanizePercentage }} of the time ({{ $labels.stall }})."
+          runbook: Host memory reclaim is approaching an OOM
+
+      - alert: StratoHostOOMKill
+        expr: max by (agent_id) (increase(strato_agent_oom_kills_total[15m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Host {{ $labels.agent_id }} ran out of memory"
+          description: The kernel killed a process there. It may have been a VM.
+          runbook: Host memory reclaim is approaching an OOM
+
+      - alert: StratoWorkloadOOM
+        expr: |
+          max by (agent_id, workload_id, kind) (
+            increase(strato_workload_memory_events_total{event="oom"}[15m])
+          ) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "A {{ $labels.kind }} ran out of memory"
+          description: "{{ $labels.workload_id }} on host {{ $labels.agent_id }} reached its memory limit."
+          runbook: Host memory reclaim is approaching an OOM
+
+  - name: strato-workloads
+    rules:
+      - alert: StratoVMErrors
+        expr: |
+          (sum by (reason) (increase(strato_vm_errors_total[15m])) > 0)
+          or
+          sum by (reason) (
+            strato_vm_errors_total unless present_over_time(strato_vm_errors_total[6h] offset 15m)
+          )
+        labels:
+          severity: warning
+        annotations:
+          summary: "VMs went into error ({{ $labels.reason }})"
+          description: About {{ $value | humanize }} in the last 15 minutes.
+          runbook: Any VM in `.error`
+
+      - alert: StratoWorkloadsDiverged
+        expr: max by (kind) (strato_diverged_workloads) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A {{ $labels.kind }} isn't in the state it should be in"
+          description: "{{ $value }} have differed from what was asked for more than 15 minutes."
+          runbook: Workload remains divergent
+
+      - alert: StratoDesiredStateAssemblyFailed
+        expr: |
+          (sum by (kind, reason) (increase(strato_desired_state_assembly_failures_total[15m])) > 0)
+          or
+          sum by (kind, reason) (
+            strato_desired_state_assembly_failures_total
+            unless present_over_time(strato_desired_state_assembly_failures_total[6h] offset 15m)
+          )
+        labels:
+          severity: warning
+        annotations:
+          summary: "A {{ $labels.kind }} was left out of what its host is told ({{ $labels.reason }})"
+          description: Changes to it don't reach the host. The control plane's error log names it.
+          runbook: A workload is left out of its host's desired state
+
+  - name: strato-guest-certificates
+    rules:
+      - alert: StratoGuestCertificatesFailing
+        expr: |
+          sum by (agent_id, guest) (
+            max by (agent_id, guest, state) (strato_agent_guest_identities{state=~"expiring|issuing"})
+          ) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Guests on host {{ $labels.agent_id }} have no valid certificate, or won't soon"
+          description: "{{ $value }} guests ({{ $labels.guest }})."
+          runbook: Guest certificates are failing
+
+      - alert: StratoGuestCertificatesRefused
+        expr: max by (agent_id, guest) (strato_agent_guest_identities{state="refused"}) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Guests on host {{ $labels.agent_id }} are refused a certificate"
+          description: "{{ $value }} guests ({{ $labels.guest }}). The control plane decided this, so look at policy and not for an outage."
+          runbook: Guest certificates are failing
+
+      - alert: StratoGuestSignerFailing
+        expr: |
+          (sum by (result) (rate(strato_guest_signer_requests_total{result!="ok"}[10m])) > 0)
+          or
+          sum by (result) (
+            strato_guest_signer_requests_total{result!="ok"}
+            unless present_over_time(strato_guest_signer_requests_total[6h] offset 10m)
+          )
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Guest certificates can't be signed ({{ $labels.result }})"
+          description: Existing certificates work until they expire.
+          runbook: Guest certificates are failing

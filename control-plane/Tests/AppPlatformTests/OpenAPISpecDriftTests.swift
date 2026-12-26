@@ -37,11 +37,16 @@ struct OpenAPISpecDriftTests {
         "POST /agent/vms/{}/x509-svid",
         "POST /agent/sandboxes/{}/x509-svid",
         "POST /agent/sandboxes/{}/idle-admission",
+        "PUT /agent/volume-snapshots/{}/exports/{}",
+        "PUT /agent/volume-snapshots/{}/exports/{}/parts/{}",
+        "GET /agent/volumes/{}/source",
+        "GET /agent/volumes/{}/source/parts/{}",
         "GET /api/vms/{}/console",
         "POST /api/vms/{}/console/vnc",
         "GET /api/vms/{}/console/vnc/{}/attach",
         "GET /api/vms/{}/exec/{}/attach",
         "GET /api/sandboxes/{}/exec/{}/attach",
+        "GET /api/sandboxes/{}/ports/{}/connect",
     ]
 
     /// Collapse every path parameter to `{}` so the spec's `{vmID}` and Vapor's

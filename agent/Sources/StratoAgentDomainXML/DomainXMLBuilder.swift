@@ -12,7 +12,7 @@ public enum DomainAccelerator: String, Sendable, CaseIterable {
 
     /// libvirt's domain type. `tcg` is not one: plain QEMU emulation is
     /// `type='qemu'`, with the CPU model carrying the difference.
-    var domainType: String {
+    public var domainType: String {
         switch self {
         case .kvm: return "kvm"
         case .hvf: return "hvf"
@@ -52,6 +52,8 @@ public struct DomainXMLInput: Sendable {
     /// assertable from one host (the `QEMUGraphicsDevice` convention).
     public var architecture: CPUArchitecture
     public var accelerator: DomainAccelerator
+    /// What a portable CPU type is built on here. Nil on a host that has none.
+    public var cpuBasis: CPUTypeBasis?
     /// The firmware set this host resolved, from `FirmwareResolver`. **The
     /// normal case is a `.pflash` pair**; nil falls back to libvirt's own
     /// autoselection and only happens where the resolver matched nothing at all
@@ -82,6 +84,7 @@ public struct DomainXMLInput: Sendable {
         networks: [ResolvedNetworkAttachment] = [],
         architecture: CPUArchitecture,
         accelerator: DomainAccelerator,
+        cpuBasis: CPUTypeBasis? = nil,
         firmware: FirmwareSet? = nil,
         emulatorPath: String? = nil,
         vsockCID: UInt32? = nil,
@@ -95,6 +98,7 @@ public struct DomainXMLInput: Sendable {
         self.networks = networks
         self.architecture = architecture
         self.accelerator = accelerator
+        self.cpuBasis = cpuBasis
         self.firmware = firmware
         self.emulatorPath = emulatorPath
         self.vsockCID = vsockCID
@@ -341,7 +345,7 @@ public enum DomainXMLBuilder {
 
         domain.append(osNode(input, machine: machine))
         domain.append(featuresNode(input, machine: machine))
-        domain.append(cpuNode(input, hotplugBytes: hotplugBytes, maxCpus: Int(maxCpus)))
+        domain.append(try cpuNode(input, hotplugBytes: hotplugBytes, maxCpus: Int(maxCpus)))
 
         // libvirt's own defaults, stated explicitly because the reconciler
         // depends on them: a guest shutdown must stop the domain (so the agent
@@ -525,10 +529,12 @@ public enum DomainXMLBuilder {
 
     private static func cpuNode(
         _ input: DomainXMLInput, hotplugBytes: Int64, maxCpus: Int
-    ) -> DomainXMLNode {
-        // `check='none'` keeps libvirt from refusing to start a domain whose
-        // passed-through model it cannot verify against its CPU map.
-        var cpu = DomainXMLNode("cpu", [("mode", input.accelerator.cpuMode), ("check", "none")])
+    ) throws -> DomainXMLNode {
+        guard let type = input.spec.requestedCPUType else {
+            throw DomainCPUError.unreadableType(input.spec.cpuType)
+        }
+        var cpu = try DomainCPU.node(
+            for: type, architecture: input.architecture, accelerator: input.accelerator, basis: input.cpuBasis)
         guard hotplugBytes > 0 else { return cpu }
 
         // libvirt requires a NUMA topology whenever memory hotplug is enabled;

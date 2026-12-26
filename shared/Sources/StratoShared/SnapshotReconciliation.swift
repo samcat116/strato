@@ -188,6 +188,12 @@ extension Strato_Agent_V1_DesiredSnapshotExport {
         self._jsonUploads = uploads
     }
 
+    public init(volumeSnapshotBasedOn baseSnapshotId: UUID?) {
+        self.init(uploads: [])
+        var export = Strato_Agent_V1_DesiredVolumeSnapshotExport()
+        export.optionalBaseSnapshotID = baseSnapshotId?.uuidString
+        self.volume = export
+    }
 }
 
 /// One snapshot artifact's authoritative desired state (ADR 0001 stage 8,

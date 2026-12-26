@@ -1,5 +1,6 @@
 import Configuration
 import Foundation
+import StratoShared
 import Vapor
 
 enum ControlPlaneBoolKey: String, CaseIterable, Sendable {
@@ -93,6 +94,8 @@ enum ControlPlaneIntKey: String, CaseIterable, Sendable {
     case ssfPollIntervalSeconds = "SSF_POLL_INTERVAL_SECONDS"
     case sandboxRetentionHours = "SANDBOX_RETENTION_HOURS"
     case snapshotDefaultTTLSeconds = "SNAPSHOT_DEFAULT_TTL_SECONDS"
+    case sandboxPreviewPort = "SANDBOX_PREVIEW_PORT"
+    case sandboxFileTransferMaxBytes = "SANDBOX_FILE_TRANSFER_MAX_BYTES"
 
     func defaultValue(
         normalStatementTimeout: Int = DatabaseStatementTimeout.defaultMilliseconds
@@ -139,6 +142,8 @@ enum ControlPlaneIntKey: String, CaseIterable, Sendable {
         case .ssfPollIntervalSeconds: 60
         case .sandboxRetentionHours: AgentMaintenanceLoop.defaultSandboxRetentionHours
         case .snapshotDefaultTTLSeconds: nil
+        case .sandboxPreviewPort: 8090
+        case .sandboxFileTransferMaxBytes: 2 * 1_024 * 1_024 * 1_024
         }
     }
 
@@ -146,7 +151,7 @@ enum ControlPlaneIntKey: String, CaseIterable, Sendable {
         switch self {
         case .observedInventoryMinimumResources: 0...Int.max
         case .observedInventoryPercentOfPlaced: 0...100
-        case .databasePort, .valkeyPort, .sessionValkeyPort:
+        case .databasePort, .valkeyPort, .sessionValkeyPort, .sandboxPreviewPort:
             1...65_535
         case .valkeyDatabase, .sessionValkeyDatabase:
             0...Int.max
@@ -165,7 +170,7 @@ enum ControlPlaneIntKey: String, CaseIterable, Sendable {
             .iamDecisionLogMaxQueueDepth, .iamDecisionLogMaxBatchSize,
             .webhookDeliveryIntervalSeconds, .webhookAutoDisableDays, .spireSVIDTTL,
             .spireIssuanceWindowHours, .guestIdentityJWTTTL, .guestIdentityJWTMaxTTL,
-            .ssfPollIntervalSeconds:
+            .ssfPollIntervalSeconds, .sandboxFileTransferMaxBytes:
             1...Int.max
         // Agents renew at half the lifetime: below five minutes a short outage
         // leaves guests without a certificate.
@@ -225,6 +230,7 @@ enum ControlPlaneStringKey: String, CaseIterable, Sendable {
     case sessionValkeyHost = "SESSION_VALKEY_HOST"
     case sessionValkeyPassword = "SESSION_VALKEY_PASSWORD"
     case schedulingStrategy = "SCHEDULING_STRATEGY"
+    case defaultVMCPUType = "DEFAULT_VM_CPU_TYPE"
     case auditBackends = "AUDIT_BACKENDS"
     case auditWebhookURL = "AUDIT_WEBHOOK_URL"
     case lokiEndpoint = "LOKI_ENDPOINT"
@@ -262,6 +268,7 @@ enum ControlPlaneStringKey: String, CaseIterable, Sendable {
     case keyServiceAddress = "KEY_SERVICE_ADDRESS"
     case keyServiceSecret = "KEY_SERVICE_SECRET"
     case keyServiceCACertPath = "KEY_SERVICE_CA_CERT_PATH"
+    case sandboxPreviewOrigin = "SANDBOX_PREVIEW_ORIGIN"
 
     func defaultValue(for environment: Environment) -> String? {
         switch self {
@@ -276,6 +283,7 @@ enum ControlPlaneStringKey: String, CaseIterable, Sendable {
         case .databaseName: "vapor_database"
         case .databaseTLS: environment == .development ? "disable" : "require"
         case .schedulingStrategy: SchedulingStrategy.leastLoaded.rawValue
+        case .defaultVMCPUType: VMCPUType.portable(.v3).rawValue
         case .auditBackends: "database"
         case .otelServiceName: "strato-control-plane"
         case .imageStorageBackend: ImageObjectStoreFactory.Backend.filesystem.rawValue
@@ -295,7 +303,7 @@ enum ControlPlaneStringKey: String, CaseIterable, Sendable {
             .ssfTransmitterAllowedHosts, .ssfTransmitterAllowedSuffixes, .ssfCallbackBaseURL,
             .stratoSecretEncryptionKey, .stratoSecretEncryptionKeysPrevious,
             .iamDecisionLogMaxConcurrency, .iamSymCCSolverPath, .dnsExportToken,
-            .keyServiceAddress, .keyServiceSecret, .keyServiceCACertPath:
+            .keyServiceAddress, .keyServiceSecret, .keyServiceCACertPath, .sandboxPreviewOrigin:
             nil
         }
     }
@@ -310,6 +318,9 @@ enum ControlPlaneStringKey: String, CaseIterable, Sendable {
                 SchedulingStrategy.roundRobin.rawValue,
                 SchedulingStrategy.random.rawValue,
             ])
+        // A named model would tie the whole deployment to one CPU vendor.
+        case .defaultVMCPUType:
+            Set([VMCPUType.host.rawValue] + VMCPUType.PortableLevel.allCases.map(\.rawValue))
         case .imageStorageBackend: ["filesystem", "s3"]
         case .auditBackends: ["database", "log", "loki", "webhook"]
         default: nil
@@ -522,6 +533,14 @@ struct ControlPlaneConfiguration: Sendable {
     var schedulingStrategy: SchedulingStrategy {
         guard let value = SchedulingStrategy(rawValue: requiredString(.schedulingStrategy)) else {
             preconditionFailure("SCHEDULING_STRATEGY escaped startup validation")
+        }
+        return value
+    }
+
+    /// The CPU type of a new VM that names none (STR-413).
+    var defaultVMCPUType: VMCPUType {
+        guard let value = VMCPUType(rawValue: requiredString(.defaultVMCPUType)) else {
+            preconditionFailure("DEFAULT_VM_CPU_TYPE escaped startup validation")
         }
         return value
     }

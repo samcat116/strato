@@ -86,10 +86,29 @@ struct CurrentSchemaBaselineTests {
             // addresses, the STR-433 uplink settings, the STR-438 gateway state,
             // the STR-439 uplink switch moves, the STR-447 peering, the STR-448
             // network announcements, the STR-167 guest certificates, the STR-172
-            // identity daemon, the STR-457 backend delete rule and the sweep
-            // predicate indexes.
+            // identity daemon, the STR-457 backend delete rule, the network ports
+            // of hosts, the STR-160 Ceph image bases, the STR-12 volume restores
+            // and snapshot exports, the STR-413 CPU type, the STR-157 managed Ceph
+            // clusters, the STR-158 members of theirs, the STR-159 operations and
+            // the sweep predicate indexes.
             let sweepIndexes = AddSweepPredicateIndexes()
             try await sweepIndexes.revert(on: app.db)
+            let cephOperations = AddCephClusterOperations()
+            try await cephOperations.revert(on: app.db)
+            let cephMembership = AddCephClusterMembership()
+            try await cephMembership.revert(on: app.db)
+            let managedCeph = AddManagedCephClusters()
+            try await managedCeph.revert(on: app.db)
+            let cpuType = AddVMCPUType()
+            try await cpuType.revert(on: app.db)
+            let snapshotExports = CreateVolumeSnapshotExports()
+            try await snapshotExports.revert(on: app.db)
+            let volumeRestores = AddVolumeRestores()
+            try await volumeRestores.revert(on: app.db)
+            let imageBases = CreateCephImageBases()
+            try await imageBases.revert(on: app.db)
+            let networkPorts = AddAgentNetworkPorts()
+            try await networkPorts.revert(on: app.db)
             let backendCascade = RemoveBackendsWithTheirInterface()
             try await backendCascade.revert(on: app.db)
             let identityDaemon = AddVMGuestIdentityDaemon()
@@ -148,6 +167,14 @@ struct CurrentSchemaBaselineTests {
             try await guestCertificates.prepare(on: app.db)
             try await identityDaemon.prepare(on: app.db)
             try await backendCascade.prepare(on: app.db)
+            try await networkPorts.prepare(on: app.db)
+            try await imageBases.prepare(on: app.db)
+            try await volumeRestores.prepare(on: app.db)
+            try await snapshotExports.prepare(on: app.db)
+            try await cpuType.prepare(on: app.db)
+            try await managedCeph.prepare(on: app.db)
+            try await cephMembership.prepare(on: app.db)
+            try await cephOperations.prepare(on: app.db)
             try await sweepIndexes.prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
@@ -176,13 +203,28 @@ struct CurrentSchemaBaselineTests {
             // STR-172 adds two vms columns.
             // STR-457 changes the delete rule of one load_balancer_backends
             // foreign key and adds nothing.
+            // The network ports of hosts add one agents column.
+            // STR-160 adds one table (ten columns, primary key, two foreign
+            // keys, a unique constraint, a check and an agent index).
+            // STR-12 adds two volumes columns with a foreign key and its index.
+            // Its exports add a table (eleven columns, primary key, unique, two
+            // foreign keys, a check and two indexes), one for their files (six
+            // columns, primary key, foreign key), two volume_snapshots columns
+            // and two volumes columns with a foreign key and its index.
+            // STR-413 adds one vms column.
+            // STR-157 adds 13 ceph_clusters columns with a foreign key and a check,
+            // and one table (nine columns, primary key, two foreign keys, one
+            // unique constraint).
+            // STR-158 adds three ceph_clusters columns, two ceph_cluster_hosts
+            // columns and one storage_devices column.
+            // STR-159 adds one ceph_cluster_hosts and one storage_devices column.
             // The sweep predicate indexes add thirteen partial indexes: eight on
             // convergence_deadline, three on snapshot expires_at and two for
             // resting divergence.
-            #expect(upgradedCounts.tables == 89)
-            #expect(upgradedCounts.columns == 1172)
-            #expect(upgradedCounts.constraints == 415)
-            #expect(upgradedCounts.indexes == 286)
+            #expect(upgradedCounts.tables == 93)
+            #expect(upgradedCounts.columns == 1237)
+            #expect(upgradedCounts.constraints == 434)
+            #expect(upgradedCounts.indexes == 298)
             #expect(upgradedCounts.enums == baselineCounts.enums)
             #expect(upgradedCounts.triggers == baselineCounts.triggers + 6)
             #expect(upgradedCounts.functions == baselineCounts.functions + 4)
@@ -201,6 +243,14 @@ struct CurrentSchemaBaselineTests {
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
             try await AddSweepPredicateIndexes().revert(on: app.db)
+            try await AddCephClusterOperations().revert(on: app.db)
+            try await AddCephClusterMembership().revert(on: app.db)
+            try await AddManagedCephClusters().revert(on: app.db)
+            try await AddVMCPUType().revert(on: app.db)
+            try await CreateVolumeSnapshotExports().revert(on: app.db)
+            try await AddVolumeRestores().revert(on: app.db)
+            try await CreateCephImageBases().revert(on: app.db)
+            try await AddAgentNetworkPorts().revert(on: app.db)
             try await RemoveBackendsWithTheirInterface().revert(on: app.db)
             try await AddVMGuestIdentityDaemon().revert(on: app.db)
             try await AddGuestCertificateIssuance().revert(on: app.db)
@@ -234,9 +284,14 @@ struct CurrentSchemaBaselineTests {
         try await withTestApp { app in
             // This historical fixture predates image storage durability, protocol
             // metadata, pool cleanup, and the Apple backend constraint; and the
-            // STR-166 sandbox registration and STR-167 certificate columns, which it
-            // never reads; and the STR-457 backend delete rule.
-            try await AddSweepPredicateIndexes().revert(on: app.db)
+            // STR-166 sandbox registration, STR-167 certificate and STR-413 CPU type
+            // columns, which it never reads; and the STR-457 backend delete rule. It
+            // has no STR-160 Ceph image bases or STR-12 volume restores and exports
+            // either.
+            try await AddVMCPUType().revert(on: app.db)
+            try await CreateVolumeSnapshotExports().revert(on: app.db)
+            try await AddVolumeRestores().revert(on: app.db)
+            try await CreateCephImageBases().revert(on: app.db)
             try await RemoveBackendsWithTheirInterface().revert(on: app.db)
             try await AddGuestCertificateIssuance().revert(on: app.db)
             try await CreateDNSZoneSerials().revert(on: app.db)
@@ -259,9 +314,14 @@ struct CurrentSchemaBaselineTests {
             try await agent.save(on: app.db)
             // It also predates the STR-378 controller epoch, the STR-425 uplink
             // range, the STR-433 uplink settings, the STR-438 gateway state and the
-            // STR-439 uplink switch moves, the STR-447 peering and the STR-448
-            // announcements, reverted only once the fixture rows exist: the Site and
+            // STR-439 uplink switch moves, the STR-447 peering, the STR-448
+            // announcements and the hosts' network ports, reverted only once the fixture rows exist: the Site and
             // Agent models read those columns.
+            try await AddSweepPredicateIndexes().revert(on: app.db)
+            try await AddCephClusterOperations().revert(on: app.db)
+            try await AddCephClusterMembership().revert(on: app.db)
+            try await AddManagedCephClusters().revert(on: app.db)
+            try await AddAgentNetworkPorts().revert(on: app.db)
             try await AddVMGuestIdentityDaemon().revert(on: app.db)
             try await AddNetworkAnnouncements().revert(on: app.db)
             try await AddSiteUplinkPeering().revert(on: app.db)
@@ -286,6 +346,7 @@ struct CurrentSchemaBaselineTests {
             try await AddGatewayHostState().prepare(on: app.db)
             try await AddSiteUplinkSettings().prepare(on: app.db)
             try await AddSiteUplinkPeering().prepare(on: app.db)
+            try await AddAgentNetworkPorts().prepare(on: app.db)
             let preserved = try await Agent.find(agent.requireID(), on: app.db)
             #expect(preserved?.updateDesiredVersion == "next-version")
             #expect(preserved?.updateAssignmentSource == .manual)

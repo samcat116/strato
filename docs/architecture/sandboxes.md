@@ -447,6 +447,15 @@ determines a connection's role:
   line (output that ended without a trailing newline) instead of holding it
   until teardown. Workload stdin is `/dev/null`.
 
+- **File transfer** (`write_files {path, format, mode?}`, `read_files {path}`,
+  advertised as `file_transfer` in the `pong` capabilities): the guest answers
+  with one `transfer_started` line. After it, both directions carry bytes in
+  length-prefixed chunks, and an empty chunk ends a direction. The guest's
+  bytes start with one JSON line, `content`, `stored` or `failed`, and the
+  contents of a download follow it. The agent passes all of this on unread; the
+  control plane parses the line (`SandboxFileTransferReply`). See
+  [File transfer](#file-transfer).
+
 **What the host will accept.** Guest→host lines are hostile input by
 definition — a trap in the host parser aborts the agent and takes every VM on
 the node with it, not just one tenant's session — so `GuestControlProtocol`
@@ -512,11 +521,44 @@ sandbox (the `vm_log` anti-spoofing rule) and pushes to Loki with labels
 `GET /api/sandboxes/:id/logs` queries them back, mirroring the VM logs
 endpoint.
 
+### What commands leave behind
+
+Every command run in a sandbox appends `sandbox.exec.requested`, `.started` and
+`.ended` [audit events](../deployment/audit-logging.md#guest-execution-metadata):
+who, with which API key, the exact argv, and the exit code (STR-320). They are
+audit events and not `resource_events` rows because a command changes no desired
+state: such a row would be taken for the mutation that last converged.
+
+What a command reads and prints is copied to Loki by the replica that serves its
+client (`SandboxExecRecording`), with the labels `sandbox_id`, `stream` (`stdout`,
+`stderr` or `stdin`) and `source: exec`. The session id is packed into the line
+instead of being a label, because Loki limits active streams and an agent runs
+many commands. In Grafana:
+`{sandbox_id="…", source="exec"} | unpack | session_id="…"`.
+`GET /api/sandboxes/:id/logs?source=exec&sessionId=…` returns the same, and
+needs `sandbox:exec` besides `sandbox:read`. One answer has at most 1,000
+entries. To read on, pass the `unixTime` of the last one as `start` (or `end`
+when reading backward), and skip the entries of the next answer that you already
+have: that one, and any that other commands wrote at almost the same moment.
+
+- Commands with a terminal are not recorded, because a terminal echoes what a
+  person types, secrets included. Their audit events are still written.
+- A session records at most 1 MiB of output and 64 KiB of input, then says that
+  it stopped. Its environment is never recorded, but secrets in arguments, input
+  or output are.
+- A line is recorded when it is complete, or when the command ends or gets
+  input. So a line that stdout began before stderr wrote one can come after it.
+- A run records what it returns; output past its `maxOutputBytes` may be missing.
+- Like workload logs, recordings are best effort: lines are dropped while Loki is
+  down, and retention is Loki's. Without `LOKI_ENDPOINT` only the audit events
+  remain.
+- VM commands are never copied to Loki.
+
 ### Control-plane surface
 
 - `POST /api/sandboxes/:id/exec` — guarded by the `exec` permission (an
   `actionVerbs` entry in `AuthorizationMiddleware`, plus the in-handler check).
-  Requires the sandbox running, placed, its agent socketed to **this replica**,
+  Requires the sandbox running, placed, its agent connected to some replica,
   and the agent at protocol ≥ 8. Returns `201 {sessionId, websocketPath,
   expiresAt, outputMode}`; pending sessions expire unattached after 60s.
   `outputMode` is `raw` by default or `multiplexed` when requested. The latter
@@ -527,6 +569,27 @@ endpoint.
   stdin, text frames carry JSON `resize` or `stdin_eof`. CP→browser: binary
   frames use the selected output mode; text frames carry JSON
   `ready`/`exit`/`error` controls.
+- `POST /api/sandboxes/:id/exec/run` — run one command to its end and answer
+  with `{sessionId, stdout, stderr, exitCode, truncated, timedOut}` (STR-315).
+  This is the endpoint for scripts and coding agents: no WebSocket, no session
+  to attach. It passes the same admission as `exec` and needs the same
+  permission. The command has no terminal and an empty stdin. `timeoutSeconds`
+  (1–600, default 60) and `maxOutputBytes` (at most 1 MiB, stdout and stderr
+  together) are limits, not errors: the caller gets what was printed so far,
+  with `timedOut` or `truncated` set. A 502 says whether the command may have
+  run. `timedOut` means that the command was stopped at its timeout and has no
+  exit code. If it ended by itself while the stop was on its way, the response
+  has its exit code and `timedOut` is false. The response waits up to 5 seconds
+  for the agent to confirm a stop, and the guest kills the command as soon as its
+  connection closes. The replica that holds the agent's socket knows the time
+  limit too, and stops the command a second after it if the replicas can't reach
+  each other. A guest that doesn't confirm a start within 10 seconds counts as a
+  command that didn't start, and the agent stops it. Internally it is an ordinary exec
+  session whose client is a `GuestExecCapture` instead of a browser. A client that disconnects doesn't
+  stop the command; its timeout does. Proxies in front of the API need a
+  request timeout above the longest `timeoutSeconds` in use.
+  An agent tool should have its own API key that can only do this; see
+  [IAM](./iam.md#the-workload-registry-issue-491).
 - `POST /api/vms/:id/exec` and `GET
   /api/vms/:id/exec/:sessionId/attach` — the same mint/attach exchange for a
   running VM, guarded and re-checked with `vm:exec`. The pending session keeps
@@ -538,15 +601,16 @@ endpoint.
   bridge is present and host vsock preflight passes, so the route returns 503
   instead of minting a session the assigned agent cannot execute.
 
-Like the VM console, interactive guest exec is **single-replica**: the browser WebSocket must
-land on the replica holding the agent socket (`GuestExecSessionManager`
-mirrors `ConsoleSessionManager` and does not forward over the coordination
-RPC channels). Cross-replica stream forwarding is future work for both
-tunnels; the POST fails fast with 503 when the agent is socketed elsewhere.
-The recorded `actions/run` path has no browser stream and is not subject to
-that attachment constraint: PostgreSQL owns its operation, and the agent can
-re-offer its authoritative result to whichever replica holds the successor
-socket.
+Exec works through **any replica** (STR-316): the POST, the WebSocket, and the
+agent's socket may each be on a different one. A minted session is shared for
+its 60 seconds, and `AgentSessionRelay` carries the live session to the replica
+that holds the agent socket; see
+[live sessions across replicas](./multi-replica.md#live-sessions-across-replicas).
+The POST answers 503 only when no replica holds that socket. The VM console is
+still single-replica: its WebSocket must land on the replica holding the agent
+socket. The recorded `actions/run` path has no browser stream: PostgreSQL owns
+its operation, and the agent can re-offer its authoritative result to whichever
+replica holds the successor socket.
 
 The frontend's sandbox detail page has Terminal and Logs tabs mirroring the
 VM page — the terminal drives exec sessions (default `/bin/sh`, PTY, resize
@@ -562,9 +626,109 @@ Console. Enabling the channel does not prove that the daemon is installed or
 reachable. Interactive exec remains separate from recorded commands authorized
 by `vm:runCommand`.
 
+### File transfer
+
+`PUT` and `GET /api/sandboxes/:id/files?path=/absolute/path` move a file or a
+whole directory with one HTTP request and without an exec session (STR-314).
+They need no program in the image, not even `tar` or a shell.
+
+| | Request | Answer |
+| --- | --- | --- |
+| Upload a file | `PUT`, any content type, optional `mode=0755` | `{path, type, sizeBytes, sha256, entries}` |
+| Upload a directory | `PUT` with `Content-Type: application/x-tar` | the same |
+| Download a file | `GET` | the bytes, with `Content-Length` and `X-File-Mode` |
+| Download a directory | `GET` | `application/x-tar`, paths relative to the directory |
+
+- **Permission.** Both need `sandbox:exec`, because whoever can run commands
+  can already read and write files.
+- **Ownership.** PID 1 does each transfer in a child process with the workload's
+  uid, gid and groups, so the guest's kernel decides what it may touch.
+- **Archives stay in their directory.** An entry with an absolute path, `..`,
+  or a way out through a symbolic link is refused.
+- **What a directory contains.** Modes, times, symbolic and hard links are kept,
+  the latter up to a few ten thousand files, and as separate copies beyond that.
+  Other mounted file systems are included, except the kernel's own, such as
+  `/proc` and `/sys`. Sockets, pipes and devices are left out in both directions,
+  and so is a file that disappears while its directory is being read.
+- **Mode of the directory itself.** A new directory gets the mode of the
+  archive's `.` entry, which `tar -C directory -c .` writes, and one that was
+  there keeps its own. A download has the mode in `X-File-Mode`.
+- **Failures are never silent.** A single file is written beside its target and
+  renamed once it has arrived whole. An archive that fails partway leaves what it
+  had unpacked, and the request fails. A download checks that it can open
+  everything before it answers, so a missing or unreadable file has a proper
+  status. If it breaks later, the HTTP connection is cut off, which clients
+  report as an incomplete transfer.
+- **Readiness.** A suspended sandbox is woken. It and a starting sandbox answer
+  `503` with `Retry-After`, which `curl --retry` obeys. This differs from exec's
+  `202`, which would look like a finished download.
+- **Limits.** 2 GiB per transfer (`SANDBOX_FILE_TRANSFER_MAX_BYTES`), 60 seconds
+  without progress, 30 minutes in total, and 8 transfers at once per sandbox and
+  control-plane replica. Nothing is buffered beyond a stream's window, so a
+  slow end slows the other one down. A reverse proxy in front of the control
+  plane must not buffer these requests, or the limits start only once it has the
+  whole upload. The Compose deployment's nginx is set up for that.
+
+Between the control plane and the agent, the bytes travel in the same stream
+messages as connections to sandbox ports, with the targets `write_files` and
+`read_files`. An agent advertises them as `sandbox/files-v1`. A sandbox keeps the guest program it was created with, so
+one from before this feature answers `501` and must be created again.
+
 The CLI uses the same exchange: `sandbox exec` selects multiplexed non-PTY
 output and preserves remote exit status, while `sandbox attach` selects raw PTY
 output and starts a fresh shell.
+
+## Connecting to ports (STR-318)
+
+A sandbox has outbound NAT and no address that can be reached from outside.
+Its TCP ports are reached through the control plane instead, so access follows
+the same permission as exec, `sandbox:exec`: whoever can run commands in a
+sandbox can reach its ports already. Any port works, without declaring it
+first, and a server may listen on `127.0.0.1` or `::1` only, as development
+servers do by default. It works in sandboxes without a network interface too.
+
+```bash
+strato sandbox forward <sandbox-id> 3000        # http://localhost:3000
+strato sandbox forward <sandbox-id> 8080:80     # another local port
+```
+
+Every TCP connection takes the same path, as one *sandbox stream*:
+
+```text
+client ─ WebSocket ─ control plane ─ agent's WebSocket ─ agent ─ vsock ─ guest init ─ TCP ─ server
+```
+
+- **Client to control plane.** `GET /api/sandboxes/:id/ports/:port/connect`
+  upgrades to a WebSocket that is one connection. Bytes are binary frames;
+  `SandboxPortFrame` lists the JSON text frames (`connected`, `window`, `end`,
+  `error`). A missing permission or a bad port is refused before the upgrade.
+- **Control plane to agent.** `SandboxStreamManager` opens a stream to a target
+  in the sandbox with the `sandbox_stream_*` messages
+  ([wire protocol](./wire-protocol.md#sandbox-streams-str-318)). It needs the
+  agent capability `sandbox/streams-v1`, and like exec the replica that holds
+  the agent's socket.
+- **Agent to guest.** The agent sends `connect_port` on a new vsock connection.
+  The guest init connects to the port on its loopback and copies bytes both
+  ways. A guest that does not list `connect_port` in its `pong` capabilities,
+  such as one frozen in an old checkpoint, is reported as unsupported.
+
+**Flow control.** Each hop allows at most 256 KiB of unread bytes per direction
+(`FlowControlledStream`), so a client that stops reading stops the server in
+the sandbox instead of filling memory along the way.
+
+**Ends.** Both directions end separately, as TCP's do: a client can finish its
+request and still read the answer. Firecracker's vsock has no half-close, so
+the guest and the agent mark the end of each direction in the data. A
+connection that is cut off is never passed on as one that ended normally.
+
+**Limits.** 128 connections per sandbox, 256 per agent and 1024 per replica.
+The gauge `strato_sandbox_streams` counts the open ones, and
+`strato_sandbox_stream_refusals_total` those refused for a limit.
+
+**Lifetime.** Open connections count as activity: the sandbox neither expires
+by TTL nor is suspended as idle while there are any. Stopping, suspending or
+snapshotting it follows the rules for exec sessions. Permission is checked when
+a connection opens, not again while it lasts.
 
 ## Snapshots, warm start, fork, and mobility
 
@@ -800,8 +964,10 @@ longer shares.
 image (#427). The caller needs `read` on the source `sandbox_snapshot` and
 `create_resources` on the target project. Machine and process overrides are
 rejected: the fork preserves the checkpointed image, vCPU/memory shape,
-process configuration, and — since STR-104 — NIC shape, while the target
-supplies its own name, project, environment, and TTL. `sandboxes.restored_from_snapshot_id` records lineage;
+entrypoint, command, working directory, and — since STR-104 — NIC shape, while
+the target supplies its own name, project, environment, TTL, and
+[environment variables](#environment-variables-of-a-fork).
+`sandboxes.restored_from_snapshot_id` records lineage;
 the API and web detail page expose it, and the snapshot list offers the fork
 action.
 
@@ -848,7 +1014,10 @@ shape must match the checkpoint's** — which makes the NIC part of what a fork
 source's (its own MAC and IPAM allocation, though: sharing those with a
 possibly-live source is what re-identification exists to prevent); naming one
 explicitly still works, and is the only option for a fork landing in a
-different project, since networks are project-scoped. What is refused with
+different project, since networks are project-scoped. The security groups on the
+source's NIC come along too, as they are at the time of the fork. Only a request
+that names groups, or a fork in a different project, gets others; there the
+default is that project's default group, which lets all traffic out. What is refused with
 `409` is a fork asking for a network the checkpoint has no device for. So is a
 networked fork of a snapshot whose guest is below control protocol **v4** — a
 v3 guest decodes `reidentify` but drops its `network` field, and would come up
@@ -856,6 +1025,68 @@ holding an address that generally still belongs to a live sandbox. The agent
 re-checks the shape against the archived config drive, which is the exact
 witness (the runtime writes a `network` block precisely when it configures a
 Firecracker NIC), and refuses permanently.
+
+### Fork many at once
+
+`POST /api/sandboxes/:id/snapshots/:snapshotId/fork` makes up to 32 forks of one
+snapshot in a single call (STR-321), for example to try several approaches to
+one task from the same prepared checkout:
+
+```json
+{
+  "forks": [
+    { "name": "attempt-a", "env": { "TASK": "rewrite the parser" } },
+    { "name": "attempt-b", "env": { "TASK": "patch the parser" } }
+  ],
+  "env": { "MODEL": "large" },
+  "ttlSeconds": 3600
+}
+```
+
+- Send `forks` for forks that differ, or `count` for identical ones, never both.
+- `env`, `ttlSeconds`, `resourceClass`, and the network settings apply to every
+  fork. An entry's own `env` wins over the shared one.
+- Forks don't inherit the source's resource class. They are guaranteed unless
+  the request names another `resourceClass`.
+- Forks without a name are numbered from `name`, or from `<source>-fork`. A
+  base that is too long for the ending is shortened.
+- Project and environment default to the source's.
+
+The `202` answer lists the created sandboxes in request order, each with the
+generation it is converging on. Names, addresses, quota, and rows are taken in
+one transaction, so the call creates **all of the forks or none**. Placement
+happens afterwards and separately for each fork, as for any other sandbox, so
+one may still fail to start. The caller needs `sandbox:read` on the source and
+its snapshot, and `sandbox:create` on the target project. An `Idempotency-Key`
+covers the whole batch.
+
+### Environment variables of a fork
+
+`env` is laid over the source's variables: a name that isn't sent keeps its
+value, and a variable can't be removed. It works the same for a single
+`restoreFrom` fork.
+
+A process keeps the environment it started with, and the processes in a
+checkpoint are already running. So **the workload that was running when the
+snapshot was taken does not see a fork's variables**. The control plane adds
+them to every command run in the fork instead, and variables sent with the
+command win over them. Start the work that differs with
+`POST /api/sandboxes/:id/exec`.
+
+### A safe point to fork a coding agent
+
+1. Create a sandbox whose main process only waits, such as `sleep infinity`.
+2. Run commands that clone the repository, install dependencies, and warm the
+   build. Let each one finish.
+3. Take the snapshot now: **before** starting an agent, a language server, a
+   dev server, or anything else that signs in or holds a connection open.
+4. Fork it once per attempt, with the task in `env`.
+5. Start the agent in each fork with a command. It opens its own connections
+   and reads its own variables.
+
+Connections that are open in a checkpoint do not survive a fork. Tokens and
+session IDs that are in memory or on disk are copied into **every** fork, so
+pass credentials in step 4 or 5 and not in step 2.
 
 ### Clone-safety policy
 
@@ -911,8 +1142,8 @@ Bytes flow through the control plane into the image object store
 store directly, mirroring image downloads. The transfer routes authenticate
 the agent's SPIFFE SVID forwarded by the Envoy mTLS sidecar
 (`AgentMTLSAuthenticator`, the v13 image-download model; both Envoy configs
-add an agents-only RBAC route for them), with deliberately no user-session
-fallback. The upload route hashes and sizes each stream as it lands
+add an agents-only RBAC route for them). Uploads accept nothing else. The
+upload route hashes and sizes each stream as it lands
 (integrity material is never agent-supplied), records per-artifact entries on
 the snapshot row, and stamps `exported_at` on the PUT that completes the set.
 The agent saying "I finished uploading" is deliberately never what stamps it:
@@ -920,6 +1151,22 @@ only a copy this route hashed itself may authorize a cross-agent restore. An
 existing `exported_at` is left alone by a re-upload, so a re-export that dies
 partway cannot demote a snapshot whose stored copy is still complete and valid.
 Deleting the snapshot (or cascading its sandbox) deletes the exported prefix.
+
+**Downloads by people (STR-400).** The download route also serves a signed-in
+user or an API key that holds `sandbox:export` on the snapshot. `sandbox:read`
+is not enough: the files contain everything the guest had in memory. Three rules
+apply only here:
+
+- The snapshot must be exported in full, otherwise the answer is `409`.
+- A snapshot whose memory may hold a live identity credential is refused with
+  `409` and `Retry-After`, exactly like a fork (STR-382).
+- Each download, and each refused or failed one, leaves an `api.request` audit
+  event with its status, even with `AUDIT_INCLUDE_READS` off. The web UI
+  asks for one byte before it starts a download, so that it can show a refusal.
+  Its downloads therefore leave two events, a `206` and a `200`.
+
+A request that carries a client certificate is only ever treated as an agent's.
+The web UI lists the four files under **Download** on an exported snapshot.
 
 An exported snapshot unlocks:
 
@@ -1306,3 +1553,36 @@ establish those properties.
 - Volumes, disk hot-plug, or live migration for sandboxes.
 - macOS agents — Firecracker is Linux/KVM-only; capability gating keeps them
   out of placement.
+
+### Previews in the browser
+
+A preview is a port shown at a web address. Setup is in
+[Sandbox previews](../deployment/sandbox-previews.md), and the reasons for the
+design are in [ADR 0022](../adr/0022-sandbox-previews-on-their-own-origin.md).
+
+`SandboxPreviewListener` is an HTTP server beside the API's, on
+`SANDBOX_PREVIEW_PORT`. It takes one request per connection:
+
+1. It reads the head and finds the sandbox and port in the `Host`
+   (`SandboxPreviewAddress`).
+2. It checks the pass in the cookie or the `X-Strato-Preview-Token` header
+   (`SandboxPreviewPass`: port, principal, credential, expiry, signed), then the
+   permission `sandbox:exec` for that principal and credential. That answer is
+   kept for 15 seconds, because a page load is dozens of requests.
+3. It opens a sandbox stream, sends the head as `SandboxPreviewRewriting`
+   changes it, and copies bytes both ways. The response's head is changed too,
+   and its body is not looked at. Upgrades and streamed responses need nothing
+   more.
+
+A browser gets its cookie by way of Strato: a page load without one is sent to
+`/sandboxes/open`, which signs the visitor in if needed, asks
+`POST /api/sandboxes/:id/ports/:port/preview` for an address with a ticket that
+is valid for a minute, and goes there. `/.strato/open` on the preview's host
+exchanges the ticket for the cookie. Other paths under `/.strato/` are reserved.
+
+Previews use at most half of a sandbox's 128 streams. Requests beyond that wait
+their turn for up to 20 seconds, since a browser may ask for hundreds of modules
+at once.
+
+`CrossOriginRequestMiddleware` protects the API from pages in previews: with a
+session cookie, anything but a plain read must come from Strato's own origin.

@@ -32,3 +32,11 @@ export function volumeBytesAtRest(volume: Volume): boolean {
     (volume.status === "available" || volume.status === "attached")
   );
 }
+
+/**
+ * Whether a volume can be snapshotted or cloned now. A local copy needs the
+ * volume detached. A Ceph pool freezes one moment even while a guest writes.
+ */
+export function volumeCanBeCopied(volume: Volume): boolean {
+  return (!volume.vmId || volume.poolMode === "ceph") && volumeBytesAtRest(volume);
+}

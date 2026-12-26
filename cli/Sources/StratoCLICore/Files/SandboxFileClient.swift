@@ -1,0 +1,189 @@
+import Foundation
+import HTTPTypes
+
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+/// Moves the contents of local files to and from a sandbox (STR-314).
+///
+/// The generated client buffers whole bodies in memory, which would not do for
+/// files. These requests go from disk to the server and back instead.
+public struct SandboxFileClient: Sendable {
+    public struct Download: Sendable {
+        /// A temporary file, which the caller moves or deletes.
+        public let file: URL
+        /// The file is a tar archive of a directory's contents.
+        public let isArchive: Bool
+        /// Permission bits of the file or directory in the sandbox.
+        public let mode: Int
+    }
+
+    private let serverURL: URL
+    private let credentials: CredentialSession
+    private let sandboxID: String
+    private let patience: Duration
+    private let onWait: @Sendable (String) -> Void
+
+    /// - Parameters:
+    ///   - patience: How long to keep asking a sandbox that is starting or
+    ///     waking up.
+    ///   - onWait: Called with the server's reason before the first wait.
+    public init(
+        serverURL: URL, credentials: CredentialSession, sandboxID: String, patience: Duration = .seconds(120),
+        onWait: @escaping @Sendable (String) -> Void = { _ in }
+    ) {
+        self.serverURL = serverURL
+        self.credentials = credentials
+        self.sandboxID = sandboxID
+        self.patience = patience
+        self.onWait = onWait
+    }
+
+    /// Stores `file` at `path`, or unpacks it there if it is a tar archive.
+    public func upload(_ file: URL, isArchive: Bool, mode: Int? = nil, to path: String) async throws {
+        var request = try request(.put, path: path, mode: mode)
+        request.setValue(
+            isArchive ? "application/x-tar" : "application/octet-stream", forHTTPHeaderField: "Content-Type")
+        _ = try await send(request) { request, finish in
+            URLSession.shared.uploadTask(with: request, fromFile: file) { data, response, error in
+                finish(Result { try Self.received(data ?? Data(), response, error) })
+            }
+        }
+    }
+
+    public func download(_ path: String) async throws -> Download {
+        let (file, response) = try await send(try request(.get, path: path)) { request, finish in
+            URLSession.shared.downloadTask(with: request) { location, response, error in
+                finish(
+                    Result {
+                        let (location, response) = try Self.received(location, response, error)
+                        // The session deletes its file when this returns.
+                        let kept = FileManager.default.temporaryDirectory
+                            .appendingPathComponent("strato-\(UUID().uuidString)")
+                        try FileManager.default.moveItem(at: location, to: kept)
+                        return (kept, response)
+                    })
+            }
+        } errorBody: { file in
+            defer { try? FileManager.default.removeItem(at: file) }
+            return (try? Data(contentsOf: file, options: .mappedIfSafe)) ?? Data()
+        }
+        return Download(
+            file: file,
+            isArchive: response.value(forHTTPHeaderField: "Content-Type") == "application/x-tar",
+            mode: response.value(forHTTPHeaderField: "X-File-Mode").flatMap { Int($0, radix: 8) } ?? 0o644)
+    }
+
+    // MARK: - Requests
+
+    private func request(_ method: HTTPRequest.Method, path: String, mode: Int? = nil) throws -> URLRequest {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~/")
+        guard let path = path.addingPercentEncoding(withAllowedCharacters: allowed) else {
+            throw CLIError.config("The path in the sandbox is not valid text.")
+        }
+        var target = "/api/sandboxes/\(sandboxID)/files?path=\(path)"
+        if let mode { target += "&mode=" + String(mode, radix: 8) }
+        let url = try URLSessionClientTransport.url(
+            baseURL: serverURL, request: HTTPRequest(method: method, scheme: nil, authority: nil, path: target))
+        var request = URLRequest(url: url)
+        request.httpMethod = method.rawValue
+        // The server ends a transfer that stalls, and knows better when one has.
+        request.timeoutInterval = 600
+        return request
+    }
+
+    private func send(
+        _ request: URLRequest,
+        start:
+            @Sendable (URLRequest, @escaping @Sendable (Result<(Data, HTTPURLResponse), any Error>) -> Void) ->
+            URLSessionTask
+    ) async throws -> (Data, HTTPURLResponse) {
+        try await send(request, start: start, errorBody: { $0 })
+    }
+
+    /// Signs and sends `request`, again after a 401 with a fresh token, and
+    /// again while the server asks to come back later.
+    private func send<Body: Sendable>(
+        _ request: URLRequest,
+        start:
+            @Sendable (URLRequest, @escaping @Sendable (Result<(Body, HTTPURLResponse), any Error>) -> Void) ->
+            URLSessionTask,
+        errorBody: (Body) -> Data
+    ) async throws -> (Body, HTTPURLResponse) {
+        let giveUp = ContinuousClock.now + patience
+        var token = try await credentials.accessToken()
+        var hasRefreshed = false
+        var hasWaited = false
+        while true {
+            var signed = request
+            signed.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            let (body, response) = try await Self.run { start(signed, $0) }
+            if (200..<300).contains(response.statusCode) { return (body, response) }
+
+            let message = ErrorMappingMiddleware.message(from: errorBody(body))
+            if response.statusCode == 401, !hasRefreshed {
+                hasRefreshed = true
+                token = try await credentials.refreshedAccessToken(replacing: token)
+                continue
+            }
+            if [429, 503].contains(response.statusCode),
+                let seconds = response.value(forHTTPHeaderField: "Retry-After").flatMap(Int.init), seconds >= 0,
+                ContinuousClock.now + .seconds(seconds) < giveUp
+            {
+                if !hasWaited { onWait(message) }
+                hasWaited = true
+                try await Task.sleep(for: .seconds(seconds))
+                continue
+            }
+            throw CLIError.api(status: response.statusCode, message: message)
+        }
+    }
+
+    private static func run<T: Sendable>(
+        _ start: (@escaping @Sendable (Result<T, any Error>) -> Void) -> URLSessionTask
+    ) async throws -> T {
+        let started = StartedTask()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let task = start { continuation.resume(with: $0) }
+                task.resume()
+                started.set(task)
+            }
+        } onCancel: {
+            started.cancel()
+        }
+    }
+
+    private static func received<T>(_ body: T?, _ response: URLResponse?, _ error: (any Error)?) throws -> (
+        T, HTTPURLResponse
+    ) {
+        if let error { throw CLIError.network(error.localizedDescription) }
+        guard let body, let response = response as? HTTPURLResponse else {
+            throw CLIError.network("The server's answer was empty")
+        }
+        return (body, response)
+    }
+}
+
+/// Lets a cancelled task stop a transfer that may not have started yet.
+private final class StartedTask: @unchecked Sendable {
+    private let lock = NSLock()
+    private var task: URLSessionTask?
+    private var isCancelled = false
+
+    func set(_ task: URLSessionTask) {
+        lock.withLock {
+            self.task = task
+            if isCancelled { task.cancel() }
+        }
+    }
+
+    func cancel() {
+        lock.withLock {
+            isCancelled = true
+            task?.cancel()
+        }
+    }
+}

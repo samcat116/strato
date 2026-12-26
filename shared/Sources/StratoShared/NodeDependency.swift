@@ -341,6 +341,7 @@ extension Strato_Agent_V1_NodeCapability: Codable {
         case .cephVolumes: return "ceph_volumes"
         case .firecrackerPlacement: return "firecracker_placement"
         case .sandboxPlacement: return "sandbox_placement"
+        case .cephClusterHost: return "ceph_cluster_host"
         case .unspecified, .UNRECOGNIZED: return ""
         }
     }
@@ -356,6 +357,7 @@ extension Strato_Agent_V1_NodeCapability: Codable {
         case "ceph_volumes": self = .cephVolumes
         case "firecracker_placement": self = .firecrackerPlacement
         case "sandbox_placement": self = .sandboxPlacement
+        case "ceph_cluster_host": self = .cephClusterHost
         default: return nil
         }
     }
@@ -363,7 +365,7 @@ extension Strato_Agent_V1_NodeCapability: Codable {
     public static var knownCases: [Self] {
         [
             .workloadIdentity, .qemuPlacement, .overlayNetworking, .sandboxNetworking, .networkResolver,
-            .dynamicRouting, .cephVolumes, .firecrackerPlacement, .sandboxPlacement,
+            .dynamicRouting, .cephVolumes, .firecrackerPlacement, .sandboxPlacement, .cephClusterHost,
         ]
     }
 
@@ -604,6 +606,7 @@ extension Strato_Agent_V1_NodeDependencyObservation {
     /// dependencies and of the capabilities they affect are closed.
     public var requiredProtocolCapability: String? {
         if _jsonId == .siteUplink { return AgentProtocolCompatibility.siteUplinkDependency }
+        if _jsonId == .cephCluster { return AgentProtocolCompatibility.cephCluster }
         let needsHostRuntime =
             NodeDependencyID.hostRuntimeCases.contains(_jsonId)
             || _jsonAffectedCapabilities.contains { NodeCapability.hostRuntimeCases.contains($0) }

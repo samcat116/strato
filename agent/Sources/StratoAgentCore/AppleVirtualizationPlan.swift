@@ -30,6 +30,7 @@ public struct AppleVirtualizationPlan: Sendable {
         if spec.effectiveMachine.secureBoot || spec.effectiveMachine.tpm {
             try unsupported("Secure Boot and TPM")
         }
+        if spec.requestedCPUType != .host { try unsupported("CPU types; select the host's CPU") }
         if spec.guestAgentEnabled { try unsupported("guest execution") }
         if spec.guestIdentityEnabled { try unsupported("guest identity") }
         if spec.hasConsole && spec.console.effectiveGraphics == .vnc { try unsupported("VNC graphics") }

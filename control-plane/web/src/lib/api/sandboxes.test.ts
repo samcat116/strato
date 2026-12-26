@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api } from "./client";
+import { api, apiClient } from "./client";
 import { sandboxesApi } from "./sandboxes";
 
-vi.mock("./client", () => ({ api: { get: vi.fn(), post: vi.fn() } }));
+vi.mock("./client", () => ({
+  api: { get: vi.fn(), post: vi.fn() },
+  apiClient: vi.fn(),
+}));
 const get = vi.mocked(api.get);
 const post = vi.mocked(api.post);
 
@@ -76,4 +79,29 @@ describe("sandbox exec wake", () => {
     await result;
     expect(post).toHaveBeenCalledTimes(1);
   });
+});
+
+describe("snapshot file download", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("starts the browser download only once the server has agreed to it", async () => {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    vi.mocked(apiClient).mockRejectedValueOnce(new Error("not yet"));
+    await expect(sandboxesApi.downloadSnapshotArtifact("sb", "s", "memory")).rejects.toThrow("not yet");
+    expect(click).not.toHaveBeenCalled();
+
+    vi.mocked(apiClient).mockResolvedValueOnce(undefined);
+    await sandboxesApi.downloadSnapshotArtifact("sb", "s", "memory");
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(click.mock.contexts[0]).toHaveProperty(
+      "href",
+      expect.stringMatching(/\/api\/sandboxes\/sb\/snapshots\/s\/artifacts\/memory$/)
+    );
+  });
+});
+
+it("keeps a preview request at its own endpoint", async () => {
+  post.mockReset().mockResolvedValueOnce({});
+  await sandboxesApi.openPreview("id/stop#", 3000, "/");
+  expect(post).toHaveBeenCalledWith("/api/sandboxes/id%2Fstop%23/ports/3000/preview", { path: "/" });
 });

@@ -70,6 +70,19 @@ struct DomainMigrationXMLTests {
         #expect(devices(before) == devices(after))
     }
 
+    @Test("Only a guest on its host's own CPU depends on what else that CPU can do")
+    func hostCPU() throws {
+        func document(_ type: VMCPUType) throws -> String {
+            let cpu = try DomainCPU.xml(for: type, architecture: .x86_64, accelerator: .kvm, basis: .amd)
+            return "<domain type='kvm'><name>vm</name>\(cpu)</domain>"
+        }
+        #expect(try DomainMigrationXML.usesHostCPU(document(.host)))
+        #expect(try !DomainMigrationXML.usesHostCPU(document(.portable(.v3))))
+        #expect(try !DomainMigrationXML.usesHostCPU(document(.model("EPYC-Rome"))))
+        // A document that doesn't say gets the careful answer.
+        #expect(try DomainMigrationXML.usesHostCPU("<domain type='kvm'><name>vm</name></domain>"))
+    }
+
     @Test("Rewriting for the same host twice changes nothing the second time")
     func idempotent() throws {
         let once = try DomainMigrationXML.retargeting(Self.document(), to: Self.destination())

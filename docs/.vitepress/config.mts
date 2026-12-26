@@ -41,6 +41,7 @@ export default defineConfig({
           { text: 'User Guide', link: '/guide/user-guide' },
           { text: 'Instance Metadata', link: '/guide/instance-metadata' },
           { text: 'Graphics Console', link: '/guide/graphics-console' },
+          { text: 'CPU Types', link: '/guide/cpu-types' },
           { text: 'Windows Guests', link: '/guide/windows-guests' }
         ]
       },
@@ -131,6 +132,18 @@ export default defineConfig({
             text: 'ADR 0019: Sandboxes Share Snapshot Memory Through One File',
             link: '/adr/0019-share-snapshot-memory-through-one-file',
           },
+          {
+            text: 'ADR 0020: Ceph Volumes Are Cloned From One Stored Image',
+            link: '/adr/0020-ceph-volumes-clone-one-image-base',
+          },
+          {
+            text: 'ADR 0021: Volume Snapshots Are Exported as RBD Diffs',
+            link: '/adr/0021-export-volume-snapshots-as-rbd-diffs',
+          },
+          {
+            text: 'ADR 0022: Sandbox Previews on Their Own Origin',
+            link: '/adr/0022-sandbox-previews-on-their-own-origin',
+          },
           { text: 'Authorization Edge Audit (July 2026)', link: '/architecture/authorization-edge-audit' }
         ]
       },
@@ -157,10 +170,12 @@ export default defineConfig({
           { text: 'Docker Compose', link: '/deployment/docker-compose' },
           { text: 'Kubernetes (Helm)', link: '/deployment/kubernetes' },
           { text: 'Agents', link: '/deployment/agents' },
+          { text: 'Ceph Storage', link: '/deployment/ceph' },
           { text: 'Key Service', link: '/deployment/key-service' },
           { text: 'Guest Identity', link: '/deployment/guest-identity' },
           { text: 'Hosts With One Network Card', link: '/deployment/single-nic-ovn' },
           { text: 'Resolving Names from Outside', link: '/deployment/outside-dns' },
+          { text: 'Sandbox Previews', link: '/deployment/sandbox-previews' },
           { text: 'Host Memory Profile (Opt-in)', link: '/deployment/host-memory-profile' },
           { text: 'IAM & Permissions', link: '/deployment/iam' },
           { text: 'Health Checks & Controlled Deploys', link: '/deployment/health-checks' },

@@ -22,6 +22,7 @@ import { volumesApi } from "@/lib/api/volumes";
 import { useAcceptedMutation } from "@/lib/hooks/use-accepted-mutation";
 import { useImages } from "@/lib/hooks/use-images";
 import { useProjectStoragePools } from "@/lib/hooks";
+import { useProjectVolumeSnapshots } from "@/lib/hooks/use-volumes";
 import { useProjectContext, NO_PROJECT_DESCRIPTION } from "@/providers";
 import { toast } from "sonner";
 
@@ -52,6 +53,7 @@ export function CreateVolumeDialog({
     volumeType: "data" as VolumeType,
     blockMode: "conservative" as VolumeBlockMode,
     sourceImageId: "",
+    sourceSnapshotId: "",
     poolId: "",
     poolProjectId: "",
     environment: null as EnvironmentChoice | null,
@@ -62,6 +64,14 @@ export function CreateVolumeDialog({
   const { currentProject } = useProjectContext();
   const projectId = currentProject?.id;
   const { data: images, isLoading: imagesLoading } = useImages(projectId);
+  const { data: snapshots } = useProjectVolumeSnapshots(open ? projectId : undefined);
+  const exportedSnapshots = useMemo(
+    () =>
+      (snapshots ?? []).filter(
+        (snapshot) => snapshot.id && snapshot.exportedAt && snapshot.status === "available"
+      ),
+    [snapshots]
+  );
   const poolsQuery = useProjectStoragePools(projectId);
   const selectablePools = useMemo(
     () =>
@@ -92,6 +102,21 @@ export function CreateVolumeDialog({
     [images]
   );
 
+  const handleSourceChange = (value: string) => {
+    const [kind, id = ""] = value.split(":");
+    const snapshot =
+      kind === "snapshot" ? exportedSnapshots.find((item) => item.id === id) : undefined;
+    setFormData((current) => ({
+      ...current,
+      sourceImageId: kind === "image" ? id : "",
+      sourceSnapshotId: snapshot?.id ?? "",
+      // The volume can't be smaller than what goes into it.
+      sizeGB: snapshot
+        ? String(Math.max(parseInt(current.sizeGB) || 0, Math.ceil(snapshot.size / 1024 ** 3)))
+        : current.sizeGB,
+    }));
+  };
+
   const resetForm = () => {
     setFormData({
       name: "",
@@ -101,6 +126,7 @@ export function CreateVolumeDialog({
       volumeType: "data",
       blockMode: "conservative",
       sourceImageId: "",
+      sourceSnapshotId: "",
       poolId: "",
       poolProjectId: "",
       environment: null,
@@ -152,6 +178,7 @@ export function CreateVolumeDialog({
       volumeType: formData.volumeType,
       blockMode: formData.blockMode,
       sourceImageId: formData.sourceImageId || undefined,
+      sourceSnapshotId: formData.sourceSnapshotId || undefined,
       poolId: selectedPoolId || undefined,
       ...ioLimitsFromDraft(ioLimits),
     };
@@ -261,27 +288,42 @@ export function CreateVolumeDialog({
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field
-              id="volumeSourceImage"
-              label="Source Image (optional)"
-              hint="Populate the volume from a disk image instead of starting empty."
+              id="volumeSource"
+              label="Source (optional)"
+              hint="A disk image, or a snapshot that was copied to object storage."
             >
               <NativeSelect
-                id="volumeSourceImage"
-                value={formData.sourceImageId}
-                onChange={(e) =>
-                  setFormData({ ...formData, sourceImageId: e.target.value })
+                id="volumeSource"
+                value={
+                  formData.sourceSnapshotId
+                    ? `snapshot:${formData.sourceSnapshotId}`
+                    : formData.sourceImageId && `image:${formData.sourceImageId}`
                 }
+                onChange={(e) => handleSourceChange(e.target.value)}
                 disabled={imagesLoading}
               >
                 <option value="">
                   {imagesLoading ? "Loading images..." : "None (empty volume)"}
                 </option>
-                {readyImages.map((image) => (
-                  <option key={image.id} value={image.id!}>
-                    {image.name}
-                    {image.sizeFormatted ? ` (${image.sizeFormatted})` : ""}
-                  </option>
-                ))}
+                {readyImages.length > 0 && (
+                  <optgroup label="Images">
+                    {readyImages.map((image) => (
+                      <option key={image.id} value={`image:${image.id}`}>
+                        {image.name}
+                        {image.sizeFormatted ? ` (${image.sizeFormatted})` : ""}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {exportedSnapshots.length > 0 && (
+                  <optgroup label="Snapshots in object storage">
+                    {exportedSnapshots.map((snapshot) => (
+                      <option key={snapshot.id} value={`snapshot:${snapshot.id}`}>
+                        {snapshot.name} ({snapshot.sizeFormatted})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </NativeSelect>
             </Field>
             <EnvironmentField
@@ -363,9 +405,9 @@ export function CreateVolumeDialog({
           </div>
           {selectedPool?.clusterCapacity?.acceptsNewStorage === false && (
             <p role="alert" className="text-xs text-destructive">
-              This pool&apos;s Ceph cluster is nearly full and is not accepting
-              new volumes, whatever your quota allows. Ask an operator to add
-              capacity.
+              {selectedPool.clusterCapacity.state === "preparing"
+                ? "This pool's Ceph cluster is still being told about the project. Try again in a minute."
+                : "This pool's Ceph cluster is nearly full and is not accepting new volumes, whatever your quota allows. Ask an operator to add capacity."}
             </p>
           )}
         </DialogForm>

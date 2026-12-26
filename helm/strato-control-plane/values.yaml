@@ -150,6 +150,7 @@ gateway:
   # that Gateway's listener names.
   listeners:
     web: web-https
+    previews: previews-https
     agents: agents-tls
     spire: spire-tls
 
@@ -157,6 +158,8 @@ gateway:
   tls:
     # Secret cert-manager populates / that already holds the web-host cert.
     secretName: ""  # default: <fullname>-gateway-tls
+    # The wildcard certificate for strato.sandboxPreviews.origin.
+    previewsSecretName: ""  # default: <fullname>-previews-tls
     certManager:
       # Add the cert-manager Gateway-shim annotation to the Gateway so
       # cert-manager issues the web-host cert into tls.secretName. The
@@ -257,7 +260,7 @@ affinity: {}
 # Extra environment variables for the control-plane container. Standard
 # container-env entries rendered through tpl. Use this for settings without a
 # dedicated chart value,
-# e.g. SSF_*, AUDIT_*, RATE_LIMIT_*, WEBHOOK_*, SCHEDULING_STRATEGY,
+# e.g. SSF_*, AUDIT_*, RATE_LIMIT_*, WEBHOOK_*, SCHEDULING_STRATEGY, DEFAULT_VM_CPU_TYPE,
 # STRATO_DEFAULT_NETWORK_*, REQUEST_LOGGING, OBSERVED_INVENTORY_*. (Image storage has dedicated
 # values — see strato.imageStorage.)
 # Inventory safety defaults: minimum resources 3, percent of placed resources 25,
@@ -387,6 +390,15 @@ strato:
   # first account is always creatable — a deployment with no users has no admin
   # who could invite anyone — so this is safe to disable from the start.
   selfRegistrationEnabled: true
+
+  # Where browsers see what listens on ports inside sandboxes, for example
+  # https://*.previews.example.com. Off when empty. Use a domain that Strato
+  # itself is not under. With gateway.enabled the chart routes the wildcard;
+  # otherwise route it to `port` of the control-plane Service. See
+  # docs/deployment/sandbox-previews.md.
+  sandboxPreviews:
+    origin: ""
+    port: 8090
 
   # At-rest encryption of recoverable stored secrets. Point existingSecret at
   # a Secret whose `key` entry holds the primary 32-byte hex/base64 key. During
@@ -668,6 +680,18 @@ opentelemetry:
       # queue depth, refused spans) alongside the application metrics.
       collectorTelemetry: true
 
+    # Render Strato's alert rules as a PrometheusRule for the operator. The
+    # bundled Prometheus below always loads the same rules. They assume that the
+    # Prometheus evaluating them stores one Strato deployment: with several, a
+    # healthy one can hide the outage of another.
+    prometheusRule:
+      enabled: false
+      # Empty uses the release namespace.
+      namespace: ""
+      # Extra labels, for the operator's ruleSelector.
+      labels: {}
+      annotations: {}
+
     # prometheus.io/{scrape,port,path} annotations on the collector, SPIRE and
     # Envoy metrics Services, for annotation-based discovery (plain Prometheus
     # kubernetes_sd, Grafana Alloy, DataDog) instead of the operator.
@@ -686,6 +710,10 @@ opentelemetry:
     # the panel working with `enabled: false`. With networkPolicy.enabled, an
     # external non-443 URL needs its own egress rule in networkPolicy.egress.
     url: ""
+
+    # Alertmanagers (host:port) that the bundled Prometheus sends Strato's alerts
+    # to. Without one, alerts only show on its /alerts page and notify nobody.
+    alertmanagers: []
     image:
       repository: prom/prometheus
       # NB: there is no Prometheus 2.56 — the previous v2.56.0 pin never

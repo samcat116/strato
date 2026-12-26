@@ -403,7 +403,7 @@ final class GuestExecTests {
         }
     }
 
-    @Test("VM exec is rejected (503) when this replica does not hold the agent socket")
+    @Test("VM exec is rejected (503) when no replica holds the agent socket")
     func vmExecUnavailableWithoutLocalSocket() async throws {
         try await withSandboxTestApp { app, user, project, _, token in
             user.isSystemAdmin = true
@@ -419,7 +419,7 @@ final class GuestExecTests {
                 try req.content.encode(ExecBody(command: ["/bin/sh"]))
             } afterResponse: { res in
                 #expect(res.status == .serviceUnavailable)
-                #expect(res.body.string.contains("requires the replica holding the agent socket"))
+                #expect(res.body.string.contains("is not connected to the control plane"))
             }
         }
     }
@@ -951,7 +951,7 @@ final class GuestExecTests {
         resourceKind: GuestResourceKind = .sandbox,
         resourceId: String = UUID().uuidString,
         userId: String = UUID().uuidString,
-        auditContext: VMGuestExecutionAuditContext? = nil,
+        auditContext: GuestExecutionAuditContext? = nil,
         now: Date = Date()
     ) -> GuestExecSessionManager.PendingExecSession {
         manager.createPendingSession(
@@ -975,9 +975,9 @@ final class GuestExecTests {
         vmID: UUID,
         sessionId: String,
         userID: UUID = UUID()
-    ) -> VMGuestExecutionAuditContext {
-        VMGuestExecutionAuditContext(
-            vmID: vmID,
+    ) -> GuestExecutionAuditContext {
+        GuestExecutionAuditContext(
+            resourceID: vmID,
             organizationID: UUID(),
             userID: userID,
             username: "exec-auditor",
@@ -1189,14 +1189,11 @@ final class GuestExecTests {
                 userId: session.userId,
                 websocket: nil)
 
-            await manager.handleStarted(
-                sessionId: session.sessionId, fromAgentKey: agentKey("impostor"))
+            try await manager.agentStarted(session.sessionId, from: agentKey("impostor"))
             #expect(try await self.auditEvents(ofType: "vm.exec.started", on: app).isEmpty)
 
-            await manager.handleStarted(
-                sessionId: session.sessionId, fromAgentKey: agentKey("exec-agent"))
-            await manager.handleStarted(
-                sessionId: session.sessionId, fromAgentKey: agentKey("exec-agent"))
+            try await manager.agentStarted(session.sessionId, from: agentKey("exec-agent"))
+            try await manager.agentStarted(session.sessionId, from: agentKey("exec-agent"))
 
             let events = try await self.auditEvents(ofType: "vm.exec.started", on: app)
             #expect(events.count == 1)
@@ -1231,12 +1228,11 @@ final class GuestExecTests {
             // not its asynchronous audit enqueue, reproducing the ordering
             // race while making the expected one-microsecond floor exact.
             let observedAt = Date(timeIntervalSince1970: 1_800_000_000)
-            await withTaskGroup(of: Void.self) { group in
+            try await withThrowingTaskGroup(of: Void.self) { group in
                 group.addTask {
-                    await manager.handleStarted(
-                        sessionId: session.sessionId,
-                        fromAgentKey: agentKey("exec-agent"),
-                        timestamp: observedAt)
+                    try await manager.agentStarted(
+                        session.sessionId, from: agentKey("exec-agent"),
+                        at: observedAt)
                 }
                 group.addTask {
                     while manager.getSession(sessionId: session.sessionId)?
@@ -1244,12 +1240,12 @@ final class GuestExecTests {
                     {
                         await Task.yield()
                     }
-                    await manager.handleExit(
-                        sessionId: session.sessionId,
-                        fromAgentKey: agentKey("exec-agent"),
+                    try await manager.agentExited(
+                        session.sessionId, from: agentKey("exec-agent"),
                         exitCode: 0,
-                        timestamp: observedAt)
+                        at: observedAt)
                 }
+                try await group.waitForAll()
             }
 
             let started = try #require(
@@ -1286,24 +1282,21 @@ final class GuestExecTests {
             )
 
             // A spoofed exit from a different agent must not remove the session.
-            await manager.handleExit(
-                sessionId: session.sessionId,
-                fromAgentKey: agentKey("impostor"),
+            try await manager.agentExited(
+                session.sessionId, from: agentKey("impostor"),
                 exitCode: 0)
             #expect(manager.getSession(sessionId: session.sessionId) != nil)
 
             // The owning agent's exit does.
-            await manager.handleExit(
-                sessionId: session.sessionId,
-                fromAgentKey: agentKey("exec-agent"),
+            try await manager.agentExited(
+                session.sessionId, from: agentKey("exec-agent"),
                 exitCode: 17)
             #expect(manager.getSession(sessionId: session.sessionId) == nil)
 
             // A duplicate terminal frame arrives after the atomic removal and
             // cannot append a second end fact.
-            await manager.handleExit(
-                sessionId: session.sessionId,
-                fromAgentKey: agentKey("exec-agent"),
+            try await manager.agentExited(
+                session.sessionId, from: agentKey("exec-agent"),
                 exitCode: 17)
 
             let events = try await self.auditEvents(ofType: "vm.exec.ended", on: app)
@@ -1348,17 +1341,13 @@ final class GuestExecTests {
                 resourceId: disconnected.resourceId,
                 userId: disconnected.userId,
                 websocket: nil)
-            await manager.handleStarted(
-                sessionId: disconnected.sessionId,
-                fromAgentKey: agentKey("exec-agent"))
+            try await manager.agentStarted(disconnected.sessionId, from: agentKey("exec-agent"))
 
-            await manager.handleClosed(
-                sessionId: refused.sessionId,
-                fromAgentKey: agentKey("exec-agent"),
+            try await manager.agentClosed(
+                refused.sessionId, from: agentKey("exec-agent"),
                 reason: "guest refused the process")
-            await manager.handleClosed(
-                sessionId: disconnected.sessionId,
-                fromAgentKey: agentKey("exec-agent"),
+            try await manager.agentClosed(
+                disconnected.sessionId, from: agentKey("exec-agent"),
                 reason: "guest channel closed")
 
             let events = try await self.auditEvents(ofType: "vm.exec.ended", on: app)
@@ -1447,11 +1436,10 @@ final class GuestExecTests {
                 userId: session.userId,
                 websocket: nil)
 
-            await withTaskGroup(of: Void.self) { group in
+            try await withThrowingTaskGroup(of: Void.self) { group in
                 group.addTask {
-                    await manager.handleExit(
-                        sessionId: session.sessionId,
-                        fromAgentKey: agentKey("exec-agent"),
+                    try await manager.agentExited(
+                        session.sessionId, from: agentKey("exec-agent"),
                         exitCode: 0)
                 }
                 group.addTask {
@@ -1460,6 +1448,7 @@ final class GuestExecTests {
                         outcome: .terminated,
                         reason: "browser disconnected")
                 }
+                try await group.waitForAll()
             }
 
             let events = try await self.auditEvents(ofType: "vm.exec.ended", on: app)
@@ -1519,11 +1508,9 @@ final class GuestExecTests {
                 userId: session.userId,
                 websocket: nil)
 
-            await manager.handleStarted(
-                sessionId: session.sessionId, fromAgentKey: agentKey("exec-agent"))
-            await manager.handleExit(
-                sessionId: session.sessionId,
-                fromAgentKey: agentKey("exec-agent"),
+            try await manager.agentStarted(session.sessionId, from: agentKey("exec-agent"))
+            try await manager.agentExited(
+                session.sessionId, from: agentKey("exec-agent"),
                 exitCode: 0)
 
             #expect(try await self.auditEvents(ofType: "vm.exec.started", on: app).isEmpty)
@@ -1555,13 +1542,11 @@ final class GuestExecTests {
             // persistence error rather than merely proving that queueing is
             // asynchronous.
             try await app.db.schema(AuditEvent.schema).delete()
-            await manager.handleStarted(
-                sessionId: session.sessionId, fromAgentKey: agentKey("exec-agent"))
+            try await manager.agentStarted(session.sessionId, from: agentKey("exec-agent"))
             #expect(manager.getSession(sessionId: session.sessionId)?.agentConfirmedStarted == true)
 
-            await manager.handleExit(
-                sessionId: session.sessionId,
-                fromAgentKey: agentKey("exec-agent"),
+            try await manager.agentExited(
+                session.sessionId, from: agentKey("exec-agent"),
                 exitCode: 0)
             #expect(manager.getSession(sessionId: session.sessionId) == nil)
 

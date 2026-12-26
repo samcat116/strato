@@ -268,9 +268,15 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
         let connection: VsockConnection
         let events: @Sendable (SandboxExecEvent) -> Void
         var reader: Task<Void, Never>?
+        /// Someone closed the connection and will report the end, unless the
+        /// reader still finds an exit code.
+        var closing = false
     }
 
     var execSessions: [String: ExecSession] = [:]
+
+    /// Byte streams into guests (STR-318), by the control plane's session id.
+    var guestStreams: [String: (sandboxId: String, stream: VsockGuestStream)] = [:]
 
     /// Per-sandbox log follow state. The entry outlives individual follow
     /// tasks (shutdown stops the task, boot starts a new one) so `lastSeq`

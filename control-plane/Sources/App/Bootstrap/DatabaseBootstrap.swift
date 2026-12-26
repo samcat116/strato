@@ -320,6 +320,18 @@ extension Application {
         migrations.add(AddVMGuestIdentityDaemon())
         // STR-457: a load balancer backend goes away with its VM interface.
         migrations.add(RemoveBackendsWithTheirInterface())
+        migrations.add(AddAgentNetworkPorts())
+        // STR-160: the images that Ceph pools hold, which new volumes clone.
+        migrations.add(CreateCephImageBases())
+        // STR-12: putting a volume back to one of its snapshots.
+        migrations.add(AddVolumeRestores())
+        migrations.add(CreateVolumeSnapshotExports())
+        // STR-413: the CPU type of a VM.
+        migrations.add(AddVMCPUType())
+        // STR-157: Ceph clusters that Strato creates and runs.
+        migrations.add(AddManagedCephClusters())
+        migrations.add(AddCephClusterMembership())
+        migrations.add(AddCephClusterOperations())
 
         // Partial indexes for the convergence, snapshot-expiry and divergence
         // predicates the maintenance loop evaluates every tick on every

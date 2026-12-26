@@ -303,7 +303,9 @@ final class SnapshotConvergenceTests {
 
         // Waiting exactly as long as we said must be enough.
         let refusedAt = notAfter.addingTimeInterval(-90.5)
-        let refusal = #expect(throws: Abort.self) { try snapshot.requireForkCredentialFenceOpen(at: refusedAt) }
+        let refusal = #expect(throws: Abort.self) {
+            try snapshot.requireCredentialFenceOpen(at: refusedAt, toBe: .forked)
+        }
         #expect(refusal?.status == .conflict)
         let retryAfter = try #require(refusal?.headers.first(name: "Retry-After").flatMap(TimeInterval.init))
         #expect(snapshot.forkCredentialFence(at: refusedAt.addingTimeInterval(retryAfter)) == .open)
@@ -316,7 +318,7 @@ final class SnapshotConvergenceTests {
             snapshot.guestControlProtocolVersion = version
             #expect(snapshot.forkCredentialFence(at: notAfter) == .unrecorded)
             let unrecorded = #expect(throws: Abort.self) {
-                try snapshot.requireForkCredentialFenceOpen(at: notAfter)
+                try snapshot.requireCredentialFenceOpen(at: notAfter, toBe: .forked)
             }
             #expect(unrecorded?.status == .conflict)
             #expect(unrecorded?.headers.first(name: "Retry-After") == nil)
@@ -453,6 +455,43 @@ final class SnapshotConvergenceTests {
             #expect(try await VMSnapshot.find(terminating.id, on: app.db) != nil)
             let untouched = try #require(await VMSnapshot.find(live.id, on: app.db))
             #expect(untouched.status == .ready)
+        }
+    }
+
+    @Test("Snapshots that went with their deleted volume are not a lost inventory")
+    func snapshotsGoWithTheirVolume() async throws {
+        try await withSnapshotApp { app, builder, user, project in
+            let agentId = try await registerAgent(app: app, named: "volume-agent")
+            var volumes: [Volume] = []
+            for (name, count) in [("deleted", 5), ("kept", 4)] {
+                let volume = Volume(
+                    name: name, description: "", projectID: try project.requireID(), environment: "development",
+                    size: 1 << 30, status: .available, createdByID: try user.requireID())
+                volume.generation = 1
+                volume.observedGeneration = 1
+                try await volume.save(on: app.db)
+                try await placeVolume(volume, on: agentId, using: app.db)
+                for index in 0..<count {
+                    let snapshot = VolumeSnapshot(
+                        name: "\(name)-\(index)", description: "", volumeID: try volume.requireID(),
+                        projectID: try project.requireID(), environment: "development", size: 1 << 30,
+                        agentId: agentId, createdByID: try user.requireID())
+                    snapshot.status = .available
+                    snapshot.observedGeneration = 1
+                    try await snapshot.save(on: app.db)
+                }
+                volumes.append(volume)
+            }
+            func missing() async throws -> Int? {
+                try await ObservedInventoryGuard.counts(for: report(agentId: agentId, snapshots: []), on: app.db)[
+                    .snapshots]?.destructiveAbsences
+            }
+            #expect(try await missing() == 9)
+
+            volumes[0].desiredStatus = .absent
+            volumes[0].generation = 2
+            try await volumes[0].save(on: app.db)
+            #expect(try await missing() == 4, "the other volume's snapshots are still a loss")
         }
     }
 

@@ -177,6 +177,8 @@ extension Agent {
                 // equal-generation metadata-only edits and withdrawals.
                 await refreshFirecrackerMetadata(for: message.vms.values)
                 await reconcileGuestCertificates(message)
+                await cephCluster?.apply(message.optionalCephCluster)
+                await cephObserver?.apply(message.optionalCephObserver)
                 // Declarative agent self-update (issue #434), after the
                 // reconciler so freshly enqueued work items are visible to the
                 // precondition gate — the update only runs on a sync that
@@ -228,6 +230,23 @@ extension Agent {
             case .guestExecRecordedAck:
                 let message = try envelope.decode(as: GuestExecRecordedAckMessage.self)
                 await handleGuestExecRecordedAck(message)
+            // Byte streams into sandboxes (STR-318).
+            case .sandboxStreamOpen:
+                let message = try decodeInboundMessage(
+                    envelope, as: SandboxStreamOpenMessage.self, wireByteCount: wireByteCount)
+                await handleSandboxStreamOpen(message, sourceGeneration: sourceGeneration)
+            case .sandboxStreamData:
+                let message = try decodeInboundMessage(
+                    envelope, as: SandboxStreamDataMessage.self, wireByteCount: wireByteCount)
+                await sandboxStreams.receive(message)
+            case .sandboxStreamWindow:
+                let message = try decodeInboundMessage(
+                    envelope, as: SandboxStreamWindowMessage.self, wireByteCount: wireByteCount)
+                await sandboxStreams.receive(message)
+            case .sandboxStreamClose:
+                let message = try decodeInboundMessage(
+                    envelope, as: SandboxStreamCloseMessage.self, wireByteCount: wireByteCount)
+                await sandboxStreams.close(message)
             // No sandbox lifecycle frames remain either: `sandbox_restore`
             // became `DesiredSandboxState.restore` at wire v34 (STR-151), and
             // capture/delete/export became desired artifacts at v33 (STR-150).
@@ -1292,6 +1311,26 @@ extension Agent {
         }
     }
 
+    /// Open a byte stream into a sandbox (STR-318). Streams belong to the
+    /// connection that asked for them, so the same fence as for interactive
+    /// exec keeps one from outliving it.
+    func handleSandboxStreamOpen(
+        _ message: SandboxStreamOpenMessage,
+        sourceGeneration: ControlPlaneWebSocketState.Generation?
+    ) async {
+        guard let sourceGeneration else { return }
+        guard interactiveSessionFence.accepts(generation: sourceGeneration), let sandboxRuntime else {
+            guard await websocketClient?.isCurrentConnection(sourceGeneration) == true else { return }
+            try? await websocketClient?.sendMessage(
+                SandboxStreamCloseMessage(
+                    sessionID: message.sessionID, reason: .unavailable,
+                    detail: sandboxRuntime == nil
+                        ? "This host does not run sandboxes" : "The host is still connecting. Try again in a moment."))
+            return
+        }
+        await sandboxStreams.open(message, runtime: sandboxRuntime)
+    }
+
     func isCurrentVMExecPlacement(vmId: String, vsockCID: UInt32) -> Bool {
         guard let current = try? VMGuestExecPlacement.resolve(vmId: vmId, managedVMs: managedVMs) else {
             return false
@@ -1325,9 +1364,17 @@ extension Agent {
                     "strato.session.kind": .string("guest_exec"), "strato.session.id": .string(message.sessionID),
                     "error": .string(error.localizedDescription),
                 ])
-            await closeGuestExec(sessionId: message.sessionID)
-            await sendGuestExecClosed(sessionId: message.sessionID, reason: error.localizedDescription)
+            await guestExecInputFailed(sessionId: message.sessionID, reason: error.localizedDescription)
         }
+    }
+
+    /// A sandbox command usually refuses input because it just ended. Its
+    /// output and exit code may still be on their way, and the runtime reports
+    /// the end of every session, so nothing is torn down for it here.
+    private func guestExecInputFailed(sessionId: String, reason: String) async {
+        guard guestExecSessions[sessionId]?.resourceKind != .sandbox else { return }
+        await closeGuestExec(sessionId: sessionId)
+        await sendGuestExecClosed(sessionId: sessionId, reason: reason)
     }
 
     func handleGuestExecResize(_ message: GuestExecResizeMessage) async {
@@ -1356,8 +1403,7 @@ extension Agent {
                     "strato.session.kind": .string("guest_exec"), "strato.session.id": .string(message.sessionID),
                     "error": .string(error.localizedDescription),
                 ])
-            await closeGuestExec(sessionId: message.sessionID)
-            await sendGuestExecClosed(sessionId: message.sessionID, reason: error.localizedDescription)
+            await guestExecInputFailed(sessionId: message.sessionID, reason: error.localizedDescription)
         }
     }
 
@@ -1368,9 +1414,8 @@ extension Agent {
                 "strato.session.kind": .string("guest_exec"), "strato.session.id": .string(message.sessionID),
                 "reason": .string(message.optionalReason ?? ""),
             ])
-        // The control plane already tore its side down; closing is terminal
-        // and needs no reply. Guest-side, this kills the exec process group if
-        // exec_exit has not arrived.
+        // Guest-side, this kills the exec process group if exec_exit has not
+        // arrived.
         await closeGuestExec(sessionId: message.sessionID, reason: message.optionalReason)
     }
 
@@ -1378,8 +1423,12 @@ extension Agent {
         guard let route = guestExecSessions[sessionId] else { return }
         switch route.resourceKind {
         case .sandbox:
-            guestExecSessions.removeValue(forKey: sessionId)
             await sandboxRuntime?.closeExec(sessionId: sessionId)
+            // The control plane keeps a sandbox awake until it knows that
+            // nothing runs in it. The answer goes through the pump, after what
+            // the command already printed. If the command had ended by itself,
+            // its exit code is ahead of this and removes the route.
+            sandboxExecEventsContinuation.yield((sessionId, .sandbox, .closed(reason: reason)))
         case .virtualMachine:
             if route.sessionKind == .interactive {
                 guestExecSessions.removeValue(forKey: sessionId)

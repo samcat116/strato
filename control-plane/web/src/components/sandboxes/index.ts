@@ -6,3 +6,5 @@ export { SandboxLogViewer } from "./sandbox-log-viewer";
 export { SandboxTtlCard } from "./sandbox-ttl-card";
 export { SandboxSnapshotsCard } from "./sandbox-snapshots-card";
 export { SandboxNetworkCard } from "./sandbox-network-card";
+export { OpenPortDialog } from "./open-port-dialog";
+export { SandboxPreviewLauncher } from "./sandbox-preview-launcher";

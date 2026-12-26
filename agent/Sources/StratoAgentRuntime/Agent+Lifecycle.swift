@@ -160,6 +160,8 @@ extension Agent {
         // real storage. The image cache is skipped entirely for the same reason:
         // nothing in simulation may fetch image bytes.
         let storageBackend: any StorageBackend
+        let scratchDirectory = FileSystemStorageBackend.scratchDirectory(
+            volumeStoragePath: configuration.volumeStoragePath)
         if isSimulationMode {
             logger.info("Simulation mode: registering mock storage backend (no image cache)")
             // Metadata goes in this agent's own storage dir, next to the VM
@@ -172,6 +174,9 @@ extension Agent {
                 metadataPath: (configuration.vmStoragePath as NSString).appendingPathComponent("mock-volumes.json")
             )
         } else {
+            // An agent that stopped halfway through an import leaves its files here.
+            try? FileManager.default.removeItem(at: scratchDirectory)
+
             logger.info("Initializing image cache service")
             // Downloads present the agent's SVID as the client certificate.
             // The downloader looks the TLS config up per fetch, so building it
@@ -183,7 +188,7 @@ extension Agent {
                 cachePath: configuration.imageCachePath,
                 controlPlaneURL: controlPlaneHTTPBase,
                 maxCacheSizeBytes: configuration.imageCacheMaxSizeBytes,
-                fetch: { url in try await artifactDownloader.fetchToTemporaryFile(url: url) }
+                fetch: { url in try await artifactDownloader.fetchToTemporaryFile(url: url, in: scratchDirectory) }
             )
 
             logger.info("Initializing storage backend")
@@ -201,7 +206,7 @@ extension Agent {
             makeCeph: { configuration in
                 CephRBDStorageBackend(
                     logger: cephLogger, configuration: configuration,
-                    imageSource: cephImageSource)
+                    imageSource: cephImageSource, scratchDirectory: scratchDirectory)
             })
 
         // Before the sandbox runtime, which serves from it, and the first sync,
@@ -681,6 +686,8 @@ extension Agent {
         // channel before exec_exit is also the guest-side process-group kill.
         await vmExecSessionManager.closeAll(reason: "agent stopping")
         guestExecSessions.removeAll()
+
+        await sandboxStreams.closeAll()
 
         // Stop the sandbox exec/log pumps the same way.
         await sandboxRuntime?.controlPlaneDisconnected()

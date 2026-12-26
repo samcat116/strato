@@ -12,6 +12,12 @@ spec:
       targetPort: http
       protocol: TCP
       name: http
+    {{- if .Values.strato.sandboxPreviews.origin }}
+    - port: {{ .Values.strato.sandboxPreviews.port }}
+      targetPort: previews
+      protocol: TCP
+      name: previews
+    {{- end }}
     {{- if and .Values.spire.enabled .Values.spire.envoy.enabled }}
     - port: {{ .Values.spire.envoy.agentPort }}
       targetPort: agent-mtls

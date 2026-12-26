@@ -95,6 +95,16 @@ extension Strato_Agent_V1_AgentHeartbeatMessage {
             }
         }
     }
+    var _jsonNetworkPorts: [Strato_Agent_V1_HostNetworkPort]? {
+        get { hasNetworkPorts ? (networkPorts.values) : nil }
+        set {
+            if let value = newValue {
+                self.networkPorts = Strato_Agent_V1_AgentHeartbeatMessageNetworkPortsSection.with { $0.values = value }
+            } else {
+                clearNetworkPorts()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_AgentRegisterMessage {
@@ -1682,6 +1692,16 @@ extension Strato_Agent_V1_DesiredSnapshotExport {
             self.uploads = Strato_Agent_V1_DesiredSnapshotExportUploadsSection.with { $0.values = value }
         }
     }
+    var _jsonVolume: Strato_Agent_V1_DesiredVolumeSnapshotExport? {
+        get { hasVolume ? (volume) : nil }
+        set {
+            if let value = newValue {
+                self.volume = value
+            } else {
+                clearVolume()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredSnapshotState {
@@ -1890,6 +1910,26 @@ extension Strato_Agent_V1_DesiredStateMessage {
             }
         }
     }
+    var _jsonCephCluster: Strato_Agent_V1_DesiredCephCluster? {
+        get { hasCephCluster ? (cephCluster) : nil }
+        set {
+            if let value = newValue {
+                self.cephCluster = value
+            } else {
+                clearCephCluster()
+            }
+        }
+    }
+    var _jsonCephObserver: Strato_Agent_V1_DesiredCephObserver? {
+        get { hasCephObserver ? (cephObserver) : nil }
+        set {
+            if let value = newValue {
+                self.cephObserver = value
+            } else {
+                clearCephObserver()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredVMState {
@@ -2092,6 +2132,36 @@ extension Strato_Agent_V1_DesiredVolumeSource {
             }
         }
     }
+    var _jsonImageBaseVolumeId: UUID? {
+        get { hasImageBaseVolumeID ? (legacyProtocolUUID(imageBaseVolumeID)) : nil }
+        set {
+            if let value = newValue {
+                self.imageBaseVolumeID = value.uuidString
+            } else {
+                clearImageBaseVolumeID()
+            }
+        }
+    }
+    var _jsonSnapshotExportId: UUID? {
+        get { hasSnapshotExportID ? (legacyProtocolUUID(snapshotExportID)) : nil }
+        set {
+            if let value = newValue {
+                self.snapshotExportID = value.uuidString
+            } else {
+                clearSnapshotExportID()
+            }
+        }
+    }
+    var _jsonImageBaseReady: Bool? {
+        get { hasImageBaseReady ? (imageBaseReady) : nil }
+        set {
+            if let value = newValue {
+                self.imageBaseReady = value
+            } else {
+                clearImageBaseReady()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_DesiredVolumeState {
@@ -2172,6 +2242,16 @@ extension Strato_Agent_V1_DesiredVolumeState {
         set {
             let value = newValue
             self.blockMode = value
+        }
+    }
+    var _jsonRestore: Strato_Agent_V1_DesiredRestore? {
+        get { hasRestore ? (restore) : nil }
+        set {
+            if let value = newValue {
+                self.restore = value
+            } else {
+                clearRestore()
+            }
         }
     }
 }
@@ -3641,6 +3721,16 @@ extension Strato_Agent_V1_HypervisorSupport {
                 self.liveMigrationEndpoint = value
             } else {
                 clearLiveMigrationEndpoint()
+            }
+        }
+    }
+    var _jsonCpuTypes: [String]? {
+        get { hasCpuTypes ? (cpuTypes.values) : nil }
+        set {
+            if let value = newValue {
+                self.cpuTypes = Strato_Agent_V1_HypervisorSupportCpuTypesSection.with { $0.values = value }
+            } else {
+                clearCpuTypes()
             }
         }
     }
@@ -5154,6 +5244,26 @@ extension Strato_Agent_V1_ObservedStateReport {
             }
         }
     }
+    var _jsonCephCluster: Strato_Agent_V1_ObservedCephCluster? {
+        get { hasCephCluster ? (cephCluster) : nil }
+        set {
+            if let value = newValue {
+                self.cephCluster = value
+            } else {
+                clearCephCluster()
+            }
+        }
+    }
+    var _jsonCephObserver: Strato_Agent_V1_ObservedCephObserver? {
+        get { hasCephObserver ? (cephObserver) : nil }
+        set {
+            if let value = newValue {
+                self.cephObserver = value
+            } else {
+                clearCephObserver()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_ObservedStorageDevice {
@@ -5230,6 +5340,16 @@ extension Strato_Agent_V1_ObservedStorageDevice {
         set {
             let value = newValue
             self.uses = Strato_Agent_V1_ObservedStorageDeviceUsesSection.with { $0.values = value }
+        }
+    }
+    var _jsonStablePath: String? {
+        get { hasStablePath ? (stablePath) : nil }
+        set {
+            if let value = newValue {
+                self.stablePath = value
+            } else {
+                clearStablePath()
+            }
         }
     }
 }
@@ -5528,6 +5648,16 @@ extension Strato_Agent_V1_ObservedVolumeState {
                 self.ioObservedRate = value
             } else {
                 clearIoObservedRate()
+            }
+        }
+    }
+    var _jsonRestoreGeneration: Int64? {
+        get { hasRestoreGeneration ? (restoreGeneration) : nil }
+        set {
+            if let value = newValue {
+                self.restoreGeneration = value
+            } else {
+                clearRestoreGeneration()
             }
         }
     }
@@ -6712,6 +6842,16 @@ extension Strato_Agent_V1_VMSpec {
                 self.guestIdentityEnabled = value
             } else {
                 clearGuestIdentityEnabled()
+            }
+        }
+    }
+    var _jsonCpuType: String? {
+        get { hasCpuType ? (cpuType) : nil }
+        set {
+            if let value = newValue {
+                self.cpuType = value
+            } else {
+                clearCpuType()
             }
         }
     }

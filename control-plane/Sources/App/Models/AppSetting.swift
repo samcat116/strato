@@ -1,4 +1,6 @@
+import Crypto
 import Fluent
+import Foundation
 import Vapor
 
 /// Stores application-level settings and secrets
@@ -38,4 +40,30 @@ final class AppSetting: Model, @unchecked Sendable {
     /// same secret — and therefore stable decoys — across the retirement of
     /// URL signing (issue #493).
     static let decoyCredentialKey = "image_download_signing_key"
+
+    /// Half of the secret that signs sandbox preview passes (see
+    /// `SandboxPreviews`).
+    static let sandboxPreviewKey = "sandbox_preview_signing_key"
+}
+
+extension AppSetting {
+    /// The deployment's secret with this name: 256 random bits in hex,
+    /// generated on first use. Replicas that ask at the same time agree,
+    /// because the loser of the insert reads the winner's.
+    static func secret(named key: String, on db: any Database) async throws -> String {
+        func stored() async throws -> String? {
+            try await AppSetting.query(on: db).filter(\.$key == key).first()?.value
+        }
+        if let value = try await stored() { return value }
+        let bytes = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+        let value = bytes.map { String(format: "%02x", $0) }.joined()
+        do {
+            try await AppSetting(key: key, value: value).save(on: db)
+            db.logger.info("Generated and stored a new deployment secret", metadata: ["setting": .string(key)])
+            return value
+        } catch {
+            if let value = try await stored() { return value }
+            throw error
+        }
+    }
 }

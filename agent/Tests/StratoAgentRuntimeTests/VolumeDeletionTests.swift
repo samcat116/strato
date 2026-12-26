@@ -44,6 +44,12 @@ struct VolumeDeletionTests {
         await agent.seedVolumeDeletion(
             backend: backend, driver: DetachDriver(error: error),
             vmID: vmID, entry: entry, orphan: orphan)
+        // Its own snapshot, another volume's, and a checkpoint that has the same parent ID.
+        let own = await agent.seedSnapshotRecord(kind: .volumeSnapshot, parentID: volumeID)
+        let others: Set = [
+            await agent.seedSnapshotRecord(kind: .volumeSnapshot, parentID: UUID()),
+            await agent.seedSnapshotRecord(kind: .vmCheckpoint, parentID: volumeID),
+        ]
         let item = ReconcileWorkItem(
             kind: .volume, id: volumeID.uuidString, generation: 1,
             steps: [.delete],
@@ -58,6 +64,7 @@ struct VolumeDeletionTests {
                 await #expect(throws: HypervisorServiceError.self) { try await agent.volumeReconcileDelete(item) }
             }
             #expect((try await backend.inspectVolume(volumeId: volumeID.uuidString) != nil) == !deletes)
+            #expect(Set(await agent.snapshotRecords.keys) == (deletes ? others : others.union([own])))
             #expect((await agent.recordedVolumeAttachments()[volumeID.uuidString] != nil) == !deletes)
             try await agent.eventLoopGroup.shutdownGracefully()
         } catch {
@@ -68,6 +75,13 @@ struct VolumeDeletionTests {
 }
 
 private extension Agent {
+    func seedSnapshotRecord(kind: SnapshotArtifactKind, parentID: UUID) -> UUID {
+        let id = UUID()
+        snapshotRecords[id] = SnapshotRecord(
+            snapshotId: id, kind: kind, parentId: parentID, facts: ObservedSnapshotFacts(sizeBytes: 1))
+        return id
+    }
+
     func seedVolumeDeletion(
         backend: MockStorageBackend, driver: DetachDriver,
         vmID: String, entry: VMManifestEntry, orphan: Bool

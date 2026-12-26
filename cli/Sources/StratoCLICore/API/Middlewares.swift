@@ -37,6 +37,7 @@ struct IdempotencyKeyMiddleware: ClientMiddleware {
         "deleteSandboxSnapshot",
         "restoreSandboxSnapshot",
         "exportSandboxSnapshot",
+        "forkSandboxSnapshot",
         "createVolume",
         "deleteVolume",
         "attachVolume",
@@ -46,6 +47,8 @@ struct IdempotencyKeyMiddleware: ClientMiddleware {
         "createVolumeSnapshot",
         "cloneVolume",
         "deleteVolumeSnapshot",
+        "restoreVolumeSnapshot",
+        "exportVolumeSnapshot",
     ]
 
     func intercept(

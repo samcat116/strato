@@ -242,7 +242,9 @@ extension FirecrackerSandboxRuntime {
             throw SandboxRuntimeError.checkpointInProgress(sandboxId)
         }
         defer { suspending.remove(sandboxId) }
-        guard !execSessions.values.contains(where: { $0.sandboxId == sandboxId }) else {
+        guard !execSessions.values.contains(where: { $0.sandboxId == sandboxId }),
+            !guestStreams.values.contains(where: { $0.sandboxId == sandboxId })
+        else {
             throw SandboxSuspensionGuard.GateError.active
         }
         let ticket = try suspensionGuards[sandboxId, default: SandboxSuspensionGuard()].beginSuspension(
@@ -538,16 +540,30 @@ extension FirecrackerSandboxRuntime {
             // Retain both the permit and checkpoint while proving a failed
             // replacement is gone. Never cold-boot or silently rewind a live
             // guest after an identity/health failure.
-            do {
-                try await client.destroyVM(vmId: sandboxId)
-            } catch FirecrackerError.vmNotFound {
-                try await confirmNoSandboxProcessBeforeReportingGone(sandboxId, jailUID: record.jailUID)
+            try await settleFailedWake(record) {
+                do {
+                    try await client.destroyVM(vmId: sandboxId)
+                } catch FirecrackerError.vmNotFound {
+                    try await confirmNoSandboxProcessBeforeReportingGone(sandboxId, jailUID: record.jailUID)
+                }
             }
-            record.phase = .suspended
-            record.lastRestoreFailure = "restore failed"
-            try saveSuspension(record)
             throw error
         }
+    }
+
+    /// Returns a sandbox to `suspended` once its failed replacement is proven
+    /// gone. A restore that fails before its VMM starts leaves the copies it
+    /// staged in the jail. They must go first, because `suspended` gives up the
+    /// disk reserved for them. Any failure here keeps `restoring`.
+    func settleFailedWake(_ restoring: SandboxSuspensionRecord, confirmGone: () async throws -> Void) async throws {
+        try await confirmGone()
+        if let plan = sandboxes[restoring.sandboxId.uuidString]?.jail {
+            try removeItemIfPresent(atPath: plan.jailDirectory)
+        }
+        var record = restoring
+        record.phase = .suspended
+        record.lastRestoreFailure = "restore failed"
+        try saveSuspension(record)
     }
 
     func recoverSuspendedContext(sandboxId: String, jailUID: UInt32?) async throws -> SandboxStatus {

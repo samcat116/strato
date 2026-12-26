@@ -21,6 +21,52 @@ struct GuestExecRequest: Content {
     }
 }
 
+/// Run a command to its end in one request (STR-315).
+struct GuestExecRunRequest: Content {
+    static let timeoutRange = 1...600
+    static let defaultTimeoutSeconds = 60
+    /// Combined stdout and stderr bytes.
+    static let maxOutputBytes = 1024 * 1024
+
+    let command: [String]
+    let env: [String: String]?
+    let workingDir: String?
+    let timeoutSeconds: Int?
+    let maxOutputBytes: Int?
+
+    /// The same command as an exec session without a terminal.
+    var session: GuestExecRequest {
+        GuestExecRequest(
+            command: command, env: env, workingDir: workingDir, tty: false, rows: nil, cols: nil,
+            outputMode: .multiplexed)
+    }
+
+    /// Checks what a run adds. `session` is checked like any other exec session.
+    func validate() throws {
+        if let timeoutSeconds, !Self.timeoutRange.contains(timeoutSeconds) {
+            throw Abort(
+                .badRequest,
+                reason:
+                    "timeoutSeconds must be between \(Self.timeoutRange.lowerBound) and \(Self.timeoutRange.upperBound)"
+            )
+        }
+        if let maxOutputBytes, !(1...Self.maxOutputBytes).contains(maxOutputBytes) {
+            throw Abort(.badRequest, reason: "maxOutputBytes must be between 1 and \(Self.maxOutputBytes)")
+        }
+    }
+}
+
+struct GuestExecRunResponse: Content {
+    /// Names this run in logs and audit records.
+    let sessionId: String
+    let stdout: String
+    let stderr: String
+    /// Missing when the command was stopped at its timeout.
+    let exitCode: Int?
+    let truncated: Bool
+    let timedOut: Bool
+}
+
 /// Browser-facing output framing. Raw mode is the original terminal contract;
 /// multiplexed mode keeps stdout and stderr distinct for script-oriented CLI
 /// callers without changing the agent wire protocol.
@@ -156,50 +202,56 @@ struct GuestExecWebSocketController: RouteCollection {
             // Consume the pending session: it must exist, be unexpired, target
             // this resource, and have been minted for this user.
             let session: GuestExecSessionManager.PendingExecSession
-            var activatedAdmission: UUID?
+            var claimed: UUID?
             var reservedLease: InteractiveSessionLease?
             do {
-                if resource.kind == .sandbox {
-                    try manager.validatePendingSandboxSession(
-                        sessionId: sessionId, resourceId: resourceId, userId: userId)
-                }
+                // Another replica may have minted the session.
+                await manager.adoptPendingSession(sessionId: sessionId)
+                try manager.validatePendingSession(
+                    sessionId: sessionId, resourceKind: resource.kind, resourceId: resourceId.uuidString,
+                    userId: userId)
                 // Reserve the replica slot before consuming the sandbox's
                 // one-shot activity lease, so a capacity refusal leaves both
                 // the pending session and the lease for a retry (STR-330).
                 let reserved = try manager.reserveExecCapacity()
                 reservedLease = reserved
-                if resource.kind == .sandbox {
-                    guard let leaseID = UUID(uuidString: sessionId)
-                    else {
-                        throw Abort(.conflict, reason: "Command admission is unavailable")
-                    }
-                    try await SandboxActivityService.activate(id: resourceId, sessionID: leaseID, on: req.db)
-                    activatedAdmission = leaseID
+                // PostgreSQL decides who gets the single attach, also between
+                // replicas. Nothing of this session is touched before that, so
+                // a second client can't disturb the first one's.
+                guard let id = UUID(uuidString: sessionId) else {
+                    throw Abort(.conflict, reason: "Command admission is unavailable")
                 }
+                switch resource {
+                case .sandbox:
+                    try await SandboxActivityService.activate(id: resourceId, sessionID: id, on: req.db)
+                case .virtualMachine:
+                    try await VMExecSessionLimits.attach(id: id, on: req.db)
+                }
+                claimed = id
                 session = try manager.attachSession(
                     sessionId: sessionId,
                     resourceKind: resource.kind,
                     resourceId: resourceId.uuidString,
                     userId: userId,
                     websocket: ws,
+                    request: req,
                     reservedLease: reserved
                 )
                 // The session owns the slot now; it releases it on teardown.
                 reservedLease = nil
-                if resource.kind == .virtualMachine, let id = UUID(uuidString: sessionId) {
-                    do { try await VMExecSessionLimits.attach(id: id, on: req.db) } catch {
-                        await manager.endSession(
-                            sessionId: sessionId, outcome: .refused, reason: "Presence reservation expired")
-                        throw error
-                    }
-                }
+                await manager.unsharePendingSession(session)
             } catch {
                 reservedLease?.release()
                 // No start could be dispatched before attach succeeded. This
                 // process can release its own rejected claim; crash/reconnect
                 // without such proof retains unknown activity instead.
-                if let leaseID = activatedAdmission {
-                    try? await SandboxActivityService.end(id: resourceId, sessionID: leaseID, on: req.db)
+                if let claimed {
+                    switch resource {
+                    case .sandbox:
+                        try? await SandboxActivityService.end(id: resourceId, sessionID: claimed, on: req.db)
+                    case .virtualMachine:
+                        try? await VMExecSessionLimits.remove(id: claimed, on: req.db)
+                    }
                 }
                 let rejectionStatus = Self.attachRejectionStatus(for: error)
                 req.logger.warning(
@@ -260,8 +312,10 @@ struct GuestExecWebSocketController: RouteCollection {
             // last respectively — so a browser that disconnects while attach
             // setup is still in flight cannot make the close overtake the
             // start on the agent socket and orphan the exec process. Errors
-            // are still handled per event.
+            // are still handled per event. What the client sends waits in
+            // `input`, which is bounded; the pump only hears that there is some.
             let (events, eventContinuation) = AsyncStream.makeStream(of: SessionEvent.self)
+            let input = ExecInputQueue(admission: req.application.interactiveSessionAdmission)
             Task {
                 // Whether the start message reached the agent: a close only
                 // needs sending for a session the agent may have spawned.
@@ -274,31 +328,29 @@ struct GuestExecWebSocketController: RouteCollection {
                             started = true
                         } catch {
                             req.logger.error("Failed to start guest exec on agent: \(error)")
-                            await manager.endSession(
-                                sessionId: sessionId,
-                                outcome: .refused,
-                                reason: "Could not dispatch exec start: \(error.localizedDescription)")
+                            await manager.startFailed(sessionId: sessionId, error)
                             try? await ws.send(
                                 #"{"type":"error","message":"Failed to start exec session on agent"}"#)
                             try? await ws.close(code: .unexpectedServerError)
                         }
-                    case .input(let data):
-                        do {
-                            try await manager.routeInput(sessionId: sessionId, data: data)
-                        } catch {
-                            req.logger.error("Failed to route exec input to agent: \(error)")
-                        }
-                    case .resize(let rows, let cols):
-                        do {
-                            try await manager.routeResize(sessionId: sessionId, rows: rows, cols: cols)
-                        } catch {
-                            req.logger.error("Failed to route exec resize to agent: \(error)")
-                        }
-                    case .stdinEOF:
-                        do {
-                            try await manager.routeInput(sessionId: sessionId, data: nil, eof: true)
-                        } catch {
-                            req.logger.error("Failed to route exec stdin EOF to agent: \(error)")
+                    case .input:
+                        while let item = input.next() {
+                            do {
+                                switch item {
+                                case .data(let data):
+                                    try await manager.routeInput(sessionId: sessionId, data: data)
+                                case .resize(let rows, let cols):
+                                    try await manager.routeResize(sessionId: sessionId, rows: rows, cols: cols)
+                                case .eof:
+                                    try await manager.routeInput(sessionId: sessionId, data: nil, eof: true)
+                                }
+                            } catch {
+                                req.logger.error("Failed to route exec input to agent: \(error)")
+                                // Later input would arrive with a hole before it.
+                                input.close()
+                                manager.requestTermination(
+                                    sessionId: sessionId, reason: "The connection to the agent was lost")
+                            }
                         }
                     case .terminate(let reason):
                         if started {
@@ -324,13 +376,26 @@ struct GuestExecWebSocketController: RouteCollection {
                             reason: "browser disconnected")
                     }
                 }
+                input.close()
             }
 
             // The start is the pump's first event — enqueued before the frame
             // handlers exist, so no input/resize/close can precede it.
             eventContinuation.yield(.start)
             manager.setTerminationHandler(sessionId: sessionId) { reason in
+                input.close()
                 eventContinuation.yield(.terminate(reason))
+            }
+
+            let received: @Sendable (ExecInputQueue.Admission) -> Void = { admission in
+                manager.noteActivity(sessionId: sessionId)
+                switch admission {
+                case .wake: eventContinuation.yield(.input)
+                case .queued: break
+                case .overflow:
+                    manager.requestTermination(
+                        sessionId: sessionId, reason: "Session closed: input arrived faster than the agent takes it")
+                }
             }
 
             // WebSocketKit's frame-callback setters are loop-bound
@@ -341,9 +406,7 @@ struct GuestExecWebSocketController: RouteCollection {
             ws.eventLoop.execute {
                 // Binary frames are stdin bytes for the exec process.
                 ws.onBinary { _, buffer in
-                    manager.noteActivity(sessionId: sessionId)
-                    let bytes = buffer.getBytes(at: 0, length: buffer.readableBytes) ?? []
-                    eventContinuation.yield(.input(Data(bytes)))
+                    received(input.append(Data(buffer.readableBytesView)))
                 }
 
                 // Text frames are JSON control messages. Unknown or malformed
@@ -351,11 +414,9 @@ struct GuestExecWebSocketController: RouteCollection {
                 ws.onText { _, text in
                     switch Self.decodeClientControlFrame(text) {
                     case .resize(let rows, let cols):
-                        manager.noteActivity(sessionId: sessionId)
-                        eventContinuation.yield(.resize(rows: rows, cols: cols))
+                        received(input.resize(rows: rows, cols: cols))
                     case .stdinEOF:
-                        manager.noteActivity(sessionId: sessionId)
-                        eventContinuation.yield(.stdinEOF)
+                        received(input.appendEOF())
                     case nil:
                         break
                     }
@@ -396,9 +457,8 @@ struct GuestExecWebSocketController: RouteCollection {
     /// browser frames, and the browser-disconnect teardown, in strict order.
     private enum SessionEvent: Sendable {
         case start
-        case input(Data)
-        case resize(rows: Int, cols: Int)
-        case stdinEOF
+        /// `ExecInputQueue` has something to send.
+        case input
         case browserClosed
         case terminate(String)
     }

@@ -134,7 +134,13 @@ enum SiteNetworkAuthority {
         at instant: ClusterInstant,
         offlineGrace: TimeInterval = controllerOfflineGrace
     ) -> ControllerFault? {
-        if let capability = capabilityFault(controller, at: instant) { return capability }
+        capabilityFault(controller, at: instant) ?? offlineFault(controller, at: instant, offlineGrace: offlineGrace)
+    }
+
+    /// The liveness half of `controllerFault`.
+    static func offlineFault(
+        _ controller: Agent, at instant: ClusterInstant, offlineGrace: TimeInterval = controllerOfflineGrace
+    ) -> ControllerFault? {
         guard let lastHeartbeat = controller.lastHeartbeat else { return .offline(staleFor: nil) }
         let staleFor = instant.date.timeIntervalSince(lastHeartbeat)
         guard staleFor >= 0 else { return .offline(staleFor: nil) }
@@ -315,7 +321,6 @@ enum SiteNetworkAuthority {
                     "strato.agent.id": .string(agentID.uuidString),
                     "site": .string(site.name),
                 ])
-            Telemetry.recordSiteNetworkControllerUp(site: site.name, up: true)
             return true
         } catch {
             logger.warning(
@@ -330,7 +335,7 @@ enum SiteNetworkAuthority {
     }
 
     /// Re-applies the designation bar to a *standing* controller at
-    /// registration, and reports the site's controller health either way.
+    /// registration.
     ///
     /// Every condition `SiteController.updateSite` enforces is a property of
     /// the agent's current registration, and agents re-register on every
@@ -358,12 +363,7 @@ enum SiteNetworkAuthority {
             else {
                 return false
             }
-            guard let fault = capabilityFault(agent, at: instant) else {
-                // A healthy controller re-registering is the signal that clears
-                // the alert the stale sweep raised when it went away.
-                Telemetry.recordSiteNetworkControllerUp(site: site.name, up: true)
-                return false
-            }
+            guard let fault = capabilityFault(agent, at: instant) else { return false }
 
             let eligiblePeers = try await Agent.query(on: db)
                 .filter(\.$site.$id == siteID)
@@ -371,7 +371,6 @@ enum SiteNetworkAuthority {
                 .all()
                 .filter { canAuthorTopology($0, at: instant) }
 
-            Telemetry.recordSiteNetworkControllerUp(site: site.name, up: false)
             logger.warning(
                 "Site network controller re-registered unable to author topology",
                 metadata: [

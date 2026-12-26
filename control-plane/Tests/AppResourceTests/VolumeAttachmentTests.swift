@@ -575,7 +575,7 @@ struct VolumeAttachmentTests {
 
             #expect(responses.first.status == .accepted)
             #expect(responses.second.status == .conflict)
-            #expect(responses.second.body.contains("Volume is already attached to a VM"))
+            #expect(responses.second.body.contains("This volume is being deleted"))
 
             let stored = try #require(try await Volume.find(volumeID, on: app.db))
             #expect(stored.$vm.id == nil)

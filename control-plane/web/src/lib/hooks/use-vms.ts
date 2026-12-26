@@ -23,6 +23,16 @@ export const useVM = hooks.useDetail;
 export const useVMSnapshots = hooks.useSnapshots;
 export const useInvalidateVMs = hooks.useInvalidate;
 
+/** What the CPU type of a project's VMs can be. It changes only as hosts join or leave. */
+export function useVMCPUTypes(projectId?: string) {
+  return useQuery({
+    queryKey: ["vm-cpu-types", projectId],
+    queryFn: ({ signal }) => vmsApi.cpuTypes(projectId!, signal),
+    enabled: !!projectId,
+    staleTime: 60_000,
+  });
+}
+
 /** Whether a move still holds the VM. Until it ends, other changes are refused. */
 export function isMoveActive(move: VMMigration): boolean {
   return !["succeeded", "failed", "cancelled"].includes(move.status);

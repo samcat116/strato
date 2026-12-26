@@ -127,19 +127,33 @@ extension FirecrackerSandboxRuntime {
     }
 
     func closeExec(sessionId: String) async {
-        guard let session = execSessions.removeValue(forKey: sessionId) else { return }
-        noteIdleActivity(sandboxId: session.sandboxId)
+        guard let session = execSessions[sessionId] else { return }
         logger.info(
             "Closing sandbox exec session",
             metadata: [
                 "strato.sandbox.id": .string(session.sandboxId), "strato.session.kind": .string("guest_exec"),
                 "strato.session.id": .string(sessionId),
             ])
-        // Closing the connection kills the exec process group guest-side and
-        // unblocks the reader, whose end-of-session callback finds the session
-        // already deregistered and stays silent — the closer needs no event.
+        // The closer speaks for the ending, so it gets no event.
+        _ = await stopExec(sessionId: sessionId)
+    }
+
+    /// Kill a session's process group and wait until its reader has reported
+    /// everything it had received, so that whatever the caller says about the
+    /// ending comes after it.
+    ///
+    /// Returns nil when the session's own ending was reported instead: the
+    /// reader still found an exit code, or another caller was first.
+    private func stopExec(sessionId: String) async -> ExecSession? {
+        guard let session = execSessions[sessionId] else { return nil }
+        execSessions[sessionId]?.closing = true
+        // Kills the process group guest-side. The reader gets what had arrived
+        // before, then the end of the channel.
         await session.connection.close()
-        session.reader?.cancel()
+        await session.reader?.value
+        guard execSessions.removeValue(forKey: sessionId) != nil else { return nil }
+        noteIdleActivity(sandboxId: session.sandboxId)
+        return session
     }
 
     /// Terminal teardown of every live exec session of one sandbox (stop or
@@ -149,20 +163,118 @@ extension FirecrackerSandboxRuntime {
     func closeExecSessions(sandboxId: String, reason: String) async {
         sandboxes[sandboxId]?.execSweepEpoch += 1
         for (sessionId, session) in execSessions where session.sandboxId == sandboxId {
-            execSessions.removeValue(forKey: sessionId)
-            noteIdleActivity(sandboxId: sandboxId)
-            await session.connection.close()
-            session.reader?.cancel()
-            session.events(.closed(reason: reason))
+            await stopExec(sessionId: sessionId)?.events(.closed(reason: reason))
+        }
+        for (sessionId, entry) in guestStreams where entry.sandboxId == sandboxId {
+            await closeStream(sessionId: sessionId)
         }
     }
 
-    /// The reader's end-of-session callback: emits the terminal event unless
-    /// the session was already deregistered (an explicit `closeExec` or a
-    /// sandbox teardown, which speak for themselves).
+    // MARK: - Byte streams (STR-318)
+
+    func openStream(
+        sandboxId: String, sessionId: String, target: SandboxStreamTarget
+    ) async throws -> any GuestByteStream {
+        noteIdleActivity(sandboxId: sandboxId)
+        let activity = suspensionGuards[sandboxId, default: SandboxSuspensionGuard()].beginActivity()
+        defer {
+            suspensionGuards[sandboxId]?.endActivity(activity)
+            noteIdleActivity(sandboxId: sandboxId)
+        }
+        guard let managed = sandboxes[sandboxId] else {
+            throw SandboxRuntimeError.sandboxNotFound(sandboxId)
+        }
+        guard !checkpointing.contains(sandboxId), !suspending.contains(sandboxId) else {
+            throw SandboxRuntimeError.checkpointInProgress(sandboxId)
+        }
+        guard try loadSuspensionRecord(sandboxId: sandboxId)?.guestFence?.blocksWorkloadAdmission != true else {
+            throw SandboxSuspensionGuard.GateError.busy
+        }
+        let ledgerId =
+            managed.guestControlProtocolVersion == SandboxGuestControlProtocol.idlePolicyVersion
+            ? UUID(uuidString: sessionId) : nil
+        guard let request = Self.streamRequest(for: target, ledgerId: ledgerId) else {
+            throw SandboxStreamError(.unsupported)
+        }
+        // As in `startExec`: a stop or delete during the handshake must win.
+        let sweepEpoch = managed.execSweepEpoch
+        let connection = try await VsockConnection.connect(
+            udsPath: managed.vsockUdsPath, port: SandboxConfigDrive.defaultVsockPort,
+            timeout: Self.execConnectTimeout, framing: .lineThenBytes, logger: logger)
+        let stream = VsockGuestStream(connection)
+        do {
+            try await Self.startStream(request, nonce: managed.identityNonce, on: connection)
+            guard sandboxes[sandboxId]?.execSweepEpoch == sweepEpoch else {
+                throw SandboxRuntimeError.sandboxNotFound(
+                    "\(sandboxId) (stopped or deleted while the stream was opening)")
+            }
+        } catch {
+            await stream.close()
+            throw error
+        }
+        guestStreams[sessionId] = (sandboxId, stream)
+        return stream
+    }
+
+    func closeStream(sessionId: String) async {
+        guard let entry = guestStreams.removeValue(forKey: sessionId) else { return }
+        noteIdleActivity(sandboxId: entry.sandboxId)
+        await entry.stream.close()
+    }
+
+    private static func streamRequest(
+        for target: SandboxStreamTarget, ledgerId: UUID?
+    ) -> GuestControlProtocol.Request? {
+        switch target.kind {
+        case .port(let target):
+            guard let port = UInt16(exactly: target.port), port > 0 else { return nil }
+            return .connectPort(port, sessionId: ledgerId)
+        case .writeFiles(let target):
+            return .writeFiles(
+                path: target.path, archive: target.archive, mode: target.optionalMode, sessionId: ledgerId)
+        case .readFiles(let target): return .readFiles(path: target.path, sessionId: ledgerId)
+        case nil: return nil
+        }
+    }
+
+    /// Send the line that turns `connection` into a byte stream, and wait until
+    /// it is one.
+    static func startStream(
+        _ request: GuestControlProtocol.Request, nonce: String, on connection: VsockConnection
+    ) async throws {
+        try await connection.write(request.encodedLine())
+        guard let line = try await nextControlLine(on: connection, timeout: Self.execConnectTimeout) else {
+            throw GuestControlError.malformedResponse("guest closed before the stream started")
+        }
+        let response = try GuestControlProtocol.Response.decode(line: line)
+        guard response.nonce == nonce else {
+            throw GuestControlError.identityMismatch(expected: nonce, got: response.nonce)
+        }
+        switch response {
+        case .portConnected, .transferStarted: return
+        case .portUnavailable(_, .refused, _):
+            throw SandboxStreamError(.refused, "Nothing is listening on this port in the sandbox")
+        case .portUnavailable(_, .busy, let message): throw SandboxStreamError(.refused, message)
+        case .portUnavailable(_, .failed, let message): throw SandboxStreamError(.failed, message)
+        case .error:
+            // Only a guest that does not know the request answers like this.
+            throw SandboxStreamError(
+                .unsupported, "This sandbox was created before this feature existed. Create it again to use it.")
+        default: throw GuestControlError.malformedResponse("expected a stream, got \(response)")
+        }
+    }
+
+    /// The reader's end-of-session callback. Emits the terminal event, except
+    /// for a channel that ended because `stopExec` closed it: its caller speaks
+    /// for that. An exit code that arrived before is reported either way.
     func execSessionEnded(sessionId: String, terminal: SandboxExecEvent) async {
-        guard let session = execSessions.removeValue(forKey: sessionId) else { return }
+        guard let session = execSessions[sessionId] else { return }
+        if session.closing, case .closed = terminal { return }
+        execSessions.removeValue(forKey: sessionId)
         noteIdleActivity(sandboxId: session.sandboxId)
+        // Reported in the same step that removes the session, so that a close
+        // which finds no session is always answered after this.
+        session.events(terminal)
         await session.connection.close()
         logger.info(
             "Sandbox exec session ended",
@@ -171,7 +283,6 @@ extension FirecrackerSandboxRuntime {
                 "strato.session.kind": .string("guest_exec"), "strato.session.id": .string(sessionId),
                 "terminal": .string(String(describing: terminal)),
             ])
-        session.events(terminal)
     }
 
     /// Write the `exec` line and read until the guest confirms `exec_started`.
@@ -262,7 +373,7 @@ extension FirecrackerSandboxRuntime {
         // connections kills the exec process groups; the .closed events this
         // emits are dropped by the (dead) send path, which is fine — the
         // control plane tears its side down in its own agent-close handler.
-        let sandboxIds = Set(execSessions.values.map(\.sandboxId))
+        let sandboxIds = Set(execSessions.values.map(\.sandboxId)).union(guestStreams.values.map(\.sandboxId))
         for sandboxId in sandboxIds {
             await closeExecSessions(sandboxId: sandboxId, reason: "control plane disconnected")
         }

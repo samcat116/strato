@@ -12,7 +12,7 @@ const agent: Agent = {
     totalDisk: 500000, availableDisk: 400000, physicalFreeDisk: 400000,
   },
   hypervisors: [
-    { type: "qemu", available: true, accelerated: true, supportsSnapshots: true },
+    { type: "qemu", available: true, accelerated: true, supportsSnapshots: true, cpuTypes: ["x86-64-v2", "x86-64-v3", "EPYC-Rome"] },
     { type: "apple_virtualization", available: true, accelerated: true, supportsSnapshots: false },
     {
       type: "firecracker", available: false, accelerated: false,
@@ -27,11 +27,11 @@ const agent: Agent = {
 vi.mock("@/lib/hooks", () => ({
   useAgent: () => ({ data: agent, isLoading: false, error: null, refetch: vi.fn() }),
   useVMs: () => ({ data: [] }),
+  useSandboxes: () => ({ data: [] }),
 }));
 vi.mock("@/components/agents/agent-update-action", () => ({ AgentUpdateAction: () => null }));
-vi.mock("@/components/agents/agent-auto-update", () => ({ AgentAutoUpdateCard: () => null }));
-vi.mock("@/components/agents/agent-workload-safety", () => ({ AgentWorkloadSafetyCard: () => null }));
-vi.mock("@/components/agents/agent-host-info-card", () => ({ AgentHostInfoCard: () => null }));
+vi.mock("@/components/agents/agent-auto-update", () => ({ AgentAutoUpdate: () => null }));
+vi.mock("@/components/agents/agent-workload-safety", () => ({ AgentWorkloadSafety: () => null }));
 vi.mock("@/components/agents/agent-force-offline-action", () => ({ AgentForceOfflineAction: () => null }));
 vi.mock("@/components/agents/agent-remove-action", () => ({ AgentRemoveAction: () => null }));
 vi.mock("@/components/agents/agent-renew-credentials-action", () => ({ AgentRenewCredentialsAction: () => null }));
@@ -49,5 +49,11 @@ describe("AgentDetailPage", () => {
     expect(screen.getByText("QEMU snapshots")).toBeVisible();
     expect(screen.queryByText("Firecracker snapshots")).toBeNull();
     expect(screen.getByRole("heading", { name: "Node 1" })).toBeVisible();
+  });
+
+  it("lists the portable CPU types and leaves out the many models", () => {
+    render(<AgentDetailPage agentId={agent.id} />);
+
+    expect(screen.getByText("x86-64-v2, x86-64-v3")).toBeVisible();
   });
 });

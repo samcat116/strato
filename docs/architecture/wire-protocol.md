@@ -58,6 +58,14 @@ observed status needs no capability. The first such capability is
 IDs and the `firecracker_placement` and `sandbox_placement` capabilities on
 heartbeats. Registration precedes the agreement, so it never carries them.
 `node-dependency/site-uplink-v1` (STR-434) does the same for `site_uplink`.
+`storage/ceph-image-base-v1` (STR-160) says the agent can import and remove the
+stored images that Ceph volumes are cloned from. An agent without it is given
+none, and ignores a volume source's `image_base_volume_id`: it imports the image.
+`storage/ceph-live-clone-v1` (STR-12) says the agent clones a Ceph volume while a
+VM writes it. An agent without it would wait for that VM to be shut down, so the
+control plane refuses the clone instead.
+`storage/volume-restore-v1` (STR-12) says the agent applies a volume's `restore`.
+An agent without it ignores the field, so the control plane refuses the restore.
 `network/uplink-addresses-v1` (STR-425) says the agent applies a network's
 `uplink_address` fields. An agent without it ignores them, so the control plane
 reports the shared address as such instead of the assigned one.
@@ -73,6 +81,15 @@ hosts of a peered site, and `network/bgp-site-v1` (STR-448) says it announces th
 site's addresses and `announced_networks` upstream at a BGP site. A host whose
 agent lacks the one that its site needs can't join the site through the API, and
 is never a gateway host there.
+`storage/ceph-cluster-v4` (STR-157, STR-158, STR-159) says the agent takes part in the Ceph
+cluster that Strato runs at its site: it follows `ceph_cluster`, reports the same
+field, and may report the `ceph_cluster` dependency with its `ceph_cluster_host`
+capability. Version 2 added hosts, disks and projects, version 3 taking disks and hosts out and
+upgrades, and version 4 a pool with one copy (`replica_count` 1) that can get three
+later. `storage/ceph-observer-v1` (STR-158) says it can look at a cluster that
+an operator connected, as `ceph_observer` asks. The control plane sends each field
+only to agents that have its capability, and `ceph_observer`, which carries a
+keyring, only to one agent of the site.
 `workload/vm-guest-identity-v1` (STR-172) says the agent acts on a VM's
 `guest_identity_enabled`: it adds the vsock device and delivers the identity
 daemon's installer. An agent without it would ignore the field and boot a VM with
@@ -144,6 +161,7 @@ application-facing names. By direction:
 | `desired_state` | The authoritative `DesiredStateMessage` sync (see below) |
 | `console_connect`, `console_disconnect`, `console_data` | Console session control and input. `console_connect.stream` picks the serial console (default) or the VNC framebuffer (v23+) |
 | `guest_exec_start`, `guest_exec_input`, `guest_exec_resize`, `guest_exec_close` | Exec into a VM or sandbox; start carries `resourceKind` and `resourceId` (v44+) plus required `sessionKind` (`interactive` or `recorded`, v56+) |
+| `sandbox_stream_open`, `sandbox_stream_data`, `sandbox_stream_window`, `sandbox_stream_close` | A byte stream to something inside a sandbox, such as a TCP port ([below](#sandbox-streams-str-318)) |
 | `guest_exec_recorded_ack` | Retires one terminal recorded-session snapshot after the control plane durably commits or deliberately discards its outcome |
 
 Everything the control plane sends is now the sync, live byte-stream control,
@@ -159,18 +177,41 @@ v34 no `vm_reboot`, `vm_restore` or `sandbox_restore` either.
 | Message | Purpose |
 |---|---|
 | `agent_register` | Handshake: hostname, version, capabilities, resources, hypervisor support, architecture/OS, `sandboxCapable`, `sandboxNetworkingCapable`, `metadataServiceCapable`, protocol offer |
-| `agent_heartbeat` | Periodic resource usage, host telemetry, and counts of how the guests' certificates are doing |
+| `agent_heartbeat` | Periodic resource usage, host telemetry, counts of how the guests' certificates are doing, and the host's network ports |
 | `agent_unregister` | Graceful disconnect with a reason |
 | `observed_state` | Level-triggered `ObservedStateReport`: VM/sandbox observed state, resources, agent-update status, optional per-VM `guestInfo` from qga (issue #563), and optional per-VM balloon `memoryStats` (issue #567, incl. `balloonActualBytes` at v19) |
 | `vm_log`, `sandbox_log` | Log lines destined for Loki |
 | `console_connected`, `console_disconnected`, `console_data` | Console session lifecycle and output |
 | `guest_exec_started`, `guest_exec_output`, `guest_exec_exit`, `guest_exec_closed` | Guest exec stream events |
+| `sandbox_stream_opened`, `sandbox_stream_data`, `sandbox_stream_window`, `sandbox_stream_close` | The agent's side of a sandbox stream |
 | `guest_exec_recorded_state` | Full bounded stdout/stderr and running, exited, or closed state for a recorded session; running inventory and terminal outcomes are re-offered after registration |
 
 Nothing in the agent → control plane direction is a generic *reply*.
 `success` and `error` travel control plane → agent only, unsolicited and
 uncorrelated (STR-152); the agent stopped sending them entirely at the same
 change.
+
+### Sandbox streams (STR-318)
+
+An agent that offers `sandbox/streams-v1` can carry byte streams to targets
+inside its running sandboxes. The control plane picks a `sessionID` and sends
+`sandbox_stream_open` with the sandbox, the target (a oneof; `port` is a TCP
+port on the sandbox's loopback) and its receive window. The agent answers
+`sandbox_stream_opened` with its own window once the target is connected, or
+`sandbox_stream_close`.
+
+Then either side sends `sandbox_stream_data`, never more bytes than the other
+has allowed. A receiver allows more with `sandbox_stream_window` as its reader
+takes bytes. `end` on a data message ends that direction only.
+
+`sandbox_stream_close` ends the stream. Only the reason `finished` means that
+everything was delivered; every other one (`refused`, `unavailable`,
+`unsupported`, `failed`, `cancelled`) is an error, and so is losing the
+socket. Streams do not survive a reconnect. `FlowControlledStream` in
+StratoShared implements the windows for both ends.
+
+A new kind of target needs a capability of its own, because an agent that does
+not know it refuses the message.
 
 ### Recorded exec reconnect state (STR-260, wire v56)
 
@@ -273,6 +314,12 @@ of one fact cannot disagree; the volume lane is authoritative for realizing an
 attachment, and `VMSpec.volumes` is the boot-time convenience that rebuilds the
 same disk set.
 
+`restore` (STR-12) is a volume's edge nonce: a `DesiredRestore` of a count and the
+snapshot to put the data back to. The agent restores when the count is higher
+than the one stored beside the data, and reports the stored one as
+`restore_generation`. A report without the wanted count doesn't satisfy the
+volume's generation. See [storage.md](storage.md#restoring-a-volume-from-a-snapshot).
+
 `ObservedVolumeState` reports presence, the agent-chosen `DiskAttachment`, the
 volume's actual `sizeBytes` (v38+), the VM attachment, and the usual convergence
 quartet. The control plane persists that disk attachment without interpreting
@@ -314,7 +361,12 @@ until the next level-triggered pass.
 `DesiredSnapshotExport` is the placement fact: "this artifact should also exist
 in the control plane's object store". The agent converges it by streaming each
 artifact to an upload slot; the byte transfer beneath stays a transport concern
-(`SnapshotArtifactTransfer`), exactly as console and exec streams do. Dropping
+(`SnapshotArtifactTransfer`), exactly as console and exec streams do. A volume
+snapshot's export has no slots, because the number of files is not known before:
+it names only the snapshot to compare with, and the agent uploads to
+`/agent/volume-snapshots/:id/exports/:attempt` (`VolumeSnapshotExportRoutes`).
+A volume to be made from an export carries the export's ID as its source, and
+the agent reads the files from `/agent/volumes/:id/source`. Dropping
 the field plans nothing — withdrawing an exported copy is the control plane's
 own object-store bookkeeping, not a teardown the agent can perform.
 
@@ -492,7 +544,9 @@ The rest of the package is vocabulary used on both sides:
 - **`VMSpec`** (`VMSpec.swift`) — the hypervisor-neutral machine description:
   CPU/memory/disk sizing, `BootSource` (`.disk(firmware:)` vs
   `.directKernel(kernel:initramfs:cmdline:)`), the `MachineProfile`
-  (`secureBoot`/`tpm`; nil decodes to `.default`, both off), `VolumeSpec`, dual-stack
+  (`secureBoot`/`tpm`; nil decodes to `.default`, both off), `cpuType`
+  (`VMCPUType`: `host`, a portable level or a QEMU model. The control plane always
+  sends it; without it an agent leaves an existing VM's CPU alone), `VolumeSpec`, dual-stack
   `NetworkSpec`, `ConsoleSpec`, SSH keys, create-time `metadataSource`
   (`iso`/`imds`, with missing durable manifests decoded as `iso`), and verbatim
   caller-supplied cloud-init `userData` (tolerantly decoded to nil from older

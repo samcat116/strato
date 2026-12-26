@@ -670,6 +670,8 @@ final class IAMAuthorizerBackstopTests {
         #expect(M.classify(path: "/api/users/register") == .isPublic)
         #expect(M.classify(path: "/organizations/\(id)/scim/v2/Users") == .isPublic)
         #expect(M.classify(path: "/api/projects/\(id)/images/\(id)/download") == .isPublic)
+        #expect(M.classify(path: "/agent/volume-snapshots/\(id)/exports/\(id)/parts/0") == .isPublic)
+        #expect(M.classify(path: "/agent/volumes/\(id)/source") == .isPublic)
         #expect(M.classify(path: "/api/sandboxes/\(id)/snapshots/\(id)/artifacts/rootfs") == .isPublic)
         #expect(M.classify(path: "/agent/desired-state") == .isPublic)
         #expect(M.classify(path: "/dns-export/zones") == .isPublic)
@@ -797,6 +799,9 @@ final class IAMAuthorizerBackstopTests {
         #expect(
             action("/api/sandboxes/\(id)/snapshots/\(id)", .DELETE, sandboxes)
                 == "sandbox:snapshot")
+        // A fork only reads its source; creating is checked on the project.
+        #expect(action("/api/sandboxes/\(id)/snapshots/\(id)/fork", .POST, sandboxes) == "sandbox:read")
+        #expect(action("/api/sandboxes/\(id)/snapshots/\(id)/restore", .POST, sandboxes) == "sandbox:snapshot")
         #expect(action("/api/vms/\(id)", .DELETE, vms) == "vm:delete")
         #expect(action("/api/sandboxes/\(id)", .DELETE, sandboxes) == "sandbox:delete")
     }

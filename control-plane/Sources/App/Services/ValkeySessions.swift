@@ -6,9 +6,10 @@ import Vapor
 /// the write-back and expiry policy can be exercised without a live Valkey
 /// (the `.testing` environment has none and uses Fluent sessions).
 protocol SessionStore: Sendable {
-    /// Read a session payload and slide its expiry in the same round trip.
+    /// Read a session payload and slide its expiry in the same round trip, or
+    /// leave the expiry alone when `ttl` is `nil`.
     /// Returns `nil` for an unknown or expired session.
-    func read(_ key: String, refreshingTTL ttl: Int) async throws -> ByteBuffer?
+    func read(_ key: String, refreshingTTL ttl: Int?) async throws -> ByteBuffer?
 
     /// Store a session payload, (re)setting its expiry.
     func write(_ key: String, value: ByteBuffer, ttl: Int) async throws
@@ -59,6 +60,13 @@ struct ValkeySessionDriver: SessionDriver {
             let data = try JSONDecoder().decode(SessionData.self, from: stored)
             request.persistedSession = PersistedSession(id: sessionID, data: data)
             return data
+        }
+    }
+
+    /// The session's data, without counting this as use of the session.
+    func peek(_ sessionID: SessionID) async throws -> SessionData? {
+        try await store.read(key(for: sessionID), refreshingTTL: nil).map {
+            try JSONDecoder().decode(SessionData.self, from: $0)
         }
     }
 
@@ -118,11 +126,9 @@ struct ValkeySessionStore: SessionStore {
     /// `GETEX key EX ttl`: the fetch and the sliding-expiry refresh in one round
     /// trip, so keeping a session alive costs nothing extra. Sessions written by
     /// the pre-TTL driver pick up an expiry the first time they're read.
-    func read(_ key: String, refreshingTTL ttl: Int) async throws -> ByteBuffer? {
-        guard let stored = try await client.getex(ValkeyKey(key), expiration: .seconds(ttl)) else {
-            return nil
-        }
-        return ByteBuffer(stored)
+    func read(_ key: String, refreshingTTL ttl: Int?) async throws -> ByteBuffer? {
+        guard let ttl else { return try await client.get(ValkeyKey(key)).map { ByteBuffer($0) } }
+        return try await client.getex(ValkeyKey(key), expiration: .seconds(ttl)).map { ByteBuffer($0) }
     }
 
     func write(_ key: String, value: ByteBuffer, ttl: Int) async throws {
@@ -172,6 +178,17 @@ extension Application.Sessions.Provider {
                 )
             }
         }
+    }
+}
+
+extension Application {
+    /// The data of a browser session outside a request of its own, or `nil`
+    /// once it has ended. Looking does not keep an idle session alive.
+    func peekSession(_ sessionID: SessionID) async throws -> SessionData? {
+        if let driver = sessions.driver as? ValkeySessionDriver { return try await driver.peek(sessionID) }
+        // Fluent sessions, which tests use, have no expiry to slide.
+        let request = Request(application: self, on: eventLoopGroup.any())
+        return try await sessions.driver.readSession(sessionID, for: request).get()
     }
 }
 

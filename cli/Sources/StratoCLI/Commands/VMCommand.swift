@@ -9,7 +9,8 @@ struct VMCommand: AsyncParsableCommand {
         abstract: "Manage virtual machines.",
         subcommands: [
             List.self, Get.self, Create.self, Delete.self,
-            GuestConfiguration.self, Start.self, Stop.self, Reboot.self, Pause.self, Resume.self,
+            CPUTypes.self, SetCPUType.self, GuestConfiguration.self, Start.self, Stop.self, Reboot.self, Pause.self,
+            Resume.self,
             Migrate.self, Migrations.self, CancelMigration.self, Exec.self, Run.self,
             RunResults.self,
         ],
@@ -62,6 +63,7 @@ struct VMCommand: AsyncParsableCommand {
                     table.addRow(["image", vm.image])
                     table.addRow(["project", vm.projectId ?? ""])
                     table.addRow(["cpu", String(vm.cpu)])
+                    table.addRow(["cpu type", vm.cpuType ?? "host"])
                     table.addRow(["memory", vm.memoryFormatted])
                     table.addRow(["disk", vm.diskFormatted])
                     table.addRow([
@@ -161,6 +163,13 @@ struct VMCommand: AsyncParsableCommand {
             help: "QEMU block mode for the boot volume: conservative, direct, or cached-shared.")
         var blockMode: String?
 
+        @Option(
+            name: .long,
+            help:
+                "CPU the guest sees: a portable level (x86-64-v2, x86-64-v3, x86-64-v4), a QEMU model such as EPYC-Milan, or host. `strato vm cpu-types` lists them."
+        )
+        var cpuType: String?
+
         @Flag(name: .long, help: "Return immediately instead of waiting for the operation.")
         var noWait = false
 
@@ -201,7 +210,7 @@ struct VMCommand: AsyncParsableCommand {
                             environment: environment, cpu: cpu, memory: memory, disk: disk,
                             networkId: network, sshPublicKey: sshPublicKey,
                             guestAgentEnabled: guestAgent, guestIdentityEnabled: guestIdentity,
-                            metadataSource: guestBootstrapSource))
+                            cpuType: cpuType, metadataSource: guestBootstrapSource))
                 ).accepted.body.json
                 try await handleMutation(
                     AcceptedMutation(id: accepted.mutationId), client: client, noWait: noWait,

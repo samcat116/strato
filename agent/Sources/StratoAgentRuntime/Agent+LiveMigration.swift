@@ -164,8 +164,10 @@ extension Agent: LiveMigrationHost {
         guard desired.hasVm, desired.vm.hypervisorType == .qemu, offer.entry.hypervisorType == .qemu else {
             throw LiveMigrationError.notEligible("only QEMU VMs can be live-migrated")
         }
-        let missing = HostCPUFeatures.missing(from: HostCPUFeatures.current(), neededBy: offer.cpuFeatures)
-        guard missing.isEmpty else { throw LiveMigrationError.missingCPUFeatures(missing) }
+        if try DomainMigrationXML.usesHostCPU(offer.domainXML) {
+            let missing = HostCPUFeatures.missing(from: HostCPUFeatures.current(), neededBy: offer.cpuFeatures)
+            guard missing.isEmpty else { throw LiveMigrationError.missingCPUFeatures(missing) }
+        }
         let libvirt = try requireLibvirt()
 
         let volumes = try await incomingVolumes(desired, running: offer.entry.spec)

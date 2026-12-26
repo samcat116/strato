@@ -218,10 +218,17 @@ extension Agent {
             }
         }
         defer { if let claim { capacityAdmissionLedger.release(claim) } }
-        try await runtime.restoreSandbox(
-            sandboxId: item.id, snapshotId: restore.snapshotID,
-            artifacts: restore.optionalArtifacts?.values, networkAttachments: attachments,
-            expectedGeneration: desired.generation)
+        do {
+            try await runtime.restoreSandbox(
+                sandboxId: item.id, snapshotId: restore.snapshotID,
+                artifacts: restore.optionalArtifacts?.values, networkAttachments: attachments,
+                expectedGeneration: desired.generation)
+        } catch {
+            if entry?.sandboxSuspension != nil {
+                await settleFailedRestore(sandboxId: item.id, runtime: runtime)
+            }
+            throw error
+        }
         if entry?.sandboxSuspension != nil {
             entry?.sandboxSuspension = try await runtime.suspensionRecord(sandboxId: item.id)
             if let entry { managedSandboxes[item.id] = entry }
@@ -505,16 +512,21 @@ extension Agent {
             guard persistManifest() else {
                 throw SandboxRuntimeError.snapshotIOFailed("could not persist restore reservations")
             }
-            let networks = currentSpec.hasNetwork ? [currentSpec.network] : []
-            let placement =
-                networks.isEmpty
-                ? NICPlacement.hostNamespace
-                : try sandboxNICPlacement(
-                    sandboxId: item.id, jailUID: manifestEntry?.jailUID, existingJail: true)
-            let attachments = try await networkOrchestrator.prepareAttachments(
-                vmId: item.id, networks: networks, placement: placement)
-            try await runtime.resumeSuspension(
-                sandboxId: item.id, networkAttachments: attachments, expectedGeneration: desired.generation)
+            do {
+                let networks = currentSpec.hasNetwork ? [currentSpec.network] : []
+                let placement =
+                    networks.isEmpty
+                    ? NICPlacement.hostNamespace
+                    : try sandboxNICPlacement(
+                        sandboxId: item.id, jailUID: manifestEntry?.jailUID, existingJail: true)
+                let attachments = try await networkOrchestrator.prepareAttachments(
+                    vmId: item.id, networks: networks, placement: placement)
+                try await runtime.resumeSuspension(
+                    sandboxId: item.id, networkAttachments: attachments, expectedGeneration: desired.generation)
+            } catch {
+                await settleFailedRestore(sandboxId: item.id, runtime: runtime)
+                throw error
+            }
             manifestEntry?.sandboxSuspension = try await runtime.suspensionRecord(sandboxId: item.id)
             if let manifestEntry { managedSandboxes[item.id] = manifestEntry }
             guard persistManifest() else {
@@ -523,6 +535,28 @@ extension Agent {
         } else {
             try await runtime.bootSandbox(sandboxId: item.id)
         }
+    }
+
+    /// Puts the runtime's own record back in the manifest after a restore that
+    /// did not finish. The manifest says `restoring` before the restore starts,
+    /// so without this a sandbox that is still suspended would go on holding
+    /// guest memory, and would never be reported as suspended again. A record
+    /// that cannot be read leaves `restoring`, and its reservation, in place.
+    func settleFailedRestore(sandboxId: String, runtime: any SandboxRuntimeService) async {
+        do {
+            guard let record = try await runtime.suspensionRecord(sandboxId: sandboxId),
+                managedSandboxes[sandboxId] != nil
+            else { return }
+            managedSandboxes[sandboxId]?.sandboxSuspension = record
+        } catch {
+            logger.warning(
+                "Could not read the suspension record after a failed restore: \(error)",
+                metadata: ["strato.sandbox.id": .string(sandboxId)])
+            return
+        }
+        // persistManifest logs its own failure, and the older reservation left
+        // on disk is the larger one.
+        _ = persistManifest()
     }
 
     func sandboxReconcileDelete(_ item: ReconcileWorkItem) async throws {
@@ -796,6 +830,12 @@ extension Agent {
         // Read last: a phase that settled while the lists above were being read
         // is then reported no earlier than what it says about them.
         report.migrations.values = await liveMigrations?.observed ?? []
+        if agreement.capabilities.contains(AgentProtocolCompatibility.cephCluster) {
+            report.optionalCephCluster = await cephCluster?.observed
+        }
+        if agreement.capabilities.contains(AgentProtocolCompatibility.cephObserver) {
+            report.optionalCephObserver = await cephObserver?.observed
+        }
         // A newer report started while this one was assembling — which is
         // exactly what happens when this one overran its budget and was
         // abandoned. Sending now would apply stale observations on top of
@@ -890,17 +930,12 @@ extension Agent {
                     exitCode = await runtime.exitCode(sandboxId: sandboxId)
                 }
             }
-            let record = managedSandboxes[sandboxId]?.sandboxSuspension
-            let evidence = record.flatMap { record -> SandboxSuspensionEvidence? in
-                guard record.checkpoint?.hasValidShape == true else { return nil }
-                return SandboxSuspensionEvidence(
-                    checkpointId: record.snapshotId, generation: record.generation,
-                    storageBytes: max(record.checkpointBytes, record.storageReservationBytes ?? 0),
-                    vmmDestroyed: record.phase == .suspended, verified: true,
-                    restoreDurationMilliseconds: record.lastRestoreMillis)
-            }
             let estimate = try? await sandboxRuntime?.suspensionStorageEstimate(sandboxId: sandboxId)
+            // Facts first: the record must be at least as new as the generation
+            // its evidence is reported for.
             let facts = await reconciler.facts(for: sandboxId, kind: .sandbox)
+            let record = managedSandboxes[sandboxId]?.sandboxSuspension
+            let evidence = record?.evidence(appliedGeneration: facts.observedGeneration)
             observed.append(
                 ObservedSandboxState(
                     sandboxId: uuid,
@@ -1145,7 +1180,8 @@ extension Agent {
                         ? .inactive(
                             requestedMode: desiredVolumeStates[volumeId]?.blockMode ?? .conservative)
                         : appliedPolicies[volumeId],
-                    ioObservedRate: facts.ioObservedRate
+                    ioObservedRate: facts.ioObservedRate,
+                    restoreGeneration: facts.restoredGeneration
                 ))
             reported.insert(volumeId)
         }

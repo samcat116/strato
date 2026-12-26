@@ -14,10 +14,14 @@ export {
   useCephCluster,
   useRegisterCephCluster,
   useUpdateCephCluster,
+  useCreateManagedCephCluster,
+  useCephClusterOperation,
   useDeleteCephCluster,
+  useUpdateStorageController,
   useCephProjectAccess,
   useConfigureCephProjectAccess,
   useDeleteCephProjectAccess,
+  useGrantManagedCephAccess,
   useProjectStoragePools,
 } from "./use-ceph-storage";
 export {

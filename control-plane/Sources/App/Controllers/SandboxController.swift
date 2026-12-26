@@ -24,6 +24,10 @@ struct SandboxController: RouteCollection {
             sandbox.get("status", use: status)
             sandbox.get("operations", use: listOperations)
             sandbox.post("exec", use: exec)
+            sandbox.post("exec", "run", use: runExec)
+            // Handlers live in SandboxFileController.swift.
+            sandbox.on(.PUT, "files", body: .stream, use: uploadFiles)
+            sandbox.get("files", use: downloadFiles)
             // Snapshots / checkpoint-resume (issue #426); handlers live in
             // SandboxSnapshotController.swift.
             sandbox.post("snapshots", use: createSnapshot).supportsIdempotency()
@@ -31,6 +35,7 @@ struct SandboxController: RouteCollection {
             sandbox.group("snapshots", ":snapshotID") { snapshot in
                 snapshot.delete(use: deleteSnapshot).supportsIdempotency()
                 snapshot.post("restore", use: restoreSnapshot).supportsIdempotency()
+                snapshot.post("fork", use: forkSnapshot).supportsIdempotency()
                 // Snapshot mobility (issue #428); handlers live in
                 // SandboxSnapshotTransferController.swift. The artifact
                 // routes are signed agent routes (streamed bodies, no
@@ -354,6 +359,7 @@ struct SandboxController: RouteCollection {
         let user = try req.requireActingUser("Mutating a sandbox")
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:start")
 
+        try sandbox.requireNotTerminating()
         guard sandbox.canStart else {
             throw Abort(
                 .badRequest, reason: "Sandbox cannot be started in current state: \(sandbox.status.protocolValue)")
@@ -375,6 +381,7 @@ struct SandboxController: RouteCollection {
         let user = try req.requireActingUser("Mutating a sandbox")
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:stop")
 
+        try sandbox.requireNotTerminating()
         guard sandbox.canStop else {
             throw Abort(
                 .badRequest, reason: "Sandbox cannot be stopped in current state: \(sandbox.status.protocolValue)")
@@ -411,6 +418,7 @@ struct SandboxController: RouteCollection {
         let user = try req.requireActingUser("Mutating a sandbox")
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:restart")
 
+        try sandbox.requireNotTerminating()
         guard sandbox.isRunning else {
             throw Abort(
                 .badRequest,
@@ -444,18 +452,84 @@ struct SandboxController: RouteCollection {
     /// sandbox. Returns `201 Created` with the session id and the WebSocket
     /// attach path; the actual exec starts when the browser attaches.
     ///
-    /// Exec is relayed over the agent's WebSocket, so it requires the
-    /// control-plane replica that holds the agent socket (console parity;
-    /// the single-replica limitation is documented in
-    /// `docs/architecture/sandboxes.md`).
+    /// Any control-plane replica can serve the mint and the attach (STR-316).
     func exec(req: Request) async throws -> Response {
-        let user = try req.requireActingUser("Mutating a sandbox")
+        let session: GuestExecSessionManager.PendingExecSession
+        switch try await admitExec(try req.content.decode(GuestExecRequest.self), route: "exec", on: req) {
+        case .waking(let response): return response
+        case .admitted(let admitted): session = admitted
+        }
+        await req.guestExecSessionManager.sharePendingSession(session)
 
-        let execRequest = try req.content.decode(GuestExecRequest.self)
+        let response = Response(status: .created)
+        try response.content.encode(
+            GuestExecSessionResponse(
+                sessionId: session.sessionId,
+                websocketPath: "/api/sandboxes/\(session.resourceId)/exec/\(session.sessionId)/attach",
+                expiresAt: session.expiresAt,
+                outputMode: session.outputMode
+            ))
+        return response
+    }
+
+    /// `POST /api/sandboxes/:id/exec/run`: run a command to its end and return
+    /// its output and exit code (STR-315).
+    ///
+    /// Too much output or too much time is an answer, not an error: the caller
+    /// gets what the command printed, with `truncated` or `timedOut` set.
+    func runExec(req: Request) async throws -> Response {
+        let run = try req.content.decode(GuestExecRunRequest.self)
+        try run.validate()
+        let session: GuestExecSessionManager.PendingExecSession
+        switch try await admitExec(run.session, route: "exec/run", on: req) {
+        case .waking(let response): return response
+        case .admitted(let admitted): session = admitted
+        }
+
+        let result: GuestExecSessionManager.RunResult
+        do {
+            result = try await req.guestExecSessionManager.run(
+                session, timeout: .seconds(run.timeoutSeconds ?? GuestExecRunRequest.defaultTimeoutSeconds),
+                outputLimit: run.maxOutputBytes ?? GuestExecRunRequest.maxOutputBytes)
+        } catch GuestExecSessionError.capacityExceeded {
+            throw Abort(
+                .serviceUnavailable, reason: GuestExecSessionError.capacityExceeded.localizedDescription)
+        } catch GuestExecSessionManager.RunError.notStarted(let reason) {
+            throw Abort(.badGateway, reason: "The command did not start: \(reason)")
+        } catch GuestExecSessionManager.RunError.interrupted(let reason) {
+            throw Abort(.badGateway, reason: "The command may have run, but its result was lost: \(reason)")
+        }
+
+        let response = Response(status: .ok)
+        try response.content.encode(
+            GuestExecRunResponse(
+                sessionId: session.sessionId,
+                stdout: String(decoding: result.output.stdout, as: UTF8.self),
+                stderr: String(decoding: result.output.stderr, as: UTF8.self),
+                exitCode: result.exitCode, truncated: result.output.truncated, timedOut: result.exitCode == nil))
+        return response
+    }
+
+    private enum ExecAdmission {
+        case admitted(GuestExecSessionManager.PendingExecSession)
+        /// The sandbox was suspended. It is waking up, and the caller retries.
+        case waking(Response)
+    }
+
+    /// Check that the caller may run this command in this sandbox now, and
+    /// reserve the sandbox's activity for it. Every way to exec goes through here.
+    private func admitExec(
+        _ execRequest: GuestExecRequest, route: String, on req: Request
+    ) async throws -> ExecAdmission {
+        let user = try req.requireActingUser("Mutating a sandbox")
         try execRequest.validate()
 
         let sandbox = try await fetchSandboxWithAction(req: req, action: "sandbox:exec")
         let sandboxID = try sandbox.requireID()
+        let env = sandbox.execEnvironment(overlaying: execRequest.env)
+        try Validate.guestExecFrame(
+            command: execRequest.command, env: env, workingDir: execRequest.workingDir,
+            tty: execRequest.tty ?? false, rows: execRequest.rows, cols: execRequest.cols)
 
         if sandbox.status == .suspended || sandbox.desiredStatus == .suspended {
             let accepted = try await req.resourceMutation.accept(
@@ -467,7 +541,7 @@ struct SandboxController: RouteCollection {
             }
             // No session is minted until a healthy restored guest is observed.
             // The existing accepted-mutation contract provides a durable retry point.
-            return try await Self.acceptedResponse(for: sandbox, accepted, on: req)
+            return .waking(try await Self.acceptedResponse(for: sandbox, accepted, on: req))
         }
         guard sandbox.isRunning else {
             throw Abort(
@@ -485,45 +559,37 @@ struct SandboxController: RouteCollection {
             throw Abort(.internalServerError, reason: "Agent not found for sandbox")
         }
 
-        // Exec frames flow over the agent's WebSocket, which only this
-        // process can write to. If another replica holds the socket the
-        // client must retry against that replica (console parity).
-        guard req.application.websocketManager.getConnection(agentKey: agent.identity.key) != nil else {
+        // Any replica can serve this: `AgentSessionRelay` reaches the agent
+        // through whichever one holds its socket.
+        guard await req.application.agentSessionRelay.canReach(agentKey: agent.identity.key) else {
             throw Abort(
-                .serviceUnavailable,
-                reason:
-                    "Agent '\(agent.name)' is not connected to this control-plane replica; exec requires the replica holding the agent socket"
-            )
+                .serviceUnavailable, reason: "Agent '\(agent.name)' is not connected to the control plane")
         }
 
         let sessionID = UUID()
         let admittedAt = try await SandboxActivityService.admitPending(
             id: sandboxID, sessionID: sessionID, agentID: agentId, agentKey: agent.identity.key, on: req.db)
-        let session = req.guestExecSessionManager.createPendingSession(
-            sessionId: sessionID.uuidString,
-            resourceKind: .sandbox,
-            resourceId: sandboxID.uuidString,
-            agentKey: agent.identity.key,
-            userId: try user.requireID().uuidString,
-            command: execRequest.command,
-            env: execRequest.env,
-            workingDir: execRequest.workingDir,
-            tty: execRequest.tty ?? false,
-            rows: execRequest.rows,
-            cols: execRequest.cols,
-            outputMode: execRequest.outputMode ?? .raw,
-            now: admittedAt
-        )
-
-        let response = Response(status: .created)
-        try response.content.encode(
-            GuestExecSessionResponse(
-                sessionId: session.sessionId,
-                websocketPath: "/api/sandboxes/\(sandboxID.uuidString)/exec/\(session.sessionId)/attach",
-                expiresAt: session.expiresAt,
-                outputMode: session.outputMode
+        let auditContext = GuestExecutionAudit.makeContext(
+            resource: .sandbox, resourceID: sandboxID, projectID: sandbox.$project.id,
+            correlationID: sessionID.uuidString, argv: execRequest.command, on: req)
+        await req.audit.recordFailOpen(GuestExecutionAudit.makeExecRequestedRecord(auditContext, route: route))
+        return .admitted(
+            req.guestExecSessionManager.createPendingSession(
+                sessionId: sessionID.uuidString,
+                resourceKind: .sandbox,
+                resourceId: sandboxID.uuidString,
+                agentKey: agent.identity.key,
+                userId: try user.requireID().uuidString,
+                command: execRequest.command,
+                env: env,
+                workingDir: execRequest.workingDir,
+                tty: execRequest.tty ?? false,
+                rows: execRequest.rows,
+                cols: execRequest.cols,
+                outputMode: execRequest.outputMode ?? .raw,
+                auditContext: auditContext,
+                now: admittedAt
             ))
-        return response
     }
 
     // MARK: - Delete

@@ -10,6 +10,7 @@ import type {
   GuestExecRequest,
   GuestExecSession,
   CreateVMRequest,
+  VMCPUTypes,
   PatchVMMetadataRequest,
   UpdateVMRequest,
   AcceptedMutation,
@@ -55,6 +56,11 @@ export const vmsApi = {
 
   create(data: CreateVMRequest, idempotencyKey?: string): Promise<AcceptedMutation<VM>> {
     return api.post<AcceptedMutation<VM>>("/api/vms", data, undefined, idempotencyKey);
+  },
+
+  /** The CPU types a project's hosts can run, and what its new VMs get by default. */
+  cpuTypes(projectId: string, signal?: AbortSignal): Promise<VMCPUTypes> {
+    return api.get<VMCPUTypes>("/api/vm-cpu-types", { project_id: projectId }, signal);
   },
 
   // Answers 202 only when a running VM has to converge on a new size; every

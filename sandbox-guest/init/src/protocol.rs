@@ -22,6 +22,13 @@
 //! * `stream_logs` — the connection becomes a dedicated **log follow
 //!   stream**: the guest replays retained workload stdio records from
 //!   `since_seq` and then follows new output forever as `log` lines.
+//! * `connect_port` — the connection is joined to a TCP server on the guest's
+//!   loopback interface: after `port_connected` it carries bytes to and from
+//!   that server, framed as in [`crate::stream_framing`], with no more JSON
+//!   either way. Answered with `port_unavailable` when there is no such server.
+//! * `write_files` / `read_files` — the connection becomes one **file
+//!   transfer**: after `transfer_started` it carries what [`crate::files`]
+//!   describes, framed as in [`crate::stream_framing`].
 //!
 //! All stdio payloads (`data` fields) are standard base64 so arbitrary bytes
 //! survive the JSON framing.
@@ -74,6 +81,11 @@ pub const CONTROL_PROTOCOL_VERSION: u32 = 4;
 /// the version as "this guest may be handed credentials", which is what makes
 /// it hold back forks of its checkpoints.
 pub const IDENTITY_PROTOCOL_VERSION: u32 = 6;
+/// Listed in `pong` by a guest that serves [`Request::ConnectPort`].
+pub const CONNECT_PORT_CAPABILITY: &str = "connect_port";
+/// Listed in `pong` by a guest that serves [`Request::WriteFiles`] and
+/// [`Request::ReadFiles`].
+pub const FILE_TRANSFER_CAPABILITY: &str = "file_transfer";
 pub const GUEST_CONFIG_CAPABILITY: &str = "guest_config_convergence";
 
 /// Default for [`Request::Exec`]'s `tty` when the host omits it.
@@ -159,6 +171,39 @@ pub enum Request {
         /// evicted from the ring buffer are silently skipped (delivery starts
         /// at the oldest retained).
         since_seq: u64,
+    },
+    /// Join this connection to a TCP server listening inside the guest
+    /// (STR-318). Must be the first request on the connection, and the host
+    /// waits for [`Response::PortConnected`] before it sends anything else.
+    ConnectPort {
+        port: std::num::NonZeroU16,
+        /// Names the connection in the idle policy's ledger, like an exec
+        /// session.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+    },
+    /// Receive one file, or a tar archive to unpack into a directory (STR-314).
+    /// Must be the first request on the connection, and the host waits for
+    /// [`Response::TransferStarted`] before it sends the bytes.
+    WriteFiles {
+        /// Absolute path of the file, or of the directory to unpack into.
+        path: String,
+        format: TransferFormat,
+        /// Permission bits for a single file. Absent keeps those of a file
+        /// already there, and means 0644 for a new one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode: Option<u32>,
+        /// Names the connection in the idle policy's ledger, like an exec
+        /// session.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+    },
+    /// Send one file as it is, or a directory's contents as a tar archive.
+    /// Otherwise like [`Request::WriteFiles`].
+    ReadFiles {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
     },
     /// Set the guest's realtime clock (v3, issue #426). Sent by the host
     /// right after restoring the guest from a snapshot, whose wall clock
@@ -252,6 +297,64 @@ pub enum Request {
     },
 }
 
+/// What the bytes of a file transfer are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransferFormat {
+    /// The contents of one file.
+    File,
+    /// An uncompressed tar archive of a directory's contents.
+    Tar,
+}
+
+/// Why a file transfer failed, for the host to turn into an HTTP status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransferErrorCode {
+    /// The path is not absolute, or is otherwise unusable.
+    InvalidPath,
+    NotFound,
+    /// The workload's user may not do this.
+    PermissionDenied,
+    /// What is at the path is of the wrong kind, such as a directory where a
+    /// file was to be written.
+    Conflict,
+    /// The uploaded archive is damaged, or would write outside its directory.
+    InvalidArchive,
+    NoSpace,
+    /// The guest takes no transfers at the moment.
+    Unavailable,
+    Failed,
+}
+
+/// The guest's answer to a file transfer: one JSON line at the start of the
+/// bytes it sends after [`Response::TransferStarted`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum TransferReply {
+    /// The rest of the stream is the file or archive that was asked for.
+    Content {
+        format: TransferFormat,
+        /// Size of the file, or of all files in the archive together. Absent
+        /// if the file does not say.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size: Option<u64>,
+        /// Permission bits of the file or directory.
+        mode: u32,
+    },
+    /// The upload is in place. Sent after the last byte was received.
+    Stored {
+        /// Files, directories and links.
+        entries: u64,
+    },
+    /// Nothing was sent, or the upload stopped. This can come before the host
+    /// has sent everything.
+    Failed {
+        code: TransferErrorCode,
+        message: String,
+    },
+}
+
 /// The workload's lifecycle state as observed by the guest agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -266,6 +369,18 @@ pub enum WorkloadState {
     /// deliberately has no workload; it is waiting to be snapshotted, or —
     /// after a restore — for a `launch` request.
     Held,
+}
+
+/// Why [`Request::ConnectPort`] did not reach a server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PortFailure {
+    /// Nothing listens on the port.
+    Refused,
+    /// The guest already has as many connections open as it allows.
+    Busy,
+    /// Anything else; the message says what.
+    Failed,
 }
 
 /// A control response sent guest → host.
@@ -355,6 +470,21 @@ pub enum Response {
     /// Reply to [`Request::SetIdentityChannel`]. After a close, no identity
     /// connection is left in either direction.
     IdentityChannel { nonce: String, enabled: bool },
+    /// Reply to [`Request::WriteFiles`] and [`Request::ReadFiles`]: what
+    /// follows on the connection, in both directions, is framed as in
+    /// [`crate::stream_framing`]. The guest's side starts with a
+    /// [`TransferReply`].
+    TransferStarted { nonce: String },
+    /// Reply to [`Request::ConnectPort`]: what follows on the connection,
+    /// in both directions, is framed as in [`crate::stream_framing`].
+    PortConnected { nonce: String },
+    /// Reply to [`Request::ConnectPort`]; the guest closes the connection
+    /// after sending it.
+    PortUnavailable {
+        nonce: String,
+        reason: PortFailure,
+        message: String,
+    },
     /// The request could not be decoded, is not valid for the connection's
     /// role, or the exec spawn failed.
     Error { nonce: String, message: String },
@@ -378,10 +508,13 @@ impl Response {
             | Response::Launched { nonce }
             | Response::Reidentified { nonce }
             | Response::IdentityChannel { nonce, .. }
+            | Response::PortConnected { nonce }
+            | Response::PortUnavailable { nonce, .. }
             | Response::IdleError { nonce, .. }
             | Response::IdleActivity { nonce, .. }
             | Response::IdleFence { nonce, .. }
             | Response::GuestConfigState { nonce, .. }
+            | Response::TransferStarted { nonce }
             | Response::Error { nonce, .. } => nonce,
         }
     }
@@ -486,6 +619,82 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn connect_port_matches_host_contract() {
+        let request = decode_request(r#"{"type":"connect_port","port":3000}"#).unwrap();
+        assert_eq!(
+            request,
+            Request::ConnectPort {
+                port: 3000.try_into().unwrap(),
+                session_id: None
+            }
+        );
+        for port in ["0", "65536", "-1"] {
+            assert!(
+                decode_request(&format!(r#"{{"type":"connect_port","port":{port}}}"#)).is_err()
+            );
+        }
+        assert_eq!(
+            encode_line(&Response::PortConnected { nonce: "n".into() }),
+            "{\"type\":\"port_connected\",\"nonce\":\"n\"}\n"
+        );
+        assert_eq!(
+            encode_line(&Response::PortUnavailable {
+                nonce: "n".into(),
+                reason: PortFailure::Refused,
+                message: "m".into()
+            }),
+            "{\"type\":\"port_unavailable\",\"nonce\":\"n\",\"reason\":\"refused\",\"message\":\"m\"}\n"
+        );
+    }
+
+    #[test]
+    fn file_transfers_match_host_contract() {
+        let request =
+            decode_request(r#"{"type":"write_files","path":"/a","format":"tar"}"#).unwrap();
+        assert_eq!(
+            request,
+            Request::WriteFiles {
+                path: "/a".into(),
+                format: TransferFormat::Tar,
+                mode: None,
+                session_id: None
+            }
+        );
+        let request = decode_request(r#"{"type":"read_files","path":"/a","session_id":"s"}"#);
+        assert_eq!(
+            request.unwrap(),
+            Request::ReadFiles {
+                path: "/a".into(),
+                session_id: Some("s".into())
+            }
+        );
+        assert_eq!(
+            encode_line(&Response::TransferStarted { nonce: "n".into() }),
+            "{\"type\":\"transfer_started\",\"nonce\":\"n\"}\n"
+        );
+        let replies = [
+            TransferReply::Content {
+                format: TransferFormat::File,
+                size: Some(3),
+                mode: 0o644,
+            },
+            TransferReply::Stored { entries: 2 },
+            TransferReply::Failed {
+                code: TransferErrorCode::NoSpace,
+                message: "m".into(),
+            },
+        ];
+        assert_eq!(
+            replies.map(|reply| encode_line(&reply)),
+            [
+                "{\"type\":\"content\",\"format\":\"file\",\"size\":3,\"mode\":420}\n",
+                "{\"type\":\"stored\",\"entries\":2}\n",
+                "{\"type\":\"failed\",\"code\":\"no_space\",\"message\":\"m\"}\n",
+            ]
+        );
     }
 
     #[test]

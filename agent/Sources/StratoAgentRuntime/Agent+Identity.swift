@@ -260,6 +260,9 @@ extension Agent {
                 .qemu(libvirtUsable: versioned.contains { $0.type == .qemu && $0.available }))
             let liveMigrationEndpoint = await refreshLiveMigrationEndpoint(
                 qemuAvailable: versioned.contains { $0.type == .qemu && $0.available })
+            let cpuTypes =
+                versioned.contains { $0.type == .qemu && $0.available }
+                ? await libvirtService?.supportedCPUTypes() : nil
             hypervisors = versioned.map { support in
                 guard support.type == .qemu else { return support }
                 return HypervisorSupport(
@@ -273,7 +276,8 @@ extension Agent {
                     supportsVolumeIOLimits: true,
                     version: support.version,
                     supportsLiveMigration: liveMigrationEndpoint != nil,
-                    liveMigrationEndpoint: liveMigrationEndpoint
+                    liveMigrationEndpoint: liveMigrationEndpoint,
+                    cpuTypes: cpuTypes
                 )
             }
         }
@@ -710,7 +714,9 @@ extension Agent {
                 supportsVsock: type == .qemu ? true : nil,
                 // The mock has no framework bounds; host capacity still limits placement.
                 minimumMemoryBytes: type == .appleVirtualization ? 1 << 20 : nil,
-                maximumMemoryBytes: type == .appleVirtualization ? Int64.max : nil
+                maximumMemoryBytes: type == .appleVirtualization ? Int64.max : nil,
+                cpuTypes: type == .qemu && CPUArchitecture.current == .x86_64
+                    ? VMCPUType.PortableLevel.allCases.map(\.rawValue) : nil
             )
         }
     }

@@ -9,7 +9,10 @@
 //!   serve many requests, exactly as v1 did;
 //! * `exec` — a dedicated exec session (see [`super::exec`]);
 //! * `stream_logs` — a dedicated workload-log follow stream (see
-//!   [`super::logs`]).
+//!   [`super::logs`]);
+//! * `connect_port` — bytes to and from a server on the guest's loopback
+//!   interface (see [`strato_sandbox_init::port_forwarder`]);
+//! * `write_files` / `read_files` — one file transfer (see [`super::files`]).
 //!
 //! Status is read from a shared [`SharedStatus`] the reaper updates, so a
 //! `get_status` after the workload has ended returns its exit code. The
@@ -31,12 +34,14 @@ use strato_sandbox_init::config::{
 use strato_sandbox_init::identity_channel::WORKLOAD_API_SOCKET_PATH;
 use strato_sandbox_init::identity_forwarder::{dial_host, Forwarder};
 use strato_sandbox_init::logbuf::LogBuffer;
+use strato_sandbox_init::port_forwarder::PortConnections;
 use strato_sandbox_init::protocol::{
-    decode_base64, decode_request, encode_line, read_request_line, Request, Response,
-    WorkloadState, IDENTITY_PROTOCOL_VERSION,
+    decode_base64, decode_request, encode_line, read_request_line, PortFailure, Request, Response,
+    WorkloadState, CONNECT_PORT_CAPABILITY, FILE_TRANSFER_CAPABILITY, IDENTITY_PROTOCOL_VERSION,
 };
 
-use super::exec::{self, ExecRequest};
+use super::exec::{self, ExecRequest, IdleAdmission};
+use super::files;
 use super::logs;
 use super::reaper::{ChildRegistry, SharedWorkloadPid};
 
@@ -80,6 +85,8 @@ pub struct GuestState {
     pub hostname: Mutex<Option<String>>,
     /// The Workload API socket, while the host has it open (STR-170).
     pub identity: Mutex<Option<Forwarder>>,
+    /// Connections from the host to servers in the guest (STR-318).
+    pub ports: PortConnections,
 }
 
 /// Bind the guest vsock port and serve connections forever, one thread each.
@@ -118,6 +125,9 @@ pub fn serve(port: u32, state: Arc<GuestState>) -> Result<(), String> {
     }
 }
 
+/// A browser opens several port connections at the same moment.
+const LISTEN_BACKLOG: libc::c_int = 64;
+
 fn bind_listener(port: u32) -> Result<OwnedFd, String> {
     // SAFETY: standard socket(2)/bind(2)/listen(2) on AF_VSOCK.
     unsafe {
@@ -145,7 +155,7 @@ fn bind_listener(port: u32) -> Result<OwnedFd, String> {
                 std::io::Error::last_os_error()
             ));
         }
-        if libc::listen(owned.as_raw_fd(), 8) < 0 {
+        if libc::listen(owned.as_raw_fd(), LISTEN_BACKLOG) < 0 {
             return Err(format!(
                 "listen(vsock:{port}): {}",
                 std::io::Error::last_os_error()
@@ -216,6 +226,12 @@ fn handle_connection(conn: OwnedFd, state: &GuestState) -> std::io::Result<()> {
             logs::run_follow_stream(reader, writer, since_seq, &state.logs, current_nonce(state));
             Ok(())
         }
+        Ok(Request::ConnectPort { port, session_id }) => {
+            connect_port(reader, writer, port.get(), session_id, state)
+        }
+        Ok(req @ (Request::WriteFiles { .. } | Request::ReadFiles { .. })) => {
+            files::run_transfer(reader, writer, req, state)
+        }
         Ok(_) => {
             let resp = Response::Error {
                 nonce: current_nonce(state),
@@ -233,6 +249,33 @@ fn handle_connection(conn: OwnedFd, state: &GuestState) -> std::io::Result<()> {
             writer.flush()
         }
     }
+}
+
+/// Serve a `connect_port` connection until the host closes it.
+fn connect_port(
+    reader: BufReader<std::fs::File>,
+    mut writer: std::fs::File,
+    port: u16,
+    session_id: Option<String>,
+    state: &GuestState,
+) -> std::io::Result<()> {
+    let nonce = current_nonce(state);
+    // An idle-policy guest is suspended when nothing uses it, and an open
+    // connection is use.
+    let _admission = match IdleAdmission::new(state, session_id) {
+        Ok(admission) => admission,
+        Err(message) => {
+            let resp = Response::PortUnavailable {
+                nonce,
+                reason: PortFailure::Failed,
+                message,
+            };
+            return writer.write_all(encode_line(&resp).as_bytes());
+        }
+    };
+    state
+        .ports
+        .serve(reader, OwnedFd::from(writer), port, nonce)
 }
 
 /// v1-style request/response loop for control connections.
@@ -372,7 +415,10 @@ fn control_response(request: Request, state: &GuestState) -> Response {
                 } else {
                     IDENTITY_PROTOCOL_VERSION
                 },
-                capabilities: vec![],
+                capabilities: vec![
+                    CONNECT_PORT_CAPABILITY.to_string(),
+                    FILE_TRANSFER_CAPABILITY.to_string(),
+                ],
             }
         }
     }
@@ -417,7 +463,7 @@ fn set_identity_channel(state: &GuestState, enabled: bool) -> Result<(), String>
     Ok(())
 }
 
-fn current_nonce(state: &GuestState) -> String {
+pub(super) fn current_nonce(state: &GuestState) -> String {
     state.status.lock().expect("status poisoned").nonce.clone()
 }
 

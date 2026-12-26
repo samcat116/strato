@@ -27,6 +27,9 @@ actor AgentService {
     /// by agent ID. Its numbers are this replica's to forget, whoever notices
     /// that the agent is gone.
     var guestIdentityReportedAt: [String: ContinuousClock.Instant] = [:]
+    /// When an agent whose inventory gauges are exported here was last heard. By
+    /// agent name, like those gauges.
+    var inventoryHealthHeardAt: [String: ContinuousClock.Instant] = [:]
     static let presenceRefreshInterval: Duration =
         .seconds(Int64(CoordinationService.presenceTTLSeconds / 2))
 
@@ -86,6 +89,8 @@ actor AgentService {
         guard !isShutDown, !app.didShutdown else { return }
         await maintenance.start()
         startupTask = Task {
+            self.app.guestExecSessionManager.receiveRelayedSessions()
+            await self.app.agentSessionRelay.start()
             await self.app.replicaBridge.start(delegate: self)
         }
     }

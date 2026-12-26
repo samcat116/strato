@@ -78,6 +78,9 @@ public actor MockSandboxRuntime: SandboxRuntimeService {
         var events: @Sendable (SandboxExecEvent) -> Void
     }
     private var execSessions: [String: ExecSession] = [:]
+    private var byteStreams: [String: (sandboxId: String, stream: any GuestByteStream)] = [:]
+    /// Uploads by sandbox and path. An archive is kept as it is, not unpacked.
+    private var files: [String: [String: MockFileStream.Upload]] = [:]
 
     /// Tombstones for sessions that already ended (one-shot completion, EOF,
     /// close, or teardown), so a replayed `startExec` for a finished session
@@ -221,6 +224,10 @@ public actor MockSandboxRuntime: SandboxRuntimeService {
             execSessions.removeValue(forKey: sessionId)
             recordCompletedExecSession(sessionId)
             session.events(.closed(reason: execCloseReason))
+        }
+        for (sessionId, entry) in byteStreams where entry.sandboxId == sandboxId {
+            byteStreams.removeValue(forKey: sessionId)
+            Task { await entry.stream.close() }
         }
     }
 
@@ -433,6 +440,38 @@ public actor MockSandboxRuntime: SandboxRuntimeService {
         recordCompletedExecSession(sessionId)
     }
 
+    // MARK: - Byte streams
+
+    public func openStream(
+        sandboxId: String, sessionId: String, target: SandboxStreamTarget
+    ) async throws -> any GuestByteStream {
+        guard sandboxes[sandboxId]?.status == .running else {
+            throw SandboxRuntimeError.sandboxNotFound("\(sandboxId) (not running)")
+        }
+        let stream: any GuestByteStream
+        switch target.kind {
+        case .port(let target): stream = MockPortStream(port: target.port)
+        case .writeFiles(let target):
+            stream = MockFileStream { [weak self] contents in
+                let upload = MockFileStream.Upload(
+                    contents: contents, isArchive: target.archive, mode: target.optionalMode)
+                await self?.store(upload, at: target.path, in: sandboxId)
+            }
+        case .readFiles(let target): stream = MockFileStream(sending: files[sandboxId]?[target.path], from: target.path)
+        case nil: throw SandboxStreamError(.unsupported)
+        }
+        byteStreams[sessionId] = (sandboxId, stream)
+        return stream
+    }
+
+    private func store(_ upload: MockFileStream.Upload, at path: String, in sandboxId: String) {
+        files[sandboxId, default: [:]][path] = upload
+    }
+
+    public func closeStream(sessionId: String) async {
+        await byteStreams.removeValue(forKey: sessionId)?.stream.close()
+    }
+
     // MARK: - Control-plane connectivity
 
     public func controlPlaneDisconnected() async {
@@ -494,5 +533,107 @@ public actor MockSandboxRuntime: SandboxRuntimeService {
         let line = sandbox.logLinesEmitted + 1
         sandboxes[sandboxId]?.logLinesEmitted = line
         logHandler(sandboxId, "stdout", "simulated workload log line \(line)")
+    }
+}
+
+/// Every port of a mock sandbox is a small web server that answers the first
+/// thing it is sent and hangs up.
+private actor MockPortStream: GuestByteStream {
+    private var reply: Data?
+    private var waiting: CheckedContinuation<Void, Never>?
+    private var closed = false
+    private let port: UInt32
+
+    init(port: UInt32) {
+        self.port = port
+    }
+
+    func read() async throws -> Data? {
+        while reply == nil, !closed {
+            await withCheckedContinuation { waiting = $0 }
+        }
+        defer { reply = Data() }
+        return reply.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    func write(_ data: Data) async throws {
+        guard reply == nil else { return }
+        let body = "Simulated sandbox, port \(port)\n"
+        let head = [
+            "HTTP/1.1 200 OK", "Content-Type: text/plain", "Content-Length: \(body.utf8.count)", "Connection: close",
+        ]
+        reply = Data((head.joined(separator: "\r\n") + "\r\n\r\n" + body).utf8)
+        wake()
+    }
+
+    func endWriting() async throws {}
+
+    func close() async {
+        closed = true
+        wake()
+    }
+
+    private func wake() {
+        waiting?.resume()
+        waiting = nil
+    }
+}
+
+/// One transfer to or from a mock sandbox, which remembers what it was sent.
+private actor MockFileStream: GuestByteStream {
+    struct Upload {
+        let contents: Data
+        let isArchive: Bool
+        let mode: UInt32?
+    }
+
+    private var output: [Data] = []
+    private var ended = false
+    private var received = Data()
+    private var waiting: CheckedContinuation<Void, Never>?
+    private let store: (@Sendable (Data) async -> Void)?
+
+    init(store: @escaping @Sendable (Data) async -> Void) {
+        self.store = store
+    }
+
+    init(sending upload: Upload?, from path: String) {
+        store = nil
+        ended = true
+        if let upload {
+            let reply = SandboxFileTransferReply.content(
+                isArchive: upload.isArchive, size: UInt64(upload.contents.count), mode: upload.mode ?? 0o644)
+            output = [reply.encodedLine(), upload.contents]
+        } else {
+            output = [SandboxFileTransferReply.failed(.notFound, "\(path): no such file or directory").encodedLine()]
+        }
+    }
+
+    func read() async throws -> Data? {
+        while output.isEmpty, !ended {
+            await withCheckedContinuation { waiting = $0 }
+        }
+        return output.isEmpty ? nil : output.removeFirst()
+    }
+
+    func write(_ data: Data) async throws {
+        received.append(data)
+    }
+
+    func endWriting() async throws {
+        guard let store else { return }
+        await store(received)
+        output.append(SandboxFileTransferReply.stored(entries: 1).encodedLine())
+        finish()
+    }
+
+    func close() async {
+        finish()
+    }
+
+    private func finish() {
+        ended = true
+        waiting?.resume()
+        waiting = nil
     }
 }

@@ -137,6 +137,24 @@ struct VMSpecTests {
         #expect(resized.guestIdentityEnabled)
     }
 
+    @Test("The CPU type survives both encodings, and its absence is told apart from the host's own CPU")
+    func cpuType() throws {
+        func spec(_ type: VMCPUType?) -> VMSpec {
+            VMSpec(cpus: 1, memoryBytes: 268_435_456, boot: .disk(firmware: nil), cpuType: type)
+        }
+        for type in [VMCPUType.host, .portable(.v3), .model("EPYC-Milan")] {
+            #expect(try roundTrip(spec(type)).requestedCPUType == type)
+            #expect(try decodeJSON(VMSpec.self, from: encodeJSON(spec(type))).requestedCPUType == type)
+        }
+        #expect(!spec(nil).hasCpuType)
+        #expect(spec(nil).requestedCPUType == .host)
+        var unreadable = spec(nil)
+        unreadable.cpuType = "x86-64-v9"
+        #expect(unreadable.requestedCPUType == nil)
+        // A running guest keeps the CPU it booted with.
+        #expect(spec(.host).withSizing(from: spec(.portable(.v3))).requestedCPUType == .host)
+    }
+
     @Test func metadataSourceRoundTrips() throws {
         let spec = VMSpec(
             cpus: 1, memoryBytes: 268_435_456, boot: .disk(firmware: nil),

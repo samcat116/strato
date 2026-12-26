@@ -32,6 +32,11 @@ final class StorageDevice: Model, @unchecked Sendable {
     @Field(key: "device_path")
     var devicePath: String
 
+    /// A path that is made of the disk's own identifiers, so that it never leads
+    /// to another disk. It is what Ceph gets to see.
+    @OptionalField(key: "stable_path")
+    var stablePath: String?
+
     @Field(key: "size_bytes")
     var sizeBytes: Int64
 
@@ -59,6 +64,11 @@ final class StorageDevice: Model, @unchecked Sendable {
     @OptionalField(key: "osd_id")
     var osdId: Int?
 
+    /// When an operator replaced the disk because it was broken. It counts as
+    /// faulted until somebody wiped it.
+    @OptionalField(key: "failed_at")
+    var failedAt: Date?
+
     @Field(key: "present")
     var present: Bool
 
@@ -79,6 +89,7 @@ final class StorageDevice: Model, @unchecked Sendable {
         identityKind: StorageDeviceIdentityKind?,
         identityValue: String?,
         devicePath: String,
+        stablePath: String? = nil,
         sizeBytes: Int64,
         model: String? = nil,
         serial: String? = nil,
@@ -96,6 +107,7 @@ final class StorageDevice: Model, @unchecked Sendable {
         self.identityKind = identityKind?.protocolValue
         self.identityValue = identityValue
         self.devicePath = devicePath
+        self.stablePath = stablePath
         self.sizeBytes = sizeBytes
         self.model = model
         self.serial = serial

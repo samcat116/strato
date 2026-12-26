@@ -396,7 +396,7 @@ struct GuestControlProtocolHardeningTests {
             return nil
         case .status(let id, let nonce, _, let exitCode):
             return checkIdentity(id, "sandbox_id") ?? checkIdentity(nonce, "nonce") ?? checkExitCode(exitCode)
-        case .error(let nonce, let message):
+        case .error(let nonce, let message), .portUnavailable(let nonce, _, let message):
             return checkIdentity(nonce, "nonce")
                 ?? (message.utf8.count <= Limits.maxMessageBytes ? nil : "message is \(message.utf8.count) bytes")
         case .output(let nonce, let stream, let data):
@@ -408,7 +408,8 @@ struct GuestControlProtocolHardeningTests {
             if seq > Limits.maxLogSeq { return "seq \(seq)" }
             return checkStdio(stream, data)
         case .execStarted(let nonce), .logEof(let nonce), .clockSynced(let nonce),
-            .launched(let nonce), .reidentified(let nonce), .identityChannel(let nonce, _):
+            .launched(let nonce), .reidentified(let nonce), .identityChannel(let nonce, _),
+            .portConnected(let nonce), .transferStarted(let nonce):
             return checkIdentity(nonce, "nonce")
         }
     }
@@ -430,6 +431,9 @@ struct GuestControlProtocolHardeningTests {
         #"{"type":"log_eof","nonce":"n"}"#,
         #"{"type":"clock_synced","nonce":"n"}"#,
         #"{"type":"identity_channel","nonce":"n","enabled":true}"#,
+        #"{"type":"port_connected","nonce":"n"}"#,
+        #"{"type":"transfer_started","nonce":"n"}"#,
+        #"{"type":"port_unavailable","nonce":"n","reason":"refused","message":"connection refused"}"#,
         #"{"type":"launched","nonce":"n"}"#,
         #"{"type":"reidentified","nonce":"n"}"#,
     ]

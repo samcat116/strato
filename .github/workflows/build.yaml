@@ -40,6 +40,7 @@ jobs:
       compose_envoy: ${{ steps.filter.outputs.compose_envoy }}
       compose_file: ${{ steps.filter.outputs.compose_file }}
       compose_key_service: ${{ steps.filter.outputs.compose_key_service }}
+      compose_prometheus: ${{ steps.filter.outputs.compose_prometheus }}
       homebrew: ${{ steps.filter.outputs.homebrew }}
       workflow: ${{ steps.filter.outputs.workflow }}
       release_workflow: ${{ steps.filter.outputs.release_workflow }}
@@ -94,6 +95,9 @@ jobs:
             # What key-service-test.sh starts.
             compose_key_service:
               - 'deploy/compose/key-service/**'
+            # What prometheus-rules-test.sh starts and tests.
+            compose_prometheus:
+              - 'deploy/compose/{prometheus.yml,nginx.conf,prometheus/**,tests/prometheus/**}'
             # The Homebrew formula template. Its render/push scripts live under
             # .github/scripts, which `ci_scripts` already covers — the job below
             # gates on both.
@@ -135,7 +139,7 @@ jobs:
   install-script:
     name: Shell Scripts
     needs: changes
-    if: needs.changes.outputs.install_script == 'true' || needs.changes.outputs.compose_scripts == 'true' || needs.changes.outputs.compose_envoy == 'true' || needs.changes.outputs.compose_file == 'true' || needs.changes.outputs.compose_key_service == 'true' || needs.changes.outputs.docker_source_context == 'true' || needs.changes.outputs.workflow == 'true'
+    if: needs.changes.outputs.install_script == 'true' || needs.changes.outputs.compose_scripts == 'true' || needs.changes.outputs.compose_envoy == 'true' || needs.changes.outputs.compose_file == 'true' || needs.changes.outputs.compose_key_service == 'true' || needs.changes.outputs.compose_prometheus == 'true' || needs.changes.outputs.docker_source_context == 'true' || needs.changes.outputs.workflow == 'true'
     # These provision hypervisor hosts, edit /etc/libvirt/qemu.conf in place,
     # `rm -rf` VM state as root, and define the source-image context boundary;
     # their behavior is only reachable by running them. Cheap enough to keep
@@ -237,7 +241,7 @@ jobs:
   # bump's first-ever run (v0.1.1) was the first time any of it executed, and
   # it failed, after the release was already public.
   #
-  # This leg closes that: render the LAST STABLE RELEASE's real formula and run
+  # This leg closes that: render the LAST COMPLETE STABLE RELEASE's real formula and run
   # the same two scripts the release job runs, against real assets. A macOS
   # runner is required for brew and gives the macos-arm64 leg — the asset most
   # brew users install. Nothing is published; the push script is not called.
@@ -255,25 +259,37 @@ jobs:
       # Prereleases are skipped for the same reason the release job skips them:
       # the tap only ever carries stable versions, so an rc is not what this
       # should be proving against.
-      - name: Resolve the last stable release
+      - name: Resolve the last complete stable release
         id: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
-          tag="$(gh release list --exclude-drafts --exclude-pre-releases \
-            --limit 1 --json tagName --jq '.[0].tagName // empty')"
+          # The newest stable release that has every CLI file. A release whose
+          # build failed for one platform never reaches the tap, so there is no
+          # formula of it to install.
+          releases="$(gh release list --exclude-drafts --exclude-pre-releases \
+            --limit 10 --json tagName --jq '.[].tagName')"
+          tag=""
+          for candidate in $releases; do
+            assets="$(gh release view "$candidate" --json assets --jq '.assets[].name')"
+            missing=""
+            for platform in macos-arm64 linux-x86_64 linux-arm64; do
+              grep -qx "strato-cli-${platform}.tar.gz.sha256" <<< "$assets" \
+                || missing+=" ${platform}"
+            done
+            if [ -z "$missing" ]; then
+              tag="$candidate"
+              break
+            fi
+            echo "::warning::${candidate} has no CLI files for:${missing}; trying the release before it"
+          done
 
-          # Neither case is a failure: a repo with no stable release yet, or
-          # one whose latest predates the strato-cli-* assets (STR-45), has
-          # nothing to install. Warn rather than skip quietly — a permanently
-          # green job that tests nothing is worse than a visible gap.
+          # Not a failure: a repo with no such release yet has nothing to
+          # install. Warn rather than skip quietly — a permanently green job
+          # that tests nothing is worse than a visible gap.
           if [ -z "$tag" ]; then
-            echo "::warning::no stable release to smoke-test the formula against"
-          elif ! gh release view "$tag" --json assets --jq '.assets[].name' \
-              | grep -q '^strato-cli-.*\.tar\.gz\.sha256$'; then
-            echo "::warning::${tag} predates the strato-cli-* assets; skipping the install smoke test"
-            tag=""
+            echo "::warning::no complete stable release to smoke-test the formula against"
           fi
 
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"

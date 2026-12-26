@@ -452,7 +452,12 @@ struct OAuthController: RouteCollection {
         let userID = try user.requireID()
         let authorization = try await pendingAuthorization(req: req)
 
-        let approval = (try? req.content.decode(ApproveDeviceRequest.self)) ?? ApproveDeviceRequest(restriction: nil)
+        // The body is optional, but one that can't be read is refused: it may
+        // hold a narrowing, and approving without it would grant too much.
+        let approval =
+            (req.body.data?.readableBytes ?? 0) == 0
+            ? ApproveDeviceRequest(restriction: nil)
+            : try req.content.decode(ApproveDeviceRequest.self)
         // Narrowing only: the approver may hand out less than the client
         // asked for, never more. An approval that tried to widen a requested
         // restriction would let a hostile client's phrasing — "just read

@@ -148,6 +148,9 @@ The important ones to know when navigating `Services/`:
   contents (never stored); see [dns](./dns.md).
 - **`ConsoleSessionManager` / `GuestExecSessionManager`** — bridge frontend
   WebSockets to the agent socket for consoles and VM/sandbox guest exec.
+  Exec sessions reach an agent socket on another replica through
+  **`AgentSessionRelay`**; see
+  [multi-replica](./multi-replica.md#live-sessions-across-replicas).
   `ConsoleSessionManager` carries both of a VM's consoles: the serial console
   upgrades in one step (`GET /api/vms/:id/console`), while the graphics console
   (issue #566) is minted and attached in two — `POST /api/vms/:id/console/vnc`
@@ -233,6 +236,12 @@ There is **no double-submit `409`** on these verbs (STR-147). Desired state is
 level-triggered, so two overlapping writes leave the last one standing and the
 agent converges on it — which is what a user pressing "stop" during a slow
 start actually wants.
+
+A delete is the exception. Once one is accepted, every other mutation of that
+resource answers `409` and only another `DELETE` is accepted (STR-430).
+`accept` checks this under the row lock. Accepting a VM's delete also sets its
+boot volume to be removed, so a start that turned the VM back would leave it
+without a disk.
 
 Overlap is *serialized*, not merely tolerated. A route handler loads its
 resource before the request's transaction opens and later saves the whole row,

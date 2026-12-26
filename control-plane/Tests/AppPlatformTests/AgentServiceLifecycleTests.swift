@@ -112,10 +112,10 @@ final class AgentServiceLifecycleTests {
 
             try await heartbeat(health)
             let reportedAt = try #require(await app.agentService.guestIdentityReportedAt[agentID])
-            await app.agentService.forgetQuietGuestIdentityReports(
+            await app.agentService.forgetQuietAgentReports(
                 at: reportedAt + .seconds(60), factory: metrics)
             #expect(!metrics.recorders.isEmpty)
-            await app.agentService.forgetQuietGuestIdentityReports(
+            await app.agentService.forgetQuietAgentReports(
                 at: reportedAt + .seconds(61), factory: metrics)
             #expect(metrics.recorders.isEmpty)
             #expect(await app.agentService.guestIdentityReportedAt.isEmpty)
@@ -124,6 +124,50 @@ final class AgentServiceLifecycleTests {
             #expect(await app.agentService.guestIdentityReportedAt[agentID] != nil)
             try await heartbeat(nil)
             #expect(await app.agentService.guestIdentityReportedAt.isEmpty)
+        }
+    }
+
+    @Test("a replica that an agent has left forgets what the agent's inventory looked like")
+    func quietInventoryReports() async throws {
+        try await withTestApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let organization = try await builder.createOrganization(name: "Moved Host Org")
+            let agent = try await builder.createAgent(
+                named: "moved-host", status: .online,
+                organizationScope: .organization(try organization.requireID()))
+            let metrics = TestMetrics()
+            Telemetry.agentManifestUnreadable(agentName: agent.name, unreadable: true, factory: metrics)
+            Telemetry.agentObservedInventoryRefused(agentName: agent.name, refused: true, factory: metrics)
+            for reason in ObservedStateApplier.UnrecognizedOutcome().heldByReason.keys {
+                Telemetry.workloadClaimsHeld(agentName: agent.name, reason: reason, count: 1, factory: metrics)
+            }
+
+            try await app.agentService.beginObservedInventorySession(for: agent.identity.key)
+            let resources = AgentResources(
+                totalCPU: 8, availableCPU: 8, totalMemory: 1024, availableMemory: 1024,
+                totalDisk: 1024, availableDisk: 1024)
+            let report = ObservedStateReport(
+                agentId: try agent.requireID().uuidString, vms: [], resources: resources)
+            await app.agentService.applyObservedStateReport(
+                try MessageEnvelope(message: report), fromAgentKey: agent.identity.key)
+            let reportedAt = try #require(await app.agentService.inventoryHealthHeardAt[agent.name])
+
+            // Connected, but without another inventory report.
+            func heartbeat() async throws {
+                try await app.agentService.updateAgentHeartbeat(
+                    AgentHeartbeatMessage(agentId: try agent.requireID().uuidString, resources: resources),
+                    fromAgentKey: agent.identity.key)
+            }
+            try await heartbeat()
+            let heardAt = try #require(await app.agentService.inventoryHealthHeardAt[agent.name])
+            #expect(heardAt > reportedAt)
+
+            await app.agentService.forgetQuietAgentReports(at: heardAt + .seconds(60), factory: metrics)
+            #expect(metrics.recorders.count == 4)
+            await app.agentService.forgetQuietAgentReports(at: heardAt + .seconds(61), factory: metrics)
+            #expect(metrics.recorders.isEmpty)
+            try await heartbeat()
+            #expect(await app.agentService.inventoryHealthHeardAt.isEmpty)
         }
     }
 
@@ -145,6 +189,137 @@ final class AgentServiceLifecycleTests {
             try await OrgTrustDomain.retire(organizationID: domain.organizationID, on: app.db)
             await loop.recordGuestTrustBundles(factory: metrics)
             #expect(metrics.recorders.isEmpty)
+        }
+    }
+
+    @Test("every replica exports from the database which agents are up")
+    func agentPresenceMetrics() async throws {
+        try await withTestApp { app in
+            let now = Date()
+            let builder = TestDataBuilder(db: app.db)
+            let organization = try await builder.createOrganization(name: "Presence Org")
+            let scope = OrganizationScope.organization(try organization.requireID())
+            func agent(
+                _ name: String, trustDomain: String = "strato.local", status: AgentStatus = .online,
+                heartbeatAge: TimeInterval?
+            ) async throws -> Agent {
+                try await builder.createAgent(
+                    named: name, trustDomain: trustDomain, status: status,
+                    lastHeartbeat: heartbeatAge.map { now.addingTimeInterval(-$0) }, organizationScope: scope)
+            }
+            _ = try await agent("healthy", heartbeatAge: 10)
+            let deregistered = try await agent("lost-before-this-replica-started", status: .offline, heartbeatAge: 3600)
+            _ = try await agent("just-closed", status: .offline, heartbeatAge: 1)
+            _ = try await agent("silent", heartbeatAge: 61)
+            _ = try await agent("never-connected", status: .connecting, heartbeatAge: nil)
+            let forcedOffline = try await agent("forced-offline", heartbeatAge: 10)
+            forcedOffline.administrativelyOffline = true
+            try await forcedOffline.save(on: app.db)
+            _ = try await agent("same-name", trustDomain: "one.example", heartbeatAge: 10)
+            _ = try await agent("same-name", trustDomain: "two.example", status: .offline, heartbeatAge: 3600)
+
+            let loop = AgentMaintenanceLoop(app: app, interval: .seconds(3600))
+            let metrics = TestMetrics()
+            func exported() -> [String: Double] {
+                Dictionary(
+                    uniqueKeysWithValues: metrics.recorders.filter { $0.label == "strato_agent_up" }
+                        .map { ($0.dimensions[0].1, $0.lastValue ?? .nan) })
+            }
+            await loop.recordFleetState(at: .testing(now), factory: metrics)
+            #expect(
+                exported() == [
+                    "healthy": 1, "lost-before-this-replica-started": 0, "just-closed": 0, "silent": 0,
+                    "same-name": 0,
+                ])
+
+            let read = try metrics.expectGauge("strato_fleet_state_read_timestamp_seconds")
+            #expect(read.lastValue == now.timeIntervalSince1970)
+
+            // As another replica would.
+            try await deregistered.delete(on: app.db)
+            await loop.recordFleetState(at: .testing(now), factory: metrics)
+            #expect(exported()["lost-before-this-replica-started"] == nil)
+            #expect(exported().count == 4)
+        }
+    }
+
+    @Test("every replica exports from the database which sites have a working network controller")
+    func siteNetworkControllerMetrics() async throws {
+        try await withTestApp { app in
+            let now = Date()
+            let builder = TestDataBuilder(db: app.db)
+            let organization = try await builder.createOrganization(name: "Controller Org")
+            let scope = OrganizationScope.organization(try organization.requireID())
+            let ovn = NodeDependencyObservation(
+                id: .ovnOvs, role: .networking, desiredState: .required, ownership: .observeOnly,
+                supervisorState: .active, compatibility: .compatible, functionalState: .healthy, checkedAt: now,
+                lastHealthyAt: now, affectedCapabilities: [.overlayNetworking])
+            func site(
+                _ name: String, capability: NetworkCapability, status: AgentStatus = .online, designated: Bool = true
+            ) async throws -> Site {
+                let site = try await builder.createSite(name: name, organizationScope: scope)
+                let agent = try await builder.createAgent(
+                    named: "\(name)-host", status: status, networkCapability: capability,
+                    dependencyObservations: [ovn], dependencyObservationsReceivedAt: now,
+                    lastHeartbeat: now.addingTimeInterval(-10), siteID: try site.requireID(), organizationScope: scope)
+                if designated {
+                    site.$networkControllerAgent.id = try agent.requireID()
+                    try await site.save(on: app.db)
+                }
+                return site
+            }
+            let working = try await site("working", capability: .overlay)
+            _ = try await site("offline", capability: .overlay, status: .offline)
+            _ = try await site("incapable", capability: .userMode)
+            _ = try await site("undesignated", capability: .overlay, designated: false)
+            _ = try await site("without-overlay", capability: .userMode, designated: false)
+            _ = try await builder.createSite(name: "empty", organizationScope: scope)
+
+            let loop = AgentMaintenanceLoop(app: app, interval: .seconds(3600))
+            let metrics = TestMetrics()
+            func exported() -> [String: Double] {
+                Dictionary(
+                    uniqueKeysWithValues: metrics.recorders
+                        .filter { $0.label == "strato_site_network_controller_up" }
+                        .map { ($0.dimensions[0].1, $0.lastValue ?? .nan) })
+            }
+            await loop.recordFleetState(at: .testing(now), factory: metrics)
+            #expect(exported() == ["working": 1, "offline": 0, "incapable": 0, "undesignated": 0])
+
+            // As another replica would.
+            try await Agent.query(on: app.db).filter(\.$site.$id == working.requireID()).delete()
+            try await working.delete(on: app.db)
+            await loop.recordFleetState(at: .testing(now), factory: metrics)
+            #expect(exported() == ["offline": 0, "incapable": 0, "undesignated": 0])
+        }
+    }
+
+    @Test("only the DNS zones that are on for outside clients are counted")
+    func inboundDNSZoneMetrics() async throws {
+        try await withTestApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let user = try await builder.createUser()
+            let organization = try await builder.createOrganization(name: "DNS Org")
+            let project = try await builder.createProject(
+                name: "DNS Project", description: "", organization: organization)
+            let outside = DNSZone(
+                name: "outside.internal", projectID: try project.requireID(), createdByID: try user.requireID())
+            outside.inboundEnabled = true
+            try await outside.save(on: app.db)
+            try await DNSZone(
+                name: "inside.internal", projectID: project.requireID(), createdByID: user.requireID()
+            ).save(on: app.db)
+
+            let loop = AgentMaintenanceLoop(app: app, interval: .seconds(3600))
+            let metrics = TestMetrics()
+            await loop.recordFleetState(at: .testing(Date()), factory: metrics)
+            let zones = try metrics.expectGauge("strato_dns_inbound_zones")
+            #expect(zones.lastValue == 1)
+
+            outside.inboundEnabled = false
+            try await outside.save(on: app.db)
+            await loop.recordFleetState(at: .testing(Date()), factory: metrics)
+            #expect(zones.lastValue == 0)
         }
     }
 

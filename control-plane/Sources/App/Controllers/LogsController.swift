@@ -32,22 +32,44 @@ struct LogsController: RouteCollection {
     /// GET /api/sandboxes/:sandboxID/logs
     /// Query a sandbox's workload stdout/stderr from Loki (issue #423),
     /// mirroring the VM logs endpoint.
+    ///
+    /// `source=exec` returns what commands run in the sandbox read and printed
+    /// instead (STR-320). That takes `sandbox:exec`: someone who may only look at
+    /// a sandbox never saw this output before it was recorded.
     @Sendable
     func getSandboxLogs(req: Request) async throws -> [LogEntry] {
         _ = try req.auth.require(User.self)
         guard let id = req.parameters.get("sandboxID").flatMap(UUID.init(uuidString:)) else {
             throw Abort(.badRequest, reason: "Invalid sandbox ID")
         }
+        let source: SandboxLogSource
+        if let raw = req.query[String.self, at: "source"] {
+            guard let parsed = SandboxLogSource(rawValue: raw) else {
+                throw Abort(.badRequest, reason: "source must be 'workload' or 'exec'")
+            }
+            source = parsed
+        } else {
+            source = .workload
+        }
+        var sessionID: UUID?
+        if let raw = req.query[String.self, at: "sessionId"] {
+            guard source == .exec, let parsed = UUID(uuidString: raw) else {
+                throw Abort(.badRequest, reason: "sessionId must be a UUID, and needs source=exec")
+            }
+            sessionID = parsed
+        }
         _ = try await req.authorizedSandbox(id, action: "sandbox:read")
+        if source == .exec { _ = try await req.authorizedSandbox(id, action: "sandbox:exec") }
         let queryID = UUID()
         try await SandboxActivityService.admitLogQuery(id: id, queryID: queryID, on: req.db)
         do {
             let result = try await queryLogs(
                 req: req, parameter: "sandboxID", invalidReason: "Invalid sandbox ID",
                 authorize: { _ in },
-                query: { id, start, end, limit, direction in
+                query: { [sessionID] _, start, end, limit, direction in
                     try await req.lokiService.querySandboxLogs(
-                        sandboxId: id, start: start, end: end, limit: limit, direction: direction)
+                        sandboxId: id.uuidString, source: source, sessionID: sessionID, start: start, end: end,
+                        limit: limit, direction: direction)
                 })
             try await SandboxActivityService.end(id: id, sessionID: queryID, on: req.db)
             return result
@@ -81,11 +103,18 @@ struct LogsController: RouteCollection {
             return []
         }
 
-        let limit = try req.intQuery("limit", default: 100, in: 1...1000)
+        let limit = try req.intQuery("limit", default: 100, in: 1...LokiService.maxQueryEntries)
         let directionStr = req.query[String.self, at: "direction"] ?? "backward"
         let direction = QueryDirection(rawValue: directionStr) ?? .backward
-        let start = req.query[Double.self, at: "start"].map(Date.init(timeIntervalSince1970:))
-        let end = req.query[Double.self, at: "end"].map(Date.init(timeIntervalSince1970:))
+        let (start, end) = (try time("start"), try time("end"))
+
+        func time(_ name: String) throws -> Date? {
+            guard let time = req.query[Double.self, at: name] else { return nil }
+            guard LokiService.queryableTime.contains(time) else {
+                throw Abort(.badRequest, reason: "'\(name)' must be a Unix timestamp in seconds")
+            }
+            return Date(timeIntervalSince1970: time)
+        }
 
         do {
             return try await query(idString, start, end, limit, direction)

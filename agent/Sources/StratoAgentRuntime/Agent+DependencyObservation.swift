@@ -109,6 +109,7 @@ extension Agent {
                         return .healthy
                     }))
             registry.append(contentsOf: hostRuntimeDependencyModules())
+            registry.append(startCephCluster(systemd: systemd))
             #endif
 
             if effectiveNetworkMode == .ovn {
@@ -238,6 +239,7 @@ extension Agent {
             // registered as repair-capable receives no lifecycle authority here.
             await dependencyManager.refresh()
             await refreshUplinkFacts()
+            await refreshNetworkPorts()
         }
     }
 
@@ -252,5 +254,17 @@ extension Agent {
             // Sorted, or the same addresses could look like a change.
             hostAddresses = Set(addresses.map(\.cidr)).sorted()
         }
+    }
+
+    private func refreshNetworkPorts() async {
+        let use = effectiveNetworkMode == .ovn ? await networkService?.hostNetworkUse() : nil
+        let probe = networkPortProbe
+        // The reads are synchronous, and a driver can take its time to answer.
+        let (ports, next) = await Task.detached(priority: .utility) {
+            var probe = probe
+            return (probe.sample(use: use), probe)
+        }.value
+        networkPortProbe = next
+        if let ports { networkPorts = ports }
     }
 }

@@ -73,21 +73,25 @@ struct VolumeStatusTests {
         #expect(volume(desired: .absent).canResize == false)
     }
 
-    /// Cloning and snapshotting both require settled bytes, but only cloning can
-    /// safely admit a stopped attachment: its copy holds the source VM lane.
+    /// Cloning and snapshotting both require settled bytes. In a local pool only
+    /// cloning can safely admit a stopped attachment: its copy holds the source VM lane.
     /// A snapshot capture holds no lane, so the VM could start mid-copy and
-    /// tear it; snapshotting remains detach-only.
-    @Test("Reading verbs require settled bytes and snapshots require detachment")
+    /// tear it; snapshotting remains detach-only there.
+    @Test("Reading verbs require settled bytes and local snapshots require detachment")
     func readingVerbsRequireBytesAtRest() {
         #expect(volume().canClone)
-        #expect(volume().canSnapshot)
+        #expect(volume().canSnapshot(in: .local))
 
         let converging = volume(status: .creating, generation: 2, observedGeneration: 1)
         #expect(converging.canClone == false)
-        #expect(converging.canSnapshot == false)
+        #expect(converging.canSnapshot(in: .local) == false)
 
         #expect(volume(attachedTo: UUID(), status: .attached).canClone)
-        #expect(volume(attachedTo: UUID(), status: .attached).canSnapshot == false)
+        #expect(volume(attachedTo: UUID(), status: .attached).canSnapshot(in: .local) == false)
+
+        // An RBD snapshot freezes one moment under a writing guest (STR-12).
+        #expect(volume(attachedTo: UUID(), status: .attached).canSnapshot(in: .ceph))
+        #expect(converging.canSnapshot(in: .ceph) == false)
     }
 
     @Test("bytesAtRest needs the generation caught up and a resting status")
@@ -130,7 +134,7 @@ struct VolumeStatusTests {
         // of the pre-resize volume is a perfectly good point-in-time copy.
         let failed = volume(generation: 3, observedGeneration: 3, failedGeneration: 3)
         #expect(failed.bytesAtRest)
-        #expect(failed.canSnapshot)
+        #expect(failed.canSnapshot(in: .local))
         #expect(failed.canClone)
     }
 

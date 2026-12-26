@@ -223,6 +223,8 @@ Useful flags (`--help` lists them all):
   uses, and grants strato-agent access to every SVID in the node's SPIRE cache.
   [Certificates for VMs and sandboxes](/deployment/guest-identity) don't need it.
 - `--no-telemetry` — skip the host telemetry stack
+- `--ceph-cluster` — also install what the host needs to run a part of the site's
+  [Ceph cluster](/deployment/ceph): cephadm, Podman, LVM2, chrony and an SSH server
 - `--uplink-link`, `--uplink-loopback`, `--uplink-loopback6` and
   `--uplink-as-number` — set up a [host with only routed links](#hosts-with-only-routed-links)
 
@@ -801,7 +803,8 @@ are in a Ceph pool. The two agents talk to each other directly:
   It defaults to the OVN encapsulation IP and port 16510.
 - `live_migration = false` takes a host out of consideration. It is on by
   default.
-- Both hosts need the same CPU model, because VMs run with the host's own.
+- Both hosts need a CPU from the same vendor, and the target has to offer the
+  VM's [CPU type](/guide/cpu-types). A VM of type `host` needs the same CPU model.
 
 Move a VM from its page, or with `strato vm migrate <vm> [--to <agent>]`. The
 role `operator` allows it (`vm:migrate`); naming a target also takes
@@ -909,6 +912,7 @@ Control-plane environment reference:
 | `KEY_SERVICE_ADDRESS`, `KEY_SERVICE_SECRET`, `KEY_SERVICE_CA_CERT_PATH` | The [key service](/deployment/key-service) that signs guest certificates. Compose and the Helm chart set these. | unset (certificates can't be turned on) |
 | `GUEST_CERTIFICATE_TTL` | Lifetime of a VM's certificate in seconds, 300 to 86400. Hosts renew at half of it. | `3600` |
 | `GUEST_SANDBOX_CERTIFICATE_TTL` | The same for a sandbox. Shorter, because a checkpoint can't be forked until the certificates in its memory have expired. | `900` |
+| `SANDBOX_FILE_TRANSFER_MAX_BYTES` | Largest upload to or download from a sandbox in one [file transfer](/architecture/sandboxes#file-transfer), in bytes. A proxy in front of the control plane may have its own limit. | `2147483648` |
 
 ### Connectivity (remote nodes)
 

@@ -402,10 +402,10 @@ back) and `registrycredential:manage` (`admin`) on the project. None of these
 is implied by `org:read`, `org:update`, or `iam:setPolicy`, so a custom role or
 restricted credential that relied on those needs the new action added.
 
-**Every action in the vocabulary is one something checks (STR-410).** Ten that
+**Every action in the vocabulary is one something checks (STR-410).** Nine that
 nothing asked are **retired**: `vm:list`, `sandbox:list`, `volume:list`,
 `image:list`, `network:list`, `loadbalancer:list`, `securitygroup:list`,
-`dns:list`, `volume:restore`, and `serviceaccount:impersonate`. A guardrail on
+`dns:list`, and `serviceaccount:impersonate`. A guardrail on
 one looked like protection and did nothing. The lists were retired rather than
 enforced because each already decides `:read` on every row; also asking `:list`
 would refuse the list to a credential that may read everything on it (STR-203).
@@ -418,6 +418,14 @@ grants nothing and is left out of the role's action list. They stay declared in 
 `IAMRoleRegistry.retiredActions`, and **must not be deleted from it**: a stored
 row that names an undeclared action fails validation, and the policy-set cache
 drops the whole row, which for a guardrail means every ceiling in it.
+
+`volume:restore` was the tenth until restoring a volume existed (STR-12). It is
+live again, in `editor`. Roles whose action list shed it need it added; a
+guardrail or hand-written role text that still names it takes effect again.
+
+`volume:export` is separate from `volume:snapshot`, because an export copies the
+volume's data out of its storage pool. Making a volume from an export needs
+`volume:clone` on the volume it came from.
 
 A few actions are deliberately in **no** seeded role: `project:create` (bare
 org membership grants it), the identity-plane `user:*` set,
@@ -474,7 +482,8 @@ edit.
 Sandboxes keep a single `sandbox:exec` (in `operator`), and the asymmetry is
 intended: a sandbox is an ephemeral, project-scoped unit of compute that exists
 to be executed in, and its whole lifetime is the blast radius. A VM is a
-durable machine holding durable data.
+durable machine holding durable data. `sandbox:exec` also covers connecting to
+a port inside the sandbox (STR-318), because a command there can do the same.
 
 **Both route shapes derive the verb.** `AuthorizationMiddleware` maps a
 method and path to a canonical action for the two resource-mapped prefixes, and its
@@ -951,6 +960,33 @@ id, with no id at all for the system actor — and since STR-152 it is the only
 attribution record there is. What remains is threading the request principal
 through the mutation endpoints instead of insisting on a user, and the matching
 change to the façade's initiator fallback.
+
+**Agent tools that run commands in sandboxes use a person's API key.** That is a
+decision (STR-317), not a gap to work around: a service account can list and
+read sandboxes but not run commands in them, and a sandbox's own identity
+doesn't act on the Strato API. Running commands therefore always traces back to
+a person, and stops when that person loses access. To keep a tool from doing
+more than that, give it its own key, limited to the one action and the one
+project it works in:
+
+```json
+POST /api/api-keys
+{
+  "name": "coding agent",
+  "expiresInDays": 30,
+  "restriction": {
+    "actions": ["sandbox:exec"],
+    "nodeType": "project",
+    "nodeId": "<project id>"
+  }
+}
+```
+
+Add `sandbox:read` for a tool that lists sandboxes or reads recorded output, and
+use `sandbox` with a sandbox id as the node to allow a single sandbox. The audit
+events of every command name the key that ran it
+([what commands leave behind](./sandboxes.md#what-commands-leave-behind)), so a
+key per tool also tells the tools apart.
 
 Off by default (`SPIFFE_JWT_SVID_AUTH_ENABLED`): it widens the credential
 surface from mTLS-only to bearer tokens accepted, which is an operator's
