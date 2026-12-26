@@ -670,13 +670,14 @@ final class GuestExecSessionManager: @unchecked Sendable {
         }
         defer { deadline.cancel() }
 
-        do {
-            try await sendExecStart(for: pending, outputLimit: outputLimit)
-        } catch {
-            await startFailed(sessionId: sessionId, error)
-            throw AgentSessionRelay.neverReachedAgent(error)
-                ? RunError.notStarted(reason: error.localizedDescription)
-                : RunError.interrupted(reason: error.localizedDescription)
+        // Another replica can take seconds to confirm the start. The command may
+        // run by then, so its time limit doesn't wait for that.
+        let start = Task {
+            do {
+                try await sendExecStart(for: pending, outputLimit: outputLimit)
+            } catch {
+                capture.finish(.startFailed(error))
+            }
         }
 
         var stop = Stop(outcome: .timedOut, reason: "command timed out")
@@ -687,6 +688,11 @@ final class GuestExecSessionManager: @unchecked Sendable {
         defer { grace?.cancel() }
         for await event in capture.events {
             switch event {
+            case .startFailed(let error):
+                await startFailed(sessionId: sessionId, error)
+                throw AgentSessionRelay.neverReachedAgent(error)
+                    ? RunError.notStarted(reason: error.localizedDescription)
+                    : RunError.interrupted(reason: error.localizedDescription)
             case .started:
                 started = true
                 guard !stopping else { continue }
@@ -716,6 +722,8 @@ final class GuestExecSessionManager: @unchecked Sendable {
                 if stopping { return RunResult(output: capture.output, exitCode: nil) }
                 throw started ? RunError.interrupted(reason: reason) : RunError.notStarted(reason: reason)
             case .lost(let reason):
+                // A start that fails now still has to free the sandbox.
+                await start.value
                 if stopping, started, inputFailure == nil { return RunResult(output: capture.output, exitCode: nil) }
                 throw RunError.interrupted(reason: reason)
             case .stopDue:
@@ -723,9 +731,11 @@ final class GuestExecSessionManager: @unchecked Sendable {
                 stopping = true
                 // An agent that is still starting the command handles this
                 // after the start, so only its answer proves that nothing runs.
-                requestExecStop(sessionId: sessionId, stop)
+                requestExecStop(sessionId: sessionId, stop, after: start)
                 grace = Task {
                     try await Task.sleep(for: Self.runStopGrace)
+                    // Whether the command can have run depends on the start.
+                    await start.value
                     capture.stopWaiting()
                 }
             }
@@ -748,16 +758,28 @@ final class GuestExecSessionManager: @unchecked Sendable {
 
     /// Tell the agent to stop a command, and keep the session for its answer.
     /// Doesn't wait for the delivery, which must not hold up the caller's grace.
-    private func requestExecStop(sessionId: String, _ stop: Stop) {
+    ///
+    /// `start` delivers the command. Another replica may have passed it on
+    /// without having confirmed it, so the stop doesn't wait for that. The
+    /// replica refuses a stop that overtakes the start, which then follows it.
+    private func requestExecStop(sessionId: String, _ stop: Stop, after start: Task<Void, Never>) {
         let session = lock.withLock { () -> AttachedExecSession? in
             sessions[sessionId]?.stop = stop
             return sessions[sessionId]
         }
         // Without a session its ending is already among the events.
         guard let session else { return }
+        let close = GuestExecCloseMessage(sessionId: sessionId, reason: stop.reason)
         Task {
-            try? await sendMessageToAgent(
-                GuestExecCloseMessage(sessionId: sessionId, reason: stop.reason), session: session)
+            if app.agentSessionRelay.isRemote(sessionId) {
+                do {
+                    try await sendMessageToAgent(close, session: session)
+                    return
+                } catch {}
+            }
+            await start.value
+            guard getSession(sessionId: sessionId) != nil else { return }
+            try? await sendMessageToAgent(close, session: session)
         }
     }
 

@@ -9,6 +9,8 @@ import NIOConcurrencyHelpers
 /// code.
 final class GuestExecCapture: Sendable {
     enum Event: Sendable {
+        /// The start could not be delivered, or its delivery wasn't confirmed.
+        case startFailed(any Error)
         /// The process runs and accepts input.
         case started
         /// The end of its input didn't reach it.

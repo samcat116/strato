@@ -183,6 +183,41 @@ struct GuestExecRunTests {
         }
     }
 
+    private enum SlowStart: CaseIterable { case confirmedLate, passedOnLate }
+
+    @Test("The time limit doesn't wait for another replica to confirm the start", arguments: SlowStart.allCases)
+    private func timesOutDuringDelivery(_ slow: SlowStart) async throws {
+        try await withExecReplicas { replicas in
+            let bridge = replicas.holder.replicaBridge
+            let handler = try #require(await bridge.peerHandlers[AgentSessionRelay.topic])
+            await bridge.setPeerHandler(topic: AgentSessionRelay.topic) { body, replica in
+                let isStart = body.hasPrefix(#"{"open""#)
+                if isStart, slow == .passedOnLate { try await Task.sleep(for: .seconds(3)) }
+                let reply = try await handler(body, replica)
+                if isStart, slow == .confirmedLate { try await Task.sleep(for: .seconds(6)) }
+                return reply
+            }
+            let clock = ContinuousClock()
+            let began = clock.now
+            async let response = run(RunBody(timeoutSeconds: 1), in: replicas)
+            let sessionID: String
+            switch slow {
+            case .confirmedLate:
+                sessionID = try await start(in: replicas)
+            case .passedOnLate:
+                // The stop is sent first, and refused. It has to come again.
+                sessionID = try await replicas.fixture.nextForAgent().decode(as: GuestExecStartMessage.self).sessionID
+            }
+            #expect(try await replicas.fixture.nextForAgent().type == .guestExecClose)
+            #expect(began.duration(to: clock.now) < .seconds(5))
+            try replicas.fixture.report(GuestExecClosedMessage(sessionId: sessionID, reason: "closed"))
+            let result = try await response.content.decode(GuestExecRunResponse.self)
+            #expect(result.timedOut)
+            #expect(began.duration(to: clock.now) < .seconds(6))
+            #expect(try await activityLeases(on: replicas.edge.db) == 0)
+        }
+    }
+
     @Test("A timeout during a slow start is only reported once the agent answers", arguments: [true, false])
     func timesOutBeforeStart(agentAnswers: Bool) async throws {
         try await withExecReplicas { replicas in
