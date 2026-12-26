@@ -410,6 +410,8 @@ struct SandboxPreviewTests {
             ("Origin: https://strato.test:8444\nSec-Fetch-Site: same-site", 403),
             ("Origin: https://strato.test:8444", 403),
             ("Sec-Fetch-Site: cross-site", 403),
+            ("Sec-Fetch-Site: same-site\nAuthorization: Basic dTpw", 403),
+            ("Sec-Fetch-Site: same-site\nAuthorization: Bearer sk_none", 401),
             ("Origin: http://localhost:8080\nSec-Fetch-Site: same-origin", 401),
             ("Origin: http://localhost:8080", 401),
             ("Origin: http://strato.test", 401),

@@ -32,7 +32,9 @@ struct CrossOriginRequestMiddleware: AsyncMiddleware {
     }
 
     private func isAllowed(_ request: Request) -> Bool {
-        guard request.headers.first(name: .cookie) != nil, request.headers.first(name: .authorization) == nil
+        // Browsers add Basic credentials by themselves, for example for a proxy
+        // in front of Strato. A bearer token only comes from a program.
+        guard request.headers.first(name: .cookie) != nil, request.headers.bearerAuthorization == nil
         else { return true }
         if let site = request.headers.first(name: "Sec-Fetch-Site"), site == "same-origin" || site == "none" {
             return true
