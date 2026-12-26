@@ -62,8 +62,8 @@ public enum CoreDNSZoneRenderer {
     ///
     /// `upstreams` are the network's `dnsServers`, which under this feature are
     /// forwarders rather than what the guest is told. An empty list renders no
-    /// `forward` at all: the resolver then answers its zones and REFUSEs
-    /// everything else, which is a fast, legible failure. Synthesizing a public
+    /// `forward` at all: the resolver then answers its zones and fails everything
+    /// else with SERVFAIL, which is a fast, legible failure. Synthesizing a public
     /// default instead would put a tenant's queries somewhere the operator never
     /// chose.
     /// One network's inputs to the host-wide rendering.

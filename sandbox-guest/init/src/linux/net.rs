@@ -5,7 +5,7 @@
 //! do here: find the interface the host programmed, put the address on it,
 //! point the default route at the gateway, and set the MTU.
 //!
-//! It is all hand-rolled `ioctl` plus one rtnetlink message per default route
+//! It is all hand-rolled `ioctl` plus one rtnetlink message per route
 //! rather than a crate. The initramfs is built `opt-level = "z"`, `lto`,
 //! `panic = "abort"` and ships in *every* sandbox; a general-purpose netlink
 //! library would not pay for itself configuring one interface. The ioctls are
@@ -14,10 +14,10 @@
 //! Addresses go on with ioctls (`SIOCSIFADDR`/`SIOCSIFNETMASK` for IPv4, the
 //! `in6_ifreq` form of `SIOCSIFADDR` for IPv6) because assigning an address is
 //! all they do. Routes have no ioctl worth using — `SIOCADDRT` cannot express
-//! an IPv6 route the same way — so the default route is one `RTM_NEWROUTE`.
+//! an IPv6 route the same way — so each route is one `RTM_NEWROUTE`.
 
 use std::fs;
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 
 use strato_sandbox_init::config::{AddressConfig, NetworkConfig};
@@ -71,9 +71,11 @@ const RT_TABLE_MAIN: u8 = 254;
 const RTPROT_UNSPEC: u8 = 0;
 const RTPROT_BOOT: u8 = 3;
 const RT_SCOPE_UNIVERSE: u8 = 0;
+const RT_SCOPE_LINK: u8 = 253;
 const RT_SCOPE_NOWHERE: u8 = 255;
 const RTN_UNSPEC: u8 = 0;
 const RTN_UNICAST: u8 = 1;
+const RTA_DST: u16 = 1;
 const RTA_OIF: u16 = 4;
 const RTA_GATEWAY: u16 = 5;
 
@@ -90,7 +92,8 @@ pub fn bring_up_loopback() -> Result<()> {
 
 /// Apply the config drive's network block: match the NIC by MAC, set its MTU,
 /// bring it up, assign each family's address, and install each family's
-/// default route. Returns the interface name it configured.
+/// default route and the routes to the network's resolver. Returns the
+/// interface name it configured.
 ///
 /// The hostname is deliberately *not* set here — it belongs to the sandbox,
 /// not to its NIC, so the caller applies it for networked and network-free
@@ -166,7 +169,7 @@ pub fn reconfigure_interface(
     Ok(name)
 }
 
-/// MTU, link up, addresses and default routes for an interface already
+/// MTU, link up, addresses and routes for an interface already
 /// resolved by name. Shared by the cold-boot path and the restore-time
 /// reconfiguration so the two can never drift.
 fn apply_configuration(name: &str, config: &NetworkConfig) -> Result<()> {
@@ -221,6 +224,12 @@ fn apply_configuration(name: &str, config: &NetworkConfig) -> Result<()> {
                 gateway,
             )?;
         }
+    }
+
+    // Reconfiguring takes the link down first, which drops the routes to the
+    // previous network's resolver, so only the current ones need handling.
+    for resolver in &config.link_resolvers {
+        add_on_link_route(parse(resolver, "resolver address")?, index)?;
     }
 
     Ok(())
@@ -622,10 +631,11 @@ fn add_default_route(
     label: &str,
     gateway_text: &str,
 ) -> Result<()> {
-    default_route_request(
+    route_request(
         RTM_NEWROUTE,
         NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE | NLM_F_REPLACE,
         family,
+        None,
         Some(gateway),
         index,
     )
@@ -636,13 +646,40 @@ fn add_default_route(
     })
 }
 
+/// Send one `RTM_NEWROUTE` that makes the single address `destination`
+/// reachable directly on `index`, without a gateway.
+fn add_on_link_route(destination: IpAddr, index: u32) -> Result<()> {
+    let (family, octets) = match destination {
+        IpAddr::V4(v4) => (libc::AF_INET, v4.octets().to_vec()),
+        IpAddr::V6(v6) => (libc::AF_INET6, v6.octets().to_vec()),
+    };
+    route_request(
+        RTM_NEWROUTE,
+        NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE | NLM_F_REPLACE,
+        family as u8,
+        Some(&octets),
+        None,
+        index,
+    )
+    .map_err(|e| {
+        format!("install the on-link route to {destination} on interface index {index}: {e}")
+    })
+}
+
 /// Remove whatever default route this device still carries for `family`.
 ///
 /// Used only when re-addressing a restored guest onto a network with no
 /// gateway for a family the checkpoint had one for. "Already gone" is the state
 /// we want, so the kernel's `ESRCH`/`ENOENT` are success.
 fn delete_default_route(family: u8, index: u32) -> Result<()> {
-    match default_route_request(RTM_DELROUTE, NLM_F_REQUEST | NLM_F_ACK, family, None, index) {
+    match route_request(
+        RTM_DELROUTE,
+        NLM_F_REQUEST | NLM_F_ACK,
+        family,
+        None,
+        None,
+        index,
+    ) {
         Ok(()) => Ok(()),
         Err(e) if tolerated_route_delete_errno(e.errno) => Ok(()),
         Err(e) => Err(e.to_string()),
@@ -700,24 +737,27 @@ impl std::fmt::Display for NetlinkFailure {
 }
 
 /// `(rtm_protocol, rtm_scope, rtm_type)` for a route message of `kind`.
-fn route_classification(kind: u16) -> (u8, u8, u8) {
+fn route_classification(kind: u16, via_gateway: bool) -> (u8, u8, u8) {
     if kind == RTM_DELROUTE {
         (RTPROT_UNSPEC, RT_SCOPE_NOWHERE, RTN_UNSPEC)
+    } else if !via_gateway {
+        (RTPROT_BOOT, RT_SCOPE_LINK, RTN_UNICAST)
     } else {
         (RTPROT_BOOT, RT_SCOPE_UNIVERSE, RTN_UNICAST)
     }
 }
 
-/// Build and send one `0.0.0.0/0` (or `::/0`) route message on `index` and wait
-/// for the kernel's ACK.
+/// Build and send one route message on `index` and wait for the kernel's ACK.
+/// `destination` is a single address; `None` is the default route.
 ///
 /// `NLM_F_CREATE | NLM_F_REPLACE` on the add rather than plain create so a retry
 /// — a second boot of a restored guest, say — overwrites instead of failing
 /// `EEXIST`.
-fn default_route_request(
+fn route_request(
     kind: u16,
     flags: u16,
     family: u8,
+    destination: Option<&[u8]>,
     gateway: Option<&[u8]>,
     index: u32,
 ) -> std::result::Result<(), NetlinkFailure> {
@@ -727,7 +767,7 @@ fn default_route_request(
     // outstanding on it ever.
     let sequence: u32 = 1;
 
-    // nlmsghdr(16) + rtmsg(12) + RTA_GATEWAY + RTA_OIF, each attribute
+    // nlmsghdr(16) + rtmsg(12) + RTA_DST + RTA_GATEWAY + RTA_OIF, each attribute
     // 4-byte aligned (every piece here is already a multiple of 4).
     let mut message: Vec<u8> = Vec::with_capacity(64);
     message.extend_from_slice(&0u32.to_ne_bytes()); // nlmsg_len, patched below
@@ -737,7 +777,7 @@ fn default_route_request(
     message.extend_from_slice(&0u32.to_ne_bytes()); // nlmsg_pid (kernel fills in)
 
     message.push(family); // rtm_family
-    message.push(0); // rtm_dst_len — 0 is the default route
+    message.push(destination.map_or(0, |d| d.len() as u8 * 8)); // rtm_dst_len
     message.push(0); // rtm_src_len
     message.push(0); // rtm_tos
     message.push(RT_TABLE_MAIN);
@@ -745,12 +785,15 @@ fn default_route_request(
     // scope and type all go out wild — the checkpoint's route may have been
     // installed by anything, and iproute2's own `ip route del` sends exactly
     // these wildcards.
-    let (protocol, scope, kind_field) = route_classification(kind);
+    let (protocol, scope, kind_field) = route_classification(kind, gateway.is_some());
     message.push(protocol);
     message.push(scope);
     message.push(kind_field);
     message.extend_from_slice(&0u32.to_ne_bytes()); // rtm_flags
 
+    if let Some(destination) = destination {
+        push_attribute(&mut message, RTA_DST, destination);
+    }
     if let Some(gateway) = gateway {
         push_attribute(&mut message, RTA_GATEWAY, gateway);
     }
@@ -1004,6 +1047,7 @@ impl Drop for Socket {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::fd::AsRawFd;
 
     #[test]
     fn netmask_is_derived_from_the_prefix() {
@@ -1142,13 +1186,74 @@ mod tests {
     #[test]
     fn a_route_delete_is_all_wildcards() {
         assert_eq!(
-            route_classification(RTM_DELROUTE),
+            route_classification(RTM_DELROUTE, false),
             (RTPROT_UNSPEC, RT_SCOPE_NOWHERE, RTN_UNSPEC)
         );
         assert_eq!(
-            route_classification(RTM_NEWROUTE),
+            route_classification(RTM_NEWROUTE, true),
             (RTPROT_BOOT, RT_SCOPE_UNIVERSE, RTN_UNICAST)
         );
+    }
+
+    /// Applies a config to a real device, in a network namespace of the test's
+    /// own thread. Twice, because the host retries.
+    #[test]
+    #[ignore = "requires root and /dev/net/tun"]
+    fn resolvers_are_reached_on_link_and_everything_else_through_the_gateway() {
+        std::thread::spawn(|| {
+            assert_eq!(unsafe { libc::unshare(libc::CLONE_NEWNET) }, 0);
+            let tun = fs::File::options()
+                .read(true)
+                .write(true)
+                .open("/dev/net/tun")
+                .expect("open tun");
+            let mut req = IfReq::new("tap0").expect("ifreq");
+            let flags = (libc::IFF_TAP | libc::IFF_NO_PI) as u16;
+            req.data[..2].copy_from_slice(&flags.to_ne_bytes());
+            let rc = unsafe {
+                libc::ioctl(
+                    tun.as_raw_fd(),
+                    libc::TUNSETIFF as _,
+                    &mut req as *mut IfReq,
+                )
+            };
+            assert_eq!(rc, 0, "{}", std::io::Error::last_os_error());
+
+            let config = NetworkConfig {
+                ipv4: Some(AddressConfig {
+                    address: "10.90.7.7".into(),
+                    prefix_length: 24,
+                    gateway: Some("10.90.7.1".into()),
+                }),
+                link_resolvers: vec!["169.254.1.1".into()],
+                ..NetworkConfig::default()
+            };
+            apply_configuration("tap0", &config).expect("first");
+            apply_configuration("tap0", &config).expect("retry");
+
+            let table = fs::read_to_string("/proc/thread-self/net/route").expect("routes");
+            // Destination, gateway and mask, as the kernel prints them.
+            let mut routes: Vec<(u32, u32, u32)> = table
+                .lines()
+                .skip(1)
+                .map(|line| {
+                    let fields: Vec<&str> = line.split_whitespace().collect();
+                    let hex = |i: usize| u32::from_str_radix(fields[i], 16).expect("hex");
+                    (hex(1), hex(2), hex(7))
+                })
+                .collect();
+            routes.sort();
+            let ip = |a: [u8; 4]| u32::from_ne_bytes(a);
+            let mut expected = vec![
+                (0, ip([10, 90, 7, 1]), 0),
+                (ip([10, 90, 7, 0]), 0, ip([255, 255, 255, 0])),
+                (ip([169, 254, 1, 1]), 0, u32::MAX),
+            ];
+            expected.sort();
+            assert_eq!(routes, expected);
+        })
+        .join()
+        .expect("test thread");
     }
 
     /// The kernel reports these as "already in the state you asked for", and

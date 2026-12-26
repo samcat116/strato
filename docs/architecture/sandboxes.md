@@ -1225,7 +1225,7 @@ section owns the sandbox-side status.
 resolvers, search domain, hostname — and the init applies it: `lo` up (for
 every sandbox, networked or not), the NIC matched **by MAC**, addressed,
 routed, and `/etc/resolv.conf` + `/etc/hosts` written into the rootfs before
-the switch. Three decisions worth keeping:
+the switch. Four decisions worth keeping:
 
 - **Static, not DHCP.** The control plane's IPAM knows the address before the
   microVM boots, so a DHCP exchange would spend a cold-start round trip — and
@@ -1237,6 +1237,17 @@ the switch. Three decisions worth keeping:
   a sandbox report `running` with a dead NIC. The resolver files are the
   exception (best effort — a read-only rootfs is legitimate), and `/etc` is
   created rather than assumed for scratch/distroless images.
+- **The network's own resolver, on link.** The block carries the addresses of
+  the network's CoreDNS server (see [dns.md](./dns.md)) as `link_resolvers`.
+  They are link-local, so the init adds a host route to each one: through the
+  default gateway they can't be reached. They replace `nameservers`, the
+  network's `dnsServers`, which that resolver forwards to itself. It is a
+  separate field so that an init that predates it, in an older guest image or
+  checkpoint, keeps using `nameservers` and not an address it has no route to.
+  Two things follow, as for a VM with a static address. The `dnsServers` are
+  asked from the host, so a server that only guests can reach works only with
+  the network's resolver turned off. And turning the resolver on or off reaches
+  a sandbox only when it is created again.
 - **Schema v2 is the only supported drive.** Network-free and networked
   sandboxes both carry schema v2 plus a non-empty sandbox identity and nonce.
   The guest and host reject any other schema, so a separately distributed old
@@ -1248,9 +1259,9 @@ and a DHCP guest gets the v4 half via option 121 (STR-53). A sandbox guest is
 static *and* runs no DHCP client, so it gets neither — `metadataEnabled` is
 carried on the NIC's spec but ignored when the guest's network block is built.
 Instance metadata for sandboxes is unimplemented rather than deliberately
-excluded; delivering it means a `routes` field on the block, and it belongs
-with whichever arm picks up sandbox metadata rather than with the interface
-bring-up.
+excluded; delivering it means on-link routes like the ones for
+`link_resolvers`, and it belongs with whichever arm picks up sandbox metadata
+rather than with the interface bring-up.
 
 ### The NIC reaches the wire per agent, never fleet-wide (STR-103)
 

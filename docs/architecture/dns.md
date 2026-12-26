@@ -505,8 +505,8 @@ empirically before the design committed to it. Per block:
   two networks.
 - **A catch-all `.` block** with `forward . <upstreams>`, `cache`, and `errors`.
   An empty upstream list renders no `forward` at all: the resolver answers its
-  zones and REFUSEs everything else. Synthesizing a public default would put a
-  tenant's queries somewhere the operator never chose.
+  zones and fails everything else with SERVFAIL. Synthesizing a public default
+  would put a tenant's queries somewhere the operator never chose.
 
 Three things it refuses to emit rather than emit wrong, on
 `OVNDNSRecords.flatten`'s reasoning in its sharper form — a zone file is parsed
@@ -568,7 +568,8 @@ This is the whole reason the resolver runs where it does; ADR 0007's chassis
 namespace could not do it, and
 [ADR 0008](../adr/0008-resolver-in-host-namespace.md) is the reversal. An empty
 upstream list still forwards nowhere by design — the resolver then answers its
-own zones and REFUSEs the rest.
+own zones and fails the rest with SERVFAIL. VMs and sandboxes on such a network
+can't resolve public names until its `dnsServers` are set.
 
 ### Degradation
 

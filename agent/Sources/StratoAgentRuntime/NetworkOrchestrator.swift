@@ -14,6 +14,7 @@ import StratoShared
 struct NetworkOrchestrator: Sendable {
     let networkService: (any NetworkServiceProtocol)?
     let logger: Logger
+    var hostSupportsIPv6 = ResolverSupervisionPolicy.supportsIPv6()
 
     /// Realizes every NIC in `networks` (in spec order). On failure, host-side
     /// resources of already-realized NICs are rolled back before rethrowing.
@@ -169,7 +170,12 @@ struct NetworkOrchestrator: Sendable {
             dnsServers: spec.dnsServers.values,
             domainName: spec.optionalDomainName,
             metadataEnabled: metadataRealized,
-            resolverAddresses: resolverRealized ? spec.resolverAddresses.values : []
+            // Only what CoreDNS binds here, so the guest isn't told to ask an
+            // IPv6 address that nothing on this host answers on.
+            resolverAddresses: resolverRealized
+                ? ResolverSupervisionPolicy.bindable(
+                    spec.resolverAddresses.values, ipv6Available: hostSupportsIPv6)
+                : []
         )
     }
 

@@ -198,13 +198,49 @@ struct SandboxConfigDriveTests {
         mtu: Int? = 1442,
         dhcpEnabled: Bool = false,
         dnsServers: [String] = ["172.16.0.2"],
-        domainName: String? = "proj.strato.internal"
+        domainName: String? = "proj.strato.internal",
+        resolverAddresses: [String] = []
     ) -> ResolvedNetworkAttachment {
         ResolvedNetworkAttachment(
             network: "tenant", attachment: .tap(interface: "tap0"), macAddress: macAddress,
             ipAddress: ipAddress, netmask: netmask, gateway: gateway, ip6Address: ip6Address,
             prefixLength6: prefixLength6, gateway6: gateway6, mtu: mtu, dhcpEnabled: dhcpEnabled,
-            dnsServers: dnsServers, domainName: domainName)
+            dnsServers: dnsServers, domainName: domainName, resolverAddresses: resolverAddresses)
+    }
+
+    @Test("the network's resolver reaches the guest beside the configured servers")
+    func resolverReachesTheGuest() throws {
+        let resolver = ["169.254.1.1", "fd00:ec2:1::1"]
+        let dualStack = try SandboxConfigDrive.network(
+            for: attachment(ip6Address: "fd12::5", prefixLength6: 64, resolverAddresses: resolver))
+        #expect(dualStack.linkResolvers == resolver)
+        // Still sent for a guest that predates `link_resolvers`.
+        #expect(dualStack.nameservers == ["172.16.0.2"])
+        let obj = try #require(
+            try JSONSerialization.jsonObject(with: JSONEncoder().encode(dualStack)) as? [String: Any])
+        #expect(obj["link_resolvers"] as? [String] == resolver)
+
+        let ipv4Only = try SandboxConfigDrive.network(for: attachment(resolverAddresses: resolver))
+        #expect(ipv4Only.linkResolvers == ["169.254.1.1"])
+        let ipv6Only = try SandboxConfigDrive.network(
+            for: attachment(
+                ipAddress: nil, netmask: nil, gateway: nil, ip6Address: "fd12::5", prefixLength6: 64,
+                resolverAddresses: resolver))
+        #expect(ipv6Only.linkResolvers == ["fd00:ec2:1::1"])
+    }
+
+    /// Restoring reads the config drive that was archived with the checkpoint.
+    @Test("a config drive written before the resolver field still decodes")
+    func olderNetworkBlockDecodes() throws {
+        let block = """
+            {"mac_address":"06:00:ac:10:00:05","ipv4":{"address":"172.16.0.5","prefix_length":24},
+             "nameservers":["172.16.0.2"],"search_domains":[]}
+            """
+        let network = try JSONDecoder().decode(
+            SandboxConfigDrive.NetworkConfig.self, from: Data(block.utf8))
+        #expect(network.linkResolvers.isEmpty)
+        #expect(network.nameservers == ["172.16.0.2"])
+        #expect(network.ipv4?.address == "172.16.0.5")
     }
 
     /// The guest reads snake_case keys and a numeric prefix for both families,
