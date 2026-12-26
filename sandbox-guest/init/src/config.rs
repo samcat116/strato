@@ -426,8 +426,7 @@ pub fn merge_env(
 }
 
 /// Parse an OCI `User` string in numeric `uid` or `uid:gid` form. When no gid
-/// is given it defaults to the uid; current hosts always send one, looked up
-/// with the user's name in the image's `/etc/passwd`.
+/// is given it defaults to the uid. Names are for the host to look up.
 fn parse_user(spec: &str) -> Result<(u32, u32), ConfigError> {
     let mut parts = spec.splitn(2, ':');
     let uid_str = parts.next().unwrap_or("");
