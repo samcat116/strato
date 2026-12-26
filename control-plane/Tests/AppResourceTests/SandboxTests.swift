@@ -70,6 +70,7 @@ final class SandboxTests {
         sandboxCapable: Bool? = nil,
         sandboxNetworkingCapable: Bool? = nil,
         protocolMajor: Int = Int(AgentProtocolCompatibility.major),
+        protocolCapabilities: [String] = [],
         architecture: CPUArchitecture? = nil,
         // Recent enough to remap a restored network device (STR-104), which is
         // what a networked fork places on. Tests probing that gate pass an
@@ -91,6 +92,7 @@ final class SandboxTests {
             // test never has to remember to set both.
             networkCapability: (sandboxNetworkingCapable ?? false) ? .overlay : nil,
             protocolMajor: protocolMajor,
+            protocolCapabilities: protocolCapabilities,
             sandboxCapable: sandboxCapable,
             sandboxNetworkingCapable: sandboxNetworkingCapable)
         // Establish inventory before placement; subsequent absence is ordinary reconciliation.
@@ -299,6 +301,45 @@ final class SandboxTests {
         }
     }
 
+    @Test("The default disk size is given only on a host that applies it", arguments: [true, false])
+    func placementGivesDefaultDisk(current: Bool) async throws {
+        try await withSandboxTestApp { app, _, _, sandbox, _ in
+            let agentId = try await registerAgent(
+                app: app, named: "host", sandboxCapable: true,
+                protocolCapabilities: current ? [AgentProtocolCompatibility.sandboxDiskSize] : [])
+
+            try await app.workloadPlacement.createSandbox(sandbox: sandbox, db: app.db)
+
+            let placed = try #require(await Sandbox.find(sandbox.id, on: app.db))
+            let expected: Int64? = current ? 10 << 30 : nil
+            #expect(placed.hypervisorId == agentId)
+            #expect(placed.disk == expected)
+            #expect(placed.buildSpec().optionalDiskBytes == expected)
+        }
+    }
+
+    @Test("A sandbox that names a disk size waits for a host that applies it")
+    func chosenDiskSizeNeedsCurrentHost() async throws {
+        try await withSandboxTestApp { app, _, _, sandbox, _ in
+            _ = try await registerAgent(app: app, named: "old", sandboxCapable: true)
+            sandbox.disk = 20 << 30
+            try await sandbox.save(on: app.db)
+
+            await #expect(throws: (any Error).self) {
+                try await app.workloadPlacement.createSandbox(sandbox: sandbox, db: app.db)
+            }
+            #expect(try await Sandbox.find(sandbox.id, on: app.db)?.hypervisorId == nil)
+
+            let current = try await registerAgent(
+                app: app, named: "current", sandboxCapable: true,
+                protocolCapabilities: [AgentProtocolCompatibility.sandboxDiskSize])
+            try await app.workloadPlacement.createSandbox(sandbox: sandbox, db: app.db)
+            let placed = try #require(await Sandbox.find(sandbox.id, on: app.db))
+            #expect(placed.hypervisorId == current)
+            #expect(placed.disk == 20 << 30)
+        }
+    }
+
     /// The same fleet still hosts sandboxes — the constraint is a property of
     /// the workload's NIC, not of the host's ability to run sandboxes at all.
     @Test("A network-free sandbox still places on an agent that cannot realize a NIC")
@@ -362,10 +403,9 @@ final class SandboxTests {
             let sandbox = try #require(await Sandbox.find(body.resource.id!, on: app.db))
             #expect(sandbox.name == "worker")
             #expect(sandbox.image == "ghcr.io/acme/worker:v3")
-            let tenGiB: Int64 = 10 << 30
-            #expect(sandbox.disk == tenGiB)
-            #expect(body.resource.disk == tenGiB)
-            #expect(sandbox.buildSpec().optionalDiskBytes == tenGiB)
+            // The default waits for a host that is known to apply it.
+            #expect(sandbox.disk == nil)
+            #expect(body.resource.disk == nil)
             #expect(sandbox.desiredStatus == .stopped)
             #expect(sandbox.generation == 1)
             #expect(sandbox.observedGeneration == 0)

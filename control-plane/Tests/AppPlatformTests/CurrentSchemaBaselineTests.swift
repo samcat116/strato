@@ -221,12 +221,13 @@ struct CurrentSchemaBaselineTests {
             // STR-158 adds three ceph_clusters columns, two ceph_cluster_hosts
             // columns and one storage_devices column.
             // STR-159 adds one ceph_cluster_hosts and one storage_devices column.
-            // The disk size adds one sandboxes column with a check.
+            // The disk size adds one sandboxes column with a check and one
+            // sandbox_snapshots column.
             // The sweep predicate indexes add thirteen partial indexes: eight on
             // convergence_deadline, three on snapshot expires_at and two for
             // resting divergence.
             #expect(upgradedCounts.tables == 93)
-            #expect(upgradedCounts.columns == 1238)
+            #expect(upgradedCounts.columns == 1239)
             #expect(upgradedCounts.constraints == 435)
             #expect(upgradedCounts.indexes == 298)
             #expect(upgradedCounts.enums == baselineCounts.enums)

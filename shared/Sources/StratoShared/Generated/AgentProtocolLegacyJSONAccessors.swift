@@ -4957,6 +4957,16 @@ extension Strato_Agent_V1_ObservedSnapshotFacts {
             }
         }
     }
+    var _jsonExportSizeBytes: Int64? {
+        get { hasExportSizeBytes ? (exportSizeBytes) : nil }
+        set {
+            if let value = newValue {
+                self.exportSizeBytes = value
+            } else {
+                clearExportSizeBytes()
+            }
+        }
+    }
 }
 
 extension Strato_Agent_V1_ObservedSnapshotState {

@@ -50,6 +50,7 @@ struct SchedulerServiceTests {
         supportsVTPM: Bool = false,
         supportsVsock: Bool = false,
         supportsVMGuestIdentity: Bool = false,
+        supportsSandboxDiskSize: Bool = false,
         burstableEvidence: BurstableHostEvidence? = nil
     ) -> SchedulableAgent {
         return SchedulableAgent(
@@ -75,6 +76,7 @@ struct SchedulerServiceTests {
             supportsVTPM: supportsVTPM,
             supportsVsock: supportsVsock,
             supportsVMGuestIdentity: supportsVMGuestIdentity,
+            supportsSandboxDiskSize: supportsSandboxDiskSize,
             burstableEvidence: burstableEvidence
         )
     }
@@ -82,7 +84,8 @@ struct SchedulerServiceTests {
     /// Placement requirements for a sandbox workload: Firecracker plus the
     /// explicit sandbox-runtime capability, no disk.
     func sandboxRequirements(
-        cpu: Int = 1, memory: Int64 = 1000 * 1024 * 1024, requiresSandboxNetworking: Bool = false
+        cpu: Int = 1, memory: Int64 = 1000 * 1024 * 1024, requiresSandboxNetworking: Bool = false,
+        requiresSandboxDiskSize: Bool = false
     ) -> VMPlacementRequirements {
         VMPlacementRequirements(
             cpu: cpu,
@@ -90,7 +93,8 @@ struct SchedulerServiceTests {
             disk: 0,
             hypervisorType: .firecracker,
             requiresSandboxRuntime: true,
-            requiresSandboxNetworking: requiresSandboxNetworking
+            requiresSandboxNetworking: requiresSandboxNetworking,
+            requiresSandboxDiskSize: requiresSandboxDiskSize
         )
     }
 
@@ -844,6 +848,27 @@ struct SchedulerServiceTests {
             // that is the set an operator would have to fix.
             #expect(eligibleAgents == 2)
             #expect(error.description.contains("sandbox a NIC"))
+        }
+    }
+
+    @Test("A chosen sandbox disk size narrows placement to hosts that apply it")
+    func testSandboxDiskSizeConstraint() throws {
+        let scheduler = SchedulerService(logger: Logger(label: "test"))
+        let old = createTestAgent(
+            id: "old", name: "old", availableCPU: 8, supportedHypervisors: [.firecracker],
+            supportsSandboxWorkloads: true)
+        let current = createTestAgent(
+            id: "current", name: "current", availableCPU: 2, supportedHypervisors: [.firecracker],
+            supportsSandboxWorkloads: true, supportsSandboxDiskSize: true)
+        let sized = sandboxRequirements(requiresSandboxDiskSize: true)
+
+        #expect(try scheduler.selectAgent(requirements: sized, from: [old, current]) == "current")
+        #expect(try scheduler.selectAgent(requirements: sandboxRequirements(), from: [old, current]) == "old")
+        #expect {
+            _ = try scheduler.selectAgent(requirements: sized, from: [old])
+        } throws: { error in
+            guard case .sandboxDiskSizeUnsatisfied(eligibleAgents: 1) = error as? SchedulerError else { return false }
+            return true
         }
     }
 

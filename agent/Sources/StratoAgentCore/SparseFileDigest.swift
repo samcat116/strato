@@ -45,7 +45,7 @@ enum SparseFileDigest {
             let count = Int(min(Int64(chunkBytes), sizeBytes - start))
             let chunk = UnsafeMutableRawBufferPointer(rebasing: buffer[..<count])
             try readFully(fd, into: chunk, at: start)
-            if !isZero(chunk) {
+            if !isZero(UnsafeRawBufferPointer(chunk)) {
                 withUnsafeBytes(of: start.littleEndian) { hasher.update(bufferPointer: $0) }
                 hasher.update(bufferPointer: UnsafeRawBufferPointer(chunk))
             }
@@ -79,7 +79,7 @@ enum SparseFileDigest {
         }
     }
 
-    private static func isZero(_ bytes: UnsafeMutableRawBufferPointer) -> Bool {
+    static func isZero(_ bytes: UnsafeRawBufferPointer) -> Bool {
         guard let base = bytes.baseAddress, bytes[0] == 0 else { return bytes.isEmpty }
         return memcmp(base, base.advanced(by: 1), bytes.count - 1) == 0
     }

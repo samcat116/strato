@@ -85,7 +85,7 @@ extension SandboxController {
                 let project = try await current.project(on: db)
                 try await QuotaEnforcementService.reserveSnapshotStorage(
                     for: project, environment: current.environment,
-                    size: Self.exportedSize(of: current, sandbox: sandbox), on: db)
+                    size: current.exportSize ?? current.size ?? 0, on: db)
             }
             return try await SnapshotArtifactMutation.requestExport(
                 snapshot, actor: .user(userID), idempotencyContext: req.idempotencyContext,
@@ -101,16 +101,6 @@ extension SandboxController {
             ])
         return try AcceptedMutation(SandboxSnapshotResponse(from: snapshot), accepted)
             .acceptedResponse()
-    }
-
-    /// What an exported copy takes at most. The recorded size counts what the
-    /// snapshot occupies on its host, where the disk is sparse. Object storage
-    /// holds the whole disk, empty parts included.
-    static func exportedSize(of snapshot: SandboxSnapshot, sandbox: Sandbox?) -> Int64 {
-        let recorded = snapshot.size ?? 0
-        guard let sandbox, let disk = sandbox.disk else { return recorded }
-        let (whole, overflow) = recorded.addingReportingOverflow(disk)
-        return overflow ? .max : whole
     }
 
     // MARK: - Artifact transfer (agent mTLS routes)
@@ -137,12 +127,11 @@ extension SandboxController {
         let key = SandboxSnapshotObjectKey.artifact(
             projectId: snapshot.$project.id, snapshotId: snapshotID, kind: kind)
 
-        // No single artifact can legitimately exceed the exported copy. Allow
-        // twice the recorded size for filesystem rounding, or the whole root
-        // disk on top of it when that is more, and at least 1 GiB for rows
-        // whose size estimate was small.
-        let sandbox = try await Sandbox.find(snapshot.$sandbox.id, on: req.db)
-        let maxBytes = max((snapshot.size ?? 0) * 2, Self.exportedSize(of: snapshot, sandbox: sandbox), Int64(1) << 30)
+        // No single artifact can legitimately exceed the whole export; double it
+        // for filesystem rounding, with a floor for rows whose size estimate was
+        // small.
+        let (bound, overflow) = (snapshot.exportSize ?? snapshot.size ?? 0).multipliedReportingOverflow(by: 2)
+        let maxBytes = overflow ? Int64.max : max(bound, Int64(1) << 30)
 
         let store = req.application.imageObjectStore
         let (size, sha256) = try await store.receive(req.body, key: key, maximumBytes: maxBytes)

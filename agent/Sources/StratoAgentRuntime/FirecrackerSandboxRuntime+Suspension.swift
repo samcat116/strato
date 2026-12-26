@@ -200,18 +200,26 @@ extension FirecrackerSandboxRuntime {
         _ = try await releaseAutomaticSuspensionFence(record)
     }
 
-    func suspendSandbox(sandboxId: String, generation: Int64, automatic: Bool) async throws {
+    func suspendSandbox(
+        sandboxId: String, generation: Int64, automatic: Bool, storageBudgetBytes: Int64
+    ) async throws {
         guard !automatic else {
             throw SandboxRuntimeError.notSnapshottable("automatic suspension requires a journaled guest fence")
         }
-        try await suspendSandbox(sandboxId: sandboxId, generation: generation, fence: nil)
+        try await suspendSandbox(
+            sandboxId: sandboxId, generation: generation, fence: nil, storageBudgetBytes: storageBudgetBytes)
     }
 
-    func suspendSandbox(sandboxId: String, fence: SandboxAutomaticSuspensionFence) async throws {
-        try await suspendSandbox(sandboxId: sandboxId, generation: fence.generation, fence: fence)
+    func suspendSandbox(
+        sandboxId: String, fence: SandboxAutomaticSuspensionFence, storageBudgetBytes: Int64
+    ) async throws {
+        try await suspendSandbox(
+            sandboxId: sandboxId, generation: fence.generation, fence: fence, storageBudgetBytes: storageBudgetBytes)
     }
 
-    func suspendSandbox(sandboxId: String, generation: Int64, fence: SandboxAutomaticSuspensionFence?) async throws {
+    func suspendSandbox(
+        sandboxId: String, generation: Int64, fence: SandboxAutomaticSuspensionFence?, storageBudgetBytes: Int64
+    ) async throws {
         let automatic = fence != nil
         if automatic {
             guard automaticSuspensionTransport != nil else {
@@ -276,6 +284,11 @@ extension FirecrackerSandboxRuntime {
             let (total, overflow) = estimate.addingReportingOverflow(old)
             guard !overflow else { throw SandboxSuspensionGuard.GateError.stale }
             record.storageReservationBytes = total
+        }
+        // The guest may have written more since the caller looked. A larger
+        // checkpoint would leave its compute reserved for good.
+        guard (record.storageReservationBytes ?? 0) <= storageBudgetBytes else {
+            throw ConvergenceError.sourceNotReady("internal checkpoint storage has not been admitted")
         }
         let originalWasRunning = try await managed.manager.getInstanceInfo().state == .running
         guard !automatic || originalWasRunning else { throw SandboxSuspensionGuard.GateError.stale }

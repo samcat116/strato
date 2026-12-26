@@ -207,6 +207,9 @@ size can't change later, and a fork has its source's. Sandboxes from before
 this setting have no `disk`, and theirs is as large as their image plus the
 headroom.
 
+- An agent needs the capability `sandbox/disk-size-v1` to set a size. A create
+  that names `disk` is only placed on such a host. One that doesn't gets the
+  default when it is placed, or no `disk` and the image's size on an older host.
 - The file is sparse. It takes up space on the host only as the guest writes,
   so the sum of all sandbox disks may exceed the host's storage. Placement and
   the storage quota don't count it.

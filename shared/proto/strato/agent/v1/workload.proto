@@ -4503,6 +4503,11 @@ message ObservedSnapshotFacts {
   // control plane refuses to fork from when the guest could have held one.
   // Optional:
   google.protobuf.Timestamp guest_credential_not_after = 10;
+  // The sum of the files' sizes, for a snapshot whose files are sparse and
+  // occupy less (`size_bytes`). An export carries every byte of them. Absence
+  // means that `size_bytes` is that sum.
+  // Optional:
+  optional int64 export_size_bytes = 11;
 }
 
 // One snapshot artifact's state as actually observed on an agent (STR-150).

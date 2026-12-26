@@ -428,6 +428,7 @@ actor WorkloadPlacementService {
                         hypervisorType: .firecracker, architecture: placementArchitecture,
                         requiresInterVMNetworking: !nic.isEmpty, siteID: sandboxSiteID,
                         requiresSandboxRuntime: true, requiresSandboxNetworking: !nic.isEmpty,
+                        requiresSandboxDiskSize: sandbox.disk != nil && sandbox.restoredFromSnapshotId == nil,
                         resourceClass: scheduledClass),
                     vmId: sandboxId, from: placementCandidates, coordination: self.app.coordination,
                     vmName: sandbox.name)
@@ -443,6 +444,12 @@ actor WorkloadPlacementService {
                 {
                     sandbox.resourceClass = admission.snapshot
                     sandbox.admittedReservation = admission.reservation
+                }
+                // Only now is it known whether the host can apply the default.
+                if sandbox.disk == nil, sandbox.restoredFromSnapshotId == nil,
+                    placementCandidates.first(where: { $0.id == selected })?.supportsSandboxDiskSize == true
+                {
+                    sandbox.disk = SandboxCreationWorkflow.defaultDiskBytes
                 }
                 sandbox.hypervisorId = selected
                 try await sandbox.save(on: tx)
@@ -526,8 +533,9 @@ actor WorkloadPlacementService {
             async let groupedCounts = runningVMCountsFromDatabase(on: db)
             async let clusterInstant = ClusterClock.read(on: db)
             async let identityCapable = Self.vmGuestIdentityAgents(on: db)
-            let (agents, runningVMCounts, instant, identityAgentIDs) = try await (
-                onlineAgents, groupedCounts, clusterInstant, identityCapable
+            async let diskSizeCapable = Self.agents(offering: AgentProtocolCompatibility.sandboxDiskSize, on: db)
+            let (agents, runningVMCounts, instant, identityAgentIDs, diskSizeAgentIDs) = try await (
+                onlineAgents, groupedCounts, clusterInstant, identityCapable, diskSizeCapable
             )
             // Read after the rows, so telemetry they carry is never in its future.
             let evidenceInstant = try await ClusterClock.read(on: db)
@@ -579,6 +587,7 @@ actor WorkloadPlacementService {
                     supportsVTPM: agent.tpmCapable,
                     supportsVsock: agent.supportsVsock,
                     supportsVMGuestIdentity: agent.id.map(identityAgentIDs.contains) ?? false,
+                    supportsSandboxDiskSize: agent.id.map(diskSizeAgentIDs.contains) ?? false,
                     burstableEvidence: BurstableHostEvidence(agent: agent, evaluatedAt: evidenceInstant.date),
                     availableCPUMicroUnits: capacity.cpuMicroUnits
                 )
@@ -591,6 +600,10 @@ actor WorkloadPlacementService {
 
     /// The agents that offer to install the identity daemon in a VM.
     static func vmGuestIdentityAgents(on db: any Database) async throws -> Set<UUID> {
+        try await agents(offering: AgentProtocolCompatibility.vmGuestIdentity, on: db)
+    }
+
+    private static func agents(offering capability: String, on db: any Database) async throws -> Set<UUID> {
         guard let sql = db as? SQLDatabase else {
             throw Abort(.internalServerError, reason: "Scheduler placement requires an SQL database")
         }
@@ -598,7 +611,7 @@ actor WorkloadPlacementService {
         let rows = try await sql.raw(
             """
             SELECT id FROM agents WHERE protocol_capabilities::jsonb
-                @> to_jsonb(\(bind: AgentProtocolCompatibility.vmGuestIdentity)::text)
+                @> to_jsonb(\(bind: capability)::text)
             """
         ).all(decoding: Row.self)
         return Set(rows.map(\.id))

@@ -137,9 +137,8 @@ enum SandboxCreationWorkflow {
         } else {
             let cpus = createRequest.cpus ?? 1
             let memory = createRequest.memory ?? Int64(1024 * 1024 * 1024)
-            let disk = createRequest.disk ?? defaultDiskBytes
             try validateMachineSize(cpus: cpus, memory: memory, sizedFromSnapshot: false)
-            try validateDiskSize(disk)
+            if let disk = createRequest.disk { try validateDiskSize(disk) }
 
             // CPU template (issue #428): admission-validated against the known
             // static templates; the agent's Firecracker still rejects templates
@@ -167,7 +166,7 @@ enum SandboxCreationWorkflow {
                 image: (createRequest.image ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
                 cpus: cpus,
                 memory: memory,
-                disk: disk,
+                disk: createRequest.disk,
                 entrypoint: createRequest.entrypoint,
                 cmd: createRequest.cmd,
                 env: createRequest.env ?? [:],
@@ -189,8 +188,9 @@ enum SandboxCreationWorkflow {
 
     static let maxEnvironmentVariables = 256
 
-    /// Root disk of a sandbox whose request names none. The disk is sparse, so
-    /// it costs its host only what the sandbox writes.
+    /// Root disk of a sandbox whose request names none, set when it is placed on
+    /// a host that can apply it. The disk is sparse, so it costs its host only
+    /// what the sandbox writes.
     static let defaultDiskBytes: Int64 = 10 * 1024 * 1024 * 1024
 
     /// Combined ceiling on the process configuration. 64 KiB is far

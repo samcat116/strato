@@ -187,6 +187,7 @@ extension FirecrackerSandboxRuntime {
             memorySizeBytes: fileSize(archiveMemory),
             vmstateSizeBytes: fileSize(archiveVmstate),
             rootfsSizeBytes: SnapshotFootprint.allocatedBytes(at: archiveRootfs) ?? fileSize(archiveRootfs),
+            rootfsLogicalBytes: fileSize(archiveRootfs),
             storagePath: archiveDir,
             firecrackerVersion: info.vmlinuxVersion,
             guestControlProtocolVersion: guestControlProtocolVersion,

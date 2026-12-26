@@ -7197,7 +7197,7 @@ export interface components {
             memory?: number;
             /**
              * Format: int64
-             * @description Root disk size in bytes, image included; 10 GiB by default. An image that needs more gets the size it needs. The disk takes up space on its host only as the sandbox writes to it. It can't be changed later.
+             * @description Root disk size in bytes, image included; 10 GiB by default. An image that needs more gets the size it needs. Only an up-to-date host can set a size, so a create that names one needs such a host. The disk takes up space on its host only as the sandbox writes to it. It can't be changed later.
              */
             disk?: number;
             entrypoint?: string[];
@@ -7331,7 +7331,7 @@ export interface components {
             memory: number;
             /**
              * Format: int64
-             * @description Root disk size in bytes. Missing on a sandbox from before the size could be chosen: its disk is as large as its image, plus some headroom.
+             * @description Root disk size in bytes. Missing until a sandbox created without one has a host. Missing for good when the host couldn't set a size, or the sandbox is from before it could be chosen: its disk is then as large as its image, plus some headroom.
              */
             disk?: number;
             entrypoint?: string[];

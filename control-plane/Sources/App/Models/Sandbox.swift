@@ -50,9 +50,10 @@ final class Sandbox: Model, @unchecked Sendable {
     @Field(key: "memory")
     var memory: Int64
 
-    /// Root disk size in bytes, image included. Nil means as large as the image
-    /// needs, which is what sandboxes had before this could be chosen. Immutable
-    /// after create, and a fork has its source's.
+    /// Root disk size in bytes, image included. A sandbox created without one
+    /// gets the default at placement. Nil on a placed sandbox means as large as
+    /// the image needs, because its host couldn't set a size or it is older than
+    /// the setting. Immutable once placed, and a fork has its source's.
     @OptionalField(key: "disk")
     var disk: Int64?
 

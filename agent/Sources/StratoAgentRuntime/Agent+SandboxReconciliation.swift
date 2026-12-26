@@ -98,9 +98,13 @@ extension Agent {
         }
         do {
             if let fence {
-                try await runtime.suspendSandbox(sandboxId: item.id, fence: fence)
+                try await runtime.suspendSandbox(
+                    sandboxId: item.id, fence: fence,
+                    storageBudgetBytes: desired.suspensionStorageBudgetBytes)
             } else {
-                try await runtime.suspendSandbox(sandboxId: item.id, generation: desired.generation, automatic: false)
+                try await runtime.suspendSandbox(
+                    sandboxId: item.id, generation: desired.generation, automatic: false,
+                    storageBudgetBytes: desired.suspensionStorageBudgetBytes)
             }
         } catch {
             entry.sandboxSuspension = try await runtime.suspensionRecord(sandboxId: item.id)

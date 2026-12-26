@@ -15660,6 +15660,19 @@ public nonisolated struct Strato_Agent_V1_ObservedSnapshotFacts: Sendable {
   /// Clears the value of `guestCredentialNotAfter`. Subsequent reads from it will return its default value.
   public mutating func clearGuestCredentialNotAfter() {self._guestCredentialNotAfter = nil}
 
+  /// The sum of the files' sizes, for a snapshot whose files are sparse and
+  /// occupy less (`size_bytes`). An export carries every byte of them. Absence
+  /// means that `size_bytes` is that sum.
+  /// Optional:
+  public var exportSizeBytes: Int64 {
+    get {_exportSizeBytes ?? 0}
+    set {_exportSizeBytes = newValue}
+  }
+  /// Returns true if `exportSizeBytes` has been explicitly set.
+  public var hasExportSizeBytes: Bool {self._exportSizeBytes != nil}
+  /// Clears the value of `exportSizeBytes`. Subsequent reads from it will return its default value.
+  public mutating func clearExportSizeBytes() {self._exportSizeBytes = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -15674,6 +15687,7 @@ public nonisolated struct Strato_Agent_V1_ObservedSnapshotFacts: Sendable {
   fileprivate var _forkLayoutVersion: Int64? = nil
   fileprivate var _cpuTemplate: String? = nil
   fileprivate var _guestCredentialNotAfter: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+  fileprivate var _exportSizeBytes: Int64? = nil
 }
 
 /// One snapshot artifact's state as actually observed on an agent (STR-150).
@@ -31586,7 +31600,7 @@ nonisolated extension Strato_Agent_V1_ObservedSecurityGroupState: SwiftProtobuf.
 
 nonisolated extension Strato_Agent_V1_ObservedSnapshotFacts: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ObservedSnapshotFacts"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}size_bytes\0\u{3}current_size_bytes\0\u{3}storage_path\0\u{1}architecture\0\u{3}qemu_version\0\u{3}firecracker_version\0\u{3}guest_control_protocol_version\0\u{3}fork_layout_version\0\u{3}cpu_template\0\u{3}guest_credential_not_after\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}size_bytes\0\u{3}current_size_bytes\0\u{3}storage_path\0\u{1}architecture\0\u{3}qemu_version\0\u{3}firecracker_version\0\u{3}guest_control_protocol_version\0\u{3}fork_layout_version\0\u{3}cpu_template\0\u{3}guest_credential_not_after\0\u{3}export_size_bytes\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -31604,6 +31618,7 @@ nonisolated extension Strato_Agent_V1_ObservedSnapshotFacts: SwiftProtobuf.Messa
       case 8: try { try decoder.decodeSingularInt64Field(value: &self._forkLayoutVersion) }()
       case 9: try { try decoder.decodeSingularStringField(value: &self._cpuTemplate) }()
       case 10: try { try decoder.decodeSingularMessageField(value: &self._guestCredentialNotAfter) }()
+      case 11: try { try decoder.decodeSingularInt64Field(value: &self._exportSizeBytes) }()
       default: break
       }
     }
@@ -31644,6 +31659,9 @@ nonisolated extension Strato_Agent_V1_ObservedSnapshotFacts: SwiftProtobuf.Messa
     try { if let v = self._guestCredentialNotAfter {
       try visitor.visitSingularMessageField(value: v, fieldNumber: 10)
     } }()
+    try { if let v = self._exportSizeBytes {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 11)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -31658,6 +31676,7 @@ nonisolated extension Strato_Agent_V1_ObservedSnapshotFacts: SwiftProtobuf.Messa
     if lhs._forkLayoutVersion != rhs._forkLayoutVersion {return false}
     if lhs._cpuTemplate != rhs._cpuTemplate {return false}
     if lhs._guestCredentialNotAfter != rhs._guestCredentialNotAfter {return false}
+    if lhs._exportSizeBytes != rhs._exportSizeBytes {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

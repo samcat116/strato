@@ -64,6 +64,8 @@ struct SchedulableAgent: Sendable {
     /// Whether this agent installs Strato's identity daemon in a VM that asks
     /// for it (STR-172). An agent that doesn't would start the VM without it.
     let supportsVMGuestIdentity: Bool
+    /// Whether this agent gives a sandbox the root disk size it asks for.
+    let supportsSandboxDiskSize: Bool
     /// What the host reported about burstable limits and pressure. Nil refuses
     /// burstable work and changes nothing for guaranteed work.
     let burstableEvidence: BurstableHostEvidence?
@@ -93,6 +95,7 @@ struct SchedulableAgent: Sendable {
         supportsVTPM: Bool = false,
         supportsVsock: Bool = false,
         supportsVMGuestIdentity: Bool = false,
+        supportsSandboxDiskSize: Bool = false,
         burstableEvidence: BurstableHostEvidence? = nil,
         availableCPUMicroUnits: Int64? = nil
     ) {
@@ -122,6 +125,7 @@ struct SchedulableAgent: Sendable {
         self.supportsVTPM = supportsVTPM
         self.supportsVsock = supportsVsock
         self.supportsVMGuestIdentity = supportsVMGuestIdentity
+        self.supportsSandboxDiskSize = supportsSandboxDiskSize
         self.burstableEvidence = burstableEvidence
     }
 
@@ -187,6 +191,7 @@ struct SchedulableAgent: Sendable {
             supportsVTPM: supportsVTPM,
             supportsVsock: supportsVsock,
             supportsVMGuestIdentity: supportsVMGuestIdentity,
+            supportsSandboxDiskSize: supportsSandboxDiskSize,
             burstableEvidence: burstableEvidence,
             availableCPUMicroUnits: remainingCPU
         )
@@ -260,6 +265,9 @@ struct VMPlacementRequirements: Sendable, Equatable {
     /// address IPAM allocated, and a workload that is silently unreachable is
     /// worse than one that never started.
     let requiresSandboxNetworking: Bool
+    /// Whether the sandbox asks for a root disk size. Hard constraint: an older
+    /// agent ignores it, and the sandbox would have a small disk for good.
+    let requiresSandboxDiskSize: Bool
     /// Whether the VM asks for an emulated TPM 2.0 (issue #565). Hard
     /// constraint: only agents with swtpm can realize one, and a guest that
     /// silently loses its TPM fails Windows setup with nothing in the API
@@ -288,6 +296,7 @@ struct VMPlacementRequirements: Sendable, Equatable {
         siteID: UUID? = nil,
         requiresSandboxRuntime: Bool = false,
         requiresSandboxNetworking: Bool = false,
+        requiresSandboxDiskSize: Bool = false,
         requiresVTPM: Bool = false,
         requiresVsock: Bool = false,
         requiresVMGuestIdentity: Bool = false,
@@ -308,6 +317,7 @@ struct VMPlacementRequirements: Sendable, Equatable {
         self.siteID = siteID
         self.requiresSandboxRuntime = requiresSandboxRuntime
         self.requiresSandboxNetworking = requiresSandboxNetworking
+        self.requiresSandboxDiskSize = requiresSandboxDiskSize
         self.requiresVTPM = requiresVTPM
         self.requiresVsock = requiresVsock
         self.requiresVMGuestIdentity = requiresVMGuestIdentity
@@ -326,6 +336,7 @@ enum SchedulerError: Error, CustomStringConvertible, Sendable {
     case metadataServiceUnsatisfied(eligibleAgents: Int)
     case sandboxRuntimeUnsatisfied(eligibleAgents: Int)
     case sandboxNetworkingUnsatisfied(eligibleAgents: Int)
+    case sandboxDiskSizeUnsatisfied(eligibleAgents: Int)
     case vtpmUnsatisfied(eligibleAgents: Int)
     case vsockUnsatisfied(eligibleAgents: Int)
     case vmGuestIdentityUnsatisfied(eligibleAgents: Int)
@@ -368,6 +379,10 @@ enum SchedulerError: Error, CustomStringConvertible, Sendable {
                 + "— each needs `network_mode = \"ovn\"` with a connected OVN/OVS, "
                 + "`sandbox_jailer_mode = \"required\"` satisfied, and a sandbox guest image new enough to "
                 + "configure its interface; create the sandbox without a network to place it anyway"
+        case .sandboxDiskSizeUnsatisfied(let eligibleAgents):
+            return
+                "No eligible agent can give a sandbox a chosen disk size (\(eligibleAgents) agent(s) checked) — "
+                + "update the agents, or create the sandbox without `disk`"
         case .vtpmUnsatisfied(let eligibleAgents):
             return
                 "No eligible agent can provide a TPM 2.0 (\(eligibleAgents) agent(s) checked) — install swtpm on a "
@@ -723,13 +738,23 @@ final class SchedulerService: Sendable {
             sandboxNetworkCapable = runtimeCapable
         }
 
+        let sandboxDiskCapable: [SchedulableAgent]
+        if requirements.requiresSandboxDiskSize {
+            sandboxDiskCapable = sandboxNetworkCapable.filter { $0.supportsSandboxDiskSize }
+            guard !sandboxDiskCapable.isEmpty else {
+                throw SchedulerError.sandboxDiskSizeUnsatisfied(eligibleAgents: sandboxNetworkCapable.count)
+            }
+        } else {
+            sandboxDiskCapable = sandboxNetworkCapable
+        }
+
         // A vTPM needs swtpm on the host; the failure is categorical and
         // *silent* on a host that can't serve it — the guest simply boots
         // without the device — so placement is refused rather than degraded
         // (issue #565). Secure Boot and the graphics console need no host
         // capability: firmware is resolved on the agent, and a QEMU built
         // without VNC fails the create loudly.
-        var machineCapable = sandboxNetworkCapable
+        var machineCapable = sandboxDiskCapable
         if requirements.requiresVTPM {
             let tpmCapable = machineCapable.filter { $0.supportsVTPM }
             guard !tpmCapable.isEmpty else {

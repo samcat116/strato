@@ -5895,6 +5895,13 @@ extension Strato_Agent_V1_ObservedSnapshotFacts {
             if let newValue { guestCredentialNotAfter = newValue } else { clearGuestCredentialNotAfter() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalExportSizeBytes: Int64? {
+        get { hasExportSizeBytes ? exportSizeBytes : nil }
+        set {
+            if let newValue { exportSizeBytes = newValue } else { clearExportSizeBytes() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_ObservedSnapshotState {

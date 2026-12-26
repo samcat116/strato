@@ -125,6 +125,26 @@ struct MTLSArtifactDownloaderTests {
         #expect(try String(contentsOf: downloaded, encoding: .utf8) == payload)
     }
 
+    @Test("A snapshot artifact's empty regions become holes, and its bytes and size stay")
+    func snapshotArtifactIsSparse() async throws {
+        let chunk = SparseChunkWriter.chunkBytes
+        // Data on both sides of empty regions, off the chunk boundaries, with
+        // an empty end that only the file's size records.
+        let payload =
+            "head" + String(repeating: "\0", count: 40 * chunk) + "middle"
+            + String(repeating: "\0", count: 40 * chunk + 17)
+        let destination = NSTemporaryDirectory() + "sparse-artifact-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: destination) }
+        try await withOrigin(body: payload) { port in
+            try await makeDownloader().downloadSnapshotArtifact(
+                url: URL(string: "http://127.0.0.1:\(port)/rootfs")!, to: destination)
+        }
+
+        #expect(try Data(contentsOf: URL(fileURLWithPath: destination)) == Data(payload.utf8))
+        let allocated = try #require(SnapshotFootprint.allocatedBytes(at: destination))
+        #expect(allocated <= Int64(4 * chunk))
+    }
+
     @Test("A body larger than the writer's buffer round-trips intact")
     func streamsLargeBody() async throws {
         // Comfortably past the 512 KiB buffered-writer capacity, so the write

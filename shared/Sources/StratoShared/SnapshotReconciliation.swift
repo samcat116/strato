@@ -259,7 +259,8 @@ extension Strato_Agent_V1_ObservedSnapshotFacts: Codable {
         guestControlProtocolVersion: Int? = nil,
         forkLayoutVersion: Int? = nil,
         cpuTemplate: String? = nil,
-        guestCredentialNotAfter: Date? = nil
+        guestCredentialNotAfter: Date? = nil,
+        exportSizeBytes: Int64? = nil
     ) {
         self.init()
         self._jsonSizeBytes = sizeBytes
@@ -272,12 +273,13 @@ extension Strato_Agent_V1_ObservedSnapshotFacts: Codable {
         self._jsonForkLayoutVersion = forkLayoutVersion
         self._jsonCpuTemplate = cpuTemplate
         self._jsonGuestCredentialNotAfter = guestCredentialNotAfter
+        self._jsonExportSizeBytes = exportSizeBytes
     }
 
     private enum CodingKeys: String, CodingKey {
         case sizeBytes; case currentSizeBytes; case storagePath; case architecture; case qemuVersion;
         case firecrackerVersion; case guestControlProtocolVersion; case forkLayoutVersion; case cpuTemplate;
-        case guestCredentialNotAfter
+        case guestCredentialNotAfter; case exportSizeBytes
     }
 
     public init(from decoder: any Swift.Decoder) throws {
@@ -295,6 +297,7 @@ extension Strato_Agent_V1_ObservedSnapshotFacts: Codable {
         self._jsonCpuTemplate = try container.decodeIfPresent(String.self, forKey: .cpuTemplate)
         self._jsonGuestCredentialNotAfter = try container.decodeIfPresent(
             Date.self, forKey: .guestCredentialNotAfter)
+        self._jsonExportSizeBytes = try container.decodeIfPresent(Int64.self, forKey: .exportSizeBytes)
     }
 
     public func encode(to encoder: any Swift.Encoder) throws {
@@ -310,6 +313,7 @@ extension Strato_Agent_V1_ObservedSnapshotFacts: Codable {
         try container.encodeIfPresent(_jsonForkLayoutVersion, forKey: .forkLayoutVersion)
         try container.encodeIfPresent(_jsonCpuTemplate, forKey: .cpuTemplate)
         try container.encodeIfPresent(_jsonGuestCredentialNotAfter, forKey: .guestCredentialNotAfter)
+        try container.encodeIfPresent(_jsonExportSizeBytes, forKey: .exportSizeBytes)
     }
 
 }
