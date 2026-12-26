@@ -69,6 +69,10 @@ Gating is feature-scoped:
 its site's outside network, and is `disabled` on a host that needs no uplink. See
 [networking](networking.md).
 
+`ceph_cluster` (STR-157) gates `ceph_cluster_host`, which is whether the host can
+run daemons of the Ceph cluster that Strato manages. It is `disabled` at a site
+without such a cluster, and then still reports what the host lacks as its reason.
+
 A dependency transition never deletes, stops, or migrates a running workload.
 It only changes admission of new work that needs the affected feature.
 
@@ -143,6 +147,7 @@ replace the stored snapshot without the new values. Otherwise clear
 
 Ceph adds two different module families rather than pretending every dependency
 is a unit. Client hosts check version, configuration, keyring, cluster
-reachability, and a bounded RBD operation. Member and controller hosts observe
-`ceph status`, `ceph orch status`, and daemon inventory, while cluster-wide
-desired-state reconciliation stays in the storage controller and cephadm.
+reachability, and a bounded RBD operation. For member and controller hosts, the
+module checks what cephadm needs of a host. The cluster's own health isn't a
+dependency of one host: the storage controller reports it in `ceph_cluster`, and
+reconciling the cluster stays with it and cephadm.

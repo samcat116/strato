@@ -511,6 +511,10 @@ extension Agent: ReconcileActuator {
                 appliedLimits = nil
                 volumeIOCounterSamples.removeValue(forKey: volumeId)
             }
+            var restoredGeneration: Int64?
+            if let desired = desiredVolumeStates[volumeId], desired.hasRestore {
+                restoredGeneration = await volumeRestoredGeneration(desired)
+            }
             presence[volumeId] = .managed(
                 ObservedVolumeFacts(
                     attachment: disk,
@@ -518,13 +522,21 @@ extension Agent: ReconcileActuator {
                     attachedVMId: attachment?.vmId,
                     deviceName: attachment?.deviceName,
                     ioLimits: appliedLimits,
-                    ioObservedRate: observedRate))
+                    ioObservedRate: observedRate,
+                    restoredGeneration: restoredGeneration))
         }
         // Sizes for volumes that no longer exist would leak across a long
         // uptime; the inventory is authoritative, so prune to it.
         volumeSizes = volumeSizes.filter { inventory[$0.key] != nil }
         volumeIOCounterSamples = volumeIOCounterSamples.filter { inventory[$0.key] != nil }
         return presence
+    }
+
+    /// Nil when the record can't be read. The planner then asks for the restore
+    /// again, which reads the record itself and reports why it can't.
+    private func volumeRestoredGeneration(_ desired: DesiredVolumeState) async -> Int64? {
+        guard let backend = try? await storageBackends?.backend(for: desired.storage) else { return nil }
+        return try? await backend.restoredGeneration(volumeId: desired.volumeID)
     }
 
     func prepareManagedVolumeInventory(
@@ -879,6 +891,7 @@ extension Agent: ReconcileActuator {
             if !item.steps.contains(.create) {
                 try await service.convergeDiskBootOrder(
                     vmId: item.id, volumes: desired.spec.volumes.values)
+                try await service.convergeCPUType(vmId: item.id, spec: desired.spec)
             }
 
             // Existing IMDS VMs may carry a seed and persistent definition

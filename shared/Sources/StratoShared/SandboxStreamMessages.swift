@@ -38,6 +38,32 @@ extension Strato_Agent_V1_SandboxStreamTarget {
         target.port.port = UInt32(port)
         return target
     }
+
+    /// Files to store at `path`: the contents of one file, or an archive to
+    /// unpack into a directory. See ``SandboxFileTransferReply``.
+    public static func writeFiles(path: String, archive: Bool, mode: UInt32? = nil) -> Self {
+        var target = Self()
+        target.writeFiles.path = path
+        target.writeFiles.archive = archive
+        target.writeFiles.optionalMode = mode
+        return target
+    }
+
+    /// The file at `path`, or an archive of the directory there.
+    public static func readFiles(path: String) -> Self {
+        var target = Self()
+        target.readFiles.path = path
+        return target
+    }
+
+    /// What an agent must have agreed to before it can be sent this target.
+    public var requiredCapabilities: [String] {
+        switch kind {
+        case .port, nil: [AgentProtocolCompatibility.sandboxStreams]
+        case .writeFiles, .readFiles:
+            [AgentProtocolCompatibility.sandboxStreams, AgentProtocolCompatibility.sandboxFiles]
+        }
+    }
 }
 
 /// Agent → control plane: the stream is connected to its target.

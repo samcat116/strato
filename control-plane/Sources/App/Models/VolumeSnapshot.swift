@@ -123,6 +123,15 @@ final class VolumeSnapshot: Model, @unchecked Sendable {
     @OptionalField(key: "expires_at")
     var expiresAt: Date?
 
+    /// Whether someone asked for a copy in object storage (STR-12). It never
+    /// goes back to false; the copy goes with the snapshot.
+    @Field(key: "export_desired")
+    var exportDesired: Bool
+
+    /// When the control plane had received the whole copy.
+    @OptionalField(key: "exported_at")
+    var exportedAt: Date?
+
     // Attribution, not ownership (STR-297): nulled when the creator is deleted.
     @OptionalParent(key: "created_by_id")
     var createdBy: User?
@@ -158,6 +167,7 @@ final class VolumeSnapshot: Model, @unchecked Sendable {
         self.generation = 1
         self.observedGeneration = 0
         self.finalizers = []
+        self.exportDesired = false
         self.expiresAt = expiresAt
         self.$createdBy.id = createdByID
     }
@@ -191,8 +201,10 @@ extension VolumeSnapshot: SnapshotArtifactResource {
     var parentID: UUID { $volume.id }
     var isPresentOnAgent: Bool { status == .available }
 
-    /// No backend has an off-node upload path for volume snapshots yet.
-    var wantsExport: Bool { false }
+    var wantsExport: Bool { exportDesired }
+
+    /// What the control plane has received, not what the agent says it sent.
+    var exportSatisfied: Bool { !exportDesired || exportedAt != nil }
 
     /// Nil deliberately, even though a volume snapshot *does* draw on the
     /// storage pool now (STR-181).
@@ -241,6 +253,8 @@ extension VolumeSnapshot: SnapshotArtifactResource {
         storagePath = committed.storagePath
         observedSizeBytes = committed.observedSizeBytes
         expiresAt = committed.expiresAt
+        exportDesired = committed.exportDesired
+        exportedAt = committed.exportedAt
     }
 
     /// How much the reported footprint has to move before it is worth a row
@@ -331,6 +345,10 @@ struct SnapshotResponse: Content {
     /// When retention will delete this snapshot; nil means it is kept until
     /// someone deletes it.
     let expiresAt: Date?
+    /// Whether a copy in object storage was asked for, and since when it is
+    /// complete. Volumes can be made from it in other pools and sites.
+    let exportDesired: Bool
+    let exportedAt: Date?
     /// What clients poll instead of `status` (ADR 0001 stage 1, STR-150).
     let conditions: ResourceConditions
     let createdById: UUID?
@@ -351,6 +369,8 @@ struct SnapshotResponse: Content {
         self.errorMessage = snapshot.errorMessage
         self.agentId = snapshot.agentId
         self.expiresAt = snapshot.expiresAt
+        self.exportDesired = snapshot.exportDesired
+        self.exportedAt = snapshot.exportedAt
         self.conditions = snapshot.conditions
         self.createdById = snapshot.$createdBy.id
         self.createdAt = snapshot.createdAt

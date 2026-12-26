@@ -21,7 +21,7 @@ export default function StorageDevicesPage() {
     <PageShell>
       <PageHeader
         title="Devices"
-        description="Inspect agent-reported physical disks and select safe disks for future Ceph OSD provisioning."
+        description="Inspect agent-reported physical disks and choose the ones that Ceph may use."
       />
 
       <StorageDeviceInventory

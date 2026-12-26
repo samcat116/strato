@@ -320,14 +320,19 @@ enum VolumeService {
     }
 
     static func response(for volume: Volume, on db: any Database) async throws -> VolumeResponse {
-        let grouped = try await allReplicas(volumeIDs: volume.id.map { [$0] } ?? [], on: db)
-        return VolumeResponse(from: volume, replicas: volume.id.flatMap { grouped[$0] } ?? [])
+        try await responses(for: [volume], on: db)[0]
     }
 
     static func responses(for volumes: [Volume], on db: any Database) async throws -> [VolumeResponse] {
         let grouped = try await allReplicas(volumeIDs: volumes.compactMap(\.id), on: db)
+        let poolIDs = Set(volumes.compactMap(\.$pool.id))
+        let pools =
+            poolIDs.isEmpty ? [] : try await StoragePool.query(on: db).filter(\.$id ~~ Array(poolIDs)).all()
+        let modes = Dictionary(uniqueKeysWithValues: try pools.map { (try $0.requireID(), $0.mode) })
         return volumes.map { volume in
-            VolumeResponse(from: volume, replicas: volume.id.flatMap { grouped[$0] } ?? [])
+            VolumeResponse(
+                from: volume, replicas: volume.id.flatMap { grouped[$0] } ?? [],
+                poolMode: volume.$pool.id.flatMap { modes[$0] })
         }
     }
 
@@ -446,6 +451,30 @@ enum VolumeService {
             }
             .sorted { ($0.id?.uuidString ?? "") < ($1.id?.uuidString ?? "") }
             .first
+    }
+
+    /// Whether the agent offered this protocol capability when it registered.
+    static func agent(_ agentID: String, offers capability: String, on db: any Database) async throws -> Bool {
+        guard let id = UUID(uuidString: agentID), let sql = db as? any SQLDatabase else { return false }
+        return try await sql.raw(
+            """
+            SELECT id FROM agents WHERE id = \(bind: id)
+                AND protocol_capabilities::jsonb @> to_jsonb(\(bind: capability)::text)
+            """
+        ).first() != nil
+    }
+
+    /// Every agent that offers this protocol capability.
+    static func agents(offering capability: String, on db: any Database) async throws -> Set<UUID> {
+        guard let sql = db as? any SQLDatabase else { return [] }
+        struct Row: Decodable { let id: UUID }
+        return Set(
+            try await sql.raw(
+                """
+                SELECT id FROM agents
+                WHERE protocol_capabilities::jsonb @> to_jsonb(\(bind: capability)::text)
+                """
+            ).all(decoding: Row.self).map(\.id))
     }
 
     static func pool(of volume: Volume, on db: any Database) async throws -> StoragePool? {

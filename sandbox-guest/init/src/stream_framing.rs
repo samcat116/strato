@@ -6,6 +6,9 @@
 //! therefore a series of chunks: a big-endian `u32` length and that many
 //! bytes. A length of zero is the end of that direction, and the other one
 //! goes on. A connection that closes without it was cut off.
+//!
+//! A length of `u32::MAX` is a probe: it has no bytes, means nothing to the
+//! reader, and may come between chunks or after the end. See [`PROBE`].
 
 use std::io::{self, Read, Write};
 
@@ -13,6 +16,14 @@ use std::io::{self, Read, Write};
 pub const MAX_CHUNK_BYTES: usize = 32 * 1024;
 
 const HEADER_BYTES: usize = 4;
+
+/// Sending this fails, now or on one of the next tries, if the other side has
+/// closed the connection.
+///
+/// Reading can't tell the guest that while its receive buffer is full:
+/// Firecracker finds out that the host closed only once it has passed on
+/// everything the host sent before.
+pub const PROBE: [u8; HEADER_BYTES] = [0xff; HEADER_BYTES];
 
 /// Sends one direction of a framed stream.
 pub struct ChunkWriter<W> {
@@ -28,7 +39,7 @@ impl<W: Write> ChunkWriter<W> {
         }
     }
 
-    /// Send the end of this direction. Nothing may be written after it.
+    /// Send the end of this direction. Only a [`PROBE`] may follow it.
     pub fn finish(mut self) -> io::Result<()> {
         self.inner.write_all(&[0; HEADER_BYTES])?;
         self.inner.flush()
@@ -86,9 +97,12 @@ impl<R: Read> Read for ChunkReader<R> {
         if self.ended || buffer.is_empty() {
             return Ok(0);
         }
-        if self.remaining == 0 {
+        while self.remaining == 0 {
             let mut header = [0; HEADER_BYTES];
             self.inner.read_exact(&mut header)?;
+            if header == PROBE {
+                continue;
+            }
             self.remaining = u32::from_be_bytes(header) as usize;
             if self.remaining == 0 {
                 self.ended = true;
@@ -134,6 +148,17 @@ mod tests {
         writer.write_all(b"").unwrap();
         writer.finish().unwrap();
         assert_eq!(wire, b"\0\0\0\x02hi\0\0\0\0");
+        assert_eq!(PROBE, *b"\xff\xff\xff\xff");
+    }
+
+    #[test]
+    fn a_probe_is_not_part_of_the_stream() {
+        let wire = b"\xff\xff\xff\xff\0\0\0\x02hi\xff\xff\xff\xff\0\0\0\0";
+        let mut received = Vec::new();
+        ChunkReader::new(&wire[..])
+            .read_to_end(&mut received)
+            .unwrap();
+        assert_eq!(received, b"hi");
     }
 
     #[test]

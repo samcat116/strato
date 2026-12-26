@@ -495,7 +495,9 @@ struct DesiredStateAssembler {
 
         // The agent's authoritative volume set (STR-148) and snapshot-artifact
         // set (STR-150).
-        let volumes = try await desiredVolumes(agentId: agentId, on: db, imageGrants: &imageGrants)
+        let volumes =
+            try await desiredVolumes(agentId: agentId, on: db, imageGrants: &imageGrants)
+            + desiredImageBases(agentId: agentId, on: db, imageGrants: &imageGrants)
         let snapshots = try await desiredSnapshots(agentId: agentId, on: db)
         let liveMigrations = try await desiredMigrations(
             migrations, agentID: agentUUID, incoming: incomingEntries, imageGrants: &imageGrants, on: db)
@@ -559,9 +561,35 @@ struct DesiredStateAssembler {
             snapshots: snapshots,
             cephCredentialRevocations: cephCredentialRevocations,
             dnsZones: dnsZones,
-            siteUplink: siteUplink)
+            siteUplink: siteUplink,
+            cephCluster: await cephCluster(for: agent, on: db),
+            cephObserver: await cephObserver(for: agent, on: db))
         message.migrations.values = liveMigrations
         return message
+    }
+
+    /// Without it, the host leaves its part of the cluster as it is. That is
+    /// better than keeping the host's VMs from being synced.
+    private func cephCluster(for agent: Agent, on db: any Database) async -> DesiredCephCluster? {
+        do {
+            return try await ManagedCephCluster.desired(for: agent, secrets: app.secretsEncryption, on: db)
+        } catch {
+            app.logger.error(
+                "Failed to assemble the managed Ceph cluster: \(error)",
+                metadata: ["strato.agent.name": "\(agent.name)"])
+            return nil
+        }
+    }
+
+    private func cephObserver(for agent: Agent, on db: any Database) async -> DesiredCephObserver? {
+        do {
+            return try await ExternalCephObserver.desired(for: agent, secrets: app.secretsEncryption, on: db)
+        } catch {
+            app.logger.error(
+                "Failed to assemble the look at an external Ceph cluster: \(error)",
+                metadata: ["strato.agent.name": "\(agent.name)"])
+            return nil
+        }
     }
 
     /// Omit one bad VM while making the omission visible on that VM. The

@@ -129,6 +129,11 @@ SCHEDULING_STRATEGY=least_loaded  # Options: least_loaded, best_fit, round_robin
 
 If not specified, defaults to `least_loaded`.
 
+### Default CPU Type
+
+`DEFAULT_VM_CPU_TYPE` is the [CPU type](../guide/cpu-types.md) of new x86 QEMU VMs
+that name none: `x86-64-v3` (default), `x86-64-v2`, `x86-64-v4` or `host`.
+
 ### Runtime Strategy Override
 
 You can override the strategy programmatically when creating VMs:
@@ -240,6 +245,7 @@ differently than requested:
      `tpmCapable` (TPM placements)
    - Agent must speak v23+ (graphics console placements)
    - Agent host architecture must match the guest architecture (when specified)
+   - Agent must offer the VM's CPU type, unless that is `host` (STR-413)
    - Agent must satisfy the VM's network capability requirements
    - Available CPU ≥ VM CPU requirement
    - Available memory ≥ VM memory requirement
@@ -271,7 +277,8 @@ and both place against it (oversubscription):
 A live migration (STR-13) uses the same step for its target. Its reservation
 lasts as long as the move may take, because the target reports nothing for the
 VM until it arrives. The candidates are narrowed first to the agents that can
-take the VM: same site, same CPU model, live migration and Ceph support.
+take the VM: same site, a CPU that suits the VM's type, live migration and Ceph
+support.
 
 Reservations are released when the create fails to dispatch or when the owning
 agent first reports the VM or volume, at which point the agent's committed

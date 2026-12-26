@@ -25,6 +25,9 @@ struct SandboxController: RouteCollection {
             sandbox.get("operations", use: listOperations)
             sandbox.post("exec", use: exec)
             sandbox.post("exec", "run", use: runExec)
+            // Handlers live in SandboxFileController.swift.
+            sandbox.on(.PUT, "files", body: .stream, use: uploadFiles)
+            sandbox.get("files", use: downloadFiles)
             // Snapshots / checkpoint-resume (issue #426); handlers live in
             // SandboxSnapshotController.swift.
             sandbox.post("snapshots", use: createSnapshot).supportsIdempotency()

@@ -12,7 +12,8 @@ public enum AgentProtocolCompatibility {
         offer.major = major
         offer.capabilities = [
             hostRuntimeDependencies, siteUplinkDependency, siteUplink, uplinkAddresses, uplinkSwitchMove, peeredSite,
-            bgpSite, vmGuestIdentity, sandboxStreams,
+            bgpSite, vmGuestIdentity, sandboxStreams, sandboxFiles, cephImageBase, cephLiveClone, volumeRestore,
+            volumeSnapshotExport, cephCluster, cephObserver,
         ]
         return offer
     }
@@ -65,6 +66,38 @@ public enum AgentProtocolCompatibility {
     /// to a port there (STR-318). An agent without this capability would reject
     /// the message.
     public static let sandboxStreams = "sandbox/streams-v1"
+
+    /// The agent also opens those streams to files in the sandbox (STR-314).
+    public static let sandboxFiles = "sandbox/files-v1"
+
+    /// The agent clones a Ceph volume from `DesiredVolumeSource.image_base_volume_id`,
+    /// and can delete a volume that has such clones (STR-160). The control plane
+    /// must give image bases only to agents with this capability.
+    public static let cephImageBase = "storage/ceph-image-base-v1"
+
+    /// The agent clones a Ceph volume while a guest writes it (STR-12). Without
+    /// this it waits for the source's VM to stop, so the control plane must not
+    /// accept such a clone.
+    public static let cephLiveClone = "storage/ceph-live-clone-v1"
+
+    /// The agent applies `DesiredVolumeState.restore` and reports
+    /// `restore_generation` (STR-12). An agent without this ignores the field.
+    public static let volumeRestore = "storage/volume-restore-v1"
+
+    /// The agent exports volume snapshots to the control plane's object store and
+    /// creates volumes from such copies (STR-12).
+    public static let volumeSnapshotExport = "storage/volume-snapshot-export-v1"
+
+    /// The agent takes part in the Ceph cluster in `DesiredStateMessage.ceph_cluster`
+    /// and reports the `ceph_cluster` dependency (STR-157, STR-158, STR-159). An
+    /// agent without this capability ignores the cluster, or a part of what is
+    /// asked of it, such as taking hosts and disks out, so its host can't be one
+    /// of the cluster's.
+    public static let cephCluster = "storage/ceph-cluster-v3"
+
+    /// The agent looks at the cluster in `DesiredStateMessage.ceph_observer` and
+    /// reports how it is (STR-158).
+    public static let cephObserver = "storage/ceph-observer-v1"
 
     /// Errors intentionally contain no remote values: callers can log them
     /// without leaking arbitrary peer-controlled contents.

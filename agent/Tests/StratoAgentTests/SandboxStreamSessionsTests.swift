@@ -199,6 +199,19 @@ struct SandboxStreamSessionsTests {
         #expect(String(decoding: answer, as: UTF8.self).hasPrefix("HTTP/1.1 200 OK\r\n"))
         #expect(try await stream.read() == nil)
 
+        let upload = try await runtime.openStream(
+            sandboxId: "box", sessionId: "up", target: .writeFiles(path: "/f", archive: false, mode: 0o600))
+        try await upload.write(Data("contents".utf8))
+        try await upload.endWriting()
+        let stored = try #require(try await upload.read())
+        #expect(SandboxFileTransferReply(line: stored) == .stored(entries: 1))
+        let download = try await runtime.openStream(
+            sandboxId: "box", sessionId: "down", target: .readFiles(path: "/f"))
+        let content = try #require(try await download.read())
+        #expect(SandboxFileTransferReply(line: content) == .content(isArchive: false, size: 8, mode: 0o600))
+        #expect(try await download.read() == Data("contents".utf8))
+        #expect(try await download.read() == nil)
+
         let idle = try await runtime.openStream(sandboxId: "box", sessionId: "idle", target: .port(80))
         async let ended = idle.read()
         try await runtime.shutdownSandbox(sandboxId: "box")
@@ -216,7 +229,7 @@ struct GuestStreamChunkTests {
     }
 
     @Test("bytes survive being split anywhere", arguments: [1, 2, 3, 5, 7, 64])
-    func splits(size: Int) throws {
+    func splits(size: Int) {
         let parts = [Data("one".utf8), Data(repeating: 9, count: 300), Data("three".utf8)]
         let wire = parts.reduce(Data()) { $0 + GuestStreamChunk.encode($1) } + GuestStreamChunk.end
         var decoder = GuestStreamChunk.Decoder()
@@ -224,18 +237,28 @@ struct GuestStreamChunkTests {
         var rest = wire[...]
         while !rest.isEmpty {
             #expect(!decoder.ended)
-            output.append(try decoder.decode(Data(rest.prefix(size))))
+            output.append(decoder.decode(Data(rest.prefix(size))))
             rest = rest.dropFirst(size)
         }
         #expect(decoder.ended)
         #expect(output == parts.reduce(Data(), +))
-        #expect(throws: GuestControlError.self) { try decoder.decode(Data([1])) }
+    }
+
+    @Test("the guest's probes are not part of the stream, nor is anything after its end")
+    func probes() {
+        let probe = Data([255, 255, 255, 255])
+        var decoder = GuestStreamChunk.Decoder()
+        #expect(decoder.decode(probe + GuestStreamChunk.encode(Data("hi".utf8)) + probe) == Data("hi".utf8))
+        #expect(!decoder.ended)
+        #expect(decoder.decode(GuestStreamChunk.end + probe).isEmpty)
+        #expect(decoder.ended)
+        #expect(decoder.decode(probe).isEmpty)
     }
 
     @Test("a huge claimed length reserves nothing")
-    func hugeLength() throws {
+    func hugeLength() {
         var decoder = GuestStreamChunk.Decoder()
-        #expect(try decoder.decode(Data([255, 255, 255, 255, 1])) == Data([1]))
+        #expect(decoder.decode(Data([255, 255, 255, 254, 1])) == Data([1]))
         #expect(!decoder.ended)
     }
 
@@ -257,5 +280,20 @@ struct GuestStreamChunkTests {
             try GuestControlProtocol.Response.decode(
                 line: #"{"type":"port_unavailable","nonce":"n","reason":"else","message":"m"}"#)
         }
+    }
+
+    @Test("file requests and answers match the guest's contract")
+    func fileMessages() throws {
+        let write = GuestControlProtocol.Request.writeFiles(
+            path: "/a", archive: true, mode: nil, sessionId: nil
+        ).encodedLine()
+        let writeObject = try JSONSerialization.jsonObject(with: write) as? [String: String]
+        #expect(writeObject == ["type": "write_files", "path": "/a", "format": "tar"])
+        let read = GuestControlProtocol.Request.readFiles(path: "/a", sessionId: nil).encodedLine()
+        let readObject = try JSONSerialization.jsonObject(with: read) as? [String: String]
+        #expect(readObject == ["type": "read_files", "path": "/a"])
+        #expect(
+            try GuestControlProtocol.Response.decode(line: #"{"type":"transfer_started","nonce":"n"}"#)
+                == .transferStarted(nonce: "n"))
     }
 }

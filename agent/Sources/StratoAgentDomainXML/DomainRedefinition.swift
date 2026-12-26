@@ -229,6 +229,37 @@ public enum DomainRedefinition {
         return domain == original ? nil : domain.render()
     }
 
+    /// Gives a stopped VM the CPU of its type, for its next start (STR-413).
+    ///
+    /// Returns nil when the definition already has that CPU, so a VM that never
+    /// changed its type is never rewritten. The NUMA cell that memory hotplug
+    /// needs lives inside `<cpu>` and is kept, like everything else the element
+    /// holds that isn't the CPU itself.
+    public static func applyingCPUType(
+        _ type: VMCPUType, toInactiveDomainXML xml: String,
+        architecture: CPUArchitecture, accelerator: DomainAccelerator, basis: CPUTypeBasis?
+    ) throws -> String? {
+        let cpu = try DomainCPU.node(
+            for: type, architecture: architecture, accelerator: accelerator, basis: basis)
+        var domain = try DomainXMLNode.parse(xml)
+        guard domain.name == "domain" else {
+            throw DomainInventoryError.unparseable("no <domain> element")
+        }
+        guard let index = domain.firstIndex(ofChildNamed: "cpu") else {
+            throw DomainInventoryError.unparseable("the domain document declares no <cpu>")
+        }
+        let existing = domain.children[index]
+        guard !DomainCPU.isSameCPU(existing, cpu) else { return nil }
+
+        var replacement = cpu
+        for child in existing.children
+        where !["model", "vendor", "feature", "cache", "maxphysaddr"].contains(child.name) {
+            replacement.append(child)
+        }
+        domain.replaceChild(named: "cpu", with: replacement)
+        return domain.render()
+    }
+
     /// Applies the ordered-volume projection carried by a VM spec.
     ///
     /// The control plane sends `volumes` in its total order, so the stored

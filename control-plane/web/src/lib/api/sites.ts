@@ -8,6 +8,7 @@ import type {
   CephProjectAccess,
   ConfigureCephProjectAccessRequest,
   Site,
+  CreateManagedCephClusterRequest,
   CreateSiteRequest,
   RegisterCephClusterRequest,
   StoragePool,
@@ -90,8 +91,54 @@ export const sitesApi = {
     return api.put<CephCluster>(`/api/sites/${id}/ceph-cluster`, data);
   },
 
-  deleteCephCluster(id: string): Promise<void> {
-    return api.delete(`/api/sites/${id}/ceph-cluster`);
+  createManagedCephCluster(
+    id: string,
+    data: CreateManagedCephClusterRequest
+  ): Promise<CephCluster> {
+    return api.post<CephCluster>(`/api/sites/${id}/ceph-cluster/managed`, data);
+  },
+
+  updateStorageController(id: string, agentId: string): Promise<CephCluster> {
+    return api.put<CephCluster>(`/api/sites/${id}/ceph-cluster/storage-controller`, {
+      storageControllerAgentId: agentId,
+    });
+  },
+
+  /** @param isLost The host is broken for good, so nothing can be moved off it. */
+  removeCephHost(id: string, agentId: string, isLost: boolean): Promise<CephCluster> {
+    return api.delete<CephCluster>(
+      `/api/sites/${id}/ceph-cluster/hosts/${agentId}${isLost ? "?lost=true" : ""}`
+    );
+  },
+
+  keepCephHost(id: string, agentId: string): Promise<CephCluster> {
+    return api.put<CephCluster>(`/api/sites/${id}/ceph-cluster/hosts/${agentId}`);
+  },
+
+  /** @param isReplaced The next disk of the host takes over the OSD's number. */
+  removeCephDisk(id: string, osdId: number, isReplaced: boolean): Promise<CephCluster> {
+    return api.delete<CephCluster>(
+      `/api/sites/${id}/ceph-cluster/osds/${osdId}${isReplaced ? "?replace=true" : ""}`
+    );
+  },
+
+  keepCephDisk(id: string, osdId: number): Promise<CephCluster> {
+    return api.put<CephCluster>(`/api/sites/${id}/ceph-cluster/osds/${osdId}`);
+  },
+
+  upgradeCephCluster(id: string, containerImage: string): Promise<CephCluster> {
+    return api.put<CephCluster>(`/api/sites/${id}/ceph-cluster/upgrade`, { containerImage });
+  },
+
+  stopCephUpgrade(id: string): Promise<CephCluster> {
+    return api.delete<CephCluster>(`/api/sites/${id}/ceph-cluster/upgrade`);
+  },
+
+  /** @param leaveRunning Confirms that a cluster Strato runs is only forgotten. */
+  deleteCephCluster(id: string, leaveRunning = false): Promise<void> {
+    return api.delete(
+      `/api/sites/${id}/ceph-cluster${leaveRunning ? "?leaveRunning=true" : ""}`
+    );
   },
 
   getCephProjectAccess(
@@ -117,13 +164,21 @@ export const sitesApi = {
     );
   },
 
+  /** Strato names the storage pool. */
+  grantManagedCephAccess(siteId: string, projectId: string): Promise<CephProjectAccess> {
+    return api.put<CephProjectAccess>(
+      `/api/sites/${siteId}/ceph-cluster/projects/${projectId}/managed`,
+      {}
+    );
+  },
+
   deleteCephProjectAccess(
     siteId: string,
     projectId: string,
     cephxRevoked: boolean
   ): Promise<void> {
     return api.delete(
-      `/api/sites/${siteId}/ceph-cluster/projects/${projectId}?cephxRevoked=${cephxRevoked}`
+      `/api/sites/${siteId}/ceph-cluster/projects/${projectId}${cephxRevoked ? "?cephxRevoked=true" : ""}`
     );
   },
 

@@ -40,6 +40,11 @@ import {
 import { useOrganization } from "@/providers";
 import type { FolderNode, Site } from "@/types/api";
 import { confirmAction } from "@/providers/confirmation-provider";
+import { ManagedCephAccessPanel } from "./managed-ceph-access";
+import {
+  CreateManagedCephClusterForm,
+  ManagedCephClusterPanel,
+} from "./managed-ceph-cluster";
 
 interface CephStorageDialogProps {
   site: Site | null;
@@ -225,7 +230,7 @@ function CephStorageDialogEditor({
   const accessQuery = useCephProjectAccess(
     siteId,
     selectedProjectId || undefined,
-    open && !!cluster
+    open && !!cluster && !cluster.managed
   );
   const access = accessQuery.data ?? null;
   const configureAccess = useConfigureCephProjectAccess(
@@ -423,7 +428,7 @@ function CephStorageDialogEditor({
     ) {
       return;
     }
-    deleteCluster.mutate(undefined, {
+    deleteCluster.mutate(false, {
       onSuccess: () => toast.success("Ceph cluster removed"),
       onError: (error) =>
         toast.error(errorMessage(error, "Failed to remove Ceph cluster")),
@@ -448,14 +453,47 @@ function CephStorageDialogEditor({
     });
   };
 
+  const projectPicker = (
+    <Field id="ceph-project" label="Project">
+      <NativeSelect
+        id="ceph-project"
+        value={selectedProjectId}
+        onChange={(event) => setSelectedProjectId(event.target.value)}
+        disabled={projectsLoading}
+      >
+        {projectsLoading ? (
+          <option value="">Loading eligible projects…</option>
+        ) : projects.length === 0 ? (
+          <option value="">No manageable projects in this site</option>
+        ) : null}
+        {projects.map((project) => (
+          <option key={project.id} value={project.id}>
+            {project.name}
+          </option>
+        ))}
+      </NativeSelect>
+    </Field>
+  );
+  const projectsError = (projectPermissionsError || hierarchyQuery.error) && (
+    <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
+      {errorMessage(
+        projectPermissionsError ?? hierarchyQuery.error,
+        "Failed to determine eligible projects"
+      )}
+    </div>
+  );
+
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent size="xl">
         <DialogHeader>
           <DialogTitle>Ceph storage · {site?.name}</DialogTitle>
           <DialogDescription>
-            Register an existing cluster, then give each project its own RBD
-            namespace and scoped cephx identity. Agents remain clients only.
+            {!cluster
+              ? "Disks that every host of the site can reach, so a VM isn't tied to one host."
+              : cluster.managed
+                ? "Strato runs this cluster on the site's hosts."
+                : "Give each project its own RBD namespace and scoped cephx identity. Agents are only clients of this cluster."}
           </DialogDescription>
         </DialogHeader>
 
@@ -468,14 +506,56 @@ function CephStorageDialogEditor({
           <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
             {errorMessage(clusterQuery.error, "Failed to load Ceph configuration")}
           </div>
-        ) : (
+        ) : site && cluster?.management ? (
           <Tabs defaultValue="cluster" className="min-h-0 flex-1 gap-4">
-            {/* Projects can only be given access once there is a cluster. */}
-            {cluster && (
+            {cluster.management.bootstrappedAt && (
               <TabsList>
                 <TabsTrigger value="cluster">Cluster</TabsTrigger>
                 <TabsTrigger value="access">Project Access</TabsTrigger>
               </TabsList>
+            )}
+            <TabsContent value="cluster" className={TAB_PANEL}>
+              <ManagedCephClusterPanel
+                site={site}
+                cluster={{ ...cluster, management: cluster.management }}
+                onClose={() => handleOpenChange(false)}
+              />
+            </TabsContent>
+            <TabsContent value="access" className={TAB_PANEL}>
+              <ManagedCephAccessPanel
+                siteId={site.id}
+                project={projectsError ? undefined : project}
+                hasPool={!!cluster.management.pool}
+                picker={projectsError || projectPicker}
+                onClose={() => handleOpenChange(false)}
+              />
+            </TabsContent>
+          </Tabs>
+        ) : (
+          <Tabs
+            key={cluster ? "registered" : "new"}
+            defaultValue={cluster ? "cluster" : "create"}
+            className="min-h-0 flex-1 gap-4"
+          >
+            {/* Projects can only be given access once there is a cluster. */}
+            {cluster ? (
+              <TabsList>
+                <TabsTrigger value="cluster">Cluster</TabsTrigger>
+                <TabsTrigger value="access">Project Access</TabsTrigger>
+              </TabsList>
+            ) : (
+              <TabsList>
+                <TabsTrigger value="create">Create a Cluster</TabsTrigger>
+                <TabsTrigger value="cluster">Connect an Existing One</TabsTrigger>
+              </TabsList>
+            )}
+            {site && !cluster && (
+              <TabsContent value="create" className={TAB_PANEL}>
+                <CreateManagedCephClusterForm
+                  site={site}
+                  onClose={() => handleOpenChange(false)}
+                />
+              </TabsContent>
             )}
             <TabsContent value="cluster" className={TAB_PANEL}>
               <DialogForm
@@ -523,6 +603,11 @@ function CephStorageDialogEditor({
                         }
                       >
                         {describeCephCapacity(cluster.capacity)}
+                      </div>
+                    )}
+                    {cluster?.observationError && (
+                      <div className="mt-0.5 text-xs text-destructive">
+                        The last look at the cluster failed: {cluster.observationError}
                       </div>
                     )}
                   </div>
@@ -656,34 +741,11 @@ function CephStorageDialogEditor({
                         supported.
                       </p>
                     </div>
-                    <Field id="ceph-project" label="Project">
-                      <NativeSelect
-                        id="ceph-project"
-                        value={selectedProjectId}
-                        onChange={(event) => setSelectedProjectId(event.target.value)}
-                        disabled={projectsLoading}
-                      >
-                        {projectsLoading ? (
-                          <option value="">Loading eligible projects…</option>
-                        ) : projects.length === 0 ? (
-                          <option value="">No manageable projects in this site</option>
-                        ) : null}
-                        {projects.map((project) => (
-                          <option key={project.id} value={project.id}>
-                            {project.name}
-                          </option>
-                        ))}
-                      </NativeSelect>
-                    </Field>
+                    {projectPicker}
                   </div>
 
                   {projectPermissionsError || hierarchyQuery.error ? (
-                    <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
-                      {errorMessage(
-                        projectPermissionsError ?? hierarchyQuery.error,
-                        "Failed to determine eligible projects"
-                      )}
-                    </div>
+                    projectsError
                   ) : accessQuery.isLoading ? (
                     <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
                       <Loader2 className="h-4 w-4 animate-spin" />

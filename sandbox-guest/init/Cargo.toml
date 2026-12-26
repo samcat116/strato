@@ -9,7 +9,7 @@
 # License: per the repository LICENSE.md (Functional Source License 1.1).
 [package]
 name = "strato-sandbox-init"
-version = "0.4.1"
+version = "0.4.2"
 edition = "2021"
 rust-version = "1.74"
 description = "Strato sandbox guest init / guest-agent for OCI-image Firecracker microVMs"
@@ -44,6 +44,10 @@ base64 = "0.22"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+# File transfer (STR-314). Ownership and xattrs stay off: a transfer acts as the
+# workload's user and never hands files to another one.
+tar = { version = "0.4.47", default-features = false }
+filetime = "0.2.26"
 
 # Linux syscall surface (mount / pivot_root / exec / wait / AF_VSOCK / PTY).
 # Kept target-gated so the crate still builds and tests on non-Linux dev hosts.

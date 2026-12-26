@@ -44,6 +44,7 @@ import { useVM, useInvalidateVMs, usePermissions } from "@/lib/hooks";
 import { VMGuestConfigurationCard } from "@/components/vms/vm-guest-configuration-card";
 import { VMExecSessionsCard } from "@/components/vms/vm-exec-sessions-card";
 import { VMGuestAgentCard } from "@/components/vms/vm-guest-agent-card";
+import { cpuTypeLabel, HOST_CPU_TYPE } from "@/components/vms/vm-cpu-type-select";
 import { EditVMDialog } from "@/components/vms/edit-vm-dialog";
 import { RetryPlacementButton } from "@/components/vms/retry-placement-button";
 import { OperationHistoryCard } from "@/components/workloads/operation-history-card";
@@ -365,6 +366,10 @@ export function VMDetailPage({ id }: { id: string }) {
                     </Link>
                   ) : "Unassigned"}
                 </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted-foreground">CPU type</dt>
+                <dd className="mt-1">{cpuTypeLabel(vm.cpuType ?? HOST_CPU_TYPE)}</dd>
               </div>
               {vm.environment && (
                 <div>

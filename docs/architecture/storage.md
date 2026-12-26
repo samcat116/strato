@@ -353,6 +353,10 @@ is still copying an image out of the cache can briefly hold it over budget.
 The sandbox rootfs cache applies the same budget mechanism via
 `sandbox_image_cache_max_size_gb` (see `sandboxes.md`).
 
+On a Ceph pool only the first volume made from an image reads it from this
+cache. The others are clones of one copy in the pool, see
+[Images on RBD](distributed-storage.md#images-on-rbd).
+
 ### The agent owns path layout
 
 Volume placement is decided by the storage backend:
@@ -365,6 +369,12 @@ Volume placement is decided by the storage backend:
 The volume root is the agent's `volume_storage_dir` config key (default
 `/var/lib/strato/volumes` on Linux), so a non-root agent can point it at a
 directory it can write.
+
+`<volumeStoragePath>/.scratch` holds images while the agent downloads, checks and
+converts them, also for Ceph pools. It needs room for the image as downloaded
+and, for a Ceph pool, unpacked. The system's temporary directory isn't used,
+because many distributions, such as Ubuntu 26.04, keep `/tmp` in memory. The agent
+empties the directory when it starts.
 
 The control plane never derives storage layout. Since volumes became desired
 state (STR-148), a disk attachment originates in exactly one direction: the
@@ -570,28 +580,99 @@ represent something happening *to* the volume that had nowhere else to live;
 with the snapshot as its own resource, there is nothing to borrow and nothing
 to restore on a failure path.
 
-**Only detached volumes can be snapshotted** (issue #747). A copy read while a
+**In a `local` pool, only detached volumes can be snapshotted** (issue #747). A
+Ceph pool has no such rule; see
+[Snapshots and backup](distributed-storage.md#snapshots-and-backup). A local copy read while a
 guest writes the volume is torn, and unlike a clone, capture holds no VM lane
-that would stop the guest starting mid-copy. The control plane rejects a snapshot of an attached volume with `409`
-(`Volume.canSnapshot`), and the agent refuses any capture whose entry still
+that would stop the guest starting mid-copy. The control plane rejects a
+snapshot of an attached volume with `409` (`Volume.canSnapshot(in:)`), and the agent refuses any capture whose entry still
 names an attached VM in `DesiredSnapshotCapture.attachedVMId` — which matters
 more now than it did as an RPC guard, because a level-triggered entry outlives
 the request that made it and the volume may have been attached since.
 
-Cloning has its own `canClone` with the same rule, for a related reason: it is
-a `qemu-img convert` of the volume's file, and a guest writing the source
-mid-copy produces a torn image. The two are separate properties so a future
-live-snapshot path can relax one without relaxing the other.
+Cloning a local volume is a `qemu-img convert` of its file, so a guest writing
+the source mid-copy would tear it too. An attached source is accepted only while
+its VM is shut down, and the agent holds that VM's lane for the whole copy.
 
 This replaces the fs-freeze quiescing added in issue #563: freezing the guest
 around overlay creation produced an application-consistency *signal* for a
 snapshot that captured nothing, which is worse than refusing. A real live
-snapshot remains future work: it would switch the guest's active layer onto
+snapshot in a local pool remains future work: it would switch the guest's active layer onto
 the overlay (a libvirt external disk snapshot), and needs the volume's
 `storagePath`, the VM manifest, and snapshot deletion to follow the resulting
 backing chain. (The QGA freeze/thaw plumbing this section used to point at
 went with the process-QEMU driver in STR-136; a future implementation would
 drive quiescing through libvirt, which owns the guest-agent channel.)
+
+### Restoring a volume from a snapshot
+
+`POST /api/volumes/:id/snapshots/:snapshotId/restore` replaces a volume's data
+with the snapshot's, in both pool modes (STR-12). It needs `volume:restore` on
+the volume. The snapshot stays, and so do the volume's other snapshots. What was
+written since the snapshot is lost, unless another snapshot holds it.
+
+A restore is an edge, like a VM reboot: the volume is `available` before and
+after. So it is a counter, `restore_generation`, beside the snapshot's id
+(`DesiredVolumeState.restore`). The agent stores the last count it applied beside
+the data: in `<volumeId>/.restored-generation` for a `local` volume, in the image
+metadata of an RBD image. It restores when the wanted count is higher, and
+reports the stored count. Only that report completes the request.
+
+- **The VM must be shut down.** The API answers `409` otherwise, and the agent
+  holds the VM's lane for the whole restore. If somebody starts the VM meanwhile,
+  the start waits. It also waits after a failed restore, until one succeeds: the
+  data may be a mix of old and restored.
+- **The size stays.** A volume that grew since the snapshot keeps its size, with
+  empty space at the end.
+- **A snapshot that is being restored can't be deleted**, and a volume can't be
+  restored while a snapshot or clone of it is being made.
+- **A `local` restore writes a new file** and renames it over the volume, so it
+  needs free space for a second copy, and one that is cut short changes nothing.
+  It is refused for a volume that holds
+  [full-VM checkpoints](#full-vm-checkpoints), which live inside the replaced file.
+- **The agent must offer** `storage/volume-restore-v1`. An older one would ignore
+  the request, so the API refuses it.
+
+### Exporting a snapshot to object storage
+
+`POST /api/volumes/:id/snapshots/:snapshotId/export` asks for a copy of the
+snapshot in the control plane's object store (`ImageObjectStore`: S3 or a
+directory), in both pool modes (STR-12,
+[ADR 0021](../adr/0021-export-volume-snapshots-as-rbd-diffs.md)). It needs
+`volume:export` on the volume. The snapshot's `exportedAt` is set once the copy
+is complete, and `POST /api/volumes` with `sourceSnapshotId` then makes a volume
+from it in any pool of the project. That needs `volume:clone` on the snapshot's
+volume, and neither the old host nor the old cluster.
+
+- **Files.** The agent uploads the snapshot as files of about 256 MiB, each a
+  complete `rbd diff v1` stream. Empty ranges are left out.
+  `volume_snapshot_export_parts` records the size and SHA-256 that the control
+  plane computed, and an agent checks both after a download.
+- **Attempts.** Each try has its own ID, and the export counts only when a try
+  is closed with all its files. The first file of a new try removes the files of
+  the last one. Each file extends the deadline, so an export may take as long
+  as it needs while it makes progress.
+- **Limits on an agent.** The files of a try come in order and one at a time.
+  Before the control plane stores one, it deletes those it replaces and allows
+  only what is left of the volume's size plus an eighth and 16 MiB. So a
+  compromised agent can't fill the object store by starting over. A file that is
+  stored but never recorded, because the control plane stopped in between, is
+  deleted after 13 hours.
+- **Incremental exports.** In a Ceph pool, an export holds the difference to the
+  volume's newest earlier snapshot with a complete export. Every fifteenth is a
+  whole one. An export that others build on outlives its snapshot
+  (`snapshot_id` is null then), and so does one that a volume is still being
+  made from. `VolumeSnapshotExportService.sweep` deletes it afterwards.
+- **Quota.** An export reserves the volume's size when it is asked for, and is
+  charged for its files once it is complete.
+- **Lifetime.** Deleting the snapshot or its volume deletes the export. It
+  protects from losing a host or a cluster, not from a mistaken deletion.
+- **The agent must offer** `storage/volume-snapshot-export-v1`, for the export and
+  for the volume made from it. The API refuses an older one.
+
+A volume made from an export has `source_export_id` until an agent reports it as
+present. Only an agent that this volume is placed on may read the files, and
+only until then.
 
 ### Full-VM checkpoints
 
@@ -909,7 +990,8 @@ they are the predictable number for a tenant, and charging actual COW
 consumption would make one tenant's bill depend on how other tenants' data
 diverges. A Ceph volume snapshot also keeps its parent-sized charge (Sam,
 2026-12-17), even though `rbd snap create` costs almost nothing at capture and
-the snapshot only grows toward that size as the volume diverges.
+the snapshot only grows toward that size as the volume diverges. The one copy of
+an image that a pool's volumes are cloned from is charged to nobody.
 
 Quota passing no longer implies the cluster has room. `CephCapacityAdmission`
 is a second, independent check on every new storage commitment in a Ceph pool:
@@ -924,8 +1006,14 @@ cluster nothing when it is created.
 A cluster with no observation, or one older than 15 minutes, is admitted
 without the check. Ceph itself still stops writes at `full_ratio`, so a stalled
 observer degrades to the behavior from before this check rather than blocking
-every Ceph create. No probe writes the observation for external clusters yet;
-until one does, the check is inert.
+every Ceph create. The storage controller of a cluster that Strato runs reports
+the observation. For a cluster that an operator connected, one agent of the site
+looks at it every minute with the observer keyring (`ExternalCephObserver`,
+STR-158).
+
+In a cluster that Strato runs, a project's pool also refuses new storage while its
+state is `preparing`: the storage controller hasn't told the cluster about the
+project's identity yet.
 
 The two numbers are surfaced separately. Quota cards label storage as
 provisioned. The site's Ceph cluster read (`GET /api/sites/{id}/ceph-cluster`)

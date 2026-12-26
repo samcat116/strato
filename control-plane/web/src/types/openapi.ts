@@ -502,6 +502,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/vm-cpu-types": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the CPU types a VM can have
+         * @description The CPU types that at least one host of the project's organization can run, and the one a new VM gets when it names none. A type that only some hosts offer limits where the VM can be placed and moved.
+         */
+        get: operations["listVMCPUTypes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/vm-fleet-runs": {
         parameters: {
             query?: never;
@@ -650,7 +670,7 @@ export interface paths {
         put?: never;
         /**
          * Move a running virtual machine to another host
-         * @description Live-migrates a running QEMU VM to another agent of its site. The guest keeps running and pauses only for the final hand-over. No disk is copied, so every volume of the VM must be in a Ceph pool, and both agents must support live migration and have the same CPU model. Without a request body the scheduler chooses the agent. A VM that cannot move, or an agent that cannot take it, is refused with `409` and the reason. Asynchronous: poll the returned migration until its `status` is `succeeded`, `failed` or `cancelled`. Until then other changes to the VM and its volumes are refused with `409`.
+         * @description Live-migrates a running QEMU VM to another agent of its site. The guest keeps running and pauses only for the final hand-over. No disk is copied, so every volume of the VM must be in a Ceph pool, and both agents must support live migration. A VM of CPU type `host` only moves to an agent with the same CPU model; any other type moves to every agent of the same CPU vendor that offers it. Without a request body the scheduler chooses the agent. A VM that cannot move, or an agent that cannot take it, is refused with `409` and the reason. Asynchronous: poll the returned migration until its `status` is `succeeded`, `failed` or `cancelled`. Until then other changes to the VM and its volumes are refused with `409`.
          */
         post: operations["migrateVM"];
         delete?: never;
@@ -998,6 +1018,36 @@ export interface paths {
          * @description Runs one command to its end, without a terminal and with an empty stdin, and answers with its output and exit code. Requires sandbox:exec. Output past `maxOutputBytes` is dropped and `truncated` is set; a command still running at `timeoutSeconds` is stopped and `timedOut` is set. Neither is an error. The command keeps running if the client disconnects, until it ends or times out. Suspended sandboxes first return 202 with a wake mutation, like exec.
          */
         post: operations["runSandboxCommand"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sandboxes/{sandboxID}/files": {
+        parameters: {
+            query: {
+                /** @description An absolute path in the sandbox. */
+                path: string;
+            };
+            header?: never;
+            path: {
+                /** @description The sandbox's id. */
+                sandboxID: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Download a file or a directory from a sandbox
+         * @description Answers with the bytes of a file, or with a tar archive of a directory's contents, whose paths are relative to that directory. Reads as the workload's user. A transfer that breaks after it has started ends the connection early, so a complete response is a complete download. Requires `sandbox:exec`, needs no exec session, and counts as activity. A suspended sandbox is woken, and the answer is `503` with `Retry-After` until it runs.
+         */
+        get: operations["downloadSandboxFiles"];
+        /**
+         * Upload a file or a directory to a sandbox
+         * @description Stores the request body as one file, replacing any file that is there, or unpacks it into the directory `path` if its content type is `application/x-tar`. Missing directories are made. An archive is added to what the directory holds, and it can't write outside it. Files belong to the workload's user, whose permissions apply. A single file appears at its path only once it has arrived whole. An archive that fails partway leaves what was already unpacked. Requires `sandbox:exec`, needs no exec session, and counts as activity. A suspended sandbox is woken, and the answer is `503` with `Retry-After` until it runs. The size limit is 2 GiB unless the operator changed it.
+         */
+        put: operations["uploadSandboxFiles"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1582,7 +1632,7 @@ export interface paths {
         put?: never;
         /**
          * Snapshot a volume
-         * @description Captures a point-in-time copy of the volume's data as a qcow2 overlay. The volume must be detached — a snapshot of a volume a guest is writing would not be point-in-time. Asynchronous — refetch the snapshot until its `conditions` converge.
+         * @description Captures the volume's data at one moment. In a Ceph pool the volume can be attached to a running VM. The snapshot then holds what a disk would after a power loss: writes the guest had not flushed yet are missing. In a local pool the volume must be detached. Asynchronous — refetch the snapshot until its `conditions` converge.
          */
         post: operations["createVolumeSnapshot"];
         delete?: never;
@@ -1603,7 +1653,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Clone a volume */
+        /**
+         * Clone a volume
+         * @description Creates a volume with the same data. In a Ceph pool the clone is available at once whatever the size, and the source can be attached to a running VM; the clone then holds what a disk would after a power loss. In a local pool the data is copied, and a VM that uses the source must be shut down. Asynchronous — refetch the new volume until its `conditions` converge.
+         */
         post: operations["cloneVolume"];
         delete?: never;
         options?: never;
@@ -1651,6 +1704,56 @@ export interface paths {
          * @description Asynchronous. The record survives until the owning agent confirms the overlay is gone, so poll `GET /api/operations/{mutationId}`.
          */
         delete: operations["deleteVolumeSnapshot"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/volumes/{volumeId}/snapshots/{snapshotId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The volume's id. */
+                volumeId: components["parameters"]["VolumeID"];
+                /** @description The volume snapshot's id. */
+                snapshotId: components["parameters"]["VolumeSnapshotID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore a volume from a snapshot
+         * @description Replaces the volume's data with the snapshot's. Everything written since the snapshot is lost, unless another snapshot holds it. The volume keeps its current size, its attachment and its other snapshots. If a VM uses the volume, it has to be shut down first, and it can't start again until the restore is done. Asynchronous: refetch the volume and read its `conditions`.
+         */
+        post: operations["restoreVolumeSnapshot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/volumes/{volumeId}/snapshots/{snapshotId}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The volume's id. */
+                volumeId: components["parameters"]["VolumeID"];
+                /** @description The volume snapshot's id. */
+                snapshotId: components["parameters"]["VolumeSnapshotID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Copy a volume snapshot to object storage
+         * @description Asks for a copy of the snapshot in the control plane's object storage. Once `exportedAt` is set, volumes can be created from the snapshot in any storage pool and site of the project (`sourceSnapshotId`), even if the snapshot's own storage is lost. In a Ceph pool, the copy holds only what changed since the volume's last exported snapshot. The copy counts toward the storage quota and is deleted with the snapshot. Asynchronous: refetch the snapshot and read its `conditions`.
+         */
+        post: operations["exportVolumeSnapshot"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -4275,7 +4378,7 @@ export interface paths {
         head?: never;
         /**
          * Update OSD eligibility
-         * @description Selects or clears this physical disk for a future Ceph OSD. Selection requires `manage` on the hosting agent and is refused unless the device has stable identity, is present, available, freshly observed, and its agent is online. Clearing eligibility is always allowed and does not mutate the disk.
+         * @description Gives this physical disk to Ceph, or takes it back. In a cluster that Strato runs, Ceph takes the disk right away and erases it. Selection requires `manage` on the hosting agent and is refused unless the device has stable identity, is present, available, freshly observed, and its agent is online. Clearing is refused once Ceph uses the disk.
          */
         patch: operations["updateStorageDeviceEligibility"];
         trace?: never;
@@ -4671,13 +4774,13 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get a site's external Ceph cluster
-         * @description Returns the bring-your-own Ceph cluster registered for this site. Credential material and its internal secret reference are never returned. STR-155 does not yet schedule observer probes, so health is `unknown` and capacity/usage timestamps are absent until a later observation path is added. Requires `read` on the site.
+         * Get a site's Ceph cluster
+         * @description Returns the site's Ceph cluster: one that an operator registered, or one that Strato runs (`managed`). Credential material and its internal secret reference are never returned. Requires `read` on the site.
          */
         get: operations["getSiteCephCluster"];
         /**
          * Update a site's external Ceph client configuration
-         * @description Replaces monitor endpoints and observer client name. The cluster FSID is immutable. Monitor endpoints must use msgr2 (`v2:host:port` or `v2:[IPv6]:port`, port 1 through 65535). `keyring` may be omitted to retain the current secret, but changing `clientName` requires a replacement containing exactly one matching client section and one nonempty `key =` entry. Requires `manage` on the site.
+         * @description Replaces monitor endpoints and observer client name. The cluster FSID is immutable. Monitor endpoints must use msgr2 (`v2:host:port` or `v2:[IPv6]:port`, port 1 through 65535). `keyring` may be omitted to retain the current secret, but changing `clientName` requires a replacement containing exactly one matching client section and one nonempty `key =` entry. Requires `manage` on the site. Refused for a cluster that Strato runs, whose connection details come from the cluster itself.
          */
         put: operations["updateSiteCephCluster"];
         /**
@@ -4686,10 +4789,166 @@ export interface paths {
          */
         post: operations["createSiteCephCluster"];
         /**
-         * Remove a site's external Ceph cluster registration
-         * @description Deletes the cluster registration and its observer credential. Refused while any project access configuration still refers to the cluster. This never modifies the external Ceph cluster. Requires `manage` on the site.
+         * Remove a site's Ceph cluster from Strato
+         * @description Deletes the cluster's row and its observer credential. Refused while any project access configuration still refers to the cluster. This never modifies the cluster itself: a cluster that Strato runs keeps its daemons and data on the site's hosts, which `leaveRunning=true` confirms. Requires `manage` on the site.
          */
         delete: operations["deleteSiteCephCluster"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sites/{siteId}/ceph-cluster/managed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a Ceph cluster on a site's hosts
+         * @description Has Strato create and run a Ceph cluster at this site. One agent becomes its storage controller: it runs `cephadm bootstrap` and holds the admin keyring, which never reaches the control plane. The site's other hosts let the cluster's orchestrator log in over SSH. The response comes before the cluster exists: poll `management.conditions` of the cluster. Refused with 409 when no host of the site can run Ceph, with the reason for each. Requires `manage` on the site.
+         */
+        post: operations["createSiteManagedCephCluster"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sites/{siteId}/ceph-cluster/storage-controller": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Choose the storage controller of a site's Ceph cluster
+         * @description Hands a managed cluster to another agent of the site. Until the cluster exists, the new storage controller starts over under a new FSID. After that it must be a host that runs one of the cluster's monitors, because only those have the admin keyring. Requires `manage` on the site.
+         */
+        put: operations["updateSiteStorageController"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sites/{siteId}/ceph-cluster/hosts/{agentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+                /** @description The agent's id. */
+                agentId: components["parameters"]["AgentID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Keep a host in a site's Ceph cluster, or let it in again
+         * @description Calls the removal of a host off. One that is already out may join again; its disks have to be marked for Ceph anew. Requires `manage` on the site.
+         */
+        put: operations["keepSiteCephClusterHost"];
+        post?: never;
+        /**
+         * Take a host out of a site's Ceph cluster
+         * @description Has a managed cluster move everything off the host, remove its daemons and forget it. That can take hours; `management.hosts[].departure` shows how far it is. The host's agent can only be deregistered or moved to another site afterwards. Refused with 409 for the storage controller, and when the other hosts have no room for the data. Requires `manage` on the site.
+         */
+        delete: operations["removeSiteCephClusterHost"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sites/{siteId}/ceph-cluster/osds/{osdId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+                /** @description The number of the disk's daemon in Ceph. */
+                osdId: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Keep a disk in a site's Ceph cluster
+         * @description Calls the removal of a disk off, as long as the disk isn't out yet. Requires `manage` on the site.
+         */
+        put: operations["keepSiteCephClusterDisk"];
+        post?: never;
+        /**
+         * Take a disk out of a site's Ceph cluster
+         * @description Has a managed cluster move everything off a disk and erase it. A disk whose daemon is down is written off instead, and isn't erased. Refused with 409 when the other disks have no room for the data, and when the daemon is down because its host is offline. Requires `manage` on the site.
+         */
+        delete: operations["removeSiteCephClusterDisk"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sites/{siteId}/ceph-cluster/upgrade": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Upgrade a site's Ceph cluster
+         * @description Has a managed cluster restart its daemons one after another with another image, while volumes stay usable. `management.upgrade` shows how far it is. Asking for the same image again makes an upgrade go on that stopped at an error. Refused with 409 while disks or hosts are leaving, and for a cluster with one host. Requires `manage` on the site.
+         */
+        put: operations["upgradeSiteCephCluster"];
+        post?: never;
+        /**
+         * Stop the upgrade of a site's Ceph cluster
+         * @description Leaves the daemons that already restarted on their new version. Requires `manage` on the site.
+         */
+        delete: operations["stopSiteCephClusterUpgrade"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sites/{siteId}/ceph-cluster/projects/{projectID}/managed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+                /** @description The project's id. */
+                projectID: components["parameters"]["ProjectID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Give a project access to a managed Ceph cluster
+         * @description For clusters that Strato runs. Strato makes the project's cephx identity, its key and its RBD namespace, and a storage pool that uses them. The storage controller then tells the cluster, and `isReady` turns true once that is done. Repeating the request only renames the storage pool. Refused until three hosts have a disk in the cluster. Requires `manage` on the site and project policy administration.
+         */
+        put: operations["grantManagedCephProjectAccess"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -4720,7 +4979,7 @@ export interface paths {
         post?: never;
         /**
          * Remove a project's scoped Ceph access for a site
-         * @description Deletes the project storage pool, cephx credential, and access record, and permanently records an agent-cleanup tombstone for the retired credential. Refused while any volume still belongs to the pool. Strato cannot revoke cephx in the external cluster, so callers must first do that out of band and confirm it with `cephxRevoked=true`. Requires `manage` on the site and project policy administration.
+         * @description Deletes the project storage pool, cephx credential, and access record, and permanently records an agent-cleanup tombstone for the retired credential. Refused while any volume still belongs to the pool. Strato cannot revoke cephx in an external cluster, so callers must first do that out of band and confirm it with `cephxRevoked=true`. In a cluster that Strato runs, it revokes the identity itself. Requires `manage` on the site and project policy administration.
          */
         delete: operations["deleteSiteCephProjectAccess"];
         options?: never;
@@ -6484,6 +6743,12 @@ export interface components {
             state: "matched" | "drift" | "unknown" | "stale" | "failed";
             error?: string | null;
         };
+        VMCPUTypes: {
+            /** @description What an x86 QEMU VM gets when it names no type. This is the deployment's `DEFAULT_VM_CPU_TYPE`, or `host` while no host offers that. Only the hosts at the site of the VM's network count, so a site without such a host gives `host` as well. */
+            default: string;
+            /** @description `host`, the portable levels, then QEMU's models by name. */
+            types: string[];
+        };
         CreateVMRequest: {
             resourceClass?: components["schemas"]["WorkloadResourceClassReference"];
             name: string;
@@ -6557,6 +6822,8 @@ export interface components {
              * @default false
              */
             guestIdentityEnabled: boolean;
+            /** @description The CPU the guest sees. A portable level (`x86-64-v2`, `x86-64-v3`, `x86-64-v4`) has the same features on every host that offers it, so the VM can live-migrate between different CPUs of one vendor. A QEMU model such as `EPYC-Milan` works the same way. `host` passes the host's own CPU through, with everything it can do, and the VM only live-migrates to an identical CPU. Omit it for the deployment's default, which applies to x86 QEMU VMs; all others get `host`, and accept nothing else. The VM is only placed on a host that offers its type; `GET /api/vm-cpu-types` lists them. */
+            cpuType?: string;
             /**
              * @description Give the guest a display device and a VNC server, so its framebuffer can be driven from the web UI — what a graphical OS installer needs. Requires a QEMU VM placed on an agent new enough to realize it; rejected for firecracker, which emulates no display device. Fixed at creation: the display lives in the hypervisor process's arguments, so an existing VM cannot gain or lose one.
              * @default false
@@ -6596,6 +6863,8 @@ export interface components {
              * @description Memory in bytes to hold a running guest to, reclaiming the rest for the host. It must not exceed `memory`, and quota still charges for all of `memory`. Send `null` to clear the target and give the guest its memory back; omit the field to leave the target alone. Rejected for Apple Virtualization VMs.
              */
             balloonTarget?: number | null;
+            /** @description The CPU the guest sees from its next start; see `CreateVMRequest`. Answers `409` unless the VM is stopped, its host offers the type, and it has no checkpoints. */
+            cpuType?: string;
             /** @description Apple Virtualization always disables this service and rejects true. Whether the instance metadata service answers this VM. Editable on a running VM and applied without a restart. Switching it *off* is refused with `409` when the VM sits on an agent too old to honour it, rather than reported as applied while the guest keeps reading its metadata. */
             metadataEnabled?: boolean;
         };
@@ -6661,6 +6930,8 @@ export interface components {
             guestAgentEnabled?: boolean;
             /** @description Whether this VM opted into Strato's identity daemon at creation. Changing requires recreation. This proves neither that the daemon was installed nor that the VM has a certificate. */
             guestIdentityEnabled?: boolean;
+            /** @description The CPU the guest sees: `host`, a portable level such as `x86-64-v3`, or a QEMU model. Can change while the VM is stopped. */
+            cpuType?: string;
             /** @description Whether the guest has a display device whose framebuffer the web UI can attach to. Fixed at creation. */
             graphicsConsole?: boolean;
             /** @description Whether the instance metadata service answers this VM. This is the VM's own switch, not the effective answer: a VM on a network with metadata turned off still reports `true` here unless someone turned it off for this VM. Apple Virtualization always reports false because its NAT backend has no metadata transport. */
@@ -6943,6 +7214,20 @@ export interface components {
             exitCode?: number;
             truncated: boolean;
             timedOut: boolean;
+        };
+        SandboxFileUpload: {
+            path: string;
+            /** @enum {string} */
+            type: "file" | "directory";
+            /**
+             * Format: int64
+             * @description Bytes of the request body.
+             */
+            sizeBytes: number;
+            /** @description SHA-256 of the request body, in lowercase hex. */
+            sha256: string;
+            /** @description Files, directories and links that the upload made. */
+            entries: number;
         };
         UpdateSandboxRequest: {
             name?: string;
@@ -7383,6 +7668,11 @@ export interface components {
             /** Format: uuid */
             sourceImageId?: string;
             /**
+             * Format: uuid
+             * @description An exported snapshot of the same project to create the volume from, in any storage pool. The volume is at least as large as the snapshot. Needs `volume:clone` on the snapshot's volume, and can't be combined with `sourceImageId`.
+             */
+            sourceSnapshotId?: string;
+            /**
              * Format: int64
              * @description Total (read + write) IOPS ceiling. Omit for uncapped; zero is rejected. Enforced by capable QEMU agents through libvirt.
              */
@@ -7477,6 +7767,8 @@ export interface components {
             errorMessage?: string;
             /** Format: uuid */
             poolId?: string;
+            /** @description The mode of the volume's pool. A volume in a `ceph` pool can be snapshotted and cloned while it is attached to a running VM. */
+            poolMode?: components["schemas"]["StoragePoolMode"];
             attachedAgentId?: string;
             /** @description Every physical copy of the volume. Healthy and provisioning copies authoritatively define placement and agent-owned disk attachments; other states remain visible for repair and observability. */
             replicas: components["schemas"]["VolumeReplica"][];
@@ -7498,6 +7790,11 @@ export interface components {
             sourceImageId?: string;
             /** Format: uuid */
             sourceVolumeId?: string;
+            /**
+             * Format: uuid
+             * @description The exported snapshot that the volume was created from. It may have been deleted since.
+             */
+            sourceSnapshotId?: string;
             /** Format: uuid */
             createdById?: string;
             /** Format: date-time */
@@ -7587,6 +7884,13 @@ export interface components {
              * @description When retention will delete this snapshot; absent means it is kept until someone deletes it.
              */
             expiresAt?: string;
+            /** @description Whether a copy in object storage was asked for. */
+            exportDesired: boolean;
+            /**
+             * Format: date-time
+             * @description When the copy in object storage was complete. Absent until then.
+             */
+            exportedAt?: string;
             conditions?: components["schemas"]["ResourceConditions"];
             /** Format: uuid */
             createdById?: string;
@@ -9470,7 +9774,7 @@ export interface components {
             consecutiveFailures: number;
             remediationCount: number;
             restartCount: number;
-            affectedCapabilities: ("workload_identity" | "qemu_placement" | "overlay_networking" | "sandbox_networking" | "network_resolver" | "dynamic_routing" | "ceph_volumes" | "firecracker_placement" | "sandbox_placement")[];
+            affectedCapabilities: ("workload_identity" | "qemu_placement" | "overlay_networking" | "sandbox_networking" | "network_resolver" | "dynamic_routing" | "ceph_volumes" | "ceph_cluster_host" | "firecracker_placement" | "sandbox_placement")[];
         };
         /** @description One durable physical whole-disk observation. `devicePath` may change across reboots; a non-null identity pair is the stable identity. */
         StorageDevice: {
@@ -9503,7 +9807,7 @@ export interface components {
             createdAt?: string | null;
             /** Format: date-time */
             updatedAt?: string | null;
-            /** @description Whether the operator selected this disk for a future Ceph OSD. */
+            /** @description Whether the operator gave this disk to Ceph. */
             osdEligible: boolean;
             /** @description Whether a currently unselected disk passes every safety gate. */
             canMarkOsdEligible: boolean;
@@ -9511,7 +9815,7 @@ export interface components {
             osdEligibilityBlockedReason?: "missingIdentity" | "notPresent" | "inUse" | "draining" | "faulted" | "agentOffline" | "staleObservation" | null;
         };
         UpdateStorageDeviceRequest: {
-            /** @description Select or clear the disk for future OSD orchestration. */
+            /** @description Whether Ceph may use the disk. */
             osdEligible: boolean;
         };
         /** @description A registered hypervisor node. */
@@ -9852,6 +10156,8 @@ export interface components {
             supportsVolumeIOLimits?: boolean | null;
             /** @description Whether running VMs can be moved to and from this host; null is treated as unsupported. */
             supportsLiveMigration?: boolean | null;
+            /** @description The CPU types the host can give a VM besides `host`. Absent on agents that predate CPU types, which only run VMs of type `host`. */
+            cpuTypes?: string[] | null;
             /** @description The `host:port` other agents dial to move a VM to this host. */
             liveMigrationEndpoint?: string | null;
             /** @description The hypervisor binary's probed version; null for agents predating version probing or when the probe failed. */
@@ -10049,7 +10355,11 @@ export interface components {
             /** @description RBD namespace dedicated to this project. It is fixed after the first volume exists. */
             namespace: string;
         };
-        /** @description Public external-cluster metadata. Secret material and internal secret references are deliberately absent. This phase stores observer credentials but does not yet run health/capacity probes, so observation fields remain unknown/absent until an observer records them. */
+        GrantManagedCephAccessRequest: {
+            /** @description Named after the project and the site when this is absent. */
+            storagePoolName?: string;
+        };
+        /** @description What Strato knows about a Ceph cluster. Secret material and internal secret references are deliberately absent. Health, capacity and `status` come from the storage controller of a managed cluster. Nothing looks at an external cluster yet, so they stay unknown or absent there. */
         CephClusterResponse: {
             /** Format: uuid */
             id?: string;
@@ -10057,8 +10367,9 @@ export interface components {
             siteId: string;
             /** Format: uuid */
             fsid: string;
-            /** @description False for a bring-your-own cluster registered here. */
+            /** @description Whether Strato runs the cluster. False for a bring-your-own cluster registered here. */
             managed: boolean;
+            /** @description Empty while a managed cluster is being created. */
             monEndpoints: components["schemas"]["CephMonitorEndpoint"][];
             /** @description Observer cephx identity; never a project volume identity. */
             clientName: string;
@@ -10072,16 +10383,182 @@ export interface components {
             /** Format: date-time */
             observedAt?: string;
             capacity: components["schemas"]["CephCapacityAssessment"];
+            status?: components["schemas"]["CephClusterStatusDetails"];
+            /** @description Why the last look at an external cluster failed. `status` and the numbers are then from an earlier one. */
+            observationError?: string;
+            management?: components["schemas"]["ManagedCephCluster"];
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
             updatedAt?: string;
         };
+        CreateManagedCephClusterRequest: {
+            /**
+             * Format: uuid
+             * @description The agent that creates the cluster. Strato picks a suitable one when this is absent, preferring a host that isn't the site's network controller.
+             */
+            storageControllerAgentId?: string;
+            /** @description A separate network for the copies that OSDs send each other, in CIDR notation. All traffic uses the hosts' own network when this is absent. Can't be changed later. */
+            clusterNetwork?: string;
+            /** @description The Ceph image to run, with a tag or digest. Defaults to the version that Strato was tested with. */
+            containerImage?: string;
+        };
+        UpdateStorageControllerRequest: {
+            /** Format: uuid */
+            storageControllerAgentId: string;
+        };
+        UpgradeCephClusterRequest: {
+            /** @description The image to move Ceph's daemons to, with a tag or digest. */
+            containerImage: string;
+        };
+        CephHealthCheck: {
+            /** @description Ceph's name for the check, such as `OSD_DOWN`. */
+            code: string;
+            severity: components["schemas"]["CephClusterHealth"];
+            summary: string;
+        };
+        /** @description What `ceph status` last said. Absent until something looked at the cluster. Checks that an operator muted in Ceph are left out. */
+        CephClusterStatusDetails: {
+            checks: components["schemas"]["CephHealthCheck"][];
+            monCount: number;
+            monQuorumCount: number;
+            osdCount: number;
+            osdUpCount: number;
+            osdInCount: number;
+            recovery?: components["schemas"]["CephRecovery"];
+        };
+        /** @description Data that Ceph is copying or moving to other disks. Counts are of objects, once for each of their copies. Absent while everything is where it belongs. */
+        CephRecovery: {
+            /** Format: int64 */
+            totalCopies: number;
+            /**
+             * Format: int64
+             * @description Copies that a disk or host took with it.
+             */
+            missingCopies: number;
+            /**
+             * Format: int64
+             * @description Copies that are to move to another disk.
+             */
+            misplacedCopies: number;
+            /** Format: int64 */
+            bytesPerSecond: number;
+        };
+        /** @description How Strato runs a cluster. Present for managed clusters only. */
+        ManagedCephCluster: {
+            conditions: components["schemas"]["ResourceConditions"];
+            containerImage: string;
+            /** @description What the daemons run, such as `20.2.6`. Several versions while an upgrade goes on. */
+            version?: string;
+            upgrade?: components["schemas"]["CephClusterUpgrade"];
+            clusterNetwork?: string;
+            /**
+             * Format: date-time
+             * @description When the storage controller first reported the cluster.
+             */
+            bootstrappedAt?: string;
+            storageController?: components["schemas"]["CephStorageController"];
+            /** @description Why nothing can change the cluster at the moment. The cluster itself goes on without its storage controller. Absent while all is well. */
+            storageControllerIssue?: string;
+            /** @description What to know about the cluster although nothing is broken. */
+            notices: string[];
+            /** @description Every agent of the site. */
+            hosts: components["schemas"]["CephClusterHost"][];
+            pool?: components["schemas"]["ManagedCephPool"];
+        };
+        /** @description A change of Ceph's version. Absent when none is wanted. */
+        CephClusterUpgrade: {
+            containerImage: string;
+            /** @description In Ceph's words, such as `3/9 daemons upgraded`. */
+            progress?: string;
+            message?: string;
+            /** @description Why the upgrade stopped. Asking for the same image again makes it go on. */
+            error?: string;
+        };
+        /** @description The pool that holds the volumes of all projects. Absent until three hosts have a disk in the cluster; projects can't use it before that. */
+        ManagedCephPool: {
+            name: string;
+            /** @description How many copies of everything there are, each on another host. */
+            replicaCount: number;
+            /**
+             * Format: int64
+             * @description What volumes hold, without the copies.
+             */
+            storedBytes: number;
+            /**
+             * Format: int64
+             * @description How much more they can hold before the first disk is full.
+             */
+            availableBytes: number;
+        };
+        CephStorageController: {
+            /** Format: uuid */
+            agentId: string;
+            name: string;
+            status: components["schemas"]["AgentStatus"];
+        };
+        CephClusterHost: {
+            /** Format: uuid */
+            agentId: string;
+            name: string;
+            isOnline: boolean;
+            isStorageController: boolean;
+            /** @description Whether the host belongs to the cluster. */
+            isMember: boolean;
+            /** @description Whether the host is meant to run a monitor. Such a host can take over as storage controller. */
+            runsMonitor: boolean;
+            /** @description Those that are marked for Ceph or already belong to it. */
+            disks: components["schemas"]["CephClusterDisk"][];
+            /** @description The host's name in Ceph. */
+            hostname?: string;
+            /** @description Where the site's other hosts reach this one. */
+            address?: string;
+            /** @description Whether the cluster's orchestrator can log in on the host. */
+            isAuthorized: boolean;
+            departure?: components["schemas"]["CephHostDeparture"];
+            /** @description Why the host can't do its part. Absent when nothing is wrong. */
+            issue?: string;
+            /** Format: date-time */
+            observedAt?: string;
+        };
+        /** @description How the host leaves the cluster. Present from the request until the host is let in again. */
+        CephHostDeparture: {
+            /** @description Whether the host was given up instead of emptied. */
+            isLost: boolean;
+            /** @description Whether Ceph no longer uses the host. */
+            isDone: boolean;
+            /** @description How many of Ceph's daemons are still there, disks included. */
+            remainingDaemons?: number;
+        };
+        CephClusterDisk: {
+            /**
+             * Format: uuid
+             * @description Absent when Strato can't tell which of the host's disks it is.
+             */
+            deviceId?: string;
+            devicePath?: string;
+            model?: string;
+            /** Format: int64 */
+            sizeBytes: number;
+            /** @description The number of the disk's daemon in Ceph. */
+            osdId?: number;
+            /**
+             * @description `waiting` until Ceph has taken the disk. Ceph keeps no data on one that is `out`. It moves the data off one that is `leaving`. A `replaceable` one is gone, and the next disk of the host takes over its number.
+             * @enum {string}
+             */
+            state: "waiting" | "up" | "down" | "out" | "leaving" | "replaceable";
+            /** Format: int64 */
+            usedBytes?: number;
+            /** @description How many placement groups Ceph still has to move off a disk that is leaving. */
+            remainingGroups?: number;
+            /** @description Why Ceph can't take the disk. */
+            issue?: string;
+        };
         /**
-         * @description Whether the cluster's last observed usage leaves room for new storage. `unobserved` and `stale` (older than 15 minutes) admit new storage without a capacity check; `near_full` refuses it.
+         * @description Whether the cluster's last observed usage leaves room for new storage. `unobserved` and `stale` (older than 15 minutes) admit new storage without a capacity check. `near_full` refuses it, also when a single disk is nearly full, and so does `full`, when a disk is so full that Ceph takes no writes at all. A storage pool can also be `preparing`, which refuses it until the cluster, one that Strato runs, knows the project.
          * @enum {string}
          */
-        CephCapacityState: "unobserved" | "stale" | "available" | "near_full";
+        CephCapacityState: "unobserved" | "stale" | "available" | "near_full" | "full" | "preparing";
         /** @description Observed raw usage of the Ceph cluster, judged against the admission ceiling. This is actual cluster consumption and is separate from every quota, which charges provisioned bytes. Once usage reaches the ceiling, new volumes, boot volumes, clones, resizes and snapshots in the cluster's pools are refused with 409 whatever the project's quota says. */
         CephCapacityAssessment: {
             state: components["schemas"]["CephCapacityState"];
@@ -10109,7 +10586,7 @@ export interface components {
             acceptsNewStorage: boolean;
         };
         /**
-         * @description Last observed health of the external Ceph cluster. Always `unknown` in STR-155 because observer probing is intentionally deferred.
+         * @description Last observed health of the Ceph cluster. `unknown` until an agent looked at it, and while it doesn't answer.
          * @enum {string}
          */
         CephClusterHealth: "unknown" | "ok" | "warning" | "error";
@@ -10126,6 +10603,8 @@ export interface components {
             clientName: string;
             /** @description Whether encrypted project credential material is stored. */
             hasCredential: boolean;
+            /** @description Whether the project can use its storage pool. False while a cluster that Strato runs is still being told about the project. */
+            isReady: boolean;
             storagePool: components["schemas"]["StoragePoolResponse"];
             /** Format: date-time */
             createdAt?: string;
@@ -12822,6 +13301,32 @@ export interface operations {
             503: components["responses"]["ServiceUnavailable"];
         };
     };
+    listVMCPUTypes: {
+        parameters: {
+            query: {
+                /** @description Project whose VMs to list CPU types for. */
+                project_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The CPU types. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VMCPUTypes"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
     prepareVMFleetRun: {
         parameters: {
             query?: never;
@@ -13572,6 +14077,244 @@ export interface operations {
                 };
             };
             503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    downloadSandboxFiles: {
+        parameters: {
+            query: {
+                /** @description An absolute path in the sandbox. */
+                path: string;
+            };
+            header?: never;
+            path: {
+                /** @description The sandbox's id. */
+                sandboxID: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file, or an archive of the directory. */
+            200: {
+                headers: {
+                    /** @description Octal permission bits of the file or directory, such as `0644`. */
+                    "X-File-Mode"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                    "application/x-tar": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description The caller lacks `sandbox:exec`, or the workload's user can't access the path. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sandbox or the path was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sandbox is not running, or something of another type is at the path. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            413: components["responses"]["PayloadTooLarge"];
+            /** @description The sandbox already has as many transfers as it may have at once. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before trying again. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sandbox's host or its guest is too old to transfer files. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The transfer failed in the sandbox or on the way to it. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sandbox can't be reached, or it is starting or waking up. In the latter case there is a `Retry-After` header. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before trying again. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The transfer stalled or took too long. */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    uploadSandboxFiles: {
+        parameters: {
+            query: {
+                /** @description An absolute path in the sandbox. */
+                path: string;
+                /** @description Octal permission bits of a single file, such as `0755`. Not allowed with an archive, which has its own. */
+                mode?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The sandbox's id. */
+                sandboxID: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+                "application/x-tar": string;
+            };
+        };
+        responses: {
+            /** @description Everything was stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxFileUpload"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description The caller lacks `sandbox:exec`, or the workload's user can't access the path. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sandbox or the path was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sandbox is not running, or something of another type is at the path. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            413: components["responses"]["PayloadTooLarge"];
+            /** @description The body is not a tar archive that can be unpacked. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sandbox already has as many transfers as it may have at once. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before trying again. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sandbox's host or its guest is too old to transfer files. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The transfer failed in the sandbox or on the way to it. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sandbox can't be reached, or it is starting or waking up. In the latter case there is a `Retry-After` header. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before trying again. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The transfer stalled or took too long. */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sandbox's disk is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     getSandboxStatus: {
@@ -14551,6 +15294,56 @@ export interface operations {
         };
     };
     deleteVolumeSnapshot: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Opaque caller-generated token for replay-safe mutation retries on this explicitly participating operation only. Unsupported mutation routes reject this header with `400` before handler side effects. Scoped to the authenticated principal and retained for 24 hours. Reuse with a different method, path, or JSON body is rejected with `422`. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The volume's id. */
+                volumeId: components["parameters"]["VolumeID"];
+                /** @description The volume snapshot's id. */
+                snapshotId: components["parameters"]["VolumeSnapshotID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: components["responses"]["AcceptedVolumeSnapshotMutation"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    restoreVolumeSnapshot: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Opaque caller-generated token for replay-safe mutation retries on this explicitly participating operation only. Unsupported mutation routes reject this header with `400` before handler side effects. Scoped to the authenticated principal and retained for 24 hours. Reuse with a different method, path, or JSON body is rejected with `422`. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The volume's id. */
+                volumeId: components["parameters"]["VolumeID"];
+                /** @description The volume snapshot's id. */
+                snapshotId: components["parameters"]["VolumeSnapshotID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: components["responses"]["AcceptedVolumeMutation"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    exportVolumeSnapshot: {
         parameters: {
             query?: never;
             header?: {
@@ -20097,7 +20890,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The site's registered Ceph cluster. */
+            /** @description The site's Ceph cluster. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20178,7 +20971,10 @@ export interface operations {
     };
     deleteSiteCephCluster: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Required to be true for a managed cluster that has been created. */
+                leaveRunning?: boolean;
+            };
             header?: never;
             path: {
                 /** @description The site's id. */
@@ -20189,6 +20985,290 @@ export interface operations {
         requestBody?: never;
         responses: {
             204: components["responses"]["NoContent"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    createSiteManagedCephCluster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateManagedCephClusterRequest"];
+            };
+        };
+        responses: {
+            /** @description The cluster that the storage controller is about to create. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CephClusterResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    updateSiteStorageController: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateStorageControllerRequest"];
+            };
+        };
+        responses: {
+            /** @description The cluster with its new storage controller. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CephClusterResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    keepSiteCephClusterHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+                /** @description The agent's id. */
+                agentId: components["parameters"]["AgentID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cluster, which the host stays in or joins. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CephClusterResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    removeSiteCephClusterHost: {
+        parameters: {
+            query?: {
+                /** @description Says that the host is broken for good. Its copies are written off instead of moved, and Ceph makes new ones from the others. Only for a host that is offline, which without this is refused with 409. */
+                lost?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+                /** @description The agent's id. */
+                agentId: components["parameters"]["AgentID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cluster, which the host is leaving. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CephClusterResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    keepSiteCephClusterDisk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+                /** @description The number of the disk's daemon in Ceph. */
+                osdId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cluster, which the disk stays in. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CephClusterResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    removeSiteCephClusterDisk: {
+        parameters: {
+            query?: {
+                /** @description Whether the host gets a new disk for it. The next one that is marked for Ceph there then takes over the number, so that less data moves. */
+                replace?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+                /** @description The number of the disk's daemon in Ceph. */
+                osdId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cluster, which the disk is leaving. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CephClusterResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    upgradeSiteCephCluster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpgradeCephClusterRequest"];
+            };
+        };
+        responses: {
+            /** @description The cluster, whose upgrade is about to start. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CephClusterResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    stopSiteCephClusterUpgrade: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cluster without the upgrade. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CephClusterResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    grantManagedCephProjectAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The site's id. */
+                siteId: components["parameters"]["SiteID"];
+                /** @description The project's id. */
+                projectID: components["parameters"]["ProjectID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GrantManagedCephAccessRequest"];
+            };
+        };
+        responses: {
+            /** @description The project's access and storage pool. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CephProjectAccessResponse"];
+                };
+            };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
@@ -20262,9 +21342,9 @@ export interface operations {
     };
     deleteSiteCephProjectAccess: {
         parameters: {
-            query: {
-                /** @description Must be true to confirm the retired cephx credential was revoked in the external Ceph cluster before Strato deletes its copy. */
-                cephxRevoked: true;
+            query?: {
+                /** @description Must be true for an external cluster, to confirm the retired cephx credential was revoked there before Strato deletes its copy. Not needed for a cluster that Strato runs. */
+                cephxRevoked?: true;
             };
             header?: never;
             path: {

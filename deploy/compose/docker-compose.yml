@@ -376,6 +376,8 @@ services:
       # "Create one" link and refuses /api/users/register — except for the very
       # first account, which is always allowed so a fresh install can be set up.
       SELF_REGISTRATION_ENABLED: ${SELF_REGISTRATION_ENABLED:-true}
+      # CPU type of new x86 VMs that name none: x86-64-v3, x86-64-v2, x86-64-v4 or host.
+      DEFAULT_VM_CPU_TYPE: ${DEFAULT_VM_CPU_TYPE:-x86-64-v3}
       # Agent-facing host:port — the Envoy mTLS listener, NOT the browser proxy.
       # setup.sh sets this to <hostname>:<AGENT_MTLS_PORT>.
       EXTERNAL_HOSTNAME: ${EXTERNAL_HOSTNAME:-${STRATO_HOSTNAME}}
@@ -475,6 +477,9 @@ services:
       # them at half of that.
       # GUEST_CERTIFICATE_TTL: "3600"
       # GUEST_SANDBOX_CERTIFICATE_TTL: "900"
+      # Largest upload to or download from a sandbox in one request, in bytes.
+      # nginx.conf allows 4 GiB.
+      # SANDBOX_FILE_TRANSFER_MAX_BYTES: "2147483648"
       # Workload Identity "Issuance" panel: read SPIRE's SVID-signing counters
       # from the compose Prometheus over a rolling 24h window. Unset this to
       # leave the panel unavailable. Metric names default to SPIRE's server CA

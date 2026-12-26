@@ -45,22 +45,34 @@ final class CephProjectAccess: Model, @unchecked Sendable {
     }
 }
 
+extension CephProjectAccess {
+    /// Whether the cluster knows the project's identity. An external cluster's
+    /// operator made it beforehand.
+    func isReady(in cluster: CephCluster) -> Bool {
+        !cluster.managed || cluster.contents?.clients.contains(clientName) == true
+    }
+}
+
 struct CephProjectAccessResponse: Content {
     let id: UUID?
     let clusterId: UUID
     let projectId: UUID
     let clientName: String
     let hasCredential: Bool
+    /// Whether the project can use its storage pool. False while a cluster that
+    /// Strato runs is still being told about the project.
+    let isReady: Bool
     let storagePool: StoragePoolResponse
     let createdAt: Date?
     let updatedAt: Date?
 
-    init(from access: CephProjectAccess, pool: StoragePool) {
+    init(from access: CephProjectAccess, pool: StoragePool, cluster: CephCluster) {
         id = access.id
         clusterId = access.$cluster.id
         projectId = access.$project.id
         clientName = access.clientName
         hasCredential = true
+        isReady = access.isReady(in: cluster)
         storagePool = StoragePoolResponse(from: pool)
         createdAt = access.createdAt
         updatedAt = access.updatedAt
