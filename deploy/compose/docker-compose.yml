@@ -93,8 +93,12 @@ services:
       - --storage.tsdb.retention.time=15d
       # Alloy on the hypervisor nodes pushes via Prometheus remote write.
       - --web.enable-remote-write-receiver
+      # The control plane and the DNS exporter push their own metrics here.
+      # Envoy has no route to this path, so nodes can't.
+      - --web.enable-otlp-receiver
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus:/etc/prometheus/strato:ro
       - prometheus_data:/prometheus
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://localhost:9090/-/healthy"]
@@ -430,10 +434,13 @@ services:
       IMAGE_S3_SECRET_ACCESS_KEY: ${IMAGE_S3_SECRET_ACCESS_KEY:-}
       IMAGE_S3_SESSION_TOKEN: ${IMAGE_S3_SESSION_TOKEN:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
-      # Compose has no bundled control-plane OTLP collector, but operators may
-      # point OTEL_EXPORTER_OTLP_ENDPOINT at one and opt in through `.env`.
-      OTEL_METRICS_ENABLED: ${OTEL_METRICS_ENABLED:-false}
-      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-localhost:4317}
+      # Metrics go to the Prometheus above, through the proxy's internal port
+      # 4318 (nginx.conf says why). To use a collector of your own, set
+      # OTEL_EXPORTER_OTLP_ENDPOINT in `.env`. One that speaks gRPC (port 4317)
+      # also needs OTEL_EXPORTER_OTLP_PROTOCOL=grpc.
+      OTEL_METRICS_ENABLED: ${OTEL_METRICS_ENABLED:-true}
+      OTEL_EXPORTER_OTLP_PROTOCOL: ${OTEL_EXPORTER_OTLP_PROTOCOL:-http/protobuf}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://proxy:4318}
       OTEL_LOGS_ENABLED: "false"
       OTEL_TRACES_ENABLED: "false"
       # VM console logs and log queries for the UI. Loki never leaves the
@@ -581,8 +588,9 @@ services:
       DNS_EXPORT_TOKEN: ${DNS_EXPORT_TOKEN:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       OTEL_SERVICE_NAME: strato-dns-exporter
-      OTEL_METRICS_ENABLED: ${OTEL_METRICS_ENABLED:-false}
-      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-localhost:4317}
+      OTEL_METRICS_ENABLED: ${OTEL_METRICS_ENABLED:-true}
+      OTEL_EXPORTER_OTLP_PROTOCOL: ${OTEL_EXPORTER_OTLP_PROTOCOL:-http/protobuf}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://proxy:4318}
       OTEL_LOGS_ENABLED: "false"
       OTEL_TRACES_ENABLED: "false"
     volumes:
@@ -684,11 +692,14 @@ services:
 
   # Only the proxy publishes a port; everything else stays on the internal
   # network. Routes the browser-facing control-plane prefixes to the control
-  # plane and everything else to the frontend.
+  # plane and everything else to the frontend. Port 4318 takes the stack's own
+  # metrics and stays internal.
   proxy:
     image: nginx:alpine
     ports:
       - "${HTTP_PORT:-80}:80"
+    expose:
+      - "4318"
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
     healthcheck:

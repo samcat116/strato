@@ -13,6 +13,8 @@ actor AgentMaintenanceLoop {
     var idleSuspensionCursor: UUID?
     private var autoUpdateTargetOverride: String?
     private var organizationsWithTrustBundles: Set<UUID> = []
+    private var agentsWithPresence: Set<String> = []
+    private var sitesWithControllerHealth: Set<String> = []
 
     /// An agent that hasn't been heard for longer than this is offline.
     static let staleHeartbeatSeconds = 60
@@ -105,6 +107,8 @@ actor AgentMaintenanceLoop {
         }
 
         await checkStaleAgents(at: instant)
+        try checkTickPreconditions()
+        await recordFleetPresence(at: instant, factory: metricsFactory)
         await app.agentService.forgetQuietGuestIdentityReports()
         try checkTickPreconditions()
         await recordGuestTrustBundles()
@@ -160,6 +164,66 @@ actor AgentMaintenanceLoop {
         do { try await VMExecSessionLimits.prune(on: app.db) } catch {
             app.logger.warning("Could not prune expired VM exec presence: \(error)")
         }
+    }
+
+    /// Exports which agents are online and which sites have a working network
+    /// controller. Every replica reads both from the database on every tick, so
+    /// that all export the same, a restarted control plane still reports an
+    /// agent that was already down, and a deleted agent or site stops being
+    /// reported.
+    func recordFleetPresence(at instant: ClusterInstant, factory: (any MetricsFactory)? = nil) async {
+        do {
+            let agents = try await Agent.query(on: app.db).all()
+            let sites = try await Site.query(on: app.db).all()
+
+            // An enrollment that no host has used yet isn't an outage, and an
+            // operator who forced an agent offline already knows. Names are
+            // unique per trust domain only: one label covers both agents, so
+            // it reports the one that is down.
+            var agentUp: [String: Bool] = [:]
+            for agent in agents where agent.lastHeartbeat != nil && !agent.administrativelyOffline {
+                agentUp[agent.name, default: true] =
+                    agentUp[agent.name, default: true] && Self.isUp(agent, at: instant)
+            }
+            for (name, up) in agentUp {
+                Telemetry.recordAgentUp(agentName: name, up: up, factory: factory)
+            }
+            for gone in agentsWithPresence.subtracting(agentUp.keys) {
+                Telemetry.removeAgentUp(agentName: gone, factory: factory)
+            }
+            agentsWithPresence = Set(agentUp.keys)
+
+            let sitesNeedingController = Set(
+                agents.filter { $0.networkCapability == NetworkCapability.overlay.protocolValue }
+                    .compactMap(\.$site.id))
+            var controllerUp: [String: Bool] = [:]
+            for site in sites {
+                if let controllerID = site.$networkControllerAgent.id {
+                    let controller = agents.first { $0.id == controllerID }
+                    controllerUp[site.name] =
+                        controller.map {
+                            Self.isUp($0, at: instant) && SiteNetworkAuthority.canAuthorTopology($0, at: instant)
+                        } ?? false
+                } else if let siteID = site.id, sitesNeedingController.contains(siteID) {
+                    controllerUp[site.name] = false
+                }
+            }
+            for (name, up) in controllerUp {
+                Telemetry.recordSiteNetworkControllerUp(site: name, up: up, factory: factory)
+            }
+            for gone in sitesWithControllerHealth.subtracting(controllerUp.keys) {
+                Telemetry.removeSiteNetworkControllerUp(site: gone, factory: factory)
+            }
+            sitesWithControllerHealth = Set(controllerUp.keys)
+        } catch {
+            app.logger.warning("Could not read agents and sites for metrics: \(error)")
+        }
+    }
+
+    /// The status covers a connection that just closed, whose last heartbeat is
+    /// still recent. The heartbeat covers an agent that no sweep has marked yet.
+    private static func isUp(_ agent: Agent, at instant: ClusterInstant) -> Bool {
+        agent.status == .online && agent.isOnline(at: instant)
     }
 
     /// Every replica reads these from the database, so that all export the same
@@ -252,7 +316,6 @@ actor AgentMaintenanceLoop {
                 try await agent.save(on: app.db)
 
                 Telemetry.agentDisconnected(reason: "stale")
-                Telemetry.recordAgentUp(agentName: agent.name, up: false)
                 await WebhookEvents.emitAgentPresence(
                     agent: agent, connected: false, reason: "stale", on: app.db, logger: app.logger)
                 app.logger.info(
@@ -275,7 +338,6 @@ actor AgentMaintenanceLoop {
                 .filter(\.$networkControllerAgent.$id == agentID)
                 .all()
             for site in controlled {
-                Telemetry.recordSiteNetworkControllerUp(site: site.name, up: false)
                 app.logger.warning(
                     "Site network controller went offline; nothing authors the site's network topology until it returns",
                     metadata: [

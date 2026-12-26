@@ -1,0 +1,375 @@
+# promtool unit tests for deploy/compose/prometheus/strato.rules.yml, run by
+# deploy/compose/tests/prometheus-rules-test.sh. Samples come once a minute, as
+# the control plane sends them, and `instance` is one control plane process.
+rule_files:
+  - /rules/strato.rules.yml
+
+evaluation_interval: 30s
+
+tests:
+  - name: An agent that is down is reported, also across a control plane restart
+    interval: 1m
+    input_series:
+      - series: strato_agent_up{agent="lost", instance="old"}
+        values: 1x4 0x3 _x30
+      - series: strato_agent_up{agent="lost", instance="new"}
+        values: _x7 0x30
+      # The old process still said 0 when it stopped, and the agent came back.
+      - series: strato_agent_up{agent="back", instance="old"}
+        values: 0x7 _x30
+      - series: strato_agent_up{agent="back", instance="new"}
+        values: _x7 1x30
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: StratoAgentDown
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: StratoAgentDown
+        exp_alerts:
+          - exp_labels: {severity: warning, agent: lost}
+            exp_annotations:
+              summary: Agent lost is offline
+              description: Its VMs may still run, but nothing manages them.
+              runbook: Agent disconnected too long
+      - eval_time: 19m
+        alertname: StratoAgentDownLong
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: StratoAgentDownLong
+        exp_alerts:
+          - exp_labels: {severity: critical, agent: lost}
+            exp_annotations:
+              summary: Agent lost has been offline for 15 minutes
+              description: Its VMs may still run, but nothing manages them.
+              runbook: Agent disconnected too long
+
+  - name: A site without a working network controller is critical
+    interval: 1m
+    input_series:
+      - series: strato_site_network_controller_up{site="home", instance="a"}
+        values: 1x2 0x20
+      - series: strato_site_network_controller_up{site="office", instance="a"}
+        values: 1x22
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: StratoSiteNetworkControllerDown
+        exp_alerts:
+          - exp_labels: {severity: critical, site: home}
+            exp_annotations:
+              summary: Site home has no working network controller
+              description: No network change in this site takes effect, and new workloads with networking wait.
+              runbook: Site network controller is down
+
+  - name: The first event of a counter fires, although the series starts at 1
+    interval: 1m
+    input_series:
+      - series: strato_vm_errors_total{reason="mutation_failed", instance="a"}
+        values: _x9 1x60
+      - series: strato_vm_errors_total{reason="stuck_convergence", instance="a"}
+        values: 4x39 5x30
+      # Lost records from before a gap in the metrics are not new ones.
+      - series: strato_security_records_lost_total{stream="audit", cause="delivery_failure", destination="loki", instance="a"}
+        values: 7x5 _x20 7x40
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="StratoVMErrors"}) or vector(0)
+        eval_time: 30m
+        exp_samples: [{labels: "{}", value: 0}]
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: StratoVMErrors
+        exp_alerts:
+          - exp_labels: {severity: warning, reason: mutation_failed}
+            exp_annotations:
+              summary: VMs went into error (mutation_failed)
+              description: About 1 in the last 15 minutes.
+              runbook: Any VM in `.error`
+          # Counted from the start of the metrics, once.
+          - exp_labels: {severity: warning, reason: stuck_convergence}
+            exp_annotations:
+              summary: VMs went into error (stuck_convergence)
+              description: About 4 in the last 15 minutes.
+              runbook: Any VM in `.error`
+      - eval_time: 45m
+        alertname: StratoVMErrors
+        exp_alerts:
+          - exp_labels: {severity: warning, reason: stuck_convergence}
+            exp_annotations:
+              summary: VMs went into error (stuck_convergence)
+              description: About 1.071 in the last 15 minutes.
+              runbook: Any VM in `.error`
+      - eval_time: 30m
+        alertname: StratoSecurityRecordsLost
+        exp_alerts: []
+
+  - name: Host pressure is the share of stalled time, and ends when the host goes away
+    interval: 1m
+    input_series:
+      # 12 of 60 seconds stalled, then no more reports: the last value stays.
+      - series: strato_agent_pressure_total_seconds{agent_id="h1", resource="cpu", stall="some", instance="a"}
+        values: 100+12x20 340x20
+      - series: strato_agent_pressure_total_seconds{agent_id="h2", resource="cpu", stall="some", instance="a"}
+        values: 100+3x40
+      - series: strato_agent_pressure_total_seconds{agent_id="h2", resource="memory", stall="full", instance="a"}
+        values: 0+0.6x40
+      - series: strato_agent_pressure_total_seconds{agent_id="h2", resource="memory", stall="some", instance="a"}
+        values: 0+1x40
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: StratoHostCPUPressure
+        exp_alerts:
+          - exp_labels: {severity: warning, agent_id: h1}
+            exp_annotations:
+              summary: Workloads wait for CPU on host h1
+              description: Something waited for CPU 20% of the time.
+              runbook: Host CPU contention is violating the density budget
+      - eval_time: 15m
+        alertname: StratoHostCPUPressureCritical
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: StratoHostCPUPressure
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: StratoHostMemoryPressure
+        exp_alerts:
+          - exp_labels: {severity: warning, agent_id: h2, stall: full}
+            exp_annotations:
+              summary: Host h2 is short of memory
+              description: Work waited for memory 1% of the time (full).
+              runbook: Host memory reclaim is approaching an OOM
+      - eval_time: 15m
+        alertname: StratoHostMemoryPressureCritical
+        exp_alerts: []
+
+  - name: Kills from before a control plane restart are not new
+    interval: 1m
+    input_series:
+      - series: strato_agent_oom_kills_total{agent_id="h1", instance="a"}
+        values: 3x10 _x30
+      - series: strato_agent_oom_kills_total{agent_id="h1", instance="b"}
+        values: _x10 3x9 4x20
+      - series: strato_workload_memory_events_total{agent_id="h1", workload_id="w1", kind="vm", event="oom", instance="b"}
+        values: 0x20 1x20
+      - series: strato_workload_memory_events_total{agent_id="h1", workload_id="w2", kind="vm", event="high", instance="b"}
+        values: 0+5x40
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: StratoHostOOMKill
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: StratoHostOOMKill
+        exp_alerts:
+          - exp_labels: {severity: critical, agent_id: h1}
+            exp_annotations:
+              summary: Host h1 ran out of memory
+              description: The kernel killed a process there. It may have been a VM.
+              runbook: Host memory reclaim is approaching an OOM
+      - eval_time: 25m
+        alertname: StratoWorkloadOOM
+        exp_alerts:
+          - exp_labels: {severity: critical, agent_id: h1, workload_id: w1, kind: vm}
+            exp_annotations:
+              summary: A vm ran out of memory
+              description: w1 on host h1 reached its memory limit.
+              runbook: Host memory reclaim is approaching an OOM
+
+  - name: What an agent last reported counts only while it is online
+    interval: 1m
+    input_series:
+      - series: strato_agent_up{agent="on", instance="a"}
+        values: 1x30
+      - series: strato_agent_up{agent="off", instance="a"}
+        values: 0x30
+      - series: strato_workload_claims_held{agent="on", reason="row_present_here", instance="a"}
+        values: 2x30
+      - series: strato_workload_claims_held{agent="off", reason="row_present_here", instance="a"}
+        values: 2x30
+      - series: strato_agent_manifest_unreadable{agent="off", instance="a"}
+        values: 1x30
+      - series: strato_agent_observed_inventory_refused{agent="on", instance="a"}
+        values: 1x30
+      # The test starts at Unix time 0.
+      - series: strato_agent_desired_state_last_full_refetch_timestamp_seconds{agent="on", instance="a"}
+        values: 60x30
+      - series: strato_agent_desired_state_last_full_refetch_timestamp_seconds{agent="off", instance="a"}
+        values: 60x30
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: StratoWorkloadClaimsHeld
+        exp_alerts:
+          - exp_labels: {severity: critical, agent: "on", reason: row_present_here}
+            exp_annotations:
+              summary: Agent on runs workloads that it wasn't told about
+              description: 2 workloads (row_present_here). They keep running, but the control plane described this host wrongly.
+              runbook: A host and the control plane disagree about its workloads
+      - eval_time: 10m
+        alertname: StratoAgentManifestUnreadable
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: StratoAgentInventoryRefused
+        exp_alerts:
+          - exp_labels: {severity: critical, agent: "on"}
+            exp_annotations:
+              summary: The workload report of agent on is being refused
+              description: It lacks so many workloads that the control plane doesn't believe it.
+              runbook: A host and the control plane disagree about its workloads
+      - eval_time: 10m
+        alertname: StratoDesiredStateRefetchStale
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: StratoDesiredStateRefetchStale
+        exp_alerts:
+          - exp_labels: {severity: warning, agent: "on"}
+            exp_annotations:
+              summary: Agent on skips its full desired-state check
+              description: The last one was 14m 0s ago. The default is one every 5 minutes.
+              runbook: Desired-state full refetch is stale
+
+  - name: Silence from every control plane is itself an alert
+    interval: 1m
+    input_series:
+      - series: control_plane_clock_offset_seconds{instance="a"}
+        values: 0.01x10 _x40
+      - series: strato_dns_export_last_success_timestamp_seconds{instance="dns"}
+        values: 0+60x10 _x40
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: StratoMetricsMissing
+        exp_alerts: []
+      - eval_time: 26m
+        alertname: StratoMetricsMissing
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: No control plane is sending metrics
+              description: >-
+                Nothing has arrived for 10 minutes, so every other Strato alert is blind.
+                Either no control plane is running, or its metrics don't get here.
+              runbook: No metrics from the control plane
+      - eval_time: 12m
+        alertname: StratoDNSExportStale
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: StratoDNSExportStale
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: Outside DNS clients are getting old answers
+              description: The DNS exporter last heard from the control plane 10m 0s ago.
+              runbook: DNS export is stale
+
+  - name: The control plane's own trouble
+    interval: 1m
+    input_series:
+      - series: strato_http_server_requests_total{route="/health/ready", status="2xx", instance="a"}
+        values: 0+6x10 60x30
+      - series: strato_http_server_requests_total{route="/health/ready", status="5xx", instance="a"}
+        values: _x10 1+6x30
+      - series: strato_http_server_requests_total{route="/health/ready", status="2xx", instance="b"}
+        values: 0+6x40
+      - series: strato_http_server_requests_total{route="/api/vms", status="5xx", instance="b"}
+        values: 0+60x40
+      - series: control_plane_clock_offset_seconds{instance="a"}
+        values: -90x40
+      - series: strato_coordination_store_unavailable{instance="a"}
+        values: 1x40
+      - series: strato_secrets_encryption_unopenable{table="oidc_providers.client_secret", instance="a"}
+        values: 0x20 2x20
+      - series: strato_webhook_delivery_oldest_pending_age_seconds{instance="a"}
+        values: 0+60x40
+      - series: strato_webhook_delivery_dropped{instance="a"}
+        values: 5x70 6x70
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: StratoControlPlaneNotReady
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: StratoControlPlaneNotReady
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: a}
+            exp_annotations:
+              summary: A control plane reports that it can't serve requests
+              description: a fails its readiness check. Usually it can't reach its database.
+              runbook: Readiness probe failing
+      - eval_time: 6m
+        alertname: StratoClockOffset
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: A control plane's clock differs from the database's
+              description: >-
+                The difference is 1m 30s. Beyond 30 seconds the
+                control plane stops its cleanup work. Check time synchronization on both hosts.
+              runbook: Control plane clock is off
+      - eval_time: 6m
+        alertname: StratoCoordinationStoreUnavailable
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: The control plane can't use Valkey for coordination
+              description: Work continues more slowly, and rate limits are not enforced across replicas.
+              runbook: Coordination store is unavailable
+      - eval_time: 25m
+        alertname: StratoSecretsUnopenable
+        exp_alerts:
+          - exp_labels: {severity: critical, table: oidc_providers.client_secret}
+            exp_annotations:
+              summary: Stored secrets can't be decrypted (oidc_providers.client_secret)
+              description: 2 stored secrets don't open with the configured encryption keys. Add the key they were written with as a previous key.
+              runbook: Stored secrets cannot be decrypted
+      - eval_time: 9m
+        alertname: StratoWebhookDeliveryBehind
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: StratoWebhookDeliveryBehind
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: Webhook deliveries are late
+              description: The oldest one has waited for 12m 0s.
+              runbook: Webhook outbox is falling behind
+      - eval_time: 65m
+        alertname: StratoWebhookDeliveriesDropped
+        exp_alerts: []
+      - eval_time: 80m
+        alertname: StratoWebhookDeliveriesDropped
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: Webhook deliveries were dropped
+              description: A subscription's queue was full, so its oldest deliveries were given up.
+              runbook: Webhook outbox is falling behind
+
+  - name: Guests without a certificate
+    interval: 1m
+    input_series:
+      # The same agent, seen by the replica it left and by the one it is on.
+      - series: strato_agent_guest_identities{agent_id="h1", guest="vm", state="expiring", instance="a"}
+        values: 1x30
+      - series: strato_agent_guest_identities{agent_id="h1", guest="vm", state="expiring", instance="b"}
+        values: 1x30
+      - series: strato_agent_guest_identities{agent_id="h1", guest="vm", state="ready", instance="b"}
+        values: 9x30
+      - series: strato_guest_signer_requests_total{result="ok", organization_id="o", operation="sign", instance="a"}
+        values: 0+1x30
+      - series: strato_guest_signer_requests_total{result="key_service_unreachable", organization_id="o", operation="sign", instance="a"}
+        values: 0+1x30
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: StratoGuestCertificatesFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, agent_id: h1, guest: vm}
+            exp_annotations:
+              summary: Guests on host h1 have no valid certificate, or won't soon
+              description: 1 guests (vm).
+              runbook: Guest certificates are failing
+      - eval_time: 10m
+        alertname: StratoGuestCertificatesRefused
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: StratoGuestSignerFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, result: key_service_unreachable}
+            exp_annotations:
+              summary: Guest certificates can't be signed (key_service_unreachable)
+              description: Existing certificates work until they expire.
+              runbook: Guest certificates are failing

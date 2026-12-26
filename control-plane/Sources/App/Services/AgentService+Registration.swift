@@ -129,7 +129,6 @@ extension AgentService {
         await refreshAgentPresenceIfNeeded(agentKey: agentKey, force: true)
 
         Telemetry.agentConnected()
-        Telemetry.recordAgentUp(agentName: Self.displayName(forKey: agentKey), up: true)
         Telemetry.recordRemovedDependenciesUnavailable(
             agentName: agent.name,
             previousObservations: previousDependencyObservations,
@@ -263,7 +262,6 @@ extension AgentService {
         await app.replicaBridge.clearRoute(agentKey: agentKey)
 
         Telemetry.agentDisconnected(reason: "unregister")
-        Telemetry.recordAgentUp(agentName: Self.displayName(forKey: agentKey), up: false)
         Telemetry.recordDependenciesUnavailable(
             agentName: agent.name, observations: agent.dependencyObservations)
         Telemetry.removeGuestIdentityHealth(agentID: agentId)
@@ -326,7 +324,6 @@ extension AgentService {
         routeRefreshedAt.removeValue(forKey: agentKey)
         await app.coordination.clearAgentPresence(agentKey: agentKey)
         await app.replicaBridge.clearRoute(agentKey: agentKey)
-        Telemetry.recordAgentUp(agentName: Self.displayName(forKey: agentKey), up: false)
         // Telemetry is conditional; a missing/deleted row must never skip the
         // identity-keyed teardown above.
         do {
@@ -387,7 +384,6 @@ extension AgentService {
         await app.replicaBridge.clearRoute(agentKey: agentKey)
 
         Telemetry.agentDisconnected(reason: "connection_closed")
-        Telemetry.recordAgentUp(agentName: Self.displayName(forKey: agentKey), up: false)
 
         // Update database status asynchronously
         Task {

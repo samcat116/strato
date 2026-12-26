@@ -20,8 +20,8 @@ logging. Metrics and traces can be enabled or disabled independently.
 
 The Helm chart defaults OTLP log export on and points it at the configured OTel
 collector, so control-plane records appear both in Kubernetes container logs
-and in the collector's logs pipeline. The compose deployment disables OTLP
-signals and keeps the console sink.
+and in the collector's logs pipeline. The Compose deployment doesn't export
+logs and keeps the console sink.
 
 **Verbosity** is set with the `LOG_LEVEL` environment variable (a SwiftLog
 level: `trace`, `debug`, `info`, `notice`, `warning`, `error`, `critical`;

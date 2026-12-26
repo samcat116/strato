@@ -1,12 +1,28 @@
 # Prometheus for the Strato single-host deployment.
 #
-# Storage for agent host telemetry: hypervisor nodes run Grafana Alloy, which
-# remote-writes node metrics through the Envoy mTLS listener
-# (/ingest/metrics -> /api/v1/write; see spiffe/envoy.yaml). Ingest happens via
-# the remote-write receiver (--web.enable-remote-write-receiver in
-# docker-compose.yml), so only the stack's own services are scraped here.
+# Two kinds of metrics are pushed here instead of scraped:
+#
+# - Agent host telemetry: hypervisor nodes run Grafana Alloy, which remote-writes
+#   node metrics through the Envoy mTLS listener (/ingest/metrics ->
+#   /api/v1/write; see spiffe/envoy.yaml).
+# - The control plane's and the DNS exporter's own metrics, over OTLP through the
+#   proxy (see nginx.conf).
+#
+# docker-compose.yml turns on both receivers.
 global:
   scrape_interval: 15s
+
+rule_files:
+  - strato/strato.rules.yml
+
+# Alerts notify nobody until there is an Alertmanager. Name one in
+# prometheus/alertmanagers.yml, which Prometheus rereads when it changes:
+#
+#   - targets: ["alertmanager.example.com:9093"]
+alerting:
+  alertmanagers:
+    - file_sd_configs:
+        - files: [strato/alertmanagers.yml]
 
 scrape_configs:
   - job_name: prometheus

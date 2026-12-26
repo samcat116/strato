@@ -393,14 +393,22 @@ enum Telemetry {
         Counter(label: "strato_agent_send_failures_total", dimensions: [("kind", kind)]).increment()
     }
 
-    /// Per-agent connection state: `1` while connected, `0` once disconnected.
-    /// This is the durable, alertable signal — unlike the staleness gauge it keeps
-    /// reporting `0` after the stale sweep drops the agent from memory, so an alert
-    /// like `strato_agent_up == 0 for 5m` actually fires, and the `agent` label
-    /// identifies exactly which node is down. Set to `1` on (re)registration and
-    /// `0` on every disconnect path (close / unregister / stale sweep).
-    static func recordAgentUp(agentName: String, up: Bool) {
-        Gauge(label: "strato_agent_up", dimensions: [("agent", agentName)]).record(up ? 1 : 0)
+    /// Per-agent connection state: `1` while the agent is online, `0` while it
+    /// isn't. This is the durable, alertable signal: unlike the staleness gauge it
+    /// keeps reporting `0` for as long as the agent is gone, so an alert like
+    /// `strato_agent_up == 0 for 5m` actually fires, and the `agent` label
+    /// identifies exactly which node is down.
+    ///
+    /// Only `AgentMaintenanceLoop.recordFleetPresence` calls this. A gauge lives
+    /// in one replica's memory, so writing it where a connection opens or closes
+    /// would lose a down agent at a restart and leave another replica's `1` behind.
+    static func recordAgentUp(agentName: String, up: Bool, factory: (any MetricsFactory)? = nil) {
+        recordGauge(
+            label: "strato_agent_up", dimensions: [("agent", agentName)], value: up ? 1 : 0, factory: factory)
+    }
+
+    static func removeAgentUp(agentName: String, factory: (any MetricsFactory)? = nil) {
+        destroyGauge(label: "strato_agent_up", dimensions: [("agent", agentName)], factory: factory)
     }
 
     /// Seconds since an agent's last heartbeat, recorded per agent each monitoring
@@ -497,13 +505,22 @@ enum Telemetry {
     }
 
     /// Whether a site's designated network controller can author its topology:
-    /// `1` while it can, `0` once it goes stale or re-registers unable to
-    /// (issue #833). The highest-value alert in this area — one node going
-    /// quiet stalls *every* new networked workload in its site, and this fires
-    /// before an operator sees the first refusal. Alert on
-    /// `strato_site_network_controller_up == 0`.
-    static func recordSiteNetworkControllerUp(site: String, up: Bool) {
-        Gauge(label: "strato_site_network_controller_up", dimensions: [("site", site)]).record(up ? 1 : 0)
+    /// `1` while it can, `0` while it is offline or unable to, or while a site
+    /// with overlay-capable hosts has none (issue #833). The highest-value alert
+    /// in this area — one node going quiet stalls *every* new networked workload
+    /// in its site, and this fires before an operator sees the first refusal.
+    /// Alert on `strato_site_network_controller_up == 0`. Like `strato_agent_up`,
+    /// written only by `AgentMaintenanceLoop.recordFleetPresence`.
+    static func recordSiteNetworkControllerUp(
+        site: String, up: Bool, factory: (any MetricsFactory)? = nil
+    ) {
+        recordGauge(
+            label: "strato_site_network_controller_up", dimensions: [("site", site)], value: up ? 1 : 0,
+            factory: factory)
+    }
+
+    static func removeSiteNetworkControllerUp(site: String, factory: (any MetricsFactory)? = nil) {
+        destroyGauge(label: "strato_site_network_controller_up", dimensions: [("site", site)], factory: factory)
     }
 
     // MARK: - Agent auto-update (issue #434)

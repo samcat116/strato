@@ -55,6 +55,9 @@ docs/.vitepress/cache
 !/.entire/.gitignore
 /.codex/
 
+# Where a Compose deployment names its Alertmanager
+/deploy/compose/prometheus/alertmanagers.yml
+
 # Sandbox guest build outputs
 /sandbox-guest/init/target/
 /sandbox-guest/build/

@@ -148,6 +148,105 @@ final class AgentServiceLifecycleTests {
         }
     }
 
+    @Test("every replica exports from the database which agents are up")
+    func agentPresenceMetrics() async throws {
+        try await withTestApp { app in
+            let now = Date()
+            let builder = TestDataBuilder(db: app.db)
+            let organization = try await builder.createOrganization(name: "Presence Org")
+            let scope = OrganizationScope.organization(try organization.requireID())
+            func agent(
+                _ name: String, trustDomain: String = "strato.local", status: AgentStatus = .online,
+                heartbeatAge: TimeInterval?
+            ) async throws -> Agent {
+                try await builder.createAgent(
+                    named: name, trustDomain: trustDomain, status: status,
+                    lastHeartbeat: heartbeatAge.map { now.addingTimeInterval(-$0) }, organizationScope: scope)
+            }
+            _ = try await agent("healthy", heartbeatAge: 10)
+            let deregistered = try await agent("lost-before-this-replica-started", status: .offline, heartbeatAge: 3600)
+            _ = try await agent("just-closed", status: .offline, heartbeatAge: 1)
+            _ = try await agent("silent", heartbeatAge: 61)
+            _ = try await agent("never-connected", status: .connecting, heartbeatAge: nil)
+            let forcedOffline = try await agent("forced-offline", heartbeatAge: 10)
+            forcedOffline.administrativelyOffline = true
+            try await forcedOffline.save(on: app.db)
+            _ = try await agent("same-name", trustDomain: "one.example", heartbeatAge: 10)
+            _ = try await agent("same-name", trustDomain: "two.example", status: .offline, heartbeatAge: 3600)
+
+            let loop = AgentMaintenanceLoop(app: app, interval: .seconds(3600))
+            let metrics = TestMetrics()
+            func exported() -> [String: Double] {
+                Dictionary(
+                    uniqueKeysWithValues: metrics.recorders.filter { $0.label == "strato_agent_up" }
+                        .map { ($0.dimensions[0].1, $0.lastValue ?? .nan) })
+            }
+            await loop.recordFleetPresence(at: .testing(now), factory: metrics)
+            #expect(
+                exported() == [
+                    "healthy": 1, "lost-before-this-replica-started": 0, "just-closed": 0, "silent": 0,
+                    "same-name": 0,
+                ])
+
+            // As another replica would.
+            try await deregistered.delete(on: app.db)
+            await loop.recordFleetPresence(at: .testing(now), factory: metrics)
+            #expect(exported()["lost-before-this-replica-started"] == nil)
+            #expect(exported().count == 4)
+        }
+    }
+
+    @Test("every replica exports from the database which sites have a working network controller")
+    func siteNetworkControllerMetrics() async throws {
+        try await withTestApp { app in
+            let now = Date()
+            let builder = TestDataBuilder(db: app.db)
+            let organization = try await builder.createOrganization(name: "Controller Org")
+            let scope = OrganizationScope.organization(try organization.requireID())
+            let ovn = NodeDependencyObservation(
+                id: .ovnOvs, role: .networking, desiredState: .required, ownership: .observeOnly,
+                supervisorState: .active, compatibility: .compatible, functionalState: .healthy, checkedAt: now,
+                lastHealthyAt: now, affectedCapabilities: [.overlayNetworking])
+            func site(
+                _ name: String, capability: NetworkCapability, status: AgentStatus = .online, designated: Bool = true
+            ) async throws -> Site {
+                let site = try await builder.createSite(name: name, organizationScope: scope)
+                let agent = try await builder.createAgent(
+                    named: "\(name)-host", status: status, networkCapability: capability,
+                    dependencyObservations: [ovn], dependencyObservationsReceivedAt: now,
+                    lastHeartbeat: now.addingTimeInterval(-10), siteID: try site.requireID(), organizationScope: scope)
+                if designated {
+                    site.$networkControllerAgent.id = try agent.requireID()
+                    try await site.save(on: app.db)
+                }
+                return site
+            }
+            let working = try await site("working", capability: .overlay)
+            _ = try await site("offline", capability: .overlay, status: .offline)
+            _ = try await site("incapable", capability: .userMode)
+            _ = try await site("undesignated", capability: .overlay, designated: false)
+            _ = try await site("without-overlay", capability: .userMode, designated: false)
+            _ = try await builder.createSite(name: "empty", organizationScope: scope)
+
+            let loop = AgentMaintenanceLoop(app: app, interval: .seconds(3600))
+            let metrics = TestMetrics()
+            func exported() -> [String: Double] {
+                Dictionary(
+                    uniqueKeysWithValues: metrics.recorders
+                        .filter { $0.label == "strato_site_network_controller_up" }
+                        .map { ($0.dimensions[0].1, $0.lastValue ?? .nan) })
+            }
+            await loop.recordFleetPresence(at: .testing(now), factory: metrics)
+            #expect(exported() == ["working": 1, "offline": 0, "incapable": 0, "undesignated": 0])
+
+            // As another replica would.
+            try await Agent.query(on: app.db).filter(\.$site.$id == working.requireID()).delete()
+            try await working.delete(on: app.db)
+            await loop.recordFleetPresence(at: .testing(now), factory: metrics)
+            #expect(exported() == ["offline": 0, "incapable": 0, "undesignated": 0])
+        }
+    }
+
     @Test("app shutdown cancels the agent maintenance heartbeat loop")
     func shutdownCancelsHeartbeat() async throws {
         let app = try await Application.makeForTesting()
