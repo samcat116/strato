@@ -169,12 +169,7 @@ public struct SandboxSuspensionRecord: Codable, Sendable {
     public var mayReplayCheckpointWithoutGuest: Bool {
         checkpoint != nil && [.verified, .destroying, .suspended, .restoring].contains(phase)
     }
-    public var checkpointBytes: Int64 {
-        checkpoint?.artifacts.reduce(0) { partial, artifact in
-            let (sum, overflow) = partial.addingReportingOverflow(artifact.sizeBytes)
-            return overflow || artifact.sizeBytes < 0 ? Int64.max : sum
-        } ?? 0
-    }
+    public var checkpointBytes: Int64 { checkpoint?.storageBytes ?? 0 }
 
     /// What the control plane is told about this checkpoint, or nil while there
     /// is no verified one.

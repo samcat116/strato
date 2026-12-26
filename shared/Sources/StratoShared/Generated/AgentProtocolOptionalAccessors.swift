@@ -7172,6 +7172,13 @@ extension Strato_Agent_V1_SandboxSpec {
             if let newValue { memorySharingScope = newValue } else { clearMemorySharingScope() }
         }
     }
+    /// Returns nil only when the Protobuf field is absent; assigning nil clears its presence.
+    public var optionalDiskBytes: Int64? {
+        get { hasDiskBytes ? diskBytes : nil }
+        set {
+            if let newValue { diskBytes = newValue } else { clearDiskBytes() }
+        }
+    }
 }
 
 extension Strato_Agent_V1_SandboxSuspensionEvidence {

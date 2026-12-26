@@ -163,4 +163,19 @@ struct DiskCacheLRUTests {
         #expect(FileManager.default.fileExists(atPath: liveFile))
         #expect(FileManager.default.fileExists(atPath: unrelated))
     }
+
+    @Test("a sparse file counts with its data, not its size")
+    func sparseFile() throws {
+        let dir = NSTemporaryDirectory() + "lru-sparse-" + UUID().uuidString
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try Data("0123456789".utf8).write(to: URL(fileURLWithPath: dir + "/small"))
+        #expect(DiskCacheLRU.directorySize(atPath: dir) == 10)
+
+        #expect(FileManager.default.createFile(atPath: dir + "/sparse", contents: nil))
+        let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: dir + "/sparse"))
+        try handle.truncate(atOffset: 1 << 30)
+        try handle.close()
+        #expect(DiskCacheLRU.directorySize(atPath: dir) < 1 << 20)
+    }
 }

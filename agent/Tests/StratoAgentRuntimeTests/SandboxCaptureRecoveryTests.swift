@@ -289,7 +289,9 @@ private actor CaptureRecoveryRuntime: SandboxRuntimeService {
     }
     var unknownOnSuspensionFailure = false
     func makeInventoryUnknownOnSuspensionFailure() { unknownOnSuspensionFailure = true }
-    func suspensionStorageEstimate(sandboxId: String) -> Int64 { 128 * 1024 * 1024 }
+    func suspensionStorage(sandboxId: String) -> SandboxSuspensionStorage {
+        SandboxSuspensionStorage(requiredBytes: 128 * 1024 * 1024, requestedBytes: 256 * 1024 * 1024)
+    }
     func suspendSandbox(sandboxId: String, generation: Int64, automatic: Bool) throws {
         if unknownOnSuspensionFailure { proofInventoryUnknown = true }
         throw SandboxSuspensionGuard.GateError.stale

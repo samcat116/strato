@@ -67,23 +67,25 @@ extension FirecrackerSandboxRuntime {
         restoreAdmission.release(record.permit)
     }
 
-    func suspensionStorageEstimate(sandboxId: String) async throws -> Int64 {
+    func suspensionStorage(sandboxId: String) async throws -> SandboxSuspensionStorage {
         guard let managed = sandboxes[sandboxId], managed.jail != nil else {
             throw SandboxRuntimeError.notSnapshottable("suspension requires a jailed sandbox")
         }
-        var total = managed.spec.memoryBytes
-        for path in [managed.rootfsPath, managed.configPath] {
+        func size(_ path: String) throws -> Int64 {
             let attributes = try FileManager.default.attributesOfItem(atPath: path)
             guard let size = (attributes[.size] as? NSNumber)?.int64Value, size > 0 else {
                 throw SandboxCheckpointManifest.CheckpointError.invalidArtifact
             }
-            let (next, overflow) = total.addingReportingOverflow(size)
-            guard !overflow else { throw SandboxSuspensionGuard.GateError.stale }
-            total = next
+            return size
         }
-        let (upper, overflow) = total.addingReportingOverflow(64 * 1024 * 1024)
-        guard !overflow else { throw SandboxSuspensionGuard.GateError.stale }
-        return upper
+        let diskSize = try size(managed.rootfsPath)
+        guard
+            let storage = SandboxSuspensionStorage(
+                memoryBytes: managed.spec.memoryBytes, configBytes: try size(managed.configPath),
+                diskSizeBytes: diskSize,
+                diskOccupiedBytes: SnapshotFootprint.allocatedBytes(at: managed.rootfsPath) ?? diskSize)
+        else { throw SandboxSuspensionGuard.GateError.stale }
+        return storage
     }
 
     func resumeSuspension(sandboxId: String, networkAttachments: [ResolvedNetworkAttachment]) async throws {
@@ -268,7 +270,7 @@ extension FirecrackerSandboxRuntime {
                 throw SandboxRuntimeError.notSnapshottable("automatic suspension requires a no-NIC v5 guest")
             }
         }
-        let estimate = try await suspensionStorageEstimate(sandboxId: sandboxId)
+        let estimate = try await suspensionStorage(sandboxId: sandboxId).requiredBytes
         record.storageReservationBytes = estimate
         if let old = previous?.checkpointBytes {
             let (total, overflow) = estimate.addingReportingOverflow(old)
@@ -293,13 +295,7 @@ extension FirecrackerSandboxRuntime {
                     identityNonce: managed.identityNonce)
             }.value
             guard let checkpoint else { throw SandboxCheckpointManifest.CheckpointError.invalidManifest }
-            var bytes: Int64 = 0
-            for artifact in checkpoint.artifacts {
-                let (next, overflow) = bytes.addingReportingOverflow(artifact.sizeBytes)
-                guard !overflow else { throw SandboxCheckpointManifest.CheckpointError.invalidArtifact }
-                bytes = next
-            }
-            guard bytes <= estimate else {
+            guard checkpoint.storageBytes <= estimate else {
                 throw SandboxRuntimeError.snapshotIOFailed("checkpoint exceeded admitted storage estimate")
             }
             try await validateSuspensionCheckpoint(checkpoint, managed: managed, sandboxId: sandboxId)
@@ -385,11 +381,7 @@ extension FirecrackerSandboxRuntime {
         let lease = try jailUIDs.lease(for: proofId)
         activeValidationProofs.insert(proofId)
         defer { activeValidationProofs.remove(proofId) }
-        let reservation = SandboxHostReservation.checkpointValidation(
-            diskBytes: checkpoint.artifacts.reduce(0) { total, artifact in
-                let (next, overflow) = total.addingReportingOverflow(artifact.sizeBytes)
-                return overflow ? Int64.max : next
-            })
+        let reservation = SandboxHostReservation.checkpointValidation(diskBytes: checkpoint.storageBytes)
         do {
             try validationProofStore.save(
                 SandboxValidationProof(

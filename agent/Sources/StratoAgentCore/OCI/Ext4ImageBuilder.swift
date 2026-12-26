@@ -37,6 +37,12 @@ public struct Ext4ImageBuilder: RootfsImageBuilder {
 
     private static let mkfsCandidates = ["/usr/sbin/mkfs.ext4", "/sbin/mkfs.ext4", "/usr/bin/mkfs.ext4"]
     private static let blockSize: Int64 = 4096
+    /// ext4 keeps the inodes per block group when an image grows. Left alone,
+    /// mke2fs gives a small image so many that a 10 GiB disk grown from it
+    /// would lose 400 MiB to them. One per 16 KiB is what it gives a disk of
+    /// that size.
+    private static let blockGroupBytes: Int64 = 128 * 1024 * 1024
+    private static let inodesPerBlockGroup: Int64 = 8192
 
     public init(
         mkfsPath: String? = nil,
@@ -76,7 +82,8 @@ public struct Ext4ImageBuilder: RootfsImageBuilder {
 
     public func buildImage(fromTree treePath: String, at imagePath: String) async throws {
         let mkfs = try resolveMkfs()
-        let sizeBytes = imageSizeBytes(forTree: treePath)
+        let content = measure(treePath: treePath)
+        let sizeBytes = imageSizeBytes(for: content)
 
         // Pre-size the image file; mkfs formats to the existing size.
         do {
@@ -98,7 +105,11 @@ public struct Ext4ImageBuilder: RootfsImageBuilder {
             ])
 
         let result = try await runSubprocess(
-            URL(fileURLWithPath: mkfs), ["-F", "-q", "-d", treePath, imagePath], .imageWork(bytes: sizeBytes))
+            URL(fileURLWithPath: mkfs),
+            [
+                "-F", "-q", "-b", "\(Self.blockSize)", "-N", "\(inodeCount(for: content))",
+                "-d", treePath, imagePath,
+            ], .imageWork(bytes: sizeBytes))
         guard result.terminationStatus == 0 else {
             try? FileManager.default.removeItem(atPath: imagePath)
             if result.combinedOutput.localizedCaseInsensitiveContains("No space left on device") {
@@ -111,10 +122,13 @@ public struct Ext4ImageBuilder: RootfsImageBuilder {
         }
     }
 
-    /// Content bytes rounded to filesystem blocks, one block of slack per
-    /// entry for inodes/directory entries, plus headroom — a heuristic, so
-    /// headroom absorbs estimation error as well as guest scratch writes.
-    func imageSizeBytes(forTree treePath: String) -> Int64 {
+    struct TreeContent {
+        /// Regular files, each rounded up to filesystem blocks.
+        var bytes: Int64
+        var entries: Int64
+    }
+
+    func measure(treePath: String) -> TreeContent {
         var contentBytes: Int64 = 0
         var entryCount: Int64 = 1  // the root directory itself
 
@@ -130,10 +144,24 @@ public struct Ext4ImageBuilder: RootfsImageBuilder {
             }
         }
 
-        let withMetadata = contentBytes + entryCount * Self.blockSize
+        return TreeContent(bytes: contentBytes, entries: entryCount)
+    }
+
+    /// Content plus one block of slack per entry for inodes/directory entries,
+    /// plus headroom — a heuristic, so headroom absorbs estimation error as
+    /// well as guest scratch writes.
+    func imageSizeBytes(for content: TreeContent) -> Int64 {
+        let withMetadata = content.bytes + content.entries * Self.blockSize
         let headroom = max(Int64(Double(withMetadata) * headroomFraction), minimumHeadroomBytes)
         let total = max(withMetadata + headroom, minimumImageBytes)
         return (total + Self.blockSize - 1) / Self.blockSize * Self.blockSize
+    }
+
+    /// Enough for the image's own files and some new ones, however small they
+    /// are.
+    func inodeCount(for content: TreeContent) -> Int64 {
+        let groups = (imageSizeBytes(for: content) + Self.blockGroupBytes - 1) / Self.blockGroupBytes
+        return max(groups * Self.inodesPerBlockGroup, content.entries + content.entries / 4 + 1024)
     }
 
     private func resolveMkfs() throws -> String {

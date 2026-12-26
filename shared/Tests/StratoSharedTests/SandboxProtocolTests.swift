@@ -40,6 +40,18 @@ struct SandboxProtocolTests {
         }
     }
 
+    @Test("The disk size survives the wire and stored JSON, and its absence does too")
+    func diskSizeRoundTrip() throws {
+        for expected in [10 << 30, nil] as [Int64?] {
+            let spec = SandboxSpec(image: "alpine:3", cpus: 1, memoryBytes: 1 << 28, diskBytes: expected)
+            let state = DesiredSandboxState(sandboxId: UUID(), spec: spec, desiredStatus: .running, generation: 1)
+            let wire = try throughEnvelope(DesiredStateMessage(syncId: "disk", vms: [], sandboxes: [state]))
+            #expect(wire._jsonSandboxes.first?._jsonSpec.optionalDiskBytes == expected)
+            let stored = try JSONDecoder().decode(SandboxSpec.self, from: JSONEncoder().encode(spec))
+            #expect(stored.optionalDiskBytes == expected)
+        }
+    }
+
     @Test("DesiredStateMessage carries sandboxes through the envelope")
     func desiredSandboxRoundTrip() throws {
         let sandboxId = UUID()

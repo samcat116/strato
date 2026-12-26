@@ -25,6 +25,8 @@ enum SandboxCreationWorkflow {
             let cpus: Int?
             /// Guest memory in bytes.
             let memory: Int64?
+            /// Root disk size in bytes, image included.
+            let disk: Int64?
             let entrypoint: [String]?
             let cmd: [String]?
             let env: [String: String]?
@@ -82,13 +84,13 @@ enum SandboxCreationWorkflow {
         let forkSource: ForkSource?
         if let snapshotID = createRequest.restoreFrom {
             guard createRequest.image == nil, createRequest.cpus == nil, createRequest.memory == nil,
-                createRequest.entrypoint == nil, createRequest.cmd == nil,
+                createRequest.disk == nil, createRequest.entrypoint == nil, createRequest.cmd == nil,
                 createRequest.workingDir == nil, createRequest.cpuTemplate == nil
             else {
                 throw Abort(
                     .badRequest,
                     reason:
-                        "'restoreFrom' cannot be combined with image, CPU, memory, or process overrides other than 'env'; a fork preserves the checkpointed machine shape"
+                        "'restoreFrom' cannot be combined with image, CPU, memory, disk, or process overrides other than 'env'; a fork preserves the checkpointed machine shape"
                 )
             }
             forkSource = try await resolveForkSource(
@@ -135,7 +137,9 @@ enum SandboxCreationWorkflow {
         } else {
             let cpus = createRequest.cpus ?? 1
             let memory = createRequest.memory ?? Int64(1024 * 1024 * 1024)
+            let disk = createRequest.disk ?? defaultDiskBytes
             try validateMachineSize(cpus: cpus, memory: memory, sizedFromSnapshot: false)
+            try validateDiskSize(disk)
 
             // CPU template (issue #428): admission-validated against the known
             // static templates; the agent's Firecracker still rejects templates
@@ -163,6 +167,7 @@ enum SandboxCreationWorkflow {
                 image: (createRequest.image ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
                 cpus: cpus,
                 memory: memory,
+                disk: disk,
                 entrypoint: createRequest.entrypoint,
                 cmd: createRequest.cmd,
                 env: createRequest.env ?? [:],
@@ -183,6 +188,10 @@ enum SandboxCreationWorkflow {
     // MARK: - Shared admission
 
     static let maxEnvironmentVariables = 256
+
+    /// Root disk of a sandbox whose request names none. The disk is sparse, so
+    /// it costs its host only what the sandbox writes.
+    static let defaultDiskBytes: Int64 = 10 * 1024 * 1024 * 1024
 
     /// Combined ceiling on the process configuration. 64 KiB is far
     /// past any real container's argv and environment and far under the
@@ -214,6 +223,17 @@ enum SandboxCreationWorkflow {
                 .badRequest,
                 reason: "'entrypoint', 'cmd' and 'env' must total "
                     + "\(maxProcessConfigurationLength) characters or fewer")
+        }
+    }
+
+    static func validateDiskSize(_ disk: Int64) throws {
+        guard disk > 0 else {
+            throw Abort(.badRequest, reason: "'disk' must be positive")
+        }
+        guard disk <= WorkloadSizeLimits.maxSandboxDiskBytes else {
+            throw Abort(
+                .badRequest,
+                reason: "'disk' must not exceed \(WorkloadSizeLimits.maxSandboxDiskBytes) bytes")
         }
     }
 

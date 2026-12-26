@@ -37,6 +37,37 @@ enum SandboxSuspensionService {
         }
     }
 
+    /// Whether a suspension was admitted and the guest still runs, and so can
+    /// still write to its disk.
+    private static func awaitsCapture(_ sandbox: Sandbox, observed: ObservedSandboxState) -> Bool {
+        sandbox.desiredStatus == .suspended && sandbox.suspensionComputeReserved
+            && sandbox.suspensionStorageBytes > 0 && observed.status == .running
+    }
+
+    /// Sets aside more storage for a pending suspension whose guest wrote more
+    /// than was admitted. The agent waits until the budget suffices. While it
+    /// waits, the estimate is the admitted one and so never goes down, or the
+    /// same growth would be charged twice. A quota without room leaves both as
+    /// they are, and the suspension runs into its deadline.
+    private static func admitGrowth(
+        of sandbox: Sandbox, from admitted: Int64, to estimate: Int64, on db: any Database
+    ) async throws -> Bool {
+        guard estimate > admitted else { return false }
+        let growth = estimate - admitted
+        let (budget, overflow) = sandbox.suspensionStorageBytes.addingReportingOverflow(growth)
+        guard !overflow else { return false }
+        let project = try await sandbox.project(on: db)
+        do {
+            try await QuotaEnforcementService.reserveSnapshotStorage(
+                for: project, environment: sandbox.environment, size: growth, on: db)
+        } catch let abort as Abort where abort.status == .forbidden {
+            return false
+        }
+        sandbox.suspensionStorageBytes = budget
+        sandbox.suspensionStorageEstimateBytes = estimate
+        return true
+    }
+
     /// Mirrors what the agent claims before it suspends: the allowance of the
     /// VMM that verifies the checkpoint, and two copies of the checkpoint on
     /// disk. The agent decides for itself again, and this uses its last report,
@@ -71,8 +102,12 @@ enum SandboxSuspensionService {
             estimate > 0,
             estimate != sandbox.suspensionStorageEstimateBytes
         {
-            sandbox.suspensionStorageEstimateBytes = estimate
-            changed = true
+            if awaitsCapture(sandbox, observed: observed), let admitted = sandbox.suspensionStorageEstimateBytes {
+                changed = try await admitGrowth(of: sandbox, from: admitted, to: estimate, on: db)
+            } else {
+                sandbox.suspensionStorageEstimateBytes = estimate
+                changed = true
+            }
         }
         if !observed.hasConvergencePhase, observed.hasFailedGeneration, observed.failedGeneration == sandbox.generation,
             observed.status == .running,

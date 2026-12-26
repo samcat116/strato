@@ -104,7 +104,7 @@ public protocol SandboxRuntimeService: SandboxStreamOpener {
 
     /// Durable local evidence; consumers cannot infer suspension from Stopped.
     func suspensionRecord(sandboxId: String) async throws -> SandboxSuspensionRecord?
-    func suspensionStorageEstimate(sandboxId: String) async throws -> Int64
+    func suspensionStorage(sandboxId: String) async throws -> SandboxSuspensionStorage
     func resumeSuspension(sandboxId: String, networkAttachments: [ResolvedNetworkAttachment]) async throws
     func resumeSuspension(sandboxId: String, networkAttachments: [ResolvedNetworkAttachment], expectedGeneration: Int64)
         async throws
@@ -273,7 +273,7 @@ extension SandboxRuntimeService {
         throw SandboxRuntimeError.notSnapshottable("this runtime does not implement durable suspension")
     }
     public func suspensionRecord(sandboxId: String) async throws -> SandboxSuspensionRecord? { nil }
-    public func suspensionStorageEstimate(sandboxId: String) async throws -> Int64 {
+    public func suspensionStorage(sandboxId: String) async throws -> SandboxSuspensionStorage {
         throw SandboxRuntimeError.notSnapshottable("this runtime cannot size a durable suspension")
     }
     public func resumeSuspension(sandboxId: String, networkAttachments: [ResolvedNetworkAttachment]) async throws {

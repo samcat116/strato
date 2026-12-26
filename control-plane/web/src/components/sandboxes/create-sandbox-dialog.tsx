@@ -39,6 +39,7 @@ const EMPTY_FORM = {
   image: "",
   cpus: "1",
   memory: "1",
+  disk: "10",
   entrypoint: "",
   cmd: "",
   env: "",
@@ -100,7 +101,7 @@ export function CreateSandboxDialog({
     }
 
     setQuotaError(null);
-    const GB = 1024 * 1024 * 1024; // 1 GiB in bytes; the API field is named `memory`
+    const GB = 1024 * 1024 * 1024; // 1 GiB in bytes; the API takes bytes
     const env = parseEnv(formData.env);
     const ttl = parseInt(formData.ttlSeconds, 10);
     const payload = {
@@ -110,6 +111,7 @@ export function CreateSandboxDialog({
       projectId,
       cpus: parseInt(formData.cpus, 10) || 1,
       memory: (parseInt(formData.memory, 10) || 1) * GB,
+      disk: (parseInt(formData.disk, 10) || 10) * GB,
       entrypoint: parseArgv(formData.entrypoint),
       cmd: parseArgv(formData.cmd),
       ...(Object.keys(env).length > 0 ? { env } : {}),
@@ -209,7 +211,7 @@ export function CreateSandboxDialog({
                   }
                 />
               </Field>
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-2 gap-3">
                 <Field id="cpus" label="vCPUs">
                   <Input
                     id="cpus"
@@ -231,6 +233,19 @@ export function CreateSandboxDialog({
                     value={formData.memory}
                     onChange={(e) =>
                       setFormData({ ...formData, memory: e.target.value })
+                    }
+                  />
+                </Field>
+                <Field id="disk" label="Disk (GiB)">
+                  <Input
+                    id="disk"
+                    type="number"
+                    min="1"
+                    max="1024"
+                    placeholder="10"
+                    value={formData.disk}
+                    onChange={(e) =>
+                      setFormData({ ...formData, disk: e.target.value })
                     }
                   />
                 </Field>
