@@ -68,8 +68,8 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
 
     struct IdentityRole: Content, Equatable {
         let nodeType: IAMNodeType
-        /// Nil for something outside this organization, which the caller may have
-        /// no right to know about.
+        /// Nil, like the name, for something whose access the caller can't read,
+        /// such as anything outside this organization.
         let nodeId: UUID?
         let nodeName: String?
         let roleId: UUID
@@ -197,14 +197,19 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
         if let search, !search.isEmpty { candidates = candidates.filter { $0.matches(search) } }
 
         let bindings = try await bindings(of: candidates, on: req.db)
-        let policies = try await PermitPolicies(nodes: nodes, on: req)
+        // What is granted on a node takes `iam:readPolicy` there to read. The
+        // organization's reaches everything in it, unless a guardrail stops it.
+        let readable = try await req.canFilter("iam:readPolicy", on: Array(nodes.names.keys))
+        let policies = try await PermitPolicies(readable: readable, on: req.db)
         if let projectFilter {
+            let isReadable = readable.contains(IAMNode(type: .project, id: projectFilter))
             // Those that live in the project, and those that can act on it.
             candidates = candidates.filter { candidate in
                 candidate.projectID == projectFilter
-                    || bindings[candidate.id, default: []].contains {
-                        $0.nodeType == IAMNodeType.project.rawValue && $0.nodeID == projectFilter
-                    }
+                    || isReadable
+                        && bindings[candidate.id, default: []].contains {
+                            $0.nodeType == IAMNodeType.project.rawValue && $0.nodeID == projectFilter
+                        }
             }
         }
 
@@ -241,7 +246,15 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
                 projectName: candidate.projectID.flatMap { nodes.names[IAMNode(type: .project, id: $0)] },
                 hostId: candidate.hostID, hostName: candidate.hostID.flatMap { hostNames[$0] },
                 roles: bindings[candidate.id, default: []]
-                    .compactMap { nodes.role($0, displayName: roleNames.displayName(forRoleID: $0.roleID)) }
+                    .compactMap { binding in
+                        guard let type = IAMNodeType(rawValue: binding.nodeType) else { return nil }
+                        let node = IAMNode(type: type, id: binding.nodeID)
+                        let isReadable = readable.contains(node)
+                        return IdentityRole(
+                            nodeType: type, nodeId: isReadable ? node.id : nil,
+                            nodeName: isReadable ? nodes.names[node] : nil, roleId: binding.roleID,
+                            roleName: roleNames.displayName(forRoleID: binding.roleID))
+                    }
                     .sorted { ($0.nodeName ?? "~", $0.roleName) < ($1.nodeName ?? "~", $1.roleName) },
                 policies: policies.byPrincipal[candidate.id] ?? [],
                 spiffeIds: candidate.spiffeIDs,
@@ -310,14 +323,6 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
                 if let id = project.id { names[IAMNode(type: .project, id: id)] = project.name }
             }
         }
-
-        func role(_ binding: RoleBinding, displayName: String) -> IdentityRole? {
-            guard let type = IAMNodeType(rawValue: binding.nodeType) else { return nil }
-            let name = names[IAMNode(type: type, id: binding.nodeID)]
-            return IdentityRole(
-                nodeType: type, nodeId: name == nil ? nil : binding.nodeID, nodeName: name,
-                roleId: binding.roleID, roleName: displayName)
-        }
     }
 
     /// What authored policies permit machines, as far as their text says. A
@@ -326,16 +331,12 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
         private(set) var byPrincipal: [UUID: [IdentityPolicy]] = [:]
         private(set) var open: [String] = []
 
-        init(nodes: OrganizationNodes, on req: Request) async throws {
-            let policies = try await IAMPolicy.query(on: req.db)
+        init(readable: Set<IAMNode>, on db: any Database) async throws {
+            let policies = try await IAMPolicy.query(on: db)
                 .filter(\.$enabled == true)
                 .filter(\.$effect == IAMPolicyEffect.permit.rawValue)
                 .sort(\.$name)
                 .all()
-            // Reading a policy takes `iam:readPolicy` on what owns it, which a
-            // guardrail can deny on one project.
-            let owners = Set(policies.compactMap(\.ownerNode)).filter { nodes.names[$0] != nil }
-            let readable = try await req.canFilter("iam:readPolicy", on: Array(owners))
             for policy in policies {
                 // Text that can't be parsed isn't in the compiled set either.
                 guard let id = policy.id,

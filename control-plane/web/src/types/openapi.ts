@@ -11032,10 +11032,10 @@ export interface components {
             nodeType: string;
             /**
              * Format: uuid
-             * @description Absent when that isn't in this organization.
+             * @description Absent when the caller can't read who has access to that, such as when it isn't in this organization.
              */
             nodeId?: string;
-            /** @description Absent when that isn't in this organization. */
+            /** @description Absent when the caller can't read who has access to that, such as when it isn't in this organization. */
             nodeName?: string;
             /** Format: uuid */
             roleId: string;

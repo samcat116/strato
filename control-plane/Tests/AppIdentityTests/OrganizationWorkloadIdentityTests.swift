@@ -313,6 +313,44 @@ struct OrganizationWorkloadIdentityTests {
         }
     }
 
+    @Test("A guardrail that hides who has access to a project hides it here too")
+    func hiddenProject() async throws {
+        try await withFixture { f in
+            let dataID = try f.data.requireID()
+            let vm = try await f.registeredVM("runner", in: f.web)
+            try await f.grant(.viewer, to: vm.principal, .workload, on: f.web)
+            try await f.grant(.editor, to: vm.principal, .workload, on: f.data)
+            for (name, principal) in [
+                ("runner-only", "principal == Workload::\"\(vm.principal.uuidString.lowercased())\""),
+                ("anyone", "principal"),
+            ] {
+                try await IAMPolicy(
+                    name: name, ownerType: .project, ownerID: dataID,
+                    cedarText:
+                        "permit(\(principal), action, resource in Project::\"\(dataID.uuidString.lowercased())\");",
+                    effect: .permit, enabled: true
+                ).save(on: f.app.db)
+            }
+            let before = try #require(try await f.identities().items.first)
+            #expect(before.roles.map(\.nodeName) == ["data", "web"])
+            #expect(before.policies.map(\.name) == ["runner-only"])
+
+            _ = try await GuardrailStore.create(
+                name: "data-access-is-private", description: nil, effect: nil,
+                node: IAMNode(type: .project, id: dataID), actions: ["iam:readPolicy"],
+                principalMatch: .any, resourceMatch: .any, createdBy: nil, on: f.app.db)
+            let version = try await PolicySetVersionService.current(on: f.app.db)
+            await f.app.cedarPolicySet.rebuild(version: version, on: f.app.db)
+            let page = try await f.identities()
+            let after = try #require(page.items.first)
+            #expect(after.roles.map(\.nodeName) == ["web", nil])
+            #expect(after.roles.map(\.nodeId) == [try f.web.requireID(), nil])
+            #expect(after.policies.map(\.name) == [nil])
+            #expect(page.openPolicies.isEmpty)
+            #expect(try await f.identities("?projectId=\(dataID)").items.isEmpty)
+        }
+    }
+
     @Test("The issuer is empty until the organization has a trust domain")
     func issuer() async throws {
         typealias Issuer = OrganizationWorkloadIdentityController.IssuerResponse

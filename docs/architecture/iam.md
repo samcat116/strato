@@ -878,8 +878,8 @@ on the organization: service accounts, VMs, sandboxes and directly registered
 workloads with their roles, SPIFFE IDs and certificate state. A VM, sandbox or
 service account the caller can't read is left out. A directly registered workload
 is no node of the tree and has no read action, so the organization's policy readers
-see every one registered for it. A role outside the
-organization is listed without the name of what it is on.
+see every one registered for it. A role is listed without what it is on where the
+caller lacks `iam:readPolicy`: outside the organization, or where a guardrail denies it.
 Authored policies that name an identity count as access too, without their name when
 the caller can't read them. Policies that name nobody are listed in `openPolicies`,
 since any identity may match them, but only those the caller can read: one of another

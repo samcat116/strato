@@ -129,7 +129,7 @@ function ReadOnlyRole({ role }: { role: WorkloadIdentityRole }) {
   return (
     <div className="flex min-h-10 items-center gap-3 border-b border-border">
       <span className="min-w-0 flex-1 truncate">
-        {role.nodeName ?? "Another organization"}
+        {role.nodeName ?? "Something you can't see"}
       </span>
       <span>{roleLabel(role.roleName)}</span>
     </div>

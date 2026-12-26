@@ -20011,10 +20011,14 @@ components:
         nodeId:
           type: string
           format: uuid
-          description: Absent when that isn't in this organization.
+          description: >-
+            Absent when the caller can't read who has access to that, such as when it
+            isn't in this organization.
         nodeName:
           type: string
-          description: Absent when that isn't in this organization.
+          description: >-
+            Absent when the caller can't read who has access to that, such as when it
+            isn't in this organization.
         roleId:
           type: string
           format: uuid

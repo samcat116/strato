@@ -43,7 +43,7 @@ export function policyText({ name }: WorkloadIdentity["policies"][number]): stri
 }
 
 export function roleText(role: WorkloadIdentityRole): string {
-  return `${roleLabel(role.roleName)} on ${role.nodeName ?? "something in another organization"}`;
+  return `${roleLabel(role.roleName)} on ${role.nodeName ?? "something you can't see"}`;
 }
 
 /** What stops an identity from working, or undefined when nothing known does. */
