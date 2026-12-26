@@ -11,21 +11,28 @@ struct CrossOriginRequestMiddleware: AsyncMiddleware {
     /// Origins, besides the one the request was sent to, that are Strato.
     let trustedOrigins: Set<String>
 
-    init(trustedOrigins: [String]) {
-        self.trustedOrigins = Set(trustedOrigins.map(Self.normalized))
+    init(configuration: ControlPlaneConfiguration) {
+        trustedOrigins = Set(
+            [ControlPlaneStringKey.webauthnRelyingPartyOrigin, .baseURL, .stratoPublicURL]
+                .compactMap(configuration.string).map(Self.normalized))
     }
 
     func respond(to request: Request, chainingTo next: any AsyncResponder) async throws -> Response {
-        guard isAllowed(request) else {
-            throw Abort(.forbidden, reason: "Requests from pages of another origin are refused")
+        if ![.GET, .HEAD, .OPTIONS].contains(request.method) || request.headers.contains(name: .upgrade) {
+            try requireOwnPage(request)
         }
         return try await next.respond(to: request)
     }
 
+    /// For handlers of a `GET` that changes something after all.
+    func requireOwnPage(_ request: Request) throws {
+        guard isAllowed(request) else {
+            throw Abort(.forbidden, reason: "Requests from pages of another origin are refused")
+        }
+    }
+
     private func isAllowed(_ request: Request) -> Bool {
-        let isUpgrade = request.headers.contains(name: .upgrade)
-        guard ![.GET, .HEAD, .OPTIONS].contains(request.method) || isUpgrade,
-            request.headers.first(name: .cookie) != nil, request.headers.first(name: .authorization) == nil
+        guard request.headers.first(name: .cookie) != nil, request.headers.first(name: .authorization) == nil
         else { return true }
         if let site = request.headers.first(name: "Sec-Fetch-Site"), site == "same-origin" || site == "none" {
             return true

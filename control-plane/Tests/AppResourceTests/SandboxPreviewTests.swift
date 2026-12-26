@@ -179,6 +179,30 @@ struct SandboxPreviewTests {
         }
     }
 
+    @Test("A page in a preview cannot wake a suspended sandbox by downloading from it")
+    func downloadFromPreview() async throws {
+        try await PreviewFixture.run(origin: "https://*.previews.test", servers: [:]) { fixture in
+            let app = fixture.streams.app
+            guard case .session(let sessionID) = try await fixture.signIn(fixture.streams.admin) else { return }
+            fixture.streams.sandbox.setDesiredStatus(.suspended)
+            try await fixture.streams.sandbox.save(on: app.db)
+            let id = try fixture.streams.sandboxID()
+            let url = URI(string: "\(fixture.streams.baseURL)/api/sandboxes/\(id)/files?path=/")
+            func desiredStatus() async throws -> DesiredSandboxStatus? {
+                try await Sandbox.find(fixture.streams.sandbox.id, on: app.db)?.desiredStatus
+            }
+            func download(from site: String) async throws -> HTTPStatus {
+                try await app.client.get(
+                    url, headers: ["Cookie": "vapor-session=\(sessionID)", "Sec-Fetch-Site": site]
+                ).status
+            }
+            #expect(try await download(from: "same-site") == .forbidden)
+            #expect(try await desiredStatus() == .suspended)
+            #expect(try await download(from: "same-origin") == .serviceUnavailable)
+            #expect(try await desiredStatus() == .running)
+        }
+    }
+
     @Test("Removing a workload's registration ends its previews")
     func removedRegistration() async throws {
         try await PreviewFixture.run(origin: "https://*.previews.test", servers: [:]) { fixture in

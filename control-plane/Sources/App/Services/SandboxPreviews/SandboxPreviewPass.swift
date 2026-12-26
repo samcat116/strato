@@ -36,7 +36,8 @@ struct SandboxPreviewPass: Codable, Equatable, Sendable {
     var credentialExpiresAt: Date?
     /// Where a ticket leads.
     var path: String?
-    var expiresAt: Date
+    /// Set by ``issued(as:path:now:)``; until then the pass opens nothing.
+    var expiresAt = Date.distantPast
 
     /// The same pass as something else, valid from now on.
     func issued(as kind: Kind, path: String? = nil, now: Date = Date()) -> SandboxPreviewPass {
