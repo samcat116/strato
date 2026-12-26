@@ -31,9 +31,9 @@ describe("CreateSandboxDialog", () => {
   afterEach(cleanup);
 
   it.each([
-    { typed: undefined, gib: 10 },
-    { typed: "40", gib: 40 },
-  ])("sends a $gib GiB disk when the field holds $typed", async ({ typed, gib }) => {
+    { typed: undefined, disk: undefined },
+    { typed: "40", disk: 40 * GIB },
+  ])("sends the disk size $disk when $typed is typed", async ({ typed, disk }) => {
     render(<CreateSandboxDialog open onOpenChange={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "ci" } });
     fireEvent.change(screen.getByLabelText(/Image/), { target: { value: "alpine:3" } });
@@ -42,8 +42,7 @@ describe("CreateSandboxDialog", () => {
     }
     fireEvent.click(screen.getByRole("button", { name: /^Create/ }));
 
-    await waitFor(() =>
-      expect(create).toHaveBeenCalledWith(expect.objectContaining({ disk: gib * GIB }), "key")
-    );
+    await waitFor(() => expect(create).toHaveBeenCalled());
+    expect(create.mock.calls[0][0].disk).toBe(disk);
   });
 });

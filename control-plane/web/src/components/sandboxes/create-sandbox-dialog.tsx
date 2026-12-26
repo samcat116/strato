@@ -39,7 +39,7 @@ const EMPTY_FORM = {
   image: "",
   cpus: "1",
   memory: "1",
-  disk: "10",
+  disk: "",
   entrypoint: "",
   cmd: "",
   env: "",
@@ -104,6 +104,7 @@ export function CreateSandboxDialog({
     const GB = 1024 * 1024 * 1024; // 1 GiB in bytes; the API takes bytes
     const env = parseEnv(formData.env);
     const ttl = parseInt(formData.ttlSeconds, 10);
+    const disk = parseInt(formData.disk, 10);
     const payload = {
       ...(formData.resourceClass ? { resourceClass: formData.resourceClass } : {}),
       name: formData.name.trim(),
@@ -111,7 +112,9 @@ export function CreateSandboxDialog({
       projectId,
       cpus: parseInt(formData.cpus, 10) || 1,
       memory: (parseInt(formData.memory, 10) || 1) * GB,
-      disk: (parseInt(formData.disk, 10) || 10) * GB,
+      // Without a size the server picks its default, and older hosts, which
+      // can't set one, can still take the sandbox.
+      ...(disk > 0 ? { disk: disk * GB } : {}),
       entrypoint: parseArgv(formData.entrypoint),
       cmd: parseArgv(formData.cmd),
       ...(Object.keys(env).length > 0 ? { env } : {}),
