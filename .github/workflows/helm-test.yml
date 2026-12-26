@@ -14,6 +14,7 @@ on:
       - "deploy/compose/tests/envoy-key-exchange-test.sh"
       - "deploy/compose/tests/key-service-test.sh"
       - "deploy/compose/key-service/strato.hcl"
+      - "deploy/compose/prometheus/strato.rules.yml"
       - ".github/workflows/helm-test.yml"
   pull_request:
     branches: [main]
@@ -25,6 +26,7 @@ on:
       - "deploy/compose/tests/envoy-key-exchange-test.sh"
       - "deploy/compose/tests/key-service-test.sh"
       - "deploy/compose/key-service/strato.hcl"
+      - "deploy/compose/prometheus/strato.rules.yml"
       - ".github/workflows/helm-test.yml"
   workflow_dispatch:
 
@@ -242,6 +244,26 @@ jobs:
           assert 'http://kube-prometheus-stack-prometheus.monitoring.svc:9090' in r
           print("✅ Scrape endpoints decoupled from the bundled Prometheus")
           EOF
+
+      - name: Check that both ways to run the alert rules carry all of them
+        run: |
+          rules=deploy/compose/prometheus/strato.rules.yml
+          mkdir -p /tmp/prometheus-config
+          helm template strato-rules helm/strato-control-plane/ \
+            -f helm/strato-control-plane/ci/default-values.yaml \
+            --set 'opentelemetry.prometheus.alertmanagers={alertmanager.example.com:9093}' \
+            -s templates/prometheus-configmap.yaml > /tmp/prometheus-configmap.yaml
+          for file in prometheus.yml strato.rules.yml; do
+            FILE="$file" yq -r '.data[strenv(FILE)]' /tmp/prometheus-configmap.yaml > "/tmp/prometheus-config/$file"
+          done
+          image="prom/prometheus:$(yq -r '.opentelemetry.prometheus.image.tag' helm/strato-control-plane/values.yaml)"
+          docker run --rm --entrypoint promtool -v /tmp/prometheus-config:/etc/prometheus:ro "$image" \
+            check config --lint=all --lint-fatal /etc/prometheus/prometheus.yml
+          yq -e '.alerting.alertmanagers[0].static_configs[0].targets[0] == "alertmanager.example.com:9093"' \
+            /tmp/prometheus-config/prometheus.yml
+          diff <(yq -o=json '.groups' "$rules") <(yq -o=json '.groups' /tmp/prometheus-config/strato.rules.yml)
+          diff <(yq -o=json '.groups' "$rules") \
+            <(yq -o=json 'select(.kind == "PrometheusRule") | .spec.groups' /tmp/external-monitoring-template.yaml)
 
       - name: Template with a split session store
         run: |

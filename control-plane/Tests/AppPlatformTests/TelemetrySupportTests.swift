@@ -178,6 +178,7 @@ struct TelemetrySupportTests {
             pendingCount: 3,
             oldestPendingAgeSeconds: 42.5,
             droppedCount: 2,
+            lastDroppedAt: Date(timeIntervalSince1970: 1_800_000_000),
             subscriptionIDs: [backedUp, empty],
             pendingBySubscription: [backedUp: 3],
             factory: metrics)
@@ -186,6 +187,7 @@ struct TelemetrySupportTests {
         let oldest = try metrics.expectGauge(
             "strato_webhook_delivery_oldest_pending_age_seconds")
         let dropped = try metrics.expectGauge("strato_webhook_delivery_dropped")
+        let lastDropped = try metrics.expectGauge("strato_webhook_delivery_last_dropped_timestamp_seconds")
         let backedUpDepth = try metrics.expectGauge(
             "strato_webhook_delivery_subscription_pending",
             [("subscription_id", backedUp.uuidString)])
@@ -195,6 +197,7 @@ struct TelemetrySupportTests {
         #expect(total.lastValue == 3)
         #expect(oldest.lastValue == 42.5)
         #expect(dropped.lastValue == 2)
+        #expect(lastDropped.lastValue == 1_800_000_000)
         #expect(backedUpDepth.lastValue == 3)
         #expect(emptyDepth.lastValue == 0)
 
@@ -202,6 +205,7 @@ struct TelemetrySupportTests {
             pendingCount: 0,
             oldestPendingAgeSeconds: nil,
             droppedCount: 0,
+            lastDroppedAt: nil,
             subscriptionIDs: [backedUp, empty],
             pendingBySubscription: [:],
             factory: metrics)
@@ -209,6 +213,7 @@ struct TelemetrySupportTests {
         #expect(total.lastValue == 0)
         #expect(oldest.lastValue == 0)
         #expect(dropped.lastValue == 0)
+        #expect(lastDropped.lastValue == 0)
         #expect(backedUpDepth.lastValue == 0)
         #expect(emptyDepth.lastValue == 0)
 

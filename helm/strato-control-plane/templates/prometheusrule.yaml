@@ -1,0 +1,20 @@
+{{- $rule := .Values.opentelemetry.prometheusExport.prometheusRule }}
+{{- if and $rule.enabled (include "strato-control-plane.metricsExposed" .) }}
+# The alerts of files/strato.rules.yml, which the Compose deployment uses too.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "strato-control-plane.fullname" . }}
+  namespace: {{ $rule.namespace | default .Release.Namespace }}
+  labels:
+    {{- include "strato-control-plane.labels" . | nindent 4 }}
+    {{- with $rule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- with $rule.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- .Files.Get "files/strato.rules.yml" | nindent 2 }}
+{{- end }}

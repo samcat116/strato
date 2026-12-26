@@ -1858,9 +1858,9 @@ The per-agent-local-NB (Unix socket) model cannot express this.
   Reporting, so the outage is visible before the first refusal: `SiteDetail`
   carries `networkControllerStatus` (heartbeat-derived, no grace) and
   `networkControllerIssue` (non-null exactly when work is being refused), the
-  sites page renders both, the stale-agent sweep logs a warning naming the site
-  and sets the `strato_site_network_controller_up` gauge to 0, and registration
-  re-validates a standing designation — handing the job back (so an eligible
+  sites page renders both, the stale-agent sweep logs a warning naming the site,
+  every replica exports `strato_site_network_controller_up` from the database on
+  each maintenance tick, and registration re-validates a standing designation — handing the job back (so an eligible
   peer can claim it on its next registration) only when the site has another
   eligible member.
 

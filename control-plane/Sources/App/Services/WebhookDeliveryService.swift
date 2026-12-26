@@ -1,6 +1,7 @@
 import Crypto
 import Fluent
 import Foundation
+import Metrics
 import NIOConcurrencyHelpers
 import NIOCore
 import SQLKit
@@ -739,11 +740,12 @@ final class WebhookDeliveryService: Sendable {
         let pendingCount: Int
         let oldestPendingAt: Date?
         let droppedCount: Int
+        let lastDroppedAt: Date?
     }
 
     /// Queue telemetry is diagnostic only: an exporter or measurement-query
-    /// failure must never stop the durable drain.
-    private func recordQueueTelemetry(on db: Database) async {
+    /// failure must never stop the durable drain. Internal so tests can read it.
+    func recordQueueTelemetry(on db: Database, factory: (any MetricsFactory)? = nil) async {
         guard let sql = db as? SQLDatabase else { return }
         do {
             let rows = try await sql.raw(
@@ -757,7 +759,10 @@ final class WebhookDeliveryService: Sendable {
                        ) AS "oldestPendingAt",
                        count(delivery.id) FILTER (
                            WHERE delivery.status = \(bind: WebhookDeliveryStatus.dropped.rawValue)
-                       )::bigint AS "droppedCount"
+                       )::bigint AS "droppedCount",
+                       max(delivery.updated_at) FILTER (
+                           WHERE delivery.status = \(bind: WebhookDeliveryStatus.dropped.rawValue)
+                       ) AS "lastDroppedAt"
                 FROM webhook_subscriptions AS subscription
                 LEFT JOIN webhook_deliveries AS delivery
                   ON delivery.subscription_id = subscription.id
@@ -778,7 +783,8 @@ final class WebhookDeliveryService: Sendable {
             }
             for subscriptionID in removedSubscriptionIDs {
                 Telemetry.removeWebhookDeliverySubscriptionQueueMetric(
-                    subscriptionID: subscriptionID)
+                    subscriptionID: subscriptionID,
+                    factory: factory)
             }
             Telemetry.recordWebhookDeliveryQueue(
                 pendingCount: rows.reduce(0) { $0 + $1.pendingCount },
@@ -786,8 +792,10 @@ final class WebhookDeliveryService: Sendable {
                     max(Date().timeIntervalSince($0), 0)
                 },
                 droppedCount: rows.reduce(0) { $0 + $1.droppedCount },
+                lastDroppedAt: rows.compactMap(\.lastDroppedAt).max(),
                 subscriptionIDs: Array(currentSubscriptionIDs),
-                pendingBySubscription: pendingBySubscription)
+                pendingBySubscription: pendingBySubscription,
+                factory: factory)
         } catch {
             logger.warning(
                 "Could not measure webhook delivery queue",

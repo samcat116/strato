@@ -40,6 +40,7 @@ jobs:
       compose_envoy: ${{ steps.filter.outputs.compose_envoy }}
       compose_file: ${{ steps.filter.outputs.compose_file }}
       compose_key_service: ${{ steps.filter.outputs.compose_key_service }}
+      compose_prometheus: ${{ steps.filter.outputs.compose_prometheus }}
       homebrew: ${{ steps.filter.outputs.homebrew }}
       workflow: ${{ steps.filter.outputs.workflow }}
       release_workflow: ${{ steps.filter.outputs.release_workflow }}
@@ -94,6 +95,9 @@ jobs:
             # What key-service-test.sh starts.
             compose_key_service:
               - 'deploy/compose/key-service/**'
+            # What prometheus-rules-test.sh starts and tests.
+            compose_prometheus:
+              - 'deploy/compose/{prometheus.yml,nginx.conf,prometheus/**,tests/prometheus/**}'
             # The Homebrew formula template. Its render/push scripts live under
             # .github/scripts, which `ci_scripts` already covers — the job below
             # gates on both.
@@ -135,7 +139,7 @@ jobs:
   install-script:
     name: Shell Scripts
     needs: changes
-    if: needs.changes.outputs.install_script == 'true' || needs.changes.outputs.compose_scripts == 'true' || needs.changes.outputs.compose_envoy == 'true' || needs.changes.outputs.compose_file == 'true' || needs.changes.outputs.compose_key_service == 'true' || needs.changes.outputs.docker_source_context == 'true' || needs.changes.outputs.workflow == 'true'
+    if: needs.changes.outputs.install_script == 'true' || needs.changes.outputs.compose_scripts == 'true' || needs.changes.outputs.compose_envoy == 'true' || needs.changes.outputs.compose_file == 'true' || needs.changes.outputs.compose_key_service == 'true' || needs.changes.outputs.compose_prometheus == 'true' || needs.changes.outputs.docker_source_context == 'true' || needs.changes.outputs.workflow == 'true'
     # These provision hypervisor hosts, edit /etc/libvirt/qemu.conf in place,
     # `rm -rf` VM state as root, and define the source-image context boundary;
     # their behavior is only reachable by running them. Cheap enough to keep

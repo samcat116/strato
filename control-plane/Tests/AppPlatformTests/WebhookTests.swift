@@ -1,6 +1,8 @@
 import Crypto
 import Fluent
 import Foundation
+import Metrics
+import MetricsTestKit
 import NIOConcurrencyHelpers
 import SQLKit
 import StratoShared
@@ -428,6 +430,45 @@ struct WebhookOutboxTests {
             let rows = try await WebhookDelivery.query(on: app.db).all()
             #expect(rows.filter { $0.statusValue == .pending }.count == 2)
             #expect(rows.filter { $0.statusValue == .dropped }.count == 2)
+        }
+    }
+
+    @Test("The time of the last drop is exported, also when older drops leave the history")
+    func lastDropMetric() async throws {
+        try await withTestApp { app in
+            let fixture = try await makeFixture(app)
+            let subscription = try await makeSubscription(app, fixture: fixture)
+            let service = WebhookDeliveryService(app: app)
+            let metrics = TestMetrics()
+            await service.recordQueueTelemetry(on: app.db, factory: metrics)
+            let lastDropped = try metrics.expectGauge("strato_webhook_delivery_last_dropped_timestamp_seconds")
+            #expect(lastDropped.lastValue == 0)
+
+            let before = Date()
+            for index in 0..<3 {
+                let delivery = WebhookDelivery(
+                    subscriptionID: subscription.id!, eventID: UUID(),
+                    eventType: .webhookTest, payload: "{\"index\":\(index)}")
+                _ = try await app.db.transaction { tx in
+                    try await WebhookOutbox.enqueue([delivery], pendingLimit: 1, on: tx)
+                }
+            }
+            await service.recordQueueTelemetry(on: app.db, factory: metrics)
+            let dropped = try metrics.expectGauge("strato_webhook_delivery_dropped")
+            #expect(dropped.lastValue == 2)
+            let first = try #require(lastDropped.lastValue)
+            #expect(abs(first - before.timeIntervalSince1970) < 60)
+
+            let rows = try await WebhookDelivery.query(on: app.db).all().filter { $0.statusValue == .dropped }
+            for row in rows { try await row.delete(on: app.db) }
+            let newer = WebhookDelivery(
+                subscriptionID: subscription.id!, eventID: UUID(), eventType: .webhookTest, payload: "{}")
+            _ = try await app.db.transaction { tx in
+                try await WebhookOutbox.enqueue([newer], pendingLimit: 1, on: tx)
+            }
+            await service.recordQueueTelemetry(on: app.db, factory: metrics)
+            #expect(dropped.lastValue == 1)
+            #expect(try #require(lastDropped.lastValue) > first)
         }
     }
 

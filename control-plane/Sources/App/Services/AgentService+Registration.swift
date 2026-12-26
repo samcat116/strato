@@ -129,7 +129,6 @@ extension AgentService {
         await refreshAgentPresenceIfNeeded(agentKey: agentKey, force: true)
 
         Telemetry.agentConnected()
-        Telemetry.recordAgentUp(agentName: Self.displayName(forKey: agentKey), up: true)
         Telemetry.recordRemovedDependenciesUnavailable(
             agentName: agent.name,
             previousObservations: previousDependencyObservations,
@@ -264,7 +263,6 @@ extension AgentService {
         await app.replicaBridge.clearRoute(agentKey: agentKey)
 
         Telemetry.agentDisconnected(reason: "unregister")
-        Telemetry.recordAgentUp(agentName: Self.displayName(forKey: agentKey), up: false)
         Telemetry.recordDependenciesUnavailable(
             agentName: agent.name, observations: agent.dependencyObservations)
         Telemetry.removeGuestIdentityHealth(agentID: agentId)
@@ -331,7 +329,6 @@ extension AgentService {
         routeRefreshedAt.removeValue(forKey: agentKey)
         await app.coordination.clearAgentPresence(agentKey: agentKey)
         await app.replicaBridge.clearRoute(agentKey: agentKey)
-        Telemetry.recordAgentUp(agentName: Self.displayName(forKey: agentKey), up: false)
         // Telemetry is conditional; a missing/deleted row must never skip the
         // identity-keyed teardown above.
         do {
@@ -392,7 +389,6 @@ extension AgentService {
         await app.replicaBridge.clearRoute(agentKey: agentKey)
 
         Telemetry.agentDisconnected(reason: "connection_closed")
-        Telemetry.recordAgentUp(agentName: Self.displayName(forKey: agentKey), up: false)
 
         // Update database status asynchronously
         Task {
@@ -493,6 +489,9 @@ extension AgentService {
             Telemetry.recordGuestIdentityHealth(agentID: agentID, health: health)
             guestIdentityReportedAt[agentID] = health == nil ? nil : .now
         }
+        // An agent can fail to send its inventory and still be connected here.
+        // What it last said then stands.
+        if inventoryHealthHeardAt[agent.name] != nil { inventoryHealthHeardAt[agent.name] = .now }
         let changesUplink = applyUplinkFacts(message, to: agent)
         let changesPorts = message.hasNetworkPorts && message.networkPorts.values != agent.networkPorts
         if changesPorts { agent.networkPorts = message.networkPorts.values }
@@ -506,17 +505,22 @@ extension AgentService {
         return changesUplink
     }
 
-    /// Forget what agents said about their guests' certificates once they have
-    /// been quiet for as long as makes an agent offline. A connection can hang
-    /// without closing, and the agent may be with another replica by then, or
-    /// have been marked offline by it.
-    func forgetQuietGuestIdentityReports(
+    /// Forget what agents said about their guests' certificates and their
+    /// inventory once they have been quiet for as long as makes an agent offline.
+    /// A connection can hang without closing, and the agent may be with another
+    /// replica by then, or have been marked offline by it.
+    func forgetQuietAgentReports(
         at now: ContinuousClock.Instant = .now, factory: (any MetricsFactory)? = nil
     ) {
         for (agentID, reportedAt) in guestIdentityReportedAt
         where now - reportedAt > .seconds(AgentMaintenanceLoop.staleHeartbeatSeconds) {
             Telemetry.removeGuestIdentityHealth(agentID: agentID, factory: factory)
             guestIdentityReportedAt[agentID] = nil
+        }
+        for (agentName, heardAt) in inventoryHealthHeardAt
+        where now - heardAt > .seconds(AgentMaintenanceLoop.staleHeartbeatSeconds) {
+            Telemetry.removeAgentInventoryHealth(agentName: agentName, factory: factory)
+            inventoryHealthHeardAt[agentName] = nil
         }
     }
 

@@ -176,7 +176,7 @@ directly and run `docker compose up -d`.
 | `envoy` | Agent mTLS front | Terminates agent mTLS on `:8443`; reaches the control plane over loopback |
 | `control-plane-netns` | Shared network namespace | Runs nothing but `sleep`; `control-plane`, `envoy`, `key-service` and `spire-api-bridge` live in its network namespace (see [Restarts and health](#restarts-and-health)) |
 | `spire-server`, `spire-bootstrap`, `spire-agent-cp`, `spire-api-bridge`, `spire-bundle-refresher` | SPIRE stack | Issues the X.509 SVIDs agents authenticate with; `spire-bootstrap` is one-shot, `spire-agent-cp` attests again on every start, `spire-api-bridge` shares the control plane's network namespace |
-| `prometheus`, `loki` | Host telemetry + VM logs | Reached only through Envoy's `/ingest/*` routes (and, for Loki, the control plane); no published ports |
+| `prometheus`, `loki` | Host telemetry, control plane metrics and [alerts](/deployment/observability#alerts); VM logs | Agents reach them only through Envoy's `/ingest/*` routes; no published ports |
 | `image-storage-init` | One-shot volume chown | Makes the image volume writable by the control plane's non-root user; runs on every `up` |
 | `dns`, `dns-exporter`, `dns-zones-init` | DNS for outside clients | Off unless the `dns` profile is on — see [Resolving names from outside](#resolving-names-from-outside) |
 | `bootstrap` | First-administrator seeding | Profile-gated; never started by `docker compose up` — see [above](#seeding-the-first-administrator-from-the-command-line) |
@@ -283,8 +283,9 @@ add those to `.env` (or an override file) to change them:
 | `WEBHOOK_DELIVERY_INTERVAL_SECONDS` | `15` | Delay after no due, unleased work is claimable or a sweep error occurs. It is not a throughput limit while a healthy due backlog remains. |
 | `WEBHOOK_DELIVERY_PASS_BUDGET_SECONDS` | `30` | Soft wall-clock budget for one replica's drain pass, checked between claimed batches. Must be from 1 through 3600. |
 | `WEBHOOK_AUTO_DISABLE_DAYS` | `3` | Continuous delivery-failure window before a subscription is automatically disabled. |
-| `OTEL_METRICS_ENABLED` | `false` | Export control-plane metrics to `OTEL_EXPORTER_OTLP_ENDPOINT`. Compose has no bundled control-plane OTLP collector, so enable this only when you provide one. |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | `localhost:4317` | OTLP gRPC collector destination used when metric export is enabled. From the control-plane container, use a collector hostname that is reachable on the Compose network. |
+| `OTEL_METRICS_ENABLED` | `true` | Export the control plane's own metrics, which also feed the [alerts](/deployment/observability#alerts). |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://proxy:4318` | Where they go. The default reaches the bundled Prometheus. For a collector of your own, use an address that the control-plane container can reach. |
+| `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/protobuf` | Set `grpc` if `OTEL_EXPORTER_OTLP_ENDPOINT` is a gRPC collector, usually on port 4317. |
 
 PostgreSQL transaction recovery is opt-in on workload creation, IPAM attachment,
 network mutations, and load-balancer mutations. A

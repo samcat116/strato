@@ -173,6 +173,7 @@ extension AgentService {
             app.logger.warning("Ignoring observed inventory from a superseded registration")
             return nil
         }
+        inventoryHealthHeardAt[agent.name] = .now
         Telemetry.agentObservedInventoryRefused(agentName: agent.name, refused: inventoryRefusal != nil)
         let effectiveManifestStatus =
             inventoryRefusal.map {
@@ -298,6 +299,8 @@ extension AgentService {
             for (reason, count) in outcome.heldByReason {
                 Telemetry.workloadClaimsHeld(agentName: agent.name, reason: reason, count: count)
             }
+            // Applying a report can take so long that this was cleared meanwhile.
+            inventoryHealthHeardAt[agent.name] = .now
             return outcome
         } catch {
             app.logger.error(

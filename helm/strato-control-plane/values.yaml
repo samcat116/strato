@@ -674,6 +674,18 @@ opentelemetry:
       # queue depth, refused spans) alongside the application metrics.
       collectorTelemetry: true
 
+    # Render Strato's alert rules as a PrometheusRule for the operator. The
+    # bundled Prometheus below always loads the same rules. They assume that the
+    # Prometheus evaluating them stores one Strato deployment: with several, a
+    # healthy one can hide the outage of another.
+    prometheusRule:
+      enabled: false
+      # Empty uses the release namespace.
+      namespace: ""
+      # Extra labels, for the operator's ruleSelector.
+      labels: {}
+      annotations: {}
+
     # prometheus.io/{scrape,port,path} annotations on the collector, SPIRE and
     # Envoy metrics Services, for annotation-based discovery (plain Prometheus
     # kubernetes_sd, Grafana Alloy, DataDog) instead of the operator.
@@ -692,6 +704,10 @@ opentelemetry:
     # the panel working with `enabled: false`. With networkPolicy.enabled, an
     # external non-443 URL needs its own egress rule in networkPolicy.egress.
     url: ""
+
+    # Alertmanagers (host:port) that the bundled Prometheus sends Strato's alerts
+    # to. Without one, alerts only show on its /alerts page and notify nobody.
+    alertmanagers: []
     image:
       repository: prom/prometheus
       # NB: there is no Prometheus 2.56 — the previous v2.56.0 pin never

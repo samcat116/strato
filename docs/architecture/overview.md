@@ -249,7 +249,9 @@ The control plane emits OTLP metrics, logs, and traces via swift-otel
 Helm chart ships an OTel collector that exports metrics to Prometheus (a
 remote-write to the bundled instance, plus a scrape endpoint) and traces to
 a configurable OTLP endpoint; collected logs go to the debug exporter. The
-compose deployment leaves OTLP export off and runs Loki directly. VM and
+Compose deployment sends metrics to its own Prometheus over OTLP, leaves log and
+trace export off, and runs Loki directly. Both deployments use the same alert rules
+(`deploy/compose/prometheus/strato.rules.yml`). VM and
 sandbox console/workload logs flow from agents over the WebSocket and are
 pushed to Loki. Audit events fan out to the database and optional external
 backends, with retention pruning.

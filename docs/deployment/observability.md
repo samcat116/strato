@@ -22,16 +22,16 @@ OpenTelemetry is bootstrapped. Controlled by environment variables (see
 | `OTEL_METRICS_ENABLED` | `true` | Master switch for metric export |
 | `OTEL_TRACES_ENABLED` | `true` | Master switch for trace/span export |
 | `OTEL_LOGS_ENABLED` | `true` | Adds OTLP log export; console/stdout logging always remains enabled |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | `localhost:4317` (gRPC) | Where to ship OTLP |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `localhost:4317` | Where to ship OTLP |
+| `OTEL_EXPORTER_OTLP_PROTOCOL` | `grpc` | `grpc` or `http/protobuf`. Over HTTP the exporter adds `/v1/metrics` and so on to the endpoint |
+| `OTEL_METRIC_EXPORT_INTERVAL` | `60000` | Milliseconds between two metric exports |
 | `OTEL_SERVICE_NAME` | `strato-control-plane` | `service.name` resource attribute |
 | `OTEL_RESOURCE_ATTRIBUTES` | — | Extra resource attributes; merged over the built-in `service.version` / `service.instance.id` / `deployment.environment.name` |
 
-The compose deployment defaults all **three** `OTEL_*_ENABLED` variables to
-`false` — its Prometheus and Loki serve agent host telemetry and VM console
-logs, not control-plane OTLP export. Metrics can be opted in from `.env` with
-`OTEL_METRICS_ENABLED=true` and an `OTEL_EXPORTER_OTLP_ENDPOINT` reachable from
-the control-plane container; logs and traces remain disabled by the Compose
-manifest.
+The Compose deployment stores metrics in its own Prometheus without further
+setup, next to the host metrics from the agents. Logs and traces are off there:
+the manifest sets both to `false`. See [Metrics in the Compose
+deployment](#metrics-in-the-compose-deployment).
 
 When metrics or traces are disabled, their facade uses a no-op backend —
 emission call sites (`Counter`/`Gauge`/`Timer`, `withSpan`) stay in the code but
@@ -40,6 +40,67 @@ backends are skipped entirely under the `.testing` environment.
 
 Production should run with `OTEL_METRICS_ENABLED=true` pointed at a collector.
 The Helm chart wires this via the `opentelemetry.*` values.
+
+## Metrics in the Compose deployment
+
+The control plane and the DNS exporter send OTLP over HTTP to port 4318 of
+`proxy`, which passes it on to the Prometheus receiver. Neither port is
+published. Prometheus keeps 15 days.
+
+Prometheus has no published port because it has no authentication. To look at
+it, put this in `docker-compose.override.yml` beside the manifest, run
+`docker compose up -d`, and open `http://localhost:9090` on the host or through
+an SSH tunnel:
+
+```yaml
+services:
+  prometheus:
+    ports:
+      - "127.0.0.1:9090:9090"
+```
+
+To send the metrics to a collector of your own instead, set
+`OTEL_EXPORTER_OTLP_ENDPOINT` in `.env` to an address that the control-plane
+container can reach. A collector that speaks gRPC, usually on port 4317, also
+needs `OTEL_EXPORTER_OTLP_PROTOCOL=grpc`. The bundled Prometheus then has no
+control plane metrics, and its alerts have nothing to work with.
+`OTEL_METRICS_ENABLED=false` turns the export off.
+
+::: warning Upgrading a deployment that already uses a collector
+Compose used to send OTLP over gRPC. If your `.env` sets
+`OTEL_EXPORTER_OTLP_ENDPOINT` to a gRPC collector, add
+`OTEL_EXPORTER_OTLP_PROTOCOL=grpc` before you update.
+:::
+
+## Alerts
+
+Strato ships the alerts of the [runbook](#alert-runbook) below as Prometheus
+rules, in one file for every deployment:
+[`deploy/compose/prometheus/strato.rules.yml`](https://github.com/samcat116/strato/blob/main/deploy/compose/prometheus/strato.rules.yml).
+`severity` is `warning` or `critical`, and the `runbook` annotation names the
+section to read.
+
+| Deployment | Who evaluates the rules | How alerts reach you |
+|---|---|---|
+| Compose | The bundled Prometheus | Name an Alertmanager in `deploy/compose/prometheus/alertmanagers.yml` |
+| Helm, bundled Prometheus | The bundled Prometheus | `opentelemetry.prometheus.alertmanagers` |
+| Helm, Prometheus Operator | Your Prometheus, with `opentelemetry.prometheusExport.prometheusRule.enabled: true` | Your operator's Alertmanager |
+
+::: warning Nobody is notified until there is an Alertmanager
+Strato doesn't include one. Without it, alerts only show on the `/alerts` page of
+Prometheus.
+:::
+
+`alertmanagers.yml` is a Prometheus [file service
+discovery](https://prometheus.io/docs/prometheus/latest/configuration/configuration/#file_sd_config)
+list, which Prometheus rereads when it changes. Updates leave it alone:
+
+```yaml
+- targets: ["alertmanager.example.com:9093"]
+```
+
+The rules assume one Strato deployment per Prometheus. In one that stores several,
+a healthy deployment can hide the outage of another, so give each its own.
 
 ## Scraping the chart from an existing Prometheus
 
@@ -62,6 +123,10 @@ opentelemetry:
       enabled: true        # needs the monitoring.coreos.com CRDs
       labels:
         release: kube-prometheus-stack   # match your operator's serviceMonitorSelector
+    prometheusRule:
+      enabled: true        # Strato's alerts, see above
+      labels:
+        release: kube-prometheus-stack   # match your operator's ruleSelector
 
   prometheus:
     enabled: false         # no bundled Prometheus, no 10Gi PVC
@@ -157,10 +222,16 @@ other port (or off-cluster) needs its own rule.
 
 ## Metric catalog
 
-All metrics are defined and documented in one place:
+Almost all metrics are defined in one place:
 `control-plane/Sources/App/Telemetry/Telemetry.swift`. Emission goes through the
 swift-metrics facade, so every call site is a no-op unless `OTEL_METRICS_ENABLED`
 is on.
+
+In Prometheus, `job` is the service name and `instance` is one control plane
+process, with a new value at every start. A timer is a histogram in seconds,
+with `_bucket`, `_sum` and `_count` series. Every replica exports its own series.
+Use `sum` for counters. Use `max` for gauges that describe the database or an
+agent, since several replicas may export the same fact.
 
 ### Request layer (RED)
 
@@ -181,6 +252,8 @@ bounded; unmatched requests fall back to `unmatched`.
 | `strato_advisory_lock_acquisitions_total` | counter | `namespace` | Successful transaction- and session-lock acquisitions |
 | `strato_advisory_lock_wait_duration_seconds` | timer | `namespace` | Time from the first attempt until successful acquisition; graph its upper percentiles to find cross-replica contention |
 | `strato_advisory_lock_release_failures_total` | counter | `namespace` | A session lock could not be confirmed released. **Alert on any increase** and inspect the paired critical log for the resource UUID and digest |
+| `strato_advisory_lock_slow_waits_total` | counter | `namespace` | Waits of a second or more for a transaction lock, including those that failed. A warning is logged for each |
+| `strato_database_transaction_aborts_total` | counter | `sqlstate_class` = `40`, `55`, `23`, …, `outcome` = `retry` \| `exhausted` | PostgreSQL aborted a transaction that may be retried (`40001`, `40P01`, `55P03`, or a named unique race). `exhausted`: the last attempt failed too, and the caller got an error |
 
 `namespace` is deliberately the only metric label. Resource UUIDs and digests
 belong in logs and diagnostic queries, not an unbounded metric dimension. The
@@ -245,7 +318,13 @@ FROM hashed;
 | `strato_agent_disconnections_total` | counter | `reason` = `connection_closed` \| `unregister` \| `stale` | Agent connection ended |
 | `strato_agent_registration_failures_total` | counter | `reason` = `register_error` \| `unsupported_protocol` \| `organization_scope_mismatch` \| `missing_organization_scope` \| `same_named_networks_unsupported` | A registration attempt was rejected |
 | `strato_agent_send_failures_total` | counter | `kind` = `message` \| `success` \| `error` | Failed to encode/send a message to an agent over its WebSocket |
-| `strato_agent_up` | gauge | `agent` = agent name | `1` while connected, `0` once disconnected. Durable per-agent up/down signal — keeps reporting `0` after the stale sweep, so it's the basis for the "agent down" alert |
+| `strato_agent_up` | gauge | `agent` = agent name | `1` while online, `0` while not. Every replica reads it from the database each ~30s, so a restarted control plane still reports an agent that was already down. Absent for an agent that never connected, was deregistered, or was forced offline by an operator. Two agents with one name in different trust domains share a series, which is `0` if either is down. The basis for the "agent down" alert |
+| `strato_agent_manifest_unreadable` | gauge | `agent` = agent name | `1` while the agent can't read its own list of workloads. It then offers no capacity and applies no changes. **Alert on `> 0`** |
+| `strato_agent_observed_inventory_refused` | gauge | `agent` = agent name | `1` while the control plane refuses the agent's report because it lacks too many of the workloads placed there. **Alert on `> 0`** |
+| `strato_agent_dependency_available` | gauge | `agent`, `dependency` = `libvirt`, … | Whether a service that the agent needs on its host allows new work. `0` while the agent is offline |
+| `strato_agent_dependency_consecutive_failures` | gauge | `agent`, `dependency` | Failed checks of that service in a row |
+| `strato_agent_dependency_remediation_count` | gauge | `agent`, `dependency` | How often the agent tried to repair it |
+| `strato_agent_dependency_restart_count` | gauge | `agent`, `dependency` | How often it was restarted |
 | `strato_agent_heartbeat_staleness_seconds` | gauge | `agent` = agent name | Seconds since the agent's last heartbeat, recorded each ~30s cycle **while connected**. Secondary "heartbeats slowing" signal; stops updating once the agent is swept |
 | `control_plane_clock_offset_seconds` | gauge | — | Signed PostgreSQL-minus-replica wall-clock offset, emitted by every replica each maintenance tick. Warn beyond an absolute value of 1 second; destructive sweeps are fenced beyond 30 seconds |
 | `strato_volume_io_configured_limit_total` | gauge | `agent`, `dimension` = `iops` \| `bytes_per_second` | Sum of configured per-volume ceilings on the agent. Compare with the applied total; a mismatch means desired policy is not in force |
@@ -258,6 +337,7 @@ FROM hashed;
 | `strato_vm_drift_total` | counter | — | A VM's observed state changed out-of-band with no mutation in flight (issue #260) |
 | `strato_load_balancer_unauthorized_observations_total` | counter | — | Load-balancer observations rejected because the reporting agent does not author the logical network. Debug logs identify the reporter and resource; investigate stale or misconfigured controllers |
 | `strato_desired_state_assembly_failures_total` | counter | `kind` = `vm`, `reason` = `boot_volume_count` \| `non_canonical_boot_volume` \| `terminating_boot_volume` \| `missing_volume_identity` \| `invalid_volume_device_name` \| `unexpected` | One workload entry could not be assembled and was omitted while the rest of the host payload continued. Alert on any increase; inspect the named VM in the paired error log and its degraded condition |
+| `strato_desired_state_write_conflicts_total` | counter | `resource_kind`, `writer` | A background task found that a newer change had overtaken it, and dropped its own write. Normal in small numbers |
 | `strato_diverged_workloads` | gauge | `kind` = `vm` \| `sandbox` | Current workloads whose acknowledged observed status has remained different from desired state for at least 15 minutes with no mutation outstanding. Recorded every sweep, including zero. **Alert on `> 0`** |
 | `strato_secrets_encryption_unopenable` | gauge | `table` = one of the four recoverable-secret columns | Stored secrets the boot keyring could not open. Recorded for every table at startup, including zero. **Alert on `> 0`**; `/health/ready` also reports `secrets-encryption` degraded. |
 
@@ -301,8 +381,16 @@ removes a workload's UUID series.
 | `strato_agent_resource_health` | gauge | `agent_id` | `0` unknown, `1` healthy, `2` pressured, `3` critical |
 | `strato_agent_pressure_average10_percent` | gauge | `agent_id`, `resource`, `stall` | Host CPU, memory, or I/O PSI 10-second stall percentage |
 | `strato_agent_pressure_total_seconds` | gauge | `agent_id`, `resource`, `stall` | Host cumulative PSI stall time |
-| `strato_agent_{swap_total,swap_used,zswap_stored,zswap_pool,zram_used}_bytes` | gauge | `agent_id` | Host swap and compressed-memory gauges |
-| `strato_agent_{major_faults,reclaim_scanned_pages,reclaim_reclaimed_pages,oom_kills}_total` | gauge | `agent_id` | Host kernel counters; exported as gauges because a host restart resets them |
+| `strato_agent_{swap_total,swap_used,zswap_stored,zswap_pool,zram_used,zram_original}_bytes` | gauge | `agent_id` | Host swap and compressed-memory gauges. `zram_original` is the size before compression |
+| `strato_agent_{major_faults,reclaim_scanned_pages,reclaim_reclaimed_pages,swap_in_pages,swap_out_pages,oom_kills}_total` | gauge | `agent_id` | Host kernel counters; exported as gauges because a host restart resets them |
+| `strato_agent_{swap_in_pages,swap_out_pages}_per_second` | gauge | `agent_id` | Current swap rates |
+| `strato_agent_memory_{physical,host_reserved,workload_effective,remaining_allocatable}_bytes` | gauge | `agent_id` | The host's memory, what is kept for the host itself, what workloads take, and what can still be given out |
+| `strato_agent_memory_compression_ratio` | gauge | `agent_id`, `tier` = `zswap` \| `zram` | Original size divided by compressed size |
+| `strato_agent_memory_warning` | gauge | `agent_id`, `warning` = `swap_thrashing` \| `oom_kill` | `1` while the agent warns about this |
+| `strato_agent_memory_profile_enabled` | gauge | `agent_id` | Whether the agent manages the host's memory profile |
+| `strato_agent_memory_profile_healthy` | gauge | `agent_id` | `0` if the profile could not be applied as configured. Absent without a profile |
+| `strato_agent_memory_profile_{configured_tier,effective_tier}` | gauge | `agent_id`, `tier` | `1` on the tier that is configured, or in effect |
+| `strato_{agent,workload}_resource_signal_available` | gauge | the labels of the raw gauge, `signal` | Whether the raw gauge is a measurement, see above |
 | `strato_agent_mglru_enabled` | gauge | `agent_id` | `1` enabled, `0` exposed but disabled; check availability to distinguish unsupported |
 | `strato_workload_resource_health` | gauge | `agent_id`, `workload_id`, `kind` | Same bounded health summary for one workload cgroup |
 | `strato_workload_pressure_average10_percent` | gauge | `agent_id`, `workload_id`, `kind`, `resource`, `stall` | Per-workload cgroup PSI |
@@ -363,7 +451,8 @@ Totals are gauges that start over with the agent.
 
 | Metric | Type | Labels | Meaning |
 |--------|------|--------|---------|
-| `strato_site_network_controller_up` | gauge | `site` | `1` while the site's designated network controller can author its topology, `0` once it goes stale or re-registers unable to (issue #833). **Alert on `== 0`** — the highest-value alert in this area: one node going quiet stalls *every* new networked workload in its site, and this fires before an operator sees the first refusal |
+| `strato_site_network_controller_up` | gauge | `site` | `1` while the site's designated network controller can author its topology, `0` while it is offline or unable to, or while a site with overlay-capable hosts has none (issue #833). Read from the database like `strato_agent_up`. Absent for a site without overlay networking. **Alert on `== 0`** — the highest-value alert in this area: one node going quiet stalls *every* new networked workload in its site, and this fires before an operator sees the first refusal |
+| `strato_fleet_state_read_timestamp_seconds` | gauge | — | When this replica last read `strato_agent_up` and `strato_site_network_controller_up` from the database, by the database's clock. A replica that loses the database keeps exporting its last values, so the alerts pass over one where this has not changed for 10 minutes |
 | `strato_workload_tombstones_total` | counter | `kind` | A workload an agent holds was confirmed to have no control-plane row, so its teardown was authorized by tombstone. Expected near zero — ordinary deletes keep their rows until the agent confirms absence |
 | `strato_workload_teardowns_withheld_total` | counter | `reason` = `row_present_here` \| `row_on_other_agent` | An agent reported holding a workload a sync omitted while the row still exists, so teardown was refused. **Alert on it firing at all**: it means the control plane described a host incorrectly (before STR-98 the same condition destroyed the workloads instead of counting them) |
 | `strato_workload_claims_held` | gauge | `agent`, `reason` | Level-triggered companion to the counter above: how many workloads an agent currently holds that the control plane refused to tear down, recorded on every report including zero. Alert on `> 0` — the counter only fires at the transition, so it goes silent across a control-plane restart while the condition persists |
@@ -387,6 +476,35 @@ Totals are gauges that start over with the agent.
 | `strato_agent_poll_total` | counter | `mode` = `conditional` \| `unconditional`, `outcome` = `served` \| `not_modified` \| `assembly_budget_exhausted` \| `park_refused` | A desired-state poll resolved. `served` is a full `200` payload; the other outcomes are conditional polls that finish with `304` |
 | `strato_agent_desired_state_last_full_refetch_timestamp_seconds` | gauge | `agent` = agent name | Unix timestamp of the last full `200` payload served for a request without `If-None-Match`. Conditional requests and failed response assembly do not update it |
 | `strato_dns_export_last_success_timestamp_seconds` | gauge | — | Emitted by the `App dns-export` process, not the control plane. Unix timestamp of its last successful answer from the control plane, changed or not. The exporter asks again within about a minute, so alert when it is more than 5 minutes old: outside DNS clients are being answered from old zone files |
+| `strato_dns_inbound_zones` | gauge | — | DNS zones that are on for outside clients. While it is above 0, a DNS exporter has to be running |
+
+### Coordination store
+
+| Metric | Type | Labels | Meaning |
+|--------|------|--------|---------|
+| `strato_coordination_store_unavailable` | gauge | — | `1` after a failed call to Valkey, `0` after the next one that works. Replica-local. **Alert on `> 0`** for some minutes |
+| `strato_coordination_fail_open_total` | counter | `operation` | A coordination call failed or was skipped, and the control plane went on without it |
+
+### Image storage
+
+| Metric | Type | Labels | Meaning |
+|--------|------|--------|---------|
+| `strato_image_object_deletions_pending` | gauge | — | Stored image files that are to be deleted |
+| `strato_image_object_deletions_failing` | gauge | — | Those that failed at least once. If it stays above zero, the image store refuses deletes and fills up |
+| `strato_image_import_recoveries_total` | counter | `outcome` = `resumed` \| `abandoned` | An image import whose worker went away was continued, or given up after too many interruptions |
+
+### Workload logs
+
+What the control plane does with VM and sandbox logs on their way to Loki.
+Replica-local. `kind` says whose logs.
+
+| Metric | Type | Labels | Meaning |
+|--------|------|--------|---------|
+| `strato_workload_log_queue_depth` | gauge | `kind` | Messages waiting |
+| `strato_workload_log_queue_bytes` | gauge | `kind` | Their size |
+| `strato_workload_log_batch_duration_seconds` | timer | `kind` | How long a batch took |
+| `strato_workload_log_push_failures_total` | counter | `kind` | Loki didn't accept a batch |
+| `strato_workload_log_dropped_total` | counter | `kind`, `reason` | Messages lost, for example because Loki was away (`backend_unavailable`, `push_failed`) or because the agent doesn't own the workload (`unowned`) |
 
 ### Interactive sessions (console and exec)
 
@@ -416,6 +534,7 @@ increments them. Sum their rates or increases across replicas. For example:
 max(strato_webhook_delivery_pending)
 max(strato_webhook_delivery_oldest_pending_age_seconds)
 max(strato_webhook_delivery_dropped)
+max(strato_webhook_delivery_last_dropped_timestamp_seconds)
 max by (subscription_id) (strato_webhook_delivery_subscription_pending)
 sum(rate(strato_webhook_delivery_attempts_total[5m]))
 sum by (result) (rate(strato_webhook_delivery_results_total[5m]))
@@ -432,6 +551,7 @@ clusters.
 | `strato_webhook_delivery_attempts_total` | counter | — | HTTP delivery attempts started. Its summed rate measures endpoint work, not terminal queue drain: retryable failures remain pending |
 | `strato_webhook_delivery_results_total` | counter | `result` = `succeeded` \| `failed` \| `dead` | Durable claimed-row verdicts. `failed` remains pending; `dead` includes exhausted attempts and rows parked because their subscription is disabled |
 | `strato_webhook_delivery_dropped` | gauge | — | Committed `dropped` rows still present in the seven-day delivery history. It can fall when history is pruned or a row is manually redelivered |
+| `strato_webhook_delivery_last_dropped_timestamp_seconds` | gauge | — | When the newest `dropped` row in the delivery history was dropped, or 0 without one. Alert on this and not on the count, which also falls when old rows are pruned |
 
 ### Audit and IAM decision-log completeness
 
@@ -480,13 +600,11 @@ this is the allow/deny rate and evaluation latency for the entire API.
 - **`strato_agent_disconnections_total{reason}`** — `connection_closed` is the
   WebSocket close handler, `unregister` is a graceful agent shutdown, `stale` is
   the heartbeat monitor sweeping an agent that went quiet for >60s.
-- **`strato_vm_errors_total{reason}`** — `reconciliation` fires when a VM the DB
-  maps to an agent is absent from that agent's heartbeat; `stuck_transition`
-  fires when a VM sits in `.starting`/`.stopping` past the 120s timeout;
-  `agent_reported` fires when an agent pushes an `.error` status (e.g. a failed
-  create or boot). A failed VM create surfaces as `agent_reported` if the agent
-  reports it, otherwise as `reconciliation` once the VM goes missing from a
-  heartbeat — check the control-plane logs (`http_request` / warnings) alongside.
+- **`strato_vm_errors_total{reason}`** — `reconciliation`: a VM that should be on a
+  host is missing from that host's report. `convergence_failed`: the agent
+  reported that it could not carry out a change, such as a failed create or boot.
+  `stuck_convergence`: a change passed its deadline without an answer.
+  `mutation_failed`: the control plane itself could not complete the change.
 
 ## Distributed tracing
 
@@ -627,22 +745,36 @@ trace link back to the mutation that rang it.
 
 ## Alert runbook
 
-Thresholds are starting points; tune to your fleet size and SLOs.
+Every condition here ships as a [Prometheus rule](#alerts). Thresholds are
+starting points; tune to your fleet size and SLOs.
+
+### No metrics from the control plane
+
+- **Alert:** `StratoMetricsMissing`. No `control_plane_clock_offset_seconds` has
+  arrived for 10 minutes, and that lasted 5 more. Every replica always exports
+  this one.
+- **Severity:** critical. No other alert here can fire in the meantime.
+- **First checks:** is a control plane running, and is `OTEL_METRICS_ENABLED` on?
+  Then follow the path. In Compose: the control plane's log for `Failed to export
+  metrics`, then `docker compose ps proxy prometheus`. In Kubernetes: the
+  collector's log.
 
 ### Host CPU contention is violating the density budget
 
-- **Condition:** alert on CPU PSI, not load average. A useful starting warning
-  is an available host signal above 10% for 5 minutes:
+- **Alerts:** `StratoHostCPUPressure`, `StratoHostCPUPressureCritical`.
+- **Condition:** alert on CPU PSI, not load average. The warning is 10% of the
+  last 5 minutes stalled, for 5 minutes:
 
   ```promql
   max by (agent_id) (
-    strato_agent_pressure_average10_percent{resource="cpu",stall="some"}
-  ) >= 10
-  and on (agent_id)
-  max by (agent_id) (
-    strato_agent_resource_signal_available{signal="psi_cpu_some"}
-  ) == 1
+    rate(strato_agent_pressure_total_seconds{resource="cpu",stall="some"}[5m])
+  ) >= 0.10
   ```
+
+  This uses the cumulative stall time and not
+  `strato_agent_pressure_average10_percent`, because a host that goes away leaves
+  its last average behind but stops adding stall time. A host without the signal
+  has no series.
 
   Page at 50%, or earlier when workload CPU-throttled time rises and the
   affected workload's latency SLO is burning.
@@ -653,8 +785,10 @@ Thresholds are starting points; tune to your fleet size and SLOs.
 
 ### Host memory reclaim is approaching an OOM
 
-- **Condition:** warn when available memory PSI `some` exceeds 5% or `full`
-  exceeds 0.5% for 5 minutes. Page at 20%/2%, on any increase in
+- **Alerts:** `StratoHostMemoryPressure`, `StratoHostMemoryPressureCritical`,
+  `StratoHostOOMKill`, `StratoWorkloadOOM`.
+- **Condition:** warn when memory PSI `some` exceeds 5% or `full` exceeds 0.5% of
+  the last 5 minutes, for 5 minutes. Page at 20%/2%, on any increase in
   `strato_agent_oom_kills_total`, or when
   `strato_workload_memory_events_total{event="oom"}` rises.
 - **First checks:** graph host memory PSI with the rates of major faults,
@@ -665,13 +799,16 @@ Thresholds are starting points; tune to your fleet size and SLOs.
 
 ### Webhook outbox is falling behind
 
+- **Alerts:** `StratoWebhookDeliveryBehind`, `StratoWebhookDeliveriesDropped`.
 - **Condition:** alert when
   `max(strato_webhook_delivery_oldest_pending_age_seconds)` exceeds the webhook
   delivery SLO for 5 minutes. Five minutes is a useful initial warning
   threshold; unlike `WEBHOOK_DELIVERY_INTERVAL_SECONDS`, it measures actual
-  queued delay under load. Also alert when
-  `max(strato_webhook_delivery_dropped) > 0`: committed delivery history shows
-  that the queue reached its fixed safety ceiling and intentionally shed rows.
+  queued delay under load. Also alert for an hour after
+  `max(strato_webhook_delivery_last_dropped_timestamp_seconds)`: committed
+  delivery history shows that the queue reached its fixed safety ceiling and
+  intentionally shed rows. `strato_webhook_delivery_dropped` counts them for the
+  seven days that the history covers.
 - **Severity:** warning when age exceeds the SLO or a drop occurs. Page if age
   and total depth keep rising for 15 minutes, or drops continue across several
   windows.
@@ -693,20 +830,39 @@ Thresholds are starting points; tune to your fleet size and SLOs.
 
 ### Agent disconnected too long
 
-- **Condition:** `strato_agent_up == 0` for more than **N minutes** (suggest
-  5 min) — e.g. `min_over_time(strato_agent_up[5m]) == 0`. The `agent` label names
-  the down node. Use this gauge, **not** `strato_agent_heartbeat_staleness_seconds`:
+- **Alerts:** `StratoAgentDown`, `StratoAgentDownLong`.
+- **Condition:** `strato:agent_up:max == 0` for 5 minutes. The `agent` label names
+  the down node. The rules file computes this as the `max` of `strato_agent_up`
+  over the replicas that read the database in the last 10 minutes, because one that
+  lost it would go on saying `1`. The `max` matters after a control plane
+  restart, when the old process's series lingers for 5 minutes. Use this gauge, **not** `strato_agent_heartbeat_staleness_seconds`:
   the staleness gauge stops updating once the 60s stale sweep removes the agent
   from memory, so it never climbs to a 5-minute threshold. `strato_agent_up` keeps
   reporting `0` after the sweep, so the alert actually fires.
 - **Severity:** warning at 5 min, page at 15 min (capacity loss / VMs unmanaged).
+- **If the host is gone for good:** force it offline or deregister it, which also
+  ends the alert.
 - **First checks:** is the agent process alive on the node? Network path to the
   control plane? Look at `strato_agent_registration_failures_total` (an agent
   stuck in a reconnect loop that keeps being rejected shows rising
   registration failures with the `reason` naming why).
 
+### Site network controller is down
+
+- **Alert:** `StratoSiteNetworkControllerDown`.
+- **Condition:** `strato:site_network_controller_up:max == 0` for 5 minutes. It is
+  computed like `strato:agent_up:max` above.
+- **Severity:** critical. No network change in the site takes effect, and new
+  workloads with networking wait. What is already running keeps its network.
+- **First checks:** open the site and look at its network controller. If that
+  agent is offline, bring it back. If it is online, its OVN isn't working: see
+  `strato_agent_dependency_available` for it. If it won't be back soon, designate
+  another OVN-capable agent. A site without a controller needs one too.
+
 ### Guest certificates are failing
 
+- **Alerts:** `StratoGuestCertificatesFailing`, `StratoGuestCertificatesRefused`,
+  `StratoGuestSignerFailing`.
 - **Condition:** guests that should have a certificate have none, or will soon:
 
   ```promql
@@ -744,6 +900,7 @@ Thresholds are starting points; tune to your fleet size and SLOs.
 
 ### Desired-state full refetch is stale
 
+- **Alert:** `StratoDesiredStateRefetchStale`.
 - **Condition:** an online agent has not completed its unconditional
   desired-state correctness backstop for more than **600 seconds** (two default
   300-second intervals):
@@ -756,7 +913,7 @@ Thresholds are starting points; tune to your fleet size and SLOs.
       )
   ) > 600
   and on (agent)
-  max by (agent) (strato_agent_up) == 1
+  strato:agent_up:max == 1
   ```
 
   The `max by (agent)` aggregation is intentional: different long polls can be
@@ -777,19 +934,24 @@ Thresholds are starting points; tune to your fleet size and SLOs.
 
 ### Any VM in `.error`
 
-- **Condition:** `increase(strato_vm_errors_total[15m]) > 0`, or a nonzero count
-  of VMs in `.error` in the database.
+- **Alert:** `StratoVMErrors`.
+- **Condition:** `strato_vm_errors_total` rose in the last 15 minutes. A counter
+  appears when it first counts, already at 1, which `increase()` doesn't see. So
+  the rule also takes a series that is new. A nonzero count of VMs in `.error` in
+  the database is the lasting state.
 - **Severity:** warning (operator attention), page if many VMs flip at once
   (likely an agent crash taking its VMs down).
 - **First checks:** the `reason` label points at the mechanism. `reconciliation`
-  / `agent_reported` in bulk for one agent ⇒ that agent crashed or lost its VMs;
-  cross-reference `strato_agent_disconnections_total`. `stuck_transition` ⇒ an
-  operation's terminal confirmation never arrived (lost status update or an agent
-  that died mid-op).
+  in bulk for one agent ⇒ that agent lost its VMs; cross-reference
+  `strato_agent_disconnections_total`. `convergence_failed` ⇒ the VM's
+  `conditions` and the agent's log say what went wrong. `stuck_convergence` ⇒ the
+  agent never answered: it is offline, or busy with something that hangs.
+  `mutation_failed` ⇒ the control plane's log.
 
 ### Workload remains divergent
 
-- **Condition:** `strato_diverged_workloads > 0`. The `kind` label separates
+- **Alert:** `StratoWorkloadsDiverged`.
+- **Condition:** `max by (kind) (strato_diverged_workloads) > 0`. The `kind` label separates
   VMs and sandboxes; the gauge already includes the 15-minute grace window.
 - **Severity:** warning for one workload; page when the count rises across many
   workloads or both kinds on one host.
@@ -799,10 +961,41 @@ Thresholds are starting points; tune to your fleet size and SLOs.
   most hourly after its first four attempts; a permanent failure instead logs
   one retry-suppression warning and needs operator repair plus a new generation.
 
+### A workload is left out of its host's desired state
+
+- **Alert:** `StratoDesiredStateAssemblyFailed`.
+- **Condition:** `strato_desired_state_assembly_failures_total` rose in the last 15
+  minutes.
+- **Severity:** warning. The workload keeps running as it was, but changes to it
+  don't reach the host.
+- **First checks:** the control plane's error log names the workload, and `reason`
+  says what is wrong with its volumes.
+
+### A host and the control plane disagree about its workloads
+
+- **Alerts:** `StratoWorkloadClaimsHeld`, `StratoAgentTeardownRefused`,
+  `StratoAgentInventoryRefused`, `StratoAgentManifestUnreadable`.
+- **Condition:** one side refuses to believe the other about what should run on a
+  host. Each of these stops a mistake from destroying workloads, so nothing is
+  lost yet. But the host doesn't converge until it is resolved.
+- **Severity:** critical.
+- **First checks:** which alert it is.
+
+  | Alert | What happened | Look at |
+  |---|---|---|
+  | `StratoWorkloadClaimsHeld` | The host runs workloads that its desired state lacks, although they exist. `row_present_here`: the control plane left them out. `row_on_other_agent`: they are placed on another agent record | The control plane's log for the agent, and where those workloads are placed |
+  | `StratoAgentTeardownRefused` | The host was told to remove more workloads at once than its safety limit allows | Whether that was intended, then the agent's log |
+  | `StratoAgentInventoryRefused` | The host reported far fewer workloads than are placed there | Whether they still run on the host. If the loss is real, see `OBSERVED_INVENTORY_ALLOW_BULK_LOSS` in the Compose manifest |
+  | `StratoAgentManifestUnreadable` | The agent can't read its own list of workloads | The agent's log, then the disk that holds its state |
+
+- With several replicas, one that an agent has left forgets its values about a
+  minute after it last heard from the agent.
+
 ### Registration failures spiking
 
-- **Condition:** `increase(strato_agent_registration_failures_total[10m])`
-  above a small threshold.
+- **Alert:** `StratoAgentRegistrationFailing`.
+- **Condition:** more than 3 failures for one `reason` in 10 minutes, counting
+  `strato_agent_registration_failures_total` from 0 where its series is new.
 - **Severity:** warning. A burst of `organization_scope_mismatch` /
   `missing_organization_scope` means a node's SPIFFE identity doesn't match
   the organization it is enrolled under (an enrollment or trust-domain
@@ -810,9 +1003,72 @@ Thresholds are starting points; tune to your fleet size and SLOs.
   old or too new for this control plane; a burst of `register_error` points
   at a control-plane/database problem.
 
+### Control plane clock is off
+
+- **Alert:** `StratoClockOffset`.
+- **Condition:** `control_plane_clock_offset_seconds` is beyond 1 second, in either
+  direction, for 5 minutes.
+- **Severity:** warning. Beyond 30 seconds the control plane stops the cleanup
+  work that deletes things by age.
+- **First checks:** time synchronization on the control plane's host and on the
+  database's.
+
+### Coordination store is unavailable
+
+- **Alert:** `StratoCoordinationStoreUnavailable`.
+- **Condition:** a replica's calls to Valkey have failed for 5 minutes.
+- **Severity:** warning. Work goes on without it, but more slowly. If sessions are
+  in the same Valkey, which is the default, nobody can sign in either.
+- **First checks:** whether Valkey runs and answers, then its memory. Which calls
+  fail: `sum by (operation) (rate(strato_coordination_fail_open_total[5m]))`.
+
+### A database lock was not released
+
+- **Alert:** `StratoAdvisoryLockReleaseFailed`.
+- **Condition:** `strato_advisory_lock_release_failures_total` rose in the last 15
+  minutes.
+- **Severity:** warning. Work on that one resource may wait until the database
+  connection closes.
+- **First checks:** the control plane's critical log names the resource. The query
+  under [PostgreSQL advisory locks](#postgresql-advisory-locks) shows who holds
+  the lock.
+
+### Stored secrets cannot be decrypted
+
+- **Alert:** `StratoSecretsUnopenable`.
+- **Condition:** `max by (table) (strato_secrets_encryption_unopenable) > 0`.
+- **Severity:** critical. What uses those secrets fails, such as sign-in through
+  an identity provider.
+- **First checks:** the encryption key changed without the old one being kept. Add
+  the old key to `STRATO_SECRET_ENCRYPTION_KEYS_PREVIOUS` and restart. The count
+  is taken at startup.
+
+### Audit records were lost
+
+- **Alert:** `StratoSecurityRecordsLost`.
+- **Condition:** `strato_security_records_lost_total` rose in the last 15 minutes.
+- **Severity:** critical. The audit trail or the IAM decision log has a gap.
+- **First checks:** `destination` says where the records didn't arrive, and
+  `cause` why. See [Audit and IAM decision-log
+  completeness](#audit-and-iam-decision-log-completeness).
+
+### DNS export is stale
+
+- **Alert:** `StratoDNSExportStale`.
+- **Condition:** `strato_dns_inbound_zones` is above 0, but no DNS exporter has
+  heard from the control plane in the last 5 minutes, or none is running. An
+  exporter that sends its metrics elsewhere looks the same.
+- **Severity:** warning. Clients outside get answers from old zone files.
+- **First checks:** whether `dns-exporter` runs, its log, and whether both sides
+  have the same `DNS_EXPORT_TOKEN`. If outside clients no longer need the zones,
+  turn them off with `strato dns zone inbound disable`, which ends the alert.
+
 ### Readiness probe failing
 
+- **Alert:** `StratoControlPlaneNotReady`.
 - **Condition:** `GET /health/ready` returns non-`healthy` (database check down).
+  The rule counts what the deployment's own health checks get, and fires when
+  more than half of them fail for 2 minutes.
 - **Severity:** page — the control plane cannot serve requests reliably.
 - **First checks:** database connectivity; the `identity` block in the health
   response confirms *which* instance is failing (see
@@ -820,9 +1076,10 @@ Thresholds are starting points; tune to your fleet size and SLOs.
 
 ## Verifying locally
 
-The compose deployment ships with OTel export disabled. To exercise metrics,
-set `OTEL_METRICS_ENABLED=true` and a reachable
-`OTEL_EXPORTER_OTLP_ENDPOINT` in `.env`, then:
+`bash deploy/compose/tests/prometheus-rules-test.sh` tests the alert rules, and
+that Compose's Prometheus receives what the control plane sends. The rest needs
+a running Compose deployment with [Prometheus
+reachable](#metrics-in-the-compose-deployment).
 
 For a Linux density host, validate CPU contention with at least two runnable
 workers per logical CPU (for example,
