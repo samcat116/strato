@@ -68,9 +68,11 @@ final class OVNRouterAdvertisementTests {
             let before = try #require(await manager.getLogicalRouterPort(named: "lrp-a"))
             let lost = ["lrp-a": Self.silent, "lrp-b": Self.silent, "lrp-v4": Self.silent, "lrp-operator": Self.silent]
 
-            try await agent.restoreRouterAdvertisements(southboundOptions: lost)
+            try await agent.restoreRouterAdvertisements(
+                of: agent.advertisingRouterPorts(), southboundOptions: lost)
             #expect(try await refreshed(manager) == ["lrp-a": "1"])
-            try await agent.restoreRouterAdvertisements(southboundOptions: lost)
+            try await agent.restoreRouterAdvertisements(
+                of: agent.advertisingRouterPorts(), southboundOptions: lost)
             #expect(try await refreshed(manager) == ["lrp-a": "2"])
 
             let after = try #require(await manager.getLogicalRouterPort(named: "lrp-a"))
@@ -86,6 +88,7 @@ final class OVNRouterAdvertisementTests {
     func findsSecondPort() async throws {
         try await withRouter { agent, manager in
             try await agent.restoreRouterAdvertisements(
+                of: agent.advertisingRouterPorts(),
                 southboundOptions: ["lrp-a": Self.sending, "lrp-b": Self.silent])
             #expect(try await refreshed(manager) == ["lrp-b": "1"])
         }
@@ -95,6 +98,7 @@ final class OVNRouterAdvertisementTests {
     func leavesOthersAlone() async throws {
         try await withRouter { agent, manager in
             try await agent.restoreRouterAdvertisements(
+                of: agent.advertisingRouterPorts(),
                 southboundOptions: ["lrp-a": Self.sending, "lrp-v4": Self.silent, "lrp-operator": Self.silent])
             #expect(try await refreshed(manager).isEmpty)
         }

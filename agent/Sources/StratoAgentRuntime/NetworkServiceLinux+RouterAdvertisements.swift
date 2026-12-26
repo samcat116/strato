@@ -25,13 +25,15 @@ extension NetworkServiceLinux {
     /// later, finds those.
     func restoreRouterAdvertisements() async {
         do {
-            guard try await !advertisingRouterPorts().isEmpty else { return }
+            let ports = try await advertisingRouterPorts()
+            guard !ports.isEmpty else { return }
             try await ensureSouthboundConnection()
             guard let ovnSouthboundManager else {
                 throw NetworkError.notConnected("OVN Southbound manager is not connected")
             }
             let bindings = try await ovnSouthboundManager.getPortBindings()
             try await restoreRouterAdvertisements(
+                of: ports,
                 southboundOptions: Dictionary(
                     bindings.map { ($0.logical_port, $0.options ?? [:]) }, uniquingKeysWith: { first, _ in first }))
         } catch {
@@ -43,12 +45,14 @@ extension NetworkServiceLinux {
     }
 
     /// `southboundOptions` has the options of each `Port_Binding`, by logical port.
-    func restoreRouterAdvertisements(southboundOptions: [String: [String: String]]) async throws {
+    func restoreRouterAdvertisements(
+        of ports: [OVNLogicalRouterPort], southboundOptions: [String: [String: String]]
+    ) async throws {
         guard let ovnManager else {
             throw NetworkError.notConnected("OVN manager not connected")
         }
         // A port without a southbound row is one that `ovn-northd` has yet to see.
-        let silent = try await advertisingRouterPorts().filter { port in
+        let silent = ports.filter { port in
             southboundOptions[port.name].map { $0["ipv6_ra_send_periodic"] != "true" } ?? false
         }
         // One port is enough, because `ovn-northd` then does all of them again.
@@ -67,7 +71,8 @@ extension NetworkServiceLinux {
             metadata: ["ports": .string(silent.map(\.name).sorted().joined(separator: " "))])
     }
 
-    private func advertisingRouterPorts() async throws -> [OVNLogicalRouterPort] {
+    /// The managed router ports that should send advertisements.
+    func advertisingRouterPorts() async throws -> [OVNLogicalRouterPort] {
         guard let ovnManager else {
             throw NetworkError.notConnected("OVN manager not connected")
         }
