@@ -301,8 +301,13 @@ access changes. Only a different plan gives the cluster a new generation.
   `osd_pool_default_size` before the first disk joins, because Ceph then makes its own
   pool `.mgr` with that many copies. It mutes `POOL_NO_REDUNDANCY`, and the site says the
   same as a notice. Strato refuses to write off a disk or host that is down, as nothing
-  could replace its data. Three copies later are a `ceph osd pool set … size 3` for both
-  pools, once three hosts have room. Two aren't offered, and there is no way back.
+  could replace its data. Two copies aren't offered, and there is no way back to one.
+- **From one copy to three** the storage controller goes once three hosts have room, with
+  `ceph osd pool set … size` for both pools. It sets 2 first, and 3 when every placement
+  group is clean on two disks. `size 3` also raises `min_size` to 2, so a group with one
+  copy would take no reads or writes until its second one is done. The generation has
+  converged when all copies exist. Until then no disk or host can leave and Ceph can't be
+  upgraded, because any disk may hold the only copy of something.
 - **Projects**: the control plane makes each key, stores it encrypted, and sends it to
   the storage controller, which imports it. Volumes are refused until the storage
   controller reports the identity by name. That doesn't depend on the generation, so

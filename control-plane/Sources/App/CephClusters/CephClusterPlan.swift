@@ -57,6 +57,9 @@ struct CephClusterPlan: Codable, Equatable, Sendable {
 
     /// How many copies of everything Ceph keeps.
     var replicaCount = Self.defaultReplicaCount
+    /// The cluster's generation that asked for more copies. Ceph has made all of
+    /// them once the storage controller is done with it.
+    var copiesRaisedAt: Int64?
     var hosts: [Host] = []
     var hasPool = false
     var clients: [Client] = []
@@ -144,6 +147,7 @@ extension CephClusterPlan {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         replicaCount =
             try container.decodeIfPresent(Int.self, forKey: .replicaCount) ?? Self.defaultReplicaCount
+        copiesRaisedAt = try container.decodeIfPresent(Int64.self, forKey: .copiesRaisedAt)
         hosts = try container.decode([Host].self, forKey: .hosts)
         hasPool = try container.decode(Bool.self, forKey: .hasPool)
         clients = try container.decode([Client].self, forKey: .clients)

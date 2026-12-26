@@ -59,6 +59,8 @@ final class FakeCeph {
     var unmanaged: Set<String> = []
     var pools: [String: Bool] = [:]
     var sizes: [String: Int] = [:]
+    /// How many copies there really are. As many as there should be when nil.
+    var copies: Int?
     var defaultSize = 3
     var namespaces: [String] = []
     var identities: [String: (key: String, caps: [String: String])] = ["client.admin": ("secret", ["mon": "allow *"])]
@@ -185,6 +187,9 @@ final class FakeCeph {
             json = pools.map {
                 ["pool_name": $0, "size": sizes[$0] ?? 3, "application_metadata": $1 ? ["rbd": [:]] : [:]]
             }
+        case let groups where groups.hasPrefix("pg ls-by-pool"):
+            let count = copies ?? sizes[command[3]] ?? 3
+            json = ["pg_ready": true, "pg_stats": [["pgid": "2.0", "state": groupState, "acting": Array(0..<count)]]]
         case "namespace ls --pool": json = namespaces.map { ["name": $0] }
         default: throw CephClusterError.commandFailed("no output for \(command)")
         }

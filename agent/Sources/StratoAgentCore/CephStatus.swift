@@ -123,6 +123,19 @@ enum CephOutput {
         }
     }
 
+    /// `ceph pg ls-by-pool`: whether every placement group is on as many disks as it
+    /// should be. Counts the disks, because for a moment after the number of copies
+    /// was raised, Ceph still calls the groups clean.
+    static func hasAllCopies(_ json: Data, count: Int64) throws -> Bool {
+        let groups = try decode(PlacementGroups.self, from: json).pg_stats
+        return !groups.isEmpty
+            && groups.allSatisfy {
+                let words = $0.state.split(separator: "+")
+                return words.contains("active") && words.contains("clean") && !words.contains("stale")
+                    && $0.acting.count >= count
+            }
+    }
+
     /// `CephClusterSettings.identitiesCommand`, by name.
     static func identities(_ json: Data) throws -> [String: CephClusterSettings.Identity] {
         Dictionary(try decode([CephClusterSettings.Identity].self, from: json).map { ($0.entity, $0) }) { first, _ in
@@ -221,6 +234,15 @@ enum CephOutput {
     }
 
     // The names are Ceph's.
+    private struct PlacementGroups: Decodable {
+        struct Group: Decodable {
+            let state: String
+            /// The OSDs that serve it.
+            let acting: [Int]
+        }
+        let pg_stats: [Group]
+    }
+
     private struct Status: Decodable {
         struct Health: Decodable {
             struct Check: Decodable {

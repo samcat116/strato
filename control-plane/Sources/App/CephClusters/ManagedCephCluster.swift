@@ -630,6 +630,10 @@ enum ManagedCephCluster {
             notices.append(
                 "The cluster keeps one copy of everything, so a disk that breaks takes the volumes of all projects "
                     + "with it. It can keep three once three hosts have a disk in it")
+        } else if isMakingCopies(cluster) {
+            notices.append(
+                "Ceph is making three copies of everything. Until that is done, a disk that breaks can still take "
+                    + "the volumes of all projects with it")
         }
         if site.status != .active {
             notices.append("The site isn't active, so Ceph gets no new hosts and disks")

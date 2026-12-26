@@ -84,8 +84,9 @@ is never a gateway host there.
 `storage/ceph-cluster-v4` (STR-157, STR-158, STR-159) says the agent takes part in the Ceph
 cluster that Strato runs at its site: it follows `ceph_cluster`, reports the same
 field, and may report the `ceph_cluster` dependency with its `ceph_cluster_host`
-capability. Version 2 added hosts, disks and projects, and version 3 taking disks and
-hosts out and upgrades. `storage/ceph-observer-v1` (STR-158) says it can look at a cluster that
+capability. Version 2 added hosts, disks and projects, version 3 taking disks and hosts out and
+upgrades, and version 4 a pool with one copy (`replica_count` 1) that can get three
+later. `storage/ceph-observer-v1` (STR-158) says it can look at a cluster that
 an operator connected, as `ceph_observer` asks. The control plane sends each field
 only to agents that have its capability, and `ceph_observer`, which carries a
 keyring, only to one agent of the site.

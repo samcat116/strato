@@ -92,7 +92,9 @@ curl -X PUT "$STRATO/api/sites/$SITE/ceph-cluster/replica-count" \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"replicaCount": 3}'
 ```
 
-Ceph makes the copies while the volumes stay in use. A cluster can't go back to one copy.
+Ceph makes the copies one after the other, while the volumes stay in use. Until that is
+done, a disk that breaks can still take the volumes with it, no disk or host can leave the
+cluster, and Ceph can't be upgraded. A cluster can't go back to one copy.
 
 ## Give it disks
 

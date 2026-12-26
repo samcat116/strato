@@ -189,22 +189,35 @@ struct CephClusterConfigurator {
     }
 
     /// Before the first disk is there: with it Ceph makes a pool for its manager,
-    /// and one host can't hold three copies of that either.
+    /// and one host can't hold three copies of that either. When more copies are to
+    /// be made, `raiseReplicaCount` sets it at the end.
     private func setDefaultReplicaCount(_ pool: DesiredCephPool, _ settings: CephClusterSettings) async throws {
-        guard settings.defaultReplicaCount != pool.replicaCount else { return }
-        let command = ["ceph", "config", "set", "global", "osd_pool_default_size", "\(pool.replicaCount)"]
-        try await host.change(command, input: nil, fsid: fsid)
+        let current = settings.defaultReplicaCount ?? 0
+        guard current != pool.replicaCount, current > pool.replicaCount || settings.pools[pool.name] == nil else {
+            return
+        }
+        try await setDefaultReplicaCount(pool.replicaCount)
     }
 
-    /// Has Ceph make more copies of what is there. Never fewer. Ceph adapts how many
-    /// of them a write needs.
+    private func setDefaultReplicaCount(_ count: Int64) async throws {
+        try await host.change(
+            ["ceph", "config", "set", "global", "osd_pool_default_size", "\(count)"], input: nil, fsid: fsid)
+    }
+
+    /// Has Ceph make more copies of what is there. Never fewer. The default stays
+    /// behind until all of them are made, which tells that from a cluster that lost
+    /// copies later.
+    ///
+    /// One at a time, because Ceph wants more than half of the copies for a write.
+    /// It would take none to a group that has one of three, for as long as it takes
+    /// to copy all of it. With one of two it does.
     private func raiseReplicaCount(
         _ pool: DesiredCephPool, _ settings: CephClusterSettings, _ outcome: inout Outcome
     ) async throws {
-        let behind = [pool.name, Self.managerPool].filter {
-            settings.pools[$0].map { $0.size < pool.replicaCount } == true
-        }
-        guard !behind.isEmpty else { return }
+        let pools = [pool.name, Self.managerPool].compactMap { settings.pools[$0] }
+        let isDefaultBehind =
+            settings.pools[pool.name] != nil && (settings.defaultReplicaCount ?? 0) < pool.replicaCount
+        guard isDefaultBehind || pools.contains(where: { $0.size < pool.replicaCount }) else { return }
         guard outcome.look.hostsWithDisks.count >= pool.replicaCount else {
             outcome.waits.append("waiting for disks on \(pool.replicaCount) hosts")
             return
@@ -213,13 +226,29 @@ struct CephClusterConfigurator {
         if outcome.look.mutedChecks.contains(Self.singleCopyWarning) {
             try await host.change(["ceph", "health", "unmute", Self.singleCopyWarning], input: nil, fsid: fsid)
         }
-        for name in behind {
+        var isDone = true
+        for current in pools {
+            var hasAll = true
+            if current.size > 1 {
+                let groups = try await host.read(
+                    [["ceph", "pg", "ls-by-pool", current.pool_name, "--format", "json"]], fsid: fsid)
+                hasAll = try CephOutput.hasAllCopies(groups[0], count: current.size)
+            }
+            if hasAll, current.size >= pool.replicaCount { continue }
+            isDone = false
+            guard hasAll else { continue }
+            let next = "\(current.size + 1)"
             try await host.change(
-                ["ceph", "osd", "pool", "set", name, "size", "\(pool.replicaCount)"], input: nil, fsid: fsid)
+                ["ceph", "osd", "pool", "set", current.pool_name, "size", next], input: nil, fsid: fsid)
+            logger.notice(
+                "Ceph makes another copy of everything",
+                metadata: ["pool": "\(current.pool_name)", "copies": "\(next)"])
         }
-        logger.notice(
-            "Ceph makes more copies of everything",
-            metadata: ["pool": "\(pool.name)", "copies": "\(pool.replicaCount)"])
+        guard isDone else {
+            outcome.waits.append("making \(pool.replicaCount) copies of everything")
+            return
+        }
+        if isDefaultBehind { try await setDefaultReplicaCount(pool.replicaCount) }
     }
 
     // MARK: Projects

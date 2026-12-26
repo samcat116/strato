@@ -376,6 +376,16 @@ struct ManagedCephOperationsTests {
             #expect(desired.generation == before + 1)
             #expect(desired.controller.pool.replicaCount == 3)
             #expect(try await cluster.management().replicaCount == 3)
+
+            // Until all copies are there, any disk may hold the only one.
+            var management = try await cluster.management()
+            #expect(management.notices.contains { $0.contains("is making three copies") })
+            #expect(try reason(await fixture.send(.DELETE, fixture.path("/osds/2"))).contains("Wait until"))
+            let upgrade = UpgradeCephClusterRequest(containerImage: "ceph:v21")
+            #expect(try reason(await fixture.send(.PUT, fixture.path("/upgrade"), body: upgrade)).contains("Wait"))
+            try await cluster.report(osds(["a", "b", "c"]))
+            management = try await cluster.management()
+            #expect(!management.notices.contains { $0.contains("cop") })
             #expect(try reason(await set(1)).contains("fewer"))
         }
     }

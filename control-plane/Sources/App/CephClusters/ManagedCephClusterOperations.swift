@@ -250,6 +250,7 @@ extension ManagedCephCluster {
                     reason: "\(count) copies need disks on \(count) hosts, because each goes to another host, and room "
                         + "for all data on each of them. Strato keeps the disks below \(Self.ceilingPercent)% full")
             }
+            plan.copiesRaisedAt = cluster.generation + 1
         }
         plan.replicaCount = count
         try await change(cluster, to: plan, at: try await ClusterClock.read(on: db), on: db)
@@ -261,6 +262,7 @@ extension ManagedCephCluster {
         guard cluster.managed, cluster.bootstrappedAt != nil, var plan = cluster.plan else {
             throw Abort(.conflict, reason: "There is no cluster yet that could be upgraded")
         }
+        try requireAllCopies(cluster)
         guard image != cluster.containerImage || plan.upgrade != nil else {
             throw Abort(.conflict, reason: "The cluster already runs \(image)")
         }
@@ -297,7 +299,19 @@ extension ManagedCephCluster {
         guard plan.upgrade == nil else {
             throw Abort(.conflict, reason: "Ceph is being upgraded. Wait until that is done, or stop it")
         }
+        try requireAllCopies(cluster)
         return plan
+    }
+
+    /// Until Ceph has made the copies that were asked for, a disk can still hold the
+    /// only one, and what is used doesn't say how much there is to store.
+    private static func requireAllCopies(_ cluster: CephCluster) throws {
+        guard isMakingCopies(cluster) else { return }
+        throw Abort(.conflict, reason: "Wait until Ceph has made three copies of everything")
+    }
+
+    static func isMakingCopies(_ cluster: CephCluster) -> Bool {
+        (cluster.plan?.copiesRaisedAt).map { cluster.observedGeneration < $0 } ?? false
     }
 
     private static func change(

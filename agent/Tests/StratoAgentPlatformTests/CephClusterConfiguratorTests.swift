@@ -193,7 +193,24 @@ struct CephClusterConfiguratorTests {
         // Projects needn't wait for it.
         #expect(observed.controller.clients.values == ["client.strato-p1"])
 
+        // One at a time. With one of three, Ceph would take no writes meanwhile. It
+        // calls the groups clean until it has noticed.
         ceph.slow = []
+        ceph.copies = 1
+        for state in ["active+clean", "active+undersized+degraded", "active+clean"] {
+            ceph.groupState = state
+            observed = try await apply(generation: 2, hosts: hosts, copies: 3, clients: [project], to: reconciler)
+            #expect(observed.phase == "making 3 copies of everything")
+            #expect(observed.observedGeneration == 1)
+            #expect(ceph.sizes == ["strato": 2, ".mgr": 2])
+        }
+        for copies in [2, 2] {
+            ceph.copies = copies
+            observed = try await apply(generation: 2, hosts: hosts, copies: 3, clients: [project], to: reconciler)
+            #expect(observed.phase == "making 3 copies of everything")
+            #expect(ceph.sizes == ["strato": 3, ".mgr": 3])
+        }
+        ceph.copies = 3
         observed = try await apply(generation: 2, hosts: hosts, copies: 3, clients: [project], to: reconciler)
         #expect(observed.optionalPhase == nil)
         #expect(observed.observedGeneration == 2)
@@ -201,7 +218,12 @@ struct CephClusterConfiguratorTests {
         #expect(ceph.defaultSize == 3)
         #expect(!ceph.mutes.contains("POOL_NO_REDUNDANCY"))
 
-        _ = try await apply(generation: 3, hosts: hosts, copies: 1, clients: [project], to: reconciler)
+        // Copies that are lost later hold nothing up.
+        ceph.copies = 2
+        observed = try await apply(generation: 3, hosts: hosts, copies: 3, to: reconciler)
+        #expect(observed.observedGeneration == 3)
+
+        _ = try await apply(generation: 4, hosts: hosts, copies: 1, clients: [project], to: reconciler)
         #expect(ceph.sizes == ["strato": 3, ".mgr": 3])
     }
 
