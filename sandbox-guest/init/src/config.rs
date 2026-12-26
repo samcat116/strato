@@ -129,9 +129,18 @@ pub struct NetworkConfig {
     /// whenever the logical network declares one.
     #[serde(default)]
     pub mtu: Option<u32>,
-    /// Resolvers for `/etc/resolv.conf`.
+    /// Resolvers for `/etc/resolv.conf`, used when `link_resolvers` is empty.
     #[serde(default)]
     pub nameservers: Vec<String>,
+    /// The network's own resolver, which answers on link-local addresses. When
+    /// present it replaces `nameservers`, and each address gets an on-link
+    /// route: through the default gateway it can't be reached.
+    ///
+    /// A field of its own so that an init without it, in an older image or
+    /// checkpoint, keeps using `nameservers` rather than pointing the workload
+    /// at an address it has no route to.
+    #[serde(default)]
+    pub link_resolvers: Vec<String>,
     /// Search domains for `/etc/resolv.conf`, so unqualified lookups behave
     /// the same as they would for a DHCP guest given `domain_name`.
     #[serde(default)]

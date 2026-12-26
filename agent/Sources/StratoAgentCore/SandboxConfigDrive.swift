@@ -167,7 +167,13 @@ public struct SandboxConfigDrive: Codable, Equatable, Sendable {
         public let ipv4: AddressConfig?
         public let ipv6: AddressConfig?
         public let mtu: Int?
+        /// Used when `linkResolvers` is empty.
         public let nameservers: [String]
+        /// The network's own resolver. It answers on link-local addresses, so
+        /// the guest gives each one an on-link route, and it forwards to
+        /// `nameservers` itself, so the guest asks nothing else. A guest that
+        /// predates the field ignores it and keeps using `nameservers`.
+        public let linkResolvers: [String]
         public let searchDomains: [String]
 
         public init(
@@ -176,6 +182,7 @@ public struct SandboxConfigDrive: Codable, Equatable, Sendable {
             ipv6: AddressConfig? = nil,
             mtu: Int? = nil,
             nameservers: [String] = [],
+            linkResolvers: [String] = [],
             searchDomains: [String] = []
         ) {
             self.macAddress = macAddress
@@ -183,6 +190,7 @@ public struct SandboxConfigDrive: Codable, Equatable, Sendable {
             self.ipv6 = ipv6
             self.mtu = mtu
             self.nameservers = nameservers
+            self.linkResolvers = linkResolvers
             self.searchDomains = searchDomains
         }
 
@@ -192,7 +200,21 @@ public struct SandboxConfigDrive: Codable, Equatable, Sendable {
             case ipv6
             case mtu
             case nameservers
+            case linkResolvers = "link_resolvers"
             case searchDomains = "search_domains"
+        }
+
+        /// Written out for `linkResolvers`: the agent also reads back the config
+        /// drives of older sandboxes and checkpoints, which don't have it.
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            macAddress = try container.decodeIfPresent(String.self, forKey: .macAddress)
+            ipv4 = try container.decodeIfPresent(AddressConfig.self, forKey: .ipv4)
+            ipv6 = try container.decodeIfPresent(AddressConfig.self, forKey: .ipv6)
+            mtu = try container.decodeIfPresent(Int.self, forKey: .mtu)
+            nameservers = try container.decode([String].self, forKey: .nameservers)
+            linkResolvers = try container.decodeIfPresent([String].self, forKey: .linkResolvers) ?? []
+            searchDomains = try container.decode([String].self, forKey: .searchDomains)
         }
     }
 
@@ -284,6 +306,12 @@ public struct SandboxConfigDrive: Codable, Equatable, Sendable {
             // other.
             nameservers: attachment.dnsServers.compactMap { nonEmpty($0) }
                 .filter { IPv4Address($0) != nil || IPv6Address($0) != nil },
+            // Only the families this NIC has an address in. The guest can't
+            // reach the other one, and an unreachable first entry costs every
+            // lookup a timeout.
+            linkResolvers: attachment.resolverAddresses.filter {
+                (ipv4 != nil && IPv4Address($0) != nil) || (ipv6 != nil && IPv6Address($0) != nil)
+            },
             searchDomains: [nonEmpty(attachment.domainName)].compactMap { $0 }
                 .filter { domain in !domain.contains(where: { $0.isWhitespace || $0 == "#" }) })
     }

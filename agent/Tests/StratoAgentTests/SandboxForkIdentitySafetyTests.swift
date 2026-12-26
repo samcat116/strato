@@ -53,6 +53,7 @@ struct SandboxForkIdentitySafetyTests {
         ipv6: .init(address: "fd00::2", prefixLength: 64, gateway: "fd00::1"),
         mtu: 1400,
         nameservers: ["10.0.0.53"],
+        linkResolvers: ["169.254.1.1"],
         searchDomains: ["internal"])
 
     private let imageConfig = SandboxConfigDrive.ImageConfig(
@@ -91,7 +92,8 @@ struct SandboxForkIdentitySafetyTests {
             "image_config.WorkingDir", "image_config.User",
             "overrides", "overrides.entrypoint", "overrides.cmd", "overrides.env", "overrides.workdir",
             "overrides.user",
-            "network", "network.mac_address", "network.mtu", "network.nameservers", "network.search_domains",
+            "network", "network.mac_address", "network.mtu", "network.nameservers", "network.link_resolvers",
+            "network.search_domains",
             "network.ipv4", "network.ipv4.address", "network.ipv4.prefix_length", "network.ipv4.gateway",
             "network.ipv6", "network.ipv6.address", "network.ipv6.prefix_length", "network.ipv6.gateway",
         ]
@@ -117,7 +119,8 @@ struct SandboxForkIdentitySafetyTests {
         let reviewed: Set<String> = [
             "type", "expected_sandbox_id", "expected_nonce", "sandbox_id", "identity_nonce", "hostname",
             "entropy", "unix_nanos",
-            "network", "network.mac_address", "network.mtu", "network.nameservers", "network.search_domains",
+            "network", "network.mac_address", "network.mtu", "network.nameservers", "network.link_resolvers",
+            "network.search_domains",
             "network.ipv4", "network.ipv4.address", "network.ipv4.prefix_length", "network.ipv4.gateway",
             "network.ipv6", "network.ipv6.address", "network.ipv6.prefix_length", "network.ipv6.gateway",
         ]
@@ -143,7 +146,8 @@ struct SandboxForkIdentitySafetyTests {
             "image_config.WorkingDir", "image_config.User",
             "overrides", "overrides.entrypoint", "overrides.cmd", "overrides.env", "overrides.workdir",
             "overrides.user",
-            "network", "network.mac_address", "network.mtu", "network.nameservers", "network.search_domains",
+            "network", "network.mac_address", "network.mtu", "network.nameservers", "network.link_resolvers",
+            "network.search_domains",
             "network.ipv4", "network.ipv4.address", "network.ipv4.prefix_length", "network.ipv4.gateway",
             "network.ipv6", "network.ipv6.address", "network.ipv6.prefix_length", "network.ipv6.gateway",
         ]

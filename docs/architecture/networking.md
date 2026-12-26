@@ -650,12 +650,14 @@ internal port — but it is a host-scoped effect of a per-VM setting.
 config drive's `network` block (schema v2, STR-101): the init matches the
 interface by MAC, sets the address/prefix/gateway per family, applies the same
 `NetworkSpec.mtu` the host devices got, and writes `/etc/resolv.conf` and
-`/etc/hosts` into the container rootfs. The port's OVN DHCP options are still
-programmed, so an image running its own client still gets a lease — the guest
-simply does not need one, which keeps a DHCP round trip off the cold-start path.
-This differs from the VM path, where cloud-init honours `dhcpEnabled` and omits
-static addressing; a sandbox has no cloud-init, and its address is known before
-it boots. Details in [sandboxes.md](./sandboxes.md#guest-networking).
+`/etc/hosts` into the container rootfs. The network's own resolver answers on
+link-local addresses, so the init also adds an on-link route to each. The
+port's OVN DHCP options are still programmed, so an image running its own
+client still gets a lease — the guest simply does not need one, which keeps a
+DHCP round trip off the cold-start path. This differs from the VM path, where
+cloud-init honours `dhcpEnabled` and omits static addressing; a sandbox has no
+cloud-init, and its address is known before it boots. Details in
+[sandboxes.md](./sandboxes.md#guest-networking).
 
 **A restored guest is re-addressed over vsock, not from the drive** (STR-104).
 A sandbox that came out of *someone else's* checkpoint — a shared warm template,
