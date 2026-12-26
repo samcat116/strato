@@ -58,7 +58,7 @@ actor ReplicaMessageBridge {
     typealias PeerHandler = @Sendable (_ body: String, _ fromReplica: String) async throws -> String?
 
     /// Handlers for `call(topic:body:replicaId:)`, by topic.
-    private var peerHandlers: [String: PeerHandler] = [:]
+    private(set) var peerHandlers: [String: PeerHandler] = [:]
 
     private struct PendingDelivery {
         let continuation: CheckedContinuation<String?, Error>

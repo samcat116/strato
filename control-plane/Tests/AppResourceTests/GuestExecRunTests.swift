@@ -159,6 +159,10 @@ struct GuestExecRunTests {
             #expect(began.duration(to: clock.now) < .seconds(12))
             let result = try await response.content.decode(GuestExecRunResponse.self)
             #expect(result.timedOut)
+            // The holder knows the time limit and stops the command by itself,
+            // long before its lease on the session runs out.
+            #expect(try await replicas.fixture.nextForAgent().type == .guestExecClose)
+            #expect(began.duration(to: clock.now) < .seconds(12))
         }
     }
 
@@ -179,6 +183,41 @@ struct GuestExecRunTests {
             #expect(result.stdout == "partial")
             #expect(result.timedOut)
             #expect(result.exitCode == nil)
+            #expect(try await activityLeases(on: replicas.edge.db) == 0)
+        }
+    }
+
+    private enum SlowStart: CaseIterable { case confirmedLate, passedOnLate }
+
+    @Test("The time limit doesn't wait for another replica to confirm the start", arguments: SlowStart.allCases)
+    private func timesOutDuringDelivery(_ slow: SlowStart) async throws {
+        try await withExecReplicas { replicas in
+            let bridge = replicas.holder.replicaBridge
+            let handler = try #require(await bridge.peerHandlers[AgentSessionRelay.topic])
+            await bridge.setPeerHandler(topic: AgentSessionRelay.topic) { body, replica in
+                let isStart = body.hasPrefix(#"{"open""#)
+                if isStart, slow == .passedOnLate { try await Task.sleep(for: .seconds(3)) }
+                let reply = try await handler(body, replica)
+                if isStart, slow == .confirmedLate { try await Task.sleep(for: .seconds(6)) }
+                return reply
+            }
+            let clock = ContinuousClock()
+            let began = clock.now
+            async let response = run(RunBody(timeoutSeconds: 1), in: replicas)
+            let sessionID: String
+            switch slow {
+            case .confirmedLate:
+                sessionID = try await start(in: replicas)
+            case .passedOnLate:
+                // The stop comes first and is refused, so the holder sends one.
+                sessionID = try await replicas.fixture.nextForAgent().decode(as: GuestExecStartMessage.self).sessionID
+            }
+            #expect(try await replicas.fixture.nextForAgent().type == .guestExecClose)
+            #expect(began.duration(to: clock.now) < (slow == .confirmedLate ? .seconds(4) : .seconds(8)))
+            try replicas.fixture.report(GuestExecClosedMessage(sessionId: sessionID, reason: "closed"))
+            let result = try await response.content.decode(GuestExecRunResponse.self)
+            #expect(result.timedOut)
+            #expect(began.duration(to: clock.now) < (slow == .confirmedLate ? .seconds(5) : .seconds(9)))
             #expect(try await activityLeases(on: replicas.edge.db) == 0)
         }
     }
@@ -244,6 +283,26 @@ struct GuestExecRunTests {
                 try await AuditEvent.query(on: replicas.edge.db)
                     .filter(\.$eventType == "sandbox.exec.ended").first())
             #expect(ended.metadata?["outcome"] == (failure == .refused ? "refused" : "disconnected"))
+        }
+    }
+
+    @Test("A command that never reached its agent did not start, even if the agent was lost first")
+    func losesAgentBeforeStartFails() async throws {
+        try await withExecReplicas { replicas in
+            let (arrivals, arrival) = AsyncStream.makeStream(of: Void.self)
+            await replicas.holder.replicaBridge.setPeerHandler(topic: AgentSessionRelay.topic) { _, _ in
+                arrival.yield()
+                try await Task.sleep(for: .seconds(1))
+                throw AgentSessionRelay.RelayError.agentNotConnected
+            }
+            async let response = run(in: replicas)
+            for await _ in arrivals { break }
+            await replicas.edge.guestExecSessionManager.closeAllSessions(
+                forAgent: replicas.fixture.agentKey, reason: "agent lost", includingRelayed: true)
+            #expect(try await response.status == .badGateway)
+            let reason = try await response.content.decode(Failure.self).reason
+            #expect(reason.contains("did not start"))
+            #expect(try await activityLeases(on: replicas.edge.db) == 0)
         }
     }
 
