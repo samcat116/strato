@@ -46,6 +46,9 @@ const EVENT_TYPES = [
   { value: "vm.exec.requested", label: "VM exec requested" },
   { value: "vm.exec.started", label: "VM exec started" },
   { value: "vm.exec.ended", label: "VM exec ended" },
+  { value: "sandbox.exec.requested", label: "Sandbox command requested" },
+  { value: "sandbox.exec.started", label: "Sandbox command started" },
+  { value: "sandbox.exec.ended", label: "Sandbox command ended" },
 ];
 
 const ALL_EVENT_TYPES = "all";

@@ -1364,9 +1364,17 @@ extension Agent {
                     "strato.session.kind": .string("guest_exec"), "strato.session.id": .string(message.sessionID),
                     "error": .string(error.localizedDescription),
                 ])
-            await closeGuestExec(sessionId: message.sessionID)
-            await sendGuestExecClosed(sessionId: message.sessionID, reason: error.localizedDescription)
+            await guestExecInputFailed(sessionId: message.sessionID, reason: error.localizedDescription)
         }
+    }
+
+    /// A sandbox command usually refuses input because it just ended. Its
+    /// output and exit code may still be on their way, and the runtime reports
+    /// the end of every session, so nothing is torn down for it here.
+    private func guestExecInputFailed(sessionId: String, reason: String) async {
+        guard guestExecSessions[sessionId]?.resourceKind != .sandbox else { return }
+        await closeGuestExec(sessionId: sessionId)
+        await sendGuestExecClosed(sessionId: sessionId, reason: reason)
     }
 
     func handleGuestExecResize(_ message: GuestExecResizeMessage) async {
@@ -1395,8 +1403,7 @@ extension Agent {
                     "strato.session.kind": .string("guest_exec"), "strato.session.id": .string(message.sessionID),
                     "error": .string(error.localizedDescription),
                 ])
-            await closeGuestExec(sessionId: message.sessionID)
-            await sendGuestExecClosed(sessionId: message.sessionID, reason: error.localizedDescription)
+            await guestExecInputFailed(sessionId: message.sessionID, reason: error.localizedDescription)
         }
     }
 
@@ -1407,9 +1414,8 @@ extension Agent {
                 "strato.session.kind": .string("guest_exec"), "strato.session.id": .string(message.sessionID),
                 "reason": .string(message.optionalReason ?? ""),
             ])
-        // The control plane already tore its side down; closing is terminal
-        // and needs no reply. Guest-side, this kills the exec process group if
-        // exec_exit has not arrived.
+        // Guest-side, this kills the exec process group if exec_exit has not
+        // arrived.
         await closeGuestExec(sessionId: message.sessionID, reason: message.optionalReason)
     }
 
@@ -1417,8 +1423,12 @@ extension Agent {
         guard let route = guestExecSessions[sessionId] else { return }
         switch route.resourceKind {
         case .sandbox:
-            guestExecSessions.removeValue(forKey: sessionId)
             await sandboxRuntime?.closeExec(sessionId: sessionId)
+            // The control plane keeps a sandbox awake until it knows that
+            // nothing runs in it. The answer goes through the pump, after what
+            // the command already printed. If the command had ended by itself,
+            // its exit code is ahead of this and removes the route.
+            sandboxExecEventsContinuation.yield((sessionId, .sandbox, .closed(reason: reason)))
         case .virtualMachine:
             if route.sessionKind == .interactive {
                 guestExecSessions.removeValue(forKey: sessionId)

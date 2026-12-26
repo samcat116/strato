@@ -69,7 +69,14 @@ struct GuestExecMultiReplicaTests {
             try await client.waitForClose()
 
             if kind == .virtualMachine {
-                #expect(try await VMExecSessionLimits.list(vmID: fixture.vmID, on: replicas.edge.db).isEmpty)
+                // The client is told first, then the session's row goes.
+                let deadline = ContinuousClock.now + .seconds(10)
+                var rows = try await VMExecSessionLimits.list(vmID: fixture.vmID, on: replicas.edge.db)
+                while !rows.isEmpty, .now < deadline {
+                    try await Task.sleep(for: .milliseconds(10))
+                    rows = try await VMExecSessionLimits.list(vmID: fixture.vmID, on: replicas.edge.db)
+                }
+                #expect(rows.isEmpty)
             }
         }
     }
@@ -232,6 +239,34 @@ struct GuestExecMultiReplicaTests {
             #expect(try await replicas.fixture.nextForAgent().type == .guestExecClose)
             #expect(try await client.nextControlFrame().type == "error")
             try await client.waitForClose()
+        }
+    }
+
+    @Test("Small outputs that wait are joined without swapping the two streams")
+    func joinedOutputKeepsStreamOrder() async throws {
+        try await withExecReplicas { replicas in
+            let (session, client) = try await openSession(in: replicas)
+            var expected: [UInt8] = []
+            for index in 0..<900 {
+                // Two of stdout, then one of stderr.
+                let isError = index % 3 == 2
+                let output = GuestExecOutputMessage(
+                    sessionId: session.sessionId, stream: isError ? "stderr" : "stdout",
+                    rawData: Data([UInt8(index % 251)]))
+                try await replicas.holder.guestExecSessionManager.handleAgentMessage(
+                    MessageEnvelope(message: output), fromAgentKey: replicas.fixture.agentKey)
+                expected += [isError ? 2 : 1, UInt8(index % 251)]
+            }
+            // Spell every byte out with its stream again, whatever was joined.
+            var received: [UInt8] = []
+            var frames = 0
+            while received.count < expected.count {
+                guard case .binary(let frame) = try await client.nextFrame(), let tag = frame.first else { continue }
+                for byte in frame.dropFirst() { received += [tag, byte] }
+                frames += 1
+            }
+            #expect(received == expected)
+            #expect(frames < 900)
         }
     }
 

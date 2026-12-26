@@ -961,6 +961,33 @@ attribution record there is. What remains is threading the request principal
 through the mutation endpoints instead of insisting on a user, and the matching
 change to the façade's initiator fallback.
 
+**Agent tools that run commands in sandboxes use a person's API key.** That is a
+decision (STR-317), not a gap to work around: a service account can list and
+read sandboxes but not run commands in them, and a sandbox's own identity
+doesn't act on the Strato API. Running commands therefore always traces back to
+a person, and stops when that person loses access. To keep a tool from doing
+more than that, give it its own key, limited to the one action and the one
+project it works in:
+
+```json
+POST /api/api-keys
+{
+  "name": "coding agent",
+  "expiresInDays": 30,
+  "restriction": {
+    "actions": ["sandbox:exec"],
+    "nodeType": "project",
+    "nodeId": "<project id>"
+  }
+}
+```
+
+Add `sandbox:read` for a tool that lists sandboxes or reads recorded output, and
+use `sandbox` with a sandbox id as the node to allow a single sandbox. The audit
+events of every command name the key that ran it
+([what commands leave behind](./sandboxes.md#what-commands-leave-behind)), so a
+key per tool also tells the tools apart.
+
 Off by default (`SPIFFE_JWT_SVID_AUTH_ENABLED`): it widens the credential
 surface from mTLS-only to bearer tokens accepted, which is an operator's
 decision. Requires `SPIRE_ENABLED` and `SPIRE_SERVER_API_ADDRESS`. Only

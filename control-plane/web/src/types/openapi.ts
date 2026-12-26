@@ -1001,6 +1001,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sandboxes/{sandboxID}/exec/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The sandbox's id. */
+                sandboxID: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run a command in a sandbox and return its output
+         * @description Runs one command to its end, without a terminal and with an empty stdin, and answers with its output and exit code. Requires sandbox:exec. Output past `maxOutputBytes` is dropped and `truncated` is set; a command still running at `timeoutSeconds` is stopped and `timedOut` is set. Neither is an error. The command keeps running if the client disconnects, until it ends or times out. Suspended sandboxes first return 202 with a wake mutation, like exec.
+         */
+        post: operations["runSandboxCommand"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sandboxes/{sandboxID}/ports/{port}/preview": {
         parameters: {
             query?: never;
@@ -6462,9 +6485,9 @@ export interface paths {
                 limit?: components["parameters"]["LogLimitQuery"];
                 /** @description Whether to read from the start or the end of the time range. */
                 direction?: components["parameters"]["LogDirectionQuery"];
-                /** @description Start of the time range, as a Unix timestamp in seconds. */
+                /** @description Start of the time range, as a Unix timestamp in seconds. It can have a fraction. An entry's `unixTime` starts the range with that entry. */
                 start?: components["parameters"]["LogStartQuery"];
-                /** @description End of the time range, as a Unix timestamp in seconds. */
+                /** @description End of the time range, as a Unix timestamp in seconds. It can have a fraction. An entry's `unixTime` ends the range with that entry, and a whole number includes that second. */
                 end?: components["parameters"]["LogEndQuery"];
             };
             header?: never;
@@ -6494,9 +6517,9 @@ export interface paths {
                 limit?: components["parameters"]["LogLimitQuery"];
                 /** @description Whether to read from the start or the end of the time range. */
                 direction?: components["parameters"]["LogDirectionQuery"];
-                /** @description Start of the time range, as a Unix timestamp in seconds. */
+                /** @description Start of the time range, as a Unix timestamp in seconds. It can have a fraction. An entry's `unixTime` starts the range with that entry. */
                 start?: components["parameters"]["LogStartQuery"];
-                /** @description End of the time range, as a Unix timestamp in seconds. */
+                /** @description End of the time range, as a Unix timestamp in seconds. It can have a fraction. An entry's `unixTime` ends the range with that entry, and a whole number includes that second. */
                 end?: components["parameters"]["LogEndQuery"];
             };
             header?: never;
@@ -6507,8 +6530,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Query a sandbox's workload logs
-         * @description Sandbox workload stdout/stderr shipped by the agent and stored in Loki. Returns an empty array when the deployment has no Loki endpoint configured.
+         * Query a sandbox's logs
+         * @description By default the sandbox workload's stdout/stderr. With `source=exec`, what commands run in the sandbox read and printed, which also requires sandbox:exec. Commands with a terminal are not recorded. Logs are stored in Loki. Returns an empty array when the deployment has no Loki endpoint configured.
          */
         get: operations["listSandboxLogs"];
         put?: never;
@@ -7205,6 +7228,35 @@ export interface components {
             expiresAt: string;
             /** @description The selected output framing. Missing means a legacy server using raw framing; multiplexed CLI exec must fail closed in that case. */
             outputMode?: components["schemas"]["GuestExecOutputMode"];
+        };
+        GuestExecRunRequest: {
+            /** @description The program and its arguments. No shell unless you name one. */
+            command: string[];
+            env?: {
+                [key: string]: string;
+            };
+            workingDir?: string;
+            /**
+             * @description How long the command may take, counted from when it is sent to the sandbox. Stopping it can take a few seconds more. A proxy in front of the API may end a quiet request sooner.
+             * @default 60
+             */
+            timeoutSeconds: number;
+            /**
+             * @description How much stdout and stderr to keep, counted together.
+             * @default 1048576
+             */
+            maxOutputBytes: number;
+        };
+        GuestExecRunResult: {
+            sessionId: string;
+            /** @description Bytes that are not valid UTF-8 are replaced. */
+            stdout: string;
+            stderr: string;
+            /** @description Omitted when the command was stopped at its timeout. */
+            exitCode?: number;
+            truncated: boolean;
+            /** @description The command was stopped at its timeout. False when it ended by itself just before the stop reached it. */
+            timedOut: boolean;
         };
         SandboxFileUpload: {
             path: string;
@@ -12130,8 +12182,16 @@ export interface components {
         };
         /** @description One log line with its Loki stream labels. */
         LogEntry: {
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description In whole seconds.
+             */
             timestamp: string;
+            /**
+             * Format: double
+             * @description The same time in seconds with its fraction. Use it as `start` or `end` to read on from this entry. The answer repeats this entry and any others written at almost the same moment, so skip entries that are equal to one you already have.
+             */
+            unixTime?: number;
             message: string;
             /** @description The Loki stream labels attached to this entry. */
             labels: {
@@ -12529,9 +12589,9 @@ export interface components {
         LogLimitQuery: number;
         /** @description Whether to read from the start or the end of the time range. */
         LogDirectionQuery: "forward" | "backward";
-        /** @description Start of the time range, as a Unix timestamp in seconds. */
+        /** @description Start of the time range, as a Unix timestamp in seconds. It can have a fraction. An entry's `unixTime` starts the range with that entry. */
         LogStartQuery: number;
-        /** @description End of the time range, as a Unix timestamp in seconds. */
+        /** @description End of the time range, as a Unix timestamp in seconds. It can have a fraction. An entry's `unixTime` ends the range with that entry, and a whole number includes that second. */
         LogEndQuery: number;
     };
     requestBodies: never;
@@ -14045,6 +14105,49 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    runSandboxCommand: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The sandbox's id. */
+                sandboxID: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GuestExecRunRequest"];
+            };
+        };
+        responses: {
+            /** @description The command ran, whatever its exit code. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuestExecRunResult"];
+                };
+            };
+            202: components["responses"]["AcceptedSandboxMutation"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            /** @description The command did not start, or it may have run and its result was lost. The reason says which. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             503: components["responses"]["ServiceUnavailable"];
         };
     };
@@ -24363,9 +24466,9 @@ export interface operations {
                 limit?: components["parameters"]["LogLimitQuery"];
                 /** @description Whether to read from the start or the end of the time range. */
                 direction?: components["parameters"]["LogDirectionQuery"];
-                /** @description Start of the time range, as a Unix timestamp in seconds. */
+                /** @description Start of the time range, as a Unix timestamp in seconds. It can have a fraction. An entry's `unixTime` starts the range with that entry. */
                 start?: components["parameters"]["LogStartQuery"];
-                /** @description End of the time range, as a Unix timestamp in seconds. */
+                /** @description End of the time range, as a Unix timestamp in seconds. It can have a fraction. An entry's `unixTime` ends the range with that entry, and a whole number includes that second. */
                 end?: components["parameters"]["LogEndQuery"];
             };
             header?: never;
@@ -24400,10 +24503,13 @@ export interface operations {
                 limit?: components["parameters"]["LogLimitQuery"];
                 /** @description Whether to read from the start or the end of the time range. */
                 direction?: components["parameters"]["LogDirectionQuery"];
-                /** @description Start of the time range, as a Unix timestamp in seconds. */
+                /** @description Start of the time range, as a Unix timestamp in seconds. It can have a fraction. An entry's `unixTime` starts the range with that entry. */
                 start?: components["parameters"]["LogStartQuery"];
-                /** @description End of the time range, as a Unix timestamp in seconds. */
+                /** @description End of the time range, as a Unix timestamp in seconds. It can have a fraction. An entry's `unixTime` ends the range with that entry, and a whole number includes that second. */
                 end?: components["parameters"]["LogEndQuery"];
+                source?: "workload" | "exec";
+                /** @description Only this exec session. Requires `source=exec`. */
+                sessionId?: string;
             };
             header?: never;
             path: {

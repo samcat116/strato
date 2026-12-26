@@ -268,6 +268,9 @@ actor FirecrackerSandboxRuntime: SandboxRuntimeService {
         let connection: VsockConnection
         let events: @Sendable (SandboxExecEvent) -> Void
         var reader: Task<Void, Never>?
+        /// Someone closed the connection and will report the end, unless the
+        /// reader still finds an exit code.
+        var closing = false
     }
 
     var execSessions: [String: ExecSession] = [:]

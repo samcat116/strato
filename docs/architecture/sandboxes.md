@@ -521,6 +521,39 @@ sandbox (the `vm_log` anti-spoofing rule) and pushes to Loki with labels
 `GET /api/sandboxes/:id/logs` queries them back, mirroring the VM logs
 endpoint.
 
+### What commands leave behind
+
+Every command run in a sandbox appends `sandbox.exec.requested`, `.started` and
+`.ended` [audit events](../deployment/audit-logging.md#guest-execution-metadata):
+who, with which API key, the exact argv, and the exit code (STR-320). They are
+audit events and not `resource_events` rows because a command changes no desired
+state: such a row would be taken for the mutation that last converged.
+
+What a command reads and prints is copied to Loki by the replica that serves its
+client (`SandboxExecRecording`), with the labels `sandbox_id`, `stream` (`stdout`,
+`stderr` or `stdin`) and `source: exec`. The session id is packed into the line
+instead of being a label, because Loki limits active streams and an agent runs
+many commands. In Grafana:
+`{sandbox_id="…", source="exec"} | unpack | session_id="…"`.
+`GET /api/sandboxes/:id/logs?source=exec&sessionId=…` returns the same, and
+needs `sandbox:exec` besides `sandbox:read`. One answer has at most 1,000
+entries. To read on, pass the `unixTime` of the last one as `start` (or `end`
+when reading backward), and skip the entries of the next answer that you already
+have: that one, and any that other commands wrote at almost the same moment.
+
+- Commands with a terminal are not recorded, because a terminal echoes what a
+  person types, secrets included. Their audit events are still written.
+- A session records at most 1 MiB of output and 64 KiB of input, then says that
+  it stopped. Its environment is never recorded, but secrets in arguments, input
+  or output are.
+- A line is recorded when it is complete, or when the command ends or gets
+  input. So a line that stdout began before stderr wrote one can come after it.
+- A run records what it returns; output past its `maxOutputBytes` may be missing.
+- Like workload logs, recordings are best effort: lines are dropped while Loki is
+  down, and retention is Loki's. Without `LOKI_ENDPOINT` only the audit events
+  remain.
+- VM commands are never copied to Loki.
+
 ### Control-plane surface
 
 - `POST /api/sandboxes/:id/exec` — guarded by the `exec` permission (an
@@ -536,6 +569,27 @@ endpoint.
   stdin, text frames carry JSON `resize` or `stdin_eof`. CP→browser: binary
   frames use the selected output mode; text frames carry JSON
   `ready`/`exit`/`error` controls.
+- `POST /api/sandboxes/:id/exec/run` — run one command to its end and answer
+  with `{sessionId, stdout, stderr, exitCode, truncated, timedOut}` (STR-315).
+  This is the endpoint for scripts and coding agents: no WebSocket, no session
+  to attach. It passes the same admission as `exec` and needs the same
+  permission. The command has no terminal and an empty stdin. `timeoutSeconds`
+  (1–600, default 60) and `maxOutputBytes` (at most 1 MiB, stdout and stderr
+  together) are limits, not errors: the caller gets what was printed so far,
+  with `timedOut` or `truncated` set. A 502 says whether the command may have
+  run. `timedOut` means that the command was stopped at its timeout and has no
+  exit code. If it ended by itself while the stop was on its way, the response
+  has its exit code and `timedOut` is false. The response waits up to 5 seconds
+  for the agent to confirm a stop, and the guest kills the command as
+  soon as its connection closes. If replicas can't reach each other, the
+  command may go on until the relay's lease expires, about a minute later. A
+  guest that doesn't confirm a start within 10 seconds counts as a command that
+  didn't start, and the agent stops it. Internally it is an ordinary exec
+  session whose client is a `GuestExecCapture` instead of a browser. A client that disconnects doesn't
+  stop the command; its timeout does. Proxies in front of the API need a
+  request timeout above the longest `timeoutSeconds` in use.
+  An agent tool should have its own API key that can only do this; see
+  [IAM](./iam.md#the-workload-registry-issue-491).
 - `POST /api/vms/:id/exec` and `GET
   /api/vms/:id/exec/:sessionId/attach` — the same mint/attach exchange for a
   running VM, guarded and re-checked with `vm:exec`. The pending session keeps

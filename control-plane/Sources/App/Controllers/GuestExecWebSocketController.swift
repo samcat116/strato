@@ -21,6 +21,52 @@ struct GuestExecRequest: Content {
     }
 }
 
+/// Run a command to its end in one request (STR-315).
+struct GuestExecRunRequest: Content {
+    static let timeoutRange = 1...600
+    static let defaultTimeoutSeconds = 60
+    /// Combined stdout and stderr bytes.
+    static let maxOutputBytes = 1024 * 1024
+
+    let command: [String]
+    let env: [String: String]?
+    let workingDir: String?
+    let timeoutSeconds: Int?
+    let maxOutputBytes: Int?
+
+    /// The same command as an exec session without a terminal.
+    var session: GuestExecRequest {
+        GuestExecRequest(
+            command: command, env: env, workingDir: workingDir, tty: false, rows: nil, cols: nil,
+            outputMode: .multiplexed)
+    }
+
+    /// Checks what a run adds. `session` is checked like any other exec session.
+    func validate() throws {
+        if let timeoutSeconds, !Self.timeoutRange.contains(timeoutSeconds) {
+            throw Abort(
+                .badRequest,
+                reason:
+                    "timeoutSeconds must be between \(Self.timeoutRange.lowerBound) and \(Self.timeoutRange.upperBound)"
+            )
+        }
+        if let maxOutputBytes, !(1...Self.maxOutputBytes).contains(maxOutputBytes) {
+            throw Abort(.badRequest, reason: "maxOutputBytes must be between 1 and \(Self.maxOutputBytes)")
+        }
+    }
+}
+
+struct GuestExecRunResponse: Content {
+    /// Names this run in logs and audit records.
+    let sessionId: String
+    let stdout: String
+    let stderr: String
+    /// Missing when the command was stopped at its timeout.
+    let exitCode: Int?
+    let truncated: Bool
+    let timedOut: Bool
+}
+
 /// Browser-facing output framing. Raw mode is the original terminal contract;
 /// multiplexed mode keeps stdout and stderr distinct for script-oriented CLI
 /// callers without changing the agent wire protocol.
@@ -188,6 +234,7 @@ struct GuestExecWebSocketController: RouteCollection {
                     resourceId: resourceId.uuidString,
                     userId: userId,
                     websocket: ws,
+                    request: req,
                     reservedLease: reserved
                 )
                 // The session owns the slot now; it releases it on teardown.
@@ -281,10 +328,7 @@ struct GuestExecWebSocketController: RouteCollection {
                             started = true
                         } catch {
                             req.logger.error("Failed to start guest exec on agent: \(error)")
-                            await manager.endSession(
-                                sessionId: sessionId,
-                                outcome: .refused,
-                                reason: "Could not dispatch exec start: \(error.localizedDescription)")
+                            await manager.startFailed(sessionId: sessionId, error)
                             try? await ws.send(
                                 #"{"type":"error","message":"Failed to start exec session on agent"}"#)
                             try? await ws.close(code: .unexpectedServerError)

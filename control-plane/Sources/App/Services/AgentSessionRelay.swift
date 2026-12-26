@@ -48,6 +48,9 @@ final class AgentSessionRelay: Sendable {
     /// Envelope bytes per batch. A single larger envelope still travels alone.
     static let batchBytes = 64 * 1024
     static let leaseDuration: Duration = .seconds(60)
+    /// The most output that is joined into one message. As base64 in an
+    /// envelope it still fits in a batch.
+    static let joinedBytes = 32 * 1024
     /// Shorter than the lease, so the client is told before the agent stops.
     static let edgeGiveUp: Duration = .seconds(45)
 
@@ -63,6 +66,12 @@ final class AgentSessionRelay: Sendable {
             case .notOpen: "The session is not open"
             }
         }
+    }
+
+    /// Whether a failed `open` proves that the agent never got the message.
+    static func neverReachedAgent(_ error: any Error) -> Bool {
+        if case RelayError.agentNotConnected = error { return true }
+        return (error as? ReplicaMessageBridge.DeliveryError)?.isDefinitive == true
     }
 
     // MARK: Wire
@@ -89,6 +98,36 @@ final class AgentSessionRelay: Sendable {
 
     // MARK: State
 
+    /// Output that may be joined with more of its stream while it waits.
+    struct Output: Sendable {
+        let stream: String
+        var data: Data
+        let envelope: @Sendable (_ stream: String, _ data: Data) throws -> MessageEnvelope
+    }
+
+    private enum Queued {
+        case frame(Data)
+        case output(Output)
+
+        /// Bytes that each output message counts against the queue's limit in
+        /// addition to its data, so that many tiny messages fill the queue too.
+        static let overhead = 128
+
+        var size: Int {
+            switch self {
+            case .frame(let frame): frame.count
+            case .output(let output): output.data.count + Self.overhead
+            }
+        }
+
+        func frame() throws -> Data {
+            switch self {
+            case .frame(let frame): frame
+            case .output(let output): try WireProtocol.encodeEnvelope(output.envelope(output.stream, output.data))
+            }
+        }
+    }
+
     private struct EdgeSession {
         let kind: AgentSessionKind
         let agentKey: String
@@ -106,12 +145,19 @@ final class AgentSessionRelay: Sendable {
         let outputLimit: Int?
         var forwardedOutput = 0
         var lastRenewed: ContinuousClock.Instant
-        var queue: [Data] = []
+        var queue: [Queued] = []
         var queuedBytes = 0
         var lost: String?
         /// Nothing more is accepted; the session goes once the queue is sent.
         var finishing = false
         var draining = false
+
+        /// Whether output can go into the message that waits last. Joining it
+        /// to an earlier one would swap the order of the two streams.
+        func canJoin(_ output: Output?) -> Bool {
+            guard let output, case .output(let last) = queue.last, last.stream == output.stream else { return false }
+            return last.data.count + output.data.count <= AgentSessionRelay.joinedBytes
+        }
     }
 
     private struct State {
@@ -194,7 +240,7 @@ final class AgentSessionRelay: Sendable {
                 to: holder)
         } catch {
             state.withLockedValue { _ = $0.edge.removeValue(forKey: sessionID) }
-            if (error as? ReplicaMessageBridge.DeliveryError)?.isDefinitive != true {
+            if !Self.neverReachedAgent(error) {
                 // The agent may have started it. Stop it now if the holder can
                 // hear us; its lease runs out if not.
                 Task { _ = try? await call(.end(sessionID: sessionID, envelope: abandonFrame), to: holder) }
@@ -223,6 +269,15 @@ final class AgentSessionRelay: Sendable {
             .end(sessionID: sessionID, envelope: WireProtocol.encodeEnvelope(envelope)), to: session.holder)
     }
 
+    /// Like `end`, for a caller that can't wait for the acknowledgement. If the
+    /// message is lost, the holder stops the session when its lease runs out.
+    func endWithoutWaiting(sessionID: String, _ message: some WebSocketMessage) {
+        guard let session = state.withLockedValue({ $0.edge.removeValue(forKey: sessionID) }),
+            let frame = try? WireProtocol.encodeEnvelope(MessageEnvelope(message: message))
+        else { return }
+        Task { _ = try? await call(.end(sessionID: sessionID, envelope: frame), to: session.holder) }
+    }
+
     /// Forget a session that ended by itself. Safe for any session.
     func finish(sessionID: String) {
         state.withLockedValue { _ = $0.edge.removeValue(forKey: sessionID) }
@@ -236,33 +291,43 @@ final class AgentSessionRelay: Sendable {
     /// message itself.
     ///
     /// - Parameters:
-    ///   - outputBytes: set for output, which counts against the session's limit.
+    ///   - output: set for output, which counts against the session's limit and
+    ///     is joined while it waits.
     ///   - isLast: the agent has nothing more to say about this session.
     func forward(
-        sessionID: String, agentKey: String, _ envelope: MessageEnvelope, outputBytes: Int? = nil,
+        sessionID: String, agentKey: String, _ envelope: MessageEnvelope, output: Output? = nil,
         isLast: Bool = false
     ) -> Bool {
         enum Outcome {
             case notHeld, taken, startDraining, wrongAgent, overflow(agentKey: String, abandon: Data, draining: Bool)
         }
         guard state.withLockedValue({ $0.held[sessionID] != nil }) else { return false }
-        guard let frame = try? WireProtocol.encodeEnvelope(envelope) else { return true }
+        let message: Queued
+        if let output {
+            message = .output(output)
+        } else {
+            guard let frame = try? WireProtocol.encodeEnvelope(envelope) else { return true }
+            message = .frame(frame)
+        }
         let admission = app.interactiveSessionAdmission
 
         let outcome = state.withLockedValue { state -> Outcome in
-            guard var session = state.held[sessionID] else { return .notHeld }
+            // Taken out, so that changing its queue doesn't copy it.
+            guard var session = state.held.removeValue(forKey: sessionID) else { return .notHeld }
             defer { state.held[sessionID] = session }
             // Only the agent the session was opened on may speak for it.
             guard session.agentKey == agentKey else { return .wrongAgent }
             guard !session.finishing else { return .taken }
-            if let outputBytes, let limit = session.outputLimit {
+            if let output, let limit = session.outputLimit {
                 guard session.forwardedOutput <= limit else { return .taken }
-                session.forwardedOutput += outputBytes
+                session.forwardedOutput += output.data.count
             }
-            guard session.queue.count < admission.limits.sessionFrames,
-                frame.count <= admission.limits.sessionBytes - session.queuedBytes,
-                admission.reserveBytes(frame.count)
-            else {
+            let joins = session.canJoin(output)
+            let size = joins ? message.size - Queued.overhead : message.size
+            // Bytes are the only limit. A message without any has its overhead
+            // counted, and a limit on their number would end commands that
+            // print many small pieces.
+            guard size <= admission.limits.sessionBytes - session.queuedBytes, admission.reserveBytes(size) else {
                 // Skipping output would corrupt the stream, so this ends it.
                 session.finishing = true
                 session.lost = "Session closed: output arrived faster than it could be relayed"
@@ -270,8 +335,13 @@ final class AgentSessionRelay: Sendable {
                 session.draining = true
                 return .overflow(agentKey: session.agentKey, abandon: session.abandon, draining: draining)
             }
-            session.queue.append(frame)
-            session.queuedBytes += frame.count
+            if joins, let output, case .output(var last) = session.queue.popLast() {
+                last.data.append(output.data)
+                session.queue.append(.output(last))
+            } else {
+                session.queue.append(message)
+            }
+            session.queuedBytes += size
             session.finishing = isLast
             guard !session.draining else { return .taken }
             session.draining = true
@@ -324,7 +394,7 @@ final class AgentSessionRelay: Sendable {
     private func drain(_ sessionID: String) async {
         struct Batch {
             let session: HeldSession
-            let envelopes: [Data]
+            let messages: [Queued]
             let bytes: Int
             let lost: String?
         }
@@ -333,23 +403,23 @@ final class AgentSessionRelay: Sendable {
                 guard var session = state.held[sessionID] else { return nil }
                 var count = 0
                 var bytes = 0
-                while count < session.queue.count, count == 0 || bytes + session.queue[count].count <= Self.batchBytes {
-                    bytes += session.queue[count].count
+                while count < session.queue.count, count == 0 || bytes + session.queue[count].size <= Self.batchBytes {
+                    bytes += session.queue[count].size
                     count += 1
                 }
-                let envelopes = Array(session.queue.prefix(count))
+                let messages = Array(session.queue.prefix(count))
                 session.queue.removeFirst(count)
                 session.queuedBytes -= bytes
                 // The loss is reported after everything the agent did say.
                 let lost = session.queue.isEmpty ? session.lost : nil
                 if lost != nil { session.lost = nil }
-                if envelopes.isEmpty, lost == nil {
+                if messages.isEmpty, lost == nil {
                     session.draining = false
                     state.held[sessionID] = session.finishing ? nil : session
                     return nil
                 }
                 state.held[sessionID] = session
-                return Batch(session: session, envelopes: envelopes, bytes: bytes, lost: lost)
+                return Batch(session: session, messages: messages, bytes: bytes, lost: lost)
             }
             guard let batch else { return }
 
@@ -358,7 +428,7 @@ final class AgentSessionRelay: Sendable {
                 let reply = try await call(
                     .deliver(
                         sessionID: sessionID, kind: batch.session.kind, agentKey: batch.session.agentKey,
-                        envelopes: batch.envelopes, lost: batch.lost),
+                        envelopes: batch.messages.map { try $0.frame() }, lost: batch.lost),
                     to: batch.session.edge)
                 if !reply.known { failure = "its client is gone" }
             } catch {
