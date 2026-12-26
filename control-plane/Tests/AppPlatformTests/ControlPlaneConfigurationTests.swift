@@ -23,6 +23,40 @@ struct ControlPlaneConfigurationTests {
         }
     }
 
+    @Test("The database pool budget has a default and rejects values outside its range")
+    func databasePoolBudget() async throws {
+        let defaults = try await ControlPlaneConfiguration.load(environmentVariables: [:], for: .testing)
+        #expect(defaults.int(.databasePoolSize) == 16)
+        let configured = try await ControlPlaneConfiguration.load(
+            environmentVariables: ["DATABASE_POOL_SIZE": "40"], for: .testing)
+        #expect(configured.int(.databasePoolSize) == 40)
+        for value in ["0", "-1", "10001", "invalid"] {
+            do {
+                _ = try await ControlPlaneConfiguration.load(
+                    environmentVariables: ["DATABASE_POOL_SIZE": value], for: .testing)
+                Issue.record("Expected an invalid pool size to stop startup")
+            } catch {
+                #expect(String(describing: error).contains("DATABASE_POOL_SIZE"))
+            }
+        }
+    }
+
+    @Test(
+        "The pool budget is divided across event loops and never leaves a loop with one connection",
+        arguments: [
+            (poolSize: 16, eventLoops: 1, perLoop: 16, maximum: 16),
+            (poolSize: 16, eventLoops: 4, perLoop: 4, maximum: 16),
+            (poolSize: 16, eventLoops: 6, perLoop: 3, maximum: 18),
+            (poolSize: 16, eventLoops: 16, perLoop: 2, maximum: 32),
+            (poolSize: 1, eventLoops: 1, perLoop: 2, maximum: 2),
+            (poolSize: 40, eventLoops: 0, perLoop: 40, maximum: 40),
+        ])
+    func databasePoolSizing(poolSize: Int, eventLoops: Int, perLoop: Int, maximum: Int) {
+        let sizing = DatabasePoolSizing(poolSize: poolSize, eventLoopCount: eventLoops)
+        #expect(sizing.connectionsPerEventLoop == perLoop)
+        #expect(sizing.maximumConnections == maximum)
+    }
+
     @Test("Serving lock budget must be shorter than the statement budget")
     func lockBudgetPrecedesStatementBudget() async throws {
         for lock in ["5000", "6000"] {

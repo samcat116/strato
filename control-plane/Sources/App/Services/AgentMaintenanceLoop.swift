@@ -379,6 +379,39 @@ actor AgentMaintenanceLoop {
 
     private struct DivergenceClaim: Decodable { let id: UUID }
 
+    /// A VM at rest whose observed status is not the one it was asked for: no
+    /// mutation outstanding, the agent has caught up with the generation, and
+    /// the two still disagree. The age test is applied separately because it
+    /// takes a bound cutoff.
+    ///
+    /// `idx_vms_resting_divergence` is a partial index on exactly this
+    /// predicate (`AddSweepPredicateIndexes`), so the sweep reads the few
+    /// divergent rows and not the table. Postgres only uses it while the
+    /// query's clauses match the index's; change this in step with a new
+    /// index, and `SweepPredicateIndexTests` fails if they drift apart.
+    static let vmRestingDivergenceSQL = """
+        convergence_deadline IS NULL
+        AND desired_status <> 'Absent'
+        AND observed_generation >= generation
+        AND NOT (
+              (desired_status = 'Running' AND status = 'Running')
+           OR (desired_status = 'Paused' AND status = 'Paused')
+           OR (desired_status = 'Shutdown' AND status IN ('Shutdown', 'Created'))
+        )
+        """
+
+    /// The sandbox counterpart of `vmRestingDivergenceSQL`, matched by
+    /// `idx_sandboxes_resting_divergence`.
+    static let sandboxRestingDivergenceSQL = """
+        convergence_deadline IS NULL
+        AND desired_status <> 'Absent'
+        AND observed_generation >= generation
+        AND NOT (
+              (desired_status = 'Running' AND status IN ('Running', 'Exited'))
+           OR (desired_status = 'Stopped' AND status IN ('Stopped', 'Exited'))
+        )
+        """
+
     private func divergentVMRows(
         before cutoff: Date, on sql: any SQLDatabase
     ) async throws -> [DivergedWorkloadRow] {
@@ -386,15 +419,8 @@ actor AgentMaintenanceLoop {
             """
             SELECT id, name, desired_status, status, generation, observed_generation, last_error
             FROM vms
-            WHERE convergence_deadline IS NULL
-              AND desired_status <> 'Absent'
-              AND observed_generation >= generation
+            WHERE \(unsafeRaw: Self.vmRestingDivergenceSQL)
               AND COALESCE(status_changed_at, created_at, updated_at) <= \(bind: cutoff)
-              AND NOT (
-                    (desired_status = 'Running' AND status = 'Running')
-                 OR (desired_status = 'Paused' AND status = 'Paused')
-                 OR (desired_status = 'Shutdown' AND status IN ('Shutdown', 'Created'))
-              )
             """
         ).all(decoding: DivergedWorkloadRow.self)
     }
@@ -406,14 +432,8 @@ actor AgentMaintenanceLoop {
             """
             SELECT id, name, desired_status, status, generation, observed_generation, last_error
             FROM sandboxes
-            WHERE convergence_deadline IS NULL
-              AND desired_status <> 'Absent'
-              AND observed_generation >= generation
+            WHERE \(unsafeRaw: Self.sandboxRestingDivergenceSQL)
               AND COALESCE(status_changed_at, created_at, updated_at) <= \(bind: cutoff)
-              AND NOT (
-                    (desired_status = 'Running' AND status IN ('Running', 'Exited'))
-                 OR (desired_status = 'Stopped' AND status IN ('Stopped', 'Exited'))
-              )
             """
         ).all(decoding: DivergedWorkloadRow.self)
     }
@@ -426,15 +446,8 @@ actor AgentMaintenanceLoop {
             UPDATE vms SET divergence_detected_at = \(bind: now)
             WHERE id = \(bind: id)
               AND divergence_detected_at IS NULL
-              AND convergence_deadline IS NULL
-              AND desired_status <> 'Absent'
-              AND observed_generation >= generation
+              AND \(unsafeRaw: Self.vmRestingDivergenceSQL)
               AND COALESCE(status_changed_at, created_at, updated_at) <= \(bind: cutoff)
-              AND NOT (
-                    (desired_status = 'Running' AND status = 'Running')
-                 OR (desired_status = 'Paused' AND status = 'Paused')
-                 OR (desired_status = 'Shutdown' AND status IN ('Shutdown', 'Created'))
-              )
             RETURNING id
             """
         ).all(decoding: DivergenceClaim.self)
@@ -449,14 +462,8 @@ actor AgentMaintenanceLoop {
             UPDATE sandboxes SET divergence_detected_at = \(bind: now)
             WHERE id = \(bind: id)
               AND divergence_detected_at IS NULL
-              AND convergence_deadline IS NULL
-              AND desired_status <> 'Absent'
-              AND observed_generation >= generation
+              AND \(unsafeRaw: Self.sandboxRestingDivergenceSQL)
               AND COALESCE(status_changed_at, created_at, updated_at) <= \(bind: cutoff)
-              AND NOT (
-                    (desired_status = 'Running' AND status IN ('Running', 'Exited'))
-                 OR (desired_status = 'Stopped' AND status IN ('Stopped', 'Exited'))
-              )
             RETURNING id
             """
         ).all(decoding: DivergenceClaim.self)

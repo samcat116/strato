@@ -53,6 +53,7 @@ enum ControlPlaneIntKey: String, CaseIterable, Sendable {
     case observedInventoryMinimumResources = "OBSERVED_INVENTORY_MINIMUM_RESOURCES"
     case observedInventoryPercentOfPlaced = "OBSERVED_INVENTORY_PERCENT_OF_PLACED"
     case databasePort = "DATABASE_PORT"
+    case databasePoolSize = "DATABASE_POOL_SIZE"
     case databaseLockTimeoutMS = "DATABASE_LOCK_TIMEOUT_MS"
     case databaseIdleInTransactionTimeoutMS = "DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS"
     case databaseStatementTimeoutMS = "DATABASE_STATEMENT_TIMEOUT_MS"
@@ -100,6 +101,7 @@ enum ControlPlaneIntKey: String, CaseIterable, Sendable {
         case .observedInventoryMinimumResources: 3
         case .observedInventoryPercentOfPlaced: 25
         case .databasePort: 5432
+        case .databasePoolSize: DatabasePoolSizing.defaultPoolSize
         case .databaseLockTimeoutMS: 5_000
         case .databaseIdleInTransactionTimeoutMS: 60_000
         case .databaseStatementTimeoutMS: DatabaseStatementTimeout.defaultMilliseconds
@@ -148,6 +150,7 @@ enum ControlPlaneIntKey: String, CaseIterable, Sendable {
             1...65_535
         case .valkeyDatabase, .sessionValkeyDatabase:
             0...Int.max
+        case .databasePoolSize: 1...DatabasePoolSizing.maximumPoolSize
         case .databaseStatementTimeoutMS, .databaseMigrationStatementTimeoutMS, .coordinationStoreDeadlineMS,
             .databaseLockTimeoutMS, .databaseIdleInTransactionTimeoutMS:
             1...DatabaseStatementTimeout.maximumMilliseconds

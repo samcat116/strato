@@ -86,7 +86,10 @@ struct CurrentSchemaBaselineTests {
             // addresses, the STR-433 uplink settings, the STR-438 gateway state,
             // the STR-439 uplink switch moves, the STR-447 peering, the STR-448
             // network announcements, the STR-167 guest certificates, the STR-172
-            // identity daemon and the STR-457 backend delete rule.
+            // identity daemon, the STR-457 backend delete rule and the sweep
+            // predicate indexes.
+            let sweepIndexes = AddSweepPredicateIndexes()
+            try await sweepIndexes.revert(on: app.db)
             let backendCascade = RemoveBackendsWithTheirInterface()
             try await backendCascade.revert(on: app.db)
             let identityDaemon = AddVMGuestIdentityDaemon()
@@ -145,6 +148,7 @@ struct CurrentSchemaBaselineTests {
             try await guestCertificates.prepare(on: app.db)
             try await identityDaemon.prepare(on: app.db)
             try await backendCascade.prepare(on: app.db)
+            try await sweepIndexes.prepare(on: app.db)
             #expect(try await catalogMD5(on: app.db) == upgradedMD5)
             // STR-367/369 add one table (nine columns, primary key, key check,
             // due index) and three image_artifacts columns with a partial index.
@@ -172,10 +176,13 @@ struct CurrentSchemaBaselineTests {
             // STR-172 adds two vms columns.
             // STR-457 changes the delete rule of one load_balancer_backends
             // foreign key and adds nothing.
+            // The sweep predicate indexes add thirteen partial indexes: eight on
+            // convergence_deadline, three on snapshot expires_at and two for
+            // resting divergence.
             #expect(upgradedCounts.tables == 89)
             #expect(upgradedCounts.columns == 1172)
             #expect(upgradedCounts.constraints == 415)
-            #expect(upgradedCounts.indexes == 273)
+            #expect(upgradedCounts.indexes == 286)
             #expect(upgradedCounts.enums == baselineCounts.enums)
             #expect(upgradedCounts.triggers == baselineCounts.triggers + 6)
             #expect(upgradedCounts.functions == baselineCounts.functions + 4)
@@ -193,6 +200,7 @@ struct CurrentSchemaBaselineTests {
     @Test("The Apple backend constraint is the only change from the reviewed pre-Apple catalog")
     func appleBackendCatalogRoundTrip() async throws {
         try await withTestApp { app in
+            try await AddSweepPredicateIndexes().revert(on: app.db)
             try await RemoveBackendsWithTheirInterface().revert(on: app.db)
             try await AddVMGuestIdentityDaemon().revert(on: app.db)
             try await AddGuestCertificateIssuance().revert(on: app.db)
@@ -228,6 +236,7 @@ struct CurrentSchemaBaselineTests {
             // metadata, pool cleanup, and the Apple backend constraint; and the
             // STR-166 sandbox registration and STR-167 certificate columns, which it
             // never reads; and the STR-457 backend delete rule.
+            try await AddSweepPredicateIndexes().revert(on: app.db)
             try await RemoveBackendsWithTheirInterface().revert(on: app.db)
             try await AddGuestCertificateIssuance().revert(on: app.db)
             try await CreateDNSZoneSerials().revert(on: app.db)

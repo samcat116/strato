@@ -66,6 +66,18 @@ extension Application {
             database: controlPlaneConfiguration.requiredString(.databaseName),
             tls: databaseTLS
         )
+        let eventLoopCount = eventLoopGroup.makeIterator().reduce(into: 0) { count, _ in count += 1 }
+        let poolSizing = DatabasePoolSizing(
+            poolSize: controlPlaneConfiguration.int(.databasePoolSize), eventLoopCount: eventLoopCount)
+        logger.info(
+            "Database connection pool configured",
+            metadata: [
+                "requestedPoolSize": .stringConvertible(poolSizing.poolSize),
+                "eventLoops": .stringConvertible(poolSizing.eventLoopCount),
+                "connectionsPerEventLoop": .stringConvertible(poolSizing.connectionsPerEventLoop),
+                "maximumConnections": .stringConvertible(poolSizing.maximumConnections),
+            ]
+        )
         logger.info(
             "Database timeouts configured",
             metadata: [
@@ -78,7 +90,8 @@ extension Application {
         databases.use(
             statementTimeout.applying(
                 to: DatabaseConfigurationFactory.postgres(
-                    configuration: databaseConfiguration
+                    configuration: databaseConfiguration,
+                    maxConnectionsPerEventLoop: poolSizing.connectionsPerEventLoop
                 ), sessionTimeouts: sessionTimeouts
             ), as: .psql)
         return statementTimeouts
@@ -307,5 +320,10 @@ extension Application {
         migrations.add(AddVMGuestIdentityDaemon())
         // STR-457: a load balancer backend goes away with its VM interface.
         migrations.add(RemoveBackendsWithTheirInterface())
+
+        // Partial indexes for the convergence, snapshot-expiry and divergence
+        // predicates the maintenance loop evaluates every tick on every
+        // replica. Built concurrently; adds no columns.
+        migrations.add(AddSweepPredicateIndexes())
     }
 }

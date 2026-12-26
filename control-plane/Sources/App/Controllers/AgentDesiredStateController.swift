@@ -193,6 +193,20 @@ struct AgentDesiredStateController: RouteCollection {
                 return Self.notModifiedResponse(etag: etag)
             }
 
+            // The hold window ran out while we were parked, so nothing rang for
+            // this agent. Answer from the assembly this iteration already did
+            // instead of looping round to assemble again: an idle poll is the
+            // common case, and a second assembly would double the fleet's
+            // steady-state query load to confirm what the first one found. A
+            // change that lands in the instant between the last ring and now
+            // is picked up by the agent's next poll, which follows at once.
+            if clock.now >= deadline {
+                Telemetry.recordDesiredStatePoll(mode: mode, outcome: .notModified)
+                _ = try await AgentProtocolSession.load(
+                    agentID: agentRow.requireID(), sessionID: sessionID, on: req.db)
+                return Self.notModifiedResponse(etag: etag)
+            }
+
             // The client hung up while we were parked. Re-assembling for a
             // response nobody will read would spend a database round trip per
             // abandoned poll, which on a reconnecting fleet is exactly when the
