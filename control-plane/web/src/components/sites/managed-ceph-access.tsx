@@ -19,6 +19,7 @@ export function ManagedCephAccessPanel({
   siteId,
   project,
   hasPool,
+  replicaCount,
   picker,
   onClose,
 }: {
@@ -26,6 +27,8 @@ export function ManagedCephAccessPanel({
   project: { id: string; name: string } | undefined;
   /** Whether the cluster can hold volumes. */
   hasPool: boolean;
+  /** How many copies it keeps, each on another host. */
+  replicaCount: number;
   /** Chooses the project, or says why there is none to choose. */
   picker: ReactNode;
   onClose: () => void;
@@ -94,7 +97,7 @@ export function ManagedCephAccessPanel({
           <div className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">
             {hasPool
               ? `${project.name} has no access yet.`
-              : "Projects can get access once three hosts have a disk in the cluster."}
+              : `Projects can get access once ${replicaCount === 1 ? "a host has" : "three hosts have"} a disk in the cluster.`}
           </div>
         )}
       </div>

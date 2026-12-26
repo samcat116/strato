@@ -10,8 +10,9 @@ needs. A site gets its cluster in one of two ways:
   keyring. Strato's hosts are then only clients of it. One of them looks at its
   health and usage every minute.
 
-A cluster needs **three hosts with at least one spare disk each**. Every volume is
-kept three times, on different hosts, so one host can fail without anyone noticing.
+A cluster should have **three hosts with at least one spare disk each**. Every volume is
+then kept three times, on different hosts, so one host can fail without anyone noticing.
+With fewer hosts, a cluster can [keep a single copy](#start-with-one-host) at first.
 
 ## Prepare the hosts
 
@@ -72,6 +73,27 @@ If creating it fails, the reason is in `management.conditions.degraded`, and the
 storage controller tries again every five minutes after removing what the failed
 attempt left. Until the cluster exists you can also hand the job to another host.
 
+### Start with one host
+
+Under **Copies of everything** choose **One, without protection**, or send
+`{"replicaCount": 1}`. One host with one disk is then enough. **A disk that breaks takes
+the volumes of all projects with it**, not only those that were on it, because Ceph spreads
+each volume over all disks. Back up what you can't lose.
+
+Ceph can't replace what it has only once. So Strato doesn't give up a disk or a host that
+is down in such a cluster, and Ceph can't be [upgraded](#upgrade-ceph) while there is only
+one host.
+
+Once three hosts have a disk with enough room, choose **Keep Three Copies** in the site's
+Ceph Storage dialog, or:
+
+```bash
+curl -X PUT "$STRATO/api/sites/$SITE/ceph-cluster/replica-count" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"replicaCount": 3}'
+```
+
+Ceph makes the copies while the volumes stay in use. A cluster can't go back to one copy.
+
 ## Give it disks
 
 Ceph takes only disks that you mark for it, under **Storage → Devices** or
@@ -86,8 +108,8 @@ Once a disk holds data, it can't be unmarked, but it can be
 Every disk's daemon uses about 4 GiB of the host's memory. Strato doesn't count that when
 it places VMs, so leave room for it.
 
-When three hosts have a disk, Strato creates the pool `strato`, which holds the
-volumes of all projects.
+When three hosts have a disk, or one in a cluster with a single copy, Strato creates the
+pool `strato`, which holds the volumes of all projects.
 
 ## Give projects access
 
@@ -116,7 +138,7 @@ daemons use the newer keys. [More about it](/architecture/distributed-storage#wh
 ## How full it is
 
 The dialog shows the space on all disks, and how much more volumes can hold. That is
-about a third of it, because of the three copies. Quotas are separate: they count the
+about a third of it with three copies. Quotas are separate: they count the
 size that volumes were given and not what they use.
 
 | How full | What happens |

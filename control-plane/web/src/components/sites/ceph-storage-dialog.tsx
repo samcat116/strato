@@ -526,6 +526,7 @@ function CephStorageDialogEditor({
                 siteId={site.id}
                 project={projectsError ? undefined : project}
                 hasPool={!!cluster.management.pool}
+                replicaCount={cluster.management.replicaCount}
                 picker={projectsError || projectPicker}
                 onClose={() => handleOpenChange(false)}
               />

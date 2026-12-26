@@ -55,6 +55,7 @@ export type CephClusterOperation =
   | { kind: "keepHost"; agentId: string }
   | { kind: "removeDisk"; osdId: number; isReplaced: boolean }
   | { kind: "keepDisk"; osdId: number }
+  | { kind: "keepThreeCopies" }
   | { kind: "upgrade"; containerImage: string }
   | { kind: "stopUpgrade" };
 
@@ -71,6 +72,8 @@ export function useCephClusterOperation(siteId: string) {
           return sitesApi.removeCephDisk(siteId, operation.osdId, operation.isReplaced);
         case "keepDisk":
           return sitesApi.keepCephDisk(siteId, operation.osdId);
+        case "keepThreeCopies":
+          return sitesApi.updateCephReplicaCount(siteId, 3);
         case "upgrade":
           return sitesApi.upgradeCephCluster(siteId, operation.containerImage);
         case "stopUpgrade":

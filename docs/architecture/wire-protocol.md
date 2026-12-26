@@ -81,7 +81,7 @@ hosts of a peered site, and `network/bgp-site-v1` (STR-448) says it announces th
 site's addresses and `announced_networks` upstream at a BGP site. A host whose
 agent lacks the one that its site needs can't join the site through the API, and
 is never a gateway host there.
-`storage/ceph-cluster-v3` (STR-157, STR-158, STR-159) says the agent takes part in the Ceph
+`storage/ceph-cluster-v4` (STR-157, STR-158, STR-159) says the agent takes part in the Ceph
 cluster that Strato runs at its site: it follows `ceph_cluster`, reports the same
 field, and may report the `ceph_cluster` dependency with its `ceph_cluster_host`
 capability. Version 2 added hosts, disks and projects, and version 3 taking disks and

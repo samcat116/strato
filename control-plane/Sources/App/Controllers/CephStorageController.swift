@@ -287,6 +287,7 @@ struct CephStorageController: RouteCollection {
         cluster.delete("hosts", ":agentId", use: removeHost)
         cluster.put("osds", ":osdId", use: keepOSD)
         cluster.delete("osds", ":osdId", use: removeOSD)
+        cluster.put("replica-count", use: updateReplicaCount)
         cluster.put("upgrade", use: startUpgrade)
         cluster.delete("upgrade", use: stopUpgrade)
 
@@ -374,6 +375,13 @@ struct CephStorageController: RouteCollection {
         let id = try osdID(req)
         return try await operate(req) { cluster, db in
             try await ManagedCephCluster.keepOSD(id, in: cluster, on: db)
+        }
+    }
+
+    func updateReplicaCount(req: Request) async throws -> Response {
+        let input = try req.content.decodeValidated(UpdateCephReplicaCountRequest.self)
+        return try await operate(req) { cluster, db in
+            try await ManagedCephCluster.setReplicaCount(input.replicaCount, of: cluster, on: db)
         }
     }
 
@@ -588,10 +596,11 @@ struct CephStorageController: RouteCollection {
                     return (CephProjectAccessResponse(from: existing, pool: pool, cluster: cluster), false)
                 }
                 guard cluster.plan?.hasPool == true else {
+                    let hosts = cluster.plan?.replicaCount ?? CephClusterPlan.defaultReplicaCount
                     throw Abort(
                         .conflict,
-                        reason: "The cluster can't hold volumes yet. It needs a disk on each of "
-                            + "\(CephClusterPlan.replicaCount) hosts")
+                        reason: "The cluster can't hold volumes yet. It needs a disk "
+                            + (hosts == 1 ? "first" : "on each of \(hosts) hosts"))
                 }
                 let clientName = ManagedCephCluster.newClientName()
                 let namespace = ManagedCephCluster.namespace(of: projectID)

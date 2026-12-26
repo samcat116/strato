@@ -48,9 +48,15 @@ struct CephClusterPlan: Codable, Equatable, Sendable {
     static let poolName = "strato"
     /// Every copy goes to another host. With three, one host can fail and Ceph
     /// still takes writes.
-    static let replicaCount = 3
+    static let defaultReplicaCount = 3
+    /// One is for a site that has too few hosts, and can become three later. Two
+    /// aren't offered: Ceph takes writes while one of them is away, and then can
+    /// lose what only the other one had.
+    static let replicaCounts: Set = [1, defaultReplicaCount]
     static let monitorCount = 3
 
+    /// How many copies of everything Ceph keeps.
+    var replicaCount = Self.defaultReplicaCount
     var hosts: [Host] = []
     var hasPool = false
     var clients: [Client] = []
@@ -119,7 +125,7 @@ struct CephClusterPlan: Codable, Equatable, Sendable {
         for index in next.hosts.indices { next.hosts[index].runsMonitor = chosen.contains(next.hosts[index].agentID) }
         next.hosts.sort { $0.hostname < $1.hostname }
 
-        if next.hosts.count(where: { !$0.devicePaths.isEmpty }) >= Self.replicaCount { next.hasPool = true }
+        if next.hosts.count(where: { !$0.devicePaths.isEmpty }) >= replicaCount { next.hasPool = true }
         return next
     }
 
@@ -132,9 +138,12 @@ struct CephClusterPlan: Codable, Equatable, Sendable {
 }
 
 extension CephClusterPlan {
-    /// Also reads a plan from before hosts and disks could leave.
+    /// Also reads a plan from before hosts and disks could leave, and before there
+    /// was a choice of copies.
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        replicaCount =
+            try container.decodeIfPresent(Int.self, forKey: .replicaCount) ?? Self.defaultReplicaCount
         hosts = try container.decode([Host].self, forKey: .hosts)
         hasPool = try container.decode(Bool.self, forKey: .hasPool)
         clients = try container.decode([Client].self, forKey: .clients)

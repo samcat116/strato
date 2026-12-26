@@ -54,12 +54,12 @@ struct ManagedCephOperationsTests {
 
     /// Hosts with one disk each, which Ceph has taken.
     private func withCluster(
-        _ names: [String] = ["a", "b", "c", "d"], _ test: (Cluster) async throws -> Void
+        _ names: [String] = ["a", "b", "c", "d"], copies: Int? = nil, _ test: (Cluster) async throws -> Void
     ) async throws {
         try await withManagedCephFixture { fixture in
             var hosts: [String: UUID] = [:]
             for name in names { hosts[name] = try await fixture.addAgent(name) }
-            let controller = try await fixture.createWithMembers(hosts)
+            let controller = try await fixture.createWithMembers(hosts, copies: copies)
             for (name, agent) in hosts { try await fixture.addDisk("disk-\(name)", to: agent) }
             try await fixture.reportController(controller, name: "a", osds: osds(names))
             try await test(Cluster(fixture: fixture, hosts: hosts, controller: controller))
@@ -307,6 +307,86 @@ struct ManagedCephOperationsTests {
 
     // MARK: Upgrades
 
+    // MARK: Copies
+
+    @Test("One host with a disk is enough for a single copy, and the cluster says what that means")
+    func singleCopy() async throws {
+        try await withManagedCephFixture { fixture in
+            #expect(try await fixture.create(copies: 2).status == .badRequest)
+            let host = try await fixture.addAgent("a")
+            _ = try await fixture.createWithMembers(["a": host], copies: 1)
+            var management = try #require(try await fixture.current().management)
+            #expect(management.replicaCount == 1)
+            #expect(management.notices.contains { $0.contains("once a host has a disk") })
+            #expect(management.notices.contains { $0.contains("one copy of everything") })
+            #expect(try await fixture.grant(fixture.project.requireID()).status == .conflict)
+
+            try await fixture.addDisk("disk-a", to: host)
+            let desired = try #require(try await fixture.desired(host))
+            #expect(desired.controller.pool == DesiredCephPool(name: "strato", replicaCount: 1))
+            try await fixture.reportController(host, name: "a", osds: osds(["a"]))
+            management = try #require(try await fixture.current().management)
+            #expect(management.pool?.replicaCount == 1)
+            #expect(try await fixture.grant(fixture.project.requireID()).status == .ok)
+        }
+    }
+
+    @Test("The only copy isn't written off, and a disk that works is emptied only onto another one")
+    func onlyCopy() async throws {
+        try await withCluster(["a", "b"], copies: 1) { cluster in
+            let fixture = cluster.fixture
+            try await cluster.report(osds(["a", "b"], down: "b"))
+            #expect(try reason(await fixture.send(.DELETE, fixture.path("/osds/1"))).contains("one copy"))
+            #expect(try reason(await fixture.send(.DELETE, fixture.path("/osds/1?replace=true"))).contains("one copy"))
+            #expect(try reason(await fixture.send(.DELETE, fixture.path("/osds/0"))).contains("no other copy"))
+            try await fixture.setOnline(false, agent: cluster.hosts["b"]!)
+            let lost = try await fixture.send(.DELETE, fixture.path("/hosts/\(cluster.hosts["b"]!)?lost=true"))
+            #expect(try reason(lost).contains("one copy"))
+
+            try await fixture.setOnline(true, agent: cluster.hosts["b"]!)
+            try await cluster.report(osds(["a", "b"]))
+            #expect(try await fixture.send(.DELETE, fixture.path("/osds/1")).status == .accepted)
+        }
+    }
+
+    @Test("One copy becomes three when three hosts have room, and not the other way round")
+    func moreCopiesThroughAPI() async throws {
+        try await withCluster(["a", "b", "c"], copies: 1) { cluster in
+            let fixture = cluster.fixture
+            func set(_ count: Int, token: String? = nil) async throws -> TestingHTTPResponse {
+                try await fixture.send(
+                    .PUT, fixture.path("/replica-count"), body: UpdateCephReplicaCountRequest(replicaCount: count),
+                    token: token)
+            }
+            let before = try await cluster.desired().generation
+            #expect(try await set(2).status == .badRequest)
+            #expect(try await set(3, token: fixture.memberToken).status != .accepted)
+            try await cluster.report(osds(["a", "b", "c"], down: "c"))
+            #expect(try reason(await set(3)).contains("3 hosts"))
+            // 1200 in all, and no host holds that much.
+            try await cluster.report(osds(["a", "b", "c"], used: 400))
+            #expect(try reason(await set(3)).contains("room"))
+            #expect(try await cluster.desired().generation == before)
+
+            try await cluster.report(osds(["a", "b", "c"]))
+            #expect(try await set(1).status == .accepted)
+            #expect(try await cluster.desired().generation == before)
+            #expect(try await set(3).status == .accepted)
+            let desired = try await cluster.desired()
+            #expect(desired.generation == before + 1)
+            #expect(desired.controller.pool.replicaCount == 3)
+            #expect(try await cluster.management().replicaCount == 3)
+            #expect(try reason(await set(1)).contains("fewer"))
+        }
+    }
+
+    @Test("A plan from before there was a choice keeps three copies")
+    func olderPlan() throws {
+        let plan = try JSONDecoder().decode(
+            CephClusterPlan.self, from: Data(#"{"hosts": [], "hasPool": true, "clients": []}"#.utf8))
+        #expect(plan.replicaCount == 3)
+    }
+
     @Test("An upgrade shows how far it is, and the cluster keeps the new image once it is done")
     func upgrade() async throws {
         try await withCluster { cluster in
@@ -405,25 +485,39 @@ struct CephClusterRoomTests {
         return CephClusterContents(osds: osds, pool: nil, clients: [])
     }
 
+    private let pooled = CephClusterPlan(hasPool: true)
+
     @Test("A second disk of the same host takes over what the first one held")
     func sameHost() {
         let cluster = contents([[1000, 1000], [1000, 1000], [1000, 1000]], used: 400)
-        #expect(cluster.hasRoom(without: [0], needsPool: true))
+        #expect(cluster.hasRoom(without: [0], for: pooled))
         #expect(
-            !contents([[1000, 1000], [1000, 1000], [1000, 1000]], used: 430).hasRoom(without: [0], needsPool: true))
+            !contents([[1000, 1000], [1000, 1000], [1000, 1000]], used: 430).hasRoom(without: [0], for: pooled))
     }
 
     @Test("A large host can't hold two copies of the same data")
     func largeHost() {
         // 1500 used. Each host holds at most 500 of it, and the small one only 425.
         let cluster = contents([[500], [9000], [9000]], used: 500)
-        #expect(!cluster.hasRoom(without: [], needsPool: true))
-        #expect(contents([[600], [9000], [9000]], used: 500).hasRoom(without: [], needsPool: true))
+        #expect(!cluster.hasRoom(without: [], for: pooled))
+        #expect(contents([[600], [9000], [9000]], used: 500).hasRoom(without: [], for: pooled))
+    }
+
+    @Test("More copies need a host for each, with room for all data")
+    func moreCopies() {
+        let single = CephClusterPlan(replicaCount: 1, hasPool: true)
+        // 600 used, all of it once.
+        let cluster = contents([[1000], [1000], [1000]], used: 200)
+        #expect(cluster.hasRoom(without: [], for: single, copies: 3))
+        #expect(cluster.hasRoom(without: [0], for: single))
+        #expect(!contents([[1000], [1000], [600]], used: 200).hasRoom(without: [], for: single, copies: 3))
+        #expect(!contents([[1000], [1000]], used: 200).hasRoom(without: [], for: single, copies: 3))
+        #expect(!contents([[1000]], used: 200).hasRoom(without: [0], for: single))
     }
 
     @Test("Without a pool, any disk may go")
     func noPool() {
-        #expect(contents([[1000]], used: 0).hasRoom(without: [0], needsPool: false))
-        #expect(!contents([[1000]], used: 0).hasRoom(without: [0], needsPool: true))
+        #expect(contents([[1000]], used: 0).hasRoom(without: [0], for: CephClusterPlan()))
+        #expect(!contents([[1000]], used: 0).hasRoom(without: [0], for: pooled))
     }
 }

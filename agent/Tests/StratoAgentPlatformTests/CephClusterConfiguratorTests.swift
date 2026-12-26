@@ -29,14 +29,14 @@ struct CephClusterConfiguratorTests {
     /// Lets the reconciler look twice: what the first pass starts, the second one
     /// finds running.
     private func apply(
-        generation: Int64 = 1, hosts: [DesiredCephHost], pool: Bool = true, clients: [DesiredCephClient] = [],
-        to reconciler: CephClusterReconciler
+        generation: Int64 = 1, hosts: [DesiredCephHost], pool: Bool = true, copies: Int64 = 3,
+        clients: [DesiredCephClient] = [], to reconciler: CephClusterReconciler
     ) async throws -> ObservedCephCluster {
         let desired = DesiredCephCluster(
             clusterId: clusterID, fsid: fsid, generation: generation, orchestratorKey: FakeCeph.key,
             controller: DesiredCephController(
                 containerImage: "ceph:v20", needsBootstrap: false, hosts: hosts,
-                pool: pool ? DesiredCephPool(name: "strato", replicaCount: 3) : nil, clients: clients))
+                pool: pool ? DesiredCephPool(name: "strato", replicaCount: copies) : nil, clients: clients))
         for _ in 1...2 {
             await reconciler.apply(desired)
             await reconciler.settle()
@@ -147,6 +147,62 @@ struct CephClusterConfiguratorTests {
         #expect(ceph.hosts.first { $0.name == "node-2" }?.labels == [])
         #expect(ceph.pools.isEmpty)
         #expect(observed.observedGeneration == 1)
+    }
+
+    @Test("One host is enough for a single copy, and Ceph's own pool gets no more either")
+    func singleCopy() async throws {
+        let reconciler = reconciler
+        let observed = try await apply(hosts: [node(1)], copies: 1, clients: [project], to: reconciler)
+        // The default comes before the disk, with which Ceph makes its pool.
+        #expect(
+            ceph.changes.prefix(5) == [
+                "config set global osd_pool_default_size 1", "osd on node-1", "osd pool create strato --bulk --size 1",
+                "pool init strato", "health mute POOL_NO_REDUNDANCY --sticky",
+            ])
+        #expect(observed.optionalLastError == nil)
+        #expect(observed.optionalPhase == nil)
+        #expect(observed.observedGeneration == 1)
+        #expect(observed.controller.clients.values == ["client.strato-p1"])
+
+        ceph.changes = []
+        clock.advance(by: .seconds(601))
+        _ = try await apply(hosts: [node(1)], copies: 1, clients: [project], to: reconciler)
+        #expect(ceph.changes.isEmpty)
+
+        // An upgrade makes Ceph forget what was silenced.
+        ceph.mutes.removeAll { $0 == "POOL_NO_REDUNDANCY" }
+        ceph.warnings = ["POOL_NO_REDUNDANCY"]
+        clock.advance(by: .seconds(31))
+        _ = try await apply(hosts: [node(1)], copies: 1, clients: [project], to: reconciler)
+        #expect(ceph.changes == ["health mute POOL_NO_REDUNDANCY --sticky"])
+    }
+
+    @Test("One copy becomes three once three hosts have disks, and never the other way round")
+    func moreCopies() async throws {
+        let reconciler = reconciler
+        _ = try await apply(hosts: [node(1)], copies: 1, to: reconciler)
+        ceph.pools[".mgr"] = true
+        ceph.sizes[".mgr"] = 1
+        ceph.slow = ["node-3"]
+        let hosts = [node(1), node(2), node(3)]
+        var observed = try await apply(generation: 2, hosts: hosts, copies: 3, clients: [project], to: reconciler)
+        #expect(observed.phase == "waiting for disks on 3 hosts")
+        #expect(observed.observedGeneration == 1)
+        #expect(ceph.sizes == ["strato": 1, ".mgr": 1])
+        #expect(ceph.mutes.contains("POOL_NO_REDUNDANCY"))
+        // Projects needn't wait for it.
+        #expect(observed.controller.clients.values == ["client.strato-p1"])
+
+        ceph.slow = []
+        observed = try await apply(generation: 2, hosts: hosts, copies: 3, clients: [project], to: reconciler)
+        #expect(observed.optionalPhase == nil)
+        #expect(observed.observedGeneration == 2)
+        #expect(ceph.sizes == ["strato": 3, ".mgr": 3])
+        #expect(ceph.defaultSize == 3)
+        #expect(!ceph.mutes.contains("POOL_NO_REDUNDANCY"))
+
+        _ = try await apply(generation: 3, hosts: hosts, copies: 1, clients: [project], to: reconciler)
+        #expect(ceph.sizes == ["strato": 3, ".mgr": 3])
     }
 
     @Test("Only Strato's own identities are taken away, and a changed key is replaced")

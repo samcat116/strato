@@ -296,6 +296,13 @@ access changes. Only a different plan gives the cluster a new generation.
 - **The pool** `strato` is created once three hosts have a disk, with three copies on
   different hosts. Fewer hosts couldn't take any writes. All projects share it, each
   in a namespace of its own.
+- **A single copy** (`replicaCount` 1) is for a site that starts with one host, and is
+  chosen when the cluster is created. The storage controller lowers Ceph's
+  `osd_pool_default_size` before the first disk joins, because Ceph then makes its own
+  pool `.mgr` with that many copies. It mutes `POOL_NO_REDUNDANCY`, and the site says the
+  same as a notice. Strato refuses to write off a disk or host that is down, as nothing
+  could replace its data. Three copies later are a `ceph osd pool set … size 3` for both
+  pools, once three hosts have room. Two aren't offered, and there is no way back.
 - **Projects**: the control plane makes each key, stores it encrypted, and sends it to
   the storage controller, which imports it. Volumes are refused until the storage
   controller reports the identity by name. That doesn't depend on the generation, so
@@ -648,7 +655,8 @@ path is where all the value is.
   natural DR follow-up; decide it separately.
 - **The `local` pool stays the default and stays supported.** Sites below
   roughly three nodes with real disks cannot run Ceph well, and that is a
-  permanent product boundary rather than a gap to close.
+  permanent product boundary rather than a gap to close. An operator who accepts
+  the risk can still start with a single copy.
 - **macOS agents stay local.** Firecracker is included via krbd; macOS is
   not.
 - This is a quarters-not-weeks effort, and phase 4 hands us an ongoing
