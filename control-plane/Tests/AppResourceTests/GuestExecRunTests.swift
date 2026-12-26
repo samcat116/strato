@@ -286,6 +286,26 @@ struct GuestExecRunTests {
         }
     }
 
+    @Test("A command that never reached its agent did not start, even if the agent was lost first")
+    func losesAgentBeforeStartFails() async throws {
+        try await withExecReplicas { replicas in
+            let (arrivals, arrival) = AsyncStream.makeStream(of: Void.self)
+            await replicas.holder.replicaBridge.setPeerHandler(topic: AgentSessionRelay.topic) { _, _ in
+                arrival.yield()
+                try await Task.sleep(for: .seconds(1))
+                throw AgentSessionRelay.RelayError.agentNotConnected
+            }
+            async let response = run(in: replicas)
+            for await _ in arrivals { break }
+            await replicas.edge.guestExecSessionManager.closeAllSessions(
+                forAgent: replicas.fixture.agentKey, reason: "agent lost", includingRelayed: true)
+            #expect(try await response.status == .badGateway)
+            let reason = try await response.content.decode(Failure.self).reason
+            #expect(reason.contains("did not start"))
+            #expect(try await activityLeases(on: replicas.edge.db) == 0)
+        }
+    }
+
     private enum Loss: CaseIterable { case refused, lostBeforeStart, lostAfterStart }
 
     @Test("A failure says whether the command may have run", arguments: Loss.allCases)

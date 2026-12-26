@@ -676,13 +676,15 @@ final class GuestExecSessionManager: @unchecked Sendable {
 
         // Another replica can take seconds to confirm the start. The command may
         // run by then, so its time limit doesn't wait for that.
-        let start = Task {
+        let start = Task { () -> (any Error)? in
             do {
                 // The stop below is normally there a second earlier.
                 try await sendExecStart(
                     for: pending, outputLimit: outputLimit, stopAfter: timeout + .seconds(1))
+                return nil
             } catch {
                 capture.finish(.startFailed(error))
+                return error
             }
         }
 
@@ -730,7 +732,9 @@ final class GuestExecSessionManager: @unchecked Sendable {
             case .lost(let reason):
                 // If the start fails, `sendExecStart` still frees the sandbox in
                 // the database, which must not happen after the answer.
-                await start.value
+                if let error = await start.value, AgentSessionRelay.neverReachedAgent(error) {
+                    throw RunError.notStarted(reason: error.localizedDescription)
+                }
                 if stopping, started, inputFailure == nil { return RunResult(output: capture.output, exitCode: nil) }
                 throw RunError.interrupted(reason: reason)
             case .stopDue:
@@ -742,7 +746,7 @@ final class GuestExecSessionManager: @unchecked Sendable {
                 grace = Task {
                     try await Task.sleep(for: Self.runStopGrace)
                     // Whether the command can have run depends on the start.
-                    await start.value
+                    _ = await start.value
                     capture.stopWaiting()
                 }
             }
