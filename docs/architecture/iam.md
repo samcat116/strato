@@ -880,8 +880,10 @@ service account the caller can't read is left out. A directly registered workloa
 is no node of the tree and has no read action, so the organization's policy readers
 see every one registered for it. A role outside the
 organization is listed without the name of what it is on.
-Authored policies that name an identity count as access too, and those that name
-nobody are listed in `openPolicies`, since any identity may match them.
+Authored policies that name an identity count as access too, without their name when
+the caller can't read them. Policies that name nobody are listed in `openPolicies`,
+since any identity may match them, but only those the caller can read: one of another
+organization that lets everyone in there is not reported.
 
 A guest belongs to the organization its project is in now
 (`WorkloadRegistration.currentOrganizationID`). The row's `organization_id` is from

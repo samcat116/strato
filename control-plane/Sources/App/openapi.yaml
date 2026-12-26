@@ -20084,14 +20084,15 @@ components:
             role. A condition in the policy can still rule it out.
           items:
             type: object
-            required: [id]
+            description: >-
+              Empty for a policy that the caller can't read, such as one of another
+              organization.
             properties:
               id:
                 type: string
                 format: uuid
               name:
                 type: string
-                description: Absent for a policy of another organization.
         spiffeIds:
           type: array
           description: >-
@@ -20145,9 +20146,10 @@ components:
         openPolicies:
           type: array
           description: >-
-            Names of the organization's enabled policies that permit something
-            without naming who. Any identity may have more access through them than
-            `roles` and `policies` say.
+            Names of the enabled policies here that permit something without naming
+            who, as far as the caller can read them. Any identity may have more
+            access through them than `roles` and `policies` say. Policies of other
+            organizations that let everyone in are not reported.
           items:
             type: string
 

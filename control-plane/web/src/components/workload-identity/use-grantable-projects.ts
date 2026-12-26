@@ -1,14 +1,13 @@
 import { usePermissions } from "@/lib/hooks";
-import type { Project } from "@/lib/api/projects";
 
-/** The projects whose roles the viewer may give out. Someone can hold that on one alone. */
-export function useGrantableProjects(projects: Project[]): Project[] {
+/** Which of these projects the viewer may give out roles on. That can be one alone. */
+export function useGrantableProjects(projectIds: string[]): Set<string> {
   const { permissions } = usePermissions(
-    projects.map(({ id }) => ({
+    [...new Set(projectIds)].map((id) => ({
       key: id,
       action: "iam:setPolicy",
       node: { type: "project" as const, id },
     }))
   );
-  return projects.filter(({ id }) => permissions[id]);
+  return new Set(projectIds.filter((id) => permissions[id]));
 }

@@ -40,7 +40,9 @@ export function WorkloadIdentityPageContent() {
       : []
   );
 
-  const grantable = useGrantableProjects(permissions.read ? (projects.data ?? []) : []);
+  const readable = permissions.read ? (projects.data ?? []) : [];
+  const grantableIds = useGrantableProjects(readable.map((project) => project.id));
+  const grantable = readable.filter((project) => grantableIds.has(project.id));
 
   if (isOrgLoading || isLoading) return <PageLoading />;
   if (!currentOrg) return <NoOrganizationSelected />;

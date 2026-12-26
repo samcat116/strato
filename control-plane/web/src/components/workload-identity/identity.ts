@@ -39,7 +39,7 @@ export function roleLabel(name: string): string {
 
 /** "Policy deploy-vms", for access that takes no role. */
 export function policyText({ name }: WorkloadIdentity["policies"][number]): string {
-  return `Policy ${name ?? "of another organization"}`;
+  return name ? `Policy ${name}` : "A policy you can't read";
 }
 
 export function roleText(role: WorkloadIdentityRole): string {

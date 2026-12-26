@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkloadIdentity } from "@/types/api";
 import { ApiError } from "@/lib/api/client";
@@ -26,7 +27,6 @@ const projects = vi.hoisted(() => [
 const accounts = vi.hoisted(() => ({
   create: vi.fn(),
   createRegistration: vi.fn(),
-  list: vi.fn(),
   listRegistrations: vi.fn(),
   setProjectRole: vi.fn(),
 }));
@@ -128,6 +128,18 @@ function renderPage() {
   );
 }
 
+/** Fills in and submits the dialog that connects a workload. */
+async function connect(): Promise<HTMLElement> {
+  fireEvent.click(await screen.findByRole("button", { name: "Connect a Workload" }));
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "nightly" } });
+  fireEvent.change(screen.getByLabelText("SPIFFE ID"), {
+    target: { value: "spiffe://example.org/ci" },
+  });
+  const submit = screen.getByRole("button", { name: "Connect Workload" });
+  fireEvent.click(submit);
+  return submit;
+}
+
 const details = () => within(screen.getByRole("complementary", { name: "Identity details" }));
 
 describe("the Workload Identity page", () => {
@@ -191,10 +203,7 @@ describe("the Workload Identity page", () => {
     accounts.listRegistrations.mockResolvedValue([]);
     accounts.setProjectRole.mockResolvedValue({});
     renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: "Connect a Workload" }));
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "nightly" } });
-    fireEvent.change(screen.getByLabelText("SPIFFE ID"), { target: { value: "spiffe://example.org/ci" } });
-    fireEvent.click(screen.getByRole("button", { name: "Connect Workload" }));
+    await connect();
 
     expect(await screen.findByText(/exists, but nothing can use it yet/)).toBeInTheDocument();
     expect(accounts.setProjectRole).not.toHaveBeenCalled();
@@ -207,36 +216,53 @@ describe("the Workload Identity page", () => {
     expect(accounts.createRegistration).toHaveBeenCalledTimes(2);
   });
 
-  it("finds what an unanswered request already made instead of making it again", async () => {
-    const made = { id: "account-1", name: "nightly", projectRoles: [] };
-    accounts.create.mockRejectedValueOnce(new TypeError("Failed to fetch"));
-    accounts.list.mockResolvedValue([made]);
-    accounts.listRegistrations.mockResolvedValueOnce([]);
-    accounts.createRegistration.mockRejectedValueOnce(new ApiError(504, "Gateway timeout"));
+  it("doesn't take over an account that an unanswered request may have made", async () => {
+    accounts.create
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockRejectedValueOnce(new ApiError(409, "already exists"));
+    const error = vi.spyOn(toast, "error");
+    renderPage();
+    const submit = await connect();
+    await waitFor(() => expect(error).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
+
+    await waitFor(() =>
+      expect(error).toHaveBeenLastCalledWith(expect.stringContaining("maybe from your last try"))
+    );
+    expect(accounts.createRegistration).not.toHaveBeenCalled();
+    expect(accounts.setProjectRole).not.toHaveBeenCalled();
+  });
+
+  it("goes on when an unanswered request already added the SPIFFE ID", async () => {
+    accounts.create.mockResolvedValue({ id: "account-1", name: "nightly" });
+    accounts.createRegistration
+      .mockRejectedValueOnce(new ApiError(504, "Gateway timeout"))
+      .mockRejectedValueOnce(new ApiError(409, "already registered"));
+    accounts.listRegistrations.mockResolvedValue([{ spiffeId: "spiffe://example.org/ci" }]);
     accounts.setProjectRole.mockResolvedValue({});
     renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: "Connect a Workload" }));
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "nightly" } });
-    fireEvent.change(screen.getByLabelText("SPIFFE ID"), {
-      target: { value: "spiffe://example.org/ci" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Connect Workload" }));
-    await waitFor(() => expect(accounts.create).toHaveBeenCalledTimes(1));
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Connect Workload" })).toBeEnabled()
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Connect Workload" }));
+    await connect();
     const again = await screen.findByRole("button", { name: "Try Again" });
     await waitFor(() => expect(again).toBeEnabled());
-    accounts.listRegistrations.mockResolvedValue([{ spiffeId: "spiffe://example.org/ci" }]);
     fireEvent.click(again);
 
     await waitFor(() =>
       expect(accounts.setProjectRole).toHaveBeenCalledWith("account-1", "viewer")
     );
-    expect(accounts.create).toHaveBeenCalledTimes(1);
-    expect(accounts.createRegistration).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a role changeable on a project that the viewer can't read", async () => {
+    state.grantable = ["project-9"];
+    state.identities = [
+      identity("runner", {
+        projectId: "project-9",
+        projectName: "hidden",
+        roles: [{ ...viewer, nodeId: "project-9", nodeName: "hidden" }],
+      }),
+    ];
+    renderPage();
+    expect(await screen.findByLabelText("Role on hidden")).toBeInTheDocument();
   });
 
   it("offers a role to an outside workload on the one project the viewer manages", async () => {
@@ -261,6 +287,6 @@ describe("the Workload Identity page", () => {
     renderPage();
     expect(await screen.findByRole("link", { name: "anyone-reads" })).toBeInTheDocument();
     expect(details().getByText("Policy deploy-vms")).toBeInTheDocument();
-    expect(details().queryByText(/^Nothing\./)).not.toBeInTheDocument();
+    expect(details().queryByText(/^No role here/)).not.toBeInTheDocument();
   });
 });

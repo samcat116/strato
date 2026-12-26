@@ -290,6 +290,26 @@ struct OrganizationWorkloadIdentityTests {
             #expect(page.items.first?.policies.map(\.name) == ["named-vm"])
             #expect(page.counts.idle == 1)
             #expect(page.openPolicies == ["anyone", "machines"])
+
+            // Another organization's policy counts, but isn't named, and one that
+            // lets everyone in there isn't mentioned.
+            let other = try await f.builder.createOrganization(name: "Contoso")
+            let otherID = try other.requireID()
+            for (name, principal) in [
+                ("theirs", "principal == Workload::\"\(named.principal.uuidString.lowercased())\""),
+                ("their-door", "principal"),
+            ] {
+                try await IAMPolicy(
+                    name: name, ownerType: .organization, ownerID: otherID,
+                    cedarText:
+                        "permit(\(principal), action, resource in Organization::\"\(otherID.uuidString.lowercased())\");",
+                    effect: .permit, enabled: true
+                ).save(on: f.app.db)
+            }
+            let again = try await f.identities()
+            #expect(again.items.first?.policies.map(\.name) == ["named-vm", nil])
+            #expect(again.items.first?.policies.last?.id == nil)
+            #expect(again.openPolicies == ["anyone", "machines"])
         }
     }
 

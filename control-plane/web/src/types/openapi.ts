@@ -11079,8 +11079,7 @@ export interface components {
             /** @description Enabled policies that permit it something by naming it, which takes no role. A condition in the policy can still rule it out. */
             policies: {
                 /** Format: uuid */
-                id: string;
-                /** @description Absent for a policy of another organization. */
+                id?: string;
                 name?: string;
             }[];
             /** @description The names it signs in to Strato with. A service account can have several, or none, in which case nothing can use it. */
@@ -11108,7 +11107,7 @@ export interface components {
                 unused: number;
                 idle: number;
             };
-            /** @description Names of the organization's enabled policies that permit something without naming who. Any identity may have more access through them than `roles` and `policies` say. */
+            /** @description Names of the enabled policies here that permit something without naming who, as far as the caller can read them. Any identity may have more access through them than `roles` and `policies` say. Policies of other organizations that let everyone in are not reported. */
             openPolicies: string[];
         };
         WorkloadIdentityIssuer: {

@@ -39,11 +39,19 @@ export function IdentityRoles({
   const isAccount = identity.kind === "service_account";
   const [adding, setAdding] = useState(false);
   const editable = identity.roles.filter(isOnProject);
-  const grantable = useGrantableProjects(projects);
+  // Its own projects are asked about even if the viewer can't read the project
+  // itself, which leaves it off the list.
+  const grantable = useGrantableProjects([
+    ...projects.map((project) => project.id),
+    ...editable.map((role) => role.nodeId),
+    ...(identity.projectId ? [identity.projectId] : []),
+  ]);
   const mayChange = (projectId: string | undefined) =>
-    grantable.some((project) => project.id === projectId);
+    !!projectId && grantable.has(projectId);
   const taken = new Set(editable.map((role) => role.nodeId));
-  const free = grantable.filter((project) => !taken.has(project.id));
+  const free = projects.filter(
+    (project) => grantable.has(project.id) && !taken.has(project.id)
+  );
 
   if (isAccount) {
     return (
@@ -98,9 +106,9 @@ const isOnProject = (role: WorkloadIdentityRole): role is ProjectRole =>
 
 /** What it may do without a role. Changed where policies are. */
 function Policies({ identity }: { identity: WorkloadIdentity }) {
-  return identity.policies.map((policy) => (
+  return identity.policies.map((policy, index) => (
     <div
-      key={policy.id}
+      key={policy.id ?? index}
       className="flex min-h-10 items-center border-b border-border break-words"
     >
       {policyText(policy)}
@@ -112,7 +120,7 @@ function NoRoles({ identity }: { identity: WorkloadIdentity }) {
   if (identity.policies.length > 0) return null;
   return (
     <p className="text-muted-foreground">
-      Nothing. Give it a role to let it call the Strato API.
+      No role here. Give it one to let it call the Strato API.
     </p>
   );
 }

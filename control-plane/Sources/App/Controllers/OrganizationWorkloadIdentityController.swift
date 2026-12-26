@@ -78,8 +78,9 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
 
     /// An authored policy that names the identity as who it permits something.
     struct IdentityPolicy: Content, Equatable {
-        let id: UUID
-        /// Nil for a policy of another organization.
+        /// Nil, like the name, for a policy that the caller can't read, such as
+        /// one of another organization.
+        let id: UUID?
         let name: String?
     }
 
@@ -134,9 +135,10 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
         /// How many identities match the filters, idle ones included even where
         /// `items` leaves them out.
         let counts: IdentityCounts
-        /// Names of the organization's policies that permit something without
-        /// naming who, so that any of the identities may have more access than
-        /// its roles say.
+        /// Names of the policies here that permit something without naming who, so
+        /// that any of the identities may have more access than its roles say.
+        /// Only those the caller can read. Another organization's are left out:
+        /// that it lets everyone in is its own business.
         let openPolicies: [String]
     }
 
@@ -195,7 +197,7 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
         if let search, !search.isEmpty { candidates = candidates.filter { $0.matches(search) } }
 
         let bindings = try await bindings(of: candidates, on: req.db)
-        let policies = try await PermitPolicies(nodes: nodes, on: req.db)
+        let policies = try await PermitPolicies(nodes: nodes, on: req)
         if let projectFilter {
             // Those that live in the project, and those that can act on it.
             candidates = candidates.filter { candidate in
@@ -324,20 +326,23 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
         private(set) var byPrincipal: [UUID: [IdentityPolicy]] = [:]
         private(set) var open: [String] = []
 
-        init(nodes: OrganizationNodes, on db: any Database) async throws {
-            let owners = Set([nodes.organizationID] + nodes.projectIDs)
-            let policies = try await IAMPolicy.query(on: db)
+        init(nodes: OrganizationNodes, on req: Request) async throws {
+            let policies = try await IAMPolicy.query(on: req.db)
                 .filter(\.$enabled == true)
                 .filter(\.$effect == IAMPolicyEffect.permit.rawValue)
                 .sort(\.$name)
                 .all()
+            // Reading a policy takes `iam:readPolicy` on what owns it, which a
+            // guardrail can deny on one project.
+            let owners = Set(policies.compactMap(\.ownerNode)).filter { nodes.names[$0] != nil }
+            let readable = try await req.canFilter("iam:readPolicy", on: Array(owners))
             for policy in policies {
                 // Text that can't be parsed isn't in the compiled set either.
                 guard let id = policy.id,
                     let shape = try? CedarAuthoredPolicyInspector.describe(
                         cedarText: policy.cedarText, policyID: PolicyDescriptor.policyID(id))
                 else { continue }
-                let isOwn = owners.contains(policy.ownerID)
+                let isReadable = policy.ownerNode.map(readable.contains) ?? false
                 switch shape.principalEntityType {
                 case CedarEntityType.user.rawValue, CedarEntityType.group.rawValue:
                     // Machines can't be in a group.
@@ -345,8 +350,8 @@ struct OrganizationWorkloadIdentityController: RouteCollection {
                 default:
                     if let principal = shape.principalScope {
                         byPrincipal[principal.id, default: []].append(
-                            IdentityPolicy(id: id, name: isOwn ? policy.name : nil))
-                    } else if isOwn {
+                            IdentityPolicy(id: isReadable ? id : nil, name: isReadable ? policy.name : nil))
+                    } else if isReadable {
                         open.append(policy.name)
                     }
                 }

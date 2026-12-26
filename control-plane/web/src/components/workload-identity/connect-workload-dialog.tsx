@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Field } from "@/components/ui/field";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
@@ -32,20 +33,43 @@ export function ConnectWorkloadDialog({
   const [spiffeId, setSpiffeId] = useState("");
   const [account, setAccount] = useState<ServiceAccount>();
   const [isNamed, setIsNamed] = useState(false);
-  /** What the last try asked for without learning whether it happened. */
+  /** The account an earlier try asked for without hearing whether it was made. */
   const [unanswered, setUnanswered] = useState<{ projectId: string; name: string }>();
+
+  const queryClient = useQueryClient();
 
   const createAccount = async () => {
     const wanted = { projectId, name: name.trim() };
-    if (unanswered?.projectId === wanted.projectId && unanswered.name === wanted.name) {
-      const made = await findBareAccount(wanted.projectId, wanted.name);
-      if (made) return made;
-    }
     try {
       return await serviceAccountsApi.create(wanted.projectId, { name: wanted.name });
     } catch (error) {
-      setUnanswered(isUnanswered(error) ? wanted : undefined);
+      if (!(error instanceof ApiError) || error.status >= 500) {
+        setUnanswered(wanted);
+      } else if (
+        error.status === 409 &&
+        unanswered?.projectId === wanted.projectId &&
+        unanswered.name === wanted.name
+      ) {
+        // It may also be somebody else's, with access of its own, so a person
+        // has to look before a SPIFFE ID is added to it.
+        void queryClient.invalidateQueries({ queryKey: ["workload-identities"] });
+        throw new Error(
+          `${wanted.name} exists, maybe from your last try. If it is yours, open it in the list and add the SPIFFE ID and role there.`
+        );
+      }
       throw error;
+    }
+  };
+
+  const nameAccount = async (id: string) => {
+    const wanted = spiffeId.trim();
+    try {
+      await serviceAccountsApi.createRegistration(id, wanted);
+    } catch (error) {
+      // An earlier try may have got this far without hearing back.
+      if (!account || !(error instanceof ApiError) || error.status !== 409) throw error;
+      const names = await serviceAccountsApi.listRegistrations(id);
+      if (!names.some((registration) => registration.spiffeId === wanted)) throw error;
     }
   };
 
@@ -55,11 +79,7 @@ export function ConnectWorkloadDialog({
       setAccount(created);
       // The role comes last, so that nothing has access before all of it worked.
       if (!isNamed) {
-        // An earlier try may have got this far without hearing back.
-        const names = account ? await serviceAccountsApi.listRegistrations(created.id) : [];
-        if (!names.some((registration) => registration.spiffeId === spiffeId.trim())) {
-          await serviceAccountsApi.createRegistration(created.id, spiffeId.trim());
-        }
+        await nameAccount(created.id);
         setIsNamed(true);
       }
       await serviceAccountsApi.setProjectRole(created.id, role);
@@ -140,25 +160,4 @@ export function ConnectWorkloadDialog({
       )}
     </FormDialog>
   );
-}
-
-/** Whether a request may have worked although it failed: no answer, or a gateway's. */
-function isUnanswered(error: unknown): boolean {
-  return !(error instanceof ApiError) || error.status >= 500;
-}
-
-/**
- * The account that an unanswered request made. One that has a role or a SPIFFE
- * ID is somebody else's, and gets the "already exists" answer instead.
- */
-async function findBareAccount(
-  projectId: string,
-  name: string
-): Promise<ServiceAccount | undefined> {
-  const account = (await serviceAccountsApi.list(projectId)).find(
-    (candidate) => candidate.name === name && candidate.projectRoles.length === 0
-  );
-  if (!account) return undefined;
-  const names = await serviceAccountsApi.listRegistrations(account.id);
-  return names.length === 0 ? account : undefined;
 }
