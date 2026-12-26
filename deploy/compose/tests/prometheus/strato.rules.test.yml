@@ -67,7 +67,7 @@ tests:
       - eval_time: 14m
         alertname: StratoAgentDown
         exp_alerts: []
-      - eval_time: 22m
+      - eval_time: 27m
         alertname: StratoAgentDown
         exp_alerts:
           - exp_labels: {severity: warning, agent: h1}
@@ -75,7 +75,7 @@ tests:
               summary: Agent h1 is offline
               description: Its VMs may still run, but nothing manages them.
               runbook: Agent disconnected too long
-      - eval_time: 22m
+      - eval_time: 27m
         alertname: StratoSiteNetworkControllerDown
         exp_alerts:
           - exp_labels: {severity: critical, site: home}
@@ -83,6 +83,23 @@ tests:
               summary: Site home has no working network controller
               description: No network change in this site takes effect, and new workloads with networking wait.
               runbook: Site network controller is down
+
+  - name: A metric export every three minutes keeps the alert
+    interval: 3m
+    input_series:
+      - series: strato_agent_up{agent="h1", instance="old"}
+        values: 0x10 _x20
+      - series: strato_fleet_state_read_timestamp_seconds{instance="old"}
+        values: 0+180x10 _x20
+      - series: strato_agent_up{agent="h1", instance="new"}
+        values: _x11 0x20
+      - series: strato_fleet_state_read_timestamp_seconds{instance="new"}
+        values: _x11 1980+180x20
+    promql_expr_test:
+      # Pending or firing at every evaluation, also while the replica restarts.
+      - expr: count_over_time(ALERTS_FOR_STATE{alertname="StratoAgentDown"}[60m:30s]) and on () changes(ALERTS_FOR_STATE{alertname="StratoAgentDown"}[60m]) == 0
+        eval_time: 70m
+        exp_samples: [{labels: '{alertname="StratoAgentDown", agent="h1", severity="warning"}', value: 120}]
 
   - name: A site without a working network controller is critical
     interval: 1m

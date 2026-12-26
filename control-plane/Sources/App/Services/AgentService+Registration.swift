@@ -502,17 +502,22 @@ extension AgentService {
         return changesUplink
     }
 
-    /// Forget what agents said about their guests' certificates once they have
-    /// been quiet for as long as makes an agent offline. A connection can hang
-    /// without closing, and the agent may be with another replica by then, or
-    /// have been marked offline by it.
-    func forgetQuietGuestIdentityReports(
+    /// Forget what agents said about their guests' certificates and their
+    /// inventory once they have been quiet for as long as makes an agent offline.
+    /// A connection can hang without closing, and the agent may be with another
+    /// replica by then, or have been marked offline by it.
+    func forgetQuietAgentReports(
         at now: ContinuousClock.Instant = .now, factory: (any MetricsFactory)? = nil
     ) {
         for (agentID, reportedAt) in guestIdentityReportedAt
         where now - reportedAt > .seconds(AgentMaintenanceLoop.staleHeartbeatSeconds) {
             Telemetry.removeGuestIdentityHealth(agentID: agentID, factory: factory)
             guestIdentityReportedAt[agentID] = nil
+        }
+        for (agentName, reportedAt) in inventoryReportedAt
+        where now - reportedAt > .seconds(AgentMaintenanceLoop.staleHeartbeatSeconds) {
+            Telemetry.removeAgentInventoryHealth(agentName: agentName, factory: factory)
+            inventoryReportedAt[agentName] = nil
         }
     }
 

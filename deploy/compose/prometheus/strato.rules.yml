@@ -132,7 +132,10 @@ groups:
         expr: |
           max(
             strato_dns_inbound_zones
-            and changes(strato_fleet_state_read_timestamp_seconds[5m]) > 0
+            unless (
+              changes(strato_fleet_state_read_timestamp_seconds[10m]) == 0
+              and count_over_time(strato_fleet_state_read_timestamp_seconds[10m]) > 1
+            )
           ) > 0
           unless
           time() - max(strato_dns_export_last_success_timestamp_seconds) <= 300
@@ -151,18 +154,25 @@ groups:
       # A replica that loses the database keeps exporting what it read last, and
       # its 1 would hide the 0 of the others. Whether the time of the last read
       # moves is the question, and not how old it is, because it comes from the
-      # database's clock.
+      # database's clock. One sample says nothing yet, so a new replica counts.
+      # The 10 minutes leave room for a longer OTEL_METRIC_EXPORT_INTERVAL.
       - record: strato:agent_up:max
         expr: |
           max by (agent) (
             strato_agent_up
-            and ignoring (agent) changes(strato_fleet_state_read_timestamp_seconds[5m]) > 0
+            unless ignoring (agent) (
+              changes(strato_fleet_state_read_timestamp_seconds[10m]) == 0
+              and count_over_time(strato_fleet_state_read_timestamp_seconds[10m]) > 1
+            )
           )
       - record: strato:site_network_controller_up:max
         expr: |
           max by (site) (
             strato_site_network_controller_up
-            and ignoring (site) changes(strato_fleet_state_read_timestamp_seconds[5m]) > 0
+            unless ignoring (site) (
+              changes(strato_fleet_state_read_timestamp_seconds[10m]) == 0
+              and count_over_time(strato_fleet_state_read_timestamp_seconds[10m]) > 1
+            )
           )
 
       - alert: StratoAgentDown
@@ -223,8 +233,8 @@ groups:
           description: The last one was {{ $value | humanizeDuration }} ago. The default is one every 5 minutes.
           runbook: Desired-state full refetch is stale
 
-      # These three stay at their last value when the agent goes away, so they only
-      # count while it is online.
+      # These three stay for a minute or more after the agent goes away, so they
+      # only count while it is online.
       - alert: StratoAgentManifestUnreadable
         expr: |
           max by (agent) (strato_agent_manifest_unreadable) > 0

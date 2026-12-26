@@ -27,6 +27,8 @@ actor AgentService {
     /// by agent ID. Its numbers are this replica's to forget, whoever notices
     /// that the agent is gone.
     var guestIdentityReportedAt: [String: ContinuousClock.Instant] = [:]
+    /// By agent name, like the metrics that `forgetQuietAgentReports` clears.
+    var inventoryReportedAt: [String: ContinuousClock.Instant] = [:]
     static let presenceRefreshInterval: Duration =
         .seconds(Int64(CoordinationService.presenceTTLSeconds / 2))
 

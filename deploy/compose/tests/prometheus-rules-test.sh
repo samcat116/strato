@@ -71,7 +71,7 @@ in_proxy() { compose exec -T proxy "$@"; }
 query() { compose exec -T prometheus wget -qO- "http://localhost:9090/api/v1/$1"; }
 
 for _ in $(seq 30); do
-  query rules >/dev/null 2>&1 && in_proxy true 2>/dev/null && break
+  query rules >/dev/null 2>&1 && in_proxy curl -s -o /dev/null http://proxy:4318/ && break
   sleep 1
 done
 

@@ -173,6 +173,7 @@ extension AgentService {
             app.logger.warning("Ignoring observed inventory from a superseded registration")
             return nil
         }
+        inventoryReportedAt[agent.name] = .now
         Telemetry.agentObservedInventoryRefused(agentName: agent.name, refused: inventoryRefusal != nil)
         let effectiveManifestStatus =
             inventoryRefusal.map {

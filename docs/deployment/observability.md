@@ -452,7 +452,7 @@ Totals are gauges that start over with the agent.
 | Metric | Type | Labels | Meaning |
 |--------|------|--------|---------|
 | `strato_site_network_controller_up` | gauge | `site` | `1` while the site's designated network controller can author its topology, `0` while it is offline or unable to, or while a site with overlay-capable hosts has none (issue #833). Read from the database like `strato_agent_up`. Absent for a site without overlay networking. **Alert on `== 0`** — the highest-value alert in this area: one node going quiet stalls *every* new networked workload in its site, and this fires before an operator sees the first refusal |
-| `strato_fleet_state_read_timestamp_seconds` | gauge | — | When this replica last read `strato_agent_up`, `strato_site_network_controller_up` and `strato_dns_inbound_zones` from the database, by the database's clock. A replica that loses the database keeps exporting its last values, so the alerts pass over one where this has not changed for 5 minutes |
+| `strato_fleet_state_read_timestamp_seconds` | gauge | — | When this replica last read `strato_agent_up` and `strato_site_network_controller_up` from the database, by the database's clock. A replica that loses the database keeps exporting its last values, so the alerts pass over one where this has not changed for 10 minutes |
 | `strato_workload_tombstones_total` | counter | `kind` | A workload an agent holds was confirmed to have no control-plane row, so its teardown was authorized by tombstone. Expected near zero — ordinary deletes keep their rows until the agent confirms absence |
 | `strato_workload_teardowns_withheld_total` | counter | `reason` = `row_present_here` \| `row_on_other_agent` | An agent reported holding a workload a sync omitted while the row still exists, so teardown was refused. **Alert on it firing at all**: it means the control plane described a host incorrectly (before STR-98 the same condition destroyed the workloads instead of counting them) |
 | `strato_workload_claims_held` | gauge | `agent`, `reason` | Level-triggered companion to the counter above: how many workloads an agent currently holds that the control plane refused to tear down, recorded on every report including zero. Alert on `> 0` — the counter only fires at the transition, so it goes silent across a control-plane restart while the condition persists |
@@ -833,7 +833,7 @@ starting points; tune to your fleet size and SLOs.
 - **Alerts:** `StratoAgentDown`, `StratoAgentDownLong`.
 - **Condition:** `strato:agent_up:max == 0` for 5 minutes. The `agent` label names
   the down node. The rules file computes this as the `max` of `strato_agent_up`
-  over the replicas that read the database in the last 5 minutes, because one that
+  over the replicas that read the database in the last 10 minutes, because one that
   lost it would go on saying `1`. The `max` matters after a control plane
   restart, when the old process's series lingers for 5 minutes. Use this gauge, **not** `strato_agent_heartbeat_staleness_seconds`:
   the staleness gauge stops updating once the 60s stale sweep removes the agent
@@ -988,9 +988,8 @@ starting points; tune to your fleet size and SLOs.
   | `StratoAgentInventoryRefused` | The host reported far fewer workloads than are placed there | Whether they still run on the host. If the loss is real, see `OBSERVED_INVENTORY_ALLOW_BULK_LOSS` in the Compose manifest |
   | `StratoAgentManifestUnreadable` | The agent can't read its own list of workloads | The agent's log, then the disk that holds its state |
 
-- With several replicas, one that an agent has left keeps the agent's last value
-  until it restarts. If an alert stays although the host is fine, compare the
-  `instance` labels.
+- With several replicas, one that an agent has left forgets its values about a
+  minute after the last report.
 
 ### Registration failures spiking
 

@@ -302,7 +302,8 @@ enum Telemetry {
             value: Double(max(droppedCount, 0)),
             factory: factory)
         // The count can fall while deliveries are being dropped, because old
-        // rows leave the history. This only moves forward with a drop.
+        // rows leave the history. This moves forward with every drop, and back
+        // only when somebody redelivers the newest dropped delivery.
         recordGauge(
             label: "strato_webhook_delivery_last_dropped_timestamp_seconds",
             value: lastDroppedAt?.timeIntervalSince1970 ?? 0,
@@ -418,9 +419,9 @@ enum Telemetry {
         destroyGauge(label: "strato_agent_up", dimensions: [("agent", agentName)], factory: factory)
     }
 
-    /// When this replica last read `strato_agent_up`,
-    /// `strato_site_network_controller_up` and `strato_dns_inbound_zones` from the
-    /// database, by the database's clock. A replica that loses the database keeps
+    /// When this replica last read `strato_agent_up` and
+    /// `strato_site_network_controller_up` from the database, by the database's
+    /// clock. A replica that loses the database keeps
     /// exporting what it read last, so alerts pass over one where this stands still.
     static func recordFleetStateRead(at date: Date, factory: (any MetricsFactory)? = nil) {
         recordGauge(
@@ -745,11 +746,12 @@ enum Telemetry {
     /// condition persists emits nothing at all, and an operator who wasn't
     /// watching that minute has no signal. This is the level-triggered half —
     /// alert on it being above zero, not on the counter's rate.
-    static func workloadClaimsHeld(agentName: String, reason: String, count: Int) {
-        Gauge(
-            label: "strato_workload_claims_held",
-            dimensions: [("agent", agentName), ("reason", reason)]
-        ).record(count)
+    static func workloadClaimsHeld(
+        agentName: String, reason: String, count: Int, factory: (any MetricsFactory)? = nil
+    ) {
+        recordGauge(
+            label: "strato_workload_claims_held", dimensions: [("agent", agentName), ("reason", reason)],
+            value: Double(count), factory: factory)
     }
 
     /// An agent refused a sync's teardowns because the blast-radius guard
@@ -763,11 +765,12 @@ enum Telemetry {
     /// `workloadClaimsHeld`: a blind host is a standing condition — it
     /// advertises no capacity and converges nothing for as long as it lasts —
     /// so the alert is "above zero", not a rate.
-    static func agentManifestUnreadable(agentName: String, unreadable: Bool) {
-        Gauge(
-            label: "strato_agent_manifest_unreadable",
-            dimensions: [("agent", agentName)]
-        ).record(unreadable ? 1 : 0)
+    static func agentManifestUnreadable(
+        agentName: String, unreadable: Bool, factory: (any MetricsFactory)? = nil
+    ) {
+        recordGauge(
+            label: "strato_agent_manifest_unreadable", dimensions: [("agent", agentName)],
+            value: unreadable ? 1 : 0, factory: factory)
     }
 
     /// Server-side refusal is distinct from the agent's own manifest warning.
@@ -777,6 +780,18 @@ enum Telemetry {
         recordGauge(
             label: "strato_agent_observed_inventory_refused", dimensions: [("agent", agentName)],
             value: refused ? 1 : 0, factory: factory)
+    }
+
+    /// Forget the three gauges above for an agent that stopped reporting here.
+    /// It may be with another replica, whose newer answer an old one would hide.
+    static func removeAgentInventoryHealth(agentName: String, factory: (any MetricsFactory)? = nil) {
+        let agent = [("agent", agentName)]
+        destroyGauge(label: "strato_agent_manifest_unreadable", dimensions: agent, factory: factory)
+        destroyGauge(label: "strato_agent_observed_inventory_refused", dimensions: agent, factory: factory)
+        for reason in [AgentWorkloadClaim.heldRowPresentReason, AgentWorkloadClaim.heldOtherAgentBucket] {
+            destroyGauge(
+                label: "strato_workload_claims_held", dimensions: agent + [("reason", reason)], factory: factory)
+        }
     }
 
     /// Rejected LB facts, without resource or agent IDs as metric labels.
@@ -1467,6 +1482,10 @@ enum Telemetry {
     /// How many zones clients outside may resolve, and so depend on the exporter.
     static func recordInboundDNSZones(count: Int, factory: (any MetricsFactory)? = nil) {
         recordGauge(label: "strato_dns_inbound_zones", value: Double(count), factory: factory)
+    }
+
+    static func removeInboundDNSZones(factory: (any MetricsFactory)? = nil) {
+        destroyGauge(label: "strato_dns_inbound_zones", dimensions: [], factory: factory)
     }
 
     // MARK: - Metric construction

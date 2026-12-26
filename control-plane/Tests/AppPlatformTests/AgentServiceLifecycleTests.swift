@@ -112,10 +112,10 @@ final class AgentServiceLifecycleTests {
 
             try await heartbeat(health)
             let reportedAt = try #require(await app.agentService.guestIdentityReportedAt[agentID])
-            await app.agentService.forgetQuietGuestIdentityReports(
+            await app.agentService.forgetQuietAgentReports(
                 at: reportedAt + .seconds(60), factory: metrics)
             #expect(!metrics.recorders.isEmpty)
-            await app.agentService.forgetQuietGuestIdentityReports(
+            await app.agentService.forgetQuietAgentReports(
                 at: reportedAt + .seconds(61), factory: metrics)
             #expect(metrics.recorders.isEmpty)
             #expect(await app.agentService.guestIdentityReportedAt.isEmpty)
@@ -124,6 +124,38 @@ final class AgentServiceLifecycleTests {
             #expect(await app.agentService.guestIdentityReportedAt[agentID] != nil)
             try await heartbeat(nil)
             #expect(await app.agentService.guestIdentityReportedAt.isEmpty)
+        }
+    }
+
+    @Test("a replica that an agent has left forgets what the agent's inventory looked like")
+    func quietInventoryReports() async throws {
+        try await withTestApp { app in
+            let builder = TestDataBuilder(db: app.db)
+            let organization = try await builder.createOrganization(name: "Moved Host Org")
+            let agent = try await builder.createAgent(
+                named: "moved-host", status: .online,
+                organizationScope: .organization(try organization.requireID()))
+            let metrics = TestMetrics()
+            Telemetry.agentManifestUnreadable(agentName: agent.name, unreadable: true, factory: metrics)
+            Telemetry.agentObservedInventoryRefused(agentName: agent.name, refused: true, factory: metrics)
+            for reason in ObservedStateApplier.UnrecognizedOutcome().heldByReason.keys {
+                Telemetry.workloadClaimsHeld(agentName: agent.name, reason: reason, count: 1, factory: metrics)
+            }
+
+            try await app.agentService.beginObservedInventorySession(for: agent.identity.key)
+            let report = ObservedStateReport(
+                agentId: try agent.requireID().uuidString, vms: [],
+                resources: AgentResources(
+                    totalCPU: 8, availableCPU: 8, totalMemory: 1024, availableMemory: 1024,
+                    totalDisk: 1024, availableDisk: 1024))
+            await app.agentService.applyObservedStateReport(
+                try MessageEnvelope(message: report), fromAgentKey: agent.identity.key)
+            let reportedAt = try #require(await app.agentService.inventoryReportedAt[agent.name])
+            await app.agentService.forgetQuietAgentReports(at: reportedAt + .seconds(60), factory: metrics)
+            #expect(metrics.recorders.count == 4)
+            await app.agentService.forgetQuietAgentReports(at: reportedAt + .seconds(61), factory: metrics)
+            #expect(metrics.recorders.isEmpty)
+            #expect(await app.agentService.inventoryReportedAt.isEmpty)
         }
     }
 

@@ -110,7 +110,7 @@ actor AgentMaintenanceLoop {
         try checkTickPreconditions()
         await recordFleetState(at: instant, factory: metricsFactory)
         try checkTickPreconditions()
-        await app.agentService.forgetQuietGuestIdentityReports()
+        await app.agentService.forgetQuietAgentReports()
         try checkTickPreconditions()
         await recordGuestTrustBundles()
         try checkTickPreconditions()
@@ -168,11 +168,11 @@ actor AgentMaintenanceLoop {
     }
 
     /// Exports which agents are online, which sites have a working network
-    /// controller, and how many DNS zones are on for outside clients. Every
-    /// replica reads them from the database on every tick, so
-    /// that all export the same, a restarted control plane still reports an
-    /// agent that was already down, and a deleted agent or site stops being
-    /// reported.
+    /// controller, and how many DNS zones are on for outside clients.
+    ///
+    /// Every replica reads this from the database on every tick, so all of them
+    /// export the same. A control plane that restarts still reports an agent that
+    /// was already down, and a deleted agent or site is no longer reported.
     func recordFleetState(at instant: ClusterInstant, factory: (any MetricsFactory)? = nil) async {
         do {
             let agents = try await Agent.query(on: app.db).all()
@@ -217,15 +217,19 @@ actor AgentMaintenanceLoop {
                 Telemetry.removeSiteNetworkControllerUp(site: gone, factory: factory)
             }
             sitesWithControllerHealth = Set(controllerUp.keys)
-
-            // The DNS exporter is a process of its own and takes its metrics
-            // with it when it stops. This says that somebody still needs it.
-            let zones = try await DNSZone.query(on: app.db).filter(\.$inboundEnabled == true).count()
-            Telemetry.recordInboundDNSZones(count: zones, factory: factory)
-
             Telemetry.recordFleetStateRead(at: instant.date, factory: factory)
         } catch {
-            app.logger.warning("Could not read agents, sites and DNS zones for metrics: \(error)")
+            app.logger.warning("Could not read agents and sites for metrics: \(error)")
+        }
+
+        // The DNS exporter is a process of its own and takes its metrics with it
+        // when it stops. This says that somebody still needs it.
+        do {
+            let zones = try await DNSZone.query(on: app.db).filter(\.$inboundEnabled == true).count()
+            Telemetry.recordInboundDNSZones(count: zones, factory: factory)
+        } catch {
+            Telemetry.removeInboundDNSZones(factory: factory)
+            app.logger.warning("Could not count the DNS zones for outside clients for metrics: \(error)")
         }
     }
 
