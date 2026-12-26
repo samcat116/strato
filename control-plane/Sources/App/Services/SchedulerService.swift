@@ -382,7 +382,7 @@ enum SchedulerError: Error, CustomStringConvertible, Sendable {
         case .sandboxDiskSizeUnsatisfied(let eligibleAgents):
             return
                 "No eligible agent can give a sandbox a chosen disk size (\(eligibleAgents) agent(s) checked) — "
-                + "update the agents, or create the sandbox without `disk`"
+                + "update the agents, or create a new sandbox without `disk`"
         case .vtpmUnsatisfied(let eligibleAgents):
             return
                 "No eligible agent can provide a TPM 2.0 (\(eligibleAgents) agent(s) checked) — install swtpm on a "

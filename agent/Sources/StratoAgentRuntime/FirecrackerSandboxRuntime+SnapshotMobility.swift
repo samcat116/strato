@@ -111,8 +111,10 @@ extension FirecrackerSandboxRuntime {
 
         // Make room before pulling multi-gigabyte files in; the fresh entry
         // itself is protected by the sweep's grace window afterwards. The
-        // reservation covers every concurrent import, not just this one.
-        let incoming = artifacts.reduce(Int64(0)) { $0 + $1.sizeBytes }
+        // reservation covers every concurrent import, not just this one. It
+        // leaves out the disk: that is sparse, and its size would evict
+        // entries that fit beside what it really holds.
+        let incoming = artifacts.filter { $0.kind != .rootfs }.reduce(Int64(0)) { $0 + $1.sizeBytes }
         sweepSnapshotImports(incomingBytes: incoming + snapshotImportBytesInFlight)
         snapshotImportBytesInFlight += incoming
 
@@ -148,6 +150,8 @@ extension FirecrackerSandboxRuntime {
             discardPartialImport(importDir)
             throw SandboxRuntimeError.snapshotIOFailed(error.localizedDescription)
         }
+        // Now that the disk's data can be measured, make room for it as well.
+        sweepSnapshotImports(incomingBytes: snapshotImportBytesInFlight - incoming)
         return importDir
     }
 

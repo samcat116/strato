@@ -642,7 +642,8 @@ final class SandboxSnapshotTests {
         firecrackerVersion: String? = "1.7.0",
         cpuModel: String? = "TestCPU 3000",
         architecture: CPUArchitecture? = CPUArchitecture.current,
-        protocolMajor: Int = Int(AgentProtocolCompatibility.major)
+        protocolMajor: Int = Int(AgentProtocolCompatibility.major),
+        protocolCapabilities: [String] = []
     ) async throws -> String {
         try await TestDataBuilder(db: app.db).registerAgent(
             on: app,
@@ -655,6 +656,7 @@ final class SandboxSnapshotTests {
                     version: firecrackerVersion)
             ],
             protocolMajor: protocolMajor,
+            protocolCapabilities: protocolCapabilities,
             sandboxCapable: true,
             hostInfo: HostInfo(cpuModel: cpuModel))
     }
@@ -689,6 +691,28 @@ final class SandboxSnapshotTests {
         snapshot.exportedAt = Date()
         try await snapshot.save(on: app.db)
         return snapshot
+    }
+
+    @Test("A fork with a disk size isn't placed on a host that would download the empty parts too")
+    func forkWithDiskSizeNeedsCurrentHost() async throws {
+        try await withSnapshotTestApp { app, user, project, source, _ in
+            _ = try await registerMobilityAgent(app: app, named: "old")
+            let snapshot = try await seedExportedSnapshot(app: app, user: user, sandbox: source, agentId: nil)
+            let fork = try await TestDataBuilder(db: app.db).createSandbox(name: "fork", project: project)
+            fork.restoredFromSnapshotId = snapshot.id
+            fork.disk = 20 << 30
+            try await fork.save(on: app.db)
+
+            await #expect(throws: (any Error).self) {
+                try await app.workloadPlacement.createSandbox(sandbox: fork, db: app.db)
+            }
+            #expect(try await Sandbox.find(fork.id, on: app.db)?.hypervisorId == nil)
+
+            let current = try await registerMobilityAgent(
+                app: app, named: "current", protocolCapabilities: [AgentProtocolCompatibility.sandboxDiskSize])
+            try await app.workloadPlacement.createSandbox(sandbox: fork, db: app.db)
+            #expect(try await Sandbox.find(fork.id, on: app.db)?.hypervisorId == current)
+        }
     }
 
     @Test("Export refuses a snapshot that is not ready")

@@ -210,6 +210,8 @@ headroom.
 - An agent needs the capability `sandbox/disk-size-v1` to set a size. A create
   that names `disk` is only placed on such a host. One that doesn't gets the
   default when it is placed, or no `disk` and the image's size on an older host.
+  A fork with a `disk` needs such a host as well: an older one would download
+  the empty parts of an exported disk and write them out.
 - The file is sparse. It takes up space on the host only as the guest writes,
   so the sum of all sandbox disks may exceed the host's storage. Placement and
   the storage quota don't count it.
@@ -1210,7 +1212,8 @@ An exported snapshot unlocks:
   (`<sandbox storage>/snapshot-imports/`, sharing the warm-cache byte
   budget), verifying each artifact's size and SHA-256 before the atomic
   publish; concurrent forks of one snapshot on a host share a single
-  download.
+  download. The disk's holes stay holes, so the cache makes room for its data
+  once that has arrived, not for its size.
 
 **CPU templates** are the mobility keystone: `POST /api/sandboxes` accepts
 `cpuTemplate` (validated against Firecracker's static templates — C3/T2/

@@ -428,7 +428,9 @@ actor WorkloadPlacementService {
                         hypervisorType: .firecracker, architecture: placementArchitecture,
                         requiresInterVMNetworking: !nic.isEmpty, siteID: sandboxSiteID,
                         requiresSandboxRuntime: true, requiresSandboxNetworking: !nic.isEmpty,
-                        requiresSandboxDiskSize: sandbox.disk != nil && sandbox.restoredFromSnapshotId == nil,
+                        // For a fork too: an older host would download the whole
+                        // disk, empty parts included.
+                        requiresSandboxDiskSize: sandbox.disk != nil,
                         resourceClass: scheduledClass),
                     vmId: sandboxId, from: placementCandidates, coordination: self.app.coordination,
                     vmName: sandbox.name)

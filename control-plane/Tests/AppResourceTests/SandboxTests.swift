@@ -442,6 +442,7 @@ final class SandboxTests {
                 // STR-103 that constrains placement to a host that can realize
                 // one.
                 sandboxNetworkingCapable: true,
+                protocolCapabilities: [AgentProtocolCompatibility.sandboxDiskSize],
                 architecture: CPUArchitecture.current)
 
             source.imageDigest = "sha256:" + String(repeating: "a", count: 64)
